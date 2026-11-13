@@ -1,0 +1,96 @@
+{
+  "title": "Cable clip",
+  "one_line": "a Ø5 mm cable held, not crushed, and an M3 screw hole",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "length",
+      "kind": "size",
+      "axis": "x",
+      "max": 30.0,
+      "says": "no longer than 30 mm"
+    },
+    {
+      "id": "depth",
+      "kind": "size",
+      "axis": "y",
+      "max": 20.0,
+      "says": "no deeper than 20 mm"
+    },
+    {
+      "id": "height",
+      "kind": "size",
+      "axis": "z",
+      "max": 16.0,
+      "says": "no taller than 16 mm"
+    },
+    {
+      "kind": "bound",
+      "axis": "z",
+      "side": "min",
+      "min": -0.05,
+      "max": 0.05,
+      "id": "on-the-bed",
+      "says": "the part sits on the bed at z = 0"
+    },
+    {
+      "id": "screw-hole",
+      "kind": "hole",
+      "at": [
+        0,
+        0,
+        1
+      ],
+      "along": "z",
+      "across": "x",
+      "clear_to": 1.4,
+      "solid_at": 2.4,
+      "says": "an M3 clearance hole through the screw face"
+    },
+    {
+      "id": "closes-over",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        12.5
+      ],
+      "medium": "material",
+      "says": "the clip closes over the top of the cable"
+    },
+    {
+      "id": "holds-the-cable",
+      "kind": "fit",
+      "reference": "return cylinder(2.5, 60).rotate(\"y\", 90).at(0, 0, 9);",
+      "verdicts": [
+        "clear",
+        "touching"
+      ],
+      "interference_max_mm3": 0.5,
+      "clearance_max": 1.0,
+      "says": "a Ø5 mm cable lies in it without being cut into"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 1.6,
+      "says": "nothing thinner than 1.6 mm"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "cable-clip"
+}

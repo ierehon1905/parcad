@@ -1,0 +1,116 @@
+{
+  "title": "D-shaft knob",
+  "one_line": "a bore with the flat on it, 12 mm deep and blind, and something to grip",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "diameter-x",
+      "kind": "size",
+      "axis": "x",
+      "min": 26.0,
+      "max": 32.0,
+      "says": "about Ø30 mm"
+    },
+    {
+      "id": "diameter-y",
+      "kind": "size",
+      "axis": "y",
+      "min": 26.0,
+      "max": 32.0,
+      "says": "about Ø30 mm"
+    },
+    {
+      "id": "height",
+      "kind": "size",
+      "axis": "z",
+      "min": 17.0,
+      "max": 19.0,
+      "says": "18 mm tall"
+    },
+    {
+      "kind": "bound",
+      "axis": "z",
+      "side": "min",
+      "min": -0.05,
+      "max": 0.05,
+      "id": "on-the-bed",
+      "says": "the part sits on the bed at z = 0"
+    },
+    {
+      "id": "bore-open",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        6
+      ],
+      "medium": "void",
+      "says": "the bore is there"
+    },
+    {
+      "id": "bore-blind",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        16.5
+      ],
+      "medium": "material",
+      "says": "the bore is blind — it does not break through the top"
+    },
+    {
+      "id": "bore-has-the-flat",
+      "kind": "ray_fan",
+      "at": [
+        0,
+        0,
+        6
+      ],
+      "axis": "z",
+      "count": 16,
+      "which": "first",
+      "radius_min": 2.6,
+      "radius_max": 4.0,
+      "spread_min": 0.15,
+      "says": "the bore is 6 mm and is not round — it carries the shaft's flat"
+    },
+    {
+      "id": "something-to-grip",
+      "kind": "ray_fan",
+      "at": [
+        0,
+        0,
+        9
+      ],
+      "axis": "z",
+      "count": 32,
+      "which": "last",
+      "radius_min": 10.0,
+      "radius_max": 16.5,
+      "spread_min": 0.4,
+      "says": "the outside is fluted or knurled, not a plain cylinder"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 1.0,
+      "says": "nothing thinner than 1 mm"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "d-shaft-knob"
+}

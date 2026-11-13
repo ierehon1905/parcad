@@ -1,0 +1,104 @@
+{
+  "title": "Spool holder",
+  "one_line": "a Ø200 × 68 mm spool turns on it, clear of everything",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "length",
+      "kind": "size",
+      "axis": "x",
+      "max": 260.0,
+      "says": "inside 260 mm in X"
+    },
+    {
+      "id": "depth",
+      "kind": "size",
+      "axis": "y",
+      "max": 160.0,
+      "says": "inside 160 mm in Y"
+    },
+    {
+      "id": "height",
+      "kind": "size",
+      "axis": "z",
+      "min": 115.0,
+      "max": 235.0,
+      "says": "tall enough to carry the bar at 120 mm"
+    },
+    {
+      "kind": "bound",
+      "axis": "z",
+      "side": "min",
+      "min": -0.05,
+      "max": 0.05,
+      "id": "on-the-bed",
+      "says": "the part sits on the bed at z = 0"
+    },
+    {
+      "id": "the-bar-is-there",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        120
+      ],
+      "medium": "material",
+      "says": "there is a bar on the spool's axis"
+    },
+    {
+      "id": "the-bar-is-solid",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        122
+      ],
+      "medium": "material",
+      "says": "the bar has some thickness"
+    },
+    {
+      "id": "the-bar-fits-the-bore",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        144
+      ],
+      "medium": "void",
+      "says": "the bar is slimmer than the spool's Ø52 mm hole"
+    },
+    {
+      "id": "the-spool-turns",
+      "kind": "fit",
+      "reference": "return cylinder(100, 68).rotate(\"x\", 90).at(0, 0, 120).cut(cylinder(26, 80).rotate(\"x\", 90).at(0, 0, 120));",
+      "verdicts": [
+        "clear"
+      ],
+      "clearance_min": 0.15,
+      "clearance_max": 12.0,
+      "says": "the spool hangs on the bar with nothing touching it"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 3.0,
+      "says": "nothing thinner than 3 mm"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "spool-holder"
+}

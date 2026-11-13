@@ -1,0 +1,118 @@
+{
+  "title": "Wall bracket",
+  "one_line": "a 120 mm leg, a 140 mm arm, four Ø4.5 mm holes where they were asked for",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "width",
+      "kind": "size",
+      "axis": "x",
+      "min": 38.0,
+      "max": 42.0,
+      "says": "40 mm wide"
+    },
+    {
+      "id": "reach",
+      "kind": "size",
+      "axis": "y",
+      "min": 138.0,
+      "max": 142.0,
+      "says": "the arm reaches 140 mm out"
+    },
+    {
+      "id": "height",
+      "kind": "size",
+      "axis": "z",
+      "min": 118.0,
+      "max": 122.0,
+      "says": "the wall leg is 120 mm tall"
+    },
+    {
+      "id": "against-the-wall",
+      "kind": "bound",
+      "axis": "y",
+      "side": "min",
+      "min": -0.05,
+      "max": 0.05,
+      "says": "the wall face is the y = 0 plane"
+    },
+    {
+      "id": "wall-hole-low",
+      "kind": "hole",
+      "at": [
+        0,
+        3,
+        20
+      ],
+      "along": "y",
+      "across": "x",
+      "clear_to": 1.5,
+      "solid_at": 2.6,
+      "says": "a Ø4.5 mm hole 20 mm up the wall leg"
+    },
+    {
+      "id": "wall-hole-high",
+      "kind": "hole",
+      "at": [
+        0,
+        3,
+        100
+      ],
+      "along": "y",
+      "across": "x",
+      "clear_to": 1.5,
+      "solid_at": 2.6,
+      "says": "a Ø4.5 mm hole 100 mm up the wall leg"
+    },
+    {
+      "id": "arm-hole-near",
+      "kind": "hole",
+      "at": [
+        0,
+        40,
+        116
+      ],
+      "along": "z",
+      "across": "x",
+      "clear_to": 1.5,
+      "solid_at": 2.6,
+      "says": "a Ø4.5 mm hole 40 mm out along the arm"
+    },
+    {
+      "id": "arm-hole-far",
+      "kind": "hole",
+      "at": [
+        0,
+        120,
+        116
+      ],
+      "along": "z",
+      "across": "x",
+      "clear_to": 1.5,
+      "solid_at": 2.6,
+      "says": "a Ø4.5 mm hole 120 mm out along the arm"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 3.0,
+      "says": "nothing thinner than 3 mm"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "wall-bracket"
+}

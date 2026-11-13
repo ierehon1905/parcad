@@ -1,0 +1,149 @@
+{
+  "title": "Gear pair",
+  "one_line": "module 2, 20 and 40 teeth, meshing at the right centre distance without jamming",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "two-gears",
+      "kind": "bodies",
+      "min": 2,
+      "max": 2,
+      "says": "two bodies, pinion and wheel"
+    },
+    {
+      "id": "pinion-diameter",
+      "kind": "body_extents",
+      "body": "pinion",
+      "extents": [
+        44.0,
+        44.0,
+        8.0
+      ],
+      "tol": 1.5,
+      "any_order": false,
+      "says": "the 20-tooth gear is Ø44 mm over the teeth, 8 mm thick"
+    },
+    {
+      "id": "wheel-diameter",
+      "kind": "body_extents",
+      "body": "wheel",
+      "extents": [
+        84.0,
+        84.0,
+        8.0
+      ],
+      "tol": 1.5,
+      "any_order": false,
+      "says": "the 40-tooth gear is Ø84 mm over the teeth, 8 mm thick"
+    },
+    {
+      "id": "centre-distance",
+      "kind": "center_distance",
+      "a": "pinion",
+      "b": "wheel",
+      "plane": "xy",
+      "min": 59.5,
+      "max": 60.5,
+      "says": "the axes are 60 mm apart, the only distance they mesh at"
+    },
+    {
+      "id": "not-jammed",
+      "kind": "pair",
+      "a": "pinion",
+      "b": "wheel",
+      "verdicts": [
+        "clear",
+        "touching"
+      ],
+      "interference_max_mm3": 0.05,
+      "says": "the teeth are engaged and not driven into each other"
+    },
+    {
+      "id": "pinion-bore",
+      "kind": "hole",
+      "at": [
+        0,
+        0,
+        4
+      ],
+      "along": "z",
+      "across": "x",
+      "clear_to": 2.0,
+      "solid_at": 3.6,
+      "says": "a Ø6 mm bore in the pinion"
+    },
+    {
+      "id": "wheel-bore",
+      "kind": "hole",
+      "body": "wheel",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "z_abs": 4,
+      "along": "z",
+      "across": "x",
+      "clear_to": 2.0,
+      "solid_at": 3.6,
+      "says": "a Ø6 mm bore in the wheel"
+    },
+    {
+      "id": "they-turn-together",
+      "kind": "motion",
+      "bodies": [
+        "pinion",
+        "wheel"
+      ],
+      "mechanism": {
+        "pinion": {
+          "turns": {
+            "about": "z",
+            "at": [
+              0,
+              0,
+              0
+            ],
+            "degrees": [
+              0,
+              18
+            ]
+          }
+        },
+        "wheel": {
+          "turns": {
+            "about": "z",
+            "at": "@wheel-centre",
+            "degrees": [
+              0,
+              -9
+            ]
+          }
+        }
+      },
+      "checks": [
+        {
+          "moves": "all",
+          "atLeast": 0.0
+        }
+      ],
+      "says": "turned through one tooth at a 2:1 ratio, the teeth never run into each other"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "gear-pair"
+}

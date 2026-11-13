@@ -1,0 +1,148 @@
+{
+  "title": "Hinged box",
+  "one_line": "a print-in-place hinge that stays 0.3 mm clear through a 180° swing",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "two-halves",
+      "kind": "bodies",
+      "min": 2,
+      "max": 2,
+      "says": "two bodies, base and lid"
+    },
+    {
+      "id": "base-size",
+      "kind": "body_extents",
+      "body": "base",
+      "extents": [
+        64.0,
+        44.0,
+        12.0
+      ],
+      "tol": 8.0,
+      "any_order": false,
+      "says": "the base is about 64 × 44 × 12 mm"
+    },
+    {
+      "id": "lid-size",
+      "kind": "body_extents",
+      "body": "lid",
+      "extents": [
+        64.0,
+        44.0,
+        12.0
+      ],
+      "tol": 8.0,
+      "any_order": false,
+      "says": "the lid is about 64 × 44 × 12 mm"
+    },
+    {
+      "id": "pocket",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        7
+      ],
+      "medium": "void",
+      "says": "there is a pocket inside the base"
+    },
+    {
+      "id": "floor",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        1
+      ],
+      "medium": "material",
+      "says": "the base has a floor"
+    },
+    {
+      "id": "side-wall",
+      "kind": "point",
+      "at": [
+        31,
+        0,
+        7
+      ],
+      "medium": "material",
+      "says": "the base's side wall is where it was asked for"
+    },
+    {
+      "id": "front-wall",
+      "kind": "point",
+      "at": [
+        0,
+        21,
+        7
+      ],
+      "medium": "material",
+      "says": "the base's front wall is where it was asked for"
+    },
+    {
+      "id": "outside",
+      "kind": "point",
+      "at": [
+        33,
+        0,
+        7
+      ],
+      "medium": "void",
+      "says": "the base is not wider than 64 mm"
+    },
+    {
+      "id": "the-hinge-turns",
+      "kind": "motion",
+      "bodies": [
+        "base",
+        "lid"
+      ],
+      "checks": [
+        {
+          "turns": {
+            "body": "lid",
+            "about": "x",
+            "at": [
+              0,
+              -23,
+              12.2
+            ],
+            "degrees": [
+              0,
+              -180
+            ]
+          },
+          "clearOf": [
+            "base"
+          ],
+          "atLeast": 0.3
+        }
+      ],
+      "says": "the lid folds 180° shut and never comes within 0.3 mm of the base"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 1.5,
+      "says": "recorded, not counted: a print-in-place hinge needs a relief cut round the other half's knuckles, which necessarily grazes the pocket wall. parcad's own 0.3 mm print floor is the gate here",
+      "soft": true
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "hinged-box"
+}

@@ -1,0 +1,165 @@
+{
+  "title": "Drawer insert",
+  "one_line": "six compartments, and it drops into a 300 × 220 × 60 mm drawer",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "length",
+      "kind": "size",
+      "axis": "x",
+      "min": 292.0,
+      "max": 299.6,
+      "says": "just under 300 mm long"
+    },
+    {
+      "id": "width",
+      "kind": "size",
+      "axis": "y",
+      "min": 212.0,
+      "max": 219.6,
+      "says": "just under 220 mm wide"
+    },
+    {
+      "id": "height",
+      "kind": "size",
+      "axis": "z",
+      "min": 48.0,
+      "max": 52.0,
+      "says": "50 mm tall"
+    },
+    {
+      "kind": "bound",
+      "axis": "z",
+      "side": "min",
+      "min": -0.05,
+      "max": 0.05,
+      "id": "on-the-bed",
+      "says": "the part sits on the bed at z = 0"
+    },
+    {
+      "id": "drops-in",
+      "kind": "fit",
+      "reference": "return box(312, 232, 66).at(0, 0, 30).cut(box(300, 220, 70).at(0, 0, 32));",
+      "verdicts": [
+        "clear"
+      ],
+      "clearance_min": 0.15,
+      "clearance_max": 4.0,
+      "says": "it drops into the drawer's four walls with room all round and does not touch"
+    },
+    {
+      "id": "three-across",
+      "kind": "ray",
+      "origin": [
+        -175,
+        54,
+        25
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ],
+      "spans": 4,
+      "says": "a line across the long side crosses four walls: three compartments"
+    },
+    {
+      "id": "two-along",
+      "kind": "ray",
+      "origin": [
+        98,
+        -135,
+        25
+      ],
+      "direction": [
+        0,
+        1,
+        0
+      ],
+      "spans": 3,
+      "says": "a line across the short side crosses three walls: two compartments"
+    },
+    {
+      "id": "compartments-empty",
+      "kind": "points_all",
+      "at": [
+        [
+          0,
+          54,
+          25
+        ],
+        [
+          0,
+          -54,
+          25
+        ],
+        [
+          98,
+          54,
+          25
+        ],
+        [
+          98,
+          -54,
+          25
+        ],
+        [
+          -98,
+          54,
+          25
+        ],
+        [
+          -98,
+          -54,
+          25
+        ]
+      ],
+      "medium": "void",
+      "says": "all six compartments are open"
+    },
+    {
+      "id": "floor",
+      "kind": "point",
+      "at": [
+        0,
+        54,
+        1
+      ],
+      "medium": "material",
+      "says": "it has a floor"
+    },
+    {
+      "id": "floor-is-thin",
+      "kind": "point",
+      "at": [
+        0,
+        54,
+        3.5
+      ],
+      "medium": "void",
+      "says": "the floor is about 2 mm, not a solid block"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 1.7,
+      "says": "nothing thinner than 1.7 mm"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "drawer-insert"
+}

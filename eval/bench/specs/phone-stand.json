@@ -1,0 +1,81 @@
+{
+  "title": "Phone stand",
+  "one_line": "a 160 × 76 × 8.5 mm phone, leaning back 20°, inside a 120 mm square footprint",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "phone-is-the-phone",
+      "kind": "body_extents",
+      "body": "phone",
+      "extents": [
+        76.0,
+        62.71,
+        153.26
+      ],
+      "tol": 2.0,
+      "any_order": true,
+      "says": "the phone body measures 76.0 × 62.71 × 153.26 mm — a 160 × 76 × 8.5 slab leaning 20°"
+    },
+    {
+      "id": "footprint-x",
+      "kind": "body_size",
+      "body": "stand",
+      "axis": "x",
+      "max": 120.0,
+      "says": "the stand is no wider than 120 mm"
+    },
+    {
+      "id": "footprint-y",
+      "kind": "body_size",
+      "body": "stand",
+      "axis": "y",
+      "max": 120.0,
+      "says": "the stand is no deeper than 120 mm"
+    },
+    {
+      "kind": "body_bound",
+      "axis": "z",
+      "side": "min",
+      "min": -0.05,
+      "max": 0.05,
+      "id": "on-the-bed",
+      "says": "the part sits on the bed at z = 0",
+      "body": "stand"
+    },
+    {
+      "id": "holds-the-phone",
+      "kind": "pair",
+      "a": "stand",
+      "b": "phone",
+      "verdicts": [
+        "touching",
+        "clear"
+      ],
+      "clearance_max": 0.6,
+      "interference_max_mm3": 0.5,
+      "says": "the stand meets the phone without cutting into it"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 1.5,
+      "says": "nothing thinner than 1.5 mm"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "phone-stand"
+}
