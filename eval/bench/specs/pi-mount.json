@@ -92,7 +92,8 @@
       "id": "min-wall",
       "kind": "wall",
       "min_mm": 1.5,
-      "says": "nothing thinner than 1.5 mm"
+      "says": "recorded, not counted: this request names no minimum wall, so parcad's own 0.3 mm print floor is the gate",
+      "soft": true
     },
     {
       "id": "printable",

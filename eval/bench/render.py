@@ -90,7 +90,8 @@ def main():
 
     columns = ["ParCAD's own"] + models
     footer = ("ParCAD model bench — one iso view per model per part, from the same "
-              "evaluate_part call; a green edge passed every hidden check")
+              "evaluate_part call; a green edge passed every hidden check, "
+              "grey means the trial never ran")
     small = font(13)
     width = max(LEFT + len(columns) * (CELL + PAD) + PAD,
                 PAD * 2 + int(small.getlength(footer)))
@@ -116,12 +117,15 @@ def main():
             else:
                 row = best.get((task, name))
                 shot = shots / f"{row['id']}.png" if row else None
-                edge = PASS if row and row["all_passed"] else FAIL
-                note = f"{row['passed']}/{row['total']}" if row else "—"
+                # A cell with no trial never ran — a rate limit, an outage — and
+                # must not read as a part that failed.
+                edge = DIM if row is None else (PASS if row["all_passed"] else FAIL)
+                note = f"{row['passed']}/{row['total']}" if row else ""
             if shot and shot.exists():
                 sheet.paste(Image.open(shot).resize((CELL, CELL), Image.LANCZOS), (x, y))
             else:
-                draw.text((x + CELL / 2, y + CELL / 2), "did not build", font=small, fill=DIM, anchor="mm")
+                missing = "not run" if (i and best.get((task, name)) is None) else "did not build"
+                draw.text((x + CELL / 2, y + CELL / 2), missing, font=small, fill=DIM, anchor="mm")
             draw.rectangle([x, y, x + CELL - 1, y + CELL - 1], outline=edge, width=2)
             if note:
                 draw.text((x + CELL - 6, y + CELL - 6), note, font=small, fill=edge, anchor="rs")
