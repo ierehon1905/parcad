@@ -14,6 +14,7 @@ never printed, logged or written to a transcript.
 import json
 import pathlib
 import time
+import uuid
 import urllib.error
 import urllib.request
 
@@ -45,14 +46,17 @@ def as_openai_tools(listed):
     return out
 
 
-def post(url, key, body, timeout=300):
+def post(url, key, body, timeout=300, session=None):
     request = urllib.request.Request(
         url, data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}",
                  # Cloudflare in front of the gateway answers 1010 to a bare
                  # urllib client; a plain client name is enough and carries
                  # nothing about who is running it.
-                 "User-Agent": "parcad-bench/1.0", "Accept": "application/json"})
+                 "User-Agent": "parcad-bench/1.0", "Accept": "application/json",
+                 # The Go endpoint refuses a request with no session to route it
+                 # by: "missing x-opencode-session". One per trial.
+                 "x-opencode-session": session or uuid.uuid4().hex})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as reply:
             return json.loads(reply.read().decode())
@@ -67,6 +71,7 @@ def run(model, prompt, parcad, instructions=""):
     key = key_for(provider)
     url = f"{BASES.get(provider, BASES['opencode'])}/chat/completions"
     tools = as_openai_tools(parcad.request("tools/list", {}).get("tools", []))
+    session = uuid.uuid4().hex
     messages = []
     if instructions:
         messages.append({"role": "system", "content": instructions})
@@ -74,7 +79,8 @@ def run(model, prompt, parcad, instructions=""):
     lines = []
     final = ""
     for _ in range(MAX_STEPS):
-        reply = post(url, key, {"model": name, "messages": messages, "tools": tools})
+        reply = post(url, key, {"model": name, "messages": messages, "tools": tools},
+                     session=session)
         choice = (reply.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         calls = message.get("tool_calls") or []

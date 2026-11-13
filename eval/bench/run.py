@@ -52,7 +52,10 @@ def prompt_for(task, slug):
 def claude_run(model, cwd, text, url):
     (cwd / "mcp.json").write_text(json.dumps(
         {"mcpServers": {"parcad": {"type": "http", "url": url}}}))
-    args = ["claude", "-p", text, "--model", model,
+    # No settings at all: a trial must not inherit a CLAUDE.md, a memory
+    # directory or a Stop hook. The cwd is already outside the repository, which
+    # keeps the project ones out; this keeps the user's out too.
+    args = ["claude", "-p", text, "--model", model, "--setting-sources", "",
             "--output-format", "stream-json", "--verbose",
             "--mcp-config", str(cwd / "mcp.json"), "--strict-mcp-config",
             "--allowed-tools", ",".join(f"mcp__parcad__{t}" for t in TOOLS),
@@ -60,6 +63,20 @@ def claude_run(model, cwd, text, url):
     done = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
                           timeout=TIMEOUT_S, stdin=subprocess.DEVNULL)
     return done.stdout + done.stderr
+
+
+def gateway_run(model, cwd, text, url):
+    """A model the OpenCode gateway reaches, driven by our own tool loop.
+
+    `opencode run` (2.0.29) hangs as soon as any MCP server is in its config —
+    a remote one, a dead port and a local stdio command all alike, with nothing
+    reaching the socket — so its CLI cannot be the harness. gateway.py is.
+    """
+    import gateway
+    from mcp_client import Parcad
+    port = url.rsplit(":", 1)[1].split("/")[0]
+    lines, _ = gateway.run(model, text, Parcad(int(port)))
+    return "\n".join(json.dumps(line) for line in lines)
 
 
 def opencode_run(model, cwd, text, url):
@@ -113,11 +130,11 @@ def trial(run_dir, model, task, i, url, scratch):
     cwd.mkdir(parents=True)
     text = prompt_for(task, slug)
     (out / "prompt.md").write_text(text)
-    harness = "opencode" if "/" in model else "claude"
+    harness = "gateway" if "/" in model else "claude"
     t0 = time.time()
     timed_out = False
     try:
-        transcript = (opencode_run if harness == "opencode" else claude_run)(model, cwd, text, url)
+        transcript = (gateway_run if harness == "gateway" else claude_run)(model, cwd, text, url)
     except subprocess.TimeoutExpired as e:
         raw = e.stdout or b""
         transcript = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
@@ -135,7 +152,8 @@ def trial(run_dir, model, task, i, url, scratch):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run")
-    ap.add_argument("--models", required=True, help="comma separated; a name with / goes through opencode")
+    ap.add_argument("--models", required=True,
+                    help="comma separated; a name with / goes through the gateway loop")
     ap.add_argument("--tasks", default=",".join(sorted(p.stem for p in (HERE / "tasks").glob("*.md"))))
     ap.add_argument("--trials", type=int, default=2)
     ap.add_argument("--jobs", type=int, default=4)

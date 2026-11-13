@@ -178,22 +178,34 @@ class Measured:
         return at
 
     def _probe(self):
-        """One call per check, not one for the whole spec: past about a dozen
-        the reply budget drops the rest into `unlisted_rays` and the check
-        reads as refused (crates/parcad-host/src/service.rs)."""
+        """In small batches, because the reply budget drops what will not fit
+        into `unlisted_rays` (crates/parcad-host/src/service.rs) and a dropped
+        ray would read as a model's failure rather than ours. A short batch is
+        retried one at a time before anything is called refused."""
         points, rays = self._wanted_points()
-        got_points, got_rays = [None] * len(points), [None] * len(rays)
-        for _, (bank, start, stop) in self.index.items():
-            asked = (points if bank == "points" else rays)[start:stop]
-            args = {"points": asked} if bank == "points" else {"rays": asked}
-            report = self._call("probe_part", project=self.project, **args)
-            if not report:
-                continue
-            back = report.get("points" if bank == "points" else "rays", [])
-            if len(back) != stop - start:
-                continue
-            (got_points if bank == "points" else got_rays)[start:stop] = back
-        return got_points, got_rays
+        return self._bank("points", points), self._bank("rays", rays)
+
+    BATCH = 6
+
+    def _bank(self, kind, asked):
+        got = [None] * len(asked)
+        for start in range(0, len(asked), self.BATCH):
+            chunk = asked[start:start + self.BATCH]
+            back = self._probe_chunk(kind, chunk)
+            if back is None:
+                back = [(self._probe_chunk(kind, [one]) or [None])[0] for one in chunk]
+            got[start:start + len(chunk)] = back
+        return got
+
+    def _probe_chunk(self, kind, chunk):
+        report = self._call("probe_part", project=self.project, **{kind: chunk})
+        if not report:
+            return None
+        back = report.get(kind, [])
+        unlisted = report.get(f"unlisted_{kind}") or []
+        if len(back) != len(chunk) or unlisted:
+            return None
+        return back
 
     def _thin(self):
         floors = [c["min_mm"] for c in self.spec["checks"] if c["kind"] == "wall"]
