@@ -42,11 +42,23 @@ def font(size, bold=False):
     return ImageFont.load_default(size)
 
 
-def render_one(parcad, project, out):
+def render_one(parcad, project, out, pose=None, section=None):
+    """One iso view. A part whose point is hidden inside it, or only visible
+    once something moves, says so in its spec and every cell in that row is
+    drawn the same way."""
+    look = {"views": ["iso"], "image_size": 768}
+    if section:
+        look["section"] = section
     try:
-        built = parcad.call("evaluate_part", project=project, views=["iso"], image_size=768)
+        if pose:
+            built = parcad.call("evaluate_part", script=posed(project, pose), **look)
+        else:
+            built = parcad.call("evaluate_part", project=project, **look)
     except Refused:
-        return None
+        try:
+            built = parcad.call("evaluate_part", project=project, views=["iso"], image_size=768)
+        except Refused:
+            return None
     views = built.get("views") or []
     if not views or not views[0].get("path"):
         return None
@@ -55,6 +67,15 @@ def render_one(parcad, project, out):
         return None
     Image.open(source).convert("RGB").save(out)
     return out
+
+
+def posed(project, pose):
+    """The part with one body moved, for the picture only: a drawer shut inside
+    its frame is a featureless box."""
+    others = ", ".join(f"{b}: p.{b}" for b in pose["keep"])
+    by = ", ".join(str(v) for v in pose["translate"])
+    return (f'const p = importPart({json.dumps(project)});\n'
+            f'return {{ {others}, {pose["body"]}: p.{pose["body"]}.at({by}) }};\n')
 
 
 def main():
@@ -69,7 +90,12 @@ def main():
     shots.mkdir(exist_ok=True)
     parcad = Parcad(a.port)
     for spec in (HERE / "specs").glob("*.json"):
-        TITLES[spec.stem] = json.loads(spec.read_text())["title"]
+        d = json.loads(spec.read_text())
+        TITLES[spec.stem] = d["title"]
+        if d.get("grid_pose"):
+            POSE[spec.stem] = d["grid_pose"]
+        if d.get("grid_section"):
+            SECTION[spec.stem] = d["grid_section"]
 
     tasks = sorted({r["task"] for r in results}, key=lambda t: TASK_ORDER.index(t) if t in TASK_ORDER else 99)
     models = sorted({r["model"] for r in results})
@@ -81,12 +107,12 @@ def main():
     for (task, model), row in best.items():
         out = shots / f"{row['id']}.png"
         if not out.exists():
-            render_one(parcad, f"graded/{row['id']}", out)
+            render_one(parcad, f"graded/{row['id']}", out, POSE.get(task), SECTION.get(task))
 
     for task in tasks:                       # and parcad's own answer, as the first column
         out = shots / f"reference-{task}.png"
         if not out.exists():
-            render_one(parcad, f"graded/reference-{task}", out)
+            render_one(parcad, f"graded/reference-{task}", out, POSE.get(task), SECTION.get(task))
 
     columns = ["ParCAD's own"] + models
     footer = ("ParCAD model bench — one iso view per model per part, from the same "
@@ -149,9 +175,12 @@ def wrapped(text, f, room):
 
 
 TITLES = {}
+POSE = {}
+SECTION = {}
 
 TASK_ORDER = ["phone-stand", "wall-bracket", "cable-clip", "d-shaft-knob", "drawer-insert",
-              "pi-mount", "spool-holder", "hinged-box", "gear-pair", "coat-hook"]
+              "pi-mount", "spool-holder", "nut-pocket", "sliding-drawer", "hinged-box",
+              "gear-pair", "coat-hook"]
 
 if __name__ == "__main__":
     main()

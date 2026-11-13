@@ -137,5 +137,9 @@
       "says": "export_part writes the 3MF"
     }
   ],
-  "slug": "nut-pocket"
+  "slug": "nut-pocket",
+  "grid_section": {
+    "axis": "y",
+    "at_mm": 0
+  }
 }

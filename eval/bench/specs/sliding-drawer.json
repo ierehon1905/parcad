@@ -54,7 +54,8 @@
         "touching",
         "interfering"
       ],
-      "says": "measured, not counted on its own: where the 44 × 64 × 26 mm space ended up"
+      "says": "measured, not counted on its own: where the 44 × 64 × 26 mm space ended up",
+      "soft": true
     },
     {
       "id": "the-drawer-slides",
@@ -118,5 +119,16 @@
       "says": "export_part writes the 3MF"
     }
   ],
-  "slug": "sliding-drawer"
+  "slug": "sliding-drawer",
+  "grid_pose": {
+    "body": "drawer",
+    "keep": [
+      "frame"
+    ],
+    "translate": [
+      0,
+      45,
+      0
+    ]
+  }
 }

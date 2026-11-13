@@ -14,7 +14,8 @@ import pathlib
 import statistics
 
 ORDER = ["phone-stand", "wall-bracket", "cable-clip", "d-shaft-knob", "drawer-insert",
-         "pi-mount", "spool-holder", "hinged-box", "gear-pair", "coat-hook"]
+         "pi-mount", "spool-holder", "nut-pocket", "sliding-drawer", "hinged-box",
+         "gear-pair", "coat-hook"]
 
 
 def median(values):
