@@ -295,6 +295,8 @@ def run_check(check, m: Measured, reply_tail: str, slug: str):
         return done["ok"], (done["reply"].get("path") if done["ok"] else done["why"][:200])
     if kind == "motion":
         return motion_check(check, m)
+    if kind == "turned_pair":
+        return turned_pair(check, m)
     return probe_check(kind, check, m)
 
 
@@ -380,6 +382,33 @@ def motion_check(check, m):
         bites = [one.get("deepest_mm") for one in measured]
         ok = all(b is not None and b <= allowed for b in bites)
     return ok, detail or checks.get("verdict")
+
+
+def turned_pair(check, m):
+    """Can it turn? Rotate the model's own body about its axis and measure.
+
+    Taking the angle from the body the model placed, rather than from a
+    reference we orient ourselves, is what makes this independent of which way
+    round it chose to put the nut in.
+    """
+    missing = [b for b in (check["body"], check["against"]) if b not in m.bodies]
+    if missing:
+        return False, f"no body called {', '.join(missing)} ({', '.join(m.bodies) or 'none named'})"
+    # The part is turned under the body, not the body over the part: a shape the
+    # model already marked .reference() cannot be used to build another, and the
+    # relative pose is the same either way about the axis they share.
+    wrapper = (f'const p = importPart({json.dumps(m.project)});\n'
+               f'return {{ fixed: p.{check["body"]}, '
+               f'turned: p.{check["against"]}.rotate({json.dumps(check["about"])}, '
+               f'{-check["degrees"]}) }};\n')
+    built = m._call("evaluate_part", script=wrapper)
+    if built is None:
+        return False, "the part would not rebuild with the body turned"
+    for pair in built.get("between_bodies", []):
+        if {pair["a"], pair["b"]} == {"fixed", "turned"}:
+            return pair["verdict"] in check["verdicts"], \
+                {k: pair.get(k) for k in ("verdict", "clearance_mm", "interference_mm3")}
+    return False, "no pair came back"
 
 
 def probe_check(kind, check, m):

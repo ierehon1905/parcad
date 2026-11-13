@@ -1,0 +1,122 @@
+{
+  "title": "Sliding drawer",
+  "one_line": "a drawer that stays 0.25 mm clear of its frame over 60 mm of travel",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "two-pieces",
+      "kind": "bodies",
+      "min": 2,
+      "max": 2,
+      "says": "two bodies, frame and drawer"
+    },
+    {
+      "id": "frame-size",
+      "kind": "body_extents",
+      "body": "frame",
+      "extents": [
+        60.0,
+        80.0,
+        40.0
+      ],
+      "tol": 1.5,
+      "any_order": false,
+      "says": "the frame is 60 × 80 × 40 mm"
+    },
+    {
+      "id": "frame-on-the-bed",
+      "kind": "body_bound",
+      "body": "frame",
+      "axis": "z",
+      "side": "min",
+      "min": -0.05,
+      "max": 0.05,
+      "says": "the frame sits on the bed"
+    },
+    {
+      "id": "drawer-inside-the-frame",
+      "kind": "pair",
+      "a": "frame",
+      "b": "drawer",
+      "verdicts": [
+        "clear"
+      ],
+      "clearance_min": 0.2,
+      "clearance_max": 2.0,
+      "says": "shut, the drawer is clear of the frame and not jammed into it"
+    },
+    {
+      "id": "it-holds-something",
+      "kind": "fit",
+      "reference": "return box(44, 64, 26).at(0, 0, 20);",
+      "verdicts": [
+        "clear",
+        "touching",
+        "interfering"
+      ],
+      "says": "measured, not counted on its own: where the 44 × 64 × 26 mm space ended up"
+    },
+    {
+      "id": "the-drawer-slides",
+      "kind": "motion",
+      "bodies": [
+        "frame",
+        "drawer"
+      ],
+      "checks": [
+        {
+          "slides": {
+            "body": "drawer",
+            "along": "y",
+            "mm": [
+              0,
+              60
+            ]
+          },
+          "clearOf": [
+            "frame"
+          ],
+          "atLeast": 0.25
+        }
+      ],
+      "says": "pulled 60 mm open, the drawer never comes within 0.25 mm of the frame"
+    },
+    {
+      "id": "inside-is-hollow",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        25
+      ],
+      "medium": "void",
+      "says": "there is a space inside the drawer"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 1.0,
+      "soft": true,
+      "says": "recorded, not counted: this request names no minimum wall"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "allow_kinds": [
+        "pieces"
+      ],
+      "says": "parcad's print check does not fail it, loose pieces aside"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "sliding-drawer"
+}

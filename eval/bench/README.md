@@ -66,3 +66,16 @@ socket. A table that mixes them says which is which.
 **A failure of ours is not a result about a model.** A trial whose transport
 died, whose harness threw, or whose server was restarted under it is recorded
 as what it was.
+
+## One part that was written and withdrawn
+
+A snap latch — a hook on the lid catching a lip on the base — was written,
+specified and abandoned, and the reason is worth keeping. The check would have
+been `clearOf` through the swing and `catches … deeperThan 0.8` over the last
+few degrees, which is what the DSL offers and what the geometry wants. It
+cannot pass on rigid bodies: a hook deep enough to hold has to travel through
+the lip to get behind it, and a swept clearance check is right to refuse that.
+Real snaps work because the hook bends. Nothing here models a part bending, so
+the requirement is not expressible, and a spec no reference solution can meet
+is not a spec — it is a column of zeroes that would read as a finding about
+models.

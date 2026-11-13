@@ -1,0 +1,141 @@
+{
+  "title": "Captive nut pocket",
+  "one_line": "an M4 nut slides in, fits with 0.2 mm, and cannot turn",
+  "export": "3mf",
+  "checks": [
+    {
+      "id": "block-size",
+      "kind": "body_extents",
+      "body": "bracket",
+      "extents": [
+        50.0,
+        30.0,
+        10.0
+      ],
+      "tol": 1.0,
+      "any_order": false,
+      "says": "the bracket is 50 × 30 × 10 mm"
+    },
+    {
+      "id": "on-the-bed",
+      "kind": "body_bound",
+      "body": "bracket",
+      "axis": "z",
+      "side": "min",
+      "min": -0.05,
+      "max": 0.05,
+      "says": "it sits on the bed at z = 0"
+    },
+    {
+      "id": "the-nut-is-an-m4-nut",
+      "kind": "body_extents",
+      "body": "nut",
+      "extents": [
+        7.0,
+        7.0,
+        3.2
+      ],
+      "tol": 1.2,
+      "any_order": true,
+      "says": "the nut body really is a 7 mm across-flats, 3.2 mm thick M4 nut"
+    },
+    {
+      "id": "the-nut-fits",
+      "kind": "pair",
+      "a": "bracket",
+      "b": "nut",
+      "verdicts": [
+        "clear",
+        "touching"
+      ],
+      "clearance_max": 0.6,
+      "interference_max_mm3": 0.5,
+      "says": "the nut sits in its pocket without being cut into, with no more than 0.6 mm of slop"
+    },
+    {
+      "id": "the-nut-cannot-turn",
+      "kind": "turned_pair",
+      "body": "nut",
+      "against": "bracket",
+      "about": "z",
+      "degrees": 30,
+      "verdicts": [
+        "interfering"
+      ],
+      "says": "turned 30° about its own axis the nut runs into the pocket — the flats hold it"
+    },
+    {
+      "id": "the-nut-can-get-in",
+      "kind": "motion",
+      "bodies": [
+        "bracket",
+        "nut"
+      ],
+      "checks": [
+        {
+          "slides": {
+            "body": "nut",
+            "along": "y",
+            "mm": [
+              0,
+              30
+            ]
+          },
+          "clearOf": [
+            "bracket"
+          ],
+          "atLeast": 0.05
+        }
+      ],
+      "says": "the nut slides out of its pocket along +Y without touching: the pocket is open at the front"
+    },
+    {
+      "id": "bolt-hole",
+      "kind": "hole",
+      "at": [
+        0,
+        0,
+        2
+      ],
+      "along": "z",
+      "across": "x",
+      "clear_to": 1.5,
+      "solid_at": 2.6,
+      "says": "a Ø4.5 mm bolt hole up the Z axis"
+    },
+    {
+      "id": "the-hole-reaches-the-nut",
+      "kind": "point",
+      "at": [
+        0,
+        0,
+        3.5
+      ],
+      "medium": "void",
+      "says": "the hole reaches the pocket rather than stopping short"
+    },
+    {
+      "id": "min-wall",
+      "kind": "wall",
+      "min_mm": 1.0,
+      "soft": true,
+      "says": "recorded, not counted: this request names no minimum wall"
+    },
+    {
+      "id": "printable",
+      "kind": "print",
+      "verdicts": [
+        "passed",
+        "flagged"
+      ],
+      "says": "parcad's print check does not fail it"
+    },
+    {
+      "id": "exports",
+      "kind": "export",
+      "format": "3mf",
+      "says": "export_part writes the 3MF"
+    }
+  ],
+  "slug": "nut-pocket"
+}
