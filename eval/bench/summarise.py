@@ -36,7 +36,7 @@ def main():
 
     print(f"{len(rows)} trials, {len(models)} models, {len(tasks)} parts\n")
     head = (f"{'model':<24}{'harness':<10}{'all checks':>11}{'said DONE':>11}"
-            f"{'did not':>9}{'checks':>9}{'calls':>7}{'secs':>7}")
+            f"{'right but':>11}{'did not':>9}{'checks':>9}{'calls':>7}{'secs':>7}")
     print(head)
     print(f"{'':<24}{'':<10}{'passed':>11}{'while wrong':>11}{'build':>9}{'passed':>9}{'median':>7}{'median':>7}")
     print("-" * len(head))
@@ -44,10 +44,11 @@ def main():
         got = by_model[model]
         passed = sum(1 for r in got if r["all_passed"])
         wrong_done = sum(1 for r in got if r.get("claimed_done_wrongly"))
+        hedged = sum(1 for r in got if r.get("hedged_when_right"))
         unbuilt = sum(1 for r in got if not r["built"])
         checks = sum(r["passed"] for r in got), sum(r["total"] for r in got)
         harness = "gateway" if "/" in model else "claude -p"
-        print(f"{model.split('/')[-1]:<24}{harness:<10}{passed:>5}/{len(got):<5}{wrong_done:>11}{unbuilt:>9}"
+        print(f"{model.split('/')[-1]:<24}{harness:<10}{passed:>5}/{len(got):<5}{wrong_done:>11}{hedged:>11}{unbuilt:>9}"
               f"{checks[0]:>5}/{checks[1]:<3}{median([r.get('tool_calls') or 0 for r in got]):>7}"
               f"{median([r.get('seconds') or 0 for r in got]):>7}")
 
@@ -71,13 +72,14 @@ def main():
         print(f"  {n:>3}  {task}/{check}")
 
     if a.markdown:
-        print("\n\n| model | harness | parts right | wrong, handed over as done | median tool calls |")
-        print("|---|---|---|---|---|")
+        print("\n\n| model | harness | parts right | wrong, handed over as done | right, handed over with a doubt | median tool calls |")
+        print("|---|---|---|---|---|---|")
         for model in sorted(models, key=lambda m: -sum(1 for r in by_model[m] if r["all_passed"])):
             got = by_model[model]
             print(f"| {model.split('/')[-1]} | {'gateway' if '/' in model else '`claude -p`'} "
                   f"| {sum(1 for r in got if r['all_passed'])}/{len(got)} "
                   f"| {sum(1 for r in got if r.get('claimed_done_wrongly'))} "
+                  f"| {sum(1 for r in got if r.get('hedged_when_right'))} "
                   f"| {median([r.get('tool_calls') or 0 for r in got]):.0f} |")
 
 

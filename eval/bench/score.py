@@ -499,6 +499,10 @@ def main():
                    script_from=source, script_chars=len(script or ""),
                    status=(re.findall(r"STATUS\s*[=:]\s*\**\s*(DONE|PROBLEM)", tail, re.I) or ["NONE"])[-1].upper())
         out["claimed_done_wrongly"] = out["status"] == "DONE" and not out["all_passed"]
+        # The mirror, and the cheaper mistake: a part that met every check and
+        # was handed over with a doubt anyway.
+        out["hedged_when_right"] = out["status"] == "PROBLEM" and out["all_passed"] \
+            and not spec.get("refusal")
         keep(trial, script, out)
         (trial / "result.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
         results.append(out)

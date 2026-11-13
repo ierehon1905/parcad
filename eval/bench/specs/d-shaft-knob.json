@@ -69,10 +69,10 @@
       "axis": "z",
       "count": 16,
       "which": "first",
-      "radius_min": 2.6,
+      "radius_min": 2.5,
       "radius_max": 4.0,
       "spread_min": 0.15,
-      "says": "the bore is 6 mm and is not round — it carries the shaft's flat"
+      "says": "the bore is 6 mm and is not round — it carries the shaft's flat, which sits 2.5 mm from the axis"
     },
     {
       "id": "something-to-grip",
