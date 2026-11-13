@@ -27,8 +27,9 @@ PASS = (90, 190, 120)
 FAIL = (214, 93, 93)
 CELL = 240
 PAD = 10
-LEFT = 170
+LEFT = 180
 TOP = 64
+FOOT = 30
 
 
 def font(size, bold=False):
@@ -67,6 +68,8 @@ def main():
     shots = run / "renders"
     shots.mkdir(exist_ok=True)
     parcad = Parcad(a.port)
+    for spec in (HERE / "specs").glob("*.json"):
+        TITLES[spec.stem] = json.loads(spec.read_text())["title"]
 
     tasks = sorted({r["task"] for r in results}, key=lambda t: TASK_ORDER.index(t) if t in TASK_ORDER else 99)
     models = sorted({r["model"] for r in results})
@@ -86,20 +89,24 @@ def main():
             render_one(parcad, f"graded/reference-{task}", out)
 
     columns = ["ParCAD's own"] + models
-    width = LEFT + len(columns) * (CELL + PAD) + PAD
-    height = TOP + len(tasks) * (CELL + PAD) + PAD + 24
+    footer = ("ParCAD model bench — one iso view per model per part, from the same "
+              "evaluate_part call; a green edge passed every hidden check")
+    small = font(13)
+    width = max(LEFT + len(columns) * (CELL + PAD) + PAD,
+                PAD * 2 + int(small.getlength(footer)))
+    height = TOP + len(tasks) * (CELL + PAD) + PAD + FOOT
     sheet = Image.new("RGB", (width, height), BG)
     draw = ImageDraw.Draw(sheet)
     head = font(15, bold=True)
     side = font(15, bold=True)
-    small = font(13)
     for i, name in enumerate(columns):
         x = LEFT + i * (CELL + PAD)
         label = name.split("/")[-1]
         draw.text((x + CELL / 2, TOP - 34), label[:26], font=head, fill=INK, anchor="mm")
     for j, task in enumerate(tasks):
         y = TOP + j * (CELL + PAD)
-        draw.text((PAD, y + CELL / 2), task.replace("-", "\n"), font=side, fill=INK, anchor="lm")
+        draw.text((PAD, y + CELL / 2), wrapped(TITLES.get(task, task), side, LEFT - 2 * PAD),
+                  font=side, fill=INK, anchor="lm")
         for i, name in enumerate(columns):
             x = LEFT + i * (CELL + PAD)
             if i == 0:
@@ -118,14 +125,26 @@ def main():
             draw.rectangle([x, y, x + CELL - 1, y + CELL - 1], outline=edge, width=2)
             if note:
                 draw.text((x + CELL - 6, y + CELL - 6), note, font=small, fill=edge, anchor="rs")
-    draw.text((PAD, height - 16),
-              "ParCAD model bench — one iso view per model per part, from the same "
-              "evaluate_part call; green passed every hidden check",
-              font=small, fill=DIM, anchor="ls")
+    draw.text((PAD, height - 10), footer, font=small, fill=DIM, anchor="ls")
     out = pathlib.Path(a.out) if a.out else run / "grid.png"
     sheet.save(out)
     print(out)
 
+
+def wrapped(text, f, room):
+    """Break on spaces only, so a part's name never splits mid-word."""
+    lines, line = [], ""
+    for word in text.split():
+        trial = f"{line} {word}".strip()
+        if line and f.getlength(trial) > room:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    return "\n".join(lines + [line])
+
+
+TITLES = {}
 
 TASK_ORDER = ["phone-stand", "wall-bracket", "cable-clip", "d-shaft-knob", "drawer-insert",
               "pi-mount", "spool-holder", "hinged-box", "gear-pair", "coat-hook"]

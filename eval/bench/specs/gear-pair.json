@@ -127,7 +127,8 @@
           "atLeast": 0.0
         }
       ],
-      "says": "turned through one tooth at a 2:1 ratio, the teeth never run into each other"
+      "says": "turned through one tooth at a 2:1 ratio, the teeth never bite into each other — touching at 0 mm is a pair with no backlash, not a jam",
+      "tolerance_mm": 0.05
     },
     {
       "id": "printable",

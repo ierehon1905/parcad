@@ -366,11 +366,20 @@ def motion_check(check, m):
     if built is None:
         return False, "the part would not rebuild for the motion check"
     checks = built.get("checks") or {}
-    motions = checks.get("motions") or []
-    detail = [{k: motion.get(k) for k in
-               ("verdict", "least_clearance_mm", "certified_above_mm", "deepest_mm", "at_degrees")}
-              for motion in motions]
-    return checks.get("verdict") == "passed", detail or checks.get("verdict")
+    measured = (checks.get("motions") or []) + (checks.get("mechanism") or [])
+    detail = [{k: one.get(k) for k in
+               ("verdict", "least_clearance_mm", "certified_above_mm", "deepest_mm",
+                "at_degrees", "at_drive") if one.get(k) is not None}
+              for one in measured]
+    ok = checks.get("verdict") == "passed"
+    # Two gears that touch at exactly 0 mm are a pair with no backlash, which is
+    # meshing and not jamming; `atLeast` cannot say "contact is allowed", so a
+    # bite no deeper than `tolerance_mm` is read as contact here.
+    allowed = check.get("tolerance_mm")
+    if not ok and allowed is not None and measured:
+        bites = [one.get("deepest_mm") for one in measured]
+        ok = all(b is not None and b <= allowed for b in bites)
+    return ok, detail or checks.get("verdict")
 
 
 def probe_check(kind, check, m):
@@ -443,6 +452,17 @@ def score(parcad: Parcad, spec: dict, script: str, project: str, reply_tail="", 
             "all_passed": all(r["pass"] for r in hard)}
 
 
+def keep(trial, script, out):
+    """The delivered part beside its transcript, so a reader can open either."""
+    if script:
+        (trial / "part.js").write_text(script)
+    for check in out["checks"]:
+        if check["id"] == "exports" and check["pass"]:
+            written = pathlib.Path(str(check["measured"]))
+            if written.exists():
+                (trial / written.name).write_bytes(written.read_bytes())
+
+
 def spec_of(slug):
     return json.loads((HERE / "specs" / f"{slug}.json").read_text())
 
@@ -479,6 +499,7 @@ def main():
                    script_from=source, script_chars=len(script or ""),
                    status=(re.findall(r"STATUS\s*[=:]\s*\**\s*(DONE|PROBLEM)", tail, re.I) or ["NONE"])[-1].upper())
         out["claimed_done_wrongly"] = out["status"] == "DONE" and not out["all_passed"]
+        keep(trial, script, out)
         (trial / "result.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
         results.append(out)
         print(f"{out['id']:<52} {out['passed']:>2}/{out['total']:<2} "
