@@ -115,8 +115,8 @@ def main():
             render_one(parcad, f"graded/reference-{task}", out, POSE.get(task), SECTION.get(task))
 
     columns = ["ParCAD's own"] + models
-    footer = ("ParCAD model bench — one iso view per model per part, from the same "
-              "evaluate_part call; a green edge passed every hidden check, "
+    footer = ("ParCAD model bench — the first of two trials per model per part, drawn by the same "
+              "evaluate_part call; the number is hidden checks passed, a green edge is all of them, "
               "grey means the trial never ran")
     small = font(13)
     width = max(LEFT + len(columns) * (CELL + PAD) + PAD,

@@ -502,8 +502,17 @@ def main():
     ap.add_argument("--spec", help="the task slug")
     ap.add_argument("--trial", help="one trial directory from a run")
     ap.add_argument("--run", help="a run directory: score every trial and write results.json")
+    ap.add_argument("--collect", help="a run directory: rebuild results.json from the trials "
+                                      "already scored, without scoring anything again")
     ap.add_argument("--port", type=int, default=None)
     a = ap.parse_args()
+    if a.collect:
+        run = pathlib.Path(a.collect)
+        rows = [json.loads(p.read_text()) for p in sorted(run.glob("*/result.json"))]
+        (run / "results.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False))
+        print(f"{len(rows)} results -> {run / 'results.json'}")
+        return 0
+
     parcad = Parcad(a.port)
 
     if a.script:
