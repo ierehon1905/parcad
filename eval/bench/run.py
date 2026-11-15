@@ -34,8 +34,14 @@ TOOLS = [
 # A deny list is wrong by default — every built-in the CLI gains is allowed
 # until it is named here (field/README.md, "Why some tools are denied").
 DENY = ("Bash,Read,Write,Edit,Grep,Glob,WebFetch,WebSearch,Task,Agent,Skill,Monitor,"
-        "NotebookEdit,CronCreate,RemoteTrigger,TaskCreate,TaskStop,SendMessage,Artifact,"
-        "EnterWorktree,ExitWorktree,ExitPlanMode,TodoWrite,KillShell,BashOutput,Workflow")
+        "NotebookEdit,CronCreate,CronDelete,CronList,RemoteTrigger,TaskCreate,TaskStop,"
+        "SendMessage,Artifact,EnterWorktree,ExitWorktree,ExitPlanMode,TodoWrite,KillShell,"
+        "BashOutput,Workflow,ListAgents,ListMcpResourcesTool,ReadMcpResourceTool,"
+        "ReadMcpResourceDirTool,DesignSync,PushNotification,ScheduleWakeup,ReportFindings")
+# ListAgents was the one that mattered: its reply lists every other Claude
+# session on the machine by title, and thirteen trials called it and put
+# somebody's unrelated work in a transcript meant to be published. Only
+# ToolSearch is left, because the CLI defers MCP tools behind it.
 TIMEOUT_S = 1800
 PREAMBLE = "Use the parcad MCP tools for this.\n\n"
 
