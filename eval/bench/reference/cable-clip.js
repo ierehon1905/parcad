@@ -12,4 +12,6 @@ const bore = cylinder(R, 16).rotate("y", 90).at(0, 0, AXIS);
 const slot = box(16, MOUTH, 7).at(0, 0, 6.5);
 const screw = cylinder(clearance("M3") / 2, 3 * BASE).at(0, 0, BASE / 2);
 return plate.union(stem, collar)
-  .chamfer({ curve: "circle", adjacentTo: { faceNormal: "+x" } }, 0.5).cut(bore, slot, screw);
+  .chamfer({ curve: "circle", adjacentTo: { faceNormal: "+x" } }, 0.6)
+  .chamfer({ curve: "circle", adjacentTo: { faceNormal: "-x" } }, 0.6)
+  .cut(bore, slot, screw);

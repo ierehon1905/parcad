@@ -109,15 +109,13 @@ def main():
         if not out.exists():
             render_one(parcad, f"graded/{row['id']}", out, POSE.get(task), SECTION.get(task))
 
-    for task in tasks:                       # and parcad's own answer, as the first column
-        out = shots / f"reference-{task}.png"
-        if not out.exists():
-            render_one(parcad, f"graded/reference-{task}", out, POSE.get(task), SECTION.get(task))
-
-    columns = ["ParCAD's own"] + models
+    # Models only. The reference solutions prove the specs are meetable, which
+    # is a fact about the benchmark; in a row beside the models they read as
+    # ParCAD's entry in a contest it is not in.
+    columns = list(models)
     footer = ("ParCAD model bench — the first of two trials per model per part, drawn by the same "
-              "evaluate_part call; the number is hidden checks passed, a green edge is all of them, "
-              "grey means the trial never ran")
+              "evaluate_part call; the number is hidden checks passed out of that part's spec, "
+              "a green edge is all of them, grey means the trial never ran")
     small = font(13)
     width = max(LEFT + len(columns) * (CELL + PAD) + PAD,
                 PAD * 2 + int(small.getlength(footer)))
@@ -136,12 +134,8 @@ def main():
                   font=side, fill=INK, anchor="lm")
         for i, name in enumerate(columns):
             x = LEFT + i * (CELL + PAD)
-            if i == 0:
-                shot = shots / f"reference-{task}.png"
-                edge = PASS
-                note = ""
-            else:
-                row = best.get((task, name))
+            row = best.get((task, name))
+            if True:
                 shot = shots / f"{row['id']}.png" if row else None
                 # A cell with no trial never ran — a rate limit, an outage — and
                 # must not read as a part that failed.
@@ -150,7 +144,7 @@ def main():
             if shot and shot.exists():
                 sheet.paste(Image.open(shot).resize((CELL, CELL), Image.LANCZOS), (x, y))
             else:
-                missing = "not run" if (i and best.get((task, name)) is None) else "did not build"
+                missing = "not run" if best.get((task, name)) is None else "did not build"
                 draw.text((x + CELL / 2, y + CELL / 2), missing, font=small, fill=DIM, anchor="mm")
             draw.rectangle([x, y, x + CELL - 1, y + CELL - 1], outline=edge, width=2)
             if note:

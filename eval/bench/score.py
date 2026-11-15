@@ -32,25 +32,41 @@ EXPORTS = pathlib.Path(os.environ.get("PARCAD_EXPORT_DIR", ""))
 # ---------------------------------------------------------------- the part
 
 def script_of_trial(trial: pathlib.Path, parcad: Parcad, slug: str):
-    """The part a trial delivered, and where it was found.
+    """The part a trial delivered, read from the transcript and nothing else.
 
-    The saved project first — that is what the user would open — and the
-    transcript's last script that built when nothing was saved, so a part
-    refused at the door is still measured rather than scored as nothing.
+    The last script the model sent to save_project is what it delivered; with
+    nothing saved — the door refuses a part that fails its own checks — the
+    last script it sent to any build tool is, so a refused part is measured
+    rather than scored as nothing.
+
+    This used to ask the server for the saved project first. That makes a
+    score depend on a folder outside the run: delete it and the scorer quietly
+    measures an earlier script from the same transcript, which is how eight
+    phone stands came to be re-scored against parts their models had already
+    moved on from. The transcript is the artefact; it travels with the run.
     """
-    meta = json.loads((trial / "trial.json").read_text())
-    try:
-        saved = parcad.call("read_project", name=meta["part"])
-        if saved.get("script"):
-            return saved["script"], "saved"
-    except Refused:
-        pass
-    last = None
+    saved = last = None
+    edits = []
     for call in tool_calls(trial / "transcript.jsonl"):
+        name = call["name"]
         script = call["arguments"].get("script")
         if isinstance(script, str) and "return" in script:
             last = script
-    return last, ("transcript" if last else "none")
+            if name.endswith("save_project"):
+                saved, edits = script, []
+            continue
+        # edit_part writes the project too, and carries its change as
+        # { old, new } rather than as a script: replay them onto the saved
+        # text or the reconstruction stops at the last whole script sent.
+        if name.endswith("edit_part") and call["arguments"].get("edits"):
+            edits.extend(call["arguments"]["edits"])
+    if saved:
+        for edit in edits:
+            before, after = edit.get("old"), edit.get("new")
+            if isinstance(before, str) and isinstance(after, str) and before in saved:
+                saved = saved.replace(before, after, 1)
+        return saved, "saved"
+    return last, ("built" if last else "none")
 
 
 def tool_calls(path: pathlib.Path):
@@ -305,6 +321,8 @@ def run_check(check, m: Measured, reply_tail: str, slug: str):
         return motion_check(check, m)
     if kind == "turned_pair":
         return turned_pair(check, m)
+    if kind == "plug":
+        return plug_check(check, m)
     return probe_check(kind, check, m)
 
 
@@ -390,6 +408,36 @@ def motion_check(check, m):
         bites = [one.get("deepest_mm") for one in measured]
         ok = all(b is not None and b <= allowed for b in bites)
     return ok, detail or checks.get("verdict")
+
+
+def plug_check(check, m):
+    """Can the cable actually go in?
+
+    The port is on the phone's bottom face, and where that face is follows from
+    the body the model placed: its bounding box's centre, back half the phone's
+    length along the lean the request fixes. A plug is laid in from there and
+    measured against the part. The stand that passes this one has somewhere for
+    the plug to live; a slot cut in a lip with the phone sitting on the base
+    does not.
+    """
+    centre = m.centre(check["body"])
+    if centre is None:
+        return False, f"no body called {check['body']} ({', '.join(m.bodies) or 'none named'})"
+    lean = math.radians(check["lean_deg"])
+    up = (0.0, -math.sin(lean), math.cos(lean))
+    half = check["length_mm"] / 2
+    foot = [centre[i] - half * up[i] for i in range(3)]
+    w, t, deep = check["size"]
+    at = [foot[i] - (deep / 2 + 0.5) * up[i] for i in range(3)]
+    reference = (f'return box({w}, {t}, {deep}).rotate("x", {check["lean_deg"]})'
+                 f'.at({at[0]:.3f}, {at[1]:.3f}, {at[2]:.3f});')
+    report = m.fit(reference)
+    if report is None:
+        return False, "check_fit was refused"
+    ok = report["verdict"] in check["verdicts"]
+    return ok, {"verdict": report.get("verdict"),
+                "interference_mm3": report.get("interference_mm3"),
+                "clearance_mm": report.get("clearance_mm")}
 
 
 def turned_pair(check, m):
@@ -491,7 +539,7 @@ def score(parcad: Parcad, spec: dict, script: str, project: str, reply_tail="", 
 
 def keep(trial, script, out):
     """The delivered part beside its transcript, so a reader can open either."""
-    if script:
+    if script and not (trial / "part.js").exists():
         (trial / "part.js").write_text(script)
     for check in out["checks"]:
         if check["id"] == "exports" and check["pass"]:

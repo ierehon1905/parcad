@@ -56,6 +56,22 @@
       "says": "the stand meets the phone without cutting into it"
     },
     {
+      "id": "the-cable-can-plug-in",
+      "kind": "plug",
+      "body": "phone",
+      "lean_deg": 20,
+      "length_mm": 160,
+      "size": [
+        13.0,
+        9.0,
+        22.0
+      ],
+      "verdicts": [
+        "clear"
+      ],
+      "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in"
+    },
+    {
       "id": "min-wall",
       "kind": "wall",
       "min_mm": 1.5,

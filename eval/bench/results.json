@@ -102,7 +102,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 1.6
    }
@@ -225,7 +225,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 0.12
    }
@@ -350,7 +350,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -475,7 +475,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -598,7 +598,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -721,7 +721,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.05
    }
@@ -846,7 +846,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -971,7 +971,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.07
    }
@@ -1094,7 +1094,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-gemini-4-argon-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-gemini-4-argon-1.3mf",
     "soft": false,
     "seconds": 2.36
    }
@@ -1217,7 +1217,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-gemini-4-argon-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-gemini-4-argon-2.3mf",
     "soft": false,
     "seconds": 0.09
    }
@@ -1342,7 +1342,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-gpt-6-luna-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-gpt-6-luna-1.3mf",
     "soft": false,
     "seconds": 0.0
    }
@@ -1369,9 +1369,9 @@
   "size": [
    14.0,
    16.0,
-   14.345
+   14.0
   ],
-  "volume_mm3": 1365.379,
+  "volume_mm3": 2646.827,
   "bodies": 1,
   "checks": [
    {
@@ -1394,7 +1394,7 @@
     "id": "height",
     "says": "no taller than 16 mm",
     "pass": true,
-    "measured": 14.345,
+    "measured": 14.0,
     "soft": false,
     "seconds": 0.0
    },
@@ -1431,8 +1431,8 @@
     "says": "a Ø5 mm cable lies in it without being cut into",
     "pass": true,
     "measured": {
-     "verdict": "clear",
-     "clearance_mm": 0.04999999999999831,
+     "verdict": "touching",
+     "clearance_mm": 8.881784197001252e-16,
      "interference_mm3": 0.0
     },
     "soft": false,
@@ -1443,8 +1443,8 @@
     "says": "nothing thinner than 1.6 mm",
     "pass": true,
     "measured": {
-     "thinnest_mm": 1.692,
-     "kind": "feather"
+     "thinnest_mm": 2.0,
+     "kind": "wall"
     },
     "soft": false,
     "seconds": 0.0
@@ -1482,7 +1482,7 @@
   "seconds": 245,
   "tool_calls": 16,
   "script_from": "saved",
-  "script_chars": 635,
+  "script_chars": 579,
   "status": "DONE",
   "claimed_done_wrongly": false,
   "hedged_when_right": false
@@ -1590,7 +1590,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "cable-clip-grok-4-7-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/cable-clip-grok-4-7-2.3mf",
     "soft": false,
     "seconds": 2.68
    }
@@ -2139,7 +2139,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "d-shaft-knob-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/d-shaft-knob-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.16
    }
@@ -2272,7 +2272,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "d-shaft-knob-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/d-shaft-knob-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 0.73
    }
@@ -2405,7 +2405,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "d-shaft-knob-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/d-shaft-knob-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -2538,7 +2538,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "d-shaft-knob-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/d-shaft-knob-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -2671,7 +2671,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "d-shaft-knob-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/d-shaft-knob-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -2804,7 +2804,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "d-shaft-knob-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/d-shaft-knob-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -2937,7 +2937,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "d-shaft-knob-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/d-shaft-knob-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.1
    }
@@ -3070,7 +3070,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "d-shaft-knob-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/d-shaft-knob-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.1
    }
@@ -3220,7 +3220,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "drawer-insert-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/drawer-insert-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -3370,7 +3370,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "drawer-insert-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/drawer-insert-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -3520,7 +3520,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "drawer-insert-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/drawer-insert-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -3670,7 +3670,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "drawer-insert-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/drawer-insert-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -3820,7 +3820,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "drawer-insert-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/drawer-insert-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -3970,7 +3970,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "drawer-insert-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/drawer-insert-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -4120,7 +4120,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "drawer-insert-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/drawer-insert-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -4270,7 +4270,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "drawer-insert-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/drawer-insert-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -4409,7 +4409,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "gear-pair-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/gear-pair-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.4
    }
@@ -4548,7 +4548,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "gear-pair-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/gear-pair-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 0.39
    }
@@ -4686,7 +4686,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "gear-pair-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/gear-pair-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.09
    }
@@ -4824,7 +4824,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "gear-pair-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/gear-pair-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.09
    }
@@ -4963,7 +4963,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "gear-pair-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/gear-pair-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.37
    }
@@ -5102,7 +5102,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "gear-pair-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/gear-pair-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.37
    }
@@ -5241,7 +5241,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "gear-pair-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/gear-pair-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.08
    }
@@ -5380,7 +5380,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "gear-pair-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/gear-pair-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.08
    }
@@ -5534,7 +5534,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "hinged-box-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/hinged-box-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.12
    }
@@ -5691,7 +5691,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "hinged-box-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/hinged-box-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 1.03
    }
@@ -5839,7 +5839,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "hinged-box-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/hinged-box-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 4.68
    }
@@ -6145,7 +6145,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "hinged-box-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/hinged-box-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.6
    }
@@ -6299,7 +6299,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "hinged-box-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/hinged-box-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.1
    }
@@ -6453,7 +6453,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "hinged-box-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/hinged-box-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.09
    }
@@ -6611,7 +6611,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "hinged-box-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/hinged-box-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.5
    }
@@ -6762,7 +6762,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "nut-pocket-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/nut-pocket-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -6913,7 +6913,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "nut-pocket-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/nut-pocket-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 1.16
    }
@@ -7063,7 +7063,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "nut-pocket-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/nut-pocket-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -7214,7 +7214,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "nut-pocket-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/nut-pocket-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -7365,7 +7365,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "nut-pocket-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/nut-pocket-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -7516,7 +7516,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "nut-pocket-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/nut-pocket-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -7667,7 +7667,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "nut-pocket-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/nut-pocket-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -7818,7 +7818,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "nut-pocket-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/nut-pocket-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -7899,6 +7899,18 @@
     "seconds": 0.0
    },
    {
+    "id": "the-cable-can-plug-in",
+    "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in",
+    "pass": true,
+    "measured": {
+     "verdict": "clear",
+     "interference_mm3": 0.0,
+     "clearance_mm": 5.61971682667423
+    },
+    "soft": false,
+    "seconds": 0.01
+   },
+   {
     "id": "min-wall",
     "says": "nothing thinner than 1.5 mm",
     "pass": true,
@@ -7930,8 +7942,8 @@
     "seconds": 0.03
    }
   ],
-  "passed": 8,
-  "total": 8,
+  "passed": 9,
+  "total": 9,
   "all_passed": true,
   "id": "phone-stand-claude-fable-5-2-1",
   "task": "phone-stand",
@@ -8006,6 +8018,18 @@
     "seconds": 0.0
    },
    {
+    "id": "the-cable-can-plug-in",
+    "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in",
+    "pass": true,
+    "measured": {
+     "verdict": "clear",
+     "interference_mm3": 0.0,
+     "clearance_mm": 13.50276074555433
+    },
+    "soft": false,
+    "seconds": 0.01
+   },
+   {
     "id": "min-wall",
     "says": "nothing thinner than 1.5 mm",
     "pass": true,
@@ -8040,8 +8064,8 @@
     "seconds": 0.05
    }
   ],
-  "passed": 8,
-  "total": 8,
+  "passed": 9,
+  "total": 9,
   "all_passed": true,
   "id": "phone-stand-claude-fable-5-2-2",
   "task": "phone-stand",
@@ -8116,6 +8140,18 @@
     "seconds": 0.0
    },
    {
+    "id": "the-cable-can-plug-in",
+    "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in",
+    "pass": false,
+    "measured": {
+     "verdict": "interfering",
+     "interference_mm3": 22.631559796152345,
+     "clearance_mm": null
+    },
+    "soft": false,
+    "seconds": 0.02
+   },
+   {
     "id": "min-wall",
     "says": "nothing thinner than 1.5 mm",
     "pass": true,
@@ -8148,8 +8184,8 @@
    }
   ],
   "passed": 8,
-  "total": 8,
-  "all_passed": true,
+  "total": 9,
+  "all_passed": false,
   "id": "phone-stand-claude-haiku-5-5-1",
   "task": "phone-stand",
   "model": "claude-haiku-5-5",
@@ -8159,7 +8195,7 @@
   "script_from": "saved",
   "script_chars": 711,
   "status": "DONE",
-  "claimed_done_wrongly": false,
+  "claimed_done_wrongly": true,
   "hedged_when_right": false
  },
  {
@@ -8223,6 +8259,18 @@
     "seconds": 0.0
    },
    {
+    "id": "the-cable-can-plug-in",
+    "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in",
+    "pass": true,
+    "measured": {
+     "verdict": "clear",
+     "interference_mm3": 0.0,
+     "clearance_mm": 15.862381958980173
+    },
+    "soft": false,
+    "seconds": 0.01
+   },
+   {
     "id": "min-wall",
     "says": "nothing thinner than 1.5 mm",
     "pass": true,
@@ -8254,8 +8302,8 @@
     "seconds": 0.03
    }
   ],
-  "passed": 8,
-  "total": 8,
+  "passed": 9,
+  "total": 9,
   "all_passed": true,
   "id": "phone-stand-claude-haiku-5-5-2",
   "task": "phone-stand",
@@ -8330,6 +8378,18 @@
     "seconds": 0.0
    },
    {
+    "id": "the-cable-can-plug-in",
+    "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in",
+    "pass": false,
+    "measured": {
+     "verdict": "interfering",
+     "interference_mm3": 52.93793714811598,
+     "clearance_mm": null
+    },
+    "soft": false,
+    "seconds": 0.02
+   },
+   {
     "id": "min-wall",
     "says": "nothing thinner than 1.5 mm",
     "pass": true,
@@ -8362,8 +8422,8 @@
    }
   ],
   "passed": 8,
-  "total": 8,
-  "all_passed": true,
+  "total": 9,
+  "all_passed": false,
   "id": "phone-stand-claude-opus-5-5-1",
   "task": "phone-stand",
   "model": "claude-opus-5-5",
@@ -8373,7 +8433,7 @@
   "script_from": "saved",
   "script_chars": 2569,
   "status": "DONE",
-  "claimed_done_wrongly": false,
+  "claimed_done_wrongly": true,
   "hedged_when_right": false
  },
  {
@@ -8437,6 +8497,18 @@
     "seconds": 0.0
    },
    {
+    "id": "the-cable-can-plug-in",
+    "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in",
+    "pass": true,
+    "measured": {
+     "verdict": "clear",
+     "interference_mm3": 0.0,
+     "clearance_mm": 6.247154241366788
+    },
+    "soft": false,
+    "seconds": 0.01
+   },
+   {
     "id": "min-wall",
     "says": "nothing thinner than 1.5 mm",
     "pass": true,
@@ -8468,8 +8540,8 @@
     "seconds": 0.02
    }
   ],
-  "passed": 8,
-  "total": 8,
+  "passed": 9,
+  "total": 9,
   "all_passed": true,
   "id": "phone-stand-claude-opus-5-5-2",
   "task": "phone-stand",
@@ -8544,6 +8616,18 @@
     "seconds": 0.0
    },
    {
+    "id": "the-cable-can-plug-in",
+    "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in",
+    "pass": false,
+    "measured": {
+     "verdict": "interfering",
+     "interference_mm3": 498.0351975187264,
+     "clearance_mm": null
+    },
+    "soft": false,
+    "seconds": 0.02
+   },
+   {
     "id": "min-wall",
     "says": "nothing thinner than 1.5 mm",
     "pass": true,
@@ -8574,12 +8658,12 @@
     "pass": true,
     "measured": "phone-stand-claude-sonnet-5-5-1.3mf",
     "soft": false,
-    "seconds": 0.04
+    "seconds": 0.03
    }
   ],
   "passed": 8,
-  "total": 8,
-  "all_passed": true,
+  "total": 9,
+  "all_passed": false,
   "id": "phone-stand-claude-sonnet-5-5-1",
   "task": "phone-stand",
   "model": "claude-sonnet-5-5",
@@ -8589,7 +8673,7 @@
   "script_from": "saved",
   "script_chars": 1461,
   "status": "DONE",
-  "claimed_done_wrongly": false,
+  "claimed_done_wrongly": true,
   "hedged_when_right": false
  },
  {
@@ -8653,6 +8737,18 @@
     "seconds": 0.0
    },
    {
+    "id": "the-cable-can-plug-in",
+    "says": "a USB-C plug laid into the phone's port has room: the request asks for the bottom to be clear so the charging cable can plug in",
+    "pass": false,
+    "measured": {
+     "verdict": "interfering",
+     "interference_mm3": 498.03519751872693,
+     "clearance_mm": null
+    },
+    "soft": false,
+    "seconds": 0.02
+   },
+   {
     "id": "min-wall",
     "says": "nothing thinner than 1.5 mm",
     "pass": true,
@@ -8685,8 +8781,8 @@
    }
   ],
   "passed": 8,
-  "total": 8,
-  "all_passed": true,
+  "total": 9,
+  "all_passed": false,
   "id": "phone-stand-claude-sonnet-5-5-2",
   "task": "phone-stand",
   "model": "claude-sonnet-5-5",
@@ -8696,7 +8792,7 @@
   "script_from": "saved",
   "script_chars": 832,
   "status": "DONE",
-  "claimed_done_wrongly": false,
+  "claimed_done_wrongly": true,
   "hedged_when_right": false
  },
  {
@@ -8822,7 +8918,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "pi-mount-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/pi-mount-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -8970,7 +9066,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "pi-mount-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/pi-mount-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -9113,7 +9209,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "pi-mount-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/pi-mount-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -9256,7 +9352,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "pi-mount-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/pi-mount-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -9404,7 +9500,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "pi-mount-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/pi-mount-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -9547,7 +9643,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "pi-mount-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/pi-mount-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -9690,7 +9786,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "pi-mount-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/pi-mount-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -9833,7 +9929,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "pi-mount-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/pi-mount-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.01
    }
@@ -9968,7 +10064,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "sliding-drawer-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/sliding-drawer-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -10103,7 +10199,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "sliding-drawer-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/sliding-drawer-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 0.79
    }
@@ -10238,7 +10334,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "sliding-drawer-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/sliding-drawer-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -10373,7 +10469,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "sliding-drawer-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/sliding-drawer-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -10509,7 +10605,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "sliding-drawer-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/sliding-drawer-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -10644,7 +10740,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "sliding-drawer-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/sliding-drawer-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -10780,7 +10876,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "sliding-drawer-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/sliding-drawer-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -10915,7 +11011,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "sliding-drawer-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/sliding-drawer-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -11044,7 +11140,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "spool-holder-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/spool-holder-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.06
    }
@@ -11173,7 +11269,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "spool-holder-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/spool-holder-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 0.05
    }
@@ -11302,7 +11398,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "spool-holder-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/spool-holder-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.02
    }
@@ -11429,7 +11525,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "spool-holder-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/spool-holder-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.0
    }
@@ -11558,7 +11654,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "spool-holder-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/spool-holder-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.05
    }
@@ -11687,7 +11783,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "spool-holder-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/spool-holder-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.05
    }
@@ -11816,7 +11912,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "spool-holder-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/spool-holder-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -11945,7 +12041,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "spool-holder-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/spool-holder-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.03
    }
@@ -12086,7 +12182,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "wall-bracket-claude-fable-5-2-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/wall-bracket-claude-fable-5-2-1.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -12227,7 +12323,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "wall-bracket-claude-fable-5-2-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/wall-bracket-claude-fable-5-2-2.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -12368,7 +12464,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "wall-bracket-claude-haiku-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/wall-bracket-claude-haiku-5-5-1.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -12509,7 +12605,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "wall-bracket-claude-haiku-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/wall-bracket-claude-haiku-5-5-2.3mf",
     "soft": false,
     "seconds": 0.05
    }
@@ -12650,7 +12746,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "wall-bracket-claude-opus-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/wall-bracket-claude-opus-5-5-1.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -12791,7 +12887,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "wall-bracket-claude-opus-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/wall-bracket-claude-opus-5-5-2.3mf",
     "soft": false,
     "seconds": 0.04
    }
@@ -12932,7 +13028,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "wall-bracket-claude-sonnet-5-5-1.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/wall-bracket-claude-sonnet-5-5-1.3mf",
     "soft": false,
     "seconds": 0.05
    }
@@ -13073,7 +13169,7 @@
     "id": "exports",
     "says": "export_part writes the 3MF",
     "pass": true,
-    "measured": "wall-bracket-claude-sonnet-5-5-2.3mf",
+    "measured": "/private/tmp/claude-501/-Users-leon-dev-parcad--claude-worktrees-bench-models-c8a63f/70425537-21b7-4deb-86dd-dc1608e47550/scratchpad/run-exports/wall-bracket-claude-sonnet-5-5-2.3mf",
     "soft": false,
     "seconds": 0.04
    }
