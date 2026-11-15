@@ -13,6 +13,7 @@ writes none is not punished for it either.
 import argparse
 import json
 import math
+import os
 import pathlib
 import re
 import sys
@@ -23,6 +24,9 @@ from mcp_client import Parcad, Refused  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 AXES = {"x": 0, "y": 1, "z": 2}
+# Where export_part writes. PARCAD_EXPORT_DIR names it; the reply's absolute
+# path is deliberately not kept, so the exported file is fetched from here.
+EXPORTS = pathlib.Path(os.environ.get("PARCAD_EXPORT_DIR", ""))
 
 
 # ---------------------------------------------------------------- the part
@@ -292,7 +296,11 @@ def run_check(check, m: Measured, reply_tail: str, slug: str):
         return ok, {k: report.get(k) for k in ("verdict", "clearance_mm", "interference_mm3")}
     if kind == "export":
         done = m.export(check["format"], f"{slug}.{check['format']}")
-        return done["ok"], (done["reply"].get("path") if done["ok"] else done["why"][:200])
+        # The file's name, never where this machine put it: results.json is
+        # published, and an absolute path carries a home directory with it.
+        if done["ok"]:
+            return True, pathlib.Path(str(done["reply"].get("path"))).name
+        return False, done["why"][:200]
     if kind == "motion":
         return motion_check(check, m)
     if kind == "turned_pair":
@@ -487,7 +495,7 @@ def keep(trial, script, out):
         (trial / "part.js").write_text(script)
     for check in out["checks"]:
         if check["id"] == "exports" and check["pass"]:
-            written = pathlib.Path(str(check["measured"]))
+            written = EXPORTS / str(check["measured"])
             if written.exists():
                 (trial / written.name).write_bytes(written.read_bytes())
 
