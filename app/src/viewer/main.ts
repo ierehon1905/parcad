@@ -1,9 +1,9 @@
 /**
  * The part inside a chat: an MCP App view, rendered by the client in a
- * sandboxed iframe beside an `open_project` call.
+ * sandboxed iframe beside an `open_project` or `export_part` call.
  *
- * The client hands this page the call's result, which names the project it
- * opened; the page asks the server for that project's mesh through
+ * The client hands this page the call and its result, which name the part
+ * (source.ts); the page asks the server for that part's mesh through
  * `view_part`, a tool only the page can call, and draws it with the window's
  * own viewport. No network: every byte arrives through the client, which is
  * all the iframe's default policy allows.
@@ -18,6 +18,7 @@ import type { EvaluationSnapshot } from "../state";
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial, type FaceRun } from "../viewport";
 import { mountControls, showPart } from "./controls";
 import { bodyColors, studio } from "./look";
+import { askedFor, toDraw, type Asked, type Source } from "./source";
 
 /** Defined by the Draco decoder script vite.viewer.config.ts loads ahead of this one. */
 declare const DracoDecoderModule: (options: object) => Promise<Draco>;
@@ -62,11 +63,9 @@ const viewport = new Viewport(document.getElementById("viewport")!, {}, true, st
 const palette = bodyColors();
 mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!);
 const draco = DracoDecoderModule({});
-/** What `view_part` builds from: the project opened, or a script when the reply carried one. */
-type Source = { project: string } | { script: string };
 let shown: string | undefined;
-/** The project `open_project` was called with, for a result that arrives without its structured half. */
-let requested: string | undefined;
+/** The part the call asked for: what an export wrote, or a project for a result that arrives without its structured half. */
+let asked: Asked | undefined;
 
 function bytesOf(base64: string): Uint8Array {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -212,25 +211,17 @@ async function show(source: Source) {
 
 const app = new App({ name: "ParCAD viewer", version: __PARCAD_VERSION__ });
 app.addEventListener("toolinput", (input) => {
-  const name = input.arguments?.name;
-  if (typeof name === "string") requested = name;
+  asked = askedFor(input.arguments) ?? asked;
 });
 app.addEventListener("toolresult", (result) => {
-  if (result.isError) {
+  // An export refused over a failing check still built the part: drawing it shows what failed.
+  if (result.isError && !asked?.exported) {
     const text = result.content?.find((block) => block.type === "text");
     fail(text && "text" in text ? text.text : "The part did not open.");
     return;
   }
   const reply = (result.structuredContent ?? replyText(result.content)) as { name?: unknown; script?: unknown } | undefined;
-  // A reply carries the script only when asked (`script: true`); the project
-  // it names is what the server builds from otherwise. A chat reloaded from
-  // history may deliver the result without either (claude-ai-mcp #1158); the
-  // project the call asked for is then what to build.
-  const source: Source | undefined =
-    typeof reply?.script === "string" ? { script: reply.script }
-    : typeof reply?.name === "string" ? { project: reply.name }
-    : requested !== undefined ? { project: requested }
-    : undefined;
+  const source = toDraw(reply, asked);
   if (!source) {
     fail("The server sent neither a project name nor a script with the part; update ParCAD.");
     return;

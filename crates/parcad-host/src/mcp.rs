@@ -123,7 +123,7 @@ fn surface() -> ToolRouter<Parcad> {
         }
         // `ui/resourceUri` is the key hosts read before the extension was final.
         route.attr.meta = match name.as_ref() {
-            "open_project" => Some(rmcp::model::MetaObject(meta(serde_json::json!({
+            "open_project" | "export_part" => Some(rmcp::model::MetaObject(meta(serde_json::json!({
                 "ui": { "resourceUri": VIEWER_URI },
                 "ui/resourceUri": VIEWER_URI,
             })))),
@@ -355,6 +355,12 @@ pub struct ViewRequest {
     /// "@session" for the script on the user's screen.
     #[serde(default)]
     pub project: Option<String>,
+    /// The export's `edits`, made before building.
+    #[serde(default)]
+    pub edits: Vec<service::Edit>,
+    /// The export's one `body`, drawn alone.
+    #[serde(default)]
+    pub body: Option<String>,
     /// Seconds the kernel may take, as evaluate_part's.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
@@ -896,6 +902,8 @@ pub struct Exported {
     /// download, which is the only copy they can reach.
     #[serde(skip_serializing_if = "Option::is_none")]
     downloaded: Option<bool>,
+    /// True when the chat draws the exported part in 3D beside the reply.
+    shown_in_chat: bool,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -1117,7 +1125,7 @@ impl Parcad {
     #[tool(
         name = "view_part",
         annotations(title = "Draw a part in the chat", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Only for parcad's in-chat 3D viewer, which calls it itself with the project an open_project call opened: it returns that build's mesh as binary arrays, which are no use to read. To build, measure or look at a part, call evaluate_part."
+        description = "Only for parcad's in-chat 3D viewer, which calls it itself with the part an open_project or export_part call named: it returns that build's mesh as binary arrays, which are no use to read. To build, measure or look at a part, call evaluate_part."
     )]
     async fn view_part(
         &self,
@@ -1125,9 +1133,12 @@ impl Parcad {
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
         let viewed = blocking(move || {
             let budget = service::budget(request.timeout_s);
-            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &[], None)?;
+            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
             let built = script::build_within(&source.script, budget.script)?;
-            let doc = service::parse_graph(built.graph.clone())?;
+            let mut doc = service::parse_graph(built.graph.clone())?;
+            if let Some(body) = &request.body {
+                doc = service::body_doc(&doc, body)?;
+            }
             let evaluated = service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?;
             let mut viewed = viewed(&evaluated)?;
             viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
@@ -1311,6 +1322,7 @@ impl Parcad {
             None => format!("part.{format}"),
         };
 
+        let shown_in_chat = the_chat_draws_the_part();
         let exported = blocking(move || {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
@@ -1361,6 +1373,7 @@ impl Parcad {
                     url: kept.url,
                     verdicts: door.verdicts,
                     allow_failing,
+                    shown_in_chat,
                 },
                 &source,
             ))
@@ -2916,10 +2929,11 @@ mod tests {
         }
     }
 
-    /// A client shows the viewer beside `open_project`, the call that shows a
-    /// finished part — not beside every draft `evaluate_part` builds — and
-    /// hides the tool that feeds it from the model. The page asks for the
-    /// part by the project the reply names, so the reply carries no script.
+    /// A client shows the viewer beside `open_project` and `export_part`, the
+    /// calls that hand the user a finished part — not beside every draft
+    /// `evaluate_part` builds — and hides the tool that feeds it from the
+    /// model. The page asks for the part by the project the reply names, or by
+    /// what the export was asked to write, so neither reply carries a script.
     #[test]
     fn open_project_names_the_viewer_and_only_the_viewer_calls_view_part() {
         let tools = Parcad::new().tool_router.list_all();
@@ -2928,9 +2942,13 @@ mod tests {
             serde_json::to_value(&tool.meta).unwrap()
         };
         assert_eq!(meta_of("open_project")["ui"]["resourceUri"], VIEWER_URI);
+        assert_eq!(meta_of("export_part")["ui"]["resourceUri"], VIEWER_URI);
         assert!(meta_of("evaluate_part").is_null());
         let view = serde_json::to_value(&tools.iter().find(|t| t.name == "view_part").unwrap().input_schema).unwrap();
         assert!(view["properties"].get("project").is_some(), "the viewer names the project, not the text");
+        for asked in ["edits", "body"] {
+            assert!(view["properties"].get(asked).is_some(), "the viewer draws what the export wrote: {asked}");
+        }
         assert_eq!(meta_of("view_part")["ui"]["visibility"], serde_json::json!(["app"]));
         assert!(meta_of("read_docs").is_null());
     }
