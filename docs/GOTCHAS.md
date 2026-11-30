@@ -2860,10 +2860,12 @@ The reply is 13 KiB (heat-sink) to 518 KiB (twisted planter) and the model's
 text is unchanged, about 140 characters; a part the window or save_project
 already built answers in 70–120 ms. In the Code tab itself, through the
 installed 0.0.18 `parcad mcp` relaying to a 0.0.30 host, the twisted planter's
-518 KiB reply drew both bodies on 2026-11-30. The same card's
-`ui/update-model-context` report never reached that session's model, and
-`read_widget_context` found nothing, so in the Code tab the model still learns
-only `shown_in_chat`.
+518 KiB reply drew both bodies on 2026-11-30. The page's
+`ui/update-model-context` report reaches the model there too, through
+`read_widget_context`, but only once the user has typed a message after the
+card drew: a session driven only by another session's messages read nothing,
+and in a chat the user typed into it read "drew 'spur-gears' for the user:
+103.9 × 64.0 × 8.0 mm" from the hosted 0.0.31.
 
 ## The viewport showed linear colour *(fixed 2026-11-06)*
 
