@@ -2840,6 +2840,31 @@ frame's and never change when content grows inside them. The viewer measured
 428 px before its panel rendered and stayed there. `viewer.html` sets `h-auto`
 on both, so the client is told the height the page needs.
 
+## Claude's Code tab draws the chat viewer and forwards none of its calls
+
+Claude for macOS 6.28899.6, Code tab, parcad over stdio: the tab declares the
+MCP Apps media type, reads `ui://parcad/viewer` and hands the page
+open_project's result, so the reply said `shown_in_chat: true`. The page then
+fetched the mesh with `callServerTool("view_part")`, and the tab answered that
+call itself with "IPC not available for MCP tool call": an empty frame with the
+error in red. Nothing on the server side ever saw the call.
+
+So the mesh rides in open_project's own result, under `_meta["parcad/viewer"]`
+(`{ error }` when the part did not build for it), and `shown_in_chat` is true
+only when it went. `view_part` is the fallback for a result that arrives
+without `_meta`; a host that will not forward it — no `serverTools` in its
+capabilities, a rejected call, or an error result that carries neither
+`parcad/refusal` nor `parcad/limit` — gets a sentence instead of its error.
+Each case was run against the real `viewer.html` behind the SDK's `AppBridge`.
+The reply is 13 KiB (heat-sink) to 518 KiB (twisted planter) and the model's
+text is unchanged, about 140 characters; a part the window or save_project
+already built answers in 70–120 ms. In the Code tab itself, through the
+installed 0.0.18 `parcad mcp` relaying to a 0.0.30 host, the twisted planter's
+518 KiB reply drew both bodies on 2026-11-30. The same card's
+`ui/update-model-context` report never reached that session's model, and
+`read_widget_context` found nothing, so in the Code tab the model still learns
+only `shown_in_chat`.
+
 ## The viewport showed linear colour *(fixed 2026-11-06)*
 
 The outline pass made the viewport an `EffectComposer`: the scene rendered into

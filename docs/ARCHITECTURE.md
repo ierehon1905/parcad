@@ -1127,16 +1127,28 @@ returned. The tool's `_meta.ui.resourceUri` names `ui://parcad/viewer`, which
 `read_resource` answers with `viewer.html` from the same frontend build the
 host serves (`vite.viewer.config.ts` inlines everything into that one file,
 because the client's iframe may load nothing). The page is
-`app/src/viewer/main.ts`: the client hands it the call's result, whose `name`
-is the project opened; the page calls `view_part` with that `project` for the
-mesh, and draws it with the window's own `Viewport`. The reply carries no
-script since the 2026-09-18 batch, and the page never needs the text; a reply
-naming neither a project nor a script is said so on the card. `view_part` is
-marked `visibility: ["app"]`, so a client keeps it from the model; a part the
-model evaluated before saving it is already in the build cache.
+`app/src/viewer/main.ts`, and the client hands it the call's result. For a
+client that declares the viewer's media type, `open_project` builds the part
+while it waits for the windows and puts it in the result's
+`_meta["parcad/viewer"]` — the mesh, or `{ error }` when it did not build —
+which reaches the page and not the model; `shown_in_chat` is true only when the
+mesh went with it. The page draws that with the window's own `Viewport`. The
+page used to fetch the mesh itself, through `view_part`, and Claude's Code tab
+renders the page but forwards none of its tool calls: the card said "IPC not
+available for MCP tool call" while the reply told the model the part was shown.
+`view_part` is now the fallback for a result that arrives without its `_meta`
+(a chat reloaded from history), keyed by the `name` the reply carries; a host
+that will not forward the call gets a sentence on the card instead of its
+error. The reply is written before the page exists, so the page itself tells
+the model what the card showed — drew the part, or did not and why — through
+`ui/update-model-context`, where the host declares it takes that. `view_part` is marked `visibility: ["app"]`, so a client keeps it from
+the model; a part the model evaluated before saving it is already in the build
+cache. A tab's host (ParCAD web) runs a kernel request by running the whole
+call again, which would open the project twice, so there `open_project` sends
+no mesh and the page asks `view_part`.
 
 The mesh goes through the client, not a socket, so its size matters.
-`view_part` sends the mesh as Draco and the rest of the window's reply (edges,
+The mesh travels as Draco and the rest of the window's reply (edges,
 faces, the snapshot) as zstd JSON, both base64: the twisted planter's 5.3 MB of
 JSON arrives as 0.53 MB, the wash bottle's 4.7 MB as 0.43, the bracket's 0.31
 as 0.034. Zstd alone reached 2.0, 2.7 and 0.08. Draco holds each vertex to 14

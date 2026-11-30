@@ -2,11 +2,12 @@
  * The part inside a chat: an MCP App view, rendered by the client in a
  * sandboxed iframe beside an `open_project` call.
  *
- * The client hands this page the call's result, which names the project it
- * opened; the page asks the server for that project's mesh through
- * `view_part`, a tool only the page can call, and draws it with the window's
- * own viewport. No network: every byte arrives through the client, which is
- * all the iframe's default policy allows.
+ * The client hands this page the call's result, which carries the part's
+ * mesh in `_meta`; a result that arrives without it (a chat reloaded from
+ * history) names the project, and the page asks the server for its mesh
+ * through `view_part`, a tool only the page can call. Either way it is drawn
+ * with the window's own viewport. No network: every byte arrives through the
+ * client, which is all the iframe's default policy allows.
  */
 
 import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
@@ -64,9 +65,25 @@ mountControls(viewport, document.getElementById("on-view")!, document.getElement
 const draco = DracoDecoderModule({});
 /** What `view_part` builds from: the project opened, or a script when the reply carried one. */
 type Source = { project: string } | { script: string };
+/** The part as open_project's `_meta` and `view_part` both carry it, or why it did not build. */
+interface Packed {
+  format?: string;
+  header?: string;
+  draco?: string;
+  script_sha256?: string;
+  error?: string;
+}
+/** open_project's reply, as much of it as this page reads. */
+interface Opened {
+  name?: unknown;
+  script?: unknown;
+  viewers?: unknown;
+}
 let shown: string | undefined;
 /** The project `open_project` was called with, for a result that arrives without its structured half. */
 let requested: string | undefined;
+/** The part this card is for, as the reply or the call named it. */
+let named: string | undefined;
 
 function bytesOf(base64: string): Uint8Array {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -151,22 +168,75 @@ function fail(message: string) {
   loadingText.textContent = message;
   loadingText.dataset.bad = "true";
   say(message, true);
+  tell(`did not draw ${partName()}: ${message}`);
 }
 
-async function show(source: Source) {
-  const key = JSON.stringify(source);
+function partName() {
+  return named === undefined ? "the part" : `'${named}'`;
+}
+
+/**
+ * What the card showed, for the model's next turn: open_project's reply is
+ * written before this page exists, so this is the only word on whether the
+ * user saw the part. A host passes it on only if it says it takes it.
+ */
+function tell(what: string) {
+  if (!app.getHostCapabilities()?.updateModelContext) return;
+  app.updateModelContext({ content: [{ type: "text", text: `ParCAD's viewer beside the open_project call ${what}` }] }).catch(() => {});
+}
+
+/** The overlay with no part behind it and nothing wrong with the part. */
+function note(message: string) {
+  loading.hidden = false;
+  spinner.hidden = true;
+  loadingText.textContent = message;
+  loadingText.dataset.bad = "false";
+  say("");
+}
+
+/** Said when the chat would not pass the page's request for the part on to the server. */
+function notPassed(reply: Opened | undefined) {
+  const onScreen = Array.isArray(reply?.viewers) && reply.viewers.length > 0;
+  note(onScreen ? "This chat did not pass the part to its viewer. It is open in ParCAD." : "This chat did not pass the part to its viewer.");
+  tell(`did not draw ${partName()}: the chat passed it neither the part nor the viewer's request for it.`);
+}
+
+/** The part from the server, for a reply that arrived without it. */
+async function fetchPart(source: Source, reply: Opened | undefined): Promise<Packed | undefined> {
+  if (!app.getHostCapabilities()?.serverTools) {
+    notPassed(reply);
+    return undefined;
+  }
+  progress("Building the part…");
+  let result;
+  try {
+    result = await app.callServerTool({ name: "view_part", arguments: source });
+  } catch {
+    notPassed(reply);
+    return undefined;
+  }
+  if (result.isError) {
+    // parcad's own refusals carry `parcad/refusal` or `parcad/limit`; a host that would not forward the call writes neither.
+    if (!result._meta?.["parcad/refusal"] && !result._meta?.["parcad/limit"]) {
+      notPassed(reply);
+      return undefined;
+    }
+    const text = result.content.find((block) => block.type === "text");
+    return { error: text && "text" in text ? text.text : "The part did not build." };
+  }
+  return result.structuredContent as Packed | undefined;
+}
+
+async function show(key: string, load: () => Promise<Packed | undefined>) {
   if (key === shown) return;
   shown = key;
-  progress("Building the part…");
-  const result = await app.callServerTool({ name: "view_part", arguments: source });
-  if (key !== shown) return;
-  if (result.isError) {
-    const text = result.content.find((block) => block.type === "text");
-    fail(text && "text" in text ? text.text : "The part did not build.");
+  const reply = await load();
+  if (key !== shown || !reply) return;
+  if (reply.error !== undefined) {
+    fail(reply.error);
     return;
   }
-  const reply = result.structuredContent as { format?: string; header?: string; draco?: string } | undefined;
-  if (reply?.format !== "parcad-mesh/2" || !reply.header || !reply.draco) {
+  if (reply.format !== "parcad-mesh/2" || !reply.header || !reply.draco) {
     fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`);
     return;
   }
@@ -208,6 +278,7 @@ async function show(source: Source) {
   const volume = snapshot.volume_mm3 == null ? "" : ` · ${snapshot.volume_mm3.toFixed(1)} mm³`;
   loading.hidden = true;
   say(`${size} mm${volume}`);
+  tell(`drew ${partName()} for the user: ${size} mm${volume}.`);
 }
 
 const app = new App({ name: "ParCAD viewer", version: __PARCAD_VERSION__ });
@@ -221,7 +292,13 @@ app.addEventListener("toolresult", (result) => {
     fail(text && "text" in text ? text.text : "The part did not open.");
     return;
   }
-  const reply = (result.structuredContent ?? replyText(result.content)) as { name?: unknown; script?: unknown } | undefined;
+  const reply = (result.structuredContent ?? replyText(result.content)) as Opened | undefined;
+  named = typeof reply?.name === "string" ? reply.name : requested;
+  const packed = result._meta?.["parcad/viewer"] as Packed | undefined;
+  if (packed) {
+    show(`mesh:${packed.script_sha256 ?? packed.error}`, async () => packed).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
+    return;
+  }
   // A reply carries the script only when asked (`script: true`); the project
   // it names is what the server builds from otherwise. A chat reloaded from
   // history may deliver the result without either (claude-ai-mcp #1158); the
@@ -235,7 +312,7 @@ app.addEventListener("toolresult", (result) => {
     fail("The server sent neither a project name nor a script with the part; update ParCAD.");
     return;
   }
-  show(source).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
+  show(JSON.stringify(source), () => fetchPart(source, reply)).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
 });
 
 /** The reply's JSON from its text block, which a client keeps when it drops `structuredContent`. */

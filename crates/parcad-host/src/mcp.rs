@@ -712,8 +712,9 @@ pub struct OnScreen {
     pub script: Option<String>,
     /// What each open window is drawing, as in get_session.
     pub viewers: Vec<session::Viewer>,
-    /// The client declared it renders MCP Apps, so it draws this part in 3D
-    /// beside the reply. Only open_project carries the viewer.
+    /// The reply carried the built part to a client that declared it renders
+    /// MCP Apps, which draws it in 3D beside the reply. Only open_project
+    /// carries the viewer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shown_in_chat: bool,
 }
@@ -1117,23 +1118,13 @@ impl Parcad {
     #[tool(
         name = "view_part",
         annotations(title = "Draw a part in the chat", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Only for parcad's in-chat 3D viewer, which calls it itself with the project an open_project call opened: it returns that build's mesh as binary arrays, which are no use to read. To build, measure or look at a part, call evaluate_part."
+        description = "Only for parcad's in-chat 3D viewer, which calls it itself when an open_project reply reached it without the part: it returns that build's mesh as binary arrays, which are no use to read. To build, measure or look at a part, call evaluate_part."
     )]
     async fn view_part(
         &self,
         Parameters(Args(request)): Parameters<Args<ViewRequest>>,
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
-        let viewed = blocking(move || {
-            let budget = service::budget(request.timeout_s);
-            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &[], None)?;
-            let built = script::build_within(&source.script, budget.script)?;
-            let doc = service::parse_graph(built.graph.clone())?;
-            let evaluated = service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?;
-            let mut viewed = viewed(&evaluated)?;
-            viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
-            Ok(viewed)
-        })
-        .await?;
+        let viewed = blocking(move || viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.timeout_s)).await?;
         let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
             "The part's mesh, for the viewer.",
         )]);
@@ -1527,17 +1518,33 @@ impl Parcad {
     #[tool(
         name = "open_project",
         annotations(title = "Show a part to the user in 3D", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
-        description = "Shows the user a part: opens a project on the screen they are watching — the parcad app, or the ParCAD web page in their browser — loaded from disk, exactly as if they had picked it, in every open window. A part just built is shown by saving it with save_project under a name of its own and opening that; the part that was open is left as it was. A chat that renders MCP Apps, such as claude.ai, the Claude apps and ChatGPT, also draws the part in 3D beside the reply for the user to turn, and the reply then says `shown_in_chat: true`. On a hosted parcad, which has no window, the chat is where a part appears in 3D. Takes a path from list_projects. Returns the session without the loaded script: `script_chars` and `script_sha256` identify the text every window took, `script: true` asks for it, and read_project has it anyway. get_session says which part is on screen; set_script changes that part only. Like set_script, the reply waits for a window to report evaluating it and carries `viewers`, each with the revision it showed and whether it built, and `shown_in_chat`, whether the chat draws the part. A viewer that last reported over 30 seconds ago is marked `stale`; one silent for 300 seconds is left out and not waited for."
+        output_schema = reply_schema("open_project"),
+        description = "Shows the user a part: opens a project on the screen they are watching — the parcad app, or the ParCAD web page in their browser — loaded from disk, exactly as if they had picked it, in every open window. A part just built is shown by saving it with save_project under a name of its own and opening that; the part that was open is left as it was. A chat that renders MCP Apps, such as claude.ai, the Claude apps and ChatGPT, also draws the part in 3D beside the reply for the user to turn: `shown_in_chat: true` says the reply carried the built part to that chat, and it is absent when the client draws nothing or the part did not build. On a hosted parcad, which has no window, the chat is where a part appears in 3D. Takes a path from list_projects. Returns the session without the loaded script: `script_chars` and `script_sha256` identify the text every window took, `script: true` asks for it, and read_project has it anyway. get_session says which part is on screen; set_script changes that part only. Like set_script, the reply waits for a window to report evaluating it and carries `viewers`, each with the revision it showed and whether it built. A viewer that last reported over 30 seconds ago is marked `stale`; one silent for 300 seconds is left out and not waited for."
     )]
     async fn open_project(
         &self,
         Parameters(Args(request)): Parameters<Args<OpenRequest>>,
-    ) -> Result<rmcp::handler::server::wrapper::Json<OnScreen>, ErrorData> {
+    ) -> Result<rmcp::model::CallToolResult, ErrorData> {
         let opened = session::open(&request.name, session::AGENT_ORIGIN).map_err(invalid)?;
-        let shown = on_screen(opened, request.wait_s, request.script).await;
-        Ok(rmcp::handler::server::wrapper::Json(
-            OnScreen { shown_in_chat: the_chat_draws_the_part(), ..shown },
-        ))
+        let project = request.name.clone();
+        // A tab's host runs a kernel request by running the whole call again,
+        // which would open the project twice; its viewer asks view_part instead.
+        let for_the_chat = async move {
+            if !the_chat_draws_the_part() || crate::page::active() {
+                return None;
+            }
+            Some(blocking(move || viewer_mesh(None, Some(&project), None)).await)
+        };
+        let (shown, packed) = tokio::join!(on_screen(opened, request.wait_s, request.script), for_the_chat);
+        let viewer = packed.map(|packed| match packed {
+            Ok(mesh) => mesh,
+            Err(refused) => serde_json::json!({ "error": refused.message }),
+        });
+        let carried = viewer.as_ref().is_some_and(|viewer| viewer.get("error").is_none());
+        let reply = serde_json::to_value(OnScreen { shown_in_chat: carried, ..shown })
+            .map_err(|e| ErrorData::internal_error(format!("serialising the session: {e}"), None))?;
+        Ok(rmcp::model::CallToolResult::structured(reply)
+            .with_meta(viewer.map(|viewer| rmcp::model::MetaObject(meta(serde_json::json!({ VIEWER_META: viewer }))))))
     }
 
     /// Change what is on the user's screen, as an ordinary edit.
@@ -1717,10 +1724,12 @@ impl ServerHandler for Parcad {
         // Admitted before anything runs, and held until the reply is made:
         // a hosted account's slots and rates, for the whole call (`limits.rs`).
         let arguments = request.arguments.as_ref().map(|a| serde_json::to_vec(a).unwrap_or_default()).unwrap_or_default();
+        let draws = renders_the_viewer(&context);
         let ask = limits::Ask {
             tool: &request.name,
             arguments: &arguments,
-            kind: limits::kind(&request.name),
+            // open_project builds the part for a chat that draws it.
+            kind: if draws && request.name == "open_project" { limits::Kind::Build } else { limits::kind(&request.name) },
             exports: request.name == "export_part",
         };
         let admitted = match limits::admit(&tenant, &ask).await {
@@ -1731,7 +1740,6 @@ impl ServerHandler for Parcad {
             }
         };
         let tool = request.name.clone();
-        let draws = renders_the_viewer(&context);
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let replied = limits::within(
             admitted.clone(),
@@ -2355,6 +2363,18 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
         .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some(VIEWER_MIME)))
 }
 
+/// The part `script` or `project` names, built and packed for the viewer.
+fn viewer_mesh(script: Option<&str>, project: Option<&str>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
+    let budget = service::budget(timeout_s);
+    let source = service::resolve_script(script, project, &[], None)?;
+    let built = script::build_within(&source.script, budget.script)?;
+    let doc = service::parse_graph(built.graph.clone())?;
+    let evaluated = service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?;
+    let mut viewed = viewed(&evaluated)?;
+    viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
+    Ok(viewed)
+}
+
 /// An evaluation packed for the viewer: the mesh as Draco, and the rest of the
 /// window's reply as zstd JSON. On the twisted planter that is 0.35 MB against
 /// 5.3 MB of JSON; Draco holds each vertex to 14 bits of the part's extent.
@@ -2434,6 +2454,10 @@ const VIEWER_ZSTD_LEVEL: i32 = 3;
 /// Speed 4 measured smallest on every mesh `draco-core` was tried on.
 const VIEWER_DRACO_SPEED: i32 = 4;
 const VIEWER_FORMAT: &str = "parcad-mesh/2";
+/// Where open_project's reply carries the packed part, or `{ error }`, to the
+/// viewer: `_meta` reaches the page and not the model, and a host that does
+/// not proxy the page's own tool calls (Claude's Code tab) still draws it.
+const VIEWER_META: &str = "parcad/viewer";
 
 #[derive(Serialize)]
 struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
