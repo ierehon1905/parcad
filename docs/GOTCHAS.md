@@ -2945,3 +2945,43 @@ drawn before and 95 429 after.
 
 Do not fix this kind of thing with a larger polygon offset: it lets edges on
 the far side of a thin wall show through, and it still depends on the view.
+
+## A server out of kernel time measures the rest of the pairs in the next call *(fixed 2026-12-01)*
+
+A 24-body part on the hosted server failed evaluate_part twice with "the
+geometry kernel was still measuring the clearance after 60s", and told the
+model to pass `timeout_s (up to 600)`, which `Limits::hosted` caps at 60
+without saying so. Its 276 body pairs were two thirds of its kernel time, the
+reply lists 16 of them, and the server runs about ten times slower than an M4.
+The retry failed the same way because a timeout kills the worker, and its
+build and pair caches with it; the host keeps only what succeeded.
+
+An evaluate now starts body pairs only within `PAIRS_SHARE` (three quarters)
+of its kernel budget, counted from when the request reaches the worker
+(`Pairs::Within`), and replies with the rest pending instead of being killed
+mid-pair. Until every pair is in, the snapshot leaves `between_bodies` out
+(all or none, as for the window) and the author's checks unjudged, since they
+read the pairs; the print check reads none and is judged. The MCP reply opens
+with `still_to_measure`, which says what is left out and to call again. The
+next evaluate of the same graph finds the build in the host's cache and asks
+only for more pairs, telling the worker which it already holds
+(`FitPairs::known`), so a worker that lost the part carries on rather than
+starting over. The door (save, export, a writing edit) refuses while the
+checks are unjudged, with the count and "call again with the same
+arguments". The chat viewer draws first (`service::evaluate_to_view`) unless
+a `turns` or `slides` check gives it a measured slider, and asks for 60 s,
+since nobody can pass open_project a `timeout_s`. A timeout's advice is now
+the host's (`service::said`): only the host knows the account's cap.
+
+Measured on a local `parcad serve --hosted --limit kernel-s=4`, the cap scaled
+to this machine, with `eval/scripts/knob-controller.js` (24 bodies, 1.3 s to
+build and mesh, 4.4 s of pairs): 0.0.31 failed both calls at 4.0 s; now the
+first call answers in 3.6 s with 202 of 276 pairs, the second finishes the
+other 74 in 2.6 s, the third is a cache hit in 0.04 s, and view_part answers
+a cold build in 1.0 s. The corpus case `knob-controller` measures every pair
+again over three requests on workers that hold nothing and requires each to
+equal the one evaluate's.
+
+A held pair is never pending: a worker that measured these shapes before
+returns their pairs at any deadline. A test that needs pairs left over needs a
+graph no warm worker in the process has built, or an uncached request.

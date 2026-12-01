@@ -222,9 +222,14 @@ fn judge(expect: &mut Expect, doc: &parcad_core::graph::Doc, update: bool) -> (V
             if !expect.renders.is_empty() {
                 bad.extend(render::check(doc, &expect.renders));
             }
-            let (moved, disagreed, spent) = judge_fits(expect, doc, timeout, update);
+            let (moved, mut disagreed, spent) = judge_fits(expect, doc, timeout, update);
             waited = waited.max(spent);
             bad.extend(moved);
+            if expect.pairs_carried_over {
+                let started = std::time::Instant::now();
+                disagreed.extend(run::carried_pairs(doc, timeout, &o.between_bodies, &expect.tolerance_or(Tolerance::exact())));
+                waited = waited.max(started.elapsed());
+            }
             let summary = format!(
                 "{:.2} x {:.2} x {:.2} mm, {:.2} mm³, {} tris{}",
                 o.size[0],
