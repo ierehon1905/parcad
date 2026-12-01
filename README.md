@@ -32,7 +32,8 @@ none of it has had the years of abuse that make a CAD kernel trustworthy.
 Measure a part before you machine it.
 
 Start here: [Getting started](docs/GETTING_STARTED.md), five minutes in a browser
-tab. Or give your AI one URL, `https://mcp.parcad.dev/mcp`, and sign in with
+tab. Or [install ParCAD in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6afa3e76a9a481919a4854e2446d5801),
+or give any other AI one URL, `https://mcp.parcad.dev/mcp`, and sign in with
 GitHub or Google: [details](#use-it-from-an-agent).
 
 ![A bracket built by the script below, in the parcad viewport](docs/images/bracket.jpg)
@@ -179,6 +180,8 @@ Google when it asks. It's free, with limits on builds and storage per account.
 A part you haven't used for 30 days is deleted and nothing is backed up, so
 download the parts you want to keep.
 
+- **ChatGPT:** install [ParCAD from the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6afa3e76a9a481919a4854e2446d5801)
+  and sign in. The part shows up in 3D right in the chat.
 - **Claude** (web and desktop): Customize → Connectors → Add custom
   connector, paste the URL. In Claude the part shows up in 3D right in the chat.
 - **Claude Code:**
@@ -193,7 +196,7 @@ download the parts you want to keep.
   codex mcp add parcad --url https://mcp.parcad.dev/mcp && codex mcp login parcad
   ```
 
-- **ChatGPT, Cursor and other clients:** add a remote MCP server with the URL.
+- **Cursor and other clients:** add a remote MCP server with the URL.
   The client opens the sign-in page itself.
 
 What the server keeps about you is in its [privacy notice](https://mcp.parcad.dev/privacy).

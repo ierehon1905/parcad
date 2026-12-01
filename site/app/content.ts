@@ -13,6 +13,8 @@ export const HOSTED_HOME = "https://mcp.parcad.dev/";
 /** The hosted service's pages, served by its sign-in edge (edge/src/pages.ts). */
 export const PRIVACY = "https://mcp.parcad.dev/privacy";
 export const TERMS = "https://mcp.parcad.dev/terms";
+/** ParCAD's listing in ChatGPT's plugin directory: installs the hosted server with no URL to paste. */
+export const CHATGPT = "https://chatgpt.com/plugins/plugin_asdk_app_6afa3e76a9a481919a4854e2446d5801";
 
 export const LICENCE = "AGPL-3.0";
 
@@ -22,9 +24,10 @@ export const DESCRIPTION =
 
 export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}`;
 
-export type GetItOption = { os: string; label: string; copy?: string; href?: string };
+export type GetItOption = { os: string; label: string; copy?: string; href?: string; wide?: boolean };
 
 export const GET_IT: GetItOption[] = [
+  { os: "ChatGPT · nothing to install", label: "Install ParCAD in ChatGPT", href: CHATGPT, wide: true },
   { os: "Your AI · nothing to install", label: "mcp.parcad.dev/mcp", copy: HOSTED },
   { os: "macOS · Linux", label: "brew install parcad", copy: "brew tap ierehon1905/parcad && brew install parcad" },
   { os: "Desktop app · Windows, macOS, Linux", label: "Download from Releases", href: RELEASES },
@@ -33,10 +36,11 @@ export const GET_IT: GetItOption[] = [
 
 /** How each client connects to the hosted server, for llms.txt and the page's Markdown. */
 export const CONNECT: { client: string; how: string; code?: string }[] = [
+  { client: "ChatGPT", how: `Install ParCAD from the plugin directory (${CHATGPT}) and sign in with GitHub or Google. The part shows up in 3D right in the chat.` },
   { client: "Claude (web and desktop)", how: "Customize, then Connectors, then Add custom connector. Paste the URL and sign in with GitHub or Google." },
   { client: "Claude Code", how: "One line, then sign in when /mcp asks.", code: `claude mcp add --transport http parcad ${HOSTED}` },
   { client: "Codex", how: "Add it, then sign in.", code: `codex mcp add parcad --url ${HOSTED} && codex mcp login parcad` },
-  { client: "ChatGPT, Cursor and other clients", how: "Add a remote MCP server with the URL. The client opens the sign-in page itself." },
+  { client: "Cursor and other clients", how: "Add a remote MCP server with the URL. The client opens the sign-in page itself." },
 ];
 
 export type Hue = "accent" | "gold" | "good" | "cut" | "tag" | "bad";
@@ -276,7 +280,7 @@ export type AgentCard = { title: string; body: string; hue: Hue; cta: string; hr
 export const AGENT_CARDS: AgentCard[] = [
   {
     title: "One URL, nothing to install",
-    body: "Add mcp.parcad.dev/mcp to Claude, ChatGPT, Cursor or Codex and sign in with GitHub or Google. In Claude the part shows up in 3D right in the chat.",
+    body: "Install ParCAD in ChatGPT, or add mcp.parcad.dev/mcp to Claude, Cursor or Codex, and sign in with GitHub or Google. In ChatGPT and Claude the part shows up in 3D right in the chat.",
     hue: "accent",
     code: `claude mcp add --transport http parcad ${HOSTED}`,
     cta: "How to connect",
@@ -392,7 +396,7 @@ export const FAQS: Faq[] = [
   {
     q: "How do I connect ParCAD to Claude or ChatGPT?",
     a: [
-      `Add ${HOSTED} as a connector and sign in with GitHub or Google. In Claude that's Customize, then Connectors, then Add custom connector. Claude Code and Codex take it in one line, shown under Agents above.`,
+      `In ChatGPT, install ParCAD from the plugin directory (${CHATGPT}). Elsewhere, add ${HOSTED} as a connector and sign in with GitHub or Google. In Claude that's Customize, then Connectors, then Add custom connector. Claude Code and Codex take it in one line, shown under Agents above.`,
       "Nothing to install. Your parts live in your own account.",
     ],
   },

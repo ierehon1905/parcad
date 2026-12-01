@@ -19,7 +19,7 @@ export function GetIt() {
   );
 }
 
-function GetButton({ os, label, copy, href }: { os: string; label: string; copy?: string; href?: string }) {
+function GetButton({ os, label, copy, href, wide }: { os: string; label: string; copy?: string; href?: string; wide?: boolean }) {
   const [copied, setCopied] = useState(false);
   const body = (
     <>
@@ -30,7 +30,10 @@ function GetButton({ os, label, copy, href }: { os: string; label: string; copy?
       </span>
     </>
   );
-  const className = "group flex flex-col gap-1.5 border border-line bg-panel px-4 py-3 text-left transition-colors hover:border-line-strong hover:bg-white/[0.03]";
+  const className = cn(
+    "group flex flex-col gap-1.5 border border-line bg-panel px-4 py-3 text-left transition-colors hover:border-line-strong hover:bg-white/[0.03]",
+    wide && "sm:col-span-2",
+  );
   if (copy)
     return (
       <button
