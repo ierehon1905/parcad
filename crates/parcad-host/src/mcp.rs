@@ -2390,13 +2390,18 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
         .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some(VIEWER_MIME)))
 }
 
+/// The kernel time the chat viewer asks for when its caller names none: no
+/// one can pass open_project a timeout_s, and on a hosted server its part is
+/// the only one the user sees.
+const VIEWER_KERNEL_S: f64 = 60.0;
+
 /// The part `script` or `project` names, built and packed for the viewer.
 fn viewer_mesh(script: Option<&str>, project: Option<&str>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
-    let budget = service::budget(timeout_s);
+    let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
     let source = service::resolve_script(script, project, &[], None)?;
     let built = script::build_within(&source.script, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let evaluated = service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?;
+    let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| built.locate(e))?;
     let mut viewed = viewed(&evaluated)?;
     viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
     Ok(viewed)

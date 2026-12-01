@@ -712,7 +712,7 @@ fn route(method: &str, path: &str, body: Value) -> Reply {
         ("POST", "evaluate") => {
             let later = body.get("measure_later").and_then(Value::as_bool).unwrap_or(false);
             let doc = service::parse_graph(field(body, "graph")?)?;
-            meshed(if later { service::evaluate_first(&doc)? } else { service::evaluate(&doc, None)? })
+            meshed(if later { service::evaluate_first(&doc, None)? } else { service::evaluate(&doc, None)? })
         }
         ("POST", "measure") => {
             let doc = service::parse_graph(field(body, "graph")?)?;

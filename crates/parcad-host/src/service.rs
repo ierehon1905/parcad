@@ -1183,11 +1183,21 @@ pub fn evaluate(doc: &Doc, budget: Option<std::time::Duration>) -> Result<Evalua
 /// checks and the print check are in the snapshot only if this build already
 /// has them, and `measuring` names the rest for [`measure_next`] to fill in
 /// while the part is on screen.
-pub fn evaluate_first(doc: &Doc) -> Result<Evaluated, String> {
-    let built = build_exact(doc, None, false, Needs::Drawing)?;
+pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, String> {
+    let built = build_exact(doc, budget, false, Needs::Drawing)?;
     let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pending_pairs(&built.success));
     Ok(evaluated)
+}
+
+/// What a viewer that draws the part and plays its motions needs: the
+/// drawing, as soon as there is one, and the rest only for a part with a
+/// `turns` or `slides` check, whose slider is measured.
+pub fn evaluate_to_view(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
+    if doc.checks.iter().any(|check| check.turns.is_some() || check.slides.is_some()) {
+        return evaluate(doc, Some(budget));
+    }
+    evaluate_first(doc, Some(budget))
 }
 
 /// One more of what [`evaluate_first`] left to measure, and the snapshot as
@@ -3151,7 +3161,7 @@ pub(crate) mod tests {
                 value
             };
             let cache = own_build_cache(&[&tenant::current()]);
-            let first = evaluate_first(&part).expect("the part should build");
+            let first = evaluate_first(&part, None).expect("the part should build");
             let fields = |pending: &[parcad_evaluation::Pending]| pending.iter().map(|p| p.field).collect::<Vec<_>>();
             assert_eq!(fields(&first.measuring), ["volume_mm3", "between_bodies", "checks", "print_check"]);
             assert_eq!((first.measuring[1].done, first.measuring[1].of), (Some(0), Some(3)));
@@ -3171,7 +3181,7 @@ pub(crate) mod tests {
             let again = brep(&part);
             assert!(again.snapshot.reused_build, "nothing was left for an evaluate to measure");
             assert_eq!(comparable(&again.snapshot), comparable(&last));
-            assert!(evaluate_first(&part).unwrap().measuring.is_empty(), "a measured build is drawn whole");
+            assert!(evaluate_first(&part, None).unwrap().measuring.is_empty(), "a measured build is drawn whole");
             drop(cache);
             let _cache = own_build_cache(&[&tenant::current()]);
             assert_eq!(comparable(&brep(&part).snapshot), comparable(&last), "an evaluate built afresh says the same");

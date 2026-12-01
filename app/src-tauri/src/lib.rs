@@ -15,7 +15,7 @@ use service::Evaluated;
 fn evaluate(graph: serde_json::Value, measure_later: Option<bool>) -> Result<Evaluated, String> {
     let doc = service::parse_graph(graph)?;
     if measure_later == Some(true) {
-        service::evaluate_first(&doc)
+        service::evaluate_first(&doc, None)
     } else {
         service::evaluate(&doc, None)
     }
