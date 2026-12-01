@@ -1158,6 +1158,10 @@ fn percent_encoded(name: &str) -> String {
 /// Evaluate an intent graph into displayable geometry, with the kernel's time
 /// budget chosen by the caller or, when `None`, by `PARCAD_OCCT_TIMEOUT`.
 ///
+/// Body pairs are measured for [`PAIRS_SHARE`] of that budget at most: the
+/// ones not reached are named in `measuring`, with the author's checks that
+/// read them, and the next evaluate of the same graph carries on from there.
+///
 /// Errors come back as strings for the UI to show verbatim. They are written to
 /// be read by whoever caused them — which increasingly means a model, not a
 /// person — so the alternate `{:#}` form is used to keep the whole context chain
@@ -1165,10 +1169,12 @@ fn percent_encoded(name: &str) -> String {
 pub fn evaluate(doc: &Doc, budget: Option<std::time::Duration>) -> Result<Evaluated, String> {
     let built = build_exact(doc, budget, false, Needs::Everything)?;
     let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
-    let snapshot = &mut evaluated.snapshot;
-    snapshot.verdicts.checks = judged_checks(doc, &built, snapshot, budget)?;
-    snapshot.verdicts.brief = brief_of(doc, snapshot);
-    snapshot.verdicts.print_check = judged_print_check(doc, &built, snapshot, budget)?;
+    let pairs = pending_pairs(&built.success);
+    if pairs.is_none() {
+        judged_checks(doc, &built, &evaluated.snapshot, budget)?;
+    }
+    judged_print_check(doc, &built, &evaluated.snapshot, budget)?;
+    evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pairs);
     Ok(evaluated)
 }
 
@@ -1211,15 +1217,11 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     let mut pairs = None;
     let stepped = built.success.drawing || built.success.pairs_left > 0;
     if built.success.drawing {
-        built = finished(doc, built, parcad_occt::Pairs::Held, None)?;
+        built = finished(doc, built, parcad_occt::Pairs::Held, &kernel_options())?;
         pairs = pending_pairs(&built.success);
     } else if built.success.pairs_left > 0 {
-        let fitted = kernel(|| parcad_occt::fit_pairs(doc, Some(PAIRS_SLICE), &kernel_options()).map_err(said))?;
-        if fitted.left == 0 {
-            built = with_pairs(built, fitted.between);
-        } else {
-            pairs = Some(parcad_evaluation::Pending::pairs(fitted.between.len(), fitted.between.len() + fitted.left));
-        }
+        built = more_pairs(doc, built, Some(PAIRS_SLICE), &kernel_options())?;
+        pairs = pending_pairs(&built.success);
     }
     let mut snapshot = parcad_evaluation::snapshot(doc, &built.success, built.wall_ms, built.reused)?;
     if !stepped {
@@ -1478,15 +1480,36 @@ fn kernel<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 // them: a model exploring a change needs the picture of the part that failed.
 
 /// Every verdict a build carries, read off its snapshot: the author's
-/// `checks` and the `print_check`, in the one slot each.
+/// `checks` and the `print_check`, in the one slot each, and what the build
+/// has not measured yet that one of them reads.
 #[derive(Debug, Clone, Default)]
 pub struct Door {
     pub verdicts: parcad_evaluation::Verdicts,
+    pub measuring: Vec<parcad_evaluation::Pending>,
 }
 
 impl Door {
-    pub fn of(snapshot: &parcad_evaluation::EvaluationSnapshot) -> Self {
-        Self { verdicts: snapshot.verdicts.clone() }
+    pub fn of(evaluated: &Evaluated) -> Self {
+        Self { verdicts: evaluated.snapshot.verdicts.clone(), measuring: evaluated.measuring.clone() }
+    }
+
+    /// Why `action` cannot judge the part yet: a verdict it stands on waits
+    /// for body pairs this build has not measured, which another call adds to.
+    fn unjudged(&self, action: &str) -> Option<String> {
+        let waiting = |field: &str| self.measuring.iter().any(|pending| pending.field == field);
+        if !waiting("checks") && !waiting("print_check") {
+            return None;
+        }
+        let pairs = self.measuring.iter().find(|pending| pending.field == "between_bodies");
+        let so_far = match pairs.and_then(|p| p.done.zip(p.of)) {
+            Some((done, of)) => format!(", and {done} of its {of} body pairs were measured in this call's time"),
+            None => String::new(),
+        };
+        Some(format!(
+            "{action} refused: the part's own checks are not judged yet: they read the body pairs{so_far}. \
+             Call {action} again with the same arguments: each call measures more pairs and keeps them, \
+             and the checks are judged once every pair is in."
+        ))
     }
 
     /// Each verdict that fails, as one sentence naming the check and what
@@ -1500,6 +1523,9 @@ impl Door {
     /// every failing verdict with its measurement and the one argument that
     /// opens the door for both.
     pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Option<String>, String> {
+        if let Some(unjudged) = self.unjudged(action) {
+            return Err(unjudged);
+        }
         // The brief is a verdict but never a door: a part over its envelope still saves.
         if !self.verdicts.checks_failing() && !self.verdicts.print_failing() {
             return Ok(None);
@@ -1638,30 +1664,28 @@ fn build_exact(
         builds.push_front(hit);
         Some(built)
     });
+    let mut opts = kernel_options();
+    if let Some(budget) = budget {
+        opts.timeout = budget;
+    }
+    let pairs_within = opts.timeout.mul_f64(pairs_share());
     if let Some(built) = hit {
         crate::limits::build_reused();
         if needs == Needs::Everything && built.success.drawing {
-            return finished(doc, built, parcad_occt::Pairs::Every, budget);
+            return finished(doc, built, parcad_occt::Pairs::Within(pairs_within.as_millis() as u64), &opts);
         }
         if needs == Needs::Everything && built.success.pairs_left > 0 {
-            let mut opts = kernel_options();
-            if let Some(budget) = budget {
-                opts.timeout = budget;
-            }
-            let fitted = kernel(|| parcad_occt::fit_pairs(doc, None, &opts).map_err(said))?;
-            return Ok(with_pairs(built, fitted.between));
+            return more_pairs(doc, built, Some(pairs_within), &opts);
         }
         return Ok(built);
     }
 
     let t0 = std::time::Instant::now();
-    let mut opts = kernel_options();
-    if let Some(budget) = budget {
-        opts.timeout = budget;
-    }
     if needs == Needs::Drawing && !want_step {
         opts.drawing = true;
         opts.pairs = parcad_occt::Pairs::Held;
+    } else {
+        opts.pairs = parcad_occt::Pairs::Within(pairs_within.as_millis() as u64);
     }
     let (success, step) = kernel(|| {
         if want_step {
@@ -1700,24 +1724,34 @@ fn build_exact(
     })
 }
 
-/// `built` with every one of its body pairs, kept so for the next caller.
-fn with_pairs(built: Built, between: Vec<parcad_occt::BodyFit>) -> Built {
-    let success = parcad_occt::Success {
-        between,
-        pairs_left: 0,
-        ..(*built.success).clone()
-    };
-    replaced(built, success)
+/// How much of a kernel budget an evaluate spends starting body pairs; the
+/// rest is for the pair under way when it runs out, and the reply. A 24-body
+/// part's 276 pairs were two thirds of its kernel time, and a worker stopped
+/// mid-pair at the budget loses every pair it had measured.
+const PAIRS_SHARE: f64 = 0.75;
+
+fn pairs_share() -> f64 {
+    #[cfg(test)]
+    if let Some(share) = tests::PAIRS_SHARE_HERE.get() {
+        return share;
+    }
+    PAIRS_SHARE
+}
+
+/// `built` with the body pairs one more request measures, starting none but
+/// the first `within` after it arrives and none `built` already holds, kept
+/// so for the next caller: a worker that lost the part carries on from them.
+fn more_pairs(doc: &Doc, built: Built, within: Option<Duration>, opts: &parcad_occt::Options) -> Result<Built, String> {
+    let known = built.success.pairs_held();
+    let fitted = kernel(|| parcad_occt::fit_pairs(doc, within, known, opts).map_err(said))?;
+    let success = (*built.success).clone().with_pairs_fitted(fitted);
+    Ok(replaced(built, success))
 }
 
 /// `built`, which a window drew first, measured as an evaluate measures it,
 /// with `pairs`: on the worker that drew it nothing is built or meshed again.
-fn finished(doc: &Doc, built: Built, pairs: parcad_occt::Pairs, budget: Option<Duration>) -> Result<Built, String> {
-    let mut opts = kernel_options();
-    if let Some(budget) = budget {
-        opts.timeout = budget;
-    }
-    opts.pairs = pairs;
+fn finished(doc: &Doc, built: Built, pairs: parcad_occt::Pairs, opts: &parcad_occt::Options) -> Result<Built, String> {
+    let opts = parcad_occt::Options { pairs, ..opts.clone() };
     let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
     Ok(replaced(built, success))
 }
@@ -2624,6 +2658,11 @@ pub(crate) mod tests {
         assert_eq!(text, "ISO-10303-21;\nHEADER;\n/* a * / inside */\nFILE_DESCRIPTION(('x'),'2;1');\nENDSEC;");
     }
 
+    thread_local! {
+        /// [`super::PAIRS_SHARE`] for the evaluates on this thread, when a test sets it.
+        pub(super) static PAIRS_SHARE_HERE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    }
+
     /// The build caches tests have taken for tenants of their own, by id.
     static OWN_BUILDS: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<tenant::TenantId, std::sync::Arc<Builds>>>,
@@ -2782,7 +2821,7 @@ pub(crate) mod tests {
             motions: Vec::new(),
             mechanism: Vec::new(),
         };
-        let door = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed.clone()), brief: None, print_check: None } };
+        let door = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed.clone()), brief: None, print_check: None }, measuring: Vec::new() };
         let refusal = door.pass(None, "export_part").unwrap_err();
         assert_eq!(
             refusal,
@@ -2794,14 +2833,14 @@ pub(crate) mod tests {
         assert!(door.pass(Some("  "), "save_project").unwrap_err().starts_with("save_project refused"));
         assert_eq!(door.pass(Some("the user accepts the binding"), "save_project").unwrap(), Some("the user accepts the binding".into()));
         let passed = parcad_evaluation::ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), motions: Vec::new(), mechanism: Vec::new() };
-        let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None } };
+        let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None }, measuring: Vec::new() };
         assert_eq!(open.pass(None, "export_part").unwrap(), None);
         assert_eq!(open.pass(Some("unneeded"), "export_part").unwrap(), None, "a reason nothing needs is not echoed");
         assert_eq!(Door::default().pass(None, "export_part").unwrap(), None, "a part with no checks has no door");
         let mut over = parcad_evaluation::BriefReport::none();
         over.verdict = "over: 110 mm along x against a 95 mm envelope".into();
         assert!(over.failing());
-        let briefed = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: Some(over), print_check: None } };
+        let briefed = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: Some(over), print_check: None }, measuring: Vec::new() };
         assert_eq!(briefed.pass(None, "save_project").unwrap(), None, "a brief never refuses a save, nor refuses with nothing to name");
 
         // The second slot: a failing print_check refuses through the same
@@ -2834,7 +2873,7 @@ pub(crate) mod tests {
             between: None,
             pieces: Vec::new(),
         };
-        let refused = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print(vec![feather.clone()], Vec::new())) } };
+        let refused = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print(vec![feather.clone()], Vec::new())) }, measuring: Vec::new() };
         assert_eq!(
             refused.pass(None, "export_part").unwrap_err(),
             "export_part refused: print_check fails, nothing prints under 0.3 mm — material thins to 0 mm \
@@ -2843,13 +2882,13 @@ pub(crate) mod tests {
              with the reason they give you."
         );
         assert_eq!(refused.pass(Some("a knife edge the user wants"), "export_part").unwrap(), Some("a knife edge the user wants".into()));
-        let flagged = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(Vec::new(), vec![feather.clone()])) } };
+        let flagged = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(Vec::new(), vec![feather.clone()])) }, measuring: Vec::new() };
         assert_eq!(flagged.pass(None, "save_project").unwrap(), None, "a flag passes the door");
         let pieces = parcad_evaluation::PrintFinding { kind: "pieces", what: "the part is 9 separate pieces, not one".into(), thickness_mm: None, thin_kind: None, at: None, ..feather.clone() };
-        let split = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(vec![pieces], Vec::new())) } };
+        let split = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(vec![pieces], Vec::new())) }, measuring: Vec::new() };
         let message = split.pass(None, "export_part").unwrap_err();
         assert!(message.starts_with("export_part refused: print_check fails — the part is 9 separate pieces, not one. Fix"), "no 0.3 mm floor behind a split: {message}");
-        let both = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed), brief: None, print_check: Some(print(vec![feather], Vec::new())) } };
+        let both = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed), brief: None, print_check: Some(print(vec![feather], Vec::new())) }, measuring: Vec::new() };
         let message = both.pass(None, "save_project").unwrap_err();
         assert!(message.starts_with("save_project refused: 1 of the part's own check fails — clear top↔stacks"), "{message}");
         assert!(message.contains("; and print_check fails, nothing prints under 0.3 mm — material thins"), "{message}");
@@ -3136,6 +3175,68 @@ pub(crate) mod tests {
             drop(cache);
             let _cache = own_build_cache(&[&tenant::current()]);
             assert_eq!(comparable(&brep(&part).snapshot), comparable(&last), "an evaluate built afresh says the same");
+        });
+    }
+
+    /// An evaluate out of time for its body pairs names the rest in
+    /// `measuring`, judges the print check, leaves the checks that read the
+    /// pairs unjudged and the door shut over them; each evaluate after it
+    /// measures more, and the last is what an evaluate with time for them all
+    /// returns.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn an_evaluate_out_of_time_for_its_pairs_carries_on_where_it_stopped() {
+        crate::projects::tests::scoped(|_| {
+            // A graph of its own: a worker another test left warm with the same
+            // one would hold its pairs, and a held pair is never pending.
+            let part = doc(serde_json::json!({
+                "units": "mm", "root": 6,
+                "checks": [{ "clear": ["base", "lid"], "atLeast": 0.5 }],
+                "nodes": [
+                    { "op": "cuboid", "size": { "x": 20, "y": 20, "z": 4 } },
+                    { "op": "cuboid", "size": { "x": 20, "y": 20, "z": 2 } },
+                    { "op": "translate", "child": 1, "by": { "x": 0, "y": 0, "z": 4.5 } },
+                    { "op": "cylinder", "r": 2.5, "h": 6 },
+                    { "op": "translate", "child": 3, "by": { "x": 30, "y": 0, "z": 0 } },
+                    { "op": "sphere", "r": 1 },
+                    { "op": "bodies", "bodies": [
+                        { "name": "base", "child": 0 }, { "name": "lid", "child": 2 }, { "name": "pin", "child": 4 }] }
+                ]
+            }));
+            let comparable = |snapshot: &EvaluationSnapshot| {
+                let mut value = serde_json::to_value(snapshot).unwrap();
+                for key in ["kernel_ms", "reused_build"] {
+                    value.as_object_mut().unwrap().remove(key);
+                }
+                value
+            };
+            let cache = own_build_cache(&[&tenant::current()]);
+            tests::PAIRS_SHARE_HERE.set(Some(0.0));
+            let mut steps = Vec::new();
+            let last = loop {
+                let evaluated = brep(&part);
+                let fields: Vec<&str> = evaluated.measuring.iter().map(|p| p.field).collect();
+                let done = evaluated.measuring.first().and_then(|p| p.done);
+                let door = Door::of(&evaluated).pass(None, "save_project");
+                if let Err(refused) = &door {
+                    assert!(refused.contains("Call save_project again with the same arguments"), "{refused}");
+                }
+                assert!(evaluated.snapshot.verdicts.print_check.is_some(), "the print check reads no pair");
+                steps.push((fields, done, door.is_ok()));
+                if evaluated.measuring.is_empty() {
+                    break evaluated.snapshot;
+                }
+            };
+            tests::PAIRS_SHARE_HERE.set(None);
+            let pending = vec!["between_bodies", "checks"];
+            assert_eq!(
+                steps,
+                [(pending.clone(), Some(0), false), (pending.clone(), Some(1), false), (pending, Some(2), false), (vec![], None, true)]
+            );
+            assert_eq!(last.verdicts.checks.as_ref().map(|c| c.verdict), Some("passed"));
+            drop(cache);
+            let _cache = own_build_cache(&[&tenant::current()]);
+            assert_eq!(comparable(&brep(&part).snapshot), comparable(&last), "an evaluate with time for every pair says the same");
         });
     }
 

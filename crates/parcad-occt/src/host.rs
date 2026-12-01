@@ -109,6 +109,7 @@ impl std::fmt::Display for OcctError {
 
 impl std::error::Error for OcctError {}
 
+#[derive(Clone)]
 pub struct Options {
     /// Tessellation tolerance in mm.
     pub deflection: f64,
@@ -451,13 +452,16 @@ pub fn perceive(
 }
 
 /// Measure the body pairs of a part an evaluate with [`Pairs::Held`] built,
-/// starting none after `within`: on the worker that built it, nothing is
-/// built again and the pairs it already measured are not measured again.
+/// starting none but the first `within` after the request reaches a worker,
+/// and none of the `known` ones the caller holds: on the worker that built
+/// it, nothing is built again and the pairs it already measured are not
+/// measured again.
 ///
 /// [`Pairs::Held`]: crate::protocol::Pairs::Held
 pub fn fit_pairs(
     doc: &Doc,
     within: Option<Duration>,
+    known: Vec<[String; 2]>,
     opts: &Options,
 ) -> Result<crate::protocol::PairsFitted, OcctError> {
     match run_worker(
@@ -470,11 +474,12 @@ pub fn fit_pairs(
             deflection: opts.deflection,
             step_path: None,
             stl_path: None,
-            uncached: false,
+            uncached: opts.uncached,
             pairs: Default::default(),
             drawing: false,
             fit_pairs: Some(crate::protocol::FitPairs {
                 within_ms: within.map(|d| d.as_millis() as u64),
+                known,
             }),
         },
         opts,

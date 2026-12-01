@@ -76,6 +76,11 @@ pub enum Pairs {
     /// counted in [`Success::pairs_left`] for a [`Request::fit_pairs`] to
     /// measure while the mesh is on screen.
     Held,
+    /// The held pairs and every other one started within this many ms of the
+    /// request arriving, none after; the rest are left as [`Pairs::Held`]
+    /// leaves them. A host with a deadline replies inside it, and the worker
+    /// keeps what it measured for the [`Request::fit_pairs`] that follows.
+    Within(u64),
 }
 
 impl Pairs {
@@ -85,19 +90,26 @@ impl Pairs {
 }
 
 /// How long a [`Request::fit_pairs`] may measure before it replies with
-/// what it has.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+/// what it has, and which pairs it need not measure at all.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FitPairs {
-    /// Stop starting new pairs after this long, in ms; absent, measure them all.
+    /// Start no pair but the first this long after the request arrived, in
+    /// ms; absent, measure them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within_ms: Option<u64>,
+    /// Pairs the host already holds, `[a, b]` as a [`BodyFit`] names them:
+    /// neither measured, listed nor counted, so a worker that never built
+    /// the part carries on from them rather than from the first pair.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known: Vec<[String; 2]>,
 }
 
 /// A part's body pairs, as far as a [`Request::fit_pairs`] got.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PairsFitted {
-    /// Every pair measured on these shapes so far, in the order an evaluate
-    /// lists them: whole only when `left` is 0.
+    /// Every pair measured on these shapes so far but the `known` ones, in
+    /// the order an evaluate lists them: whole only when `left` is 0 and
+    /// nothing was known.
     pub between: Vec<BodyFit>,
     /// The pairs not measured yet.
     pub left: usize,
@@ -1111,6 +1123,25 @@ pub fn mass_or(exact: Option<&ExactMass>, mesh: MassProperties) -> (MassProperti
 }
 
 impl Success {
+    /// The body pairs this reply holds, as a [`FitPairs::known`] names them.
+    pub fn pairs_held(&self) -> Vec<[String; 2]> {
+        self.between.iter().map(|fit| [fit.a.clone(), fit.b.clone()]).collect()
+    }
+
+    /// This reply with the pairs `fitted` measured beside those it held, in
+    /// the order an evaluate lists them, and `fitted`'s count of what is left.
+    pub fn with_pairs_fitted(mut self, fitted: PairsFitted) -> Success {
+        let mut between = std::mem::take(&mut self.between);
+        let place = |name: &str| self.bodies.iter().position(|body| body.name == name).unwrap_or(usize::MAX);
+        for fit in fitted.between {
+            if !between.iter().any(|held| held.a == fit.a && held.b == fit.b) {
+                between.push(fit);
+            }
+        }
+        between.sort_by_key(|fit| (place(&fit.a), place(&fit.b)));
+        Success { between, pairs_left: fitted.left, ..self }
+    }
+
     /// The triangles of the part itself: every body's but the reference
     /// bodies', which are drawn beside the part and are never in a file, a
     /// volume or a piece count. The whole buffer when there are none.
