@@ -662,7 +662,7 @@ fn perceive(
     if let Some(budget) = budget {
         opts.timeout = budget;
     }
-    kernel(|| parcad_occt::perceive(doc, spec, &opts).map_err(|e| format!("{e}")))
+    kernel(|| parcad_occt::perceive(doc, spec, &opts).map_err(said))
 }
 
 fn medium(inside: bool) -> Medium {
@@ -1214,7 +1214,7 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
         built = finished(doc, built, parcad_occt::Pairs::Held, None)?;
         pairs = pending_pairs(&built.success);
     } else if built.success.pairs_left > 0 {
-        let fitted = kernel(|| parcad_occt::fit_pairs(doc, Some(PAIRS_SLICE), &kernel_options()).map_err(|e| format!("{e}")))?;
+        let fitted = kernel(|| parcad_occt::fit_pairs(doc, Some(PAIRS_SLICE), &kernel_options()).map_err(said))?;
         if fitted.left == 0 {
             built = with_pairs(built, fitted.between);
         } else {
@@ -1365,7 +1365,7 @@ pub fn evaluate_in_background(doc: &Doc) -> Result<Evaluated, String> {
         uncached: true,
         ..kernel_options()
     };
-    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(|e| format!("{e}")))?;
+    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
     let wall_ms = crate::page::kernel_took().unwrap_or_else(|| t0.elapsed()).as_millis() as u64;
     parcad_evaluation::evaluated(doc, &success, wall_ms, false)
 }
@@ -1406,6 +1406,37 @@ fn kernel_options() -> parcad_occt::Options {
     let mut opts = parcad_occt::Options::default();
     opts.timeout = opts.timeout.min(tenant::current().limits.kernel_timeout_max);
     opts
+}
+
+/// A kernel error as this caller reads it. A timeout's advice is the host's
+/// to give, since only the host knows the most this account may ask for: a
+/// hosted server caps `timeout_s` without saying so, and the kernel's own
+/// message named 600 s there.
+fn said(e: parcad_occt::OcctError) -> String {
+    let parcad_occt::OcctError::TimedOut { stage, seconds } = &e else {
+        return format!("{e}");
+    };
+    let tenant = tenant::current();
+    let most = tenant.limits.kernel_timeout_max.as_secs();
+    let stopped = format!("the geometry kernel was still {stage} after {seconds}s and was stopped");
+    match tenant.mode {
+        Mode::Hosted if *seconds < most => format!(
+            "{stopped}. This server allows a build up to {most}s: pass timeout_s: {most} and call again, or, from a \
+             tool without timeout_s, build the part first with evaluate_part and timeout_s: {most}, whose build \
+             the other tools reuse"
+        ),
+        Mode::Hosted => format!(
+            "{stopped}: {most}s is the most this server gives one build, and timeout_s cannot raise it. Make the part \
+             lighter to build — fewer or simpler features, fewer bodies at once — or build it with parcad on your \
+             own machine (brew install parcad), where timeout_s goes up to {}",
+            crate::limits::Limits::local().kernel_timeout_max.as_secs()
+        ),
+        _ if *seconds < most => format!("{e}"),
+        _ => format!(
+            "{stopped}: {most}s is the most timeout_s allows. A build this slow is usually one fillet or boolean \
+             the kernel cannot finish: simplify the feature it was on"
+        ),
+    }
 }
 
 /// Run `work`, which calls the kernel. On a hosted server the call it is part
@@ -1617,7 +1648,7 @@ fn build_exact(
             if let Some(budget) = budget {
                 opts.timeout = budget;
             }
-            let fitted = kernel(|| parcad_occt::fit_pairs(doc, None, &opts).map_err(|e| format!("{e}")))?;
+            let fitted = kernel(|| parcad_occt::fit_pairs(doc, None, &opts).map_err(said))?;
             return Ok(with_pairs(built, fitted.between));
         }
         return Ok(built);
@@ -1637,12 +1668,12 @@ fn build_exact(
             let mut success = None;
             let bytes = with_scratch_file("step", |path| {
                 opts.step_path = Some(path.to_path_buf());
-                success = Some(parcad_occt::evaluate(doc, &opts).map_err(|e| format!("{e}"))?);
+                success = Some(parcad_occt::evaluate(doc, &opts).map_err(said)?);
                 Ok(())
             })?;
             Ok((success.expect("the export ran"), Some(std::sync::Arc::new(bytes))))
         } else {
-            Ok((parcad_occt::evaluate(doc, &opts).map_err(|e| format!("{e}"))?, None))
+            Ok((parcad_occt::evaluate(doc, &opts).map_err(said)?, None))
         }
     })?;
     let wall_ms = crate::page::kernel_took().unwrap_or_else(|| t0.elapsed()).as_millis() as u64;
@@ -1687,7 +1718,7 @@ fn finished(doc: &Doc, built: Built, pairs: parcad_occt::Pairs, budget: Option<D
         opts.timeout = budget;
     }
     opts.pairs = pairs;
-    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(|e| format!("{e}")))?;
+    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
     Ok(replaced(built, success))
 }
 
@@ -1710,7 +1741,7 @@ fn replaced(built: Built, success: parcad_occt::Success) -> Built {
 pub fn inspect_edge_target(doc: &Doc, node: usize) -> Result<parcad_occt::TargetPreview, String> {
     kernel(|| {
         parcad_occt::inspect_edge_target(doc, node, &kernel_options())
-            .map_err(|e| format!("{e}"))
+            .map_err(said)
     })
 }
 
@@ -2250,7 +2281,7 @@ pub fn probe_step(path: &str, keep_faces: bool) -> Result<parcad_occt::StepProbe
         ));
     }
     let mut probe =
-        kernel(|| parcad_occt::probe_step(p, &kernel_options()).map_err(|e| format!("{e}")))?;
+        kernel(|| parcad_occt::probe_step(p, &kernel_options()).map_err(said))?;
     if !keep_faces {
         for solid in &mut probe.solids {
             solid.faces.clear();
@@ -2308,7 +2339,7 @@ pub fn check_fit(part: &str, reference: &str) -> Result<parcad_occt::FitReport, 
     )?;
     kernel(|| {
         parcad_occt::check_fit(&part, &other, &kernel_options())
-            .map_err(|e| format!("{e}"))
+            .map_err(said)
     })
 }
 
@@ -3106,6 +3137,24 @@ pub(crate) mod tests {
             let _cache = own_build_cache(&[&tenant::current()]);
             assert_eq!(comparable(&brep(&part).snapshot), comparable(&last), "an evaluate built afresh says the same");
         });
+    }
+
+    /// A timeout's advice is what this account may still ask for: a hosted
+    /// one names its own cap, never the 600 s a local user has.
+    #[test]
+    fn a_timeout_names_the_cap_this_account_has() {
+        let tenants = crate::tenant::tests::fresh_root("timeouts");
+        let stopped = |seconds| parcad_occt::OcctError::TimedOut { stage: "measuring the clearance".into(), seconds };
+        let hosted = crate::tenant::tests::hosted_at("a", &tenants);
+        let (under, at) = crate::tenant::scope(hosted, || (said(stopped(20)), said(stopped(60))));
+        assert!(under.contains("pass timeout_s: 60 and call again"), "{under}");
+        assert!(at.contains("60s is the most this server gives one build, and timeout_s cannot raise it"), "{at}");
+        assert!(at.contains("brew install parcad") && !at.contains("PARCAD_OCCT_TIMEOUT"), "{at}");
+        let local = crate::tenant::tests::local_at(&tenants);
+        let (under, at) = crate::tenant::scope(local, || (said(stopped(20)), said(stopped(600))));
+        assert_eq!(under, format!("{}", stopped(20)), "a local user reads the kernel's own advice");
+        assert!(at.contains("600s is the most timeout_s allows"), "{at}");
+        let _ = std::fs::remove_dir_all(&tenants);
     }
 
     /// The window and an agent must be reading one description of one part.
