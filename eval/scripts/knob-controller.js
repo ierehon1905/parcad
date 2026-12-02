@@ -9,8 +9,10 @@
 // r = 6, open at the top. The plate sits 0.2 mm above the rim and carries a
 // 6.4 mm hole over each encoder shaft and a 52 x 22 window. Each knob is a
 // 20 mm cylinder 14 tall, 24 flutes of 2 mm round its rim, with a 3.1 mm
-// bore 10 deep, 0.5 mm above the plate, so the 3 mm shaft runs 0.1 mm clear
-// of its bore wall.
+// bore 10 deep, so the 3 mm shaft runs 0.1 mm clear of its bore wall. Knob 1
+// rests on the plate; the others stand 0.5 mm above it. Where knob 1 meets
+// the plate is a ring with 24 scallops out of its rim, an area only the kernel
+// measures.
 const caseL = 160;
 const caseW = 80;
 const caseH = 30;
@@ -55,7 +57,8 @@ centres.forEach(([x, y], i) => {
   const knob = cylinder(knobR, knobH).edges(">Z").expect({ count: 1 }).fillet(2);
   const flutes = around(cylinder(1, knobH * 1.2).at(knobR, 0), 24);
   const bore = cylinder(shaftR + 0.1, 10).at(0, 0, -knobH / 2 + 5 - 0.01);
-  bodies[`knob${i + 1}`] = knob.cut(flutes, bore).at(x, y, knobZ).tag(`knob${i + 1}`);
+  const seated = i === 0 ? 0.5 : 0;
+  bodies[`knob${i + 1}`] = knob.cut(flutes, bore).at(x, y, knobZ - seated).tag(`knob${i + 1}`);
 });
 
 return bodies;

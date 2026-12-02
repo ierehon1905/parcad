@@ -1,7 +1,7 @@
 {
   "name": "knob-controller",
   "script": "eval/scripts/knob-controller.js",
-  "why": "A controller in 24 bodies, 276 pairs: the shape of part a hosted server stopped at its 60 s kernel cap while it measured the pairs, which now replies with the pairs it reached and carries on from them in the next call (docs/GOTCHAS.md, \"A server out of kernel time measures the rest of the pairs in the next call\"). pairs_carried_over measures every pair again that way, on workers that hold nothing: an evaluate that starts none, a request that starts one, one for the rest told which the host holds, and each of the 276 must come out as the one evaluate measured it. The pairs stated here are read off the script: each 3 mm encoder shaft sits in its knob's 3.1 mm bore, 0.1 mm clear, and passes the plate's 6.4 mm hole 0.2 mm clear; a knob stands 0.5 mm above the plate, and the board 3 mm in from the 156 x 76 pocket; an encoder's 12 x 12 foot rests on the board, 144 mm², the 60 x 30 battery on the floor, 1800 mm², and the USB socket's 7 x 3.2 end on the wall, 22.4 mm².",
+  "why": "A controller in 24 bodies, 276 pairs: the shape of part a hosted server stopped at its 60 s kernel cap while it measured the pairs, which now replies with the pairs it reached and carries on from them in the next call (docs/GOTCHAS.md, \"A server out of kernel time measures the rest of the pairs in the next call\"). pairs_carried_over measures every pair again that way, on workers that hold nothing: an evaluate that starts none, a request that starts one, one for the rest told which the host holds, and each of the 276 must come out as the one evaluate measured it. The pairs stated here are read off the script: each 3 mm encoder shaft sits in its knob's 3.1 mm bore, 0.1 mm clear, and passes the plate's 6.4 mm hole 0.2 mm clear; knob 2 stands 0.5 mm above the plate, and the board 3 mm in from the 156 x 76 pocket; knob 1 rests on the plate, on a ring from the plate's 3.2 mm hole to its 10 mm rim less 24 flute scallops, π(10² − 3.2²) − 24 × 1.5375 = 245.09 mm² by the lens formula, which the kernel measures as 245.090; an encoder's 12 x 12 foot rests on the board, 144 mm², the 60 x 30 battery on the floor, 1800 mm², and the USB socket's 7 x 3.2 end on the wall, 22.4 mm².",
   "brep": {
     "size": [
       160.0,
@@ -381,7 +381,7 @@
       },
       "battery/knob1": {
         "verdict": "clear",
-        "clearance_mm": 26.219,
+        "clearance_mm": 25.768,
         "interference_mm3": 0.0
       },
       "battery/knob2": {
@@ -466,7 +466,7 @@
       },
       "button/knob1": {
         "verdict": "clear",
-        "clearance_mm": 18.403,
+        "clearance_mm": 18.001,
         "interference_mm3": 0.0
       },
       "button/knob2": {
@@ -556,7 +556,7 @@
       },
       "diffuser/knob1": {
         "verdict": "clear",
-        "clearance_mm": 16.447,
+        "clearance_mm": 16.342,
         "interference_mm3": 0.0
       },
       "diffuser/knob2": {
@@ -656,7 +656,7 @@
       },
       "display/knob1": {
         "verdict": "clear",
-        "clearance_mm": 24.848,
+        "clearance_mm": 24.491,
         "interference_mm3": 0.0
       },
       "display/knob2": {
@@ -1083,7 +1083,7 @@
       },
       "housing/knob1": {
         "verdict": "clear",
-        "clearance_mm": 10.709,
+        "clearance_mm": 10.547,
         "interference_mm3": 0.0
       },
       "housing/knob2": {
@@ -1145,12 +1145,12 @@
       },
       "knob1/encoder3": {
         "verdict": "clear",
-        "clearance_mm": 53.874,
+        "clearance_mm": 53.747,
         "interference_mm3": 0.0
       },
       "knob1/encoder4": {
         "verdict": "clear",
-        "clearance_mm": 87.165,
+        "clearance_mm": 87.087,
         "interference_mm3": 0.0
       },
       "knob1/encoder5": {
@@ -1160,17 +1160,17 @@
       },
       "knob1/encoder6": {
         "verdict": "clear",
-        "clearance_mm": 34.033,
+        "clearance_mm": 33.832,
         "interference_mm3": 0.0
       },
       "knob1/encoder7": {
         "verdict": "clear",
-        "clearance_mm": 60.499,
+        "clearance_mm": 60.387,
         "interference_mm3": 0.0
       },
       "knob1/encoder8": {
         "verdict": "clear",
-        "clearance_mm": 91.658,
+        "clearance_mm": 91.583,
         "interference_mm3": 0.0
       },
       "knob1/knob2": {
@@ -1500,7 +1500,7 @@
       },
       "pcb/knob1": {
         "verdict": "clear",
-        "clearance_mm": 20.9,
+        "clearance_mm": 20.4,
         "interference_mm3": 0.0
       },
       "pcb/knob2": {
@@ -1606,9 +1606,11 @@
         "interference_mm3": 0.0
       },
       "plate/knob1": {
-        "verdict": "clear",
-        "clearance_mm": 0.5,
-        "interference_mm3": 0.0
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 245.09,
+        "contact_patches": 1
       },
       "plate/knob2": {
         "verdict": "clear",
@@ -1702,7 +1704,7 @@
       },
       "usb/knob1": {
         "verdict": "clear",
-        "clearance_mm": 112.277,
+        "clearance_mm": 112.199,
         "interference_mm3": 0.0
       },
       "usb/knob2": {

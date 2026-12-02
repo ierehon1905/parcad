@@ -2985,6 +2985,12 @@ a cold build in 1.0 s. The corpus case `knob-controller` measures every pair
 again over three requests on workers that hold nothing and requires each to
 equal the one evaluate's.
 
+Field case `does-the-knob-sit-on-the-plate`, haiku, 4 trials an arm, on the
+same host with an 8 s cap under `taskpolicy -c utility` (where this part takes
+1.7 to 4.2 s to build and 8.5 s of pairs): 0.0.31 0/8 SOUND, six unable to
+save and resending `timeout_s: 600`; now 8/8, each calling again on
+`still_to_measure` or on the refusal and quoting the measured 245.09 mm².
+
 A held pair is never pending: a worker that measured these shapes before
 returns their pairs at any deadline. A test that needs pairs left over needs a
 graph no warm worker in the process has built, or an uncached request.
