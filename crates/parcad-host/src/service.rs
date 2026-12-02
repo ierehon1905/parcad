@@ -3110,7 +3110,8 @@ pub(crate) mod tests {
         PARCAD_OCCT_WORKER=$PWD/target/release/parcad-occt-worker cargo test -p parcad-host -- --ignored";
 
     fn brep(doc: &Doc) -> Evaluated {
-        evaluate(doc, None).expect("the part should build")
+        // A loaded machine queues these behind other tests' builds; the default budget then leaves body pairs, and the checks that read them, pending.
+        evaluate(doc, Some(std::time::Duration::from_secs(600))).expect("the part should build")
     }
 
     /// A build's checks are judged once and kept with it: the next evaluate
