@@ -1168,13 +1168,27 @@ fn percent_encoded(name: &str) -> String {
 /// rather than just the outermost message.
 pub fn evaluate(doc: &Doc, budget: Option<std::time::Duration>) -> Result<Evaluated, String> {
     let built = build_exact(doc, budget, false, Needs::Everything)?;
+    judged(doc, &built, budget)
+}
+
+/// `built` with its verdicts: the checks unless its pairs are pending, and
+/// the print check, each judged now unless the build already has it. Set
+/// from what was judged, not read back from the build cache, which other
+/// builds can push this one out of while a mechanism is swept.
+fn judged(doc: &Doc, built: &Built, budget: Option<Duration>) -> Result<Evaluated, String> {
     let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
     let pairs = pending_pairs(&built.success);
-    if pairs.is_none() {
-        judged_checks(doc, &built, &evaluated.snapshot, budget)?;
-    }
-    judged_print_check(doc, &built, &evaluated.snapshot, budget)?;
-    evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pairs);
+    let checks = match pairs {
+        None => judged_checks(doc, built, &evaluated.snapshot, budget)?,
+        Some(_) => None,
+    };
+    let print_check = judged_print_check(doc, built, &evaluated.snapshot, budget)?;
+    let snapshot = &mut evaluated.snapshot;
+    snapshot.verdicts.checks = checks;
+    snapshot.verdicts.brief = brief_of(doc, snapshot);
+    snapshot.verdicts.print_check = print_check;
+    let checks_wait = pairs.is_some() && !doc.checks.is_empty();
+    evaluated.measuring = pairs.into_iter().chain(checks_wait.then(parcad_evaluation::Pending::checks)).collect();
     Ok(evaluated)
 }
 
@@ -3110,8 +3124,7 @@ pub(crate) mod tests {
         PARCAD_OCCT_WORKER=$PWD/target/release/parcad-occt-worker cargo test -p parcad-host -- --ignored";
 
     fn brep(doc: &Doc) -> Evaluated {
-        // A loaded machine queues these behind other tests' builds; the default budget then leaves body pairs, and the checks that read them, pending.
-        evaluate(doc, Some(std::time::Duration::from_secs(600))).expect("the part should build")
+        evaluate(doc, None).expect("the part should build")
     }
 
     /// A build's checks are judged once and kept with it: the next evaluate
@@ -3251,6 +3264,29 @@ pub(crate) mod tests {
             drop(cache);
             let _cache = own_build_cache(&[&tenant::current()]);
             assert_eq!(comparable(&brep(&part).snapshot), comparable(&last), "an evaluate with time for every pair says the same");
+        });
+    }
+
+    /// A build pushed out of the cache while its checks are judged, as eight
+    /// other builds meanwhile do to a mechanism being swept, still replies
+    /// with them: the gate saw `checks: null` that way, twice in a row.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn verdicts_judged_on_an_evicted_build_reach_the_reply() {
+        crate::projects::tests::scoped(|_| {
+            let part = doc(serde_json::json!({
+                "units": "mm", "root": 0,
+                "checks": [{ "size": { "is": [10, 12, 14] } }],
+                "nodes": [{ "op": "cuboid", "size": { "x": 10, "y": 12, "z": 14 } }]
+            }));
+            let _cache = own_build_cache(&[&tenant::current()]);
+            let built = build_exact(&part, None, false, Needs::Everything).expect("the part should build");
+            with_builds(|builds| builds.clear());
+            let evaluated = judged(&part, &built, None).expect("the part should be judged");
+            assert_eq!(evaluated.snapshot.verdicts.checks.as_ref().map(|c| c.verdict), Some("passed"));
+            assert!(evaluated.snapshot.verdicts.print_check.is_some(), "the print check is judged too");
+            assert!(evaluated.measuring.is_empty(), "nothing is left to measure: {:?}", evaluated.measuring);
+            assert!(Door::of(&evaluated).pass(None, "save_project").is_ok(), "and the door judges it");
         });
     }
 
