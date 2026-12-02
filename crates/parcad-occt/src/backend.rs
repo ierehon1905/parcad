@@ -3326,6 +3326,88 @@ pub fn check_fit(doc: &Doc, reference: &Doc) -> Result<crate::protocol::FitRepor
 /// How two exact solids sit against each other. The measurement behind
 /// [`check_fit`], and behind the pairwise report of a part in several bodies.
 pub fn fit_between(part: &Shape, other: &Shape) -> Result<crate::protocol::FitReport> {
+    fit_measured(part, other, false)
+}
+
+/// [`fit_between`] for two shapes [`clear_by_at_least`] has put apart: the
+/// same report, without the boolean that would find nothing shared.
+pub fn fit_apart(part: &Shape, other: &Shape) -> Result<crate::protocol::FitReport> {
+    fit_measured(part, other, true)
+}
+
+/// What a bound on a body's distance from another reads of it: a box that
+/// holds each of its faces, and what proves it holds none of the other.
+#[derive(Clone)]
+pub struct Outline {
+    whole: Option<(DVec3, DVec3)>,
+    /// Empty when a face has no extent, which bounds nothing.
+    faces: Vec<(DVec3, DVec3)>,
+    holds: Holds,
+}
+
+#[derive(Clone)]
+enum Holds {
+    /// A surface, which shares no volume: only its distance is measured.
+    Nothing,
+    /// One solid, by a point on each of its shells.
+    Shells(Vec<DVec3>),
+    /// Several solids, or a shell with no vertex: nothing here proves what it holds.
+    Unproven,
+}
+
+impl Outline {
+    pub fn of(shape: &Shape) -> Result<Self> {
+        let faces: Option<Vec<_>> = shape.faces().map(|face| Shape::from(face).bounds_enclosing()).collect();
+        let holds = match kind_of(shape)? {
+            Kind::Surface => Holds::Nothing,
+            _ if shape.single_solid().is_none() => Holds::Unproven,
+            _ => shape.shell_points().into_iter().collect::<Option<Vec<_>>>().map_or(Holds::Unproven, Holds::Shells),
+        };
+        Ok(Self { whole: shape.bounds_enclosing(), faces: faces.unwrap_or_default(), holds })
+    }
+}
+
+/// The least the two can be apart, mm, from their outlines: the gap between
+/// the nearest two face boxes, once neither is shown to hold the other. Zero
+/// where that is not shown, or where they could touch.
+///
+/// Two solids whose faces are apart share volume only if one holds a shell
+/// of the other, and a shell clear of a boundary is wholly on one side of
+/// it, so one point of each shell, classified, settles it.
+pub fn clear_by_at_least(first: (&Shape, &Outline), second: (&Shape, &Outline)) -> f64 {
+    let ((a, of_a), (b, of_b)) = (first, second);
+    let gap = of_a
+        .faces
+        .iter()
+        .flat_map(|f| of_b.faces.iter().map(move |g| box_gap(*f, *g)))
+        .fold(f64::INFINITY, f64::min);
+    if !gap.is_finite() || gap <= MISS_GAP_MM + ENCLOSING_SLACK_MM {
+        return 0.0;
+    }
+    let all_outside = |points: &[DVec3], shape: &Shape, outline: &Outline| {
+        points.iter().all(|p| {
+            let within = outline.whole.is_some_and(|(lo, hi)| p.cmpge(lo).all() && p.cmple(hi).all());
+            !within || shape.classify_point(*p, CLASSIFY_TOLERANCE_MM) == PointState::Outside
+        })
+    };
+    match (&of_a.holds, &of_b.holds) {
+        (Holds::Nothing, _) | (_, Holds::Nothing) => gap,
+        _ if boxes_apart(of_a.whole, of_b.whole, 0.0) => gap,
+        (Holds::Shells(in_a), Holds::Shells(in_b)) if all_outside(in_a, b, of_b) && all_outside(in_b, a, of_a) => gap,
+        _ => 0.0,
+    }
+}
+
+/// `Precision::Confusion()`: a shell point is further than any bound that
+/// settles a pair from the boundary it is classified against.
+const CLASSIFY_TOLERANCE_MM: f64 = 1e-7;
+
+/// The least distance between a point of one box and a point of the other.
+fn box_gap((a0, a1): (DVec3, DVec3), (b0, b1): (DVec3, DVec3)) -> f64 {
+    (b0 - a1).max(a0 - b1).max(DVec3::ZERO).length()
+}
+
+fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::protocol::FitReport> {
     let (p0, p1) = bbox(part);
     let (r0, r1) = bbox(other);
     let surfaces = [kind_of(part)?, kind_of(other)?];
@@ -3363,7 +3445,7 @@ pub fn fit_between(part: &Shape, other: &Shape) -> Result<crate::protocol::FitRe
 
     // Two solids whose boxes are apart share no volume, and the boolean that
     // would say so was 1.9 s of a 24-body part's 300 pairs.
-    let common = if Reach::of(part).apart_from(&Reach::of(other)) {
+    let common = if apart || Reach::of(part).apart_from(&Reach::of(other)) {
         None
     } else {
         breadcrumb("intersecting the two");

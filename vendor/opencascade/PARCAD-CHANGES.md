@@ -726,3 +726,13 @@ its mesh holds no polygon for the edge. For a seam it is whichever of the two
 polygons the edge's orientation returns; both run through the same points.
 ParCAD draws its edge lines through these nodes: see docs/GOTCHAS.md, "An edge
 drawn from its own samples dashes on a curved face".
+
+## `Shape::shell_points`
+
+One point on every shell of a shape: the first vertex `TopExp_Explorer`
+finds in it, or `None` for a shell with no vertex. A shell is connected, so
+when it is clear of another solid's boundary it lies wholly inside or wholly
+outside that solid, and classifying this one point says which. parcad bounds
+the distance between two bodies from boxes around their faces, and proves
+from these points that neither holds the other, before it decides that a
+pair needs no exact measurement.

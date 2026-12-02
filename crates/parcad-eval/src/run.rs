@@ -193,22 +193,102 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration) -> Outcome {
 
 /// Each pair as a case records it, by `a/b`.
 fn pairs_of(between: &[parcad_occt::BodyFit]) -> BTreeMap<String, BetweenExpect> {
-    between
-        .iter()
-        .map(|f| {
-            (
-                format!("{}/{}", f.a, f.b),
-                BetweenExpect {
-                    verdict: f.verdict.clone(),
-                    clearance_mm: f.clearance_mm,
-                    interference_mm3: f.interference_mm3,
-                    depth_mm: f.depth_mm,
-                    contact_mm2: f.contact_mm2,
-                    contact_patches: f.contact_patches,
-                },
-            )
-        })
-        .collect()
+    between.iter().map(|f| (format!("{}/{}", f.a, f.b), expect_of(f))).collect()
+}
+
+fn expect_of(f: &parcad_occt::BodyFit) -> BetweenExpect {
+    BetweenExpect {
+        verdict: f.verdict.clone(),
+        clearance_mm: f.clearance_mm,
+        interference_mm3: f.interference_mm3,
+        depth_mm: f.depth_mm,
+        contact_mm2: f.contact_mm2,
+        contact_patches: f.contact_patches,
+    }
+}
+
+/// The body pairs measured as a host measures them — the nearest and the
+/// checked exactly, the rest bounded — on a worker that holds nothing, and
+/// when `carried`, over three requests as a host out of kernel time makes
+/// them. Held to `plain`, the one evaluate that measured every pair: each
+/// pair measured must be measured to the same bits, each bound must be a
+/// clear pair's and at most its clearance, and every pair among the nearest
+/// of its group, or that a check reads, must be measured.
+pub fn bounded_pairs(doc: &Doc, timeout: std::time::Duration, plain: &BTreeMap<String, BetweenExpect>, carried: bool) -> Vec<Mismatch> {
+    let field = "pairs_bounded";
+    let failed = |detail: String| vec![Mismatch { field: field.into(), detail }];
+    let exactly = parcad_evaluation::pairs_exactly(doc, &[]);
+    let opts = || parcad_occt::Options { timeout, uncached: true, exactly: Some(exactly.clone()), ..Default::default() };
+    let bounded = match parcad_occt::evaluate(doc, &opts()) {
+        Ok(s) if s.pairs_left == 0 => s,
+        Ok(s) => return failed(format!("an evaluate with time to spare left {} pairs unsettled", s.pairs_left)),
+        Err(e) => return failed(format!("the evaluate that bounds the far pairs: {e}")),
+    };
+    let mut out = Vec::new();
+    let mismatch = |out: &mut Vec<Mismatch>, pair: &str, detail: String| out.push(Mismatch { field: format!("{field}.{pair}"), detail });
+    if bounded.between.len() != plain.len() {
+        out.extend(failed(format!("{} pairs settled, where every one of the {} is", bounded.between.len(), plain.len())));
+    }
+    let settled: BTreeMap<String, &parcad_occt::BodyFit> = bounded.between.iter().map(|f| (format!("{}/{}", f.a, f.b), f)).collect();
+    for (pair, fit) in &settled {
+        let Some(want) = plain.get(pair) else {
+            mismatch(&mut out, pair, "no such pair was measured in the plain evaluate".into());
+            continue;
+        };
+        match fit.clearance_at_least_mm {
+            None if expect_of(fit) != *want => mismatch(&mut out, pair, format!("measured {:?} here, {want:?} measuring every pair", expect_of(fit))),
+            Some(bound) if want.verdict != "clear" || want.clearance_mm.is_none_or(|clearance| clearance < bound) => mismatch(
+                &mut out,
+                pair,
+                format!("bounded at {bound} mm, where it is {} at {:?} mm", want.verdict, want.clearance_mm),
+            ),
+            _ => {}
+        }
+    }
+    let references = doc.reference_bodies();
+    let both_references = |pair: &str| pair.split_once('/').is_some_and(|(a, b)| references.contains(&a) && references.contains(&b));
+    for group in [false, true] {
+        let mut clear: Vec<(f64, &String)> = plain
+            .iter()
+            .filter(|(pair, want)| both_references(pair) == group && want.verdict == "clear")
+            .filter_map(|(pair, want)| Some((want.clearance_mm?, pair)))
+            .collect();
+        clear.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let last = clear.get(exactly.nearest - 1).map_or(f64::INFINITY, |(clearance, _)| *clearance);
+        for (clearance, pair) in clear.iter().filter(|(clearance, _)| *clearance <= last) {
+            if settled.get(*pair).is_some_and(|fit| fit.clearance_at_least_mm.is_some()) {
+                mismatch(&mut out, pair, format!("{clearance} mm is among the {} nearest, and was only bounded", exactly.nearest));
+            }
+        }
+    }
+    for [a, b] in &exactly.pairs {
+        let fit = settled.get(&format!("{a}/{b}")).or_else(|| settled.get(&format!("{b}/{a}")));
+        if fit.is_some_and(|fit| fit.clearance_at_least_mm.is_some()) {
+            mismatch(&mut out, &format!("{a}/{b}"), "a check reads this pair, and it was only bounded".into());
+        }
+    }
+    if carried {
+        let first = parcad_occt::Options { pairs: parcad_occt::Pairs::Within(0), ..opts() };
+        let mut held = match parcad_occt::evaluate(doc, &first) {
+            Ok(s) => s,
+            Err(e) => return failed(format!("the bounded evaluate that starts no pair: {e}")),
+        };
+        for within in [Some(std::time::Duration::ZERO), None] {
+            match parcad_occt::fit_pairs(doc, within, held.pairs_held(), &opts()) {
+                Ok(fitted) => held = held.with_pairs_fitted(fitted),
+                Err(e) => return failed(format!("carrying the bounded pairs over: {e}")),
+            }
+        }
+        let as_json = |between: &[parcad_occt::BodyFit]| serde_json::to_value(between).expect("pairs serialise");
+        if held.pairs_left != 0 || as_json(&held.between) != as_json(&bounded.between) {
+            out.extend(failed(format!(
+                "carried over three requests, {} pairs settled and {} left, otherwise than the one evaluate's",
+                held.between.len(),
+                held.pairs_left
+            )));
+        }
+    }
+    out
 }
 
 /// The body pairs measured as a server out of kernel time measures them,

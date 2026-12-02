@@ -2016,6 +2016,52 @@ body pairs, and they stay as they were. Tried on 2026-11-16:
   proves it leaves the triangulation alone then, which later sweeps read. Not
   taken.
 
+### Only the nearest body pairs are measured exactly
+
+Measured 2026-12-02. The 24-body controller (`eval/scripts/knob-controller.js`)
+took 5.8 s of kernel time measuring all 276 of its pairs exactly, for a reply
+that lists 16; measuring the 42 it needs takes 1.6 s.
+A build now measures exactly the pairs some reader ranks
+(`parcad_evaluation::pairs_exactly`): every pair that could touch or
+interfere, every pair a check reads, and the 17 nearest clear pairs of the
+part, of its references among themselves, and of each body a reply's `bodies`
+names — the 16 a reply lists and the first it leaves out, whose clearance is
+the least of the rest. Every other pair is certainly clear, and carries
+`clearance_at_least_mm` instead of `clearance_mm`.
+
+- **The bound** (`backend::clear_by_at_least`) is the gap between the nearest
+  two boxes that hold each face, `bounds_enclosing` per face. Faces apart do not
+  make solids apart, since one can hold the other: a box buried in a wall has
+  every face 0.5 mm from the wall's. A shell clear of the other's boundary is
+  wholly inside or outside it, so one vertex of each shell (`Shape::shell_points`),
+  classified, settles it; a body of several solids proves nothing and is
+  measured. The same proof lets the fit skip its boolean (`fit_apart`).
+- **The order.** Pairs are measured nearest bound first, and a bound settles
+  once 17 measured clear pairs of each group it is in are nearer than it by
+  2 µm (`SETTLED_BY_MM`): a reply ranks clearances rounded to the micrometre,
+  and two closer than that can round alike and swap by list order.
+- **Who reads a bound.** No evaluate or edit reply: it lists only measured
+  pairs. The window's "N more pairs clear" counts bounded pairs, a README reads
+  "clear by at least", and an export's `measured.between_bodies` carries the
+  bound where it carried the clearance. A ring face's box covers its hole, so
+  every shaft through the controller's plate is measured however far it is.
+
+The corpus measures every pair as before and, for each of its 32 multi-body
+parts, again as a host now does (`pairs_bounded`): each measured pair the same
+bits, each bound at most its pair's clearance, none of the nearest bounded.
+`a_reply_from_the_nearest_pairs_is_the_reply_from_every_pair` holds the rule
+to `reply_budget::hold` over random parts, and fails without the 2 µm, the
+references' group, or the 17th pair. Cold, release, local:
+
+| part | pairs measured | kernel before | after | window, all measured, before | after |
+|---|---|---|---|---|---|
+| knob controller, 24 bodies | 42 of 276 | 5,753 ms | 1,558 ms | 6.52 s | 2.14 s |
+| a 24-body mockup, its keys turned 12° | 100 of 276 | 6,499 ms | 4,710 ms | 7.15 s | 5.26 s |
+| the same mockup, 8 bodies | 24 of 28 | 2,479 ms | 2,466 ms | 2.81 s | 2.73 s |
+
+An 8-body part has nothing to gain: a reply needs 17 of its 28 pairs. Turned
+faces have loose boxes, which is what holds the mockup to 100.
+
 ### `role: "hole"` does not match a conical opening
 
 A countersink rim is an inner boundary of the top face by any reading, and

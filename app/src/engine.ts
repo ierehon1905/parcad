@@ -970,7 +970,12 @@ function readmeFor(path: string, source: string): string {
           `in ${patches} ${patches === 1 ? "patch" : "patches"}`
         );
       }
-      const by = pair.clearance_mm !== undefined ? ` by ${fmt(pair.clearance_mm)} mm` : "";
+      const by =
+        pair.clearance_mm !== undefined
+          ? ` by ${fmt(pair.clearance_mm)} mm`
+          : pair.clearance_at_least_mm !== undefined
+            ? ` by at least ${fmt(pair.clearance_at_least_mm)} mm`
+            : "";
       return `- ${pair.a} and ${pair.b}: ${pair.verdict}${by}`;
     }),
     ...(snapshot.brief?.envelope

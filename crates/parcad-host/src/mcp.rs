@@ -2197,7 +2197,7 @@ fn measure(
     let budget = service::budget(look.timeout_s);
     let built = script::build_within(&source.script, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let mut evaluated = service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?;
+    let mut evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies).map_err(|e| built.locate(e))?;
     evaluated.snapshot.notes = built.notes.clone();
     focus.check_snapshot(&evaluated.snapshot)?;
     let door = service::Door::of(&evaluated);
