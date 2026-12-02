@@ -1167,7 +1167,27 @@ fn percent_encoded(name: &str) -> String {
 /// person — so the alternate `{:#}` form is used to keep the whole context chain
 /// rather than just the outermost message.
 pub fn evaluate(doc: &Doc, budget: Option<std::time::Duration>) -> Result<Evaluated, String> {
-    let built = build_exact(doc, budget, false, Needs::Everything)?;
+    evaluate_naming(doc, budget, &[])
+}
+
+/// [`evaluate`] for a reply that lists the pairs of `bodies` first: the
+/// nearest pairs of each of them are measured exactly as well, within what
+/// is left of the share of `budget` an evaluate gives pairs.
+pub fn evaluate_naming(doc: &Doc, budget: Option<Duration>, bodies: &[String]) -> Result<Evaluated, String> {
+    let t0 = std::time::Instant::now();
+    let mut built = build_exact(doc, budget, false, Needs::Everything)?;
+    if !bodies.is_empty() && built.success.pairs_left == 0 {
+        let exactly = parcad_evaluation::pairs_exactly(doc, bodies);
+        if built.success.pairs_wanted(&exactly) > 0 {
+            let mut opts = pair_options(doc);
+            if let Some(budget) = budget {
+                opts.timeout = budget;
+            }
+            let within = opts.timeout.mul_f64(pairs_share()).saturating_sub(t0.elapsed());
+            opts.exactly = Some(exactly);
+            built = more_pairs(doc, built, Some(within), &opts)?;
+        }
+    }
     judged(doc, &built, budget)
 }
 
@@ -1244,10 +1264,10 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     let mut pairs = None;
     let stepped = built.success.drawing || built.success.pairs_left > 0;
     if built.success.drawing {
-        built = finished(doc, built, parcad_occt::Pairs::Held, &kernel_options())?;
+        built = finished(doc, built, parcad_occt::Pairs::Held, &pair_options(doc))?;
         pairs = pending_pairs(&built.success);
     } else if built.success.pairs_left > 0 {
-        built = more_pairs(doc, built, Some(PAIRS_SLICE), &kernel_options())?;
+        built = more_pairs(doc, built, Some(PAIRS_SLICE), &pair_options(doc))?;
         pairs = pending_pairs(&built.success);
     }
     let mut snapshot = parcad_evaluation::snapshot(doc, &built.success, built.wall_ms, built.reused)?;
@@ -1262,10 +1282,12 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     Ok(Measuring { snapshot, measuring, ms: t0.elapsed().as_millis() as u64 })
 }
 
-/// The body pairs a build has left to measure, as far as it got.
+/// The body pairs a build has left to settle, as far as it got.
 fn pending_pairs(success: &parcad_occt::Success) -> Option<parcad_evaluation::Pending> {
-    let (held, left) = (success.between.len(), success.pairs_left);
-    (left > 0).then(|| parcad_evaluation::Pending::pairs(held, held + left))
+    let n = success.bodies.len();
+    let of = n * n.saturating_sub(1) / 2;
+    let left = success.pairs_left;
+    (left > 0).then(|| parcad_evaluation::Pending::pairs(of.saturating_sub(left), of))
 }
 
 /// The verdicts `built` has been judged for, set on its snapshot, and what
@@ -1392,7 +1414,7 @@ pub fn evaluate_in_background(doc: &Doc) -> Result<Evaluated, String> {
     let t0 = std::time::Instant::now();
     let opts = parcad_occt::Options {
         uncached: true,
-        ..kernel_options()
+        ..pair_options(doc)
     };
     let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
     let wall_ms = crate::page::kernel_took().unwrap_or_else(|| t0.elapsed()).as_millis() as u64;
@@ -1435,6 +1457,12 @@ fn kernel_options() -> parcad_occt::Options {
     let mut opts = parcad_occt::Options::default();
     opts.timeout = opts.timeout.min(tenant::current().limits.kernel_timeout_max);
     opts
+}
+
+/// [`kernel_options`] for a build of `doc` whose body pairs a snapshot reads:
+/// the nearest measured exactly, the rest bounded.
+fn pair_options(doc: &Doc) -> parcad_occt::Options {
+    parcad_occt::Options { exactly: Some(parcad_evaluation::pairs_exactly(doc, &[])), ..kernel_options() }
 }
 
 /// A kernel error as this caller reads it. A timeout's advice is the host's
@@ -1691,7 +1719,7 @@ fn build_exact(
         builds.push_front(hit);
         Some(built)
     });
-    let mut opts = kernel_options();
+    let mut opts = pair_options(doc);
     if let Some(budget) = budget {
         opts.timeout = budget;
     }

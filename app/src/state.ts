@@ -222,6 +222,9 @@ export interface EvaluationSnapshot {
     contact_mm2?: number;
     contact_patches?: number;
     contact_center_mm?: [number, number, number];
+    /** In place of `clearance_mm` for a pair beyond the nearest, which alone
+     *  are measured exactly: certainly clear, by at least this much. */
+    clearance_at_least_mm?: number;
   }[];
   /** The surface in the part's lowest plane and how many patches it is in;
    *  what a printed part rests on. Absent only for an empty mesh. */

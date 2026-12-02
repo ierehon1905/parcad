@@ -49,6 +49,9 @@ pub struct Request {
     /// Which body pairs an evaluate measures before it replies.
     #[serde(default, skip_serializing_if = "Pairs::is_every")]
     pub pairs: Pairs,
+    /// Which of them it measures exactly, bounding the rest; absent, every one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exactly: Option<Exactly>,
     /// Reply as soon as the part can be drawn: each body meshed and its faces
     /// and edges described, with the exact volume and area, the overhang, the
     /// tag extents and the pairs not held left for a later evaluate of the same
@@ -97,22 +100,105 @@ pub struct FitPairs {
     /// ms; absent, measure them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within_ms: Option<u64>,
-    /// Pairs the host already holds, `[a, b]` as a [`BodyFit`] names them:
-    /// neither measured, listed nor counted, so a worker that never built
-    /// the part carries on from them rather than from the first pair.
+    /// Pairs the host already holds, measured or bounded: neither measured
+    /// again, listed nor counted, so a worker that never built the part
+    /// carries on from them rather than from the first pair. A bound that
+    /// `exactly` now wants measured is the exception.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub known: Vec<[String; 2]>,
+    pub known: Vec<BodyFit>,
+    /// See [`Request::exactly`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exactly: Option<Exactly>,
 }
 
 /// A part's body pairs, as far as a [`Request::fit_pairs`] got.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PairsFitted {
-    /// Every pair measured on these shapes so far but the `known` ones, in
-    /// the order an evaluate lists them: whole only when `left` is 0 and
-    /// nothing was known.
+    /// Every pair settled on these shapes so far but the `known` ones, and
+    /// any known bound measured here, in the order an evaluate lists them:
+    /// whole only when `left` is 0 and nothing was known.
     pub between: Vec<BodyFit>,
-    /// The pairs not measured yet.
+    /// The pairs not settled yet.
     pub left: usize,
+}
+
+/// Which body pairs an evaluate measures exactly. Every other pair is
+/// bounded instead, [`BodyFit::clearance_at_least_mm`]: clear by at least
+/// the gap between boxes that hold each face, with neither body holding the
+/// other. A pair that could touch or interfere is always measured.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Exactly {
+    /// How many of the nearest clear pairs are measured, in each group a
+    /// reader ranks: the pairs with a body of the part in them, the pairs of
+    /// two references, and the pairs of each body in `bodies`.
+    pub nearest: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<String>,
+    /// Pairs measured however far apart: the ones a check reads. A pair of
+    /// two bodies in `bodies` is measured too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<[String; 2]>,
+}
+
+/// How far past the figure a bound must lie to settle that its pair ranks
+/// after it. A reader ranks clearances rounded to the micrometre, so two
+/// under one apart can rank either way; and a bound this close to zero
+/// could still be a touch.
+pub const SETTLED_BY_MM: f64 = 2e-3;
+
+impl Exactly {
+    /// Every pair, measured: what [`Request::exactly`] absent asks for.
+    pub fn every() -> Self {
+        Self { nearest: usize::MAX, ..Self::default() }
+    }
+
+    /// For each of `fits`, whether it is a bound this wants measured: one
+    /// near enough to touch, a pair it names, or one that could still be
+    /// among the `nearest` clear pairs of a group it is in. A bound is never
+    /// wanted for being far, so measuring more pairs only settles others.
+    pub fn wanted(&self, fits: &[BodyFit], reference: &dyn Fn(&str) -> bool) -> Vec<bool> {
+        let groups = |fit: &BodyFit| -> Vec<usize> {
+            let references = reference(&fit.a) && reference(&fit.b);
+            let bodies = self.bodies.iter().enumerate().filter(|(_, body)| **body == fit.a || **body == fit.b);
+            std::iter::once(references as usize).chain(bodies.map(|(i, _)| i + 2)).collect()
+        };
+        let mut measured: Vec<Vec<f64>> = vec![Vec::new(); self.bodies.len() + 2];
+        for fit in fits.iter().filter(|fit| fit.clearance_at_least_mm.is_none() && fit.verdict == "clear") {
+            for group in groups(fit) {
+                measured[group].push(fit.clearance_mm.unwrap_or(0.0));
+            }
+        }
+        // The `nearest`-th clearance measured in each group, once there are that many.
+        let last: Vec<Option<f64>> = measured
+            .into_iter()
+            .map(|mut clearances| match self.nearest {
+                0 => Some(f64::NEG_INFINITY),
+                n if clearances.len() < n => None,
+                n => Some(*clearances.select_nth_unstable_by(n - 1, f64::total_cmp).1),
+            })
+            .collect();
+        fits.iter()
+            .map(|fit| {
+                let Some(bound) = fit.clearance_at_least_mm else { return false };
+                bound <= SETTLED_BY_MM
+                    || self.names(fit)
+                    || groups(fit).into_iter().any(|group| !last[group].is_some_and(|last| last < bound - SETTLED_BY_MM))
+            })
+            .collect()
+    }
+
+    /// The pair of `fits` to measure next: of those [`Exactly::wanted`], the
+    /// nearest bound, and the first listed of equal ones.
+    pub fn next(&self, fits: &[BodyFit], reference: &dyn Fn(&str) -> bool) -> Option<usize> {
+        let bound = |i: usize| fits[i].clearance_at_least_mm.unwrap_or(0.0);
+        let wanted = self.wanted(fits, reference);
+        (0..fits.len()).filter(|&i| wanted[i]).min_by(|&i, &j| bound(i).total_cmp(&bound(j)).then(i.cmp(&j)))
+    }
+
+    fn names(&self, fit: &BodyFit) -> bool {
+        self.pairs.iter().any(|[x, y]| (*x == fit.a && *y == fit.b) || (*x == fit.b && *y == fit.a))
+            || (self.bodies.contains(&fit.a) && self.bodies.contains(&fit.b))
+    }
 }
 
 /// What to ask of the built solid. Every answer is measured on the exact
@@ -1123,23 +1209,35 @@ pub fn mass_or(exact: Option<&ExactMass>, mesh: MassProperties) -> (MassProperti
 }
 
 impl Success {
-    /// The body pairs this reply holds, as a [`FitPairs::known`] names them.
-    pub fn pairs_held(&self) -> Vec<[String; 2]> {
-        self.between.iter().map(|fit| [fit.a.clone(), fit.b.clone()]).collect()
+    /// The body pairs this reply holds, as [`FitPairs::known`] takes them.
+    pub fn pairs_held(&self) -> Vec<BodyFit> {
+        self.between.clone()
     }
 
-    /// This reply with the pairs `fitted` measured beside those it held, in
-    /// the order an evaluate lists them, and `fitted`'s count of what is left.
+    /// This reply with the pairs `fitted` settled beside those it held, a
+    /// held bound replaced where `fitted` measured the pair, in the order an
+    /// evaluate lists them, and `fitted`'s count of what is left.
     pub fn with_pairs_fitted(mut self, fitted: PairsFitted) -> Success {
         let mut between = std::mem::take(&mut self.between);
         let place = |name: &str| self.bodies.iter().position(|body| body.name == name).unwrap_or(usize::MAX);
         for fit in fitted.between {
-            if !between.iter().any(|held| held.a == fit.a && held.b == fit.b) {
-                between.push(fit);
+            match between.iter_mut().find(|held| held.a == fit.a && held.b == fit.b) {
+                Some(held) if held.clearance_at_least_mm.is_some() => *held = fit,
+                Some(_) => {}
+                None => between.push(fit),
             }
         }
         between.sort_by_key(|fit| (place(&fit.a), place(&fit.b)));
         Success { between, pairs_left: fitted.left, ..self }
+    }
+
+    /// How many body pairs `exactly` still wants settled: those this reply
+    /// does not hold, and its bounds `exactly` wants measured.
+    pub fn pairs_wanted(&self, exactly: &Exactly) -> usize {
+        let n = self.bodies.len();
+        let reference = |name: &str| self.bodies.iter().any(|body| body.reference && body.name == name);
+        let wanted = exactly.wanted(&self.between, &reference).into_iter().filter(|wanted| *wanted).count();
+        (n * n.saturating_sub(1) / 2).saturating_sub(self.between.len()) + wanted
     }
 
     /// The triangles of the part itself: every body's but the reference
@@ -1222,6 +1320,48 @@ pub struct BodyFit {
     pub contact_patches: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_center_mm: Option<[f64; 3]>,
+    /// Present instead of the measured figures for a pair [`Exactly`] left
+    /// out: certainly clear, by at least this much.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clearance_at_least_mm: Option<f64>,
+}
+
+impl BodyFit {
+    /// `a` and `b`, clear by at least `mm` and not measured exactly.
+    pub fn bounded(a: &str, b: &str, mm: f64) -> Self {
+        Self {
+            a: a.to_owned(),
+            b: b.to_owned(),
+            verdict: "clear".to_owned(),
+            interference_mm3: 0.0,
+            clearance_mm: None,
+            closest_mm: None,
+            depth_mm: None,
+            deepest_mm: None,
+            contact_mm2: None,
+            contact_patches: None,
+            contact_center_mm: None,
+            clearance_at_least_mm: Some(mm),
+        }
+    }
+
+    /// `a` and `b` as `fit` measured them.
+    pub fn measured(a: &str, b: &str, fit: FitReport) -> Self {
+        Self {
+            a: a.to_owned(),
+            b: b.to_owned(),
+            verdict: fit.verdict,
+            interference_mm3: fit.interference_mm3,
+            clearance_mm: fit.clearance_mm,
+            closest_mm: fit.closest_mm,
+            depth_mm: fit.depth_mm,
+            deepest_mm: fit.deepest_mm,
+            contact_mm2: fit.contact_mm2,
+            contact_patches: fit.contact_patches,
+            contact_center_mm: fit.contact_center_mm,
+            clearance_at_least_mm: None,
+        }
+    }
 }
 
 /// One face's triangles, as a span of the index buffer. `start`/`count` are in
@@ -1728,5 +1868,92 @@ mod tests {
         assert_eq!(preview.edges.len(), 1);
         assert_eq!(preview.vertices[0].id, "target-vertex@3.0");
         assert_eq!(preview.provenance, ["mount_holes"]);
+    }
+
+    fn clear(a: &str, b: &str, mm: f64) -> BodyFit {
+        BodyFit::measured(a, b, FitReport {
+            verdict: "clear".into(),
+            interference_mm3: 0.0,
+            clearance_mm: Some(mm),
+            closest_mm: None,
+            depth_mm: None,
+            deepest_mm: None,
+            contact_mm2: None,
+            contact_patches: None,
+            contact_center_mm: None,
+            part_bounds: [[0.0; 3]; 2],
+            reference_bounds: [[0.0; 3]; 2],
+        })
+    }
+
+    fn wanted(exactly: &Exactly, fits: &[BodyFit], references: &[&str]) -> Vec<bool> {
+        exactly.wanted(fits, &|name| references.contains(&name))
+    }
+
+    /// A bound settles once that many measured pairs of each group it is
+    /// in are nearer by more than the rounding a reader ranks at; one that
+    /// could touch, or that a check names, never does.
+    #[test]
+    fn a_bound_settles_only_behind_the_nearest_measured_pairs_of_each_group() {
+        let two = Exactly { nearest: 2, ..Exactly::default() };
+        let fits = [clear("a", "b", 1.0), clear("a", "c", 2.0), BodyFit::bounded("b", "c", 5.0)];
+        assert_eq!(wanted(&two, &fits, &[]), [false, false, false]);
+        let close = [clear("a", "b", 1.0), clear("a", "c", 4.999), BodyFit::bounded("b", "c", 5.0)];
+        assert_eq!(wanted(&two, &close, &[]), [false, false, true], "4.999 and 5.000 can round alike");
+        let one_measured = [clear("a", "b", 1.0), BodyFit::bounded("a", "c", 9.0), BodyFit::bounded("b", "c", 5.0)];
+        assert_eq!(wanted(&two, &one_measured, &[]), [false, true, true]);
+        assert_eq!(two.next(&one_measured, &|_| false), Some(2), "the nearest bound first");
+
+        let touching = [clear("a", "b", 0.1), clear("a", "c", 0.2), BodyFit::bounded("b", "c", 0.001)];
+        assert_eq!(wanted(&Exactly { nearest: 0, ..Exactly::default() }, &touching, &[]), [false, false, true]);
+        let checked = Exactly { nearest: 0, pairs: vec![["c".into(), "b".into()]], ..Exactly::default() };
+        assert_eq!(wanted(&checked, &fits, &[]), [false, false, true]);
+        assert!(wanted(&Exactly::every(), &fits, &[])[2], "every pair, measured");
+    }
+
+    /// The pairs of two references rank after the part's, and the pairs of
+    /// a body a reply names among themselves: each group has its own nearest.
+    #[test]
+    fn each_group_a_reader_ranks_has_its_own_nearest() {
+        let one = Exactly { nearest: 1, ..Exactly::default() };
+        let fits = [clear("part", "r1", 1.0), BodyFit::bounded("part", "r2", 9.0), BodyFit::bounded("r1", "r2", 9.0)];
+        assert_eq!(wanted(&one, &fits, &["r1", "r2"]), [false, false, true], "no pair of two references is measured yet");
+        let naming = Exactly { nearest: 1, bodies: vec!["r2".into()], ..Exactly::default() };
+        let fits = [clear("part", "r1", 1.0), BodyFit::bounded("part", "r2", 9.0), clear("r1", "r2", 3.0)];
+        assert_eq!(wanted(&naming, &fits, &["r1", "r2"]), [false, false, false]);
+        let both = Exactly { nearest: 1, bodies: vec!["part".into(), "r2".into()], ..Exactly::default() };
+        assert_eq!(wanted(&both, &fits, &["r1", "r2"]), [false, true, false], "a pair of two named bodies is listed first");
+    }
+
+    /// What the host holds is counted against what it wants: pairs it lacks,
+    /// and bounds the asking wants measured.
+    #[test]
+    fn a_host_counts_the_pairs_it_lacks_and_the_bounds_it_wants() {
+        let span = |name: &str| BodySpan {
+            name: name.into(),
+            kind: BodyKind::Solid,
+            reference: false,
+            faces: 6,
+            edges: 12,
+            triangle_start: 0,
+            triangle_count: 12,
+            mass: None,
+        };
+        let success = Success {
+            bodies: vec![span("a"), span("b"), span("c")],
+            between: vec![clear("a", "b", 1.0), BodyFit::bounded("a", "c", 7.0)],
+            pairs_left: 1,
+            ..serde_json::from_value(serde_json::json!({
+                "positions": [], "normals": [], "indices": [], "face_runs": [], "faces": [], "edges": [],
+                "deflection_mm": 0.01, "kind": "solid", "topology": { "faces": 0, "edges": 0 },
+                "timings": { "build_ms": 0, "mesh_ms": 0, "export_ms": 0 }, "step_path": null, "stl_path": null,
+            }))
+            .unwrap()
+        };
+        assert_eq!(success.pairs_wanted(&Exactly { nearest: 1, ..Exactly::default() }), 1, "b-c only");
+        assert_eq!(success.pairs_wanted(&Exactly { nearest: 1, bodies: vec!["c".into()], ..Exactly::default() }), 2);
+        let measured = success.with_pairs_fitted(PairsFitted { between: vec![clear("a", "c", 7.5), clear("b", "c", 8.0)], left: 0 });
+        let names: Vec<_> = measured.between.iter().map(|fit| (fit.a.as_str(), fit.b.as_str(), fit.clearance_mm)).collect();
+        assert_eq!(names, [("a", "b", Some(1.0)), ("a", "c", Some(7.5)), ("b", "c", Some(8.0))], "a bound gives way to its measure");
     }
 }

@@ -755,6 +755,29 @@ pub struct BodyFit {
     /// a corner graze's is at the corner.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contact_center_mm: Option<[f64; 3]>,
+    /// In place of `clearance_mm` for a pair farther apart than the nearest
+    /// ones, which alone are measured exactly: certainly clear, by at least
+    /// this much. `bodies: [a, b]` measures it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearance_at_least_mm: Option<f64>,
+}
+
+/// How many of the nearest clear pairs a snapshot measures exactly, of the
+/// part's pairs and of its references' among themselves: the 16 a reply
+/// lists and the first it leaves out, whose clearance is the least of the
+/// rest. Every pair that could touch or interfere is measured too.
+pub const NEAREST_PAIRS: usize = 17;
+
+/// Which body pairs a build of `doc` measures exactly: the nearest
+/// [`NEAREST_PAIRS`], the ones its checks read, and the nearest of each of
+/// `bodies`, which a reply that names them lists. Every other pair is
+/// bounded, and certainly clear.
+pub fn pairs_exactly(doc: &Doc, bodies: &[String]) -> parcad_occt::Exactly {
+    parcad_occt::Exactly {
+        nearest: NEAREST_PAIRS,
+        bodies: bodies.to_vec(),
+        pairs: doc.checks.iter().filter_map(|check| check.pair().cloned()).collect(),
+    }
 }
 
 impl From<&parcad_occt::BodyFit> for BodyFit {
@@ -771,6 +794,8 @@ impl From<&parcad_occt::BodyFit> for BodyFit {
             contact_mm2: f.contact_mm2.map(round_mm),
             contact_patches: f.contact_patches,
             contact_center_mm: f.contact_center_mm.map(round_point),
+            // Down, so the figure stays a lower bound.
+            clearance_at_least_mm: f.clearance_at_least_mm.map(|mm| (mm * 1e3).floor() / 1e3),
         }
     }
 }

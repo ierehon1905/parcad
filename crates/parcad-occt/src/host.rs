@@ -122,6 +122,8 @@ pub struct Options {
     pub pairs: crate::protocol::Pairs,
     /// See [`Request::drawing`].
     pub drawing: bool,
+    /// See [`Request::exactly`].
+    pub exactly: Option<crate::protocol::Exactly>,
 }
 
 impl Default for Options {
@@ -134,6 +136,7 @@ impl Default for Options {
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            exactly: None,
         }
     }
 }
@@ -341,6 +344,7 @@ pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
             uncached: opts.uncached,
             pairs: opts.pairs,
             drawing: opts.drawing,
+            exactly: opts.exactly.clone(),
             fit_pairs: None,
         },
         opts,
@@ -373,6 +377,7 @@ pub fn probe_step(path: &std::path::Path, opts: &Options) -> Result<crate::proto
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            exactly: None,
             fit_pairs: None,
         },
         opts,
@@ -406,6 +411,7 @@ pub fn check_fit(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            exactly: None,
             fit_pairs: None,
         },
         opts,
@@ -439,6 +445,7 @@ pub fn perceive(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            exactly: None,
             fit_pairs: None,
         },
         opts,
@@ -453,15 +460,15 @@ pub fn perceive(
 
 /// Measure the body pairs of a part an evaluate with [`Pairs::Held`] built,
 /// starting none but the first `within` after the request reaches a worker,
-/// and none of the `known` ones the caller holds: on the worker that built
-/// it, nothing is built again and the pairs it already measured are not
-/// measured again.
+/// and none of the `known` ones the caller holds but the bounds
+/// `opts.exactly` wants measured: on the worker that built it, nothing is
+/// built again and the pairs it already measured are not measured again.
 ///
 /// [`Pairs::Held`]: crate::protocol::Pairs::Held
 pub fn fit_pairs(
     doc: &Doc,
     within: Option<Duration>,
-    known: Vec<[String; 2]>,
+    known: Vec<crate::protocol::BodyFit>,
     opts: &Options,
 ) -> Result<crate::protocol::PairsFitted, OcctError> {
     match run_worker(
@@ -477,9 +484,11 @@ pub fn fit_pairs(
             uncached: opts.uncached,
             pairs: Default::default(),
             drawing: false,
+            exactly: None,
             fit_pairs: Some(crate::protocol::FitPairs {
                 within_ms: within.map(|d| d.as_millis() as u64),
                 known,
+                exactly: opts.exactly.clone(),
             }),
         },
         opts,
@@ -511,6 +520,7 @@ pub fn inspect_edge_target(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            exactly: None,
             fit_pairs: None,
         },
         opts,

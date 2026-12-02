@@ -210,6 +210,7 @@ mod tests {
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            exactly: None,
             fit_pairs: None,
         }
     }

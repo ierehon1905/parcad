@@ -20,6 +20,8 @@ pub const REPLY_BUDGET_CHARS: usize = 12_000;
 /// How many of each list a reply carries before anything has to be halved.
 const NAMED_BODIES: usize = 6;
 const PAIRS: usize = 16;
+// Every pair a reply lists, and the first it leaves out, is measured exactly.
+const _: () = assert!(PAIRS < parcad_evaluation::NEAREST_PAIRS);
 const PRINTED_BODIES: usize = 4;
 /// A printed body's overhanging faces and bridges: the kernel's 8, so a part
 /// that fits loses none, and the first detail to halve when one does not.
@@ -653,6 +655,79 @@ mod tests {
             &["checks", "mechanism", "check"], &["mechanism", "joints", "knots"], &["views", "regions", "tag"], &["views", "regions", "pixels"],
         ] {
             assert!(!field(&schema, path).is_null(), "EvaluationSnapshot has no {}", path.join("."));
+        }
+    }
+
+    /// The body pairs a build measures exactly, and the bounds it settles
+    /// the rest on, are a reply's pairs: whatever the part — ties, clearances
+    /// that round alike, bounds at their pair's clearance or far under it,
+    /// references, one body named or two — the reply held from them is the
+    /// reply held from every pair measured.
+    #[test]
+    fn a_reply_from_the_nearest_pairs_is_the_reply_from_every_pair() {
+        use parcad_occt::{BodyFit, Exactly, FitReport};
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        for _ in 0..300 {
+            let n = 3 + next(26) as usize;
+            let references = next(n as u64 / 2 + 1) as usize;
+            // Half the parts touch nowhere: then the last pair measured is the first a reply leaves out.
+            let colliding = next(2) == 0;
+            let name = |i: usize| format!("body{i}");
+            let reference = |body: &str| body[4..].parse::<usize>().is_ok_and(|i| i >= n - references);
+            let mut exact = Vec::new();
+            let mut bounds = Vec::new();
+            for a in 0..n {
+                for b in a + 1..n {
+                    let (verdict, clearance, depth) = match if colliding { next(20) } else { 2 } {
+                        0 => ("interfering", None, Some(next(500) as f64 / 100.0)),
+                        1 => ("touching", Some(0.0), None),
+                        _ => ("clear", Some(next(10) as f64 * 0.25 + next(3) as f64 * 4e-4 + 1e-3), None),
+                    };
+                    exact.push(BodyFit::measured(&name(a), &name(b), FitReport {
+                        verdict: verdict.into(),
+                        interference_mm3: depth.map_or(0.0, |d| d * 7.0),
+                        clearance_mm: clearance,
+                        closest_mm: clearance.map(|_| [[a as f64, 0.0, 0.0], [b as f64, 0.0, 0.0]]),
+                        depth_mm: depth,
+                        deepest_mm: depth.map(|_| [0.0; 3]),
+                        contact_mm2: (verdict == "touching").then_some(12.5),
+                        contact_patches: (verdict == "touching").then_some(1),
+                        contact_center_mm: None,
+                        part_bounds: [[0.0; 3]; 2],
+                        reference_bounds: [[0.0; 3]; 2],
+                    }));
+                    let at = clearance.filter(|_| verdict == "clear").unwrap_or(0.0);
+                    bounds.push(match next(3) {
+                        0 => at,
+                        1 => (at - next(10) as f64 * 1e-4).max(0.0),
+                        _ => at * (0.3 + next(70) as f64 / 100.0),
+                    });
+                }
+            }
+            let held = |fits: &[BodyFit], focus: &Focus| {
+                let bodies: Vec<Value> = (0..n).map(|i| json!({ "name": name(i), "reference": reference(&name(i)) })).collect();
+                let pairs: Vec<parcad_evaluation::BodyFit> = fits.iter().map(parcad_evaluation::BodyFit::from).collect();
+                let mut reply = json!({ "named_bodies": bodies, "between_bodies": pairs });
+                hold(&mut reply, focus);
+                reply
+            };
+            let one = name(next(n as u64) as usize);
+            let two = name(next(n as u64) as usize);
+            for bodies in [vec![], vec![one.clone()], vec![one.clone(), two.clone()]] {
+                let exactly = Exactly { nearest: parcad_evaluation::NEAREST_PAIRS, bodies: bodies.clone(), pairs: vec![] };
+                let mut fits: Vec<BodyFit> = exact.iter().zip(&bounds).map(|(fit, at)| BodyFit::bounded(&fit.a, &fit.b, *at)).collect();
+                while let Some(k) = exactly.next(&fits, &reference) {
+                    fits[k] = exact[k].clone();
+                }
+                let focus = Focus::new(Some(bodies.clone()), None);
+                assert_eq!(held(&fits, &focus), held(&exact, &focus), "{n} bodies, {references} references, naming {bodies:?}");
+            }
         }
     }
 }

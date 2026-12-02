@@ -646,6 +646,25 @@ impl Shape {
         voids
     }
 
+    /// A point on every shell of the shape: the first vertex each one has,
+    /// `None` for a shell with no vertex. A shell is connected, so a shell
+    /// clear of another shape's boundary is wholly inside or wholly outside
+    /// it, and this one point says which. Added for parcad; see
+    /// PARCAD-CHANGES.md.
+    pub fn shell_points(&self) -> Vec<Option<DVec3>> {
+        let mut points = Vec::new();
+        let mut shells = ffi::TopExp_Explorer_ctor(&self.inner, ffi::TopAbs_ShapeEnum::TopAbs_SHELL);
+        while shells.More() {
+            let vertices = ffi::TopExp_Explorer_ctor(shells.Current(), ffi::TopAbs_ShapeEnum::TopAbs_VERTEX);
+            points.push(vertices.More().then(|| {
+                let point = ffi::BRep_Tool_Pnt(ffi::TopoDS_cast_to_vertex(vertices.Current()));
+                dvec3(point.X(), point.Y(), point.Z())
+            }));
+            shells.pin_mut().Next();
+        }
+        points
+    }
+
     /// Apply an arbitrary rigid transform, returning a new shape.
     ///
     /// The general escape hatch the rest of the transforms are built on. Unlike

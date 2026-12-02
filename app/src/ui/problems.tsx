@@ -309,9 +309,10 @@ function Measured({ snapshot }: { snapshot: Snapshot }) {
   const pairs = pairsOfThePart(snapshot);
   const touching = pairs.filter((pair) => pair.verdict === "touching");
   const touchingWithin = touching.filter((pair) => !references.has(pair.a) && !references.has(pair.b));
+  // The nearest are measured exactly; the rest only bounded, and they sort last.
   const clear = pairs
-    .filter((pair) => pair.verdict === "clear" && pair.clearance_mm !== undefined)
-    .sort((p, q) => p.clearance_mm! - q.clearance_mm!);
+    .filter((pair) => pair.verdict === "clear")
+    .sort((p, q) => (p.clearance_mm ?? Infinity) - (q.clearance_mm ?? Infinity));
   const checks = snapshot.checks;
   const print = snapshot.print_check;
   // Until then the volumes are the mesh's, which the exact ones replace.
