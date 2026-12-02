@@ -2969,8 +2969,11 @@ only for more pairs, telling the worker which it already holds
 starting over. The door (save, export, a writing edit) refuses while the
 checks are unjudged, with the count and "call again with the same
 arguments". The chat viewer draws first (`service::evaluate_to_view`) unless
-a `turns` or `slides` check gives it a measured slider, and asks for 60 s,
-since nobody can pass open_project a `timeout_s`. A timeout's advice is now
+a motion check (`turns`, `slides`, `moves`, `pushes`) gives it a slider or a
+fail mark that reads judged checks, and asks for 60 s, since nobody can pass
+open_project a `timeout_s`. A part drawn first has its mesh's volume, which
+reads a few mm³ off the exact one, so the viewer header says so in
+`measuring` and the card shows the size alone. A timeout's advice is now
 the host's (`service::said`): only the host knows the account's cap.
 
 Measured on a local `parcad serve --hosted --limit kernel-s=4`, the cap scaled

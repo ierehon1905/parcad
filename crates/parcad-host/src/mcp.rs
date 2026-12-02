@@ -2422,6 +2422,7 @@ fn viewed(evaluated: &service::Evaluated) -> Result<serde_json::Value, String> {
         edges: &evaluated.edges,
         faces: &evaluated.faces,
         snapshot: &evaluated.snapshot,
+        measuring: &evaluated.measuring,
     })
     .map_err(|e| format!("serialising the part for the viewer: {e}"))?;
     let header = zstd::encode_all(header.as_slice(), VIEWER_ZSTD_LEVEL)
@@ -2496,6 +2497,10 @@ struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
     edges: &'a [E],
     faces: &'a [F],
     snapshot: &'a S,
+    /// What the snapshot does not say yet, for a part drawn before it was
+    /// measured: its volume is then the mesh's, which the viewer does not show.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    measuring: &'a [parcad_evaluation::Pending],
 }
 
 /// Geometry is blocking and can be a whole subprocess; keep it off the reactor.
@@ -3016,6 +3021,35 @@ mod tests {
             let source = source.unwrap_or_else(|| panic!("decoded vertex {at:?} is no input vertex"));
             assert_eq!(face, if source < 3 { 7 } else { 3 });
         }
+    }
+
+    /// The chat viewer draws a part before it is measured and says which
+    /// figures are still the mesh's, but measures first a part whose sliders
+    /// and fail marks read judged checks: the lever's `pushes` check opens at
+    /// drive 1, and its card marks it there.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn the_viewer_draws_first_unless_a_check_moves_a_body() {
+        crate::projects::tests::scoped(|_| {
+            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
+            let header = |script: &str| {
+                let viewed = viewer_mesh(Some(script), None, None).expect("the part should build");
+                let packed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, viewed["header"].as_str().unwrap()).unwrap();
+                serde_json::from_slice::<serde_json::Value>(&zstd::decode_all(packed.as_slice()).unwrap()).unwrap()
+            };
+            let drawn = header("return { a: box(10, 10, 10), b: box(10, 10, 10).at(20, 0, 0) };");
+            assert_eq!(drawn["measuring"][0]["field"], "volume_mm3", "{}", drawn["measuring"]);
+            let lever = header(include_str!("../../../eval/scripts/lever-push-opens.js"));
+            assert!(lever.get("measuring").is_none(), "{}", lever["measuring"]);
+            let failing: Vec<&serde_json::Value> = lever["snapshot"]["checks"]["mechanism"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|report| report["verdict"] == "failed")
+                .map(|report| &report["at_drive"])
+                .collect();
+            assert_eq!(failing, [&serde_json::json!(1.0)], "{}", lever["snapshot"]["checks"]);
+        });
     }
 
     #[test]

@@ -1192,9 +1192,12 @@ pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, 
 
 /// What a viewer that draws the part and plays its motions needs: the
 /// drawing, as soon as there is one, and the rest only for a part with a
-/// `turns` or `slides` check, whose slider is measured.
+/// motion check, whose slider and fail marks read the judged checks.
 pub fn evaluate_to_view(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
-    if doc.checks.iter().any(|check| check.turns.is_some() || check.slides.is_some()) {
+    let moving = |check: &parcad_core::checks::Check| {
+        check.turns.is_some() || check.slides.is_some() || check.moves.is_some() || check.pushes.is_some()
+    };
+    if doc.checks.iter().any(moving) {
         return evaluate(doc, Some(budget));
     }
     evaluate_first(doc, Some(budget))
