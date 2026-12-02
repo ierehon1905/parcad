@@ -1,6 +1,6 @@
 //! Script in, observation out.
 
-use crate::case::{BetweenExpect, BodyExpect, BriefExpect, ChecksExpect, CollisionExpect, Observed, OverhangExpect, RefusalKind, TreatmentExpect};
+use crate::case::{check_pairs, BetweenExpect, BodyExpect, BriefExpect, ChecksExpect, CollisionExpect, Mismatch, Observed, OverhangExpect, RefusalKind, Tolerance, TreatmentExpect};
 use anyhow::{Context, Result};
 use parcad_core::graph::Doc;
 use std::collections::BTreeMap;
@@ -178,23 +178,7 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration) -> Outcome {
             .iter()
             .map(|o| (o.body.clone().unwrap_or_else(|| "part".to_string()), OverhangExpect::from(o)))
             .collect(),
-        between_bodies: s
-            .between
-            .iter()
-            .map(|f| {
-                (
-                    format!("{}/{}", f.a, f.b),
-                    BetweenExpect {
-                        verdict: f.verdict.clone(),
-                        clearance_mm: f.clearance_mm,
-                        interference_mm3: f.interference_mm3,
-                        depth_mm: f.depth_mm,
-                        contact_mm2: f.contact_mm2,
-                        contact_patches: f.contact_patches,
-                    },
-                )
-            })
-            .collect(),
+        between_bodies: pairs_of(&s.between),
         made_by: s
             .faces
             .iter()
@@ -205,6 +189,64 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration) -> Outcome {
             .collect(),
         made_by_faults: parcad_occt::protocol::made_by_faults(doc, &s.faces),
     })
+}
+
+/// Each pair as a case records it, by `a/b`.
+fn pairs_of(between: &[parcad_occt::BodyFit]) -> BTreeMap<String, BetweenExpect> {
+    between
+        .iter()
+        .map(|f| {
+            (
+                format!("{}/{}", f.a, f.b),
+                BetweenExpect {
+                    verdict: f.verdict.clone(),
+                    clearance_mm: f.clearance_mm,
+                    interference_mm3: f.interference_mm3,
+                    depth_mm: f.depth_mm,
+                    contact_mm2: f.contact_mm2,
+                    contact_patches: f.contact_patches,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The body pairs measured as a server out of kernel time measures them,
+/// each request on a worker that holds nothing: an evaluate that starts no
+/// pair, a request that starts one, and one for the rest told which the host
+/// holds, merged as the host merges them. What differs from `plain`, the one
+/// evaluate's pairs, or from that sequence, is returned.
+pub fn carried_pairs(doc: &Doc, timeout: std::time::Duration, plain: &BTreeMap<String, BetweenExpect>, tol: &Tolerance) -> Vec<Mismatch> {
+    let failed = |detail: String| vec![Mismatch { field: "pairs_carried_over".into(), detail }];
+    let opts = || parcad_occt::Options { timeout, uncached: true, ..Default::default() };
+    let first = parcad_occt::Options { pairs: parcad_occt::Pairs::Within(0), ..opts() };
+    let mut carried = match parcad_occt::evaluate(doc, &first) {
+        Ok(s) => s,
+        Err(e) => return failed(format!("the evaluate that starts no pair: {e}")),
+    };
+    if (carried.between.len(), carried.pairs_left) != (0, plain.len()) {
+        return failed(format!(
+            "an evaluate past its pair deadline held {} pairs and left {}, where it should hold none and leave {}",
+            carried.between.len(),
+            carried.pairs_left,
+            plain.len()
+        ));
+    }
+    for (within, held) in [(Some(std::time::Duration::ZERO), 1), (None, plain.len())] {
+        match parcad_occt::fit_pairs(doc, within, carried.pairs_held(), &opts()) {
+            Ok(fitted) => carried = carried.with_pairs_fitted(fitted),
+            Err(e) => return failed(format!("carrying the pairs over: {e}")),
+        }
+        if carried.between.len() != held || carried.pairs_left != plain.len() - held {
+            return failed(format!(
+                "after a request {}, the host held {} pairs with {} left, where it should hold {held}",
+                if within.is_some() { "that starts one pair" } else { "for the rest" },
+                carried.between.len(),
+                carried.pairs_left
+            ));
+        }
+    }
+    check_pairs("pairs_carried_over", plain, &pairs_of(&carried.between), tol)
 }
 
 /// The part's own checks, judged exactly as the app's reply judges them: off

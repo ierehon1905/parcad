@@ -274,6 +274,12 @@ pub struct Expect {
     /// order: the verdict, and the clearance or the shared volume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub between_bodies: Option<BTreeMap<String, BetweenExpect>>,
+    /// Measure the body pairs again as a server out of kernel time does,
+    /// over several requests on workers that hold nothing, and require every
+    /// pair to come out as the one evaluate measured it. Never written by
+    /// `--update`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pairs_carried_over: bool,
     /// The part's own `checks`, judged as `evaluate_part` judges them: how
     /// many hold, and each that does not with what was measured. Recorded
     /// whenever the part carries checks; a check that quietly starts
@@ -960,6 +966,60 @@ pub(crate) fn pct_check(out: &mut Vec<Mismatch>, field: &str, want: f64, got: f6
 }
 
 /// Judge an observation. An empty result is a pass.
+/// Each pair `want` names against the pair `got` measured, as `field.a/b`.
+pub fn check_pairs(field: &str, want: &BTreeMap<String, BetweenExpect>, got: &BTreeMap<String, BetweenExpect>, tol: &Tolerance) -> Vec<Mismatch> {
+    let mut out = Vec::new();
+    for (pair, want) in want {
+        let Some(got) = got.get(pair) else {
+            out.push(Mismatch {
+                field: format!("{field}.{pair}"),
+                detail: "no such pair was measured".into(),
+            });
+            continue;
+        };
+        if want.verdict != got.verdict {
+            out.push(Mismatch {
+                field: format!("{field}.{pair}.verdict"),
+                detail: format!("expected {}, measured {}", want.verdict, got.verdict),
+            });
+        }
+        // A clearance is a length: the same tolerance as a size.
+        match (want.clearance_mm, got.clearance_mm) {
+            (Some(w), Some(g)) => abs_check(&mut out, &format!("{field}.{pair}.clearance_mm"), w, g, tol.size_mm),
+            (None, None) => {}
+            (w, g) => out.push(Mismatch {
+                field: format!("{field}.{pair}.clearance_mm"),
+                detail: format!("expected {w:?}, measured {g:?}"),
+            }),
+        }
+        pct_check(&mut out, &format!("{field}.{pair}.interference_mm3"), want.interference_mm3, got.interference_mm3, tol.volume_pct);
+        // A depth is a length; a contact is an area, held like a volume.
+        match (want.depth_mm, got.depth_mm) {
+            (Some(w), Some(g)) => abs_check(&mut out, &format!("{field}.{pair}.depth_mm"), w, g, tol.size_mm),
+            (None, None) => {}
+            (w, g) => out.push(Mismatch {
+                field: format!("{field}.{pair}.depth_mm"),
+                detail: format!("expected {w:?}, measured {g:?}"),
+            }),
+        }
+        match (want.contact_mm2, got.contact_mm2) {
+            (Some(w), Some(g)) => pct_check(&mut out, &format!("{field}.{pair}.contact_mm2"), w, g, tol.volume_pct),
+            (None, None) => {}
+            (w, g) => out.push(Mismatch {
+                field: format!("{field}.{pair}.contact_mm2"),
+                detail: format!("expected {w:?}, measured {g:?}"),
+            }),
+        }
+        if want.contact_patches != got.contact_patches {
+            out.push(Mismatch {
+                field: format!("{field}.{pair}.contact_patches"),
+                detail: format!("expected {:?}, measured {:?}", want.contact_patches, got.contact_patches),
+            });
+        }
+    }
+    out
+}
+
 pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<Mismatch> {
     let tol = expect.tolerance_or(fallback);
     let mut out = Vec::new();
@@ -1213,54 +1273,7 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         }
     }
     if let Some(want) = &expect.between_bodies {
-        for (pair, want) in want {
-            let Some(got) = observed.between_bodies.get(pair) else {
-                out.push(Mismatch {
-                    field: format!("between_bodies.{pair}"),
-                    detail: "no such pair was measured".into(),
-                });
-                continue;
-            };
-            if want.verdict != got.verdict {
-                out.push(Mismatch {
-                    field: format!("between_bodies.{pair}.verdict"),
-                    detail: format!("expected {}, measured {}", want.verdict, got.verdict),
-                });
-            }
-            // A clearance is a length: the same tolerance as a size.
-            match (want.clearance_mm, got.clearance_mm) {
-                (Some(w), Some(g)) => abs_check(&mut out, &format!("between_bodies.{pair}.clearance_mm"), w, g, tol.size_mm),
-                (None, None) => {}
-                (w, g) => out.push(Mismatch {
-                    field: format!("between_bodies.{pair}.clearance_mm"),
-                    detail: format!("expected {w:?}, measured {g:?}"),
-                }),
-            }
-            pct_check(&mut out, &format!("between_bodies.{pair}.interference_mm3"), want.interference_mm3, got.interference_mm3, tol.volume_pct);
-            // A depth is a length; a contact is an area, held like a volume.
-            match (want.depth_mm, got.depth_mm) {
-                (Some(w), Some(g)) => abs_check(&mut out, &format!("between_bodies.{pair}.depth_mm"), w, g, tol.size_mm),
-                (None, None) => {}
-                (w, g) => out.push(Mismatch {
-                    field: format!("between_bodies.{pair}.depth_mm"),
-                    detail: format!("expected {w:?}, measured {g:?}"),
-                }),
-            }
-            match (want.contact_mm2, got.contact_mm2) {
-                (Some(w), Some(g)) => pct_check(&mut out, &format!("between_bodies.{pair}.contact_mm2"), w, g, tol.volume_pct),
-                (None, None) => {}
-                (w, g) => out.push(Mismatch {
-                    field: format!("between_bodies.{pair}.contact_mm2"),
-                    detail: format!("expected {w:?}, measured {g:?}"),
-                }),
-            }
-            if want.contact_patches != got.contact_patches {
-                out.push(Mismatch {
-                    field: format!("between_bodies.{pair}.contact_patches"),
-                    detail: format!("expected {:?}, measured {:?}", want.contact_patches, got.contact_patches),
-                });
-            }
-        }
+        out.extend(check_pairs("between_bodies", want, &observed.between_bodies, &tol));
     }
     if let Some(want) = &expect.brief {
         match &observed.brief {

@@ -1,0 +1,2023 @@
+{
+  "name": "knob-controller",
+  "script": "eval/scripts/knob-controller.js",
+  "why": "A controller in 24 bodies, 276 pairs: the shape of part a hosted server stopped at its 60 s kernel cap while it measured the pairs, which now replies with the pairs it reached and carries on from them in the next call (docs/GOTCHAS.md, \"A server out of kernel time measures the rest of the pairs in the next call\"). pairs_carried_over measures every pair again that way, on workers that hold nothing: an evaluate that starts none, a request that starts one, one for the rest told which the host holds, and each of the 276 must come out as the one evaluate measured it. The pairs stated here are read off the script: each 3 mm encoder shaft sits in its knob's 3.1 mm bore, 0.1 mm clear, and passes the plate's 6.4 mm hole 0.2 mm clear; knob 2 stands 0.5 mm above the plate, and the board 3 mm in from the 156 x 76 pocket; knob 1 rests on the plate, on a ring from the plate's 3.2 mm hole to its 10 mm rim less 24 flute scallops, π(10² − 3.2²) − 24 × 1.5375 = 245.09 mm² by the lens formula, which the kernel measures as 245.090; an encoder's 12 x 12 foot rests on the board, 144 mm², the 60 x 30 battery on the floor, 1800 mm², and the USB socket's 7 x 3.2 end on the wall, 22.4 mm².",
+  "brep": {
+    "size": [
+      160.0,
+      80.0,
+      47.7
+    ],
+    "volume_mm3": 162783.469,
+    "area_mm2": 133608.772,
+    "triangles": 62656,
+    "bodies": 24,
+    "voids": 0,
+    "stands_on_mm2": 12768.981,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 558,
+    "edges": 2958,
+    "curves": 1446,
+    "named_bodies": {
+      "battery": {
+        "size": [
+          60.0,
+          30.0,
+          8.0
+        ],
+        "volume_mm3": 14400.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "button": {
+        "size": [
+          7.995,
+          7.998,
+          6.0
+        ],
+        "volume_mm3": 301.593,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "diffuser": {
+        "size": [
+          52.0,
+          22.0,
+          1.0
+        ],
+        "volume_mm3": 1144.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "display": {
+        "size": [
+          50.0,
+          20.0,
+          3.0
+        ],
+        "volume_mm3": 3000.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "encoder1": {
+        "size": [
+          12.0,
+          12.0,
+          29.9
+        ],
+        "volume_mm3": 1655.482,
+        "faces": 8,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "encoder2": {
+        "size": [
+          12.0,
+          12.0,
+          29.9
+        ],
+        "volume_mm3": 1655.482,
+        "faces": 8,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "encoder3": {
+        "size": [
+          12.0,
+          12.0,
+          29.9
+        ],
+        "volume_mm3": 1655.482,
+        "faces": 8,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "encoder4": {
+        "size": [
+          12.0,
+          12.0,
+          29.9
+        ],
+        "volume_mm3": 1655.482,
+        "faces": 8,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "encoder5": {
+        "size": [
+          12.0,
+          12.0,
+          29.9
+        ],
+        "volume_mm3": 1655.482,
+        "faces": 8,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "encoder6": {
+        "size": [
+          12.0,
+          12.0,
+          29.9
+        ],
+        "volume_mm3": 1655.482,
+        "faces": 8,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "encoder7": {
+        "size": [
+          12.0,
+          12.0,
+          29.9
+        ],
+        "volume_mm3": 1655.482,
+        "faces": 8,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "encoder8": {
+        "size": [
+          12.0,
+          12.0,
+          29.9
+        ],
+        "volume_mm3": 1655.482,
+        "faces": 8,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "housing": {
+        "size": [
+          160.0,
+          80.0,
+          30.0
+        ],
+        "volume_mm3": 51104.92,
+        "faces": 15,
+        "edges": 72,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "knob1": {
+        "size": [
+          19.9,
+          19.9,
+          14.0
+        ],
+        "volume_mm3": 3560.536,
+        "faces": 53,
+        "edges": 300,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "knob2": {
+        "size": [
+          19.9,
+          19.9,
+          14.0
+        ],
+        "volume_mm3": 3560.536,
+        "faces": 53,
+        "edges": 300,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "knob3": {
+        "size": [
+          19.9,
+          19.9,
+          14.0
+        ],
+        "volume_mm3": 3560.536,
+        "faces": 53,
+        "edges": 300,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "knob4": {
+        "size": [
+          19.9,
+          19.9,
+          14.0
+        ],
+        "volume_mm3": 3560.536,
+        "faces": 53,
+        "edges": 300,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "knob5": {
+        "size": [
+          19.9,
+          19.9,
+          14.0
+        ],
+        "volume_mm3": 3560.536,
+        "faces": 53,
+        "edges": 300,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "knob6": {
+        "size": [
+          19.9,
+          19.9,
+          14.0
+        ],
+        "volume_mm3": 3560.536,
+        "faces": 53,
+        "edges": 300,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "knob7": {
+        "size": [
+          19.9,
+          19.9,
+          14.0
+        ],
+        "volume_mm3": 3560.536,
+        "faces": 53,
+        "edges": 300,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "knob8": {
+        "size": [
+          19.9,
+          19.9,
+          14.0
+        ],
+        "volume_mm3": 3560.536,
+        "faces": 53,
+        "edges": 300,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "pcb": {
+        "size": [
+          150.0,
+          70.0,
+          1.6
+        ],
+        "volume_mm3": 16800.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plate": {
+        "size": [
+          160.0,
+          80.0,
+          3.0
+        ],
+        "volume_mm3": 34103.214,
+        "faces": 22,
+        "edges": 120,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "usb": {
+        "size": [
+          9.0,
+          7.0,
+          3.2
+        ],
+        "volume_mm3": 201.6,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "battery/button": {
+        "verdict": "clear",
+        "clearance_mm": 34.115,
+        "interference_mm3": 0.0
+      },
+      "battery/encoder1": {
+        "verdict": "clear",
+        "clearance_mm": 15.259,
+        "interference_mm3": 0.0
+      },
+      "battery/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 2.8,
+        "interference_mm3": 0.0
+      },
+      "battery/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 2.8,
+        "interference_mm3": 0.0
+      },
+      "battery/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 15.259,
+        "interference_mm3": 0.0
+      },
+      "battery/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 15.259,
+        "interference_mm3": 0.0
+      },
+      "battery/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 2.8,
+        "interference_mm3": 0.0
+      },
+      "battery/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 2.8,
+        "interference_mm3": 0.0
+      },
+      "battery/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 15.259,
+        "interference_mm3": 0.0
+      },
+      "battery/knob1": {
+        "verdict": "clear",
+        "clearance_mm": 25.768,
+        "interference_mm3": 0.0
+      },
+      "battery/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 23.7,
+        "interference_mm3": 0.0
+      },
+      "battery/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 23.7,
+        "interference_mm3": 0.0
+      },
+      "battery/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 26.219,
+        "interference_mm3": 0.0
+      },
+      "battery/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 26.219,
+        "interference_mm3": 0.0
+      },
+      "battery/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 23.7,
+        "interference_mm3": 0.0
+      },
+      "battery/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 23.7,
+        "interference_mm3": 0.0
+      },
+      "battery/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 26.219,
+        "interference_mm3": 0.0
+      },
+      "battery/usb": {
+        "verdict": "clear",
+        "clearance_mm": 39.1,
+        "interference_mm3": 0.0
+      },
+      "button/encoder1": {
+        "verdict": "clear",
+        "clearance_mm": 12.279,
+        "interference_mm3": 0.0
+      },
+      "button/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 42.573,
+        "interference_mm3": 0.0
+      },
+      "button/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 75.906,
+        "interference_mm3": 0.0
+      },
+      "button/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 109.635,
+        "interference_mm3": 0.0
+      },
+      "button/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 12.279,
+        "interference_mm3": 0.0
+      },
+      "button/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 42.573,
+        "interference_mm3": 0.0
+      },
+      "button/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 75.906,
+        "interference_mm3": 0.0
+      },
+      "button/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 109.635,
+        "interference_mm3": 0.0
+      },
+      "button/knob1": {
+        "verdict": "clear",
+        "clearance_mm": 18.001,
+        "interference_mm3": 0.0
+      },
+      "button/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 42.766,
+        "interference_mm3": 0.0
+      },
+      "button/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 74.405,
+        "interference_mm3": 0.0
+      },
+      "button/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 107.392,
+        "interference_mm3": 0.0
+      },
+      "button/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 18.403,
+        "interference_mm3": 0.0
+      },
+      "button/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 42.766,
+        "interference_mm3": 0.0
+      },
+      "button/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 74.405,
+        "interference_mm3": 0.0
+      },
+      "button/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 107.392,
+        "interference_mm3": 0.0
+      },
+      "diffuser/battery": {
+        "verdict": "clear",
+        "clearance_mm": 19.0,
+        "interference_mm3": 0.0
+      },
+      "diffuser/button": {
+        "verdict": "clear",
+        "clearance_mm": 39.345,
+        "interference_mm3": 0.0
+      },
+      "diffuser/encoder1": {
+        "verdict": "clear",
+        "clearance_mm": 21.134,
+        "interference_mm3": 0.0
+      },
+      "diffuser/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "diffuser/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "diffuser/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 21.134,
+        "interference_mm3": 0.0
+      },
+      "diffuser/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 21.134,
+        "interference_mm3": 0.0
+      },
+      "diffuser/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "diffuser/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "diffuser/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 21.134,
+        "interference_mm3": 0.0
+      },
+      "diffuser/knob1": {
+        "verdict": "clear",
+        "clearance_mm": 16.342,
+        "interference_mm3": 0.0
+      },
+      "diffuser/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 3.7,
+        "interference_mm3": 0.0
+      },
+      "diffuser/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 3.7,
+        "interference_mm3": 0.0
+      },
+      "diffuser/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 16.447,
+        "interference_mm3": 0.0
+      },
+      "diffuser/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 16.447,
+        "interference_mm3": 0.0
+      },
+      "diffuser/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 3.7,
+        "interference_mm3": 0.0
+      },
+      "diffuser/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 3.7,
+        "interference_mm3": 0.0
+      },
+      "diffuser/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 16.447,
+        "interference_mm3": 0.0
+      },
+      "diffuser/usb": {
+        "verdict": "clear",
+        "clearance_mm": 44.922,
+        "interference_mm3": 0.0
+      },
+      "display/battery": {
+        "verdict": "clear",
+        "clearance_mm": 2.8,
+        "interference_mm3": 0.0
+      },
+      "display/button": {
+        "verdict": "clear",
+        "clearance_mm": 39.0,
+        "interference_mm3": 0.0
+      },
+      "display/diffuser": {
+        "verdict": "clear",
+        "clearance_mm": 13.2,
+        "interference_mm3": 0.0
+      },
+      "display/encoder1": {
+        "verdict": "clear",
+        "clearance_mm": 20.1,
+        "interference_mm3": 0.0
+      },
+      "display/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 2.0,
+        "interference_mm3": 0.0
+      },
+      "display/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 2.0,
+        "interference_mm3": 0.0
+      },
+      "display/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 20.1,
+        "interference_mm3": 0.0
+      },
+      "display/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 20.1,
+        "interference_mm3": 0.0
+      },
+      "display/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 2.0,
+        "interference_mm3": 0.0
+      },
+      "display/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 2.0,
+        "interference_mm3": 0.0
+      },
+      "display/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 20.1,
+        "interference_mm3": 0.0
+      },
+      "display/knob1": {
+        "verdict": "clear",
+        "clearance_mm": 24.491,
+        "interference_mm3": 0.0
+      },
+      "display/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 17.9,
+        "interference_mm3": 0.0
+      },
+      "display/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 17.9,
+        "interference_mm3": 0.0
+      },
+      "display/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 24.848,
+        "interference_mm3": 0.0
+      },
+      "display/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 24.848,
+        "interference_mm3": 0.0
+      },
+      "display/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 17.9,
+        "interference_mm3": 0.0
+      },
+      "display/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 17.9,
+        "interference_mm3": 0.0
+      },
+      "display/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 24.848,
+        "interference_mm3": 0.0
+      },
+      "display/usb": {
+        "verdict": "clear",
+        "clearance_mm": 44.0,
+        "interference_mm3": 0.0
+      },
+      "encoder1/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 22.0,
+        "interference_mm3": 0.0
+      },
+      "encoder1/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 56.0,
+        "interference_mm3": 0.0
+      },
+      "encoder1/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 90.0,
+        "interference_mm3": 0.0
+      },
+      "encoder1/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 24.0,
+        "interference_mm3": 0.0
+      },
+      "encoder1/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 32.558,
+        "interference_mm3": 0.0
+      },
+      "encoder1/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 60.926,
+        "interference_mm3": 0.0
+      },
+      "encoder1/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 93.145,
+        "interference_mm3": 0.0
+      },
+      "encoder1/knob1": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "encoder1/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "encoder1/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 53.874,
+        "interference_mm3": 0.0
+      },
+      "encoder1/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 87.165,
+        "interference_mm3": 0.0
+      },
+      "encoder1/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 23.069,
+        "interference_mm3": 0.0
+      },
+      "encoder1/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "encoder1/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 60.499,
+        "interference_mm3": 0.0
+      },
+      "encoder1/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 91.658,
+        "interference_mm3": 0.0
+      },
+      "encoder2/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 22.0,
+        "interference_mm3": 0.0
+      },
+      "encoder2/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 56.0,
+        "interference_mm3": 0.0
+      },
+      "encoder2/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 32.558,
+        "interference_mm3": 0.0
+      },
+      "encoder2/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 24.0,
+        "interference_mm3": 0.0
+      },
+      "encoder2/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 32.558,
+        "interference_mm3": 0.0
+      },
+      "encoder2/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 60.926,
+        "interference_mm3": 0.0
+      },
+      "encoder2/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "encoder2/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "encoder2/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 53.874,
+        "interference_mm3": 0.0
+      },
+      "encoder2/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "encoder2/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 23.069,
+        "interference_mm3": 0.0
+      },
+      "encoder2/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "encoder2/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 60.499,
+        "interference_mm3": 0.0
+      },
+      "encoder3/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 22.0,
+        "interference_mm3": 0.0
+      },
+      "encoder3/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 60.926,
+        "interference_mm3": 0.0
+      },
+      "encoder3/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 32.558,
+        "interference_mm3": 0.0
+      },
+      "encoder3/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 24.0,
+        "interference_mm3": 0.0
+      },
+      "encoder3/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 32.558,
+        "interference_mm3": 0.0
+      },
+      "encoder3/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "encoder3/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "encoder3/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 60.499,
+        "interference_mm3": 0.0
+      },
+      "encoder3/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "encoder3/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 23.069,
+        "interference_mm3": 0.0
+      },
+      "encoder3/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "encoder4/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 93.145,
+        "interference_mm3": 0.0
+      },
+      "encoder4/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 60.926,
+        "interference_mm3": 0.0
+      },
+      "encoder4/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 32.558,
+        "interference_mm3": 0.0
+      },
+      "encoder4/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 24.0,
+        "interference_mm3": 0.0
+      },
+      "encoder4/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "encoder4/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 91.658,
+        "interference_mm3": 0.0
+      },
+      "encoder4/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 60.499,
+        "interference_mm3": 0.0
+      },
+      "encoder4/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "encoder4/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 23.069,
+        "interference_mm3": 0.0
+      },
+      "encoder5/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 22.0,
+        "interference_mm3": 0.0
+      },
+      "encoder5/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 56.0,
+        "interference_mm3": 0.0
+      },
+      "encoder5/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 90.0,
+        "interference_mm3": 0.0
+      },
+      "encoder5/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "encoder5/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "encoder5/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 53.874,
+        "interference_mm3": 0.0
+      },
+      "encoder5/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 87.165,
+        "interference_mm3": 0.0
+      },
+      "encoder6/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 22.0,
+        "interference_mm3": 0.0
+      },
+      "encoder6/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 56.0,
+        "interference_mm3": 0.0
+      },
+      "encoder6/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "encoder6/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "encoder6/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 53.874,
+        "interference_mm3": 0.0
+      },
+      "encoder7/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 22.0,
+        "interference_mm3": 0.0
+      },
+      "encoder7/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "encoder7/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "encoder8/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "housing/battery": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 1800.0,
+        "contact_patches": 1
+      },
+      "housing/button": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "housing/diffuser": {
+        "verdict": "clear",
+        "clearance_mm": 27.0,
+        "interference_mm3": 0.0
+      },
+      "housing/display": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/encoder1": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 10.8,
+        "interference_mm3": 0.0
+      },
+      "housing/knob1": {
+        "verdict": "clear",
+        "clearance_mm": 10.547,
+        "interference_mm3": 0.0
+      },
+      "housing/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 10.709,
+        "interference_mm3": 0.0
+      },
+      "housing/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 10.709,
+        "interference_mm3": 0.0
+      },
+      "housing/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 10.709,
+        "interference_mm3": 0.0
+      },
+      "housing/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 10.709,
+        "interference_mm3": 0.0
+      },
+      "housing/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 10.709,
+        "interference_mm3": 0.0
+      },
+      "housing/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 10.709,
+        "interference_mm3": 0.0
+      },
+      "housing/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 10.709,
+        "interference_mm3": 0.0
+      },
+      "housing/pcb": {
+        "verdict": "clear",
+        "clearance_mm": 3.0,
+        "interference_mm3": 0.0
+      },
+      "housing/plate": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "housing/usb": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 22.4,
+        "contact_patches": 1
+      },
+      "knob1/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "knob1/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 53.747,
+        "interference_mm3": 0.0
+      },
+      "knob1/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 87.087,
+        "interference_mm3": 0.0
+      },
+      "knob1/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 23.069,
+        "interference_mm3": 0.0
+      },
+      "knob1/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 33.832,
+        "interference_mm3": 0.0
+      },
+      "knob1/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 60.387,
+        "interference_mm3": 0.0
+      },
+      "knob1/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 91.583,
+        "interference_mm3": 0.0
+      },
+      "knob1/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 14.1,
+        "interference_mm3": 0.0
+      },
+      "knob1/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 48.1,
+        "interference_mm3": 0.0
+      },
+      "knob1/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 82.1,
+        "interference_mm3": 0.0
+      },
+      "knob1/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 16.1,
+        "interference_mm3": 0.0
+      },
+      "knob1/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 29.603,
+        "interference_mm3": 0.0
+      },
+      "knob1/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 56.996,
+        "interference_mm3": 0.0
+      },
+      "knob1/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 88.173,
+        "interference_mm3": 0.0
+      },
+      "knob2/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "knob2/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 53.874,
+        "interference_mm3": 0.0
+      },
+      "knob2/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "knob2/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 23.069,
+        "interference_mm3": 0.0
+      },
+      "knob2/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "knob2/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 60.499,
+        "interference_mm3": 0.0
+      },
+      "knob2/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 14.1,
+        "interference_mm3": 0.0
+      },
+      "knob2/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 48.1,
+        "interference_mm3": 0.0
+      },
+      "knob2/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 29.603,
+        "interference_mm3": 0.0
+      },
+      "knob2/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 16.1,
+        "interference_mm3": 0.0
+      },
+      "knob2/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 29.603,
+        "interference_mm3": 0.0
+      },
+      "knob2/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 56.996,
+        "interference_mm3": 0.0
+      },
+      "knob3/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "knob3/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 60.499,
+        "interference_mm3": 0.0
+      },
+      "knob3/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "knob3/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 23.069,
+        "interference_mm3": 0.0
+      },
+      "knob3/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "knob3/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 14.1,
+        "interference_mm3": 0.0
+      },
+      "knob3/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 56.996,
+        "interference_mm3": 0.0
+      },
+      "knob3/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 29.603,
+        "interference_mm3": 0.0
+      },
+      "knob3/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 16.1,
+        "interference_mm3": 0.0
+      },
+      "knob3/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 29.603,
+        "interference_mm3": 0.0
+      },
+      "knob4/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 91.658,
+        "interference_mm3": 0.0
+      },
+      "knob4/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 60.499,
+        "interference_mm3": 0.0
+      },
+      "knob4/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 34.033,
+        "interference_mm3": 0.0
+      },
+      "knob4/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 23.069,
+        "interference_mm3": 0.0
+      },
+      "knob4/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 88.173,
+        "interference_mm3": 0.0
+      },
+      "knob4/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 56.996,
+        "interference_mm3": 0.0
+      },
+      "knob4/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 29.603,
+        "interference_mm3": 0.0
+      },
+      "knob4/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 16.1,
+        "interference_mm3": 0.0
+      },
+      "knob5/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "knob5/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 53.874,
+        "interference_mm3": 0.0
+      },
+      "knob5/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 87.165,
+        "interference_mm3": 0.0
+      },
+      "knob5/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 14.1,
+        "interference_mm3": 0.0
+      },
+      "knob5/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 48.1,
+        "interference_mm3": 0.0
+      },
+      "knob5/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 82.1,
+        "interference_mm3": 0.0
+      },
+      "knob6/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "knob6/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 53.874,
+        "interference_mm3": 0.0
+      },
+      "knob6/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 14.1,
+        "interference_mm3": 0.0
+      },
+      "knob6/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 48.1,
+        "interference_mm3": 0.0
+      },
+      "knob7/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 21.071,
+        "interference_mm3": 0.0
+      },
+      "knob7/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 14.1,
+        "interference_mm3": 0.0
+      },
+      "pcb/battery": {
+        "verdict": "clear",
+        "clearance_mm": 1.2,
+        "interference_mm3": 0.0
+      },
+      "pcb/button": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 50.265,
+        "contact_patches": 1
+      },
+      "pcb/diffuser": {
+        "verdict": "clear",
+        "clearance_mm": 16.2,
+        "interference_mm3": 0.0
+      },
+      "pcb/display": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 1000.0,
+        "contact_patches": 1
+      },
+      "pcb/encoder1": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 144.0,
+        "contact_patches": 1
+      },
+      "pcb/encoder2": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 144.0,
+        "contact_patches": 1
+      },
+      "pcb/encoder3": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 144.0,
+        "contact_patches": 1
+      },
+      "pcb/encoder4": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 144.0,
+        "contact_patches": 1
+      },
+      "pcb/encoder5": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 144.0,
+        "contact_patches": 1
+      },
+      "pcb/encoder6": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 144.0,
+        "contact_patches": 1
+      },
+      "pcb/encoder7": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 144.0,
+        "contact_patches": 1
+      },
+      "pcb/encoder8": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 144.0,
+        "contact_patches": 1
+      },
+      "pcb/knob1": {
+        "verdict": "clear",
+        "clearance_mm": 20.4,
+        "interference_mm3": 0.0
+      },
+      "pcb/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 20.9,
+        "interference_mm3": 0.0
+      },
+      "pcb/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 20.9,
+        "interference_mm3": 0.0
+      },
+      "pcb/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 20.9,
+        "interference_mm3": 0.0
+      },
+      "pcb/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 20.9,
+        "interference_mm3": 0.0
+      },
+      "pcb/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 20.9,
+        "interference_mm3": 0.0
+      },
+      "pcb/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 20.9,
+        "interference_mm3": 0.0
+      },
+      "pcb/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 20.9,
+        "interference_mm3": 0.0
+      },
+      "pcb/usb": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 42.0,
+        "contact_patches": 1
+      },
+      "plate/battery": {
+        "verdict": "clear",
+        "clearance_mm": 20.2,
+        "interference_mm3": 0.0
+      },
+      "plate/button": {
+        "verdict": "clear",
+        "clearance_mm": 11.4,
+        "interference_mm3": 0.0
+      },
+      "plate/diffuser": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/display": {
+        "verdict": "clear",
+        "clearance_mm": 14.435,
+        "interference_mm3": 0.0
+      },
+      "plate/encoder1": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "plate/knob1": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 245.09,
+        "contact_patches": 1
+      },
+      "plate/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "plate/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "plate/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "plate/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "plate/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "plate/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "plate/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "plate/pcb": {
+        "verdict": "clear",
+        "clearance_mm": 17.4,
+        "interference_mm3": 0.0
+      },
+      "plate/usb": {
+        "verdict": "clear",
+        "clearance_mm": 14.2,
+        "interference_mm3": 0.0
+      },
+      "usb/button": {
+        "verdict": "clear",
+        "clearance_mm": 133.0,
+        "interference_mm3": 0.0
+      },
+      "usb/encoder1": {
+        "verdict": "clear",
+        "clearance_mm": 114.316,
+        "interference_mm3": 0.0
+      },
+      "usb/encoder2": {
+        "verdict": "clear",
+        "clearance_mm": 80.45,
+        "interference_mm3": 0.0
+      },
+      "usb/encoder3": {
+        "verdict": "clear",
+        "clearance_mm": 46.779,
+        "interference_mm3": 0.0
+      },
+      "usb/encoder4": {
+        "verdict": "clear",
+        "clearance_mm": 14.705,
+        "interference_mm3": 0.0
+      },
+      "usb/encoder5": {
+        "verdict": "clear",
+        "clearance_mm": 114.316,
+        "interference_mm3": 0.0
+      },
+      "usb/encoder6": {
+        "verdict": "clear",
+        "clearance_mm": 80.45,
+        "interference_mm3": 0.0
+      },
+      "usb/encoder7": {
+        "verdict": "clear",
+        "clearance_mm": 46.779,
+        "interference_mm3": 0.0
+      },
+      "usb/encoder8": {
+        "verdict": "clear",
+        "clearance_mm": 14.705,
+        "interference_mm3": 0.0
+      },
+      "usb/knob1": {
+        "verdict": "clear",
+        "clearance_mm": 112.199,
+        "interference_mm3": 0.0
+      },
+      "usb/knob2": {
+        "verdict": "clear",
+        "clearance_mm": 79.217,
+        "interference_mm3": 0.0
+      },
+      "usb/knob3": {
+        "verdict": "clear",
+        "clearance_mm": 47.458,
+        "interference_mm3": 0.0
+      },
+      "usb/knob4": {
+        "verdict": "clear",
+        "clearance_mm": 22.029,
+        "interference_mm3": 0.0
+      },
+      "usb/knob5": {
+        "verdict": "clear",
+        "clearance_mm": 112.277,
+        "interference_mm3": 0.0
+      },
+      "usb/knob6": {
+        "verdict": "clear",
+        "clearance_mm": 79.217,
+        "interference_mm3": 0.0
+      },
+      "usb/knob7": {
+        "verdict": "clear",
+        "clearance_mm": 47.458,
+        "interference_mm3": 0.0
+      },
+      "usb/knob8": {
+        "verdict": "clear",
+        "clearance_mm": 22.029,
+        "interference_mm3": 0.0
+      }
+    },
+    "pairs_carried_over": true,
+    "overhang": {
+      "battery": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 1800.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "button": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 50.182,
+        "faces": 0,
+        "bridges": 0
+      },
+      "diffuser": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 1144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "display": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 1000.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "encoder1": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "encoder2": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "encoder3": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "encoder4": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "encoder5": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "encoder6": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "encoder7": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "encoder8": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 144.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "housing": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 12768.981,
+        "faces": 0,
+        "bridges": 0
+      },
+      "knob1": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 30.127,
+        "bed_mm2": 247.347,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 301.605
+      },
+      "knob2": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 30.127,
+        "bed_mm2": 247.347,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 301.605
+      },
+      "knob3": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 30.127,
+        "bed_mm2": 247.347,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 301.605
+      },
+      "knob4": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 30.127,
+        "bed_mm2": 247.347,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 301.605
+      },
+      "knob5": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 30.127,
+        "bed_mm2": 247.347,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 301.605
+      },
+      "knob6": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 30.127,
+        "bed_mm2": 247.347,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 301.605
+      },
+      "knob7": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 30.127,
+        "bed_mm2": 247.347,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 301.605
+      },
+      "knob8": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 30.127,
+        "bed_mm2": 247.347,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 301.605
+      },
+      "pcb": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 10500.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "plate": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 11368.143,
+        "faces": 0,
+        "bridges": 0
+      },
+      "usb": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 63.0,
+        "faces": 0,
+        "bridges": 0
+      }
+    },
+    "timeout_s": 60.0
+  }
+}

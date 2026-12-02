@@ -226,6 +226,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     if request.uncached {
         return run(Request { uncached: false, ..request }, &mut BuildCache::default());
     }
+    let arrived = Instant::now();
     breadcrumb("reading the request");
     if let Some(path) = &request.probe_step {
         return probe_step(path);
@@ -281,7 +282,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     let shape = &part.shape;
     let build_ms = t0.elapsed().as_millis() as u64;
 
-    if let Some(ask) = request.fit_pairs {
+    if let Some(ask) = &request.fit_pairs {
         // A worker that did not build the part has not meshed it either, and
         // a fit reads the mesh where there is one: measured as an evaluate would.
         for ((body, names), key) in part.bodies.iter().zip(&part.names).zip(&part.keys) {
@@ -293,8 +294,8 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                 }
             }
         }
-        let reach = ask.within_ms.map_or(Reach::All, |ms| Reach::Until(Instant::now() + Duration::from_millis(ms)));
-        return match body_pairs(&part, &mut cache.measures, reach) {
+        let reach = ask.within_ms.map_or(Reach::All, |ms| Reach::Until(arrived + Duration::from_millis(ms)));
+        return match body_pairs(&part, &mut cache.measures, reach, &ask.known) {
             Ok((between, left)) => Response::Pairs(Box::new(PairsFitted { between, left })),
             Err(refusal) => refusal,
         };
@@ -401,8 +402,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         _ if request.drawing => Reach::Held,
         Pairs::Every => Reach::All,
         Pairs::Held => Reach::Held,
+        Pairs::Within(ms) => Reach::Before(arrived + Duration::from_millis(ms)),
     };
-    let (between, pairs_left) = match body_pairs(&part, &mut cache.measures, reach) {
+    let (between, pairs_left) = match body_pairs(&part, &mut cache.measures, reach, &[]) {
         Ok(pairs) => pairs,
         Err(refusal) => return refusal,
     };
@@ -519,26 +521,37 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
 enum Reach {
     All,
     Held,
+    /// Starts no pair after this instant.
+    Before(Instant),
     /// Starts no pair after this instant but the first.
     Until(Instant),
 }
 
 /// The part's body pairs in the order a reply lists them, each one the cache
 /// holds for these shapes and as many more as `reach` measures, and how many
-/// were left unmeasured.
-fn body_pairs(part: &backend::BuiltPart, measures: &mut MeasureCache, reach: Reach) -> Result<(Vec<BodyFit>, usize), Response> {
+/// were left unmeasured; the `known` pairs are none of these.
+fn body_pairs(
+    part: &backend::BuiltPart,
+    measures: &mut MeasureCache,
+    reach: Reach,
+    known: &[[String; 2]],
+) -> Result<(Vec<BodyFit>, usize), Response> {
     let mut between = Vec::new();
     let mut left = 0;
     let mut fitted = 0;
     for (i, (first, first_key)) in part.bodies.iter().zip(&part.keys).enumerate() {
         for (second, second_key) in part.bodies.iter().zip(&part.keys).skip(i + 1) {
             let (a, b) = (&first.name, &second.name);
+            if known.iter().any(|[x, y]| x == a && y == b) {
+                continue;
+            }
             let pair = ((&first.shape, first_key), (&second.shape, second_key));
             let fit = match measures.held(pair.0, pair.1) {
                 Some(fit) => fit,
                 None if match reach {
                     Reach::All => true,
                     Reach::Held => false,
+                    Reach::Before(deadline) => Instant::now() < deadline,
                     // At least one, so a slice shorter than any pair still gets through them.
                     Reach::Until(deadline) => fitted == 0 || Instant::now() < deadline,
                 } =>
@@ -1274,15 +1287,75 @@ mod tests {
     }
 
     fn fit_pairs(doc: &serde_json::Value, cache: &mut BuildCache, within_ms: Option<u64>) -> PairsFitted {
+        fit_pairs_knowing(doc, cache, within_ms, &[])
+    }
+
+    fn fit_pairs_knowing(doc: &serde_json::Value, cache: &mut BuildCache, within_ms: Option<u64>, known: &[[&str; 2]]) -> PairsFitted {
         let request: Request = serde_json::from_value(serde_json::json!({
             "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null,
-            "fit_pairs": { "within_ms": within_ms },
+            "fit_pairs": { "within_ms": within_ms, "known": known },
         }))
         .unwrap();
         match run(request, cache) {
             Response::Pairs(fitted) => *fitted,
             other => panic!("{other:?}"),
         }
+    }
+
+    fn within(doc: &serde_json::Value, cache: &mut BuildCache, ms: u64) -> serde_json::Value {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null, "pairs": { "within": ms },
+        }))
+        .unwrap();
+        let mut reply = serde_json::to_value(run(request, cache)).unwrap();
+        assert_eq!(reply["status"], "ok", "{reply}");
+        reply.as_object_mut().unwrap().remove("timings");
+        reply
+    }
+
+    /// An evaluate with a deadline already past starts no pair, not even
+    /// the first, and is otherwise the whole evaluate; with time to spare it
+    /// is the whole evaluate.
+    #[test]
+    fn an_evaluate_past_its_pair_deadline_leaves_every_pair_to_measure() {
+        let doc = three_bodies(2.0, 0);
+        let whole = fresh(&doc);
+        let mut cache = BuildCache::default();
+        let mut without_pairs = whole.clone();
+        without_pairs["between"] = serde_json::json!([]);
+        without_pairs["pairs_left"] = serde_json::json!(3);
+        assert_eq!(within(&doc, &mut cache, 0), without_pairs);
+        assert_eq!(cache.measures.fitted, 0);
+        assert_eq!(within(&doc, &mut BuildCache::default(), 600_000), whole);
+    }
+
+    /// Pairs the host already holds are skipped by a worker that never
+    /// measured them, and what it does measure, merged with them, is an
+    /// evaluate's list.
+    #[test]
+    fn known_pairs_are_neither_measured_nor_counted() {
+        let doc = three_bodies(2.0, 0);
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null,
+        }))
+        .unwrap();
+        let whole = match run(request, &mut BuildCache::default()) {
+            Response::Ok(success) => *success,
+            other => panic!("{other:?}"),
+        };
+        let mut cache = BuildCache::default();
+        let fitted = fit_pairs_knowing(&doc, &mut cache, Some(0), &[["block", "peg"]]);
+        assert_eq!((fitted.between.len(), fitted.left, cache.measures.fitted), (1, 1, 1));
+        assert_eq!((fitted.between[0].a.as_str(), fitted.between[0].b.as_str()), ("block", "plate"));
+
+        let held = Success { between: vec![whole.between[0].clone()], pairs_left: 2, ..whole.clone() };
+        let held = held.with_pairs_fitted(fitted);
+        assert_eq!(held.pairs_left, 1);
+        let rest = fit_pairs_knowing(&doc, &mut cache, None, &[["block", "peg"], ["block", "plate"]]);
+        assert_eq!((rest.between.len(), rest.left, cache.measures.fitted), (1, 0, 2));
+        let merged = held.with_pairs_fitted(rest);
+        assert_eq!(merged.pairs_left, 0);
+        assert_eq!(serde_json::to_value(&merged.between).unwrap(), serde_json::to_value(&whole.between).unwrap());
     }
 
     /// An evaluate that holds its pairs back measures none, and the pairs

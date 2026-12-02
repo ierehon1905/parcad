@@ -985,6 +985,14 @@ assembly is drawn after 3.1 s where it waited 11.4 s, and is measured whole by
 12.3 s; a one-body lofted keycap is drawn after 18.8 s where it waited 29.4 s
 on a busy machine, and is measured whole by 27.2 s.
 
+`service::evaluate` itself is bounded the same way when its kernel budget is
+short: it starts body pairs for three quarters of the budget at most and
+replies with the rest named in `measuring`, the checks that read them
+unjudged, and the next evaluate of the graph carries on from the pairs the
+host holds. A model reads that as `still_to_measure` at the top of its reply,
+and the door will not judge a part whose checks wait on pairs; docs/GOTCHAS.md,
+"A server out of kernel time measures the rest of the pairs in the next call".
+
 Three constraints on the HTTP half, each deliberate:
 
 - **Loopback only.** The endpoint evaluates arbitrary intent graphs, which means

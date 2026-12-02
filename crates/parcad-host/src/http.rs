@@ -588,7 +588,7 @@ async fn evaluate(Json(request): Json<EvaluateRequest>) -> Result<Response, Fail
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let evaluated = blocking(move || {
         if request.measure_later {
-            service::evaluate_first(&doc)
+            service::evaluate_first(&doc, None)
         } else {
             service::evaluate(&doc, None)
         }

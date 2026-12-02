@@ -1309,7 +1309,7 @@ impl Parcad {
             let mut doc = service::parse_graph(built.graph.clone())?;
             // The whole part's checks stand before the file, whichever body
             // is written: the build is the one the export reuses.
-            let door = service::Door::of(&service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?.snapshot);
+            let door = service::Door::of(&service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?);
             let allow_failing = door.pass(request.allow_failing.as_deref(), "export_part")?;
             // A file written over a failing verdict says so itself, wherever it is opened later.
             let note = allow_failing.as_deref().map(|reason| service::written_over(&door.failing(), reason));
@@ -2200,7 +2200,7 @@ fn measure(
     let mut evaluated = service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?;
     evaluated.snapshot.notes = built.notes.clone();
     focus.check_snapshot(&evaluated.snapshot)?;
-    let door = service::Door::of(&evaluated.snapshot);
+    let door = service::Door::of(&evaluated);
 
     // Render after measuring, so a part that cannot be built fails on
     // the geometry rather than after spending a render on it.
@@ -2239,13 +2239,40 @@ fn measure(
         .unzip::<_, _, Vec<_>, Vec<_>>();
     let pictures = pictures.into_iter().collect::<Result<Vec<_>, _>>()?;
 
+    let measuring = std::mem::take(&mut evaluated.measuring);
     let mut measured = serde_json::to_value(evaluated.snapshot.with_views(summaries))
         .map_err(|e| format!("serialising the snapshot: {e}"))?;
+    still_to_measure(&mut measured, &measuring);
     measured["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
     if !source.matched_loosely.is_empty() {
         measured["matched_loosely"] = serde_json::json!(source.matched_loosely);
     }
     Ok((measured, pictures, door))
+}
+
+/// What a reply whose kernel time ran out before its body pairs did leaves
+/// out, put first, so a model reads that the reply is unfinished before it
+/// reads a part with no `between_bodies` and no `checks`.
+fn still_to_measure(measured: &mut serde_json::Value, measuring: &[parcad_evaluation::Pending]) {
+    let Some(pairs) = measuring.iter().find(|pending| pending.field == "between_bodies") else {
+        return;
+    };
+    let (done, of) = (pairs.done.unwrap_or(0), pairs.of.unwrap_or(0));
+    let left_out: Vec<&str> = measuring.iter().map(|pending| pending.field).collect();
+    let then = if left_out.contains(&"checks") { ", then judges the checks" } else { "" };
+    let record = serde_json::json!({
+        "pairs_left": of - done,
+        "pairs_measured": done,
+        "left_out": left_out,
+        "next": format!(
+            "call evaluate_part again on the same part (the same script, or project and edits): it measures \
+             the pairs left, keeping these{then}"
+        ),
+    });
+    let Some(fields) = measured.as_object_mut() else { return };
+    let rest = std::mem::take(fields);
+    fields.insert("still_to_measure".into(), record);
+    fields.extend(rest);
 }
 
 /// The measurements as both text and structured content — a client that
@@ -2307,7 +2334,7 @@ fn built_door(script: &str) -> Result<service::Door, String> {
     let built = script::build(script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate(&doc, None).map_err(|e| built.locate(e))?;
-    Ok(service::Door::of(&evaluated.snapshot))
+    Ok(service::Door::of(&evaluated))
 }
 
 /// The session after a change, once a window has shown it or the wait is over.
@@ -2363,13 +2390,18 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
         .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some(VIEWER_MIME)))
 }
 
+/// The kernel time the chat viewer asks for when its caller names none: no
+/// one can pass open_project a timeout_s, and on a hosted server its part is
+/// the only one the user sees.
+const VIEWER_KERNEL_S: f64 = 60.0;
+
 /// The part `script` or `project` names, built and packed for the viewer.
 fn viewer_mesh(script: Option<&str>, project: Option<&str>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
-    let budget = service::budget(timeout_s);
+    let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
     let source = service::resolve_script(script, project, &[], None)?;
     let built = script::build_within(&source.script, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let evaluated = service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?;
+    let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| built.locate(e))?;
     let mut viewed = viewed(&evaluated)?;
     viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
     Ok(viewed)
@@ -2390,6 +2422,7 @@ fn viewed(evaluated: &service::Evaluated) -> Result<serde_json::Value, String> {
         edges: &evaluated.edges,
         faces: &evaluated.faces,
         snapshot: &evaluated.snapshot,
+        measuring: &evaluated.measuring,
     })
     .map_err(|e| format!("serialising the part for the viewer: {e}"))?;
     let header = zstd::encode_all(header.as_slice(), VIEWER_ZSTD_LEVEL)
@@ -2464,6 +2497,10 @@ struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
     edges: &'a [E],
     faces: &'a [F],
     snapshot: &'a S,
+    /// What the snapshot does not say yet, for a part drawn before it was
+    /// measured: its volume is then the mesh's, which the viewer does not show.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    measuring: &'a [parcad_evaluation::Pending],
 }
 
 /// Geometry is blocking and can be a whole subprocess; keep it off the reactor.
@@ -2984,6 +3021,35 @@ mod tests {
             let source = source.unwrap_or_else(|| panic!("decoded vertex {at:?} is no input vertex"));
             assert_eq!(face, if source < 3 { 7 } else { 3 });
         }
+    }
+
+    /// The chat viewer draws a part before it is measured and says which
+    /// figures are still the mesh's, but measures first a part whose sliders
+    /// and fail marks read judged checks: the lever's `pushes` check opens at
+    /// drive 1, and its card marks it there.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn the_viewer_draws_first_unless_a_check_moves_a_body() {
+        crate::projects::tests::scoped(|_| {
+            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
+            let header = |script: &str| {
+                let viewed = viewer_mesh(Some(script), None, None).expect("the part should build");
+                let packed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, viewed["header"].as_str().unwrap()).unwrap();
+                serde_json::from_slice::<serde_json::Value>(&zstd::decode_all(packed.as_slice()).unwrap()).unwrap()
+            };
+            let drawn = header("return { a: box(10, 10, 10), b: box(10, 10, 10).at(20, 0, 0) };");
+            assert_eq!(drawn["measuring"][0]["field"], "volume_mm3", "{}", drawn["measuring"]);
+            let lever = header(include_str!("../../../eval/scripts/lever-push-opens.js"));
+            assert!(lever.get("measuring").is_none(), "{}", lever["measuring"]);
+            let failing: Vec<&serde_json::Value> = lever["snapshot"]["checks"]["mechanism"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|report| report["verdict"] == "failed")
+                .map(|report| &report["at_drive"])
+                .collect();
+            assert_eq!(failing, [&serde_json::json!(1.0)], "{}", lever["snapshot"]["checks"]);
+        });
     }
 
     #[test]

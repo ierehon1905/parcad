@@ -15,7 +15,7 @@ import { decompress } from "fzstd";
 
 import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
-import type { EvaluationSnapshot } from "../state";
+import type { EvaluationSnapshot, Pending } from "../state";
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial, type FaceRun } from "../viewport";
 import { mountControls, showPart } from "./controls";
 import { bodyColors, studio } from "./look";
@@ -53,6 +53,8 @@ interface ViewedHeader {
   /** By kernel face number; `body` names the face's body in a part of several. */
   faces?: { material?: FaceMaterial; body?: string }[];
   snapshot: EvaluationSnapshot;
+  /** What the snapshot does not say yet: a part drawn before it was measured has only its mesh's volume. */
+  measuring?: Pending[];
 }
 
 const status = document.getElementById("status")!;
@@ -275,7 +277,8 @@ async function show(key: string, load: () => Promise<Packed | undefined>) {
   viewport.look(VIEWS.threeQuarter, false);
   showPart(shownBodies, motions);
   const size = snapshot.bounds_max.map((hi, i) => (hi - snapshot.bounds_min[i]).toFixed(1)).join(" × ");
-  const volume = snapshot.volume_mm3 == null ? "" : ` · ${snapshot.volume_mm3.toFixed(1)} mm³`;
+  const measured = !header.measuring?.some((pending) => pending.field === "volume_mm3");
+  const volume = snapshot.volume_mm3 == null || !measured ? "" : ` · ${snapshot.volume_mm3.toFixed(1)} mm³`;
   loading.hidden = true;
   say(`${size} mm${volume}`);
   tell(`drew ${partName()} for the user: ${size} mm${volume}.`);
