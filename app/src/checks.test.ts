@@ -96,12 +96,36 @@ describe("reference bodies", () => {
   test("a reference is never part of the part", () => {
     const coin = cylinder(12, 2).reference();
     expect(() => build({ tray: box(60, 40, 3), stack: coin.at(0, 0, 10) })).toThrow(
-      "a shape marked .reference() was used to build another shape",
+      "a shape marked .reference() is built into another shape",
     );
     expect(() => build(box(1, 1, 1).reference())).toThrow("the script returned only a reference");
     expect(() => build({ a: box(1, 1, 1).reference(), b: box(2, 2, 2).reference() })).toThrow(
       "every body is a reference",
     );
+  });
+
+  test("a reference cuts its own room in the part, as one node shared by the cut and the body", () => {
+    const stack = cylinder(12, 20).at(0, 0, 15);
+    const tray = box(60, 40, 10).at(0, 0, 5).cut(stack.offset(0.5));
+    const doc = build({ tray, stack: stack.reference() });
+    const bodies = (doc.nodes[doc.root] as { bodies: { name: string; child: number; reference?: boolean }[] }).bodies;
+    const offset = doc.nodes.findIndex((node) => node.op === "offset");
+    expect(bodies[1]).toMatchObject({ name: "stack", reference: true });
+    expect((doc.nodes[offset] as { child: number }).child).toBe(bodies[1].child);
+
+    const marked = cylinder(12, 20).at(0, 0, 15).reference();
+    expect(() => build({ tray: box(60, 40, 10).cut(marked), marked })).not.toThrow();
+    expect(() => build({ tray: box(60, 40, 10).cut(marked.union(box(2, 50, 2))), marked })).not.toThrow();
+    expect(() => build({ tray: box(60, 40, 10).trim(marked, { keep: "outside" }), marked })).not.toThrow();
+  });
+
+  test("a reference that would add material to the part is refused, wherever the cut is", () => {
+    const marked = cylinder(12, 20).reference();
+    const message = "a shape marked .reference() is built into another shape";
+    expect(() => build({ tray: box(60, 40, 10).union(marked), marked })).toThrow(message);
+    expect(() => build({ tray: box(60, 40, 10).intersect(marked), marked })).toThrow(message);
+    expect(() => build({ tray: marked.cut(box(1, 1, 1)), marked })).toThrow(message);
+    expect(() => build({ tray: box(60, 40, 10).cut(box(9, 9, 9).cut(marked)).union(marked.at(0, 0, 1)), marked })).toThrow(message);
   });
 });
 
@@ -143,7 +167,7 @@ describe("how a body is made", () => {
 
   test("a mark used inside another shape, on a lone shape, or beside another mark is refused by name", () => {
     const board = box(10, 10, 2).made(sheet(2));
-    expect(() => build({ a: board.union(box(1, 1, 1)) })).toThrow("a shape marked .made() was used to build another shape");
+    expect(() => build({ a: board.union(box(1, 1, 1)) })).toThrow("a shape marked .made() is built into another shape");
     expect(() => build(box(1, 1, 1).bought("magnet"))).toThrow("return it as a named body");
     expect(() => build({ a: box(1, 1, 1), b: box(1, 1, 1).made(sheet(2)).bought("panel") })).toThrow("a body is either a reference, made, or bought");
     expect(() => build({ a: box(1, 1, 1), b: box(1, 1, 1).made(sheet(2)).printedUp("-z") })).toThrow("leave .printedUp() off it");
@@ -151,5 +175,14 @@ describe("how a body is made", () => {
     expect(() => sheet(18, { kerf: 4 } as never)).toThrow("Its options are");
     expect(() => box(1, 1, 1).made(18 as never)).toThrow(".made(sheet(18))");
     expect(() => box(1, 1, 1).bought("")).toThrow('.bought("608 bearing")');
+  });
+
+  test("a bought or made body cuts its own seat, and is refused as material", () => {
+    const magnet = cylinder(5, 3).at(0, 0, 4.5).bought("10 x 3 mm magnet");
+    const holder = cylinder(8, 6).at(0, 0, 3).cut(magnet.offset(0.1));
+    expect(() => build({ holder, magnet })).not.toThrow();
+    expect(() => build({ holder: holder.union(magnet), magnet })).toThrow("a shape marked .bought() is built into another shape");
+    const shelf = box(100, 30, 18).at(0, 0, 50).made(sheet(18));
+    expect(() => build({ frame: box(110, 40, 100).at(0, 0, 50).cut(shelf), shelf })).not.toThrow();
   });
 });

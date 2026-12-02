@@ -1209,13 +1209,16 @@ export class Shape {
   /**
    * Mark this body as a reference: a real object the part is checked
    * against — a stack of coins, a tipped coin at a mouth — that is not the
-   * part. Call it last, on the shape the returned object names.
+   * part. Mark the shape the returned object names; it changes the shape in
+   * place.
    *
    * - Built, drawn in blue, measured alone (`named_bodies`, `reference:
    *   true`) and against every body (`between_bodies`), so a `clear` or
    *   `interferes` check can name it.
    * - Never exported, probed, or counted: not in `bodies`, `volume_mm3`,
    *   `size` or `stands_on`.
+   * - It may cut its own room in another body, `holder.cut(stack.offset(0.2))`;
+   *   built into one any other way, it is refused.
    * - At least one body must not be a reference.
    *
    * @example
@@ -1228,9 +1231,10 @@ export class Shape {
    * returned object: the object then stays names-to-shapes with one data
    * key (`checks`); a name in a list can be misspelt and refer to nothing;
    * and the mark travels with the shape the way `.tag()` and `.material()`
-   * do, read off the body the object names. Like a tag it lands on the
-   * outermost node, so a reference used to build another shape is refused
-   * — call it last.
+   * do, read off the body the object names. Like a tag it changes the shape
+   * in place, so every use of that shape carries it: a cut, which only takes
+   * material away, may use it, and anything that would add its material to
+   * the part is refused.
    */
   reference(): Shape {
     this.isReference = true;
@@ -1246,8 +1250,8 @@ export class Shape {
 
   /**
    * Which way a body drawn in its assembled position prints, when printed on
-   * its own: the axis that points up on the printer. Call it last, on the
-   * shape the returned object names, like `.reference()`.
+   * its own: the axis that points up on the printer. Mark the shape the
+   * returned object names, like `.reference()`.
    *
    * - `"+z"` is as drawn, the default; `"-z"` prints it upside down; `"x"`,
    *   `"-x"`, `"y"`, `"-y"` stand it on a side; `[x, y, z]` is any direction.
@@ -1296,12 +1300,14 @@ export class Shape {
   /**
    * Say this body is made another way than printing: cut from a
    * {@link sheet}. The print check then holds it to that process instead of
-   * to a printer. Call it last, on the shape the returned object names, like
+   * to a printer. Mark the shape the returned object names, like
    * `.reference()`; it changes the shape in place.
    *
    * - A body is one of: printed (the default), made, bought
    *   ({@link Shape.bought}), or a reference.
    * - A sheet body is one piece of the sheet; give each piece its own body.
+   * - It may cut its own slot in another body, `frame.cut(shelf)`; built into
+   *   one any other way, it is refused.
    *
    * @example
    *     const ply = sheet(18, { material: "birch plywood" });
@@ -1327,12 +1333,14 @@ export class Shape {
   /**
    * Say this body is bought, not made — a bearing, a magnet, an LED strip —
    * so its shape stands in for the real part and the print check leaves it
-   * out. Call it last, on the shape the returned object names; it changes
-   * the shape in place.
+   * out. Mark the shape the returned object names; it changes the shape in
+   * place.
    *
    * - `name` is what to buy, in your own words; the reply echoes it.
    * - It is measured and in `between_bodies` like any body, so a check can
    *   hold its fit: `{ clear: ["magnet", "holder"], atLeast: 0.1 }`.
+   * - It may cut its own seat in another body, `holder.cut(magnet.offset(0.1))`;
+   *   built into one any other way, it is refused.
    *
    * @example
    *     const holder = cylinder(8, 6).at(0, 0, 3).cut(cylinder(5.1, 3.2).at(0, 0, 4.5));
@@ -1406,6 +1414,19 @@ export class Shape {
   /** @internal Shapes this one is built from. */
   get children(): readonly Shape[] {
     return this.kids;
+  }
+
+  /** Children from this index on are cutters: they only take material away. */
+  private firstCutter = Number.POSITIVE_INFINITY;
+
+  private static cutting(shape: Shape): Shape {
+    shape.firstCutter = 1;
+    return shape;
+  }
+
+  /** @internal The children whose material can end up in this shape: all but a cut's or a trim's tools. */
+  get materialChildren(): readonly Shape[] {
+    return this.kids.slice(0, this.firstCutter);
   }
 
   /** @internal Produce the JSON node, given ids already assigned to children. */
@@ -1620,7 +1641,7 @@ export class Shape {
         `trim needs { keep }: "inside" or "outside" a solid tool, "front" or "back" of a surface tool, "above" or "below" a plane; got ${JSON.stringify(keep)}. To cut without removing anything, use .split(tool)`,
       );
     }
-    return trimBy(this, tool, keep);
+    return Shape.cutting(trimBy(this, tool, keep));
   }
 
   /**
@@ -1635,7 +1656,7 @@ export class Shape {
    *     return surfaceExtrude([[-20, 0], [20, 0]], 40).split({ plane: { point: [0, 0, 0], normal: [1, 0, 0] } });
    */
   split(tool: Shape | { plane: { point: PathPoint; normal: PathPoint } }): Shape {
-    return trimBy(this, tool, "both");
+    return Shape.cutting(trimBy(this, tool, "both"));
   }
 
   /**
@@ -1841,7 +1862,7 @@ export class Shape {
   cut(...rest: (Shape | BoolOptions)[]): Shape {
     const { shapes, opts } = split(rest);
     const kids = [this, ...shapes];
-    return new Shape(
+    return Shape.cutting(new Shape(
       ([base, ...tools]) => ({
         op: "difference",
         base,
@@ -1849,7 +1870,7 @@ export class Shape {
         blend: opts.blend ?? 0,
       }),
       kids,
-    );
+    ));
   }
 
   /** Keep only what this shape and the others all occupy. */
@@ -5466,26 +5487,37 @@ export function build(
   const nodes: Record<string, unknown>[] = [];
   const ids = new Map<Shape, number>();
 
-  const visit = (s: Shape): number => {
-    const seen = ids.get(s);
-    if (seen !== undefined) return seen;
-
-    // Children first, so their ids exist by the time this node is emitted.
-    for (const child of s.children) {
+  // A mark changes its shape in place, so it is on every use of that shape. A
+  // cutter's material never reaches the part, so a marked shape may cut; only
+  // a use that adds its material to another shape is refused.
+  const inspected = new Set<Shape>();
+  const refuseMarkedMaterial = (s: Shape): void => {
+    for (const child of s.materialChildren) {
+      if (inspected.has(child)) continue;
+      inspected.add(child);
       if (child.referenceBody) {
         throw new Error(
-          "a shape marked .reference() was used to build another shape; a reference is measured against " +
-            "the part and never part of it, so call .reference() last, on the shape the returned object names",
+          "a shape marked .reference() is built into another shape; a reference is measured against the part and " +
+            "never part of it. Mark only the shape the returned object names, { stack: shape.reference() }, " +
+            "or make room for it with a cut: holder.cut(stack.offset(0.2))",
         );
       }
       if (child.madeProcess || child.boughtName) {
         const mark = child.madeProcess ? ".made()" : ".bought()";
         throw new Error(
-          `a shape marked ${mark} was used to build another shape, where the mark would be lost; ` +
-            `call ${mark} last, on the shape the returned object names`,
+          `a shape marked ${mark} is built into another shape, where the mark would be lost. ` +
+            `Mark only the shape the returned object names, or make room for it with a cut: holder.cut(magnet.offset(0.1))`,
         );
       }
+      refuseMarkedMaterial(child);
     }
+  };
+
+  const visit = (s: Shape): number => {
+    const seen = ids.get(s);
+    if (seen !== undefined) return seen;
+
+    // Children first, so their ids exist by the time this node is emitted.
     const kids = s.children.map(visit);
     const node = s.toNode(kids);
     if (s.tagName) node.tag = s.tagName;
@@ -5517,6 +5549,7 @@ export function build(
           "return it as a named body: return { shelf: shape.made(sheet(18)) }",
       );
     }
+    refuseMarkedMaterial(root);
     const rootId = visit(root);
     return stamped({ units: "mm", root: rootId, nodes });
   }
@@ -5559,6 +5592,7 @@ export function build(
       );
     }
     const made = shape.madeProcess;
+    refuseMarkedMaterial(shape);
     return {
       name,
       child: visit(shape),
