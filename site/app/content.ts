@@ -15,6 +15,8 @@ export const PRIVACY = "https://mcp.parcad.dev/privacy";
 export const TERMS = "https://mcp.parcad.dev/terms";
 /** ParCAD's listing in ChatGPT's plugin directory: installs the hosted server with no URL to paste. */
 export const CHATGPT = "https://chatgpt.com/plugins/plugin_asdk_app_6afa3e76a9a481919a4854e2446d5801";
+/** The hosted server on Glama, which checks its health; awesome-remote-mcp-servers lists only servers whose site links here. */
+export const GLAMA = "https://glama.ai/mcp/connectors/dev.parcad/parcad";
 
 export const LICENCE = "AGPL-3.0";
 

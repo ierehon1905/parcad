@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AGENT_CARDS, BLOB, CASE, EXAMPLES, FAQS, GET_IT, GH, HOSTED, HOSTED_HOME, HUE, LICENCE, PLANS, PRIVACY, REFUSAL, RELEASES, TERMS, WEB, asset, type CaseItem, type Hue } from "../content";
+import { AGENT_CARDS, BLOB, CASE, EXAMPLES, FAQS, GET_IT, GH, GLAMA, HOSTED, HOSTED_HOME, HUE, LICENCE, PLANS, PRIVACY, REFUSAL, RELEASES, TERMS, WEB, asset, type CaseItem, type Hue } from "../content";
 import { Button, Rail, SectionHead, Square, cn } from "./frame";
 
 export function GetIt() {
@@ -391,6 +391,7 @@ export function Footer() {
       hue: "tag",
       links: [
         ["MCP setup", `${GH}#use-it-from-an-agent`],
+        ["Glama", GLAMA],
         ["Perception", `${BLOB}/docs/PERCEPTION.md`],
         ["Writing for models", `${BLOB}/docs/WRITING_FOR_MODELS.md`],
         ["Field suite", `${GH}/tree/main/field`],
