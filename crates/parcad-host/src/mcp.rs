@@ -2597,6 +2597,8 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
         "edit_not_unique"
     } else if message.contains("`old` is empty") {
         "edit_empty"
+    } else if declaration_unreadable(message) {
+        "check_syntax"
     } else if message.contains("checks are not judged yet") {
         "not_judged"
     } else if message.contains("pass allow_failing only") {
@@ -2612,6 +2614,13 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
     } else {
         kind
     }
+}
+
+/// A part's own `checks`, `brief` or `mechanism` written in keys the host
+/// does not read, as `parcad_core::envelope` refuses them.
+fn declaration_unreadable(message: &str) -> bool {
+    ["check ", "the brief ", "the mechanism "].iter().any(|what| message.starts_with(what))
+        && [" could not be read: ", " has no key ", ": holes reads a diameter"].iter().any(|why| message.contains(why))
 }
 
 fn invalid(message: impl Into<String>) -> ErrorData {
@@ -2697,6 +2706,13 @@ mod tests {
 
         let missing = projects::read("a-folder-nobody-made/no-such-part").unwrap_err();
         assert_eq!(counted(missing), failed("not_found"));
+        let graph = |checks: serde_json::Value| serde_json::json!({ "units": "mm", "root": 0, "checks": checks, "nodes": [{ "op": "sphere", "r": 1 }] });
+        for checks in [serde_json::json!([{ "wall": { "min": 2, "tolerance": 0.1 } }]), serde_json::json!([{ "clearance": 0.2 }])] {
+            let refused = parcad_core::envelope::check_checks(&graph(checks)).unwrap_err();
+            assert_eq!(counted(refused), failed("check_syntax"));
+        }
+        let brief = serde_json::json!({ "units": "mm", "root": 0, "brief": { "envelop": [1, 1, 1] }, "nodes": [{ "op": "sphere", "r": 1 }] });
+        assert_eq!(counted(parcad_core::envelope::check_brief(&brief).unwrap_err()), failed("check_syntax"));
         assert_eq!(counted("the fillet radius is larger than the edge".into()), failed("unclassified"));
         let argued = format!("failed to deserialize parameters: {}", "`threshold` is no field");
         assert_eq!(cause_of("other", &argued), "arguments");

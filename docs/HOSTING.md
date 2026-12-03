@@ -269,7 +269,7 @@ the service works and is used, and nothing that names anyone
 - builds charged to an account, and their seconds;
 - failures by kind (`script`, `timeout`, `kernel_crashed`, `refused`,
   `invalid_request`, `other`), and the same failures by tool and cause: a
-  word from the closed set in `mcp::cause_of` (`arguments`, `edit_not_found`,
+  word from the closed set in `mcp::cause_of` (`arguments`, `check_syntax`, `edit_not_found`,
   `print_check`, `not_judged`, `not_found`, … `unclassified`), read from the
   host's own refusal, never from what the caller sent;
 - refusals by the limit's name;
