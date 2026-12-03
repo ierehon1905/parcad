@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.ierehon1905/parcad",
+  "name": "dev.parcad/parcad",
   "title": "ParCAD",
   "description": "Parametric CAD as code: model 3D-printable parts on an exact B-rep kernel, measured.",
   "websiteUrl": "https://parcad.dev",

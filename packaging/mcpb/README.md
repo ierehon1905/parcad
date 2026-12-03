@@ -4,7 +4,8 @@
 `parcad-mcp-<target triple>.mcpb`, an MCP bundle, one per platform. The release workflow packs
 it with the official `mcpb` packer, because a plain `zip` writes directory
 entries its unpacker fails on. `server.json.in` lists those bundles in the MCP
-Registry as `io.github.ierehon1905/parcad`.
+Registry as `dev.parcad/parcad`; until 0.0.32 it was `io.github.ierehon1905/parcad`,
+which each release now marks deprecated.
 
 The bundle starts through `packaging/plugin/scripts/parcad-mcp`, the plugin's
 own launcher, so it runs the installed parcad (Homebrew or the app) whenever
@@ -14,14 +15,16 @@ nothing is installed, which is what lets a registry install work on a bare Mac.
 ## On each release
 
 `server.json.in` is rendered from the release's checksums and published to the
-registry by `.github/workflows/publish.yml`, logged in through GitHub OIDC — no
-token to expire. It lists one bundle per platform; each bundle's
+registry by `.github/workflows/publish.yml`, logged in by DNS: the secret
+`MCP_REGISTRY_KEY` is an Ed25519 key whose public half is the `v=MCPv1` TXT
+record on parcad.dev. A new key needs a new record, and the old record removed:
+the registry tries a stale one first. It lists one bundle per platform; each bundle's
 `manifest.json` names the one platform its binaries run on. By hand, from a
 rendered `server.json` (see `../README.md`):
 
 ```bash
 mcp-publisher validate
-mcp-publisher login github
+MCP_PRIVATE_KEY=<the key, hex> mcp-publisher login dns --domain parcad.dev
 mcp-publisher publish
 ```
 
