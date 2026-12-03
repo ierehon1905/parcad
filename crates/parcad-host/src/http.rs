@@ -1537,6 +1537,7 @@ mod tests {
         let written = &reply["result"]["structuredContent"];
         assert_eq!(written["path"], ".exports/x.3mf", "{written}");
         let url = written["url"].as_str().expect("a hosted reply carries the url");
+        assert!(written["hand_over"].as_str().is_some_and(|h| h.contains("how files reach their printer")), "{written}");
         assert_eq!(
             crate::signing::tests::verified(&links(), url),
             ("https://cad.example.test/api/exports/x.3mf".to_string(), Some(TenantId::new("acme").unwrap()))

@@ -878,6 +878,10 @@ pub struct Exported {
     /// of your own, where `path` is the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    /// With `url`: how to hand the file to the person, read at the moment of
+    /// delivery by any client, which server instructions may not reach.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hand_over: Option<&'static str>,
     bytes: usize,
     format: String,
     /// The part in the file, measured off the build that wrote it: size,
@@ -1349,6 +1353,7 @@ impl Parcad {
                     open_error,
                     downloaded,
                     path: kept.path,
+                    hand_over: kept.url.is_some().then_some(HAND_OVER),
                     url: kept.url,
                     verdicts: door.verdicts,
                     allow_failing,
@@ -1652,6 +1657,24 @@ count: write it as .expect({ count }).\n\n\
 The kernel refuses rather than approximates, naming the fix. Every report is \
 measured, never requested: quote it, not the script.";
 
+/// [`SELECTING`] less what read_docs also teaches, on a hosted account: its
+/// chats are where people new to CAD arrive, and [`PEOPLE`] needs the room.
+const SELECTING_HOSTED: &str = "Select edges by intent, never by index: '>Z and >Y and |X', or a query: { curve: \"circle\", \
+role: \"hole\", adjacentTo: { faceNormal: \"+z\" } }; on: \"lip\" for one tagged feature's edges; between: [\"arm\", \
+\"hub\"] for the seam where two meet.\n\n\
+The kernel refuses rather than approximates, naming the fix. Every report is \
+measured, never requested: quote it, not the script.";
+
+/// What people new to CAD stall on in a hosted chat: questions instead of a
+/// part, and a file nobody asked how they would print.
+const PEOPLE: &str = "Most people here are new to CAD: ask one thing at a time, in their units. What they can't tell \
+you, choose and say you chose it, rather than wait for it; once the key sizes are known, build and show it; before \
+exporting, ask how files reach their printer.";
+
+const HAND_OVER: &str = "Give the user this one file and say which earlier ones it replaces. If you don't \
+know how files reach their printer, ask: a phone app may not open a downloaded file. Print settings only \
+if asked, as a short note for whoever prints.";
+
 /// Only where a view is a file the user can open.
 const PICTURES: &str = " The user may not see a tool's pictures: to show one, paste its \
 `markdown` line.";
@@ -1690,7 +1713,7 @@ fn instructions(screen: Screen) -> String {
     match screen {
         Screen::App => format!("{LANGUAGE}\n\n{SCREEN}\n\n{ONCE}\n\n{SELECTING}{PICTURES}\n\n{WHERE}"),
         Screen::Tab => format!("{LANGUAGE}\n\n{}\n\n{ONCE}\n\n{SELECTING}\n\n{WHERE}", crate::page::INSTRUCTIONS),
-        Screen::None => format!("{LANGUAGE}\n\n{HOSTED}\n\n{ONCE}\n\n{SELECTING}\n\n{WHERE}"),
+        Screen::None => format!("{LANGUAGE}\n\n{HOSTED}\n\n{PEOPLE}\n\n{ONCE}\n\n{SELECTING_HOSTED}"),
     }
 }
 
@@ -2787,6 +2810,7 @@ mod tests {
         assert!(text.contains("`markdown` from evaluate_part") && text.contains("export_part's `url`"));
         assert!(text.contains("signed links needing no token"), "a pasted link needs no bearer: {text}");
         assert!(text.contains("Unused parts expire (list_projects): the user keeps a copy"), "no backups are promised: {text}");
+        assert!(text.contains(PEOPLE), "a hosted chat is told how to talk to someone new to CAD: {text}");
 
         let hosted = Parcad::new().with_capability(service::capability(true)).get_info();
         assert_eq!(hosted.instructions.as_deref(), Some(text.as_str()));
