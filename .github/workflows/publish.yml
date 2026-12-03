@@ -121,8 +121,6 @@ jobs:
   mcp-registry:
     needs: render
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write   # GitHub OIDC, the login for io.github.ierehon1905/*, the name before 0.0.33
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -140,9 +138,6 @@ jobs:
           if [ "$PUSH" != true ]; then echo "validated; not publishing a manual dry run"; exit 0; fi
           ../../mcp-publisher login dns --domain parcad.dev
           ../../mcp-publisher publish
-          ../../mcp-publisher login github-oidc
-          ../../mcp-publisher status --status deprecated --all-versions --yes \
-            --message "Moved to dev.parcad/parcad" io.github.ierehon1905/parcad
 
   # The hosted server's image (packaging/docker): the release's own Linux
   # archive, checksum-verified by the Dockerfile, under the release's version

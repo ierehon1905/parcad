@@ -5,7 +5,7 @@
 it with the official `mcpb` packer, because a plain `zip` writes directory
 entries its unpacker fails on. `server.json.in` lists those bundles in the MCP
 Registry as `dev.parcad/parcad`; until 0.0.32 it was `io.github.ierehon1905/parcad`,
-which each release now marks deprecated.
+whose every version 0.0.33's release marked deprecated.
 
 The bundle starts through `packaging/plugin/scripts/parcad-mcp`, the plugin's
 own launcher, so it runs the installed parcad (Homebrew or the app) whenever
