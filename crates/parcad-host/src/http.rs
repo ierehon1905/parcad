@@ -348,7 +348,7 @@ async fn admitted(request: Request, next: Next) -> Response {
     let response = crate::limits::within(call.clone(), next.run(request)).await;
     let (outcome, response) = match call.limited() {
         Some(refused) if !response.status().is_success() => (Outcome::Limited(refused.name), limited(&refused)),
-        _ if !response.status().is_success() => (Outcome::Failed("api"), response),
+        _ if !response.status().is_success() => (Outcome::Failed { kind: "api", cause: "api" }, response),
         _ => (Outcome::Answered, response),
     };
     crate::stats::record(&tenant, "/api", outcome);
@@ -1320,15 +1320,21 @@ mod tests {
         }
         let thrown = call_tool(port, &bolt, "evaluate_part", serde_json::json!({ "script": "throw new Error('gizmo-arm-left')" }));
         assert!(thrown.body.contains("gizmo-arm-left"), "the script ran and threw: {}", thrown.body);
+        let misnamed = call_tool(port, &bolt, "evaluate_part", serde_json::json!({ "script": "return box(1, 1, 1);", "gizmo_depth": 1 }));
+        assert!(misnamed.body.contains("gizmo_depth"), "the argument was refused by name: {}", misnamed.body);
+        let missing = call_tool(port, &acme, "evaluate_part", serde_json::json!({ "project": "gizmo-shelf" }));
+        assert!(missing.body.contains("no project at"), "the part was looked for: {}", missing.body);
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
         assert_eq!(day.calls["read_docs"], 3, "{day:?}");
-        assert_eq!(day.calls["evaluate_part"], 1, "{day:?}");
+        assert_eq!(day.calls["evaluate_part"], 3, "{day:?}");
         assert_eq!(day.limited["same_call"], 1, "{day:?}");
         assert_eq!(day.failed["script"], 1, "{day:?}");
+        let causes = &day.failed_by_tool["evaluate_part"];
+        assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (1, 1, 1), "{day:?}");
         assert_eq!((day.accounts, day.new_accounts, day.starts), (2, 2, 1), "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
-        for name in ["acme", "bolt", "gizmo", &acme, &bolt] {
+        for name in ["acme", "bolt", "gizmo", "shelf", &acme, &bolt] {
             assert!(!written.contains(name), "{name:?} is in the totals: {written}");
         }
         let _ = std::fs::remove_dir_all(&dir);

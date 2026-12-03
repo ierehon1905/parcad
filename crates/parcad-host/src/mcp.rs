@@ -2554,10 +2554,10 @@ fn limited_in_the_result(limited: &limits::Limited) -> rmcp::model::CallToolResp
 }
 
 /// How a reply ended, for the daily totals: an error by the kind
-/// [`error_data`] gave it, from that closed set only.
+/// [`error_data`] gave it and the [`cause_of`] it, from those closed sets only.
 fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorData>) -> stats::Outcome {
     let Ok(rmcp::model::CallToolResponse::Complete(result)) = replied else {
-        return stats::Outcome::Failed("other");
+        return stats::Outcome::Failed { kind: "other", cause: "other" };
     };
     if result.is_error != Some(true) {
         return stats::Outcome::Answered;
@@ -2568,14 +2568,50 @@ fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorData>) -> sta
         .and_then(|meta| meta.0.get("parcad/refusal"))
         .and_then(|refusal| refusal.get("kind"))
         .and_then(|kind| kind.as_str());
-    stats::Outcome::Failed(match kind {
+    let kind = match kind {
         Some("script") => "script",
         Some("timeout") => "timeout",
         Some("kernel_crashed") => "kernel_crashed",
         Some("refused") => "refused",
         Some("invalid_request") => "invalid_request",
         _ => "other",
-    })
+    };
+    let message = result.content.first().and_then(|block| block.as_text()).map_or("", |text| text.text.as_str());
+    stats::Outcome::Failed { kind, cause: cause_of(kind, message) }
+}
+
+/// What went wrong, finer than the kind: a word from a closed set, read from
+/// a refusal this host wrote, so nothing a caller wrote reaches the totals.
+/// A script's own error, a timeout and a crash are their kind already; a
+/// refusal of ours that matches none of these is `unclassified`.
+fn cause_of(kind: &'static str, message: &str) -> &'static str {
+    if matches!(kind, "script" | "timeout" | "kernel_crashed") {
+        return kind;
+    }
+    if message.starts_with("failed to deserialize parameters:") {
+        // rmcp's prefix on an `arguments::Args` refusal: a field misnamed, mistyped or missing.
+        "arguments"
+    } else if message.contains("`old` appears nowhere") {
+        "edit_not_found"
+    } else if message.contains("`old` appears ") {
+        "edit_not_unique"
+    } else if message.contains("`old` is empty") {
+        "edit_empty"
+    } else if message.contains("checks are not judged yet") {
+        "not_judged"
+    } else if message.contains("pass allow_failing only") {
+        "print_check"
+    } else if message.starts_with("no project at ") || message.starts_with("nothing at ") {
+        "not_found"
+    } else if message.contains(" is not a project path") {
+        "bad_path"
+    } else if message.contains(" already exists") {
+        "exists"
+    } else if kind == "invalid_request" {
+        "unclassified"
+    } else {
+        kind
+    }
 }
 
 fn invalid(message: impl Into<String>) -> ErrorData {
@@ -2619,6 +2655,53 @@ fn error_data(message: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failure's cause is read from this host's own wording, so each cause is
+    /// held here to the function that writes it: a reworded refusal turns this
+    /// red instead of quietly counting as `unclassified` in the totals.
+    #[test]
+    fn a_failure_is_counted_under_the_cause_its_refusal_names() {
+        let counted = |message: String| outcome_of(&refused_in_the_result(invalid(message)));
+        let failed = |cause: &'static str| stats::Outcome::Failed { kind: "invalid_request", cause };
+        let edit = |old: &str| service::Edit { old: old.to_string(), new: String::new() };
+        let edited = |old: &str| service::apply_edits("return box(1, 1, 1); // box", &[edit(old)], "the script").unwrap_err();
+        assert_eq!(counted(edited("sphere(2)")), failed("edit_not_found"));
+        assert_eq!(counted(edited("box")), failed("edit_not_unique"));
+        assert_eq!(counted(edited("")), failed("edit_empty"));
+
+        let failing = parcad_evaluation::ChecksReport {
+            verdict: "failed",
+            passed: 0,
+            failed: vec![parcad_evaluation::FailedCheck {
+                check: "clear lid↔base atLeast 0.2".into(),
+                measured_mm: Some(0.1),
+                measured_mm3: None,
+                measured_mm2: None,
+                measured: None,
+                mismatch: None,
+                at: None,
+                surface_of: None,
+                opposite_surface_of: None,
+                why: None,
+            }],
+            motions: Vec::new(),
+            mechanism: Vec::new(),
+        };
+        let door = |measuring| service::Door {
+            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None },
+            measuring,
+        };
+        assert_eq!(counted(door(Vec::new()).pass(None, "save_project").unwrap_err()), failed("print_check"));
+        let waiting = vec![parcad_evaluation::Pending { field: "checks", done: None, of: None }];
+        assert_eq!(counted(door(waiting).pass(None, "export_part").unwrap_err()), failed("not_judged"));
+
+        let missing = projects::read("a-folder-nobody-made/no-such-part").unwrap_err();
+        assert_eq!(counted(missing), failed("not_found"));
+        assert_eq!(counted("the fillet radius is larger than the edge".into()), failed("unclassified"));
+        let argued = format!("failed to deserialize parameters: {}", "`threshold` is no field");
+        assert_eq!(cause_of("other", &argued), "arguments");
+        assert_eq!(cause_of("timeout", "failed to deserialize parameters: a script that says so"), "timeout");
+    }
 
     /// A listing is every message of the body naming a listing method; a
     /// reply, a call hidden in a batch or a body that is not JSON-RPC is not.

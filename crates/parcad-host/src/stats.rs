@@ -1,8 +1,9 @@
 //! A hosted server's daily totals, and nothing that names anyone: calls by
-//! tool, builds and the seconds they took, failures by kind, refusals by
-//! limit, and how many accounts were new and active. Integers only. No
-//! account id, address, part name or argument reaches this module, which is
-//! what the edge's privacy notice promises (`edge/src/pages.ts`).
+//! tool, builds and the seconds they took, failures by kind and by tool and
+//! cause, refusals by limit, and how many accounts were new and active.
+//! Integers under names from closed sets. No account id, address, part name
+//! or argument reaches this module, which is what the edge's privacy notice
+//! promises (`edge/src/pages.ts`).
 //!
 //! An account counts as active once a UTC day through a day number on its
 //! own [`crate::limits::Account`], so no list of who called exists here
@@ -34,6 +35,9 @@ pub struct Day {
     pub calls: BTreeMap<String, u64>,
     /// Calls answered with an error, by its kind (`mcp::error_data`).
     pub failed: BTreeMap<String, u64>,
+    /// The same calls by tool, then by cause (`mcp::cause_of`): which tool a
+    /// model calls wrong, and how.
+    pub failed_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
     /// Calls a limit refused, by the limit's name (`limits::Limited::name`).
     pub limited: BTreeMap<String, u64>,
     /// Builds charged to an account: the ones a cache did not answer.
@@ -54,7 +58,7 @@ impl Day {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Answered,
-    Failed(&'static str),
+    Failed { kind: &'static str, cause: &'static str },
     Limited(&'static str),
 }
 
@@ -94,7 +98,10 @@ impl Stats {
             *day.calls.entry(tool.to_string()).or_default() += 1;
             match outcome {
                 Outcome::Answered => {}
-                Outcome::Failed(kind) => *day.failed.entry(kind.to_string()).or_default() += 1,
+                Outcome::Failed { kind, cause } => {
+                    *day.failed.entry(kind.to_string()).or_default() += 1;
+                    *day.failed_by_tool.entry(tool.to_string()).or_default().entry(cause.to_string()).or_default() += 1;
+                }
                 Outcome::Limited(name) => *day.limited.entry(name.to_string()).or_default() += 1,
             }
             if first_today {
@@ -229,7 +236,8 @@ mod tests {
         let dir = fresh("call");
         let stats = Stats::open(&dir).unwrap();
         stats.call("evaluate_part", Outcome::Answered, true);
-        stats.call("evaluate_part", Outcome::Failed("script"), false);
+        stats.call("evaluate_part", Outcome::Failed { kind: "script", cause: "script" }, false);
+        stats.call("edit_part", Outcome::Failed { kind: "invalid_request", cause: "edit_not_found" }, false);
         stats.call("read_docs", Outcome::Limited("calls_per_minute"), false);
         stats.built(1500);
         stats.new_account();
@@ -237,6 +245,9 @@ mod tests {
         assert_eq!(day.calls["evaluate_part"], 2);
         assert_eq!(day.calls["read_docs"], 1);
         assert_eq!(day.failed["script"], 1);
+        assert_eq!(day.failed["invalid_request"], 1);
+        assert_eq!(day.failed_by_tool["evaluate_part"]["script"], 1);
+        assert_eq!(day.failed_by_tool["edit_part"]["edit_not_found"], 1);
         assert_eq!(day.limited["calls_per_minute"], 1);
         assert_eq!((day.accounts, day.new_accounts, day.builds, day.build_ms, day.starts), (1, 1, 1, 1500, 1));
         let _ = std::fs::remove_dir_all(&dir);

@@ -633,6 +633,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut tools = std::collections::BTreeMap::<String, u64>::new();
     let mut failures = std::collections::BTreeMap::<String, u64>::new();
     let mut limits = std::collections::BTreeMap::<String, u64>::new();
+    let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
     for day in shown {
         let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
         println!(
@@ -652,6 +653,11 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
                 *into.entry(name.clone()).or_default() += count;
             }
         }
+        for (tool, by_cause) in &day.failed_by_tool {
+            for (cause, count) in by_cause {
+                *causes.entry(tool.clone()).or_default().entry(cause.clone()).or_default() += count;
+            }
+        }
     }
     let ranked = |map: std::collections::BTreeMap<String, u64>| {
         let mut ranked: Vec<_> = map.into_iter().collect();
@@ -661,6 +667,11 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     };
     println!("\ncalls:    {}", ranked(tools));
     println!("failed:   {}", ranked(failures));
+    let mut by_tool: Vec<_> = causes.into_iter().map(|(tool, by_cause)| (by_cause.values().sum::<u64>(), tool, by_cause)).collect();
+    by_tool.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, tool, by_cause) in by_tool {
+        println!("  {tool}: {}", ranked(by_cause));
+    }
     println!("limited:  {}", ranked(limits));
     if shown.iter().any(|day| day.starts > 1) {
         println!("\nOn a day with more than one start an account active on both sides of a restart is counted twice.");
