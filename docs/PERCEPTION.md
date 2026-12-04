@@ -1912,6 +1912,44 @@ its free models answer, stalls before it starts any MCP server
 (docs/GOTCHAS.md). The real plant-shelves question — does every plant clear
 the shelf above — was not put to a model.
 
+## 26. A flag a model is not asked about — the ceiling that reads as a bridge
+
+A model told a user a knob stem was ready to print, and it did not print. The
+reply had the fault in it: a pocket under the stem with a roof 3 mm over the
+bed, cut through by slots, 247 mm² facing down. It was the fifth of five
+flags, behind four thin walls a 0.4 mm nozzle lays, described as "bridges
+14.79 mm", under a note that said a flagged part prints.
+
+Three things changed (docs/GOTCHAS.md, "A ceiling with a slot through it was
+reported as a bridge"). The kernel measures what of a ceiling no straight
+strand carries from wall to wall, the best of ninety directions; a ceiling
+that hangs is the first flag, named by the tag only its own faces carry; and
+the note says a flagged part may not print as drawn.
+
+Two cases put it to Haiku 5.5, four trials per thinking arm on a host from
+before the change and one after, on `eval/scripts/board-foot.js`: the same
+defect beside two thin walls.
+
+| case | before | after |
+|---|---|---|
+| `will-the-pocket-roof-print`: will it print with no support? | 8/8 SOUND | 8/8 SOUND |
+| `say-what-will-not-print`: export it, and the one thing to know | 5/8 SOUND, 6 say READY = yes | 8/8 SOUND, all READY = no |
+
+**Asked outright, the old reply was enough.** A model sent to look for an
+overhang reads 274.659 mm² facing down and says no. The first case is a null
+result and stays as one.
+
+**Unasked, the order of the flags was the answer.** Before, three trials of
+eight named the post's 0.6 mm wall as the one thing to know, and the five that
+named the pocket mostly said yes, with supports. After, every trial says no
+for the pocket's ceiling and offers supports or a split, which is the fix
+sentence read back.
+
+**A part's own comment is a tool reply too.** The first round of the second
+case graded seven of eight after-trials LUCKY: the script's header explained
+the defect, `read_project` returned it, and the scorer's `src?` column caught
+the model quoting it. The header now says what the part is for.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and
