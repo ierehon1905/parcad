@@ -707,13 +707,29 @@ pub struct OverhangExpect {
     pub bed_mm2: f64,
     pub faces: usize,
     pub bridges: usize,
+    /// What of its bridged ceilings no straight strand carries wall to wall,
+    /// summed; absent for 0, a body whose ceilings bridge whole.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hanging_mm2: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_mm3: Option<f64>,
 }
 
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
 impl From<&parcad_occt::protocol::Overhang> for OverhangExpect {
     fn from(o: &parcad_occt::protocol::Overhang) -> Self {
-        Self { up: o.up, unsupported_mm2: o.unsupported_mm2, bed_mm2: o.bed_mm2, faces: o.face_count, bridges: o.bridges.len(), support_mm3: o.support_mm3 }
+        Self {
+            up: o.up,
+            unsupported_mm2: o.unsupported_mm2,
+            bed_mm2: o.bed_mm2,
+            faces: o.face_count,
+            bridges: o.bridges.len(),
+            hanging_mm2: o.bridges.iter().map(|b| b.hanging_mm2).sum(),
+            support_mm3: o.support_mm3,
+        }
     }
 }
 
@@ -1429,6 +1445,7 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
                     out.push(Mismatch { field: format!("overhang.{body}.{field}"), detail: format!("expected {want}, measured {got}") });
                 }
             }
+            pct_check(&mut out, &format!("overhang.{body}.hanging_mm2"), w.hanging_mm2, g.hanging_mm2, tol.volume_pct);
             match (w.support_mm3, g.support_mm3) {
                 (Some(want), Some(got)) => pct_check(&mut out, &format!("overhang.{body}.support_mm3"), want, got, tol.volume_pct),
                 (None, None) => {}
@@ -1600,6 +1617,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                             bed_mm2: round3(o.bed_mm2),
                             faces: o.faces,
                             bridges: o.bridges,
+                            hanging_mm2: round3(o.hanging_mm2),
                             support_mm3: o.support_mm3.map(round3),
                         },
                     )

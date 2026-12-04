@@ -909,7 +909,7 @@ impl Verdicts {
     /// These for a reader with no part in front of it: each finding without
     /// the faces a window lights.
     pub fn unlit(mut self) -> Self {
-        for print in &mut self.print_check {
+        if let Some(print) = &mut self.print_check {
             for finding in print.failed.iter_mut().chain(&mut print.flagged) {
                 finding.faces.clear();
             }
