@@ -238,7 +238,7 @@ function failures(snapshot: Snapshot): Problem[] {
   return out;
 }
 
-/** What prints but should be read. */
+/** What may not print as drawn. */
 function findings(snapshot: Snapshot): Problem[] {
   const named = snapshot.named_bodies !== undefined;
   return (snapshot.print_check?.flagged ?? []).map((f, i) => ({

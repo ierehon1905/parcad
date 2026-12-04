@@ -465,6 +465,44 @@ listing each piece's size and place, and fails any piece that starts above its
 body's bed; a named body in several pieces is flagged, since naming is how a
 script says it means several.
 
+### A ceiling with a slot through it was reported as a bridge, under a verdict that said it prints *(fixed 2026-12-04)*
+
+A printed stem for a knob's display stood on a base with a 15 × 18 mm pocket
+3 mm deep in its underside. The pocket's ceiling is cut through by the post's
+bore, a wire channel that runs out through a wall, and two screw-access holes
+that take the walls away for 4 mm on each side. The reply said
+`flagged`, defined in its own note as "prints and is reported"; listed the
+ceiling last of five flags, after three walls a nozzle lays; called it "bridges:
+14.79 mm"; named it `stem`, the tag the whole body wears; and offered four fixes
+as equals, one of them "plan support". The model wrote a line about supports and
+called the part done, which is what "each flag has a reason" asked of it. The
+part did not print.
+
+Nothing was unmeasured. Five things were said wrongly, and each is held now:
+
+- **`flagged` does not say the part prints.** It says these places may not
+  print as drawn, and `passed` says pieces, walls and overhang found nothing
+  and nothing else was measured. No verdict claims what the check did not ask.
+- **A bridge says how much of it is one.** `overhang.rs` calls a ceiling a
+  bridge when a line through its middle runs from wall to wall, and the middle
+  may sit in a hole. That is the span, and it stays. `Bridge::hanging_mm2` is
+  what of the ceiling no straight strand carries from one wall to another, laid
+  the way that leaves the least (`planar_supports::least_hanging`, the best of
+  90 directions): 0 on a ceiling that bridges whole. The stem's is 108 of
+  226 mm². A counterbore's ceiling, Ø8 round a Ø4 hole, is 18 of 38: the strip
+  the hole's width, which a slicer lays round the hole in the air.
+- **A ceiling on air is read first.** A body whose largest overhanging face is
+  a ceiling with no bridge, or one that hangs, goes before every thin wall.
+- **A finding names the feature.** A tag on a whole body is on every face of
+  it; `print::telling` picks the tag the fewest faces carry.
+- **The fix is measured.** The same mesh is read up the other five axes
+  (`Overhang::least`): `.printedUp("-z")` when one leaves less facing down, and
+  "no axis leaves less: split the body at that ceiling" when none does.
+
+The done rule changed with it: a part is done when `print_check` passes or the
+user is told each flag, the first with its fix, once. Whether a model reads it
+that way is not measured yet: `eval/field/` has no case for it.
+
 ### A solid can cross itself, or face inward, and pass every check
 
 `BRepCheck_Analyzer` judges each face against its own boundary; it does not ask

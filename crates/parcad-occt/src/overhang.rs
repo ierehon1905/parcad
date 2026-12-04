@@ -10,7 +10,7 @@
 //! so. Report the geometry, never a verdict about a printer.
 
 use crate::perceive::Body;
-use crate::protocol::{Bridge, FaceSummary, Overhang, OverhangFace};
+use crate::protocol::{Bridge, FaceSummary, Overhang, OverhangFace, Turned};
 use glam::DVec3;
 use opencascade::mesh::Mesh;
 use opencascade::adhoc::AdHocShape;
@@ -33,6 +33,11 @@ const PROBE_MM: f64 = 0.3;
 const SUPPORT_DEFLECTION_MM: f64 = 0.01;
 /// How many overhanging faces the reply lists; the rest are counted.
 const LISTED: usize = 8;
+/// How many parallel strands a ceiling is crossed by to find the ones that
+/// end short of a wall: under 0.1 mm apart on a ceiling 200 mm wide.
+const HANGING_STRANDS: usize = 2048;
+/// Another axis is worth naming when it leaves this much less facing down.
+const TURN_GAIN_MM2: f64 = 1.0;
 /// Past this many overhanging faces the support prism is not built: one
 /// prism, fuse and cut per face is a boolean the size of the part. Nor is it
 /// built when a curved face overhangs: a prism under a NURBS flank is a
@@ -169,16 +174,24 @@ pub fn overhang(
         let centre = hit.moment / hit.area;
         let span = (hit.hi.0 - hit.lo.0).max(hit.hi.1 - hit.lo.1).max(0.0);
         let summary = faces.get(hit.face);
-        let tag = summary.and_then(|f| f.tags.first().cloned());
+        let tags = summary.map(|f| f.tags.clone()).unwrap_or_default();
+        let tag = tags.first().cloned();
         let surface = summary.map(|f| f.surface.kind.clone()).unwrap_or_else(|| "face".into());
         let middle = on_bed(centre);
         if let Some(held) = held {
             let edges: Vec<Edge> = body_faces[hit.face].edges().collect();
-            let held: Vec<Edge> = held.into_iter().map(|i| edges[i].clone()).collect();
-            let walls = laid_flat(held.iter().cloned(), on_bed);
-            let hull = planar_supports::convex_hull(&walls.concat());
+            let outline: Vec<([[f64; 2]; 2], bool)> = laid_flat(edges.iter().cloned(), on_bed)
+                .iter()
+                .enumerate()
+                .flat_map(|(at, line)| {
+                    let support = held.contains(&at);
+                    line.windows(2).map(move |w| ([w[0], w[1]], support))
+                })
+                .collect();
+            let walls: Vec<[[f64; 2]; 2]> = outline.iter().filter(|(_, support)| *support).map(|(segment, _)| *segment).collect();
+            let hull = planar_supports::convex_hull(&walls.iter().flatten().copied().collect::<Vec<_>>());
             let crossing = planar_supports::contains(&hull, middle, SUPPORT_DEFLECTION_MM)
-                .then(|| planar_supports::shortest_crossing(middle, &segments(&walls)))
+                .then(|| planar_supports::shortest_crossing(middle, &walls))
                 .flatten();
             if let Some(span_mm) = crossing {
                 let start = centre - up * 1e-3;
@@ -188,18 +201,23 @@ pub fn overhang(
                     .filter(|h| h.distance > 1e-3 && h.crossing == Crossing::Entering)
                     .map(|h| h.distance + 1e-3)
                     .next();
+                let (hanging, _) = planar_supports::least_hanging(&outline, HANGING_STRANDS);
                 bridges.push(Bridge {
                     tag: tag.clone(),
                     span_mm,
                     drop_mm: below.unwrap_or(hit.bottom - bed),
                     at: centre.to_array(),
                     sides: held.len(),
+                    tags: tags.clone(),
+                    hanging_mm2: hanging.area,
+                    hanging_reach_mm: hanging.reach,
                 });
             }
         }
         if listed.len() < LISTED {
             listed.push(OverhangFace {
                 tag,
+                tags,
                 surface,
                 angle_deg: hit.angle,
                 exact: hit.exact,
@@ -228,7 +246,53 @@ pub fn overhang(
         bridges,
         support_mm3,
         sampled: hits.iter().any(|h| !h.exact),
+        least: (unsupported > 0.0).then(|| least_turned(mesh, up, threshold_deg, unsupported)).flatten(),
     }
+}
+
+/// What faces down at or under the threshold with `up` up, and what lies on
+/// the bed: the two sums [`overhang`] opens with, for an axis it was not
+/// asked about.
+fn facing_down(mesh: &Mesh, up: DVec3, threshold_deg: f64) -> (f64, f64) {
+    let height = |p: DVec3| p.dot(up);
+    let bed = mesh.vertices.iter().map(|v| height(*v)).fold(f64::INFINITY, f64::min);
+    let (mut unsupported, mut on_bed) = (0.0, 0.0);
+    for t in 0..mesh.indices.len() / 3 {
+        let [i, j, k] = [mesh.indices[3 * t], mesh.indices[3 * t + 1], mesh.indices[3 * t + 2]];
+        let (a, b, c) = (mesh.vertices[i], mesh.vertices[j], mesh.vertices[k]);
+        let cross = (b - a).cross(c - a);
+        let area = 0.5 * cross.length();
+        if area <= 0.0 {
+            continue;
+        }
+        let mut n = cross / (2.0 * area);
+        if n.dot(mesh.normals[i] + mesh.normals[j] + mesh.normals[k]) < 0.0 {
+            n = -n;
+        }
+        if [a, b, c].iter().all(|p| height(*p) - bed <= BED_TOLERANCE_MM) {
+            on_bed += area;
+            continue;
+        }
+        let down = -n.dot(up);
+        if down > 1e-9 && down.clamp(0.0, 1.0).acos().to_degrees() <= threshold_deg + 1e-9 {
+            unsupported += area;
+        }
+    }
+    (unsupported, on_bed)
+}
+
+/// The axis of the six that leaves the least facing down, when it beats
+/// `as_printed` by `TURN_GAIN_MM2`.
+fn least_turned(mesh: &Mesh, up: DVec3, threshold_deg: f64, as_printed: f64) -> Option<Turned> {
+    [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z]
+        .into_iter()
+        .filter(|axis| axis.dot(up) < 1.0 - 1e-9)
+        .map(|axis| {
+            let (unsupported_mm2, bed_mm2) = facing_down(mesh, axis, threshold_deg);
+            Turned { up: axis.to_array(), unsupported_mm2, bed_mm2 }
+        })
+        .filter(|turned| turned.unsupported_mm2 + TURN_GAIN_MM2 <= as_printed)
+        .min_by(|a, b| a.unsupported_mm2.total_cmp(&b.unsupported_mm2).then(b.bed_mm2.total_cmp(&a.bed_mm2)))
 }
 
 /// Each edge sampled to the support deflection and laid flat on the bed.
@@ -366,12 +430,17 @@ mod tests {
         // A prism under the plate to the bed, less the post: 400 x 8 - 16 x 8.
         assert!((drawn.support_mm3.unwrap() - (384.0 * 8.0)).abs() < 1e-6, "{:?}", drawn.support_mm3);
         assert!(drawn.bridges.is_empty(), "a plate on one post is held on no side");
+        // Post up, the plate is the bed and nothing faces down.
+        let least = drawn.least.as_ref().expect("an axis that leaves less");
+        assert_eq!((least.up, least.unsupported_mm2), ([0.0, 0.0, -1.0], 0.0));
+        assert!((least.bed_mm2 - 400.0).abs() < 1e-6, "{least:?}");
 
         let flipped = measure(&doc(Some([0.0, 0.0, -1.0])));
         assert!(flipped.declared);
         assert_eq!((flipped.unsupported_mm2, flipped.face_count, flipped.support_mm3), (0.0, 0, None));
         assert!((flipped.bed_mm2 - 400.0).abs() < 1e-6, "{}", flipped.bed_mm2);
         assert!((flipped.footprint_fraction - 1.0).abs() < 1e-6);
+        assert_eq!(flipped.least, None, "nothing overhangs, so nothing is to be gained");
     }
 
     /// A slot's ceiling is held on both sides and is a bridge; a lip on one
@@ -403,6 +472,11 @@ mod tests {
         assert_eq!(bridge.tag.as_deref(), Some("slot"));
         assert!((bridge.span_mm - 12.0).abs() < 1e-6 && (bridge.drop_mm - 5.0).abs() < 1e-6, "{bridge:?}");
         assert_eq!(bridge.sides, 2, "the slot's two walls");
+        assert_eq!((bridge.hanging_mm2, bridge.hanging_reach_mm), (0.0, 0.0), "every strand across it lies on both");
+        // Upside down the slot opens upwards and the lip lies on the bed.
+        let least = o.least.as_ref().expect("an axis that leaves less");
+        assert_eq!((least.up, least.unsupported_mm2), ([0.0, 0.0, -1.0], 0.0));
+        assert!((least.bed_mm2 - 680.0).abs() < 1e-6, "{least:?}");
         let lip = o.faces.iter().find(|f| f.tag.as_deref() == Some("lip")).expect("the lip overhangs");
         assert!((lip.area_mm2 - 80.0).abs() < 1e-6 && (lip.height_mm - 8.0).abs() < 1e-6, "{lip:?}");
     }
@@ -453,6 +527,48 @@ mod tests {
         assert_eq!((bridge.tag.as_deref(), bridge.sides), (Some("hole"), 1), "{bridge:?}");
         assert!((bridge.span_mm - 8.0).abs() <= 2.0 * SUPPORT_DEFLECTION_MM, "{bridge:?}");
         assert!((bridge.drop_mm - 5.0).abs() < 1e-6, "{bridge:?}");
+        assert_eq!(bridge.hanging_mm2, 0.0, "{bridge:?}");
+    }
+
+    /// The same bore with a Ø4 hole on through its ceiling, a counterbore
+    /// printed mouth down: the strands that would cross the hole stop at it.
+    /// What hangs is the strip the hole's width less the hole, and the longest
+    /// strand is the one that grazes the hole, √12 from the wall.
+    #[test]
+    fn a_hole_through_a_bridged_ceiling_leaves_strands_hanging() {
+        let o = measure_as_drawn(r#"{"units":"mm","root":6,"nodes":[
+            {"op":"cuboid","size":{"x":20,"y":20,"z":10},"tag":"block"},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":5}},
+            {"op":"cylinder","r":4,"h":6,"tag":"counterbore"},
+            {"op":"translate","child":2,"by":{"x":0,"y":0,"z":2}},
+            {"op":"cylinder","r":2,"h":20,"tag":"hole"},
+            {"op":"translate","child":4,"by":{"x":0,"y":0,"z":5}},
+            {"op":"difference","base":1,"tools":[3,5],"blend":0}]}"#);
+        assert_eq!(o.bridges.len(), 1, "{:?}", o.bridges);
+        let bridge = &o.bridges[0];
+        assert!((bridge.span_mm - 8.0).abs() <= 2.0 * SUPPORT_DEFLECTION_MM, "{bridge:?}");
+        let strip = 2.0 * (2.0 * 12f64.sqrt() + 16.0 * 0.5f64.asin());
+        assert!((bridge.hanging_mm2 - (strip - std::f64::consts::PI * 4.0)).abs() < 0.1, "{bridge:?}");
+        assert!(bridge.hanging_reach_mm < 12f64.sqrt() + 0.01 && bridge.hanging_reach_mm > 12f64.sqrt() - 0.2, "{bridge:?}");
+    }
+
+    /// A pocket 16 wide and 3 deep under a block, open at the block's +y face,
+    /// with a slot 2.8 wide cut up through its ceiling from the middle out
+    /// through the -x wall. Wall to wall the ceiling bridges 16; the strands
+    /// the slot crosses reach 8 mm from the +x wall and end in the air.
+    #[test]
+    fn a_slot_through_a_pocket_ceiling_leaves_what_it_crosses_hanging() {
+        let o = measure_as_drawn(r#"{"units":"mm","root":6,"nodes":[
+            {"op":"cuboid","size":{"x":30,"y":30,"z":8},"tag":"block"},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":4}},
+            {"op":"cuboid","size":{"x":16,"y":24,"z":4},"tag":"pocket"},
+            {"op":"translate","child":2,"by":{"x":0,"y":6,"z":1}},
+            {"op":"cuboid","size":{"x":12,"y":2.8,"z":8},"tag":"slot"},
+            {"op":"translate","child":4,"by":{"x":-6,"y":0,"z":5.5}},
+            {"op":"difference","base":1,"tools":[3,5],"blend":0}]}"#);
+        let bridge = o.bridges.iter().find(|b| b.tags.iter().any(|t| t == "pocket")).expect("the pocket's ceiling bridges");
+        assert!((bridge.span_mm - 16.0).abs() < 1e-6 && (bridge.drop_mm - 3.0).abs() < 1e-6, "{bridge:?}");
+        assert!((bridge.hanging_mm2 - 22.4).abs() < 0.05 && (bridge.hanging_reach_mm - 8.0).abs() < 1e-6, "{bridge:?}");
     }
 
     /// A bar 8 wide laid on two towers 40 apart bridges 40: the gap between
