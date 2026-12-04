@@ -83,6 +83,20 @@ impl<'de> Deserialize<'de> for VertexSelector {
     }
 }
 
+/// A selector as the script wrote it, for a refusal the model reads: the
+/// string, or the query object with the script's own field names.
+impl fmt::Display for EdgeSelector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&serde_json::to_string(self).unwrap_or_default())
+    }
+}
+
+impl fmt::Display for VertexSelector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&serde_json::to_string(self).unwrap_or_default())
+    }
+}
+
 /// A composable query over B-rep vertex positions.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -872,6 +886,15 @@ mod tests {
         assert!(parse_edge_selector("+Z").is_err());
         assert!(parse_edge_selector(">Q").is_err());
         assert!(parse_edge_selector(">Z or >Y").is_err());
+    }
+
+    #[test]
+    fn a_selector_displays_as_the_script_wrote_it() {
+        let query: EdgeSelector =
+            serde_json::from_value(serde_json::json!({ "curve": "circle", "adjacentTo": { "faceNormal": "+z" } })).unwrap();
+        assert_eq!(query.to_string(), r#"{"curve":"circle","adjacentTo":{"faceNormal":"+z"}}"#);
+        assert_eq!(EdgeSelector::Directional(">Z and |X".into()).to_string(), r#"">Z and |X""#);
+        assert_eq!(VertexSelector::Directional(">X and >Y".into()).to_string(), r#"">X and >Y""#);
     }
 
     /// The shared grammar corpus, which `app/src/selectors.test.ts` also runs.

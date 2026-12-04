@@ -2699,7 +2699,7 @@ fn select_edges(
 ) -> Result<Vec<SelectableEdge>> {
     let edges = selectable_edges(shape)?;
     if edges.is_empty() {
-        bail!("node {id} ({label}) cannot select {selector:?}: the shape has no usable edges");
+        bail!("node {id} ({label}) cannot select {selector}: the shape has no usable edges");
     }
 
     let (minima, maxima) = extrema(&edges);
@@ -2790,7 +2790,7 @@ fn select_edges(
             );
         }
         bail!(
-            "node {id} ({label}) selector {selector:?} matched no edges. \
+            "node {id} ({label}) selector {selector} matched no edges. \
              Inspect the current B-rep edges and refine the selector, for example \
              >Z and >Y and |X or {{ curve: \"circle\", role: \"hole\", \
              adjacentTo: {{ faceNormal: \"+z\" }} }}"
@@ -2939,7 +2939,7 @@ fn check_edge_expectation(
             String::new()
         };
         bail!(
-            "node {id} ({label}) selector {selector:?} {failure}{left}. \
+            "node {id} ({label}) selector {selector} {failure}{left}. \
              The model's topology changed; inspect the current edges and update the selector or expectation. \
              The edges matched, shortest first:{}",
             list_edges(matched, 12),
@@ -2956,7 +2956,7 @@ fn select_vertices(
 ) -> Result<Vec<SelectableVertex>> {
     let vertices = selectable_vertices(shape)?;
     if vertices.is_empty() {
-        bail!("node {id} ({label}) cannot select {selector:?}: the shape has no usable corner vertices");
+        bail!("node {id} ({label}) cannot select {selector}: the shape has no usable corner vertices");
     }
     let (minima, maxima) = vertex_extrema(&vertices);
     let selected: Vec<SelectableVertex> = match selector {
@@ -2996,7 +2996,7 @@ fn select_vertices(
     };
     if selected.is_empty() {
         bail!(
-            "node {id} ({label}) vertex selector {selector:?} matched no corner vertices. \
+            "node {id} ({label}) vertex selector {selector} matched no corner vertices. \
              Inspect the current B-rep vertices and refine the selector, for example >X and >Y and >Z"
         );
     }
@@ -3012,7 +3012,7 @@ fn check_vertex_expectation(
 ) -> Result<()> {
     if let Some(failure) = expectation.failure(actual, "vertex") {
         bail!(
-            "node {id} ({label}) vertex selector {selector:?} {failure}. \
+            "node {id} ({label}) vertex selector {selector} {failure}. \
              The model's topology changed; inspect the current vertices and update the selector or expectation",
         );
     }
@@ -3043,7 +3043,7 @@ fn select_edge_target(
                 .partition(|edge| asked_smooth || edge.dihedral != Some(Dihedral::Smooth));
             if kept.is_empty() {
                 bail!(
-                    "node {id} ({label}) selector {selector:?} matched {} edge(s), and every \
+                    "node {id} ({label}) selector {selector} matched {} edge(s), and every \
                      one is tangent-continuous — the boundary an earlier fillet leaves, \
                      where the faces already meet without a corner — so there is nothing \
                      to round or chamfer. Select the sharp edges \
@@ -7902,6 +7902,16 @@ mod tests {
             Ok(_) => panic!("built a part the kernel's own checks should refuse: {graph}"),
             Err(e) => format!("{e:#}"),
         }
+    }
+
+    #[test]
+    fn a_selector_that_matches_nothing_is_quoted_as_the_script_wrote_it() {
+        let err = refusal_of(
+            r#"{"root": 1, "nodes": [{"op": "cuboid", "size": {"x": 20, "y": 20, "z": 10}},
+                {"op": "fillet", "child": 0, "radius": 1, "selector": {"curve": "circle", "role": "hole"},
+                 "recipe": {"continuity": "tangent", "corner": "rollingBall"}}]}"#,
+        );
+        assert!(err.contains(r#"selector {"curve":"circle","role":"hole"} matched no edges"#), "{err}");
     }
 
     // Each of these built before, passed BRepCheck_Analyzer and closed its

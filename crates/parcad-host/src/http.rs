@@ -1370,6 +1370,7 @@ mod tests {
         assert!(no_radius.body.contains("which is not a radius"), "the kernel refused the fillet: {}", no_radius.body);
         let no_rim = build(&bolt, "return box(10, 10, 10).edges({ curve: 'circle' }).expect({ count: 4 }).fillet(1);");
         assert!(no_rim.body.contains("matched no edges"), "the selector matched nothing: {}", no_rim.body);
+        assert!(!no_rim.body.contains("EdgeQuery"), "the selector is quoted as the script wrote it: {}", no_rim.body);
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
         assert_eq!((day.accounts, day.accounts_built, day.accounts_exported), (2, 1, 1), "{day:?}");
