@@ -411,9 +411,10 @@ fn explain(
         .and_then(|rest| rest.split('`').next())
     {
         return format!(
-            "node {id} ({op}) has no \"{field}\", which every {op} needs. The DSL always writes \
-             it, so a graph from the DSL that lacks it was written by another version. {}",
-            if_newer()
+            "node {id} ({op}) has no \"{field}\", which every {op} needs. From a script, the \
+             call that makes this node left an argument out or passed undefined: give it every \
+             argument the DSL reference lists (read_docs, topic dsl). A graph written by hand \
+             needs the field added."
         );
     }
     // The error does not say which field it was; the field whose removal

@@ -2644,6 +2644,8 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
         "look"
     } else if no_such_document(message) {
         "docs_not_found"
+    } else if message.contains("left an argument out or passed undefined") {
+        "argument_missing"
     } else if message.contains("If a newer parcad wrote the part") {
         "graph_unread"
     } else if message.contains(" matched ") && (message.contains(" selector ") || message.contains("expected ")) {
@@ -2795,7 +2797,9 @@ mod tests {
 
         let refused = |cause: &'static str| stats::Outcome::Failed { kind: "refused", cause };
         let no_depth = serde_json::json!({ "units": "mm", "root": 0, "nodes": [{ "op": "cuboid", "x": 1, "y": 1 }] });
-        assert_eq!(counted(parcad_core::envelope::parse_doc(no_depth).err().expect("refused")), refused("graph_unread"));
+        assert_eq!(counted(parcad_core::envelope::parse_doc(no_depth).err().expect("refused")), refused("argument_missing"));
+        let unknown_op = serde_json::json!({ "units": "mm", "root": 0, "nodes": [{ "op": "gyroid", "cell": 4 }] });
+        assert_eq!(counted(parcad_core::envelope::parse_doc(unknown_op).err().expect("refused")), refused("graph_unread"));
         let four = parcad_core::selectors::EdgeExpectation { count: Some(4), at_least: None, at_most: None };
         let drifted = format!("node 1 (rim) selector \">Z\" {}", four.failure(12, "edge").expect("a failure"));
         assert_eq!(counted(drifted), refused("selector"));

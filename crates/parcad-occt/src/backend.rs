@@ -5264,6 +5264,12 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
     Ok(match &node.op {
         Op::Cuboid { size } => {
             breadcrumb(&format!("cuboid node {id} ({label})"));
+            if [size.x, size.y, size.z].iter().any(|side| !side.is_finite() || *side == 0.0) {
+                bail!(
+                    "node {id} ({label}) is a box of {} x {} x {} mm, and a size of zero makes no solid: give it three sizes that are not zero",
+                    size.x, size.y, size.z
+                );
+            }
             let h = DVec3::new(size.x / 2.0, size.y / 2.0, size.z / 2.0);
             BuiltShape::primitive(
                 AdHocShape::make_box_point_point(offset - h, offset + h).0,
@@ -5273,6 +5279,9 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
 
         Op::Cylinder { r, h } => {
             breadcrumb(&format!("cylinder node {id} ({label})"));
+            if !(r.is_finite() && *r > 0.0 && h.is_finite() && *h > 0.0) {
+                bail!("node {id} ({label}) is a cylinder of radius {r} mm and height {h} mm, and both must be above zero");
+            }
             // OCCT builds a cylinder up from its base; the graph centres it.
             let base = offset - DVec3::new(0.0, 0.0, h / 2.0);
             BuiltShape::primitive(
@@ -5425,6 +5434,9 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
 
         Op::Sphere { r } => {
             breadcrumb(&format!("sphere node {id} ({label})"));
+            if !(r.is_finite() && *r > 0.0) {
+                bail!("node {id} ({label}) is a sphere of radius {r} mm, and a radius must be above zero");
+            }
             BuiltShape::primitive(AdHocShape::make_sphere(offset, *r).0, node.tag.as_deref())
         }
 
@@ -7901,6 +7913,21 @@ mod tests {
         match build_part(&doc) {
             Ok(_) => panic!("built a part the kernel's own checks should refuse: {graph}"),
             Err(e) => format!("{e:#}"),
+        }
+    }
+
+    /// OpenCASCADE aborts on a primitive with no size. The DSL refuses the
+    /// call; this is for a graph it did not write.
+    #[test]
+    fn a_primitive_with_no_size_is_refused_rather_than_built() {
+        for (node, says) in [
+            (r#"{"op": "cuboid", "size": {"x": 10, "y": 10, "z": 0}}"#, "a size of zero makes no solid"),
+            (r#"{"op": "cylinder", "r": -2, "h": 10}"#, "both must be above zero"),
+            (r#"{"op": "cylinder", "r": 5, "h": 0}"#, "both must be above zero"),
+            (r#"{"op": "sphere", "r": 0}"#, "a radius must be above zero"),
+        ] {
+            let err = refusal_of(&format!(r#"{{"root": 0, "nodes": [{node}]}}"#));
+            assert!(err.contains(says), "{err}");
         }
     }
 

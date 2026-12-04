@@ -1541,6 +1541,7 @@ export class Shape {
    * way to break sharp corners on a printed part.
    */
   offset(distance: number): Shape {
+    requireSizes(".offset", "offset takes one distance in mm, positive to grow and negative to shrink: .offset(0.5)", [distance], "any");
     return new Shape(([child]) => ({ op: "offset", child, distance }), [this]);
   }
 
@@ -1573,6 +1574,7 @@ export class Shape {
     if (corners !== "round" && corners !== "sharp") {
       throw new Error(`shell's corners is "round" or "sharp", got ${JSON.stringify(options.corners)}`);
     }
+    requireSizes(".shell", "shell takes the wall thickness in mm, above zero: .shell(1.2)", [thickness], "above zero");
     return new Shape(
       ([child]) => (corners === "round" ? { op: "shell", child, thickness } : { op: "shell", child, thickness, corners }),
       [this],
@@ -1904,17 +1906,40 @@ function split(args: (Shape | BoolOptions)[]): {
   return { shapes, opts };
 }
 
+/** What is wrong with a call's sizes, in the words of the mistake that usually makes them so. */
+function sizeMistake(sizes: unknown[], least: "above zero" | "not zero" | "any"): string | undefined {
+  if (sizes.some((size) => size !== undefined && typeof size !== "number")) {
+    return "each is one plain number, and an array or an object of sizes is the OpenSCAD form";
+  }
+  if (sizes.some((size) => size === undefined)) return "undefined is an argument left out, or a name that was never set";
+  if (sizes.some((size) => Number.isNaN(size))) return "NaN is usually arithmetic on a name that is undefined";
+  if (sizes.some((size) => !Number.isFinite(size))) return "a size is a finite number";
+  if (least === "above zero" && sizes.some((size) => (size as number) <= 0)) return "a size of zero or less makes no solid";
+  if (least === "not zero" && sizes.some((size) => size === 0)) {
+    return "a size of zero makes no solid, and a plate is a box with a small thickness";
+  }
+  return undefined;
+}
+
+/** Refuses a call whose sizes are not numbers the kernel can build from, quoting the call back. */
+function requireSizes(call: string, takes: string, sizes: unknown[], least: "above zero" | "not zero" | "any"): void {
+  const mistake = sizeMistake(sizes, least);
+  if (mistake) throw new Error(`${takes}. Got ${call}(${sizes.map(describeArgument).join(", ")}): ${mistake}.`);
+}
+
 // ---------------------------------------------------------------------------
 // Primitives. Every one is centred on the origin — place it with `.at()`.
 // ---------------------------------------------------------------------------
 
 /** A rectangular block with the given full extents, centred on the origin. */
 export function box(x: number, y: number, z: number): Shape {
+  requireSizes("box", "box takes three full sizes in mm: box(x, y, z)", [x, y, z], "not zero");
   return new Shape(() => ({ op: "cuboid", size: { x, y, z } }), []);
 }
 
 /** A ball of radius `r` — a radius, like every other primitive here. */
 export function sphere(r: number): Shape {
+  requireSizes("sphere", "sphere takes one radius in mm, above zero: sphere(r)", [r], "above zero");
   return new Shape(() => ({ op: "sphere", r }), []);
 }
 
@@ -1927,6 +1952,7 @@ export function sphere(r: number): Shape {
  * that arithmetic, and overshoots both ends.
  */
 export function cylinder(r: number, h: number): Shape {
+  requireSizes("cylinder", "cylinder takes a radius and a full height in mm, both above zero: cylinder(r, h)", [r, h], "above zero");
   return new Shape(() => ({ op: "cylinder", r, h }), []);
 }
 

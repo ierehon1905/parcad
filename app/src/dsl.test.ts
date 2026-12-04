@@ -20,6 +20,7 @@ import {
   sweep,
   spurGearOutline,
   spurGearPair,
+  sphere,
   repeat,
   revolve,
   Shape,
@@ -935,6 +936,49 @@ describe("a transform given the wrong arguments", () => {
     expect(() => box(1, 1, 1).at(Number.NaN, 0, 0)).toThrow("Got .at(NaN, 0, 0)");
     expect(() => box(1, 1, 1).at([1, 2, 3] as never, 0)).toThrow("Got .at([1,2,3], 0, 0)");
     expect(build(box(1, 1, 1).mirror({ x: 1, y: 1, z: 0 }).scale(2)).nodes.length).toBe(3);
+  });
+});
+
+/**
+ * An argument left out leaves its field off the graph, which the host read as
+ * a graph from another version and answered with advice to upgrade parcad; a
+ * zero or negative size aborted the kernel instead of being refused. The DSL
+ * refuses both at the call, and the kernel refuses the size for a graph that
+ * did not come through here.
+ */
+describe("a primitive given the wrong sizes", () => {
+  const call = (make: unknown, ...sizes: unknown[]) => () => (make as (...a: unknown[]) => Shape)(...sizes);
+
+  test("an argument left out is named, not blamed on the host's version", () => {
+    expect(call(box, 10, 10)).toThrow(
+      "box takes three full sizes in mm: box(x, y, z). Got box(10, 10, undefined): undefined is an argument left out, or a name that was never set.",
+    );
+    expect(call(sphere)).toThrow("sphere takes one radius in mm, above zero: sphere(r). Got sphere(undefined): undefined is");
+    expect(call(cylinder, 5)).toThrow("cylinder(r, h). Got cylinder(5, undefined): undefined is");
+    const solid = box(10, 10, 10);
+    expect(() => (solid.shell as (...a: unknown[]) => Shape)()).toThrow(
+      "shell takes the wall thickness in mm, above zero: .shell(1.2). Got .shell(undefined): undefined is",
+    );
+    expect(() => (solid.offset as (...a: unknown[]) => Shape)()).toThrow(".offset(0.5). Got .offset(undefined): undefined is");
+  });
+
+  test("a size that is no number is quoted back with what usually wrote it", () => {
+    expect(call(box, [10, 20, 30])).toThrow("Got box([10,20,30], undefined, undefined): each is one plain number, and an array");
+    expect(call(cylinder, { r: 5, h: 10 }, 10)).toThrow('Got cylinder({"r":5,"h":10}, 10): each is one plain number, and an array or an object of sizes is the OpenSCAD form.');
+    expect(call(sphere, "5")).toThrow('Got sphere("5"): each is one plain number');
+    expect(call(box, Number.NaN, 1, 1)).toThrow("Got box(NaN, 1, 1): NaN is usually arithmetic on a name that is undefined.");
+    expect(call(sphere, Infinity)).toThrow("Got sphere(Infinity): a size is a finite number.");
+  });
+
+  test("a size the kernel cannot build from is refused before it gets there", () => {
+    expect(call(box, 10, 10, 0)).toThrow("Got box(10, 10, 0): a size of zero makes no solid, and a plate is a box with a small thickness.");
+    expect(call(cylinder, 5, 0)).toThrow("Got cylinder(5, 0): a size of zero or less makes no solid.");
+    expect(call(cylinder, -2, 10)).toThrow("Got cylinder(-2, 10): a size of zero or less makes no solid.");
+    expect(call(sphere, 0)).toThrow("Got sphere(0): a size of zero or less makes no solid.");
+    expect(() => box(10, 10, 10).shell(0)).toThrow("Got .shell(0): a size of zero or less makes no solid.");
+    // A negative offset shrinks, and a negative box size is a box all the same.
+    expect(build(box(10, 10, 10).offset(-1)).nodes.at(-1)).toMatchObject({ op: "offset", distance: -1 });
+    expect(build(box(-5, 10, 10)).nodes.at(-1)).toMatchObject({ op: "cuboid" });
   });
 });
 
