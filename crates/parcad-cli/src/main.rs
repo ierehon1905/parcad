@@ -629,18 +629,24 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
         println!("no totals in {} yet: the server writes them once it has served a call", dir.display());
         return Ok(());
     }
-    println!("{:<10} {:>8} {:>4} {:>6} {:>6} {:>8} {:>6} {:>7} {:>6}", "day", "accounts", "new", "calls", "builds", "build s", "failed", "limited", "starts");
+    println!(
+        "{:<10} {:>8} {:>4} {:>5} {:>8} {:>6} {:>6} {:>8} {:>6} {:>7} {:>6}",
+        "day", "accounts", "new", "built", "exported", "calls", "builds", "build s", "failed", "limited", "starts"
+    );
     let mut tools = std::collections::BTreeMap::<String, u64>::new();
     let mut failures = std::collections::BTreeMap::<String, u64>::new();
+    let mut refused = std::collections::BTreeMap::<String, u64>::new();
     let mut limits = std::collections::BTreeMap::<String, u64>::new();
     let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
     for day in shown {
         let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
         println!(
-            "{:<10} {:>8} {:>4} {:>6} {:>6} {:>8.0} {:>6} {:>7} {:>6}",
+            "{:<10} {:>8} {:>4} {:>5} {:>8} {:>6} {:>6} {:>8.0} {:>6} {:>7} {:>6}",
             day.day,
             day.accounts,
             day.new_accounts,
+            day.accounts_built,
+            day.accounts_exported,
             sum(&day.calls),
             day.builds,
             day.build_ms as f64 / 1000.0,
@@ -648,7 +654,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
             sum(&day.limited),
             day.starts
         );
-        for (into, from) in [(&mut tools, &day.calls), (&mut failures, &day.failed), (&mut limits, &day.limited)] {
+        for (into, from) in [(&mut tools, &day.calls), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut limits, &day.limited)] {
             for (name, count) in from {
                 *into.entry(name.clone()).or_default() += count;
             }
@@ -672,6 +678,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     for (_, tool, by_cause) in by_tool {
         println!("  {tool}: {}", ranked(by_cause));
     }
+    println!("refused:  {}", ranked(refused));
     println!("limited:  {}", ranked(limits));
     if shown.iter().any(|day| day.starts > 1) {
         println!("\nOn a day with more than one start an account active on both sides of a restart is counted twice.");

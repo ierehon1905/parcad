@@ -657,12 +657,20 @@ pub struct Account {
     /// The UTC day of its last call, in days since 1970, in memory only: what
     /// counts it active once a day without a list of who called (`stats.rs`).
     last_call_day: AtomicU64,
+    /// The same day number for its last part built and its last file exported.
+    last_build_day: AtomicU64,
+    last_export_day: AtomicU64,
 }
 
 impl std::fmt::Debug for Account {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Account").field("calls", &self.calls).field("builds", &self.builds).finish_non_exhaustive()
     }
+}
+
+fn first_of_its_day(last: &AtomicU64, now: u64) -> bool {
+    let day = now / 86_400;
+    last.swap(day, Ordering::Relaxed) != day
 }
 
 impl Account {
@@ -675,13 +683,24 @@ impl Account {
             recent: Mutex::new(VecDeque::new()),
             usage: Mutex::new(None),
             last_call_day: AtomicU64::new(0),
+            last_build_day: AtomicU64::new(0),
+            last_export_day: AtomicU64::new(0),
         }
     }
 
     /// Whether a call at `now` is the account's first of its UTC day.
     pub fn first_call_today(&self, now: u64) -> bool {
-        let day = now / 86_400;
-        self.last_call_day.swap(day, Ordering::Relaxed) != day
+        first_of_its_day(&self.last_call_day, now)
+    }
+
+    /// Whether a part built at `now` is the account's first of its UTC day.
+    pub fn first_build_today(&self, now: u64) -> bool {
+        first_of_its_day(&self.last_build_day, now)
+    }
+
+    /// Whether a file exported at `now` is the account's first of its UTC day.
+    pub fn first_export_today(&self, now: u64) -> bool {
+        first_of_its_day(&self.last_export_day, now)
     }
 
     /// The call's fingerprint, unless the account made it too often already.

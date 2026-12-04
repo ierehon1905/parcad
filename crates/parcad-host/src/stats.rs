@@ -1,6 +1,7 @@
 //! A hosted server's daily totals, and nothing that names anyone: calls by
 //! tool, builds and the seconds they took, failures by kind and by tool and
-//! cause, refusals by limit, and how many accounts were new and active.
+//! cause, the kernel's refusals by the op refused, refusals by limit, and how
+//! many accounts were new, active, got a part built and exported a file.
 //! Integers under names from closed sets. No account id, address, part name
 //! or argument reaches this module, which is what the edge's privacy notice
 //! promises (`edge/src/pages.ts`).
@@ -31,6 +32,10 @@ pub struct Day {
     pub accounts: u32,
     /// Accounts whose folder was made that day: their first request ever.
     pub new_accounts: u32,
+    /// Accounts an evaluate_part or edit_part answered with a built part.
+    pub accounts_built: u32,
+    /// Accounts an export_part answered with a file.
+    pub accounts_exported: u32,
     /// MCP calls by tool name; every `/api` request under `/api`.
     pub calls: BTreeMap<String, u64>,
     /// Calls answered with an error, by its kind (`mcp::error_data`).
@@ -38,6 +43,9 @@ pub struct Day {
     /// The same calls by tool, then by cause (`mcp::cause_of`): which tool a
     /// model calls wrong, and how.
     pub failed_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
+    /// MCP calls the kernel refused, by the op of the node the refusal names
+    /// first as the graph spells it, or `no_node` when it names none.
+    pub refused_by_op: BTreeMap<String, u64>,
     /// Calls a limit refused, by the limit's name (`limits::Limited::name`).
     pub limited: BTreeMap<String, u64>,
     /// Builds charged to an account: the ones a cache did not answer.
@@ -66,8 +74,24 @@ const TODAY: &str = "today.json";
 
 /// Count a call `tenant` made, when its server keeps totals.
 pub fn record(tenant: &crate::tenant::Tenant, tool: &str, outcome: Outcome) {
+    let Some(stats) = &tenant.stats else { return };
+    let now = unix_now();
+    stats.call(tool, outcome, tenant.account.first_call_today(now));
+    if outcome != Outcome::Answered {
+        return;
+    }
+    match tool {
+        "evaluate_part" | "edit_part" if tenant.account.first_build_today(now) => stats.change(now, |day| day.accounts_built += 1),
+        "export_part" if tenant.account.first_export_today(now) => stats.change(now, |day| day.accounts_exported += 1),
+        _ => {}
+    }
+}
+
+/// Count a refusal of the kernel's under `op`, a name from the graph's own
+/// closed set, when `tenant`'s server keeps totals.
+pub fn refused(tenant: &crate::tenant::Tenant, op: &str) {
     if let Some(stats) = &tenant.stats {
-        stats.call(tool, outcome, tenant.account.first_call_today(unix_now()));
+        stats.change(unix_now(), |day| *day.refused_by_op.entry(op.to_string()).or_default() += 1);
     }
 }
 

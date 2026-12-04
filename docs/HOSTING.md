@@ -270,13 +270,19 @@ the service works and is used, and nothing that names anyone
 - failures by kind (`script`, `timeout`, `kernel_crashed`, `refused`,
   `invalid_request`, `other`), and the same failures by tool and cause: a
   word from the closed set in `mcp::cause_of` (`arguments`, `check_syntax`, `edit_not_found`,
-  `print_check`, `not_judged`, `not_found`, … `unclassified`), read from the
-  host's own refusal, never from what the caller sent;
+  `print_check`, `not_judged`, `not_found`, `selector`, `look`,
+  `docs_not_found`, … `unclassified`), read from the host's own refusal,
+  never from what the caller sent;
+- the kernel's refusals of an MCP call by the op of the node the refusal
+  names first (`fillet`, `shell`, …, the graph's own op names, or `no_node`),
+  which says what models ask for that the kernel will not build;
 - refusals by the limit's name;
-- accounts new that day, and accounts that made a call. An account is counted
-  active through a day number on its in-memory account, not a list of ids, so
-  a restart forgets it, and an account active on both sides of one counts
-  twice; `starts` says which days that can be.
+- accounts new that day, accounts that made a call, accounts that had a part
+  built (an `evaluate_part` or `edit_part` answered) and accounts that
+  exported a file. Each counts an account once a day through a day number on
+  its in-memory account, not a list of ids, so a restart forgets it, and an
+  account active on both sides of one counts twice; `starts` says which days
+  that can be.
 
 Integers and those closed sets of names only: no account id, token, address,
 part name or argument is written. A finished day is a line of `YYYY-MM.jsonl`;

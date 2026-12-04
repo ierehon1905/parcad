@@ -1340,6 +1340,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// How far accounts got and what stopped them: who had a part built and
+    /// a file out, each once, and the op the kernel refused, under no name a
+    /// caller wrote.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn the_daily_totals_count_who_built_and_exported_and_the_op_refused() {
+        let dir = crate::tenant::tests::fresh_root("reached");
+        let file = dir.join("tokens");
+        let acme = tenant::issue(TenantId::new("acme").unwrap(), &file).unwrap();
+        let bolt = tenant::issue(TenantId::new("bolt").unwrap(), &file).unwrap();
+        let totals = dir.join("stats");
+        let policy = tenant::Policy {
+            limits: crate::limits::Limits::hosted(),
+            server: Arc::new(crate::limits::Gate::new(Some(4))),
+            shipped: None,
+            stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+        };
+        let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
+        let port = on_a_spare_port(Some(accounts));
+        let build = |token: &str, script: &str| call_tool(port, token, "evaluate_part", serde_json::json!({ "script": script }));
+        for size in [10, 11] {
+            let built = build(&acme, &format!("return box({size}, 20, 30).tag('gizmo');"));
+            assert!(built.body.contains("print_check"), "the part was built: {}", built.body);
+        }
+        let exported = call_tool(port, &acme, "export_part", serde_json::json!({ "script": "return box(10, 20, 30);", "format": "3mf", "filename": "gizmo.3mf" }));
+        assert!(exported.body.contains(".exports/gizmo.3mf"), "the file was written: {}", exported.body);
+        let no_radius = build(&bolt, "return box(10, 10, 10).tag('gizmo').fillet(-1, '|Z');");
+        assert!(no_radius.body.contains("which is not a radius"), "the kernel refused the fillet: {}", no_radius.body);
+        let no_rim = build(&bolt, "return box(10, 10, 10).edges({ curve: 'circle' }).expect({ count: 4 }).fillet(1);");
+        assert!(no_rim.body.contains("matched no edges"), "the selector matched nothing: {}", no_rim.body);
+
+        let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
+        assert_eq!((day.accounts, day.accounts_built, day.accounts_exported), (2, 1, 1), "{day:?}");
+        assert_eq!(day.failed["refused"], 2, "{day:?}");
+        assert_eq!(day.refused_by_op["fillet"], 2, "{day:?}");
+        let causes = &day.failed_by_tool["evaluate_part"];
+        assert_eq!((causes["refused"], causes["selector"]), (1, 1), "{day:?}");
+        let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
+        for name in ["acme", "bolt", "gizmo", &acme, &bolt] {
+            assert!(!written.contains(name), "{name:?} is in the totals: {written}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The gap this closed: the gate used to cover the kernel alone, so a
     /// script spinning in the sandbox held no slot and another account's
     /// build ran beside it on the same cores. Now a build holds the server's

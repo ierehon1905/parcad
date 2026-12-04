@@ -1150,7 +1150,7 @@ impl Parcad {
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
             let built = script::build(&source.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
-            let evaluated = service::evaluate(&doc, None).map_err(|e| built.locate(e))?;
+            let evaluated = service::evaluate(&doc, None).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(service::entities(&evaluated, request.from.unwrap_or(0)), &source))
         })
         .await?;
@@ -1172,7 +1172,7 @@ impl Parcad {
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
             let built = script::build(&source.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
-            let preview = service::inspect_edge_target(&doc, request.node).map_err(|e| built.locate(e))?;
+            let preview = service::inspect_edge_target(&doc, request.node).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(service::treatment_target(&preview), &source))
         })
         .await?;
@@ -1199,7 +1199,7 @@ impl Parcad {
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
             let built = script::build_within(&source.script, budget.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
-            let report = service::probe(&doc, &request.points, &request.rays, Some(budget.kernel)).map_err(|e| built.locate(e))?;
+            let report = service::probe(&doc, &request.points, &request.rays, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(report, &source))
         })
         .await?;
@@ -1227,7 +1227,7 @@ impl Parcad {
             let built = script::build_within(&source.script, budget.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let report = service::wall_thickness(&doc, request.threshold_mm, request.max_samples, Some(budget.kernel))
-                .map_err(|e| built.locate(e))?;
+                .map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(report, &source))
         })
         .await?;
@@ -1313,7 +1313,7 @@ impl Parcad {
             let mut doc = service::parse_graph(built.graph.clone())?;
             // The whole part's checks stand before the file, whichever body
             // is written: the build is the one the export reuses.
-            let door = service::Door::of(&service::evaluate(&doc, Some(budget.kernel)).map_err(|e| built.locate(e))?);
+            let door = service::Door::of(&service::evaluate(&doc, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?);
             let allow_failing = door.pass(request.allow_failing.as_deref(), "export_part")?;
             // A file written over a failing verdict says so itself, wherever it is opened later.
             let note = allow_failing.as_deref().map(|reason| service::written_over(&door.failing(), reason));
@@ -1328,7 +1328,7 @@ impl Parcad {
                 }
                 _ => service::export_stl(&doc, Some(budget.kernel)),
             }
-            .map_err(|e| built.locate(e))?;
+            .map_err(|e| located(&built, &doc, e))?;
             match (note.as_deref(), format.as_str()) {
                 (Some(note), "stl") => service::mark_stl(&mut export.bytes, note),
                 (Some(note), "step") => service::mark_step(&mut export.bytes, note),
@@ -2220,7 +2220,7 @@ fn measure(
     let budget = service::budget(look.timeout_s);
     let built = script::build_within(&source.script, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let mut evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies).map_err(|e| built.locate(e))?;
+    let mut evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies).map_err(|e| located(&built, &doc, e))?;
     evaluated.snapshot.notes = built.notes.clone();
     focus.check_snapshot(&evaluated.snapshot)?;
     let door = service::Door::of(&evaluated);
@@ -2238,7 +2238,7 @@ fn measure(
             section: look.section,
         },
     )
-    .map_err(|e| built.locate(e))?;
+    .map_err(|e| located(&built, &doc, e))?;
     let stem = render_stem(&source.script, look.size, look.regions, look.materials, look.section.is_some());
     let (summaries, pictures) = renders
         .views
@@ -2356,7 +2356,7 @@ fn markdown_image(view: &str, path: &str) -> String {
 fn built_door(script: &str) -> Result<service::Door, String> {
     let built = script::build(script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let evaluated = service::evaluate(&doc, None).map_err(|e| built.locate(e))?;
+    let evaluated = service::evaluate(&doc, None).map_err(|e| located(&built, &doc, e))?;
     Ok(service::Door::of(&evaluated))
 }
 
@@ -2424,7 +2424,7 @@ fn viewer_mesh(script: Option<&str>, project: Option<&str>, timeout_s: Option<f6
     let source = service::resolve_script(script, project, &[], None)?;
     let built = script::build_within(&source.script, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| built.locate(e))?;
+    let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
     let mut viewed = viewed(&evaluated)?;
     viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
     Ok(viewed)
@@ -2632,6 +2632,22 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
         "bad_path"
     } else if message.contains(" already exists") {
         "exists"
+    } else if message.contains("`edits` is empty") {
+        "no_edits"
+    } else if message.starts_with("give `project` or `script`, not both") {
+        "script_and_project"
+    } else if message.starts_with("the arguments need `script` or `project`") {
+        "no_script"
+    } else if message.contains("\"@session\" names no script") {
+        "no_session"
+    } else if looks_wrongly(message) {
+        "look"
+    } else if no_such_document(message) {
+        "docs_not_found"
+    } else if message.contains("If a newer parcad wrote the part") {
+        "graph_unread"
+    } else if message.contains(" matched ") && (message.contains(" selector ") || message.contains("expected ")) {
+        "selector"
     } else if kind == "invalid_request" {
         "unclassified"
     } else {
@@ -2639,11 +2655,36 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
     }
 }
 
+/// A request for views, regions, materials or a section that [`Look::checked`]
+/// refuses.
+fn looks_wrongly(message: &str) -> bool {
+    ["unknown view ", "unknown section axis ", "regions and materials both colour"].iter().any(|start| message.starts_with(start))
+        || message.contains("so it needs at least one view")
+}
+
+/// A topic, section, entry or search `docs` has nothing for.
+fn no_such_document(message: &str) -> bool {
+    message.starts_with("no parcad document called ")
+        || message.contains(" has no section or entry called ")
+        || message.starts_with("`query` has no word to look for")
+}
+
 /// A part's own `checks`, `brief` or `mechanism` written in keys the host
 /// does not read, as `parcad_core::envelope` refuses them.
 fn declaration_unreadable(message: &str) -> bool {
     ["check ", "the brief ", "the mechanism "].iter().any(|what| message.starts_with(what))
         && [" could not be read: ", " has no key ", ": holes reads a diameter"].iter().any(|why| message.contains(why))
+}
+
+/// A refusal of `built`'s graph with its script lines named, counted in a
+/// hosted server's totals under the op of the node it names first.
+fn located(built: &script::Script, doc: &parcad_core::graph::Doc, refusal: String) -> String {
+    let read = error_data(&refusal);
+    if read["kind"] == "refused" {
+        let op = read["node"].as_u64().and_then(|node| doc.op_name(node as usize).ok()).filter(|op| !op.is_empty());
+        stats::refused(&tenant::current(), op.as_deref().unwrap_or("no_node"));
+    }
+    built.locate(refusal)
 }
 
 fn invalid(message: impl Into<String>) -> ErrorData {
@@ -2737,6 +2778,29 @@ mod tests {
         let brief = serde_json::json!({ "units": "mm", "root": 0, "brief": { "envelop": [1, 1, 1] }, "nodes": [{ "op": "sphere", "r": 1 }] });
         assert_eq!(counted(parcad_core::envelope::check_brief(&brief).unwrap_err()), failed("check_syntax"));
         assert_eq!(counted("the fillet radius is larger than the edge".into()), failed("unclassified"));
+
+        let script = |script, project| service::resolve_script(script, project, &[], None).err().expect("refused");
+        assert_eq!(counted(script(Some("return box(1, 1, 1);"), Some("bracket"))), failed("script_and_project"));
+        assert_eq!(counted(script(None, None)), failed("no_script"));
+        let look = |views: &[&str], materials| {
+            let views: Vec<String> = views.iter().map(|view| view.to_string()).collect();
+            Look::checked(Some(&views), None, materials, None, None, None).err().expect("refused").message.to_string()
+        };
+        assert_eq!(counted(look(&["sideways"], None)), failed("look"));
+        assert_eq!(counted(look(&[], Some(true))), failed("look"));
+        let document = |topic, section| crate::docs::read(Some(topic), section, false).err().expect("refused");
+        assert_eq!(counted(document("selectors", None)), failed("docs_not_found"));
+        assert_eq!(counted(document("dsl", Some("Functions"))), failed("docs_not_found"));
+        assert_eq!(counted(crate::docs::search(None, "!").err().expect("refused")), failed("docs_not_found"));
+
+        let refused = |cause: &'static str| stats::Outcome::Failed { kind: "refused", cause };
+        let no_depth = serde_json::json!({ "units": "mm", "root": 0, "nodes": [{ "op": "cuboid", "x": 1, "y": 1 }] });
+        assert_eq!(counted(parcad_core::envelope::parse_doc(no_depth).err().expect("refused")), refused("graph_unread"));
+        let four = parcad_core::selectors::EdgeExpectation { count: Some(4), at_least: None, at_most: None };
+        let drifted = format!("node 1 (rim) selector \">Z\" {}", four.failure(12, "edge").expect("a failure"));
+        assert_eq!(counted(drifted), refused("selector"));
+        assert_eq!(counted("node 1 (rim) selector \">Z\" matched no edges".into()), refused("selector"));
+        assert_eq!(counted("node 1 (rim) fillets by 9 mm, which the edge has no room for".into()), refused("refused"));
         let argued = format!("failed to deserialize parameters: {}", "`threshold` is no field");
         assert_eq!(cause_of("other", &argued), "arguments");
         assert_eq!(cause_of("timeout", "failed to deserialize parameters: a script that says so"), "timeout");
@@ -3508,6 +3572,7 @@ mod tests {
             "project": "tray", "edits": [],
         })))));
         assert!(refusal.contains("evaluate_part"), "{refusal}");
+        assert_eq!(cause_of("invalid_request", &refusal), "no_edits");
     }
 
     /// The instruction and the descriptions send a model to edit_part rather
