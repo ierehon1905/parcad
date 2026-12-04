@@ -243,6 +243,7 @@ pub fn overhang(
         unsupported_mm2: unsupported,
         face_count,
         faces: listed,
+        down_faces: hits.iter().map(|h| h.face as u32).collect(),
         bridges,
         support_mm3,
         sampled: hits.iter().any(|h| !h.exact),

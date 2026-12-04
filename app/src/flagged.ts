@@ -1,0 +1,68 @@
+/**
+ * The faces a problem is about, lit on the part: the Problems tab pointing at
+ * the viewport.
+ *
+ * - The pointer over a row: its faces are lit, and shown through the part,
+ *   since an overhang is underneath by definition.
+ * - A click on the row: they stay lit and the view comes round to face the
+ *   first of them. Click it again, or Esc, lets go.
+ *
+ * A new build numbers its faces afresh, so it lets go too. Machinery, like
+ * `made-by.ts`; the drawing is `Viewport.setFlaggedFaces`.
+ */
+
+import { effect, signal } from "@preact/signals";
+
+import * as S from "./state";
+
+/** A problem's row and the faces it names, the one its sentence opens with first. */
+export interface Flag {
+  key: string;
+  faces: readonly number[];
+}
+
+/** The row that was clicked: what `ProblemRow` draws as held. */
+export const held = signal<Flag | undefined>(undefined);
+let pointed: Flag | undefined;
+
+/** The pointer is on this row, or on none. */
+export function point(flag: Flag | undefined) {
+  pointed = flag;
+  refresh();
+}
+
+/** A click on a row: hold it and face it, or let go of the one held. */
+export function toggle(flag: Flag) {
+  if (held.value?.key === flag.key) {
+    held.value = undefined;
+  } else {
+    held.value = flag;
+    const surface = S.lastFaces.value?.[flag.faces[0]]?.surface;
+    if (surface?.kind === "plane" && surface.direction) S.viewportRef.current?.lookOnto(surface.direction);
+  }
+  refresh();
+}
+
+function refresh() {
+  const faces = (pointed ?? held.value)?.faces ?? [];
+  S.viewportRef.current?.setFlaggedFaces(faces.slice(0, 1), faces.slice(1));
+}
+
+/** Start listening: Esc, and every new build. Returns the way to stop. */
+export function watch(): () => void {
+  const key = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !held.value) return;
+    held.value = undefined;
+    refresh();
+  };
+  window.addEventListener("keydown", key);
+  const rebuilt = effect(() => {
+    void S.lastFaces.value;
+    pointed = undefined;
+    held.value = undefined;
+  });
+  return () => {
+    window.removeEventListener("keydown", key);
+    rebuilt();
+  };
+}

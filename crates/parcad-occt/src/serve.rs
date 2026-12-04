@@ -383,7 +383,12 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                         .and_then(|named| named.iter().find(|n| Some(n.name.as_str()) == body.name))
                         .and_then(|n| n.printed_up);
                     let up = declared.map_or(glam::DVec3::Z, |u| glam::DVec3::new(u.x, u.y, u.z));
-                    overhangs.push(cache.measures.overhang(body, key, &measured, up, declared.is_some()));
+                    let mut found = cache.measures.overhang(body, key, &measured, up, declared.is_some());
+                    // Kept per body, numbered from its own first face.
+                    for face in &mut found.down_faces {
+                        *face += whole.numbered_faces as u32;
+                    }
+                    overhangs.push(found);
                 }
                 whole.append(body.name, reference, measured)
             }
@@ -1271,6 +1276,27 @@ mod tests {
                 {"name":"block","child":at(4)},{"name":"peg","child":at(6)},{"name":"plate","child":at(8)}]}),
         ]);
         serde_json::json!({"units":"mm","root":nodes.len() - 1,"nodes":nodes})
+    }
+
+    /// A cube, and beside it a column under a wider cap: the cap's underside
+    /// is the one face that overhangs, and it is numbered as the part numbers
+    /// its faces, past the cube's six, which is the number a window lights.
+    #[test]
+    fn an_overhanging_face_is_numbered_in_the_part() {
+        let doc = serde_json::json!({"units":"mm","root":6,"nodes":[
+            {"op":"cuboid","size":{"x":10,"y":10,"z":10}},
+            {"op":"cuboid","size":{"x":4,"y":4,"z":10}},
+            {"op":"cuboid","size":{"x":12,"y":12,"z":2}},
+            {"op":"translate","child":2,"by":{"x":0,"y":0,"z":6}},
+            {"op":"union","children":[1,3],"blend":0},
+            {"op":"translate","child":4,"by":{"x":30,"y":0,"z":0}},
+            {"op":"bodies","bodies":[{"name":"cube","child":0},{"name":"tee","child":5}]}]});
+        let whole = fresh(&doc);
+        let tee = whole["overhang"].as_array().unwrap().iter().find(|o| o["body"] == "tee").expect("the tee is measured");
+        let lit: Vec<usize> = tee["down_faces"].as_array().unwrap().iter().map(|f| f.as_u64().unwrap() as usize).collect();
+        assert_eq!(lit.len(), 1, "{tee}");
+        let face = &whole["faces"][lit[0]];
+        assert_eq!((face["body"].as_str(), face["surface"]["direction"][2].as_f64()), (Some("tee"), Some(-1.0)), "face {}: {face}", lit[0]);
     }
 
     /// The same part again measures nothing, and says what a fresh worker says.

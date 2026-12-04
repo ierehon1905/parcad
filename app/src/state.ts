@@ -55,6 +55,8 @@ export interface PrintFinding {
   unsupported_mm2?: number;
   at?: [number, number, number];
   between?: [string, string];
+  /** For `overhang`: the faces it is about by the kernel's own numbers, the one `what` opens with first. */
+  faces?: number[];
   /** For `pieces`: each piece, largest first, and how far it starts above its body's bed. */
   pieces?: { size: [number, number, number]; bounds_min: [number, number, number]; bounds_max: [number, number, number]; volume_mm3: number; above_bed_mm: number }[];
 }
@@ -138,6 +140,10 @@ export interface EvaluationSnapshot {
       footprint_fraction: number;
       unsupported_mm2: number;
       overhanging_faces: number;
+      /** The faces with the most of it, largest first. */
+      overhangs?: { tag?: string; surface: string; angle_deg: number; area_mm2: number; at: [number, number, number]; height_mm: number }[];
+      /** Ceilings a line crosses wall to wall; `hanging_mm2` is what no straight strand carries. */
+      bridges?: { tag?: string; span_mm: number; at: [number, number, number]; hanging_mm2?: number }[];
       support_mm3?: number;
       sampled: boolean;
     }[];

@@ -216,6 +216,8 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
             });
             for finding in print.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
                 let Some(finding) = finding.as_object_mut() else { continue };
+                // Face numbers are for a window to light; no tool takes one.
+                finding.remove("faces");
                 held_list(finding, "pieces", cap(PIECES, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
                     Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))])
                 });
