@@ -1,0 +1,38 @@
+{
+  "name": "board-foot",
+  "script": "eval/scripts/board-foot.js",
+  "why": "A ceiling that reads as a bridge and is cut through. The pocket under the foot is 24 x 14 and open to the rim, so its roof is 270.994 mm² between two walls 14 mm apart; two 12 x 2.4 lead slots cut the strands that would cross it. Laid across the 14 mm, every strand over the slots' 12 mm ends at a slot: 12 x (2.3 + 4.6 + 2.3) = 110.4 mm², and the segment of roof past the walls' ends at x = 14.387 hangs between two points of the open rim, 256 acos(14.387/16) - 14.387 x 7 = 15.3 mm², 125.7 together, which 2048 strands over the mesh read as 125.594. Laid any other way more hangs: along the pocket only one end of a strand has a wall. The post on top keeps the body from standing on anything but its base, so no axis is offered. docs/GOTCHAS.md, 'A ceiling with a slot through it was reported as a bridge'; eval/field/say-what-will-not-print.md puts the same part to a model.",
+  "brep": {
+    "size": [
+      32.0,
+      31.992,
+      20.0
+    ],
+    "volume_mm3": 3833.48,
+    "area_mm2": 2872.363,
+    "triangles": 994,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 475.33,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 26,
+    "edges": 130,
+    "curves": 60,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 274.659,
+        "bed_mm2": 475.33,
+        "faces": 3,
+        "bridges": 1,
+        "hanging_mm2": 125.594,
+        "support_mm3": 835.233
+      }
+    }
+  }
+}

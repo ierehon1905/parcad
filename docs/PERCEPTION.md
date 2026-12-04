@@ -1916,7 +1916,7 @@ the shelf above — was not put to a model.
 
 A model told a user a knob stem was ready to print, and it did not print. The
 reply had the fault in it: a pocket under the stem with a roof 3 mm over the
-bed, cut through by slots, 247 mm² facing down. It was the fifth of five
+bed, 226 mm² of it, cut through by slots. It was the fifth of five
 flags, behind four thin walls a 0.4 mm nozzle lays, described as "bridges
 14.79 mm", under a note that said a flagged part prints.
 
