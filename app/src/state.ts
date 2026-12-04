@@ -123,7 +123,7 @@ export interface EvaluationSnapshot {
     material?: string;
   };
   /** Whether the part prints, judged on every build: `failed` where nothing
-   *  prints (under `floor_mm`), `flagged` for what prints but should be read. */
+   *  prints (under `floor_mm`), `flagged` for what may not print as drawn. */
   print_check?: {
     verdict: "passed" | "flagged" | "failed";
     failed?: PrintFinding[];

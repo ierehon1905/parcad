@@ -21,7 +21,7 @@ use serde::Serialize;
 /// feather is always under it. A `failed` verdict, which the door refuses.
 pub const FLOOR_MM: f64 = 0.3;
 /// The process minimum: two lines of a 0.4 mm nozzle. A wall between the
-/// floor and this is `flagged`: it prints, and the reply says where it is.
+/// floor and this is `flagged`: a nozzle lays it, and the reply says where it is.
 pub const MINIMUM_MM: f64 = 0.8;
 /// The sweep the check runs at. Every feather and every wall between two
 /// faces that do not meet is found whatever the count; a thin pin across one
@@ -41,7 +41,8 @@ const PIECES_LISTED: usize = 12;
 /// The verdict on whether the part prints, judged on the build it is about.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct PrintCheck {
-    /// `passed`, `flagged` (prints, with places to read) or `failed`
+    /// `passed` (nothing found in pieces, walls or overhang), `flagged`
+    /// (places that may not print as drawn, the likeliest first) or `failed`
     /// (nothing prints there; export_part, save_project and a saving
     /// edit_part refuse it unless `allow_failing` gives a reason).
     pub verdict: &'static str,
@@ -50,9 +51,9 @@ pub struct PrintCheck {
     /// `floor_mm`, worst first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<PrintFinding>,
-    /// What is flagged: a named body in several pieces, walls between
-    /// `floor_mm` and `minimum_mm`, every cut into a feature it was not
-    /// for, and unsupported overhang.
+    /// What is flagged: a named body in several pieces, a ceiling no bridge
+    /// carries whole, walls between `floor_mm` and `minimum_mm`, every cut
+    /// into a feature it was not for, and any other overhang.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flagged: Vec<PrintFinding>,
     /// Findings past the `LISTED` each list carries.
@@ -109,9 +110,17 @@ pub struct BodyPrint {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub overhangs: Vec<OverhangFaceReport>,
     /// Ceilings crossed through the middle from wall to wall: the shortest
-    /// such line, to bridge rather than support, with the drop beneath it.
+    /// such line, with the drop beneath it. `hanging_mm2` is what of the
+    /// ceiling a hole, a slot or an open edge keeps every straight strand
+    /// from carrying wall to wall, laid the best way: absent on a ceiling
+    /// that bridges whole.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bridges: Vec<BridgeReport>,
+    /// The axis that leaves the least facing down, when another does better
+    /// than this one: what the overhang flag's `fix` says, and nowhere else.
+    #[serde(skip)]
+    #[schemars(skip)]
+    turned: Option<TurnedReport>,
     /// What a support prism under every overhanging face down to the bed
     /// would hold, mm³, exact on planes; absent when nothing overhangs, too
     /// many faces do, or a curved face is among them.
@@ -143,6 +152,38 @@ pub struct BridgeReport {
     pub span_mm: f64,
     pub drop_mm: f64,
     pub at: [f64; 3],
+    /// The least area that strands laid one way leave short of a wall, mm²,
+    /// and the longest of those strands.
+    #[serde(skip_serializing_if = "is_nothing")]
+    pub hanging_mm2: f64,
+    #[serde(skip_serializing_if = "is_nothing")]
+    pub hanging_reach_mm: f64,
+}
+
+/// The body printed up another axis: `.printedUp(up)` and what it leaves.
+#[derive(Debug, Clone)]
+struct TurnedReport {
+    up: String,
+    unsupported_mm2: f64,
+    bed_mm2: f64,
+}
+
+fn round_tenth(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+fn is_nothing(n: &f64) -> bool {
+    *n <= 0.0
+}
+
+/// A face at or under this angle to the bed is a ceiling: `overhang.rs`'s own.
+const CEILING_DEG: f64 = 1.0;
+
+/// The tag that says most about a face: of those it carries, the one on the
+/// fewest faces of the part, the nearest of equals. A tag on a whole body is
+/// on every face of it and tells none apart.
+fn telling<'a>(tags: &'a [String], snapshot: &EvaluationSnapshot) -> Option<&'a String> {
+    tags.iter().min_by_key(|tag| snapshot.tag_extents.iter().find(|e| &e.tag == *tag).map_or(usize::MAX, |e| e.faces))
 }
 
 /// `+z`, `-x`, or the direction, for the reply.
@@ -157,8 +198,8 @@ pub fn up_name(up: [f64; 3]) -> String {
 }
 
 impl BodyPrint {
-    fn of(o: &Overhang) -> Self {
-        let name = |tag: &Option<String>| tag.clone();
+    fn of(o: &Overhang, snapshot: &EvaluationSnapshot) -> Self {
+        let name = |tag: &Option<String>, tags: &[String]| telling(tags, snapshot).or(tag.as_ref()).cloned();
         Self {
             body: o.body.clone().unwrap_or_else(|| "part".to_string()),
             up: up_name(o.up),
@@ -171,7 +212,7 @@ impl BodyPrint {
                 .faces
                 .iter()
                 .map(|f| OverhangFaceReport {
-                    tag: name(&f.tag),
+                    tag: name(&f.tag, &f.tags),
                     surface: f.surface.clone(),
                     angle_deg: (f.angle_deg * 10.0).round() / 10.0,
                     exact: f.exact,
@@ -184,11 +225,30 @@ impl BodyPrint {
             bridges: o
                 .bridges
                 .iter()
-                .map(|b| BridgeReport { tag: name(&b.tag), span_mm: round_mm(b.span_mm), drop_mm: round_mm(b.drop_mm), at: round_point(b.at) })
+                .map(|b| BridgeReport {
+                    tag: name(&b.tag, &b.tags),
+                    span_mm: round_mm(b.span_mm),
+                    drop_mm: round_mm(b.drop_mm),
+                    at: round_point(b.at),
+                    hanging_mm2: round_tenth(b.hanging_mm2),
+                    hanging_reach_mm: round_tenth(b.hanging_reach_mm),
+                })
                 .collect(),
+            turned: o.least.as_ref().map(|t| TurnedReport { up: up_name(t.up), unsupported_mm2: round_mm(t.unsupported_mm2), bed_mm2: round_mm(t.bed_mm2) }),
             support_mm3: o.support_mm3.map(round_mm),
             sampled: o.sampled,
         }
+    }
+
+    /// The largest overhanging face, when it is a ceiling that no bridge
+    /// carries whole: material laid on air, which nothing but support holds.
+    fn open_ceiling(&self) -> Option<&OverhangFaceReport> {
+        let worst = self.overhangs.first().filter(|f| f.angle_deg <= CEILING_DEG)?;
+        self.bridge_of(worst).is_none_or(|b| b.hanging_mm2 > 0.0).then_some(worst)
+    }
+
+    fn bridge_of(&self, face: &OverhangFaceReport) -> Option<&BridgeReport> {
+        self.bridges.iter().find(|b| b.at == face.at)
     }
 
     /// The flag, when anything overhangs.
@@ -197,34 +257,57 @@ impl BodyPrint {
             return None;
         }
         let worst = self.overhangs.first();
-        let where_ = worst
+        let on = |tag: &Option<String>, surface: &str| tag.as_deref().map(|t| format!("`{t}`")).unwrap_or_else(|| format!("a {surface}"));
+        let hangs = |b: &BridgeReport| {
+            format!(
+                "laid the best way {} mm² of it still hangs, on strands up to {} mm long that end at a hole, a slot or an open edge",
+                b.hanging_mm2, b.hanging_reach_mm
+            )
+        };
+        let lead = worst
             .map(|f| {
-                format!(
-                    ", worst {}° on {} ({} mm², spanning {} mm, {} mm up{})",
-                    f.angle_deg,
-                    f.tag.as_deref().map(|t| format!("`{t}`")).unwrap_or_else(|| format!("a {}", f.surface)),
-                    f.area_mm2,
-                    f.span_mm,
-                    f.height_mm,
-                    if f.exact { "" } else { ", sampled" }
-                )
+                let name = on(&f.tag, &f.surface);
+                if f.angle_deg > CEILING_DEG {
+                    let sampled = if f.exact { "" } else { ", sampled" };
+                    return format!("{name} leans {}° from the bed over {} mm², {} mm up{sampled}; ", f.angle_deg, f.area_mm2, f.height_mm);
+                }
+                let ceiling = format!("a {} mm² ceiling on {name}, {} mm over the bed,", f.area_mm2, f.height_mm);
+                match self.bridge_of(f) {
+                    Some(b) if b.hanging_mm2 > 0.0 => format!("{ceiling} is cut through where it would bridge {} mm: {}; ", b.span_mm, hangs(b)),
+                    Some(b) => format!("{ceiling} bridges {} mm from wall to wall; ", b.span_mm),
+                    None => format!("{ceiling} is {} mm across with no two walls to bridge between; ", f.span_mm),
+                }
             })
             .unwrap_or_default();
-        let bridges = if self.bridges.is_empty() {
-            String::new()
-        } else {
-            let spans: Vec<String> = self
-                .bridges
-                .iter()
-                .map(|b| format!("{} mm{} over a {} mm drop", b.span_mm, b.tag.as_deref().map(|t| format!(" on `{t}`")).unwrap_or_default(), b.drop_mm))
-                .collect();
-            format!("; bridges: {}", spans.join(", "))
-        };
+        let others: Vec<String> = self
+            .bridges
+            .iter()
+            .filter(|b| worst.is_none_or(|f| b.at != f.at))
+            .map(|b| {
+                format!(
+                    "{} mm{} over a {} mm drop{}",
+                    b.span_mm,
+                    b.tag.as_deref().map(|t| format!(" on `{t}`")).unwrap_or_default(),
+                    b.drop_mm,
+                    if b.hanging_mm2 > 0.0 { format!(" ({} mm² hanging)", b.hanging_mm2) } else { String::new() }
+                )
+            })
+            .collect();
+        let bridges = if others.is_empty() { String::new() } else { format!("; other bridges: {}", others.join(", ")) };
         let support = self.support_mm3.map(|v| format!("; a support prism would hold {v} mm³")).unwrap_or_default();
+        let turn = match &self.turned {
+            Some(t) if t.unsupported_mm2 <= 0.0 => format!("turn it: .printedUp(\"{}\") leaves nothing facing down, on a {} mm² bed", t.up, t.bed_mm2),
+            Some(t) => format!("turned, .printedUp(\"{}\") leaves {} mm² facing down on a {} mm² bed", t.up, t.unsupported_mm2, t.bed_mm2),
+            None => "no axis leaves less facing down than this one".to_string(),
+        };
+        let split = match self.open_ceiling() {
+            Some(f) => format!("split the body at that ceiling, {} mm up, so each half prints flat side down", f.height_mm),
+            None => "split it where it overhangs".to_string(),
+        };
         Some(PrintFinding {
             kind: "overhang",
             what: format!(
-                "body `{}` printed up {}{}: {} mm² faces down at or under {}° on {} face{}{}{}{}",
+                "{lead}body `{}` printed up {}{} has {} mm² facing down at or under {}° on {} face{}{}{}",
                 self.body,
                 self.up,
                 if self.declared { "" } else { " (as drawn)" },
@@ -232,11 +315,10 @@ impl BodyPrint {
                 threshold_deg,
                 self.overhanging_faces,
                 if self.overhanging_faces == 1 { "" } else { "s" },
-                where_,
                 bridges,
                 support
             ),
-            fix: "turn the body with .printedUp(), split it, bridge the span, or plan support; this is the geometry, not a verdict on the printer",
+            fix: format!("{turn}; or {split}; or plan support there and tell the user it needs it. This is the geometry, not a verdict on the printer"),
             body: Some(self.body.clone()),
             thickness_mm: None,
             thin_kind: None,
@@ -260,7 +342,7 @@ pub struct PrintFinding {
     /// The finding in one sentence, with its measurement and where.
     pub what: String,
     /// What to change, in a sentence.
-    pub fix: &'static str,
+    pub fix: String,
     /// The named body it is in, for a part in several.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
@@ -463,7 +545,7 @@ impl PrintFinding {
                 side_by_side(body),
                 placed(&body.pieces[0]),
             ),
-            fix,
+            fix: fix.into(),
             body: body.body.clone(),
             thickness_mm: None,
             thin_kind: None,
@@ -495,7 +577,7 @@ impl PrintFinding {
                 if body.declared { "" } else { " (as drawn)" },
                 placed(largest),
             ),
-            fix: "move each down into what should carry it, overlapping it a little; a piece meant to print apart is a named body, which prints on its own bed",
+            fix: "move each down into what should carry it, overlapping it a little; a piece meant to print apart is a named body, which prints on its own bed".into(),
             body: body.body.clone(),
             thickness_mm: None,
             thin_kind: None,
@@ -508,9 +590,9 @@ impl PrintFinding {
         })
     }
 
-    fn thin(sample: &ThicknessSample) -> Self {
+    fn thin(sample: &ThicknessSample, snapshot: &EvaluationSnapshot) -> Self {
         let name = |tags: &[String], surface: &Option<String>| {
-            tags.first()
+            telling(tags, snapshot)
                 .map(|t| format!("`{t}`"))
                 .or_else(|| surface.clone())
                 .unwrap_or_else(|| "a face".to_string())
@@ -547,7 +629,7 @@ impl PrintFinding {
         Self {
             kind: "thin",
             what,
-            fix,
+            fix: fix.into(),
             body: sample.body.clone(),
             thickness_mm: Some(round_mm(sample.thickness_mm)),
             thin_kind: Some(thin_kind),
@@ -567,7 +649,7 @@ impl PrintFinding {
         Self {
             kind: "pieces",
             what: format!("body `{}` ({what}) is {} separate pieces", body.name, body.pieces),
-            fix: "a cut ran through it, or two parts share one body: stop the cut short, or give each part its own body",
+            fix: "a cut ran through it, or two parts share one body: stop the cut short, or give each part its own body".into(),
             body: Some(body.name.clone()),
             thickness_mm: None,
             thin_kind: None,
@@ -588,7 +670,7 @@ impl PrintFinding {
                 "`{}` cuts `{}` by {} mm³ at [{}, {}, {}]{body}, besides `{}`, which it is for",
                 c.cut, c.feature, c.removed_mm3, c.at[0], c.at[1], c.at[2], c.target
             ),
-            fix: "move or shorten the cut so it stops at its target, or accept the nick with a reason",
+            fix: "move or shorten the cut so it stops at its target, or accept the nick with a reason".into(),
             body: c.body.clone(),
             thickness_mm: None,
             thin_kind: None,
@@ -706,7 +788,7 @@ pub fn judge(
             continue;
         }
         seen.push(sample.at);
-        let finding = PrintFinding::thin(sample);
+        let finding = PrintFinding::thin(sample, snapshot);
         if sample.thickness_mm < FLOOR_MM {
             failed.push(finding);
         } else {
@@ -720,7 +802,7 @@ pub fn judge(
             .min
             .as_ref()
             .filter(|m| m.kind != ThinKind::Edge && Holding::of(snapshot, m.body.as_deref()).is_none())
-            .map(PrintFinding::thin)
+            .map(|m| PrintFinding::thin(m, snapshot))
     });
     // A part in pieces is read before anything about its walls: first in
     // each list.
@@ -744,12 +826,16 @@ pub fn judge(
             .map(PrintFinding::split_unprinted),
     );
     failed.splice(0..0, split);
+    let named_count = named.len();
     flagged.splice(0..0, named);
     flagged.extend(snapshot.collisions.iter().map(PrintFinding::collision));
     let bodies: Vec<BodyPrint> =
-        overhang.iter().filter(|o| Holding::of(snapshot, o.body.as_deref()).is_none()).map(BodyPrint::of).collect();
+        overhang.iter().filter(|o| Holding::of(snapshot, o.body.as_deref()).is_none()).map(|o| BodyPrint::of(o, snapshot)).collect();
     let overhang_deg = overhang.first().map_or(45.0, |o| o.threshold_deg);
-    flagged.extend(bodies.iter().filter_map(|b| b.finding(overhang_deg)));
+    // A ceiling on air is read before any wall: a thin wall is laid, and this is not.
+    let (open, leaning): (Vec<&BodyPrint>, Vec<&BodyPrint>) = bodies.iter().partition(|b| b.open_ceiling().is_some());
+    flagged.splice(named_count..named_count, open.iter().filter_map(|b| b.finding(overhang_deg)));
+    flagged.extend(leaning.iter().filter_map(|b| b.finding(overhang_deg)));
     let unlisted = failed.len().saturating_sub(LISTED) + flagged.len().saturating_sub(LISTED);
     failed.truncate(LISTED);
     flagged.truncate(LISTED);
@@ -773,9 +859,11 @@ pub fn judge(
         samples: result.samples,
         note: "`failed` is material under floor_mm, a returned shape in several pieces or a piece \
                above its bed: export_part, save_project and a saving edit_part refuse it unless \
-               allow_failing gives the reason. `flagged` prints and is reported: a wall under \
-               minimum_mm, a named body in pieces, a cut into another feature, overhang at or under \
-               overhang_deg. A part is done when this is `passed` or each flag has a reason",
+               allow_failing gives the reason. `flagged` may not print as drawn, the likeliest to fail \
+               first: a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
+               another feature, overhang at or under overhang_deg. `passed` found none of these and \
+               measured nothing else. A part is done when this is `passed` or the user has been told \
+               each flag left: say the first and its fix once, and change the part on their yes",
     }))
 }
 
@@ -965,6 +1053,7 @@ mod tests {
             face_count: 9,
             faces: vec![OverhangFace {
                 tag: Some("lip".into()),
+                tags: Vec::new(),
                 surface: "plane".into(),
                 angle_deg: 0.0,
                 exact: true,
@@ -973,9 +1062,10 @@ mod tests {
                 span_mm: 1.5,
                 height_mm: 12.0,
             }],
-            bridges: vec![Bridge { tag: Some("slot".into()), span_mm: 12.4, drop_mm: 7.4, at: [2.5, -29.9, 7.4], sides: 2 }],
+            bridges: vec![Bridge { tag: Some("slot".into()), span_mm: 12.4, drop_mm: 7.4, at: [2.5, -29.9, 7.4], sides: 2, tags: Vec::new(), hanging_mm2: 0.0, hanging_reach_mm: 0.0 }],
             support_mm3: Some(61.0),
             sampled: false,
+            least: None,
         };
         let base = Overhang { body: Some("base".into()), up: [0.0, 0.0, 1.0], declared: false, unsupported_mm2: 0.0, face_count: 0, faces: Vec::new(), bridges: Vec::new(), support_mm3: None, ..lid.clone() };
         let mut clean = snapshot();
@@ -985,7 +1075,8 @@ mod tests {
         assert_eq!(check.flagged.len(), 1);
         let f = &check.flagged[0];
         assert_eq!((f.kind, f.body.as_deref(), f.unsupported_mm2), ("overhang", Some("lid"), Some(214.3)));
-        assert_eq!(f.what, "body `lid` printed up -z: 214.3 mm² faces down at or under 45° on 9 faces, worst 0° on `lip` (186.2 mm², spanning 1.5 mm, 12 mm up); bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
+        assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down at or under 45° on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
+        assert_eq!(f.fix, "no axis leaves less facing down than this one; or split the body at that ceiling, 12 mm up, so each half prints flat side down; or plan support there and tell the user it needs it. This is the geometry, not a verdict on the printer");
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
         assert_eq!(names, [("lid", "-z", true), ("base", "+z", false)]);
         assert_eq!(up_name([0.0, 0.6, 0.8]), "[0, 0.6, 0.8]");
@@ -1091,7 +1182,55 @@ mod tests {
             bridges: Vec::new(),
             support_mm3: None,
             sampled: false,
+            least: None,
         }
+    }
+
+    /// A stem's pocket ceiling, bridged wall to wall but for a bore and a wire
+    /// channel cut up through it: it is named by the pocket, not by the tag
+    /// the whole body wears, said to be cut through, and read before the thin
+    /// wall beside it. No axis does better, so the fix is to split it there.
+    /// A clean bridge keeps its place after the walls, and one that another
+    /// axis clears is told to turn.
+    #[test]
+    fn a_ceiling_cut_through_is_read_first_and_named_by_its_own_feature() {
+        use parcad_occt::protocol::{Bridge, OverhangFace, Turned};
+        let extent = |tag: &str, faces: usize| crate::TagExtent { tag: tag.into(), bounds_min: [0.0; 3], bounds_max: [0.0; 3], size: [0.0; 3], center: [0.0; 3], faces, nodes: 1 };
+        let mut part = snapshot();
+        part.collisions.clear();
+        part.tag_extents = vec![extent("stem", 78), extent("module_pocket", 6), extent("bore", 2)];
+        let tags = vec!["stem".to_string(), "module_pocket".to_string()];
+        let at = [0.3, 5.3, 3.0];
+        let ceiling = OverhangFace { tag: Some("stem".into()), tags: tags.clone(), surface: "plane".into(), angle_deg: 0.0, exact: true, area_mm2: 226.0, at, span_mm: 18.1, height_mm: 3.0 };
+        let bridge = |hanging_mm2: f64, hanging_reach_mm: f64| Bridge { tag: Some("stem".into()), span_mm: 14.8, drop_mm: 3.0, at, sides: 5, tags: tags.clone(), hanging_mm2, hanging_reach_mm };
+        let stem = |bridge: Bridge, least: Option<Turned>| Overhang { unsupported_mm2: 337.4, face_count: 11, faces: vec![ceiling.clone()], bridges: vec![bridge], least, ..as_drawn() };
+        let wall = || sweep_of(vec![ThicknessSample { tags: vec!["stem".into(), "bore".into()], ..sample(ThinKind::Wall, 0.6, ("stem", "stem"), None) }]);
+
+        let check = judge(&part, &[stem(bridge(96.04, 7.31), None)], &[], &mut wall()).unwrap().unwrap();
+        let kinds: Vec<&str> = check.flagged.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, ["overhang", "thin"], "the ceiling on air before the wall a nozzle lays");
+        let f = &check.flagged[0];
+        assert_eq!(
+            f.what,
+            "a 226 mm² ceiling on `module_pocket`, 3 mm over the bed, is cut through where it would bridge 14.8 mm: laid the best way 96 mm² of it \
+             still hangs, on strands up to 7.3 mm long that end at a hole, a slot or an open edge; body `part` printed up +z (as drawn) has 337.4 mm² \
+             facing down at or under 45° on 11 faces"
+        );
+        assert!(f.fix.starts_with("no axis leaves less facing down than this one; or split the body at that ceiling, 3 mm up,"), "{}", f.fix);
+        assert_eq!(check.flagged[1].between.as_ref().unwrap()[0], "`bore`", "the wall is named by the feature, too");
+        let body = serde_json::to_value(&check.bodies[0]).unwrap();
+        assert_eq!((&body["bridges"][0]["tag"], &body["bridges"][0]["hanging_mm2"], &body["bridges"][0]["hanging_reach_mm"]), (&serde_json::json!("module_pocket"), &serde_json::json!(96.0), &serde_json::json!(7.3)));
+
+        let turn = Turned { up: [0.0, 0.0, -1.0], unsupported_mm2: 0.0, bed_mm2: 615.0 };
+        let check = judge(&part, &[stem(bridge(0.0, 0.0), Some(turn))], &[], &mut wall()).unwrap().unwrap();
+        let kinds: Vec<&str> = check.flagged.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, ["thin", "overhang"], "a ceiling that bridges whole waits its turn");
+        let f = &check.flagged[1];
+        assert!(f.what.starts_with("a 226 mm² ceiling on `module_pocket`, 3 mm over the bed, bridges 14.8 mm from wall to wall; "), "{}", f.what);
+        assert!(f.fix.starts_with("turn it: .printedUp(\"-z\") leaves nothing facing down, on a 615 mm² bed; or split it where it overhangs;"), "{}", f.fix);
+        let body = serde_json::to_value(&check.bodies[0]).unwrap();
+        assert!(body["bridges"][0].get("hanging_mm2").is_none(), "{body}");
+        assert!(check.note.contains("`flagged` may not print as drawn") && !check.note.contains("prints and"), "{}", check.note);
     }
 
     /// Plywood is not a print. A board cut from a sheet keeps its 45° bevel

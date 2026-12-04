@@ -2930,7 +2930,7 @@ pub(crate) mod tests {
         let feather = parcad_evaluation::PrintFinding {
             kind: "thin",
             what: "material thins to 0 mm where `cable` meets `slot` at 15.0°, at [0, -13.768, 2]".into(),
-            fix: "",
+            fix: String::new(),
             body: None,
             thickness_mm: Some(0.0),
             thin_kind: Some("feather"),

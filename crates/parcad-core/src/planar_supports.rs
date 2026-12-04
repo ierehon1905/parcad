@@ -172,6 +172,85 @@ pub fn shortest_crossing(point: P2, segments: &[[P2; 2]]) -> Option<f64> {
     best.is_finite().then_some(best)
 }
 
+/// What of an outline's inside no straight strand along `direction` carries
+/// from one support to another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hanging {
+    /// The area whose strand ends on an edge that is not a support.
+    pub area: f64,
+    /// The longest such strand: how far material is laid from its one support,
+    /// or between two edges that are neither.
+    pub reach: f64,
+}
+
+/// Lay `strands` parallel strands along `direction`, a unit vector, across the
+/// inside of `outline` — closed loops, a hole being a loop inside another, each
+/// segment a support or not — and measure the ones a hole, a slot or a free edge
+/// stops short of a support. A strand between two supports is a bridge; any other
+/// is laid on air at one end. The area is a midpoint sum over the strands.
+pub fn hanging(outline: &[([P2; 2], bool)], direction: P2, strands: usize) -> Hanging {
+    let across = |p: P2| wedge(direction, p);
+    let (lo, hi) = outline
+        .iter()
+        .flat_map(|(segment, _)| segment.iter().map(|p| across(*p)))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| (lo.min(c), hi.max(c)));
+    let mut found = Hanging { area: 0.0, reach: 0.0 };
+    if strands == 0 || hi <= lo {
+        return found;
+    }
+    let pitch = (hi - lo) / strands as f64;
+    let mut met: Vec<(f64, bool)> = Vec::new();
+    for k in 0..strands {
+        let level = lo + (k as f64 + 0.5) * pitch;
+        met.clear();
+        for &([a, b], support) in outline {
+            let (ca, cb) = (across(a), across(b));
+            if (ca <= level) != (cb <= level) {
+                let t = (level - ca) / (cb - ca);
+                met.push((dot(a, direction) + t * dot(minus(b, a), direction), support));
+            }
+        }
+        met.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for pair in met.chunks_exact(2) {
+            let length = pair[1].0 - pair[0].0;
+            if !(pair[0].1 && pair[1].1) {
+                found.area += length * pitch;
+                found.reach = found.reach.max(length);
+            }
+        }
+    }
+    found
+}
+
+/// How many directions [`least_hanging`] tries: 2° apart.
+const DIRECTIONS: usize = 90;
+/// How many strands it lays to rank the directions, and how many of the best
+/// it then measures in full.
+const COARSE_STRANDS: usize = 128;
+const FINALISTS: usize = 3;
+
+/// The strand direction that leaves the least of `outline` hanging, of
+/// `DIRECTIONS` evenly round the half turn, and what it leaves, measured on
+/// `strands` strands: laid the best of those ways, this much still ends short
+/// of a support.
+pub fn least_hanging(outline: &[([P2; 2], bool)], strands: usize) -> (Hanging, P2) {
+    let direction = |k: usize| {
+        let (sin, cos) = (k as f64 * std::f64::consts::PI / DIRECTIONS as f64).sin_cos();
+        [cos, sin]
+    };
+    if outline.iter().all(|(_, support)| *support) {
+        return (Hanging { area: 0.0, reach: 0.0 }, direction(0));
+    }
+    let mut ranked: Vec<(f64, usize)> = (0..DIRECTIONS).map(|k| (hanging(outline, direction(k), COARSE_STRANDS).area, k)).collect();
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ranked
+        .iter()
+        .take(FINALISTS)
+        .map(|&(_, k)| (hanging(outline, direction(k), strands), direction(k)))
+        .min_by(|a, b| a.0.area.total_cmp(&b.0.area))
+        .unwrap_or((Hanging { area: 0.0, reach: 0.0 }, direction(0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +350,80 @@ mod tests {
         assert!(contains(&convex_hull(&posts.iter().flatten().copied().collect::<Vec<_>>()), [0.0, 0.0], 0.01));
         assert_eq!(shortest_crossing([0.0, 0.0], &posts), None);
         assert_eq!(shortest_crossing([0.0, 0.0], &[]), None);
+    }
+
+    fn ring(points: &[P2], support: bool) -> Vec<([P2; 2], bool)> {
+        let mut closed = points.to_vec();
+        closed.push(points[0]);
+        polyline(&closed).into_iter().map(|segment| (segment, support)).collect()
+    }
+
+    fn circle(radius: f64, sides: usize) -> Vec<P2> {
+        (0..sides)
+            .map(|k| {
+                let a = k as f64 * std::f64::consts::TAU / sides as f64;
+                [radius * a.cos(), radius * a.sin()]
+            })
+            .collect()
+    }
+
+    /// A slot's ceiling 12 across and 30 long: walls along its two long sides,
+    /// open at both ends. Strands across it rest on both walls; strands along
+    /// it rest on neither.
+    #[test]
+    fn a_strand_between_two_walls_does_not_hang_and_one_along_them_does() {
+        let ceiling: Vec<([P2; 2], bool)> = [
+            ([[0.0, 0.0], [30.0, 0.0]], true),
+            ([[30.0, 0.0], [30.0, 12.0]], false),
+            ([[30.0, 12.0], [0.0, 12.0]], true),
+            ([[0.0, 12.0], [0.0, 0.0]], false),
+        ]
+        .to_vec();
+        assert_eq!(hanging(&ceiling, [0.0, 1.0], 256), Hanging { area: 0.0, reach: 0.0 });
+        let along = hanging(&ceiling, [1.0, 0.0], 256);
+        assert!((along.area - 360.0).abs() < 1e-9 && (along.reach - 30.0).abs() < 1e-9, "{along:?}");
+        let (least, direction) = least_hanging(&ceiling, 256);
+        assert!(least.area == 0.0 && direction[0].abs() < 1e-9, "{least:?} along {direction:?}");
+    }
+
+    /// A counterbore's ceiling, Ø8 round a Ø4 hole: every strand that would
+    /// cross the hole stops at it, over the strip the hole's width less the
+    /// hole. The longest is the one that grazes the hole, √12 from the wall.
+    #[test]
+    fn a_hole_through_a_ceiling_leaves_the_strands_that_met_it_hanging() {
+        let mut ceiling = ring(&circle(4.0, 720), true);
+        ceiling.extend(ring(&circle(2.0, 720), false));
+        let found = hanging(&ceiling, [1.0, 0.0], 2048);
+        let strip = 2.0 * (2.0 * 12f64.sqrt() + 16.0 * 0.5f64.asin());
+        let want = strip - std::f64::consts::PI * 4.0;
+        assert!((found.area - want).abs() < 0.02, "{} against {want}", found.area);
+        assert!(found.reach < 12f64.sqrt() && found.reach > 12f64.sqrt() - 0.1, "{found:?}");
+    }
+
+    /// A 16 x 18 ceiling on three walls, open along its top edge, with a slot 2
+    /// wide cut from its middle out through the left wall: the strands the slot
+    /// crosses end in it.
+    #[test]
+    fn a_slot_cut_to_the_edge_leaves_what_it_crosses_hanging() {
+        let ceiling: Vec<([P2; 2], bool)> = [
+            ([[0.0, 0.0], [16.0, 0.0]], true),
+            ([[16.0, 0.0], [16.0, 18.0]], true),
+            ([[16.0, 18.0], [0.0, 18.0]], false),
+            ([[0.0, 18.0], [0.0, 10.0]], true),
+            ([[0.0, 10.0], [8.0, 10.0]], false),
+            ([[8.0, 10.0], [8.0, 8.0]], false),
+            ([[8.0, 8.0], [0.0, 8.0]], false),
+            ([[0.0, 8.0], [0.0, 0.0]], true),
+        ]
+        .to_vec();
+        // Across, wall to wall: only the 2 mm band the slot is in hangs, 8 long.
+        let across = hanging(&ceiling, [1.0, 0.0], 1800);
+        assert!((across.area - 16.0).abs() < 1e-6 && (across.reach - 8.0).abs() < 1e-9, "{across:?}");
+        // Towards the open edge everything hangs but the slot itself.
+        let towards = hanging(&ceiling, [0.0, 1.0], 1600);
+        assert!((towards.area - (16.0 * 18.0 - 16.0)).abs() < 1e-6 && (towards.reach - 18.0).abs() < 1e-9, "{towards:?}");
+        // No direction does better than wall to wall.
+        let (least, direction) = least_hanging(&ceiling, 1800);
+        assert!((least.area - 16.0).abs() < 1e-6 && direction[1].abs() < 1e-9, "{least:?} along {direction:?}");
     }
 }

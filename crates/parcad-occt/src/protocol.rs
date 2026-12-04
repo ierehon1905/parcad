@@ -743,12 +743,29 @@ pub struct Overhang {
     /// Some face here is curved, so its angle and area are read off the
     /// mesh, to its deflection.
     pub sampled: bool,
+    /// The one of ±x, ±y, ±z that leaves the least facing down, when that is
+    /// less than this orientation leaves. Absent with something overhanging
+    /// says no axis does better.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub least: Option<Turned>,
+}
+
+/// A body turned to print up another axis: what would face down, and what
+/// it would stand on. Read off the same mesh; no ceiling is looked under.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Turned {
+    pub up: [f64; 3],
+    pub unsupported_mm2: f64,
+    pub bed_mm2: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OverhangFace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    /// Every tag the face carries, nearest first, as [`FaceSummary::tags`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// `plane`, `cylinder`, `cone`, `sphere`, `torus`, `nurbs`.
     pub surface: String,
     /// The face's angle to the bed: 0° a ceiling, 90° a wall; for a curved
@@ -777,6 +794,18 @@ pub struct Bridge {
     pub at: [f64; 3],
     /// How many of its boundary edges have a wall going down beside them.
     pub sides: usize,
+    /// Every tag the ceiling carries, nearest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// What of the ceiling no straight strand carries from one wall to
+    /// another, mm², laid the way that leaves the least: a hole, a slot or
+    /// a free edge stops it first. 0 is a ceiling that bridges whole.
+    /// The best of the directions `planar_supports::least_hanging` tries.
+    #[serde(default)]
+    pub hanging_mm2: f64,
+    /// The longest such strand laid that way, mm.
+    #[serde(default)]
+    pub hanging_reach_mm: f64,
 }
 
 /// One treatment's resolved edges, keyed by its intent-graph node.

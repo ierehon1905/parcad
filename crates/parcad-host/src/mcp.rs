@@ -1775,8 +1775,8 @@ Before modelling, write the request's numbers as checks: [...] (read_docs dsl, C
 { feature: { tag: \"notch\", center: [0, 21, 0] } }; a hinge or drawer in motion: \
 { turns: { body, about, at, degrees }, clearOf, atLeast }. \
 Every reply opens with verdicts: those checks, then print_check (pieces, walls, \
-overhang). A part is done when its checks pass and print_check is clean or each flag has a \
-reason.\n\n\
+overhang). A part is done when its checks pass and print_check passes or the user is told \
+each flag.\n\n\
 Start from read_docs: `dsl` is the language; `gaps` and `gotchas` what it refuses and gets \
 wrong. A name is a path: 'Mounts/bracket'.";
 
@@ -3010,7 +3010,7 @@ mod tests {
         assert!(instructions(Screen::Tab).contains("ParCAD web"));
         assert!(!instructions(Screen::Tab).contains("`markdown`"), "a tab has no file to point at");
         // docs/NEXT.md, item 1: the weakest layer, and one line.
-        assert!(instructions(Screen::App).contains("A part is done when its checks pass and print_check is clean or each flag has a reason"));
+        assert!(instructions(Screen::App).contains("A part is done when its checks pass and print_check passes or the user is told each flag."));
         assert!(instructions(Screen::App).contains("Before modelling, write the request's numbers as checks"));
     }
 
