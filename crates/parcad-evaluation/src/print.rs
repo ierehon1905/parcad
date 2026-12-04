@@ -304,7 +304,7 @@ impl BodyPrint {
         let turn = match &self.turned {
             Some(t) if t.unsupported_mm2 <= 0.0 => format!("turn it: .printedUp(\"{}\") leaves nothing facing down, on a {} mm² bed", t.up, t.bed_mm2),
             Some(t) => format!("turned, .printedUp(\"{}\") leaves {} mm² facing down on a {} mm² bed", t.up, t.unsupported_mm2, t.bed_mm2),
-            None => "no axis leaves less facing down than this one".to_string(),
+            None => "no axis it can stand on leaves less facing down".to_string(),
         };
         let split = match self.open_ceiling() {
             Some(f) => format!("split the body at that ceiling, {} mm up, so each half prints flat side down", f.height_mm),
@@ -1108,7 +1108,7 @@ mod tests {
         assert_eq!(f.faces, [7, 3], "the faces a window lights, the one it opens with first");
         assert!(Verdicts { print_check: Some(check.clone()), ..Verdicts::default() }.unlit().print_check.unwrap().flagged[0].faces.is_empty());
         assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down at or under 45° on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
-        assert_eq!(f.fix, "no axis leaves less facing down than this one; or split the body at that ceiling, 12 mm up, so each half prints flat side down; or plan support there and tell the user it needs it. This is the geometry, not a verdict on the printer");
+        assert_eq!(f.fix, "no axis it can stand on leaves less facing down; or split the body at that ceiling, 12 mm up, so each half prints flat side down; or plan support there and tell the user it needs it. This is the geometry, not a verdict on the printer");
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
         assert_eq!(names, [("lid", "-z", true), ("base", "+z", false)]);
         assert_eq!(up_name([0.0, 0.6, 0.8]), "[0, 0.6, 0.8]");
@@ -1249,7 +1249,7 @@ mod tests {
              still hangs, on strands up to 7.3 mm long that end at a hole, a slot or an open edge; body `part` printed up +z (as drawn) has 337.4 mm² \
              facing down at or under 45° on 11 faces"
         );
-        assert!(f.fix.starts_with("no axis leaves less facing down than this one; or split the body at that ceiling, 3 mm up,"), "{}", f.fix);
+        assert!(f.fix.starts_with("no axis it can stand on leaves less facing down; or split the body at that ceiling, 3 mm up,"), "{}", f.fix);
         assert_eq!(check.flagged[1].between.as_ref().unwrap()[0], "`bore`", "the wall is named by the feature, too");
         let body = serde_json::to_value(&check.bodies[0]).unwrap();
         assert_eq!((&body["bridges"][0]["tag"], &body["bridges"][0]["hanging_mm2"], &body["bridges"][0]["hanging_reach_mm"]), (&serde_json::json!("module_pocket"), &serde_json::json!(96.0), &serde_json::json!(7.3)));

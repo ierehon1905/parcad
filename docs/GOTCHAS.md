@@ -497,7 +497,10 @@ Nothing was unmeasured. Five things were said wrongly, and each is held now:
   it; `print::telling` picks the tag the fewest faces carry.
 - **The fix is measured.** The same mesh is read up the other five axes
   (`Overhang::least`): `.printedUp("-z")` when one leaves less facing down, and
-  "no axis leaves less: split the body at that ceiling" when none does.
+  "no axis it can stand on leaves less: split the body at that ceiling" when
+  none does. An axis counts only if the body rests on a tenth of its footprint
+  that way up: the first version told a Ø32 disc to print on its rim, 44 mm²
+  less facing down on a 0 mm² bed.
 
 The done rule changed with it: a part is done when `print_check` passes or the
 user is told each flag, the first with its fix, once. Whether a model reads it

@@ -748,8 +748,9 @@ pub struct Overhang {
     /// mesh, to its deflection.
     pub sampled: bool,
     /// The one of ±x, ±y, ±z that leaves the least facing down, when that is
-    /// less than this orientation leaves. Absent with something overhanging
-    /// says no axis does better.
+    /// less than this orientation leaves and the body rests on a tenth of
+    /// its footprint that way up. Absent with something overhanging says no
+    /// axis it can stand on does better.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub least: Option<Turned>,
 }
