@@ -121,6 +121,11 @@ pub struct BodyPrint {
     #[serde(skip)]
     #[schemars(skip)]
     turned: Option<TurnedReport>,
+    /// Every overhanging face by its number in the part, largest first: the
+    /// flag's `faces`.
+    #[serde(skip)]
+    #[schemars(skip)]
+    down_faces: Vec<u32>,
     /// What a support prism under every overhanging face down to the bed
     /// would hold, mm³, exact on planes; absent when nothing overhangs, too
     /// many faces do, or a curved face is among them.
@@ -235,6 +240,7 @@ impl BodyPrint {
                 })
                 .collect(),
             turned: o.least.as_ref().map(|t| TurnedReport { up: up_name(t.up), unsupported_mm2: round_mm(t.unsupported_mm2), bed_mm2: round_mm(t.bed_mm2) }),
+            down_faces: o.down_faces.clone(),
             support_mm3: o.support_mm3.map(round_mm),
             sampled: o.sampled,
         }
@@ -328,6 +334,7 @@ impl BodyPrint {
             opposite: None,
             between: None,
             pieces: Vec::new(),
+            faces: self.down_faces.clone(),
         })
     }
 }
@@ -369,6 +376,12 @@ pub struct PrintFinding {
     /// For `pieces`: each piece, largest first, the first `PIECES_LISTED`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pieces: Vec<PieceReport>,
+    /// For `overhang`: the faces it is about by their number in the part,
+    /// the one `what` opens with first. For a window to light; a tool reply
+    /// drops it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(skip)]
+    pub faces: Vec<u32>,
 }
 
 /// One free-standing piece of a printed body, off the mesh, to its
@@ -555,6 +568,7 @@ impl PrintFinding {
             opposite: None,
             between: None,
             pieces: body.pieces.iter().take(PIECES_LISTED).cloned().collect(),
+            faces: Vec::new(),
         }
     }
 
@@ -587,6 +601,7 @@ impl PrintFinding {
             opposite: None,
             between: None,
             pieces: Vec::new(),
+            faces: Vec::new(),
         })
     }
 
@@ -639,6 +654,7 @@ impl PrintFinding {
             opposite: Some(round_point(sample.opposite)),
             between: Some([a, b]),
             pieces: Vec::new(),
+            faces: Vec::new(),
         }
     }
 
@@ -659,6 +675,7 @@ impl PrintFinding {
             opposite: None,
             between: None,
             pieces: Vec::new(),
+            faces: Vec::new(),
         }
     }
 
@@ -680,6 +697,7 @@ impl PrintFinding {
             opposite: None,
             between: Some([c.cut.clone(), c.feature.clone()]),
             pieces: Vec::new(),
+            faces: Vec::new(),
         }
     }
 }
@@ -888,6 +906,17 @@ pub struct Verdicts {
 }
 
 impl Verdicts {
+    /// These for a reader with no part in front of it: each finding without
+    /// the faces a window lights.
+    pub fn unlit(mut self) -> Self {
+        for print in &mut self.print_check {
+            for finding in print.failed.iter_mut().chain(&mut print.flagged) {
+                finding.faces.clear();
+            }
+        }
+        self
+    }
+
     /// Every verdict that fails, as one sentence each: the check and its
     /// measurement, or the print finding and where.
     pub fn failing(&self) -> Vec<String> {
@@ -1062,6 +1091,7 @@ mod tests {
                 span_mm: 1.5,
                 height_mm: 12.0,
             }],
+            down_faces: vec![7, 3],
             bridges: vec![Bridge { tag: Some("slot".into()), span_mm: 12.4, drop_mm: 7.4, at: [2.5, -29.9, 7.4], sides: 2, tags: Vec::new(), hanging_mm2: 0.0, hanging_reach_mm: 0.0 }],
             support_mm3: Some(61.0),
             sampled: false,
@@ -1075,6 +1105,8 @@ mod tests {
         assert_eq!(check.flagged.len(), 1);
         let f = &check.flagged[0];
         assert_eq!((f.kind, f.body.as_deref(), f.unsupported_mm2), ("overhang", Some("lid"), Some(214.3)));
+        assert_eq!(f.faces, [7, 3], "the faces a window lights, the one it opens with first");
+        assert!(Verdicts { print_check: Some(check.clone()), ..Verdicts::default() }.unlit().print_check.unwrap().flagged[0].faces.is_empty());
         assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down at or under 45° on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
         assert_eq!(f.fix, "no axis leaves less facing down than this one; or split the body at that ceiling, 12 mm up, so each half prints flat side down; or plan support there and tell the user it needs it. This is the geometry, not a verdict on the printer");
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
@@ -1179,6 +1211,7 @@ mod tests {
             unsupported_mm2: 0.0,
             face_count: 0,
             faces: Vec::new(),
+            down_faces: Vec::new(),
             bridges: Vec::new(),
             support_mm3: None,
             sampled: false,

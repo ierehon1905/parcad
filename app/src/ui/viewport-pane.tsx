@@ -18,6 +18,7 @@
 import { useEffect, useRef } from "preact/hooks";
 
 import * as engine from "../engine";
+import * as flagged from "../flagged";
 import * as madeBy from "../made-by";
 import * as S from "../state";
 import { Viewport } from "../viewport";
@@ -59,8 +60,10 @@ export function ViewportPane() {
     S.viewportRef.current = viewport;
     // Handle for poking at the scene from the console during development.
     (window as unknown as Record<string, unknown>).__viewport = viewport;
+    const stopFlagged = flagged.watch();
 
     return () => {
+      stopFlagged();
       viewport.dispose();
       S.viewportRef.current = undefined;
     };

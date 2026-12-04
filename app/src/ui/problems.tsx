@@ -21,6 +21,7 @@
 
 import type { ComponentChildren } from "preact";
 import * as engine from "../engine";
+import * as flagged from "../flagged";
 import { fmt } from "../engine";
 import * as S from "../state";
 import type { PrintFinding } from "../state";
@@ -28,6 +29,7 @@ import type { PrintFinding } from "../state";
 type Snapshot = NonNullable<typeof S.snapshot.value>;
 type Body = NonNullable<Snapshot["named_bodies"]>[number];
 type Pair = NonNullable<Snapshot["between_bodies"]>[number];
+type Printed = NonNullable<NonNullable<Snapshot["print_check"]>["bodies"]>[number];
 
 /** Clear pairs listed under Measured, tightest first. */
 const CLOSEST_LISTED = 3;
@@ -41,6 +43,8 @@ export interface Problem {
   tone: "bad" | "note";
   /** What pointing at it singles out in the view. */
   bodies: string[];
+  /** The faces it is about, lit on the part while the pointer is here; a click holds them. */
+  faces?: number[];
   text: ComponentChildren;
 }
 
@@ -113,11 +117,20 @@ function PendingRow({ pending }: { pending: S.Pending }) {
 }
 
 function ProblemRow({ problem }: { problem: Problem }) {
+  const flag = problem.faces?.length ? { key: problem.key, faces: problem.faces } : undefined;
+  const isHeld = flag !== undefined && flagged.held.value?.key === flag.key;
   return (
     <li
-      class="flex items-baseline gap-2.5 px-4 py-1.5 hover:bg-panel-2"
-      onMouseEnter={() => engine.focusBodies(problem.bodies)}
-      onMouseLeave={() => engine.focusBodies([])}
+      class={`flex items-baseline gap-2.5 px-4 py-1.5 hover:bg-panel-2 ${flag ? "cursor-pointer" : ""} ${isHeld ? "bg-panel-2" : ""}`}
+      onMouseEnter={() => {
+        engine.focusBodies(problem.bodies);
+        flagged.point(flag);
+      }}
+      onMouseLeave={() => {
+        engine.focusBodies([]);
+        flagged.point(undefined);
+      }}
+      onClick={flag && (() => flagged.toggle(flag))}
     >
       <span class={`shrink-0 size-2 rounded-full translate-y-[-1px] ${problem.tone === "bad" ? "bg-bad" : "bg-note"}`} />
       <span class="text-ink">{problem.text}</span>
@@ -245,18 +258,20 @@ function findings(snapshot: Snapshot): Problem[] {
     key: `finding/${f.kind}/${i}`,
     tone: "note",
     bodies: [...(named && f.body ? [f.body] : []), ...(f.between ?? [])],
+    faces: f.faces,
     text: (
       <FindingText
         finding={f}
         named={named}
         pieces={snapshot.named_bodies?.find((body) => body.name === f.body)?.pieces}
+        printed={snapshot.print_check?.bodies?.find((body) => body.body === f.body)}
       />
     ),
   }));
 }
 
 /** One flagged finding: its kind, where, and its own number. */
-function FindingText({ finding: f, pieces, named }: { finding: PrintFinding; pieces?: number; named: boolean }) {
+function FindingText({ finding: f, pieces, named, printed }: { finding: PrintFinding; pieces?: number; named: boolean; printed?: Printed }) {
   const where = named && f.body ? ` in ${f.body}` : "";
   switch (f.kind) {
     case "thin":
@@ -279,7 +294,20 @@ function FindingText({ finding: f, pieces, named }: { finding: PrintFinding; pie
           {where}
         </>
       );
-    case "overhang":
+    case "overhang": {
+      // The face the finding opens with, and its bridge: the host lists both largest first.
+      const most = printed?.overhangs?.[0];
+      const bridge = most && printed?.bridges?.find((b) => b.at.every((x, i) => x === most.at[i]));
+      const on = most && (most.tag ? <Code>{most.tag}</Code> : `a ${most.surface}`);
+      if (most && bridge?.hanging_mm2) {
+        return (
+          <>
+            Ceiling on {on}
+            {where}: <Strong>{fmt(bridge.hanging_mm2)}</Strong> of <Strong>{fmt(most.area_mm2)}</Strong> mm² hangs in the air,{" "}
+            <Strong>{fmt(most.height_mm)}</Strong> mm over the bed
+          </>
+        );
+      }
       return (
         <>
           Overhang{where}
@@ -288,8 +316,14 @@ function FindingText({ finding: f, pieces, named }: { finding: PrintFinding; pie
               : <Strong>{fmt(f.unsupported_mm2)}</Strong> mm² faces down
             </>
           )}
+          {most && (
+            <>
+              , <Strong>{fmt(most.area_mm2)}</Strong> on {on} <Strong>{fmt(most.height_mm)}</Strong> mm over the bed
+            </>
+          )}
         </>
       );
+    }
     case "pieces":
       return (
         <>

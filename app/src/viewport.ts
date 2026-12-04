@@ -220,13 +220,26 @@ const goldHex = () => Number.parseInt(gold().slice(1), 16);
  * `--color-accent`, read the way `gold` is. What a line of the script made is
  * drawn in it: gold vanishes on a part's own warm colours, the accent does not.
  */
-let accentCache: string | undefined;
-function accentHex(): number {
-  accentCache ??= getComputedStyle(document.documentElement).getPropertyValue("--color-accent").trim();
-  if (!/^#[0-9a-f]{6}$/i.test(accentCache)) {
-    throw new Error(`--color-accent read as ${accentCache || "nothing"}; the viewport takes it from @theme in app/src/style.css.`);
+const accentHex = () => tokenHex("--color-accent");
+
+/** What every patch drawn over the part's own faces shares. */
+type PatchLook = Pick<THREE.MaterialParameters, "polygonOffset" | "polygonOffsetFactor" | "polygonOffsetUnits" | "side" | "clippingPlanes" | "depthWrite">;
+
+/** `--color-note`: what the print check flags, the colour its row wears in Problems. */
+const noteHex = () => tokenHex("--color-note");
+
+const tokenCache = new Map<string, number>();
+function tokenHex(token: string): number {
+  let hex = tokenCache.get(token);
+  if (hex === undefined) {
+    const read = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+    if (!/^#[0-9a-f]{6}$/i.test(read)) {
+      throw new Error(`${token} read as ${read || "nothing"}; the viewport takes it from @theme in app/src/style.css.`);
+    }
+    hex = Number.parseInt(read.slice(1), 16);
+    tokenCache.set(token, hex);
   }
-  return Number.parseInt(accentCache.slice(1), 16);
+  return hex;
 }
 
 
@@ -309,6 +322,8 @@ export class Viewport {
   private faceHighlight?: THREE.Mesh;
   /** Faces drawn in the accent, one patch per body: what a line of the script made. */
   private litFaces: THREE.Mesh[] = [];
+  /** Faces a problem is about, in the note colour; see `setFlaggedFaces`. */
+  private flaggedFaces: THREE.Mesh[] = [];
   /** The face under the pointer, edges or not; see `onPoint`. */
   private pointedFace?: number;
   private hoveredVertex?: THREE.Points;
@@ -901,63 +916,90 @@ export class Viewport {
    * named clears it.
    */
   setLitFaces(made: Iterable<number> = [], shaped: Iterable<number> = []) {
-    for (const mesh of this.litFaces) {
+    this.unpatch(this.litFaces);
+    // Made: the faces in the accent and shaded like the part, so a warm part's
+    // own colour does not mix into it. Shaped: a faint wash over what is there.
+    this.litFaces = [
+      ...this.patchOver(made, 0.5, (common) => new THREE.MeshStandardMaterial({ ...common, color: accentHex(), roughness: 0.6, metalness: 0 })),
+      ...this.patchOver(shaped, 3, (common) => new THREE.MeshBasicMaterial({ ...common, color: accentHex(), transparent: true, opacity: 0.22 })),
+    ];
+    this.wake();
+  }
+
+  /**
+   * Draw the faces a problem is about in the note colour: `first` plainly,
+   * `rest` faintly, and both again through the part, since what a print check
+   * flags is as often underneath as on top. Nothing named clears it.
+   */
+  setFlaggedFaces(first: Iterable<number> = [], rest: Iterable<number> = []) {
+    this.unpatch(this.flaggedFaces);
+    const through = (opacity: number) => (common: PatchLook) =>
+      new THREE.MeshBasicMaterial({ ...common, color: noteHex(), transparent: true, opacity, depthTest: false });
+    this.flaggedFaces = [
+      ...this.patchOver(first, 0.5, (common) => new THREE.MeshStandardMaterial({ ...common, color: noteHex(), roughness: 0.6, metalness: 0 })),
+      ...this.patchOver(rest, 3, (common) => new THREE.MeshBasicMaterial({ ...common, color: noteHex(), transparent: true, opacity: 0.3 })),
+      ...this.patchOver(first, 4, through(0.34)),
+      ...this.patchOver(rest, 4, through(0.12)),
+    ];
+    this.wake();
+  }
+
+  private unpatch(patches: THREE.Mesh[]) {
+    for (const mesh of patches) {
       mesh.parent?.remove(mesh);
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
     }
-    this.litFaces = [];
+  }
+
+  /** One mesh per body over `faces`, sharing the body's own vertices. */
+  private patchOver(faces: Iterable<number>, renderOrder: number, material: (common: PatchLook) => THREE.Material): THREE.Mesh[] {
     const runs = new Map(this.faceRuns.map((run) => [run.face, run]));
-    for (const [faces, faint] of [[made, false], [shaped, true]] as const) {
-      const byBody = new Map<DrawnBody, FaceRun[]>();
-      for (const face of faces) {
-        const run = runs.get(face);
-        const body = run && this.bodyOf(run.start);
-        if (!run || !body) continue;
-        byBody.set(body, [...(byBody.get(body) ?? []), run]);
+    const byBody = new Map<DrawnBody, FaceRun[]>();
+    for (const face of faces) {
+      const run = runs.get(face);
+      const body = run && this.bodyOf(run.start);
+      if (!run || !body) continue;
+      byBody.set(body, [...(byBody.get(body) ?? []), run]);
+    }
+    const patches: THREE.Mesh[] = [];
+    for (const [body, bodyRuns] of byBody) {
+      const source = body.mesh.geometry;
+      const index = source.getIndex();
+      if (!index) continue;
+      const triangles = new Uint32Array(bodyRuns.reduce((n, run) => n + run.count * 3, 0));
+      let at = 0;
+      for (const run of bodyRuns) {
+        triangles.set(index.array.subarray(run.start * 3, (run.start + run.count) * 3), at);
+        at += run.count * 3;
       }
-      for (const [body, bodyRuns] of byBody) {
-        const source = body.mesh.geometry;
-        const index = source.getIndex();
-        if (!index) continue;
-        const triangles = new Uint32Array(bodyRuns.reduce((n, run) => n + run.count * 3, 0));
-        let at = 0;
-        for (const run of bodyRuns) {
-          triangles.set(index.array.subarray(run.start * 3, (run.start + run.count) * 3), at);
-          at += run.count * 3;
-        }
-        const patch = new THREE.BufferGeometry();
-        patch.setAttribute("position", source.getAttribute("position"));
-        patch.setAttribute("normal", source.getAttribute("normal"));
-        patch.setIndex(new THREE.BufferAttribute(triangles, 1));
-        const common = {
+      const patch = new THREE.BufferGeometry();
+      patch.setAttribute("position", source.getAttribute("position"));
+      patch.setAttribute("normal", source.getAttribute("normal"));
+      patch.setIndex(new THREE.BufferAttribute(triangles, 1));
+      const mesh = new THREE.Mesh(
+        patch,
+        material({
           // Coplanar with the faces it covers, as the hover patch is.
           polygonOffset: true,
           polygonOffsetFactor: -4,
           polygonOffsetUnits: -4,
           side: THREE.DoubleSide,
           clippingPlanes: this.clipPlanes.length > 0 ? this.clipPlanes : null,
-        };
-        // Made: the faces in the accent and shaded like the part, so a warm part's
-        // own colour does not mix into it. Shaped: a faint wash over what is there.
-        const mesh = new THREE.Mesh(
-          patch,
-          faint
-            ? new THREE.MeshBasicMaterial({ ...common, color: accentHex(), transparent: true, opacity: 0.22, depthWrite: false })
-            : new THREE.MeshStandardMaterial({ ...common, color: accentHex(), roughness: 0.6, metalness: 0, depthWrite: false }),
-        );
-        // Between the part (0) and its edges (1), writing no depth: an edge is sampled on the
-        // exact curve and the mesh is chords of it, so a patch drawn after the edges, or one
-        // they are tested against, hides them in dashes along the very edges that bound it.
-        mesh.renderOrder = faint ? 3 : 0.5;
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
-        mesh.raycast = () => {};
-        body.mesh.add(mesh);
-        this.litFaces.push(mesh);
-      }
+          depthWrite: false,
+        }),
+      );
+      // Between the part (0) and its edges (1), writing no depth: an edge is sampled on the
+      // exact curve and the mesh is chords of it, so a patch drawn after the edges, or one
+      // they are tested against, hides them in dashes along the very edges that bound it.
+      mesh.renderOrder = renderOrder;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.raycast = () => {};
+      body.mesh.add(mesh);
+      patches.push(mesh);
     }
-    this.wake();
+    return patches;
   }
 
   /** Replace the displayed part. */
@@ -1151,6 +1193,20 @@ export class Viewport {
     this.focus = names;
     this.dressFaint();
     this.wake();
+  }
+
+  /**
+   * Come round to face a surface whose outward normal is `normal`, keeping to
+   * the side the camera is already on: a ceiling is then seen from below and a
+   * little across, where it still reads as part of the part.
+   */
+  lookOnto(normal: readonly [number, number, number]) {
+    const n = new THREE.Vector3(...normal).normalize();
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const across = offset.addScaledVector(n, -offset.dot(n));
+    if (across.lengthSq() < 1e-9) across.set(n.y, n.z, n.x).addScaledVector(n, -across.dot(n));
+    const from = n.addScaledVector(across.normalize(), 0.7);
+    this.look([from.x, from.y, from.z]);
   }
 
   /**
@@ -1591,11 +1647,12 @@ export class Viewport {
     this.hoveredFace = undefined;
     this.faceHighlight = undefined;
     this.pointedFace = undefined;
-    for (const mesh of this.litFaces) {
+    for (const mesh of [...this.litFaces, ...this.flaggedFaces]) {
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
     }
     this.litFaces = [];
+    this.flaggedFaces = [];
     // The highlight lives on the scene, not in the part group, so it survives
     // the sweep below and has to be put away by hand.
     this.showEdgeHighlight(undefined);

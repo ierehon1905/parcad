@@ -1545,7 +1545,7 @@ pub struct Door {
 
 impl Door {
     pub fn of(evaluated: &Evaluated) -> Self {
-        Self { verdicts: evaluated.snapshot.verdicts.clone(), measuring: evaluated.measuring.clone() }
+        Self { verdicts: evaluated.snapshot.verdicts.clone().unlit(), measuring: evaluated.measuring.clone() }
     }
 
     /// Why `action` cannot judge the part yet: a verdict it stands on waits
@@ -2927,6 +2927,7 @@ pub(crate) mod tests {
             opposite: None,
             between: None,
             pieces: Vec::new(),
+            faces: Vec::new(),
         };
         let refused = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print(vec![feather.clone()], Vec::new())) }, measuring: Vec::new() };
         assert_eq!(

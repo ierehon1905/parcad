@@ -731,6 +731,10 @@ pub struct Overhang {
     /// How many faces carry any of it; `faces` lists the largest.
     pub face_count: usize,
     pub faces: Vec<OverhangFace>,
+    /// Every one of those faces, largest first, by its number among the
+    /// part's faces: what a window lights.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub down_faces: Vec<u32>,
     /// Ceilings a straight line through their middle crosses from one wall
     /// going down to another, with walls on every side of that middle. Three
     /// posts round the middle hold a ceiling that no such line crosses.
