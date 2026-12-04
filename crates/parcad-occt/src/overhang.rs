@@ -38,6 +38,9 @@ const LISTED: usize = 8;
 const HANGING_STRANDS: usize = 2048;
 /// Another axis is worth naming when it leaves this much less facing down.
 const TURN_GAIN_MM2: f64 = 1.0;
+/// And when the body would rest on at least this much of its footprint that
+/// way up: a disc on its rim leaves little facing down and stands on nothing.
+const TURN_STANDS_ON: f64 = 0.1;
 /// Past this many overhanging faces the support prism is not built: one
 /// prism, fuse and cut per face is a boolean the size of the part. Nor is it
 /// built when a curved face overhangs: a prism under a NURBS flank is a
@@ -251,12 +254,18 @@ pub fn overhang(
     }
 }
 
-/// What faces down at or under the threshold with `up` up, and what lies on
-/// the bed: the two sums [`overhang`] opens with, for an axis it was not
-/// asked about.
-fn facing_down(mesh: &Mesh, up: DVec3, threshold_deg: f64) -> (f64, f64) {
+/// What faces down at or under the threshold with `up` up, what lies on the
+/// bed, and the footprint the bounds give: the sums [`overhang`] opens with,
+/// for an axis it was not asked about.
+fn facing_down(mesh: &Mesh, up: DVec3, threshold_deg: f64) -> (f64, f64, f64) {
     let height = |p: DVec3| p.dot(up);
     let bed = mesh.vertices.iter().map(|v| height(*v)).fold(f64::INFINITY, f64::min);
+    let (u, v) = up.any_orthonormal_pair();
+    let (lo, hi) = mesh.vertices.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| {
+        let at = [p.dot(u), p.dot(v)];
+        ([lo[0].min(at[0]), lo[1].min(at[1])], [hi[0].max(at[0]), hi[1].max(at[1])])
+    });
+    let footprint = (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0);
     let (mut unsupported, mut on_bed) = (0.0, 0.0);
     for t in 0..mesh.indices.len() / 3 {
         let [i, j, k] = [mesh.indices[3 * t], mesh.indices[3 * t + 1], mesh.indices[3 * t + 2]];
@@ -279,18 +288,19 @@ fn facing_down(mesh: &Mesh, up: DVec3, threshold_deg: f64) -> (f64, f64) {
             unsupported += area;
         }
     }
-    (unsupported, on_bed)
+    (unsupported, on_bed, footprint)
 }
 
 /// The axis of the six that leaves the least facing down, when it beats
-/// `as_printed` by `TURN_GAIN_MM2`.
+/// `as_printed` by `TURN_GAIN_MM2` and the body stands on `TURN_STANDS_ON`
+/// of its footprint that way up.
 fn least_turned(mesh: &Mesh, up: DVec3, threshold_deg: f64, as_printed: f64) -> Option<Turned> {
     [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z]
         .into_iter()
         .filter(|axis| axis.dot(up) < 1.0 - 1e-9)
-        .map(|axis| {
-            let (unsupported_mm2, bed_mm2) = facing_down(mesh, axis, threshold_deg);
-            Turned { up: axis.to_array(), unsupported_mm2, bed_mm2 }
+        .filter_map(|axis| {
+            let (unsupported_mm2, bed_mm2, footprint) = facing_down(mesh, axis, threshold_deg);
+            (bed_mm2 >= TURN_STANDS_ON * footprint && bed_mm2 > 0.0).then_some(Turned { up: axis.to_array(), unsupported_mm2, bed_mm2 })
         })
         .filter(|turned| turned.unsupported_mm2 + TURN_GAIN_MM2 <= as_printed)
         .min_by(|a, b| a.unsupported_mm2.total_cmp(&b.unsupported_mm2).then(b.bed_mm2.total_cmp(&a.bed_mm2)))
@@ -570,6 +580,24 @@ mod tests {
         let bridge = o.bridges.iter().find(|b| b.tags.iter().any(|t| t == "pocket")).expect("the pocket's ceiling bridges");
         assert!((bridge.span_mm - 16.0).abs() < 1e-6 && (bridge.drop_mm - 3.0).abs() < 1e-6, "{bridge:?}");
         assert!((bridge.hanging_mm2 - 22.4).abs() < 0.05 && (bridge.hanging_reach_mm - 8.0).abs() < 1e-6, "{bridge:?}");
+    }
+
+    /// A disc with a pocket underneath, open to the rim, and a post on top.
+    /// On its rim it would leave less facing down and rest on nothing; on the
+    /// post's end, on a fortieth of its footprint. Neither is a way to turn it.
+    #[test]
+    fn an_axis_the_body_cannot_stand_on_is_not_a_way_to_turn_it() {
+        let o = measure_as_drawn(r#"{"units":"mm","root":7,"nodes":[
+            {"op":"cylinder","r":16,"h":6,"tag":"base"},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":3}},
+            {"op":"cuboid","size":{"x":24,"y":14,"z":3},"tag":"pocket"},
+            {"op":"translate","child":2,"by":{"x":4,"y":0,"z":1.5}},
+            {"op":"difference","base":1,"tools":[3],"blend":0},
+            {"op":"cylinder","r":3,"h":14,"tag":"post"},
+            {"op":"translate","child":5,"by":{"x":0,"y":0,"z":13}},
+            {"op":"union","children":[4,6],"blend":0}]}"#);
+        assert!(o.unsupported_mm2 > 250.0, "{o:?}");
+        assert_eq!(o.least, None);
     }
 
     /// A bar 8 wide laid on two towers 40 apart bridges 40: the gap between
