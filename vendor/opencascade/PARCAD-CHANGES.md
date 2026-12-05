@@ -335,7 +335,10 @@ projector is built once rather than once per question.
 
 `BRepExtrema_DistShapeShape` through the sys crate's new binding: the least
 distance between two shapes and the points it joins. The clearance half of
-parcad's fit check.
+parcad's fit check. A shape wholly inside another is zero apart only where the
+holder's own type is `TopAbs_SOLID`; a compound of one solid gets the gap
+between the skins, which the doc comment now says and parcad's missed-cut check
+no longer relies on.
 
 ## `parcad_tidy_faces`, after every unify
 

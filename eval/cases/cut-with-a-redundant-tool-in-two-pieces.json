@@ -1,0 +1,23 @@
+{
+  "name": "cut-with-a-redundant-tool-in-two-pieces",
+  "script": "eval/scripts/cut-with-a-redundant-tool-in-two-pieces.js",
+  "why": "cut-with-a-redundant-tool held only while the body was one solid: in two pieces the body is a compound, the kernel's distance stops looking inside it, and a tool wholly inside another tool's pocket was refused as meeting nowhere. Closed form: 2·20·20·6 − 10·10·6 = 4200 mm³, area 2·(2·400 + 4·120) − 2·100 + 4·60 = 2600 mm².",
+  "brep": {
+    "size": [
+      60.0,
+      20.0,
+      6.0
+    ],
+    "volume_mm3": 4200.0,
+    "area_mm2": 2600.0,
+    "triangles": 44,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 700.0,
+    "stands_on_patches": 2,
+    "watertight": true,
+    "faces": 16,
+    "edges": 72,
+    "curves": 36
+  }
+}
