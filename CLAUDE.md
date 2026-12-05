@@ -35,8 +35,8 @@ a component reported as progress.
 ## Build & run
 
 ```bash
-tools/check.sh                         # everything below that gates a change, in order
-tools/check.sh --fast                  # kernel crates only: <1 s warm, ~4 s after an edit
+tools/check.sh                         # everything below that gates a change, in three parallel lanes
+tools/check.sh --fast                  # kernel crates only: 7 s warm, 16 s after a kernel edit
 cargo build --locked --profile iterate -p parcad-cli   # the CLI, for the local loop
 tools/build-worker.sh                  # B-rep worker, iterate profile: ~3 s after an edit
 tools/build-worker.sh --release        # the worker the corpus, benchmarks and bundles run

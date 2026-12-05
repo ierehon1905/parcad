@@ -4,7 +4,7 @@
 # works. Run it bare for the full pass, or `--fast` to skip the corpus.
 #
 #     tools/check.sh              # build, unit tests, the relay and the edge, the browser host, worker, eval corpus
-#     tools/check.sh --fast       # everything but the corpus (~20 s)
+#     tools/check.sh --fast       # everything but the corpus (7 s warm, 16 s after a kernel edit)
 #
 # The full pass runs three lanes at once: `release` builds what ships, with
 # LTO, and runs the corpus on that worker; `iterate` runs every test; `light`

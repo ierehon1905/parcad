@@ -66,6 +66,6 @@ incremental = true
 # The test profile inherits it and would therefore run unoptimised too, which
 # here means the unit tests take seconds to *execute* rather than tens of
 # milliseconds — they rasterise and measure meshes, not plumbing. opt-level 2 buys that back and
-# stays incremental, which is what makes `tools/check.sh --fast` sub-second.
+# stays incremental, which keeps `tools/check.sh --fast` to seconds.
 [profile.test]
 opt-level = 2

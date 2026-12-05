@@ -31,8 +31,8 @@ why, and never loosens `volume_pct` to do it.
 ## The gate
 
 ```bash
-tools/check.sh          # build, tests, the B-rep worker, the eval corpus (~5 min)
-tools/check.sh --fast   # kernel crates, editor tests, grader self-test (~4 s)
+tools/check.sh          # build, tests, the B-rep worker, the eval corpus (~18 min at background priority)
+tools/check.sh --fast   # kernel crates, editor tests, grader self-test (7 s warm, 16 s after a kernel edit)
 ```
 
 `pre-commit` runs `--fast`, `pre-push` runs everything. `--fast` builds no worker

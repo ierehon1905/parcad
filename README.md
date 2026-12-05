@@ -157,8 +157,8 @@ dev` or `tauri build`, never the bare binary. And a root `cargo build`
 deliberately does not build OpenCASCADE; `tools/build-worker.sh` does.
 
 ```bash
-tools/check.sh            # everything that gates a change (~5 min)
-tools/check.sh --fast     # the kernel crates and the editor tests (~4 s)
+tools/check.sh            # everything that gates a change (~18 min at background priority)
+tools/check.sh --fast     # the kernel crates and the editor tests (7 s warm, 16 s after a kernel edit)
 ```
 
 Or headless:
