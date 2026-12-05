@@ -2099,8 +2099,21 @@ first draw (`Request::drawing`) skips it.
   in a cavity is listed like any other.
 - **A loop that mixes sharp and blended runs** (the prototype's third rule):
   every false alarm in the prototype came from it, and it is not built.
-- **Whether a model reads the field.** No `eval/field/` case asks; until one
-  does this is a field that is correct, which §1 says is a different fact.
+- **A hole pattern.** A countersink or a bore is a cut, and no treatment:
+  a four-screw base with one countersink of the four left out drew no line.
+  Like holes with one made differently is a rule of its own, and not built.
+
+**Whether a model reads it** is measured for one case.
+`eval/field/anything-before-i-print` asks Haiku 5.5 to review the key blank
+before a print run and never mentions edges. With the field, 8 of 8 answers
+name the round that stops, quoting where, and 6 make it the one thing to
+fix; on a host without it 0 of 8 do, and 6 raise a stem socket that no
+measurement supports. Asked outright whether the round stops, 16 of 16 find
+it on either host, eleven of them from `list_entities` without calling
+`evaluate_part`: the field buys the unprompted answer, and nothing when the
+question is already about the edge. Not measured: a task that changes the
+part and asks for no opinion, a part that is not this section's own
+example, and `sharp_sibling`.
 
 `eval/cases/finish-sharp-sibling`, its `-clean` twin and `finish-blend-ends`
 hold the three sentences word for word. Every other case is held to the
