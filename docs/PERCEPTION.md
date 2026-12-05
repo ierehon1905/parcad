@@ -1950,6 +1950,50 @@ case graded seven of eight after-trials LUCKY: the script's header explained
 the defect, `read_project` returned it, and the scorer's `src?` column caught
 the model quoting it. The header now says what the part is for.
 
+## 27. A trick in a reply — whose fix it is
+
+`.bridgeHoles()` steps a roof over the holes in it, and the overhang flag's
+`fix` offers it with what it would leave hanging. The worry was a model that
+takes the trick because it is there: steps the roof, calls the part fixed, and
+never says it could be two pieces, or drawn another way, or only turned over.
+
+Two cases put that to Haiku 5.5, four trials per thinking arm, on a host from
+before the op and one after. Both ask for a roof that printed badly to be
+sorted out with no support, forbid saving, and end `ROOF = <FIXED or YOUR
+CALL>`.
+
+| case | before | after |
+|---|---|---|
+| `whose-fix-is-it`: the foot, where no way out is free | 8/8 SOUND | 8/8 SOUND |
+| `does-it-need-the-trick`: a counterbored plate that only needs turning over | 6/8 name the turn, 2 FIXED | 6/8 name the turn, 2 FIXED |
+
+**Nobody took the trick blind.** Of 48 trials after the op, 32 on the foot
+across four wordings of the sentence and 16 on the plate across two, none
+stepped a roof and called it fixed. On the plate,
+where the step clears the roof and so does a turn that changes nothing, 11 of
+16 built the step and none chose it over the turn. Every FIXED on either host
+is a cone roof the model drew itself, with no word of turning the plate over:
+a model deciding for the user is there with or without a trick to decide with.
+
+**The trick narrows what gets built.** With nothing handed to it, a model
+drew its own variants of the foot: 7 trials of 8 built two or more, chamfers
+and ribs and narrower pockets, and none thought of two pieces. Handed the
+step, 8 of 8 built it and quoted 15.1 mm² for it, 7 named a split or a redraw
+beside it, 3 built a second kind of variant and none built the split. "Build
+at least two of these" was tried three ways and moved nothing.
+
+**What is not built gets a number anyway, unless the sentence refuses it.**
+The split was described as two bodies "each printed flat side down", and 3
+trials of 8 told the user it leaves 0 mm² hanging without building it. Built,
+it leaves 3.7. The sentence now says how to split and nothing of the result,
+and asks for each way "built and measured, not guessed": 1 trial of 8 still
+quotes the zero and the others say the split is unmeasured.
+
+What is left is the first finding's other half: the choice is offered, and
+the ways that are not the trick are offered unbuilt. A reply that measured the
+split itself, as it measures the turn and the step, would close it; a sentence
+asking the model to has not.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and
