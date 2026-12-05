@@ -75,9 +75,10 @@ const vents = union(
 const drain = cylinder(drainD / 2, floor + 2).at(0, 0, floorTop - floor / 2).tag("drain");
 const drains = repeat(drain, grid(5, 3, M, M));
 
+// Centred on the front face, so it sinks `grillDepth` and stands as far proud.
 const dimple = cylinder(grillD / 2, grillDepth * 2)
   .rotate("x", 90)
-  .at(grillX, -W / 2 + grillDepth - grillDepth, deck)
+  .at(grillX, -W / 2, deck)
   .tag("grille");
 // On a vertical face the field runs in x and z, so the grid's second axis is
 // lifted into z rather than left in the plan.
@@ -118,14 +119,15 @@ const trayFloor = 2.5;
 const pool = 6;
 const padH = stand;
 
+// Under each plinth corner, flush outside: the plinth is open below, so a pad must reach its wall.
 const pad = box(M, M, padH + 1).at(0, 0, (padH - 1) / 2).tag("pads");
 
 const tray = box(TRAY_L, TRAY_W, trayFloor + pool)
   .at(0, 0, (trayFloor + pool) / 2 - trayFloor)
   .fillet(0.5, "|Z", { count: 4 })
-  .cut(box(TRAY_L - 2 * wall, TRAY_W - 2 * wall, pool + 1).at(0, 0, (pool + 1) / 2 - 0.5))
+  .cut(box(TRAY_L - 2 * wall, TRAY_W - 2 * wall, pool + 1).at(0, 0, (pool + 1) / 2))
   .chamfer(0.4, "<Z", { count: 8 })
-  .union(repeat(pad, grid(2, 2, PLINTH_L - 2 * M, PLINTH_W - 2 * M)))
+  .union(repeat(pad, grid(2, 2, PLINTH_L - M, PLINTH_W - M)))
   .cut(repeat(cylinder(5, 1.6).at(0, 0, -trayFloor), grid(2, 2, TRAY_L - 4 * M, TRAY_W - 4 * M)))
   .material(accent)
   .tag("tray");
