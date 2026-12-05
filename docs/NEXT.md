@@ -640,6 +640,23 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
 
+### Left from the unequal chamfer (2026-12-05)
+
+- **The print check calls a bed relief an overhang.** `.chamfer(1.2, { face:
+  "-z", other: 0.4 })` round a plate's bed rim comes back `flagged`: "a plane
+  leans 18.4° from the bed over 37.9 mm², 0 mm up", with `.printedUp("-z")`
+  offered first, which turns the relief to the top. The bevel is 0.4 mm tall,
+  two layers; it is the standard answer to elephant foot and prints without
+  support. An equal `chamfer(1)` on the bed rim, at 45°, is flagged the same
+  way, so this is older than the unequal form and not made by it. Until the
+  check knows a bevel that springs from the bed and ends within a layer or
+  two, the relief is one call to write and one false flag to explain.
+  `chamfer-bed-relief` records the 161.434 mm² it reports today.
+- **No field run.** Whether a model asked for a bed relief finds `{ face,
+  other }` in `read_docs` and writes it is unmeasured.
+- **A corner where three unequal chamfers meet** is untried: the corpus has
+  two meeting on a face, and a chain.
+
 ### Left from the bridge fix (2026-09-27)
 
 **A filleted ceiling is never a bridge.** `overhang::held_edges` asks for

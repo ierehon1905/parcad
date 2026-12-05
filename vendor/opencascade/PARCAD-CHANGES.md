@@ -736,3 +736,18 @@ outside that solid, and classifying this one point says which. parcad bounds
 the distance between two bodies from boxes around their faces, and proves
 from these points that neither holds the other, before it decides that a
 pair needs no exact measurement.
+
+## `Shape::chamfer_edges_unequal_with_history`, `SecondLeg`
+
+A chamfer whose two legs differ. `ParcadEdgeTreatment::add_unequal` (in
+`history.hxx`) calls the two forms `BRepFilletAPI_MakeChamfer` already has
+and the wrapper did not reach: `Add(Dis1, Dis2, E, F)`, two distances with
+the first measured on face `F`, and `AddDA(Dis, Angle, E, F)`, one distance
+on `F` and the bevel's angle to it. The face goes through the builder's copy
+of the input as the edge does. `Shape::chamfer_edges_unequal_with_history`
+takes each edge with the face its distance lies on and returns the same
+`Treatment` as the equal chamfer, so history and names follow it unchanged;
+the tail the two share is `finish_treatment`. OpenCASCADE skips an edge that
+an earlier `Add` already drew into a contour of tangent edges, and that
+edge then takes the contour's side for its first distance, so parcad measures
+both legs on the result and refuses one that is not what was asked.

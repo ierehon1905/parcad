@@ -216,7 +216,7 @@ export const OP_GROUPS: OpGroup[] = [
         name: "chamfer",
         icon: "chamfer",
         signature: ".chamfer(distance, selector)",
-        detail: "A flat bevel, distance measured back along each face.",
+        detail: 'A flat bevel, distance measured back along each face; { face: "-z", other: 0.4 } for unequal legs.',
         snippet: '.chamfer(1, ">Z")',
       },
       {

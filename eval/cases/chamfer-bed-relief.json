@@ -1,0 +1,134 @@
+{
+  "name": "chamfer-bed-relief",
+  "script": "eval/scripts/chamfer-bed-relief.js",
+  "why": "A chamfer with unequal legs, both read off the solid. A 40 x 30 x 10 plate with 5 mm corners, its bed rim bevelled 1.2 mm across the bed and 0.4 mm up the walls in one call along a chain of four lines and four arcs. The leg across the bed: it stands on the rim inset 1.2, 37.6 x 27.6 less (4 - pi) x 3.8^2 = 1025.365 mm2, recorded 1025.292 as its arcs are meshed (the legs traded would stand on 1126.5), and a ray straight up 1.19 mm in from the wall meets the bevel 0.0033 above the bed, 9.9967 of material, where one 1.21 in meets the bed, 10. The leg up the wall: a ray across the plate 0.39 above the bed enters 0.03 in from each wall, 39.94 of material, and one 0.41 above it enters at the wall, 40. Halfway up, 0.2 above the bed, the bevel is 0.6 in: 38.8 across, and 9.8 up from a point 0.6 in. Volume 11785.398 - 0.4 x ((50 + 5 pi) x 1.2 - pi x 1.44 / 3) = 11754.462 mm3.",
+  "brep": {
+    "size": [
+      40.0,
+      30.0,
+      10.0
+    ],
+    "volume_mm3": 11754.462,
+    "area_mm2": 3626.958,
+    "triangles": 532,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1025.292,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 18,
+    "edges": 80,
+    "curves": 40,
+    "treatments": [
+      {
+        "op": "fillet",
+        "edges": 4
+      },
+      {
+        "op": "chamfer",
+        "edges": 8
+      }
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 161.434,
+        "bed_mm2": 1025.292,
+        "faces": 8,
+        "bridges": 0
+      }
+    },
+    "perception": {
+      "rays": [
+        {
+          "origin": [
+            -30.0,
+            0.0,
+            -4.8
+          ],
+          "direction": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "crossings": 2,
+          "solid_mm": 38.8
+        },
+        {
+          "origin": [
+            -30.0,
+            0.0,
+            -4.61
+          ],
+          "direction": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "crossings": 2,
+          "solid_mm": 39.94
+        },
+        {
+          "origin": [
+            -30.0,
+            0.0,
+            -4.59
+          ],
+          "direction": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "crossings": 2,
+          "solid_mm": 40.0
+        },
+        {
+          "origin": [
+            -19.4,
+            0.0,
+            -10.0
+          ],
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "crossings": 2,
+          "solid_mm": 9.8
+        },
+        {
+          "origin": [
+            -18.81,
+            0.0,
+            -10.0
+          ],
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "crossings": 2,
+          "solid_mm": 9.9967
+        },
+        {
+          "origin": [
+            -18.79,
+            0.0,
+            -10.0
+          ],
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "crossings": 2,
+          "solid_mm": 10.0
+        }
+      ]
+    }
+  }
+}

@@ -61,6 +61,13 @@ test("counts corners, not their incident edges, for a vertex treatment", () => {
   ]);
 });
 
+test("says which face each leg of an unequal chamfer lies on", () => {
+  const relief: TreatmentNode = { op: "chamfer", distance: 1.2, selector: "<Z", unequal: { face: "-z", other: 0.4 } };
+  expect(rows(relief)).toEqual(["distance: 1.2 mm on the -z face", "other face: 0.4 mm", 'selector: "<Z"']);
+  const angled: TreatmentNode = { op: "chamfer", distance: 3, selector: "<Z", unequal: { face: { on: "base" }, angle: 20 } };
+  expect(rows(angled).slice(0, 2)).toEqual(['distance: 3 mm on "base"', "angle: 20° to that face"]);
+});
+
 test("counts what expect counts, not the curves it draws", () => {
   // One rim a seam cut in two, in a treatment placed twice: four curves, one edge.
   const split = target({ edges: [1, 2, 3, 4], edge_count: 1 });

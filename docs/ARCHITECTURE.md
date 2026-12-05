@@ -485,7 +485,7 @@ geometric recipe: selectors say *what* changes; the treatment says *how*.
 | source operation | exact support | extensible recipe |
 |---|---|---|
 | `.fillet(radius)` | tangent (G1), rolling-ball | setback, variable/chord/asymmetric size laws |
-| `.chamfer(distance)` | equal-distance, planar corner | two-distance, distance/angle, miter and blend corners |
+| `.chamfer(distance)` | equal distance, or unequal legs with the face the distance lies on named (`{ face, other }`, `{ face, angle }`), both legs measured on the result; planar corner | miter and blend corners |
 | `.smooth(radius)` / `.squircle(radius)` | curvature-continuous (G2) between two faces, measured; refused where three meet | a G2 corner patch; a shape weight |
 
 `continuity: "tangent"` is G1; `"curvature"` is G2. The fillet `corner` describes

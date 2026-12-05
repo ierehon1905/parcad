@@ -175,6 +175,21 @@ class ParcadEdgeTreatment {
     else chamfer_->Add(distance, copied);
   }
 
+  // A chamfer with unequal legs: `distance` on `face`, one of the edge's two,
+  // and across the edge either `second` mm (BRepFilletAPI_MakeChamfer::Add
+  // with two distances) or, with `by_angle`, a bevel at `second` radians to
+  // `face` (AddDA). The builder skips an edge an earlier contour already
+  // holds, so what was built is the caller's to measure.
+  void add_unequal(double distance, double second, bool by_angle, const TopoDS_Edge& edge,
+                   const TopoDS_Face& face) {
+    if (!chamfer_) return;
+    const TopoDS_Edge copied = TopoDS::Edge(copy_.ModifiedShape(edge));
+    const TopoDS_Face on = TopoDS::Face(copy_.ModifiedShape(face));
+    treated_.push_back(copied);
+    if (by_angle) chamfer_->AddDA(distance, second, copied, on);
+    else chamfer_->Add(distance, second, copied, on);
+  }
+
   // OCCT signals an unbuildable treatment by raising Standard_Failure, which
   // nothing above this boundary catches: uncaught, it terminates the process.
   // Caught here it is an ordinary refusal, and the kernel's own words survive

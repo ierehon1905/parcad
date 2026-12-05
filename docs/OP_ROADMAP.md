@@ -29,7 +29,7 @@ are marked *hold* with a reason instead of a plan.
 | Move / Copy, Rotate, Scale | ✅ `.at()` `.rotate()` `.scale()` | non-uniform scale builds exact B-splines (`BRepBuilderAPI_GTransform`), held to the determinant |
 | Mirror | ✅ `.mirror()` | |
 | Rectangular / circular pattern | ✅ `grid` `polar` `around` `repeat` | DSL helpers, not graph ops — the graph shares one node |
-| Fillet / Chamfer | ✅ `.fillet()` `.chamfer()` with selectors | constant radius / equal distance |
+| Fillet / Chamfer | ✅ `.fillet()` `.chamfer()` with selectors | constant radius; a chamfer's two legs may differ (`{ face, other }` or `{ face, angle }`) |
 | Torus primitive | ✅ `torus(major, minor, { sweep })` | full ring or arc; the arc is what a bend is |
 | Shell | ✅ `.shell()` | |
 | Offset face / Thicken | ✅ `.offset()` | whole-body offset, not per face |

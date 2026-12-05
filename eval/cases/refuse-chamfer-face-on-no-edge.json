@@ -1,0 +1,17 @@
+{
+  "name": "refuse-chamfer-face-on-no-edge",
+  "script": "eval/scripts/refuse-chamfer-face-on-no-edge.js",
+  "why": "An unequal chamfer says which face its distance lies on, and an edge without that face has no first leg: guessing one would bevel it 1.2 by 0.4 or 0.4 by 1.2 with nothing in the script to say which. Twelve outside edges of a block with the distance on the underside: eight have no face facing -z, and the refusal names one of them, the two ways its faces do face, and the selector that keeps the four that qualify.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "chamfers 12 edge(s) by 1.2 mm { face: \"-z\", other: 0.4 }",
+        "has no face facing \"-z\"",
+        "every selected edge must have it",
+        ".edges({ adjacentTo: { faceNormal: \"-z\" } })",
+        "in a call of their own"
+      ]
+    }
+  }
+}

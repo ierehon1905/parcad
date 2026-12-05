@@ -12,6 +12,7 @@ pub(crate) mod ffi {
 
         type TopoDS_Shape = opencascade_sys::ffi::TopoDS_Shape;
         type TopoDS_Edge = opencascade_sys::ffi::TopoDS_Edge;
+        type TopoDS_Face = opencascade_sys::ffi::TopoDS_Face;
         type ParcadBoolean;
         type ParcadEdgeTreatment;
         type ParcadUnify;
@@ -45,6 +46,14 @@ pub(crate) mod ffi {
         ) -> UniquePtr<ParcadEdgeTreatment>;
         fn parcad_chamfer_with_history(base: &TopoDS_Shape) -> UniquePtr<ParcadEdgeTreatment>;
         fn add(self: Pin<&mut ParcadEdgeTreatment>, distance: f64, edge: &TopoDS_Edge);
+        fn add_unequal(
+            self: Pin<&mut ParcadEdgeTreatment>,
+            distance: f64,
+            second: f64,
+            by_angle: bool,
+            edge: &TopoDS_Edge,
+            face: &TopoDS_Face,
+        );
         fn build(self: Pin<&mut ParcadEdgeTreatment>) -> bool;
         fn failure(self: &ParcadEdgeTreatment) -> String;
         fn join_continuity(

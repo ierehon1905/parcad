@@ -45,6 +45,8 @@ const SEAM_SAMPLES: usize = 5;
 struct Treatment {
     name: &'static str,
     amount: f64,
+    /// A chamfer's unequal legs as its script writes them; two chamfers are one finish when these agree too.
+    unequal: Option<String>,
 }
 
 /// A face that stands where its two supports would have met.
@@ -147,8 +149,13 @@ impl<'a> Solid<'a> {
                     FilletContinuity::Curvature => "smooth",
                 },
                 amount: *radius,
+                unequal: None,
             },
-            Op::Chamfer { distance, .. } => Treatment { name: "chamfer", amount: *distance },
+            Op::Chamfer { distance, unequal, .. } => Treatment {
+                name: "chamfer",
+                amount: *distance,
+                unequal: unequal.as_ref().map(|legs| legs.written()),
+            },
             _ => return None,
         };
         Some((*node, treatment))
@@ -206,7 +213,7 @@ impl<'a> Solid<'a> {
                         && edge.direction.is_some_and(|d| d.dot(axis).abs() > 1.0 - 1e-9)
                         && self.summaries[other].surface.kind == "plane"
                 });
-                (two(sides)?, Treatment { name: "round", amount: surface.radius? })
+                (two(sides)?, Treatment { name: "round", amount: surface.radius?, unequal: None })
             }
         };
         let [(first, first_rail), (second, second_rail)] = rails;
@@ -490,6 +497,7 @@ fn outlier(solid: &Solid, corners: &[Corner], set: &[usize], seams: &mut Seams) 
         body: solid.body.name.map(str::to_owned),
         treatment: treatment.name.to_owned(),
         amount_mm: treatment.amount,
+        unequal: treatment.unequal.clone(),
         found: Uneven::SharpSibling {
             alike: treated.len() + outside.len(),
             treated: treated.len(),
@@ -577,6 +585,7 @@ fn blends_that_end(solid: &Solid, strips: &[Strip], treated: &[bool], seams: &mu
                 body: solid.body.name.map(str::to_owned),
                 treatment: strip.treatment.name.to_owned(),
                 amount_mm: strip.treatment.amount,
+                unequal: strip.treatment.unequal.clone(),
                 found: Uneven::BlendEnds {
                     // The longer rail: an end cut on a slant shortens one of the two.
                     blend_mm: solid.run_of(first).0.max(solid.run_of(second).0),
