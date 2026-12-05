@@ -465,7 +465,7 @@ mod tests {
     }
 
     fn finding() -> Value {
-        json!({ "kind": "overhang", "what": "body `shelf1` printed up +z (as drawn): 287204.327 mm² faces down at or under 45° on 5 faces, worst 0° on `shelf` (227234.607 mm², spanning 960 mm, 80 mm up); bridges: 269.97 mm on `shelf` over a 80 mm drop",
+        json!({ "kind": "overhang", "what": "body `shelf1` printed up +z (as drawn): 287204.327 mm² faces down under 45° on 5 faces, worst 0° on `shelf` (227234.607 mm², spanning 960 mm, 80 mm up); bridges: 269.97 mm on `shelf` over a 80 mm drop",
                 "fix": "turn the body with .printedUp(), split it, bridge the span, or plan support; this is the geometry, not a verdict on the printer",
                 "body": "shelf1", "unsupported_mm2": 287204.327, "at": [540.445, -183.538, 482.0] })
     }

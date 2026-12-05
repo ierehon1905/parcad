@@ -56,6 +56,7 @@ pub const FEATURES: &[&str] = &[
     "body-process",
     "bridge-holes",
     "overhang-angle",
+    "teardrop-holes",
 ];
 
 /// The version of parcad reading the graph.

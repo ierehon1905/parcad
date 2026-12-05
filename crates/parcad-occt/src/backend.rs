@@ -824,6 +824,7 @@ fn op_name(op: &Op) -> &'static str {
         Op::Offset { .. } => "offset",
         Op::Shell { .. } => "shell",
         Op::BridgeHoles { .. } => "bridge holes",
+        Op::TeardropHoles { .. } => "teardrop holes",
         Op::Fillet { .. } => "fillet",
         Op::Chamfer { .. } => "chamfer",
         Op::Bodies { .. } => "bodies",
@@ -6419,6 +6420,59 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
                      step by a thinner layer",
                     steps.stepped,
                     steps.takes_mm3
+                );
+            }
+            BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions }
+        }
+
+        Op::TeardropHoles { child, flat, up } => {
+            let up = up.map_or(DVec3::Z, v);
+            if !(up.is_finite() && up.length() > 1e-9) {
+                bail!("node {id} ({label}) prints up ({}, {}, {}), which points nowhere", up.x, up.y, up.z);
+            }
+            let up = up.normalize();
+            let solid = build_node(doc, *child, offset)?;
+            surfaces::require_solid(doc, id, label, "points the holes of", *child, &solid)?;
+            breadcrumb(&format!("find the holes node {id} ({label}) points the roofs of"));
+            let drops = crate::teardrop::teardrops(&solid.shape, up, *flat);
+            if drops.tools.is_empty() {
+                match drops.left.first() {
+                    Some(at) => bail!(
+                        "node {id} ({label}) found {} round hole(s) on their side and pointed none: the first, its \
+                         roof at ({:.2}, {:.2}, {:.2}), has too little material over it for the point, 0.41 of its \
+                         radius. Give .teardropHoles({{ flat: true }}), which ends at the top of the hole, or thicken \
+                         the roof",
+                        drops.left.len(),
+                        at.x,
+                        at.y,
+                        at.z
+                    ),
+                    None => bail!(
+                        "node {id} ({label}) found no round hole to point the roof of: printed up ({}, {}, {}), no \
+                         hole lies square to that with its whole roof, 45° each side of its top. Take \
+                         .teardropHoles() off, or name the axis that points up on the printer, square to the \
+                         holes: .teardropHoles({{ up: \"+y\" }})",
+                        up.x,
+                        up.y,
+                        up.z
+                    ),
+                }
+            }
+            breadcrumb(&format!("cut the teardrops of node {id} ({label}) over {} hole(s)", drops.tools.len()));
+            let before = solid.shape.signed_volume();
+            let tools: Vec<BuiltShape> = drops.tools.into_iter().map(|tool| BuiltShape::primitive(tool, None)).collect();
+            let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
+            let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
+            // A teardrop only takes material over its hole, and never more than its point holds.
+            let took = before - shape.signed_volume();
+            let noise = 1e-6 * before.abs() + 1e-4;
+            if took < -noise || took > drops.takes_at_most_mm3 + noise {
+                bail!(
+                    "node {id} ({label}) pointed the roofs of {} hole(s) and took {took:.4} mm³ where the \
+                     points hold at most {:.4} mm³: the kernel cut something other than the teardrops. \
+                     Take .teardropHoles() off and report the part",
+                    drops.holes - drops.left.len(),
+                    drops.takes_at_most_mm3
                 );
             }
             BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions }

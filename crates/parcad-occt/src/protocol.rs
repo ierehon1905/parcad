@@ -708,7 +708,7 @@ pub struct Collision {
     pub body: Option<String>,
 }
 
-/// One body's overhang as it prints: which faces face down at or under the
+/// One body's overhang as it prints: which faces face down under the
 /// threshold, how much of it is unsupported, and what would hold it up.
 /// Measured on the mesh laid on the exact solid, face by face; a plane's
 /// angle is exact, a curved face's is sampled on its triangles.
@@ -720,13 +720,13 @@ pub struct Overhang {
     pub up: [f64; 3],
     /// Whether the script declared it (`.printedUp()`), or it is as drawn.
     pub declared: bool,
-    /// Faces at or under this angle to the bed count, degrees.
+    /// Faces under this angle to the bed count, degrees; one on it does not.
     pub threshold_deg: f64,
     /// What rests on the bed in this orientation, mm², and that over the
     /// footprint the bounds suggest.
     pub bed_mm2: f64,
     pub footprint_fraction: f64,
-    /// Area facing down at or under the threshold, not on the bed, mm².
+    /// Area facing down under the threshold angle, not on the bed, mm².
     pub unsupported_mm2: f64,
     /// How many faces carry any of it; `faces` lists the largest.
     pub face_count: usize,
@@ -758,6 +758,22 @@ pub struct Overhang {
     /// solid each side and the upper one rests on a tenth of its footprint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split: Option<Split>,
+    /// The body with `.teardropHoles()` applied, when a face facing down is
+    /// the roof of a round hole lying square to `up` and the op finds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teardrop: Option<Teardrop>,
+}
+
+/// A body with the roof of every round hole on its side pointed
+/// (`Op::TeardropHoles`, pointed): what would face down then. Measured on
+/// the solid that op builds, by the same rule as the body as drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Teardrop {
+    /// Holes pointed.
+    pub holes: usize,
+    /// What would face down under the threshold angle, mm²: the
+    /// teardrops' sides lie on it and are not among it.
+    pub unsupported_mm2: f64,
 }
 
 /// A body printed as two, cut at a ceiling's plane and each on its own bed:

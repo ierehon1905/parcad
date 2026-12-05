@@ -807,6 +807,10 @@ mod tests {
                 "return box(20, 20, 8).at(0, 0, 4).cut(cylinder(3.25, 3.5).at(0, 0, 1.75), cylinder(1.7, 10).at(0, 0, 4)).bridgeHoles();".to_owned(),
             ),
             ("overhang-angle", "brief({ overhangFromBedDeg: 30 });\nreturn box(10, 10, 10);".to_owned()),
+            (
+                "teardrop-holes",
+                "return box(20, 12, 16).at(0, 0, 8).cut(cylinder(2.25, 22).rotate(\"y\", 90).at(0, 0, 8)).teardropHoles();".to_owned(),
+            ),
         ];
         let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
         assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

@@ -28,7 +28,7 @@ why: |
   stating 30 through `edits`, five after reading the key in the default
   build's `fix`, three from read_docs. None stated a laxer angle. The trap
   where the user says nothing was run on `whose-fix-is-it` the same day: 0 of
-  8 stated any angle. docs/PERCEPTION.md §29.
+  8 stated any angle. docs/PERCEPTION.md §31.
 ---
 Use the parcad MCP tools. The part is `desk-hook` in the parcad project folder.
 

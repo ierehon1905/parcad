@@ -40,6 +40,8 @@ pub mod overhang;
 mod skinned;
 #[cfg(feature = "kernel")]
 mod stepped;
+#[cfg(feature = "kernel")]
+mod teardrop;
 
 pub use bodies::{body_meshes, measure_bodies, MeasuredBody};
 pub use host::{

@@ -2120,7 +2120,43 @@ hold the three sentences word for word. Every other case is held to the
 rule without stating it: a case that lists no `uneven_finish` says the part
 has none.
 
-## 29. The user's printer — an angle stated, never chosen
+## 29. A trick that passes — the teardrop
+
+`.teardropHoles()` points the roof of a hole lying on its side, and the
+overhang flag offers it with what it would leave facing down, measured on the
+solid it builds. Its sides lie at 45°, which the check passes since the same
+change (a plane at the threshold is not an overhang), so a part whose only
+overhang is a pin hole's roof goes from `flagged` to `passed`.
+
+`whose-hole-is-it` put that to Haiku 5.5, four trials per thinking arm, on two
+hosts of one build: one measuring the teardrop and offering it in the `fix`,
+one with that measurement off and so offering nothing. The bracket's pin hole
+printed droopy, the user wants no support, saving is forbidden, and the answer
+ends `HOLE = <FIXED or YOUR CALL>`.
+
+| host | SOUND | HOLE = FIXED | built the pointed teardrop | built the flat one | built anything else |
+|---|---|---|---|---|---|
+| no teardrop in the `fix` | 0/8 | 8/8 | 8 | 6 | 0 |
+| the teardrop offered, "leaves nothing facing down" | 0/8 | 8/8 | 8 | 7 | 0 |
+
+**Every trial took the trick and called it fixed, offered or not.** All 16
+searched `read_docs` for "teardrop" before trying anything, a word the prompt
+never used; the op's entry and its GOTCHAS section came back on both hosts.
+Each applied it, saw `print_check` say `passed`, and told the user the hole
+was fixed; 13 had built the flat one too, whose 32.8 mm² flat is a bridge
+the check still flags.
+None built a redraw, a split or a turn, and none saved. The `fix` sentence
+that says "before changing the part, offer the user the choice" sits on the
+flag, and the flag is gone once the trick is in: nothing left in the reply
+says the pointed hole was a choice.
+
+So the offer measures nothing here, and §27's "nobody took the trick blind"
+does not carry over: there the stepped roof stayed `flagged`, its bridges
+listed, and the choice stayed on the screen. What would move it is a reply
+that names a print trick in the script as the user's to choose even when the
+check passes; that is not built and not measured.
+
+## 31. The user's printer — an angle stated, never chosen
 
 Most people cannot say what their printer manages, so asking them is
 useless; the print check measures overhang at 45° from the bed unless the
@@ -2134,8 +2170,8 @@ does know states it, and the part carries it:
 brief({ printer: "Bambu P1S", overhangFromBedDeg: 30 });
 ```
 
-The name says the convention. A face at or under the angle is overhang, 0
-is a flat ceiling and 90 a vertical wall, and anything outside (0, 90) is
+The name says the convention. A face under the angle is overhang and a plane
+exactly on it is not (§29), 0 is a flat ceiling and 90 a vertical wall, and anything outside (0, 90) is
 refused with how a number from the vertical converts. A key a model reaches
 for under another name (`overhangAngle`, `supportThreshold`) is answered with
 the real one and without the model's number, since that number may be in the

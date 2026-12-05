@@ -959,7 +959,7 @@ mod tests {
     ];
 
     /// Members the classes carry for the editor rather than for a script.
-    const NOT_CALLABLE: [&str; 14] = [
+    const NOT_CALLABLE: [&str; 15] = [
         "constructor",
         "treatmentCall",
         "tagName",
@@ -967,6 +967,7 @@ mod tests {
         "referenceBody",
         "printedUpDirection",
         "steppedUpDirection",
+        "steppedByName",
         "madeProcess",
         "boughtName",
         "children",

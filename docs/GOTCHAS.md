@@ -579,6 +579,60 @@ measured, not guessed". What it took a model to find (docs/PERCEPTION.md,
   that hangs" when every face that faces down is a bridge: of 5 trials that
   built the step after that none said 24.07 and 3 quote 0.4.
 
+### A teardrop is cut where the solid says
+
+`.teardropHoles()` is given no hole either. `teardrop.rs` reads the built
+solid: a hole is a cylinder seen from inside, its axis one radius along the
+face's outward normal from every point of it, lying square to the way up.
+Faces on one axis with one radius and touching stretches are one hole. It is
+pointed when probes 0.01 mm either side of its circle find air inside at every
+one of seven stations along it and material outside the whole roof, 45° each
+side of its top, at one or more; where another hole crosses it the roof is
+gone and the teardrop runs on through, which is what manifold-block's two
+galleries need. The tool is the whole outline, the 270° arc under the hole as
+well as the point, so its cylinder coincides with the hole's and the only
+tangency, side to circle, is inside one extruded wire. What it cost:
+
+- **`Face::normal_at` is not a unit vector.** It is the surface's derivative
+  cross product, as long as the radius on a cylinder; the axis it placed was
+  2.25 mm off and no hole was found.
+- **The volume integral of the merged bore reads 1.6e-5 mm³ off.** Printed up
+  -y the cut is exact before `UnifySameDomain` and 1.6e-5 mm³ off after it,
+  with the merged 270° face's area exact to 1e-14 and its edges on the circle
+  to 2e-15: BRepGProp's error on that face, not the geometry. The kernel test
+  holds the volume to 1e-4 mm³.
+- **A flat's middle touches the circle,** so probing along it for material
+  over the hole found air at the tangent point and called every roof too thin.
+  The probes run up the sides only, each from its tangent point.
+- **A compound of tools that cross cuts two solids.** The print check measures
+  the teardrop it offers on the solid it would build, and one cut with every
+  tool in a compound took 145153 mm³ from manifold-block where one cut a hole
+  took 144875, in two pieces: its galleries cross, and so do their teardrops.
+  The tools are fused first, then cut once.
+- **What it costs.** A cold `evaluate_part` on shaft-coupler, eight holes on
+  their side, went from 308 to 396 ms (median of six, under a load of 6.5),
+  and on manifold-block from 273 to 383. The first build cut one tool at a
+  time and probed seven stations each, and cost twice that; what is left is
+  `BRepClass3d` classifying points near the bores, 2 to 20 ms a hole, and the
+  one boolean. Only a body with a hole's roof among its overhangs pays it, once
+  per shape: the worker keeps the reading.
+
+**A plane at 45° is not an overhang, and a curved face is still sampled.**
+The check counted a face "at or under" 45°, so a pointed hole measured 2r of
+side per mm where its roof had been r·π/2, more than before, and a flag on it
+offered "split it or plan support" for faces drawn at 45° to print. A plane
+within 1e-6° of the threshold is on it now and counts for nothing. A curved
+face's triangle is a chord, and a chord whose ends sit either side of 45°
+reads 45° exactly while half the surface under it is past the threshold; on
+the hinged box's knuckle bores that was 34.2 mm². So the tie is for planes
+only, told by the mesher's three normals at a triangle's corners being one,
+and one predicate (`overhangs` in `overhang.rs`) decides for the body, the
+turn and the teardrop alike. chamfer-through-a-tray-wall faced down on its
+eight 45° chamfers and nothing else: 970.5 mm² and a 1999.176 mm³ support
+prism became 0. That support figure had stood as the sign that a body in
+pieces describes every face; `every_meshed_face_is_described_in_its_own_body`
+in `serve.rs` holds that fix itself.
+
 ### A solid can cross itself, or face inward, and pass every check
 
 `BRepCheck_Analyzer` judges each face against its own boundary; it does not ask

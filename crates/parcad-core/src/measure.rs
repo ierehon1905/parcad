@@ -473,7 +473,7 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         Op::Shell { child, thickness, .. } => get(*child)?.expand(thickness / 2.0),
         // An edge treatment replaces material inside the existing boundary, so
         // it cannot enlarge this conservative bound.
-        Op::Fillet { child, .. } | Op::Chamfer { child, .. } | Op::BridgeHoles { child, .. } => get(*child)?,
+        Op::Fillet { child, .. } | Op::Chamfer { child, .. } | Op::BridgeHoles { child, .. } | Op::TeardropHoles { child, .. } => get(*child)?,
     })
 }
 

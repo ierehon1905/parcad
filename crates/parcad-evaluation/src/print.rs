@@ -76,8 +76,8 @@ pub struct PrintCheck {
     pub not_printed: Option<String>,
     pub floor_mm: f64,
     pub minimum_mm: f64,
-    /// Faces at or under this angle from the bed are overhang: 0 is a flat
-    /// ceiling, 90 a vertical wall.
+    /// Faces under this angle from the bed are overhang, a plane on it is
+    /// not: 0 is a flat ceiling, 90 a vertical wall.
     pub overhang_deg: f64,
     /// Where `overhang_deg` came from: the default, or the brief's
     /// `overhangFromBedDeg`, the user's word on their printer.
@@ -105,7 +105,7 @@ pub struct BodyPrint {
     /// footprint: one slab near 1, a part on stubs near 0.
     pub bed_mm2: f64,
     pub footprint_fraction: f64,
-    /// Area facing down at or under `overhang_deg`, not on the bed, mm²,
+    /// Area facing down under `overhang_deg`, not on the bed, mm²,
     /// and how many faces carry it. 0 is a part that prints without support.
     pub unsupported_mm2: f64,
     pub overhanging_faces: usize,
@@ -131,6 +131,11 @@ pub struct BodyPrint {
     #[serde(skip)]
     #[schemars(skip)]
     split_mm2: Option<f64>,
+    /// The body with its round holes on their side pointed: the `fix` says
+    /// it, and nowhere else.
+    #[serde(skip)]
+    #[schemars(skip)]
+    teardrop: Option<TeardropReport>,
     /// Every overhanging face by its number in the part, largest first: the
     /// flag's `faces`.
     #[serde(skip)]
@@ -185,6 +190,13 @@ struct TurnedReport {
     up: String,
     unsupported_mm2: f64,
     bed_mm2: f64,
+}
+
+/// The body with `.teardropHoles()` applied, and what it leaves facing down.
+#[derive(Debug, Clone)]
+struct TeardropReport {
+    holes: usize,
+    unsupported_mm2: f64,
 }
 
 fn round_tenth(v: f64) -> f64 {
@@ -256,6 +268,7 @@ impl BodyPrint {
                 .collect(),
             turned: o.least.as_ref().map(|t| TurnedReport { up: up_name(t.up), unsupported_mm2: round_mm(t.unsupported_mm2), bed_mm2: round_mm(t.bed_mm2) }),
             split_mm2: o.split.as_ref().map(|split| round_tenth(split.unsupported_mm2)),
+            teardrop: o.teardrop.as_ref().map(|t| TeardropReport { holes: t.holes, unsupported_mm2: round_tenth(t.unsupported_mm2) }),
             down_faces: o.down_faces.clone(),
             support_mm3: o.support_mm3.map(round_mm),
             sampled: o.sampled,
@@ -265,7 +278,7 @@ impl BodyPrint {
     /// The largest overhanging face, when it is a ceiling that no bridge
     /// carries whole: material laid on air, which nothing but support holds.
     fn open_ceiling(&self) -> Option<&OverhangFaceReport> {
-        let worst = self.overhangs.first().filter(|f| f.angle_deg <= CEILING_DEG)?;
+        let worst = self.overhangs.first().filter(|f| f.exact && f.angle_deg <= CEILING_DEG)?;
         self.bridge_of(worst).is_none_or(|b| b.hanging_mm2 > 0.0).then_some(worst)
     }
 
@@ -289,7 +302,8 @@ impl BodyPrint {
         let lead = worst
             .map(|f| {
                 let name = on(&f.tag, &f.surface);
-                if f.angle_deg > CEILING_DEG {
+                // A curved face is never a ceiling: overhang.rs looks for bridges on planes only.
+                if f.angle_deg > CEILING_DEG || !f.exact {
                     let sampled = if f.exact { "" } else { ", sampled" };
                     return format!("{name} leans {}° from the bed over {} mm², {} mm up{sampled}; ", f.angle_deg, f.area_mm2, f.height_mm);
                 }
@@ -346,9 +360,19 @@ impl BodyPrint {
                 let leaves = if left > 0.0 { format!("{left} mm²") } else { "only the steps' corners".to_string() };
                 format!("step the roof over its holes: .bridgeHoles() leaves {leaves} of that ceiling hanging")
             });
+        // Measured on the solid .teardropHoles() builds, like the turn.
+        let teardrop = self.teardrop.as_ref().filter(|t| t.unsupported_mm2 < self.unsupported_mm2).map(|t| {
+            let leaves = if t.unsupported_mm2 > 0.0 { format!("{} mm²", t.unsupported_mm2) } else { "nothing".to_string() };
+            format!(
+                "point the roof of the {} round hole{} lying on {} side: .teardropHoles() leaves {leaves} facing down",
+                t.holes,
+                if t.holes == 1 { "" } else { "s" },
+                if t.holes == 1 { "its" } else { "their" },
+            )
+        });
         // A turn that leaves nothing changes no geometry, so it is read before a trick that does.
         let free_turn = self.turned.as_ref().is_some_and(|t| t.unsupported_mm2 <= 0.0);
-        let measured = if free_turn { [turn, step] } else { [step, turn] };
+        let measured = if free_turn { [turn, step, teardrop] } else { [step, teardrop, turn] };
         let ways: Vec<String> = measured
             .into_iter()
             .flatten()
@@ -365,7 +389,7 @@ impl BodyPrint {
         Some(PrintFinding {
             kind: "overhang",
             what: format!(
-                "{lead}body `{}` printed up {}{} has {} mm² facing down at or under {}° from the bed on {} face{}{carried}{}{}",
+                "{lead}body `{}` printed up {}{} has {} mm² facing down under {}° from the bed on {} face{}{carried}{}{}",
                 self.body,
                 self.up,
                 if self.declared { "" } else { " (as drawn)" },
@@ -958,7 +982,7 @@ pub fn judge(
                above its bed: export_part, save_project and a saving edit_part refuse it unless \
                allow_failing gives the reason. `flagged` may not print as drawn, the likeliest to fail \
                first: a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
-               another feature, overhang at or under overhang_deg. `passed` found none of these and \
+               another feature, overhang under overhang_deg. `passed` found none of these and \
                measured nothing else. A part is done when this is `passed` or the user has been told \
                each flag left: say the first and its fix once, and change the part on their yes",
     }))
@@ -1176,6 +1200,7 @@ mod tests {
             sampled: false,
             least: None,
             split: None,
+            teardrop: None,
         };
         let lid = the_lid();
         let base = Overhang { body: Some("base".into()), up: [0.0, 0.0, 1.0], declared: false, unsupported_mm2: 0.0, face_count: 0, faces: Vec::new(), bridges: Vec::new(), support_mm3: None, ..lid.clone() };
@@ -1188,7 +1213,7 @@ mod tests {
         assert_eq!((f.kind, f.body.as_deref(), f.unsupported_mm2), ("overhang", Some("lid"), Some(214.3)));
         assert_eq!(f.faces, [7, 3], "the faces a window lights, the one it opens with first");
         assert!(Verdicts { print_check: Some(check.clone()), ..Verdicts::default() }.unlit().print_check.unwrap().flagged[0].faces.is_empty());
-        assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down at or under 45° from the bed on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
+        assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down under 45° from the bed on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
         assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or plan support there. No axis it can stand on leaves less facing down. This is the geometry at the default 45° from the bed, not a verdict on the printer. If the user says what angle from the bed their printer prints without support, brief({ overhangFromBedDeg }) measures at that; it is their word, never an angle chosen to clear this flag");
         assert_eq!((check.overhang_deg, check.overhang_deg_from), (45.0, "the default, the slicers' usual"));
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
@@ -1201,7 +1226,7 @@ mod tests {
         let check = judge(&clean, stated, &[at_30], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
         assert_eq!((check.overhang_deg, check.overhang_deg_from), (30.0, "the brief's overhangFromBedDeg, the user's word on their printer"));
         let f = &check.flagged[0];
-        assert!(f.what.contains("facing down at or under 30° from the bed on 9 faces"), "{}", f.what);
+        assert!(f.what.contains("facing down under 30° from the bed on 9 faces"), "{}", f.what);
         assert!(f.fix.ends_with("This is the geometry at 30° from the bed, the angle the brief states for the user's printer, not a verdict on the printer"), "{}", f.fix);
         assert!(!f.fix.contains("overhangFromBedDeg"), "a stated angle is not offered again: {}", f.fix);
     }
@@ -1310,6 +1335,7 @@ mod tests {
             sampled: false,
             least: None,
             split: None,
+            teardrop: None,
         }
     }
 
@@ -1341,7 +1367,7 @@ mod tests {
             f.what,
             "a 226 mm² ceiling on `module_pocket`, 3 mm over the bed, is cut through where it would bridge 14.8 mm: laid the best way 96 mm² of it \
              still hangs, on strands up to 7.3 mm long that end at a hole, a slot or an open edge; body `part` printed up +z (as drawn) has 337.4 mm² \
-             facing down at or under 45° from the bed on 11 faces"
+             facing down under 45° from the bed on 11 faces"
         );
         assert!(f.fix.contains("not guessed: split it where it overhangs;") && f.fix.contains(". No axis it can stand on leaves less facing down. "), "{}", f.fix);
         assert_eq!(check.flagged[1].between.as_ref().unwrap()[0], "`bore`", "the wall is named by the feature, too");
@@ -1363,7 +1389,7 @@ mod tests {
             let only = Overhang { unsupported_mm2: 226.0, face_count: 1, ..stem(bridge, None) };
             judge(&part, OverhangAngle::DEFAULT, &[only], &[], &mut wall()).unwrap().unwrap().flagged.iter().find(|f| f.kind == "overhang").unwrap().what.clone()
         };
-        assert!(what(bridge(0.0, 0.0)).ends_with("has 226 mm² facing down at or under 45° from the bed on 1 face, all of it ceilings bridged from wall to wall"), "{}", what(bridge(0.0, 0.0)));
+        assert!(what(bridge(0.0, 0.0)).ends_with("has 226 mm² facing down under 45° from the bed on 1 face, all of it ceilings bridged from wall to wall"), "{}", what(bridge(0.0, 0.0)));
         assert!(what(bridge(0.46, 0.4)).ends_with("on 1 face, all of it ceilings bridged from wall to wall but for 0.5 mm² that hangs"), "{}", what(bridge(0.46, 0.4)));
 
         let turn = Turned { up: [0.0, 0.0, -1.0], unsupported_mm2: 0.0, bed_mm2: 615.0 };
@@ -1376,6 +1402,30 @@ mod tests {
         let body = serde_json::to_value(&check.bodies[0]).unwrap();
         assert!(body["bridges"][0].get("hanging_mm2").is_none(), "{body}");
         assert!(check.note.contains("`flagged` may not print as drawn") && !check.note.contains("prints and"), "{}", check.note);
+    }
+
+    /// A pin hole's roof on its side is offered the teardrop with what it
+    /// leaves facing down, and a teardrop that leaves no less is not offered.
+    #[test]
+    fn a_hole_on_its_side_is_offered_the_teardrop_with_what_it_leaves() {
+        use parcad_occt::protocol::{OverhangFace, Teardrop};
+        let mut part = snapshot();
+        part.collisions.clear();
+        let roof = OverhangFace { tag: Some("pin".into()), tags: vec!["pin".into()], surface: "cylinder".into(), angle_deg: 0.4, exact: false, area_mm2: 70.7, at: [0.0, 0.0, 10.2], span_mm: 20.0, height_mm: 9.6 };
+        let pin = |teardrop: Option<Teardrop>| Overhang { unsupported_mm2: 70.7, face_count: 1, faces: vec![roof.clone()], teardrop, sampled: true, ..as_drawn() };
+        let flag = |o: Overhang| judge(&part, &[o], &[], &mut sweep_of(Vec::new())).unwrap().unwrap().flagged[0].clone();
+
+        let offered = flag(pin(Some(Teardrop { holes: 1, unsupported_mm2: 0.0 })));
+        assert!(offered.what.starts_with("`pin` leans 0.4° from the bed over 70.7 mm², 9.6 mm up, sampled; "), "{}", offered.what);
+        assert!(
+            offered.fix.contains("not guessed: point the roof of the 1 round hole lying on its side: .teardropHoles() leaves nothing facing down; or split it where it overhangs"),
+            "{}",
+            offered.fix
+        );
+        let some = flag(pin(Some(Teardrop { holes: 2, unsupported_mm2: 60.0 })));
+        assert!(some.fix.contains("point the roof of the 2 round holes lying on their side: .teardropHoles() leaves 60 mm² facing down; or"), "{}", some.fix);
+        let worse = flag(pin(Some(Teardrop { holes: 1, unsupported_mm2: 72.0 })));
+        assert!(!worse.fix.contains("teardropHoles"), "leaves more than the 70.7 now: {}", worse.fix);
     }
 
     /// Plywood is not a print. A board cut from a sheet keeps its 45° bevel

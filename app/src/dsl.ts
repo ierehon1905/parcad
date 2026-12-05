@@ -243,7 +243,7 @@ export function __parcadTreatmentSource<T>(source: SourceLocation, run: () => T)
  * - `budgetCm3` is plastic in cm³; `printer` is a bed name from `BEDS`.
  * - `overhangFromBedDeg` is the angle from the bed the user says their
  *   printer prints without support (0 a flat ceiling, 90 a vertical wall);
- *   faces at or under it are overhang, 45 without it. Only the user's word,
+ *   faces under it are overhang, 45 without it. Only the user's word,
  *   never an angle chosen to clear a flag.
  * - `holds`, `gesture` and `material` are prose, echoed and never judged.
  * - Call it once, anywhere in the script.
@@ -378,7 +378,7 @@ export interface Brief {
   material?: string;
   /**
    * The angle from the bed the user's printer prints without support,
-   * degrees: 0 a flat ceiling, 90 a vertical wall; a face at or under it is
+   * degrees: 0 a flat ceiling, 90 a vertical wall; a face under it is
    * overhang. The user's word about their printer; without it, 45.
    */
   overhangFromBedDeg?: number;
@@ -1650,12 +1650,73 @@ export class Shape {
       [this],
     );
     stepped.printUp = this.printUp;
-    stepped.steppedUp = named;
+    stepped.steppedUp = named ?? this.steppedUp;
+    stepped.steppedBy = named ? "bridgeHoles" : this.steppedBy;
     return stepped;
   }
 
-  /** The `up` a `bridgeHoles` was given by name, to hold against how its body prints. */
+  /**
+   * Point the roof of every round hole lying on its side, so it prints
+   * without support: the teardrop, two sides at 45° tangent to the circle
+   * meeting over it.
+   *
+   * - Call it last, on the body as it prints: the point is up `.printedUp()`,
+   *   +z as drawn. `up` names that axis where more operations follow.
+   * - Cut the holes first, with `holeFor()`: the circle keeps its size.
+   * - `flat: true` ends the sides on a short flat at the hole's top, where
+   *   the point would not fit.
+   * - The sides lie at 45° to the bed, which `print_check` passes.
+   * - Refused when no hole lies square to the way up, or none has room over it.
+   *
+   * @example
+   *     // a clevis block printed as drawn, an M4 pin hole along x through it
+   *     const block = box(20, 12, 16).at(0, 0, 8);
+   *     return block.cut(holeFor("M4", 20, { through: true }).rotate("y", 90).at(10, 0, 8)).teardropHoles();
+   *
+   * @remarks
+   * The RepRap teardrop; `flat` is the truncated one (BOSL2 `teardrop2d`
+   * with `cap_h = r`, NopSCADlib's `truncate`). The holes are found on the
+   * built solid: a cylinder seen from inside, its axis square to `up`, with
+   * air under its whole roof and material over it. A roof too thin for the
+   * point, r·0.41 over the hole, is left as drawn, and `flat` fits under any
+   * roof. The flat is 0.83 of the radius wide, a bridge the sides hold. The
+   * sides are exact planes tangent to the exact circle.
+   */
+  teardropHoles(options: { flat?: boolean; up?: PrintAxis | [number, number, number] } = {}): Shape {
+    const flat = options.flat ?? false;
+    if (typeof flat !== "boolean") {
+      throw new Error(`teardropHoles's flat is true or false: .teardropHoles({ flat: true }); got ${describeArgument(flat)}`);
+    }
+    const named = options.up === undefined ? undefined : Shape.upOnThePrinter("teardropHoles's up", options.up);
+    const pointed: Shape = new Shape(
+      ([child]) => {
+        const up = named ?? pointed.printUp;
+        const asDrawn = up === undefined || (up[0] === 0 && up[1] === 0 && up[2] === 1);
+        return {
+          op: "teardrop_holes",
+          child,
+          ...(flat && { flat }),
+          ...(!asDrawn && { up: { x: up[0], y: up[1], z: up[2] } }),
+        };
+      },
+      [this],
+    );
+    pointed.printUp = this.printUp;
+    pointed.steppedUp = named ?? this.steppedUp;
+    pointed.steppedBy = named ? "teardropHoles" : this.steppedBy;
+    return pointed;
+  }
+
+  /** The `up` a print trick was given by name, to hold against how its body prints. */
   private steppedUp?: [number, number, number];
+
+  /** Which trick that was: `bridgeHoles` or `teardropHoles`. */
+  private steppedBy?: string;
+
+  /** @internal */
+  get steppedByName(): string | undefined {
+    return this.steppedBy;
+  }
 
   /** @internal */
   get steppedUpDirection(): [number, number, number] | undefined {
@@ -4932,6 +4993,12 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     uses: (n) => n.op === "bridge_holes",
   },
   {
+    feature: "teardrop-holes",
+    after: "0.0.37",
+    what: "pointed roofs over holes on their side (.teardropHoles())",
+    uses: (n) => n.op === "teardrop_holes",
+  },
+  {
     feature: "print-orientation",
     after: "0.0.9",
     what: "a body's print orientation (.printedUp())",
@@ -5026,7 +5093,7 @@ function refuseSteppedAnotherWay(shape: Shape, who: string, why: string): void {
   const printed = shape.printedUpDirection ?? [0, 0, 1];
   if (stepped && stepped.some((n, axis) => Math.abs(n - printed[axis]) > 1e-9)) {
     throw new Error(
-      `${who} has .bridgeHoles({ up }) stepping for one way up, and ${why}; leave up off bridgeHoles and it follows .printedUp()`,
+      `${who} has .${shape.steppedByName}({ up }) for one way up, and ${why}; leave up off ${shape.steppedByName} and it follows .printedUp()`,
     );
   }
 }

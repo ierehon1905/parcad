@@ -42,14 +42,14 @@ pub struct Brief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
     /// The angle from the bed the user's printer prints without support,
-    /// degrees: 0 a flat ceiling, 90 a vertical wall, and a face at or under
+    /// degrees: 0 a flat ceiling, 90 a vertical wall, and a face under
     /// it is overhang. The user's word about their printer; absent, the
     /// print check measures at [`OVERHANG_FROM_BED_DEG`].
     #[serde(default, rename = "overhangFromBedDeg", skip_serializing_if = "Option::is_none")]
     pub overhang_from_bed_deg: Option<f64>,
 }
 
-/// Faces at or under this angle from the bed are overhang when the brief
+/// Faces under this angle from the bed are overhang when the brief
 /// states no other: the slicers' usual default, which no printer's maker
 /// publishes a figure against.
 pub const OVERHANG_FROM_BED_DEG: f64 = 45.0;
