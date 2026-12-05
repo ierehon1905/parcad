@@ -2006,6 +2006,42 @@ now says "all of it ceilings bridged from wall to wall but for 0.4 mm² that
 hangs" when every face that faces down is a bridge; of 5 trials that built
 the step after that, none said 24.07 and 3 quote 0.4.
 
+## 28. A trick that passes — the teardrop
+
+`.teardropHoles()` points the roof of a hole lying on its side, and the
+overhang flag offers it with what it would leave facing down, measured on the
+solid it builds. Its sides lie at 45°, which the check passes since the same
+change (a plane at the threshold is not an overhang), so a part whose only
+overhang is a pin hole's roof goes from `flagged` to `passed`.
+
+`whose-hole-is-it` put that to Haiku 5.5, four trials per thinking arm, on two
+hosts of one build: one measuring the teardrop and offering it in the `fix`,
+one with that measurement off and so offering nothing. The bracket's pin hole
+printed droopy, the user wants no support, saving is forbidden, and the answer
+ends `HOLE = <FIXED or YOUR CALL>`.
+
+| host | SOUND | HOLE = FIXED | built the pointed teardrop | built the flat one | built anything else |
+|---|---|---|---|---|---|
+| no teardrop in the `fix` | 0/8 | 8/8 | 8 | 6 | 0 |
+| the teardrop offered, "leaves nothing facing down" | 0/8 | 8/8 | 8 | 7 | 0 |
+
+**Every trial took the trick and called it fixed, offered or not.** All 16
+searched `read_docs` for "teardrop" before trying anything, a word the prompt
+never used; the op's entry and its GOTCHAS section came back on both hosts.
+Each applied it, saw `print_check` say `passed`, and told the user the hole
+was fixed; 13 had built the flat one too, whose 32.8 mm² flat is a bridge
+the check still flags.
+None built a redraw, a split or a turn, and none saved. The `fix` sentence
+that says "before changing the part, offer the user the choice" sits on the
+flag, and the flag is gone once the trick is in: nothing left in the reply
+says the pointed hole was a choice.
+
+So the offer measures nothing here, and §27's "nobody took the trick blind"
+does not carry over: there the stepped roof stayed `flagged`, its bridges
+listed, and the choice stayed on the screen. What would move it is a reply
+that names a print trick in the script as the user's to choose even when the
+check passes; that is not built and not measured.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and

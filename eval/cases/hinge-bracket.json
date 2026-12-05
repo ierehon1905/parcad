@@ -1,0 +1,29 @@
+{
+  "name": "hinge-bracket",
+  "script": "eval/scripts/hinge-bracket.js",
+  "why": "The teardrop offered, on a part it is for. A hinge bracket printed as drawn: a 56 x 30 x 5 plate on two M5 screws, two ears 6 thick with round tops, an M6 pin hole through both on its side, 22 up. The volume is closed form: 8400 - 2 x π 2.75² x 5 + 2 x (6 x 20 x 17 + 6 x 50π) - 2 x 6 x π 3.3² = 13716.829 mm³. The pin hole's roof faces down 45° each side of its top in each ear, about 2 x 6 x 3.3 x π/2 = 62.2 mm², which the mesh samples as 60.0; .teardropHoles() would leave nothing facing down, its sides lying at 45°, on the threshold, which the fix sentence quotes. docs/GOTCHAS.md, \"A teardrop is cut where the solid says\".",
+  "brep": {
+    "size": [
+      56.0,
+      30.0,
+      32.0
+    ],
+    "volume_mm3": 13716.829,
+    "bodies": 1,
+    "voids": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 60.029,
+        "bed_mm2": 1632.595,
+        "faces": 2,
+        "bridges": 0,
+        "teardrop_mm2": 0.0
+      }
+    }
+  }
+}

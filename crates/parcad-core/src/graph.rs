@@ -881,6 +881,18 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         up: Option<V3>,
     },
+    /// Point the roof of every round hole whose axis lies square to the way
+    /// up as printed: two sides at 45° tangent to the circle, meeting over it
+    /// or ending on a flat at the hole's top.
+    TeardropHoles {
+        child: NodeId,
+        /// End the sides on a flat at the top of the hole, not in a point.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flat: bool,
+        /// Which way is up on the printer; +z when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
+    },
 
     /// Round the B-rep edges matched by `selector`.
     ///
@@ -2952,6 +2964,7 @@ impl Doc {
             | Op::Offset { child, .. }
             | Op::Shell { child, .. }
             | Op::BridgeHoles { child, .. }
+            | Op::TeardropHoles { child, .. }
             | Op::Fillet { child, .. }
             | Op::Chamfer { child, .. } => vec![*child],
         })

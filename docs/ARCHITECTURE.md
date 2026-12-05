@@ -191,7 +191,7 @@ id `print-orientation`, a unit vector, refused on a reference), the way
 `.reference()` does, and a body that declares nothing prints as drawn, +z.
 The worker (`parcad_occt::overhang`) reads each solid body's mesh face by
 face against that axis: a face's angle to the bed is exact on a plane and
-sampled on a curved face's triangles, faces at or under 45° that are not on
+sampled on a curved face's triangles, faces under 45° that are not on
 the bed sum to `unsupported_mm2`, the bed and the footprint are taken in the
 same orientation (which is why the coin holder's assembled top plate no
 longer reads 0.4 % on ten stubs), a planar ceiling whose neighbours reach

@@ -1,5 +1,5 @@
 //! Overhang, per body, in the orientation it prints: which faces face down
-//! at or under the threshold angle, how much of the body is unsupported,
+//! under the threshold angle, how much of the body is unsupported,
 //! which ceilings are bridges, and what a support prism to the bed would
 //! hold. The open half of printability in docs/PERCEPTION.md §6, asked for
 //! by docs/COIN_HOLDER_REVIEW.md (mechanical §2.1, workflow §3).
@@ -11,7 +11,7 @@
 
 use crate::perceive::Body;
 use crate::perceive::describe_faces;
-use crate::protocol::{Bridge, FaceSummary, Overhang, OverhangFace, Split, Turned};
+use crate::protocol::{Bridge, FaceSummary, Overhang, OverhangFace, Split, Teardrop, Turned};
 use crate::stepped::{in_frame, outward};
 use glam::DVec3;
 use opencascade::mesh::Mesh;
@@ -19,10 +19,22 @@ use opencascade::adhoc::AdHocShape;
 use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, PointState, Shape, SolidProbe, Wire};
 use parcad_core::planar_supports;
 
-/// Faces at or under this angle to the bed need support or a bridge: the
-/// slicers' usual default. Reported, never judged: a face exactly here is
-/// listed, not passed.
+/// Faces under this angle to the bed need support or a bridge: the slicers'
+/// usual default. A plane on it, a 45° chamfer or a teardrop's side, is drawn
+/// there to print and is not an overhang.
 pub const THRESHOLD_DEG: f64 = 45.0;
+/// A plane this near the threshold lies on it: its angle is exact to about 1e-13°.
+const THRESHOLD_TIE_DEG: f64 = 1e-6;
+
+/// Whether a triangle `angle` degrees to the bed, facing down, with the
+/// mesher's `normals` at its corners, is overhang. On a plane the three are
+/// one normal and the angle is the face's own; a curved face's triangle is a
+/// chord whose angle can read 45° exactly while half the surface under it
+/// lies past the threshold, so it is counted as the sample it is.
+fn overhangs(angle: f64, normals: [DVec3; 3], threshold_deg: f64) -> bool {
+    let planar = normals[0].normalize().dot(normals[1].normalize()) > 1.0 - 1e-12 && normals[0].normalize().dot(normals[2].normalize()) > 1.0 - 1e-12;
+    if planar { angle < threshold_deg - THRESHOLD_TIE_DEG } else { angle <= threshold_deg + 1e-9 }
+}
 /// A face is a ceiling below this angle: a candidate bridge.
 const CEILING_DEG: f64 = 1.0;
 /// How near the lowest point a vertex may sit and still be on the bed.
@@ -118,7 +130,7 @@ pub fn overhang(
                 continue;
             }
             let angle = down.clamp(0.0, 1.0).acos().to_degrees();
-            if angle > threshold_deg + 1e-9 {
+            if !overhangs(angle, [mesh.normals[i], mesh.normals[j], mesh.normals[k]], threshold_deg) {
                 continue;
             }
             let entry = hit.get_or_insert_with(|| Hit {
@@ -269,6 +281,10 @@ pub fn overhang(
         Some(Split { unsupported_mm2: hits.iter().filter(|hit| !in_plane(hit)).map(|hit| hit.area).sum::<f64>() + 0.0, bed_mm2 })
     });
 
+    let lying = |face: &FaceSummary| face.surface.kind == "cylinder" && face.surface.direction.is_some_and(|d| DVec3::from(d).dot(up).abs() <= 1e-9);
+    let roofs = hits.iter().any(|hit| faces.get(hit.face).is_some_and(lying));
+    let teardrop = roofs.then(|| teardropped(body.shape, up, threshold_deg)).flatten();
+
     Overhang {
         body: body.name.map(str::to_owned),
         up: up.to_array(),
@@ -285,7 +301,27 @@ pub fn overhang(
         sampled: hits.iter().any(|h| !h.exact),
         least: (unsupported > 0.0).then(|| least_turned(mesh, up, threshold_deg, unsupported)).flatten(),
         split,
+        teardrop,
     }
+}
+
+/// The body with `.teardropHoles()` applied, pointed: what would face down,
+/// read off the solid that op builds. None where it finds no hole to point.
+fn teardropped(shape: &Shape, up: DVec3, threshold_deg: f64) -> Option<Teardrop> {
+    let drops = crate::teardrop::teardrops(shape, up, false);
+    if drops.tools.is_empty() {
+        return None;
+    }
+    let holes = drops.tools.len();
+    // Fused, then one cut: a compound of tools that cross, as two galleries' do, cuts two solids.
+    let (first, rest) = drops.tools.split_first()?;
+    let tools = if rest.is_empty() { first.clone() } else { BooleanShape::fuse_all(first, rest).shape };
+    let pointed = shape.subtract(&tools).shape;
+    if !pointed.census().is_ok_and(|census| census.solids == 1) {
+        return None;
+    }
+    let (unsupported_mm2, _, _) = facing_down(&pointed.mesh(), up, threshold_deg);
+    Some(Teardrop { holes, unsupported_mm2 })
 }
 
 /// The body cut at `level` along `up`: what the upper piece would stand on,
@@ -323,9 +359,9 @@ fn stands_split(shape: &Shape, [u, v, up]: [DVec3; 3], (low, high): ((f64, f64),
     (bed_mm2 > 0.0 && bed_mm2 >= TURN_STANDS_ON * footprint).then_some(bed_mm2)
 }
 
-/// What faces down at or under the threshold with `up` up, what lies on the
+/// What faces down under the threshold angle with `up` up, what lies on the
 /// bed, and the footprint the bounds give: the sums [`overhang`] opens with,
-/// for an axis it was not asked about.
+/// for an axis or a solid it was not asked about.
 fn facing_down(mesh: &Mesh, up: DVec3, threshold_deg: f64) -> (f64, f64, f64) {
     let height = |p: DVec3| p.dot(up);
     let bed = mesh.vertices.iter().map(|v| height(*v)).fold(f64::INFINITY, f64::min);
@@ -353,7 +389,7 @@ fn facing_down(mesh: &Mesh, up: DVec3, threshold_deg: f64) -> (f64, f64, f64) {
             continue;
         }
         let down = -n.dot(up);
-        if down > 1e-9 && down.clamp(0.0, 1.0).acos().to_degrees() <= threshold_deg + 1e-9 {
+        if down > 1e-9 && overhangs(down.clamp(0.0, 1.0).acos().to_degrees(), [mesh.normals[i], mesh.normals[j], mesh.normals[k]], threshold_deg) {
             unsupported += area;
         }
     }

@@ -1,0 +1,31 @@
+{
+  "name": "hinge-bracket-teardrop",
+  "script": "eval/scripts/hinge-bracket-teardrop.js",
+  "why": "The teardrop as an operation. The hinge bracket with .teardropHoles(): in each ear the M6 pin hole's roof is replaced by two sides at 45° tangent to the Ø6.6 circle, meeting 3.3 √2 = 4.667 mm over its axis. Each takes r²(1 - π/4) = 2.337 mm² of the cross-section along the ear's 6 mm, 28.044 mm³ in all, so 13716.829 - 28.044 = 13688.785 mm³. The sides are planes at 45° to the bed, on the threshold, so nothing faces down. docs/GOTCHAS.md, \"A teardrop is cut where the solid says\".",
+  "brep": {
+    "size": [
+      56.0,
+      30.0,
+      32.0
+    ],
+    "volume_mm3": 13688.785,
+    "bodies": 1,
+    "voids": 0,
+    "requires": [
+      "teardrop-holes"
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 1632.595,
+        "faces": 0,
+        "bridges": 0
+      }
+    }
+  }
+}

@@ -1411,6 +1411,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                 | Op::Offset { .. }
                 | Op::Shell { .. }
                 | Op::BridgeHoles { .. }
+                | Op::TeardropHoles { .. }
                 | Op::SurfaceExtrude { .. }
                 | Op::SurfaceRevolve { .. }
                 | Op::SurfaceLoft { .. }

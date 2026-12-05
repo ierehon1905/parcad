@@ -1,7 +1,7 @@
 {
   "name": "chamfer-through-a-tray-wall",
   "script": "eval/scripts/chamfer-through-a-tray-wall.js",
-  "why": "A tray chamfered deeper than its walls, written cut-then-chamfer. OpenCASCADE's chamfer on the cut tray returns a closed solid whose faces run through the pocket, which the self-intersection check refuses (held by a_chamfer_through_the_wall_behind_it_is_refused in backend.rs, on the kernel directly). The chamfer's reach meets the pocket, so the part is built chamfer-then-cut and the pocket breaks out through the chamfer faces: a thin-walled tray with its bottom corners cut open, which print_check is there to judge. It prints as two pieces, the floor and the wall ring over it, and the support under the eight chamfer faces is 1999.176 mm³ in closed form: four 45° wedges of 532.58 mm³ less the 131.15 under the pocket, where the pocket took the chamfer face away. Until the ring's faces were described (docs/GOTCHAS.md, \"`Shape_faces_json` described the first solid only\") its faces did not count as planar and no support was reported.",
+  "why": "A tray chamfered deeper than its walls, written cut-then-chamfer. OpenCASCADE's chamfer on the cut tray returns a closed solid whose faces run through the pocket, which the self-intersection check refuses (held by a_chamfer_through_the_wall_behind_it_is_refused in backend.rs, on the kernel directly). The chamfer's reach meets the pocket, so the part is built chamfer-then-cut and the pocket breaks out through the chamfer faces: a thin-walled tray with its bottom corners cut open, which print_check is there to judge. It prints as two pieces, the floor and the wall ring over it, and nothing on it faces down: the eight chamfer faces lie at 45°, on the threshold, which is not overhang (docs/GOTCHAS.md, \"A teardrop is cut where the solid says\"). Their support, 1999.176 mm³ in closed form, was recorded here until then; that every face of a body in pieces is described, which it stood for, is held by every_meshed_face_is_described_in_its_own_body in serve.rs.",
   "brep": {
     "size": [
       40.0,
@@ -26,11 +26,10 @@
           0.0,
           1.0
         ],
-        "unsupported_mm2": 970.467,
+        "unsupported_mm2": 0.0,
         "bed_mm2": 851.472,
-        "faces": 8,
-        "bridges": 0,
-        "support_mm3": 1999.176
+        "faces": 0,
+        "bridges": 0
       }
     }
   }
