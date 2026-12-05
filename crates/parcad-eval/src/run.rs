@@ -118,6 +118,7 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration) -> Outcome {
     } else {
         "surface"
     };
+    let drawn = s.edges.iter().filter(|e| !e.body.as_deref().is_some_and(|b| s.reference_bodies().contains(&b)));
     Outcome::Measured(Observed {
         size: [size.x, size.y, size.z],
         kind: kind.to_owned(),
@@ -131,7 +132,8 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration) -> Outcome {
         watertight: stats.watertight,
         faces: Some(s.topology.faces),
         edges: Some(s.topology.edges),
-        curves: Some(s.edges.iter().filter(|e| !e.body.as_deref().is_some_and(|b| s.reference_bodies().contains(&b))).count()),
+        curves: Some(drawn.clone().count()),
+        tangent_curves: Some(drawn.filter(|e| e.tangent).count()),
         bodies: stats.bodies,
         voids: stats.voids,
         stands_on: tess.bed_contact(),

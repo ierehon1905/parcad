@@ -81,8 +81,12 @@ export interface SceneLook {
   /** What a face wears where nothing else is given. */
   surface: { kind: "standard"; roughness: number; metalness: number } | { kind: "phong"; shininess: number; specular: string };
   part: string;
-  /** The kernel's edges and the silhouette; `width` in CSS px draws them as screen-space lines. */
-  edges: { color: string; opacity: number; width?: number };
+  /**
+   * The kernel's edges and the silhouette; `width` in CSS px draws them as screen-space lines.
+   * `tangent` is the share of a crease's weight a tangent edge gets, 0 to 1: its opacity as a
+   * hairline, its width as a wide line, which cannot be translucent (docs/GOTCHAS.md).
+   */
+  edges: { color: string; opacity: number; width?: number; tangent: number };
   /** The ground grid's centre lines and the rest; no grid when absent. */
   grid?: [string, string];
   /** How dark the part's shadow lies on the ground; no shadow when absent or without a sun. */
@@ -105,7 +109,7 @@ export const WORKBENCH: SceneLook = {
   surface: { kind: "standard", roughness: 0.46, metalness: 0.1 },
   part: "#8a96a8",
   // Opaque, as in the chat viewer: translucent edges stack darker wherever two meet.
-  edges: { color: "#2b3440", opacity: 1 },
+  edges: { color: "#2b3440", opacity: 1, tangent: 0.45 },
   grid: ["#6f7a8b", "#9ba6b5"],
   shadow: 0.22,
   shadowMap: 2048,
@@ -149,6 +153,8 @@ export interface EdgeCurve {
   treatment_node?: number;
   /** The named body it is on, for a part in several. */
   body?: string;
+  /** Its two faces meet without a crease, as a fillet meets the faces it was rolled on. */
+  tangent?: boolean;
 }
 
 /** An exact corner selected by a source-to-viewport target preview. */
@@ -303,8 +309,8 @@ export class Viewport {
   private targetPreview?: THREE.Group;
   /** Their fat lines, which carry a screen-space width a resize invalidates. */
   private targetLines: Line2[] = [];
-  /** A look's edges drawn wide, one set of screen-space lines per body, sized like the target's. */
-  private wideEdges: LineSegments2[] = [];
+  /** A look's edges drawn wide, a set of screen-space lines per body and weight, sized like the target's. */
+  private wideEdges: WideEdges[] = [];
   private hoveredEdge?: THREE.LineSegments;
   private selectedEdge?: THREE.LineSegments;
   /**
@@ -553,7 +559,7 @@ export class Viewport {
       material.linewidth = width * ratio;
     }
     for (const line of this.targetLines) this.fitFatLine(line.material, TARGET_PX);
-    for (const line of this.wideEdges) this.fitFatLine(line.material, this.sceneLook.edges.width!);
+    for (const wide of this.wideEdges) this.fitFatLine(wide.line.material, wide.width);
   }
 
   /**
@@ -844,7 +850,7 @@ export class Viewport {
     if (!line) return;
     const material = line.material as THREE.LineBasicMaterial;
     material.color.set(line === this.selectedEdge ? goldHex() : this.sceneLook.edges.color);
-    material.opacity = line === this.selectedEdge ? 1 : this.sceneLook.edges.opacity;
+    material.opacity = line === this.selectedEdge ? 1 : hairlineOpacity(line.userData.edge, this.sceneLook.edges);
   }
 
   /** Lay the three layers over the hovered edge. Rebuilt per hover, not kept per edge. */
@@ -1056,9 +1062,9 @@ export class Viewport {
       const renderedEdges = edgeLines(edges, this.sceneLook.edges);
       group.add(renderedEdges.group);
       this.edgeLines.push(...renderedEdges.lines);
-      if (renderedEdges.wide) {
-        this.fitFatLine(renderedEdges.wide.material, this.sceneLook.edges.width!);
-        this.wideEdges.push(renderedEdges.wide);
+      for (const wide of renderedEdges.wide) {
+        this.fitFatLine(wide.line.material, wide.width);
+        this.wideEdges.push(wide);
       }
       const renderedVertices = vertexMarkers(verticesFromEdges(edges));
       group.add(renderedVertices.group);
@@ -1903,16 +1909,17 @@ function shown(object: THREE.Object3D): boolean {
 function edgeLines(
   edges: EdgeCurve[],
   look: SceneLook["edges"],
-): { group: THREE.Group; lines: THREE.LineSegments[]; wide?: LineSegments2 } {
+): { group: THREE.Group; lines: THREE.LineSegments[]; wide: WideEdges[] } {
   const group = new THREE.Group();
   const lines: THREE.LineSegments[] = [];
-  const all: number[] = [];
+  const creases: number[] = [];
+  const tangents: number[] = [];
   for (const edge of edges) {
     const pts: number[] = [];
     for (let i = 0; i + 1 < edge.points.length; i++) {
       pts.push(...edge.points[i], ...edge.points[i + 1]);
     }
-    all.push(...pts);
+    (edge.tangent ? tangents : creases).push(...pts);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
     const line = new THREE.LineSegments(
@@ -1920,7 +1927,7 @@ function edgeLines(
       new THREE.LineBasicMaterial({
         color: look.color,
         transparent: true,
-        opacity: look.opacity,
+        opacity: hairlineOpacity(edge, look),
         visible: look.width === undefined,
       }),
     );
@@ -1931,18 +1938,37 @@ function edgeLines(
     group.add(line);
     lines.push(line);
   }
-  if (look.width === undefined || all.length === 0) return { group, lines };
-  const geometry = new LineSegmentsGeometry();
-  geometry.setPositions(all);
-  const wide = new LineSegments2(
-    geometry,
-    new LineMaterial({ color: look.color, transparent: look.opacity < 1, opacity: look.opacity }),
-  );
-  wide.raycast = () => {};
-  wide.castShadow = false;
-  wide.renderOrder = 1;
-  group.add(wide);
+  const wide: WideEdges[] = [];
+  if (look.width === undefined) return { group, lines, wide };
+  for (const [positions, width] of [
+    [creases, look.width],
+    [tangents, look.width * look.tangent],
+  ] as const) {
+    if (positions.length === 0) continue;
+    const geometry = new LineSegmentsGeometry();
+    geometry.setPositions(positions);
+    const line = new LineSegments2(
+      geometry,
+      new LineMaterial({ color: look.color, transparent: look.opacity < 1, opacity: look.opacity }),
+    );
+    line.raycast = () => {};
+    line.castShadow = false;
+    line.renderOrder = 1;
+    group.add(line);
+    wide.push({ line, width });
+  }
   return { group, lines, wide };
+}
+
+/** One weight of a body's wide edges, and its width in CSS px. */
+interface WideEdges {
+  line: LineSegments2;
+  width: number;
+}
+
+/** A hairline is one device pixel whatever it is, so a tangent edge is drawn fainter, not thinner. */
+function hairlineOpacity(edge: EdgeCurve, look: SceneLook["edges"]): number {
+  return edge.tangent ? look.opacity * look.tangent : look.opacity;
 }
 
 /** The corner sprite: white disc, ink ring, white glow — a shape a plain `PointsMaterial` cannot be. */

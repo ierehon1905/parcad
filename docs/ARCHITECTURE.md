@@ -905,8 +905,13 @@ are no edge there:
   bracket it takes 77 curves down to 67;
 - a *split*: two faces that meet with the same tangent plane and the same
   curvature along it — a loft's bands, a torus in two halves, the flank strips of
-  a thread. A fillet's boundary, where the curvature jumps, stays;
+  a thread, a `smooth()` blend and the faces it runs into. "The same" is the
+  tolerance `smooth()` is built to, well above a blend builder's round-off
+  (docs/GOTCHAS.md, "A smooth blend drew half of its boundaries");
 - a sphere's degenerate pole.
+
+A fillet's boundary, where the faces are tangent and the curvature jumps, is an
+edge. The reply marks it `tangent`, and a look draws it lighter than a crease.
 
 And a vertex where only such an edge ends is no corner, so the two pieces of one
 curve meeting there are one edge: a sphere's seam runs into the rim of a bead

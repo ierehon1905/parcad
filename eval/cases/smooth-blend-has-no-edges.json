@@ -1,0 +1,28 @@
+{
+  "name": "smooth-blend-has-no-edges",
+  "script": "eval/scripts/smooth-blend-has-no-edges.js",
+  "why": "The twin of fillet-rails-are-tangent-edges with smooth(1.5): a curvature-continuous blend leaves the top and the wall with their own curvature, so none of its 24 boundaries is an edge, and curves is the bottom rim's 8. Under the old tolerance 12 of the 24 were hidden and 12 drawn, decided by round-off: the 8 joins across the blend and the 4 rails on the corners, which a window drew as stubs with hooks. curvature_jump_per_mm holds the blend itself.",
+  "brep": {
+    "size": [
+      60.0,
+      40.0,
+      8.0
+    ],
+    "volume_mm3": 18374.528,
+    "area_mm2": 5955.99,
+    "triangles": 15416,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2307.097,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 18,
+    "edges": 80,
+    "curves": 8,
+    "tangent_curves": 0,
+    "requires": [
+      "section-curves"
+    ],
+    "curvature_jump_per_mm": 1e-6
+  }
+}

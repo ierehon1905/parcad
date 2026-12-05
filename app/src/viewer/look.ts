@@ -41,7 +41,7 @@ export function studio(): SceneLook {
     surface: { kind: "standard", roughness: 0.45, metalness: 0 },
     part: token("body-1"),
     // Opaque: translucent, every curve beads and every corner darkens; docs/GOTCHAS.md.
-    edges: { color: "#0e1014", opacity: 1, width: 1.25 },
+    edges: { color: "#0e1014", opacity: 1, width: 1.25, tangent: 0.5 },
     shadow: 0.45,
     shadowMap: 1024,
   };

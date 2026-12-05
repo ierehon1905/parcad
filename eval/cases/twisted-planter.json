@@ -18,7 +18,7 @@
     "watertight": true,
     "faces": 282,
     "edges": 1207,
-    "curves": 463,
+    "curves": 426,
     "requires": [
       "section-curves"
     ],

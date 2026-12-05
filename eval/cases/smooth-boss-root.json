@@ -18,7 +18,7 @@
     "watertight": true,
     "faces": 10,
     "edges": 38,
-    "curves": 14,
+    "curves": 12,
     "curvature_jump_per_mm": 1e-6
   }
 }
