@@ -103,6 +103,8 @@ need_relay_deps
 step "opencascade, release"
 occt=$(cargo build --locked --release -p opencascade-sys --message-format=json |
   jq -r 'select(.reason == "build-script-executed" and (.package_id | test("occt-sys"))) | .out_dir')
+# With PARCAD_OCCT_PREBUILT cargo links that install and its own out_dir stays empty.
+occt=${PARCAD_OCCT_PREBUILT:-$occt}
 [ -d "$occt/include" ] || { echo "cargo named no OpenCASCADE install for the release profile" >&2; exit 1; }
 
 # Three lanes at once. Cargo locks each profile's directory separately, so the
