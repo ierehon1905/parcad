@@ -264,6 +264,14 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub treatments: Option<Vec<TreatmentExpect>>,
 
+    /// Each place the reply says the edge finish is not carried through
+    /// (`uneven_finish`): its kind, its sentence word for word, its body and
+    /// where. Unlike the fields around it, leaving this out is a claim: the
+    /// part has none, and a line the case does not list goes red. Recorded
+    /// by `--update` whenever the build reports any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uneven_finish: Option<Vec<UnevenExpect>>,
+
     /// Each named body of a part that returns several, measured alone.
     /// Recorded whenever the part has bodies, because a body's own
     /// `pieces` is the one number that tells an accidental split from a
@@ -762,6 +770,32 @@ impl From<&parcad_evaluation::Treatment> for TreatmentExpect {
     }
 }
 
+/// One uneven-finish finding as the reply reports it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UnevenExpect {
+    pub kind: String,
+    pub what: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Held to a micron, not to `size_mm`: these are points on an edge.
+    pub at: Vec<[f64; 3]>,
+}
+
+impl From<&parcad_evaluation::FinishFinding> for UnevenExpect {
+    fn from(found: &parcad_evaluation::FinishFinding) -> Self {
+        Self { kind: found.kind.to_string(), what: found.what.clone(), body: found.body.clone(), at: found.at.clone() }
+    }
+}
+
+impl UnevenExpect {
+    fn agrees_with(&self, other: &Self) -> bool {
+        let near = |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 2e-3);
+        (&self.kind, &self.what, &self.body) == (&other.kind, &other.what, &other.body)
+            && self.at.len() == other.at.len()
+            && self.at.iter().zip(&other.at).all(|(a, b)| near(a, b))
+    }
+}
+
 /// A brief's verdict and the two numbers behind it. The verdict is held
 /// word for word: it is the sentence a reader meets first, and a change to
 /// its wording is a change to what the part says about itself.
@@ -945,6 +979,8 @@ pub struct Observed {
     pub collisions: BTreeMap<String, CollisionExpect>,
     /// Each edge treatment, as the reply reports it.
     pub treatments: Vec<TreatmentExpect>,
+    /// Each place the edge finish is not carried through, as the reply reports it.
+    pub uneven_finish: Vec<UnevenExpect>,
     /// Each body's overhang as it prints, keyed by body.
     pub overhang: BTreeMap<String, OverhangExpect>,
     /// Every face's centroid and the chains of ops that made it, by name.
@@ -1402,6 +1438,18 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         }
     }
 
+    let want = expect.uneven_finish.as_deref().unwrap_or(&[]);
+    if want.len() != observed.uneven_finish.len() || want.iter().zip(&observed.uneven_finish).any(|(w, g)| !w.agrees_with(g)) {
+        out.push(Mismatch {
+            field: "uneven_finish".into(),
+            detail: if want.is_empty() {
+                format!("a line the case does not list, and a case that lists none says the part has none: {:?}", observed.uneven_finish)
+            } else {
+                format!("expected {want:?}, got {:?}", observed.uneven_finish)
+            },
+        });
+    }
+
     if let Some(want) = &expect.collisions {
         for (key, w) in want {
             match observed.collisions.get(key) {
@@ -1683,6 +1731,10 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     // See `Expect::treatments`.
     if expect.treatments.is_some() || observed.treatments.iter().any(|t| t.mixed_corners.is_some()) {
         expect.treatments = Some(observed.treatments.clone());
+    }
+    // See `Expect::uneven_finish`.
+    if expect.uneven_finish.is_some() || !observed.uneven_finish.is_empty() {
+        expect.uneven_finish = Some(observed.uneven_finish.clone());
     }
     // Only where the case already asks about tags. See `Expect::tags`.
     if expect.tags.is_some() {

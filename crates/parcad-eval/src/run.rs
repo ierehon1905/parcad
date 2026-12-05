@@ -1,6 +1,6 @@
 //! Script in, observation out.
 
-use crate::case::{check_pairs, BetweenExpect, BodyExpect, BriefExpect, ChecksExpect, CollisionExpect, Mismatch, Observed, OverhangExpect, RefusalKind, Tolerance, TreatmentExpect};
+use crate::case::{check_pairs, BetweenExpect, BodyExpect, BriefExpect, ChecksExpect, CollisionExpect, Mismatch, Observed, OverhangExpect, RefusalKind, Tolerance, TreatmentExpect, UnevenExpect};
 use anyhow::{Context, Result};
 use parcad_core::graph::Doc;
 use std::collections::BTreeMap;
@@ -173,6 +173,7 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration) -> Outcome {
             .map(|c| (format!("{}/{}", c.cut, c.feature), CollisionExpect { target: c.target.clone(), removed_mm3: c.removed_mm3 }))
             .collect(),
         treatments: parcad_evaluation::treatments(doc, &s.treatment_edges).iter().map(TreatmentExpect::from).collect(),
+        uneven_finish: s.uneven_finish.iter().map(|found| UnevenExpect::from(&parcad_evaluation::FinishFinding::of(found))).collect(),
         overhang: s
             .overhang
             .iter()

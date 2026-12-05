@@ -851,29 +851,29 @@ fn op_phrase(op: &Op) -> String {
 /// This is intentionally computed from the real edge, not from the viewport
 /// mesh: selectors must keep meaning the same when tessellation tolerance or
 /// display resolution changes.
-struct SelectableEdge {
+pub(crate) struct SelectableEdge {
     /// The kernel edges this edge is made of, more than one where a hidden
     /// seam or split cut one curve; see [`logical_edges`].
-    edges: Vec<Edge>,
+    pub(crate) edges: Vec<Edge>,
     /// Each kernel edge's own key, as lineage records them.
     piece_keys: Vec<Vec<[i64; 3]>>,
     /// Where the edge starts and ends, one point for a closed curve.
-    ends: [DVec3; 2],
-    centre: DVec3,
-    direction: Option<DVec3>,
-    curve: EdgeCurveKind,
-    circle: Option<CircleInfo>,
-    adjacent_faces: Vec<AdjacentFaceInfo>,
+    pub(crate) ends: [DVec3; 2],
+    pub(crate) centre: DVec3,
+    pub(crate) direction: Option<DVec3>,
+    pub(crate) curve: EdgeCurveKind,
+    pub(crate) circle: Option<CircleInfo>,
+    pub(crate) adjacent_faces: Vec<AdjacentFaceInfo>,
     /// Along the curve's own parameter direction at its first point; a face
     /// that traverses the edge backwards negates it.
     start_tangent: DVec3,
     /// Along the sampled curve, in mm.
-    length: f64,
+    pub(crate) length: f64,
     /// How the two faces meet here, once the adjacent faces are known.
-    dihedral: Option<Dihedral>,
+    pub(crate) dihedral: Option<Dihedral>,
     /// The turn between the two outward normals, in degrees: 0 is flat, 90 a
     /// box edge, whichever way it turns.
-    angle_deg: f64,
+    pub(crate) angle_deg: f64,
     /// A direction-independent key. OCCT's explorer can visit the same edge
     /// through both adjacent faces; a fillet builder must receive it once.
     key: Vec<[i64; 3]>,
@@ -902,8 +902,8 @@ struct ResolvedEdgeTarget {
     report: TreatmentEdges,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EdgeCurveKind {
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub(crate) enum EdgeCurveKind {
     Line,
     Circle,
     Other,
@@ -912,24 +912,26 @@ enum EdgeCurveKind {
 /// The geometry we need to distinguish an inner circular loop from an outside
 /// circular edge. The circle is fitted only from samples of the B-rep curve.
 #[derive(Clone, Copy)]
-struct CircleInfo {
-    centre: DVec3,
-    normal: DVec3,
-    radius: f64,
-    closed: bool,
+pub(crate) struct CircleInfo {
+    pub(crate) centre: DVec3,
+    pub(crate) normal: DVec3,
+    pub(crate) radius: f64,
+    pub(crate) closed: bool,
 }
 
 #[derive(Clone)]
-struct AdjacentFaceInfo {
-    normal: DVec3,
+pub(crate) struct AdjacentFaceInfo {
+    pub(crate) normal: DVec3,
     /// A point on both the edge and this face, at which `normal` was measured.
-    at: DVec3,
+    pub(crate) at: DVec3,
     /// The edge's direction of travel in this face's wire, at `at`. With the
     /// outward normal it says which side of the edge the face lies on:
     /// `normal × along` points into the face.
-    along: DVec3,
+    pub(crate) along: DVec3,
     /// Which face this is, by its boundary: see [`face_key`].
     face_key: FaceKey,
+    /// And by its place in the shape's own face order.
+    pub(crate) face: usize,
 }
 
 /// A face named by the sorted keys of its edges. Faces are matched across
@@ -1194,11 +1196,19 @@ fn edge_key(points: &[DVec3]) -> Vec<[i64; 3]> {
 /// spelling order, rather than a fragile sequence of filters. A selection that
 /// becomes empty after an edit refuses with the selector in the error; it never
 /// falls back to an edge index.
-fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
+pub(crate) fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
+    Ok(edges_shown_and_split(shape, false)?.0)
+}
+
+/// [`selectable_edges`], and with `splits` the kernel edges it leaves out
+/// between two faces: a curvature-continuous blend meets a flat with no
+/// change of bend, so no one counts an edge there, and whoever reads which
+/// faces a blend joins still has to cross it.
+pub(crate) fn edges_shown_and_split(shape: &Shape, splits: bool) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
     use std::collections::HashMap;
 
     let mut adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>> = HashMap::new();
-    for face in shape.faces() {
+    for (index, face) in shape.faces().enumerate() {
         let key = face_key(&face);
         for edge in face.edges() {
             // `normal_at_center` is not defined for every curved OCCT face.
@@ -1221,6 +1231,7 @@ fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
                     at,
                     along: if reversed { -edge.start_tangent } else { edge.start_tangent },
                     face_key: key.clone(),
+                    face: index,
                 });
         }
     }
@@ -1229,7 +1240,7 @@ fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
         .free_edges()
         .map(|edges| edges.edges().filter_map(|e| describe_edge(e).map(|d| d.key)).collect())
         .unwrap_or_default();
-    Ok(logical_edges(shape)?
+    let shown: Vec<SelectableEdge> = logical_edges(shape)?
         .into_iter()
         .filter_map(|logical| {
             let mut pieces: Vec<SelectableEdge> = logical
@@ -1261,7 +1272,22 @@ fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
             }
             Some(joined)
         })
-        .collect())
+        .collect();
+    if !splits {
+        return Ok((shown, Vec::new()));
+    }
+    let counted: HashSet<&Vec<[i64; 3]>> = shown.iter().flat_map(|edge| &edge.piece_keys).collect();
+    let split = kernel_edges(shape)
+        .into_iter()
+        .filter_map(describe_edge)
+        .filter(|edge| !counted.contains(&edge.key))
+        .filter_map(|mut edge| {
+            edge.adjacent_faces = adjacent_faces.get(&edge.key).cloned()?;
+            edge.classify();
+            matches!(edge.adjacent_faces.as_slice(), [a, b] if a.face != b.face).then_some(edge)
+        })
+        .collect();
+    Ok((shown, split))
 }
 
 /// One edge of the part as [`Shape::logical_edges`] groups them: its kernel

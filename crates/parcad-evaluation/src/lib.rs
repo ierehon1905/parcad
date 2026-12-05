@@ -603,6 +603,13 @@ pub struct EvaluationSnapshot {
     pub materials: usize,
     /// Edge treatments the finished part actually depends on.
     pub treatments: Vec<Treatment>,
+    /// Where a body's edge finish is not carried through: one of a set of
+    /// like edges left sharp where the others are treated, or a blend that
+    /// stops partway along an edge. Read off the finished solid, on the
+    /// outside only: an edge running along another body is a seam and is not
+    /// listed. Absent when there is none. See docs/PERCEPTION.md §27.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uneven_finish: Vec<FinishFinding>,
     /// Nodes the root does not reach: shapes the script built and never used.
     /// Absent when there are none. Not an error — a part still evaluates — but
     /// it is almost always a line that was meant to be cut with or unioned in.
@@ -1280,6 +1287,7 @@ pub fn describe(
         collisions: s.collisions.iter().map(Collision::from).collect(),
         materials: authored_materials(doc),
         treatments: treatments(doc, &s.treatment_edges),
+        uneven_finish: s.uneven_finish.iter().map(FinishFinding::of).collect(),
         unused_nodes: report.total_nodes.saturating_sub(report.live_nodes),
         notes: None,
         backend: "brep".to_string(),
@@ -1424,6 +1432,82 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
             Some(treatment)
         })
         .collect()
+}
+
+/// One place a body's edge finish is not carried through.
+#[derive(Serialize, Clone, Debug, schemars::JsonSchema)]
+pub struct FinishFinding {
+    /// `sharp_sibling`: edges that are alike — made by the same features,
+    /// the same curve and length, turning the same way — where all but one
+    /// or two wear one treatment. `blend_ends`: a blend that stops where the
+    /// edge it is on runs on sharp with no corner between.
+    pub kind: &'static str,
+    /// The finding in one sentence, with its counts and measurements.
+    pub what: String,
+    /// The named body it is on, for a part in several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// The tags of the two faces the edges lie between, where both carry one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub between: Option<[String; 2]>,
+    /// Where: the middle of each sharp edge, or the point a blend stops at.
+    pub at: Vec<[f64; 3]>,
+}
+
+impl FinishFinding {
+    pub fn of(found: &parcad_occt::protocol::UnevenFinish) -> Self {
+        use parcad_occt::protocol::Uneven;
+        let amount = round_mm(found.amount_mm);
+        // A treatment as the script writes it; a round no fillet made was drawn in a section.
+        let worn = match found.treatment.as_str() {
+            "round" => format!("a {amount} mm round"),
+            op => format!("{op}({amount})"),
+        };
+        let mm = |v: f64| (v * 10.0).round() / 10.0;
+        match &found.found {
+            Uneven::SharpSibling { alike, treated, curve, length_mm, convex, angle_deg, between, sharp_at } => {
+                let sharp = alike - treated;
+                let run = match curve.as_str() {
+                    "line" => format!("straight, {} mm", mm(*length_mm)),
+                    "circle" => format!("circles of {} mm diameter", mm(length_mm / std::f64::consts::PI)),
+                    "arc" => format!("arcs {} mm long", mm(*length_mm)),
+                    _ => format!("curves {} mm long", mm(*length_mm)),
+                };
+                let side = if *convex { "outside" } else { "inside" };
+                let turn = if (angle_deg - 90.0).abs() < 0.5 { String::new() } else { format!(" turning {}°", mm(*angle_deg)) };
+                Self {
+                    kind: "sharp_sibling",
+                    what: if sharp == 1 {
+                        format!(
+                            "{alike} like edges ({run}, {side} corners{turn}): {treated} wear {worn}, 1 is sharp. \
+                             If the sharp one is meant, leave it; otherwise treat it like the others"
+                        )
+                    } else {
+                        format!(
+                            "{alike} like edges ({run}, {side} corners{turn}): {treated} wear {worn}, {sharp} are sharp. \
+                             If the sharp ones are meant, leave them; otherwise treat them like the others"
+                        )
+                    },
+                    body: found.body.clone(),
+                    between: between.clone(),
+                    at: sharp_at.iter().map(|p| round_point(*p)).collect(),
+                }
+            }
+            Uneven::BlendEnds { blend_mm, ends_at, sharp_mm, .. } => Self {
+                kind: "blend_ends",
+                what: format!(
+                    "{} runs {} mm and stops; the edge it is on goes on sharp for {} mm with no corner between. \
+                     Carry the blend along it, or end it at a corner",
+                    worn.replacen("a ", "A ", 1),
+                    mm(*blend_mm),
+                    mm(*sharp_mm),
+                ),
+                body: found.body.clone(),
+                between: None,
+                at: vec![round_point(*ends_at)],
+            },
+        }
+    }
 }
 
 /// The sentence for a selection that spans both kinds of corner, which is
@@ -1605,6 +1689,7 @@ mod tests {
             collisions: Vec::new(),
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
+            uneven_finish: Vec::new(),
             mass: None,
             timings: Timings::default(),
             step_path: None,
@@ -1675,6 +1760,7 @@ mod tests {
             collisions: Vec::new(),
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
+            uneven_finish: Vec::new(),
             mass: None,
             timings: Timings::default(),
             step_path: None,
@@ -1744,6 +1830,7 @@ mod tests {
             collisions: Vec::new(),
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
+            uneven_finish: Vec::new(),
             mass,
             timings: Timings::default(),
             step_path: None,
@@ -1761,6 +1848,53 @@ mod tests {
         let snapshot = evaluated(&doc, &success(None), 0, false).unwrap().snapshot;
         assert_eq!((snapshot.volume_mm3, snapshot.area_mm2), (Some(1.0), 6.0));
         assert!(snapshot.volume_note.is_some_and(|note| note.contains("mesh's")), "{:?}", snapshot.volume_note);
+    }
+
+    /// The sentences a model reads for an uneven finish: a treatment by the
+    /// call that writes it, a drawn round by its size, and one edge or two.
+    #[test]
+    fn an_uneven_finish_is_said_in_one_sentence() {
+        use parcad_occt::protocol::{Uneven, UnevenFinish};
+        let sibling = |treatment: &str, alike, convex, angle_deg| UnevenFinish {
+            body: None,
+            treatment: treatment.into(),
+            amount_mm: 6.0,
+            found: Uneven::SharpSibling {
+                alike,
+                treated: 4,
+                curve: "line".into(),
+                length_mm: 20.04,
+                convex,
+                angle_deg,
+                between: None,
+                sharp_at: vec![[-30.0, 30.0, 10.0004]],
+            },
+        };
+        let one = FinishFinding::of(&sibling("fillet", 5, true, 90.0));
+        assert_eq!(
+            one.what,
+            "5 like edges (straight, 20 mm, outside corners): 4 wear fillet(6), 1 is sharp. \
+             If the sharp one is meant, leave it; otherwise treat it like the others"
+        );
+        assert_eq!((one.kind, one.at), ("sharp_sibling", vec![[-30.0, 30.0, 10.0]]));
+        let two = FinishFinding::of(&sibling("round", 6, false, 60.0));
+        assert_eq!(
+            two.what,
+            "6 like edges (straight, 20 mm, inside corners turning 60°): 4 wear a 6 mm round, 2 are sharp. \
+             If the sharp ones are meant, leave them; otherwise treat them like the others"
+        );
+        let ends = FinishFinding::of(&UnevenFinish {
+            body: Some("key0".into()),
+            treatment: "round".into(),
+            amount_mm: 1.5,
+            found: Uneven::BlendEnds { blend_mm: 21.57, blend_at: [0.0; 3], ends_at: [-33.9686, -69.9376, 19.5884], sharp_mm: 34.569, pieces: 3 },
+        });
+        assert_eq!(
+            ends.what,
+            "A 1.5 mm round runs 21.6 mm and stops; the edge it is on goes on sharp for 34.6 mm with no corner between. \
+             Carry the blend along it, or end it at a corner"
+        );
+        assert_eq!((ends.kind, ends.body.as_deref(), ends.at), ("blend_ends", Some("key0"), vec![[-33.969, -69.938, 19.588]]));
     }
 
     /// The count a treatment resolved to is the kernel's, reported beside the

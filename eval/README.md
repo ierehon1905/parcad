@@ -54,6 +54,13 @@ centroid, with the chain written as op names read off the script:
 
 Like `perception` it is derived by hand and never written by `--update`.
 
+**And to a second:** the reply's `uneven_finish` is exactly what the case
+lists, and a case that lists none says the part has none
+(docs/PERCEPTION.md §28). A sharp sibling or a dying blend that appears on a
+part nobody planted one in is either a real omission in the script or a
+false alarm in the rule, and both are worth a red line. `--update` records
+the lines a build reports; read each before keeping it.
+
 ## A case that needs longer
 
 The kernel gets the host's budget, 20 s or `PARCAD_OCCT_TIMEOUT`, and a case

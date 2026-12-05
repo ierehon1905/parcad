@@ -1,0 +1,36 @@
+{
+  "name": "finish-sharp-sibling",
+  "script": "eval/scripts/finish-sharp-sibling.js",
+  "why": "Three of four alike rims wear chamfer(1) and the fourth is sharp, and `uneven_finish` names it at [20, 10, 17]: the reply's sentence is held word for word because it is what a model reads. The four rims are alike by what made them (the same cylinder, placed four times), their curve and their length, never by where they sit. The volume is 12000 for the plate, 4 x 603.186 for the posts above it, less 11.519 per chamfered rim: 14378.185 with three. The clean twin is finish-sharp-sibling-clean; a line appearing there, or this one vanishing, is the regression. docs/PERCEPTION.md §27.",
+  "brep": {
+    "size": [
+      60.0,
+      40.0,
+      17.0
+    ],
+    "volume_mm3": 14378.186,
+    "area_mm2": 6958.3,
+    "triangles": 1890,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2400.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 17,
+    "edges": 60,
+    "curves": 23,
+    "uneven_finish": [
+      {
+        "kind": "sharp_sibling",
+        "what": "4 like edges (circles of 8 mm diameter, outside corners): 3 wear chamfer(1), 1 is sharp. If the sharp one is meant, leave it; otherwise treat it like the others",
+        "at": [
+          [
+            20.0,
+            10.0,
+            17.0
+          ]
+        ]
+      }
+    ]
+  }
+}

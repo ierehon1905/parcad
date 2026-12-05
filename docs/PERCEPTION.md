@@ -2006,6 +2006,107 @@ now says "all of it ceilings bridged from wall to wall but for 0.4 mm² that
 hangs" when every face that faces down is a bridge; of 5 trials that built
 the step after that, none said 24.07 and 3 quote 0.4.
 
+## 28. An edge finish not carried through — two rules, read off the solid
+
+An agent ships a part with one corner sharp beside three rounded ones, and
+nothing in the reply says so: every number is right. `evaluate_part` now
+carries `uneven_finish`, absent when there is nothing to say. It is not a
+verdict and changes none: an accent is a sharp sibling too, and only its
+author knows which it is.
+
+```json
+"uneven_finish": [
+  { "kind": "sharp_sibling",
+    "what": "4 like edges (straight, 20 mm, outside corners): 3 wear fillet(6), 1 is sharp. If the sharp one is meant, leave it; otherwise treat it like the others",
+    "at": [[-30, 30, 10]] },
+  { "kind": "blend_ends", "body": "key0",
+    "what": "A 1.5 mm round runs 21.6 mm and stops; the edge it is on goes on sharp for 34.6 mm with no corner between. Carry the blend along it, or end it at a corner",
+    "at": [[-33.969, -69.938, 19.588]] }
+]
+```
+
+Both read corners, in `crates/parcad-occt/src/finish.rs`: a corner is where
+two faces meet, sharp as an edge or blended as the face that stands in for
+one. A blend is a face a `fillet`, `smooth` or `chamfer` node made, by the
+face's own history, or a cylinder tangent to two flats along its own straight
+lines, which is what a section's `{ at, round }` extrudes to.
+
+**`sharp_sibling`.** Corners are alike when the same nodes made their two
+faces, they are the same kind of curve of the same length, and they turn the
+same way through the same angle. A set of three or more is reported when
+every treated one wears the same treatment, one or two are sharp, and the
+treated outnumber the sharp two to one. Where the whole set does not
+qualify, its corners on one face are tried: a flange's four rims on the back
+face, three chamfered, are a set though the same holes' front rims are alike
+and sharp.
+
+**`blend_ends`.** A blend's rail on one of its two faces stops at a vertex,
+and that face's outline goes on from there sharp, against the blend's other
+face or one that continues it tangent. The two faces met along one line with
+no corner in it and the blend covers part of it. A box with its top edges
+filleted and its uprights sharp is not this: the fillets end at real corners.
+
+**Outside only.** An edge within 1 mm of one other body along its whole
+length is a seam and is not listed: three keys 0.6 mm apart have sharp sides
+on purpose. A `.reference()` or `.bought()` body is not read at all, and
+still makes a seam of what runs along it.
+
+Measured on the worker, each part built once
+(`crates/parcad-occt/examples/finish_audit.rs`):
+
+| parts | lines |
+|---|---|
+| six parts with one sibling left out, from the aesthetic-verifier track | 6 of 6 name the planted edge; a shelled tray's inner copy of it is a second line |
+| the same six with nothing left out | 0 |
+| every script under `examples/` (36) | 0 |
+| every script under `eval/scripts/` that builds alone (175) | 0, bar the two cases written for it |
+| a three-key controller whose outer keys round only the front edge | one `blend_ends` per outer key, 34.6 mm in 3 pieces; none on the middle key or the other five bodies |
+
+The first corpus run had 32 lines on 4 parts, all one fault: the tangent
+walk passed through a neighbouring fillet and read a box's upright as a
+continuation. It no longer passes through a blend.
+
+What the pass costs, a fresh worker per run on the `iterate` profile, medians
+before and after (`parcad part.js`, its `timing` line; the pass sits in the
+measure stage, printed as `mesh`):
+
+| part | measure stage | wall |
+|---|---|---|
+| `examples/bracket.js`, one body, 7 runs | 6.5 → 8 ms | 79 → 81 ms |
+| the three-key controller, 8 bodies, 5 and 7 runs | 118 → 161 ms | 2545 → 2547 ms, inside its own ±50 ms |
+| `eval/scripts/knob-controller.js`, 24 bodies, 4 runs | 555 → 670 ms | 5850 → 6200 ms, on a loaded machine |
+
+Most of it is describing every edge a second time, splits included. It runs
+on every evaluation that measures and is not cached per body; a window's
+first draw (`Request::drawing`) skips it.
+
+**What it does not report, and cannot decide:**
+
+- **Whether a drawn round and a `fillet` are the same finish.** Treatments
+  are compared by name and amount, so three corners at `fillet(6)` and one
+  rounded 6 mm in the section are a set with no one treatment, and silent.
+  A fillet a later `shell` copied inward has lost its node and is named by
+  its shape: the tray's inner corners are "a 4 mm round".
+- **A blend no node made, on anything but two flats.** A round in a revolved
+  profile is a torus and a drawn chamfer is a flat; neither is a treatment
+  here, and an edge beside one is just an edge.
+- **Siblings drawn separately.** Two posts from two `cylinder()` calls share
+  no maker. `repeat`, `polar`, `grid` and the faces of one primitive do.
+- **A sibling a cut shortened.** Alike means the same length within 0.1 %.
+- **Two of four, or one of two.** Below three alike, or with the sharp ones
+  more than half the treated, nothing says which way was meant.
+- **An edge nobody will see.** Only a seam is left out; a sharp corner deep
+  in a cavity is listed like any other.
+- **A loop that mixes sharp and blended runs** (the prototype's third rule):
+  every false alarm in the prototype came from it, and it is not built.
+- **Whether a model reads the field.** No `eval/field/` case asks; until one
+  does this is a field that is correct, which §1 says is a different fact.
+
+`eval/cases/finish-sharp-sibling`, its `-clean` twin and `finish-blend-ends`
+hold the three sentences word for word. Every other case is held to the
+rule without stating it: a case that lists no `uneven_finish` says the part
+has none.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and

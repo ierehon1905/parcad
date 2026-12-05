@@ -20,6 +20,8 @@
 #[cfg(feature = "kernel")]
 pub mod backend;
 pub mod bodies;
+#[cfg(feature = "kernel")]
+pub mod finish;
 pub mod drawing;
 pub mod host;
 #[cfg(feature = "kernel")]

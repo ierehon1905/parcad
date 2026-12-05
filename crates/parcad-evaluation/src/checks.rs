@@ -910,6 +910,7 @@ pub(crate) mod tests {
             collisions: Vec::new(),
             materials: 0,
             treatments: Vec::new(),
+            uneven_finish: Vec::new(),
             unused_nodes: 0,
             notes: None,
             backend: "brep".into(),

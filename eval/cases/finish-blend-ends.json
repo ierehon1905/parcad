@@ -1,0 +1,50 @@
+{
+  "name": "finish-blend-ends",
+  "script": "eval/scripts/finish-blend-ends.js",
+  "why": "A blend that dies, a real three-key controller's key in twenty lines. The side view's 1.5 mm round and the plan's 5 mm corner rounds are intersected, so the front round exists only between the corners: 14 mm on the front face and 21.1 mm on the top, where the corners cut it on a slant. At each end the top's rim goes on sharp against the corner round and then the side, 28.875 mm in two pieces, and the corner round continues the front face tangent, so there is no corner where the blend stops. `uneven_finish` says so once per end. Nothing here is a fillet node: the round is read off the solid as a cylinder tangent to two flats. eval/scripts/all-but-the-uprights.js is the part that must stay silent, a box whose top fillets end at real corners. docs/PERCEPTION.md §27.",
+  "brep": {
+    "size": [
+      24.0,
+      30.0,
+      6.0
+    ],
+    "volume_mm3": 4247.302,
+    "area_mm2": 2029.041,
+    "triangles": 164,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 709.22,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 9,
+    "edges": 42,
+    "curves": 21,
+    "requires": [
+      "section-curves"
+    ],
+    "uneven_finish": [
+      {
+        "kind": "blend_ends",
+        "what": "A 1.5 mm round runs 21.1 mm and stops; the edge it is on goes on sharp for 28.9 mm with no corner between. Carry the blend along it, or end it at a corner",
+        "at": [
+          [
+            -10.571,
+            -13.5,
+            6.0
+          ]
+        ]
+      },
+      {
+        "kind": "blend_ends",
+        "what": "A 1.5 mm round runs 21.1 mm and stops; the edge it is on goes on sharp for 28.9 mm with no corner between. Carry the blend along it, or end it at a corner",
+        "at": [
+          [
+            10.571,
+            -13.5,
+            6.0
+          ]
+        ]
+      }
+    ]
+  }
+}

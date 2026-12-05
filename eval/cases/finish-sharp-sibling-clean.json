@@ -1,0 +1,23 @@
+{
+  "name": "finish-sharp-sibling-clean",
+  "script": "eval/scripts/finish-sharp-sibling-clean.js",
+  "why": "finish-sharp-sibling with all four rims chamfered, and no `uneven_finish`: a case that lists none claims the part has none, so a line here goes red. The part still has sets of alike sharp edges with no treated sibling: the four post roots, the plate's four uprights and its eight long edges; none is news. 14366.666 mm³ is the planted twin's volume less the fourth chamfer's 11.519. docs/PERCEPTION.md §27.",
+  "brep": {
+    "size": [
+      60.0,
+      40.0,
+      17.0
+    ],
+    "volume_mm3": 14366.666,
+    "area_mm2": 6942.277,
+    "triangles": 2180,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2400.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 18,
+    "edges": 64,
+    "curves": 24
+  }
+}

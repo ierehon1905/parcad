@@ -361,6 +361,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     let references = doc.reference_bodies();
     let mut whole = Assembled::default();
     let mut overhangs = Vec::new();
+    let mut uneven_finish = Vec::new();
     for ((body, material), key) in every_body.iter().zip(materials).zip(&part.keys) {
         let who = body.name.map(|name| format!("body `{name}`: ")).unwrap_or_default();
         let reference = body.name.is_some_and(|name| references.contains(&name));
@@ -389,6 +390,18 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                         *face += whole.numbered_faces as u32;
                     }
                     overhangs.push(found);
+                }
+                // The author's own bodies, each against every other, references
+                // too: a bought part's edges are its maker's, and a seam is one
+                // whatever it runs along.
+                let bought = body.name.is_some_and(|name| {
+                    doc.bodies().and_then(|named| named.iter().find(|n| n.name == name)).is_some_and(|n| n.bought.is_some())
+                });
+                if !request.drawing && !reference && !bought && measured.kind == BodyKind::Solid {
+                    breadcrumb(&format!("{who}reading the edge finish"));
+                    let others: Vec<&Shape> =
+                        part.bodies.iter().filter(|other| Some(other.name.as_str()) != body.name).map(|other| &other.shape).collect();
+                    uneven_finish.extend(crate::finish::census(body, &measured.faces, &doc, &others));
                 }
                 whole.append(body.name, reference, measured)
             }
@@ -512,6 +525,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         tag_extents,
         unlocated_tags,
         treatment_edges: part.treatment_edges.values().cloned().collect(),
+        uneven_finish,
         mass: masses.into_iter().collect::<Option<Vec<_>>>().and_then(|all| ExactMass::combined(&all)),
         timings: Timings {
             build_ms,

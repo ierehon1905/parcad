@@ -176,6 +176,7 @@ mod tests {
             collisions: Vec::new(),
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
+            uneven_finish: Vec::new(),
             mass: None,
             timings: Timings::default(),
             step_path: None,

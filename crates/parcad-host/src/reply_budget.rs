@@ -35,6 +35,7 @@ const TAGS: usize = 60;
 const UNLOCATED_TAGS: usize = 20;
 const TREATMENTS: usize = 16;
 const COLLISIONS: usize = 8;
+const UNEVEN_FINISH: usize = 6;
 const FAILED_CHECKS: usize = 8;
 const MOTIONS: usize = 6;
 const MECHANISM_CHECKS: usize = 6;
@@ -283,6 +284,17 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
         record
     });
 
+    // A blend that stops, then a sharp sibling; within each, as the kernel found them.
+    held_list(top, "uneven_finish", cap(UNEVEN_FINISH, by_body(Tier::Body)), |f| !focus.bodies.is_empty() && !focus.body(name(f, "body")), |f| {
+        ((f["kind"] != "blend_ends") as u8, 0.0)
+    }, |unlisted| {
+        let mut record = Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))]);
+        if let Some(body) = unlisted.iter().find_map(|f| f["body"].as_str()) {
+            record.insert("ask".into(), json!(format!("evaluate_part with bodies: [\"{body}\"] lists every one on {body}")));
+        }
+        record
+    });
+
     let names_a_focused_tag = |c: &Value| ["cut", "target", "feature"].iter().any(|k| focus.tag(name(c, k)));
     held_list(top, "collisions", cap(COLLISIONS, by_tag(Tier::Feature)), |c| !focus.tags.is_empty() && !names_a_focused_tag(c), |c| {
         (0, -c["removed_mm3"].as_f64().unwrap_or(0.0))
@@ -491,6 +503,8 @@ mod tests {
             "collisions": (0..n).map(|i| json!({ "cut": "grille", "target": "top", "feature": format!("boss{i}"), "removed_mm3": 2.274,
                                                  "at": [3.05, 0.0, 6.75], "extent_mm": [0.9, 2.409, 1.5] })).collect::<Vec<_>>(),
             "treatments": (0..n).map(|i| json!({ "node": i, "op": "fillet", "amount_mm": 1.0, "continuity": "tangent", "edges": 8 })).collect::<Vec<_>>(),
+            "uneven_finish": (0..n).map(|i| json!({ "kind": "sharp_sibling", "what": "4 like edges (straight, 20 mm, outside corners): 3 wear fillet(6), 1 is sharp. If the sharp one is meant, leave it; otherwise treat it like the others",
+                                                    "body": format!("body{i}"), "between": ["wall", "floor"], "at": [[-30.0, 30.0, 10.0]] })).collect::<Vec<_>>(),
             "backend": "brep",
             "views": (0..7).map(|_| json!({ "view": "iso", "regions": tags.iter().map(|t| json!({ "tag": t, "color": "#aabbcc", "pixels": 100, "fraction": 0.01, "visible": true })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             "script_sha256": "b772f7681020",
@@ -508,7 +522,7 @@ mod tests {
             let mut held = whole.clone();
             hold(&mut held, &Focus::default());
             assert!(chars(&held) <= REPLY_BUDGET_CHARS, "{n} bodies: {} characters from {}", chars(&held), chars(&whole));
-            for key in ["named_bodies", "between_bodies", "tag_extents", "treatments", "collisions"] {
+            for key in ["named_bodies", "between_bodies", "tag_extents", "treatments", "collisions", "uneven_finish"] {
                 let unlisted = held[format!("{key}_unlisted")]["unlisted"].as_u64().unwrap_or(0) as usize;
                 assert_eq!(listed(&held, key) + unlisted, listed(&whole, key), "{n} bodies: {key} is listed or counted, every item");
             }
@@ -652,7 +666,7 @@ mod tests {
             &["between_bodies", "a"], &["between_bodies", "verdict"], &["between_bodies", "depth_mm"], &["between_bodies", "clearance_mm"],
             &["print_check", "bodies", "body"], &["print_check", "bodies", "unsupported_mm2"], &["print_check", "bodies", "overhangs"],
             &["print_check", "bodies", "bridges"], &["print_check", "failed", "pieces"], &["print_check", "flagged", "kind"],
-            &["tag_extents", "tag"], &["tags"], &["unlocated_tags"], &["treatments", "node"], &["treatments", "mixed_corners"],
+            &["tag_extents", "tag"], &["tags"], &["unlocated_tags"], &["treatments", "node"], &["treatments", "mixed_corners"], &["uneven_finish", "kind"], &["uneven_finish", "what"],
             &["collisions", "feature"], &["collisions", "removed_mm3"], &["checks", "failed", "check"], &["checks", "motions", "verdict"],
             &["checks", "mechanism", "check"], &["mechanism", "joints", "knots"], &["views", "regions", "tag"], &["views", "regions", "pixels"],
         ] {

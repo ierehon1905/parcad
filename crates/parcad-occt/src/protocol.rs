@@ -855,6 +855,61 @@ pub struct TreatmentEdges {
     pub before_cuts: Vec<usize>,
 }
 
+/// One place where a body's edge finish is not carried through, measured on
+/// the built solid: like edges that are not finished alike, or a blend that
+/// ends where its outline goes on. What counts is in `finish.rs`; whether it
+/// was meant is the reader's to say.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnevenFinish {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// What the finished edges wear: `fillet`, `smooth` or `chamfer` where
+    /// that op made the face, `round` for a cylinder tangent to the two flats
+    /// it joins, as a section's rounded corner extrudes.
+    pub treatment: String,
+    /// Its radius, or a chamfer's distance; a `round`'s is the cylinder's own.
+    pub amount_mm: f64,
+    #[serde(flatten)]
+    pub found: Uneven,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Uneven {
+    /// Edges of one body that are alike, all but one or two of them wearing
+    /// the same treatment and the rest sharp.
+    SharpSibling {
+        /// How many edges are alike, and how many of them are treated.
+        alike: usize,
+        treated: usize,
+        /// `line`, `circle`, `arc` or `curve`, and the length they share.
+        curve: String,
+        length_mm: f64,
+        /// An outside corner, or an inside one, and the turn between the two
+        /// faces' normals there.
+        convex: bool,
+        angle_deg: f64,
+        /// The first tag of each face the sharp edge lies between, when both have one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        between: Option<[String; 2]>,
+        /// The middle of each sharp one; a circle's is its centre.
+        sharp_at: Vec<[f64; 3]>,
+    },
+    /// A blend along a face's outline that stops where the outline goes on
+    /// without a corner, sharp.
+    BlendEnds {
+        /// How long the blend runs, and its middle.
+        blend_mm: f64,
+        blend_at: [f64; 3],
+        /// Where it stops.
+        ends_at: [f64; 3],
+        /// How far the outline runs on sharp from there before its first
+        /// corner, and in how many edges.
+        sharp_mm: f64,
+        pieces: usize,
+    },
+}
+
 /// Counts of the logical topology.
 ///
 /// The number an implicit model cannot produce at all, and the foundation for
@@ -1172,6 +1227,10 @@ pub struct Success {
     /// ran against, by node — measured, not the `.expect()` the script wrote.
     #[serde(default)]
     pub treatment_edges: Vec<TreatmentEdges>,
+    /// Where a body's edge finish is not carried through; reference and
+    /// bought bodies and surfaces left out. Empty is the common case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uneven_finish: Vec<UnevenFinish>,
     /// The part's volume, area and centre, integrated over the exact
     /// surfaces; reference bodies left out. Absent from a worker older than
     /// the field, whose host then falls back to the mesh.
