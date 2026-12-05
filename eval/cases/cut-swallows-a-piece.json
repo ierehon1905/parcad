@@ -1,0 +1,23 @@
+{
+  "name": "cut-swallows-a-piece",
+  "script": "eval/scripts/cut-swallows-a-piece.js",
+  "why": "A tool that holds one whole piece of a body in two leaves no seam and none of its own faces, and its skin is clear of the piece inside it. The missed-cut check read that as 'removed nothing, meet nowhere' whenever the tool was a compound — any intersection — because the kernel's distance is zero for a shape inside another only where the holder is a bare solid. The cut itself was always right. Closed form: the right piece alone, 10·10·3 = 300 mm³, area 2·100 + 4·30 = 320 mm².",
+  "brep": {
+    "size": [
+      10.0,
+      10.0,
+      3.0
+    ],
+    "volume_mm3": 300.0,
+    "area_mm2": 320.0,
+    "triangles": 12,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 100.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 6,
+    "edges": 24,
+    "curves": 12
+  }
+}

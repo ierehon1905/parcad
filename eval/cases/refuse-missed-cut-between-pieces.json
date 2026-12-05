@@ -1,0 +1,15 @@
+{
+  "name": "refuse-missed-cut-between-pieces",
+  "script": "eval/scripts/refuse-missed-cut-between-pieces.js",
+  "why": "The other side of cut-swallows-a-piece: a compound tool inside the bounding box of a body in two pieces, touching neither, is still a miss. Its extents overlap the material's, so the refusal gives the measured gap, 3 mm.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "removed nothing",
+        "meet nowhere, 3.000 mm apart at the nearest",
+        "tool to leave out"
+      ]
+    }
+  }
+}

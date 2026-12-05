@@ -1973,6 +1973,38 @@ fuse" below, did not reproduce on OCCT 8 in either form (three quarter-torus
 arcs listed before four runs build in 27–29 ms either way), but a layer can
 still hold disjoint pieces.
 
+### A shape inside another is zero apart only where the holder is a bare solid
+
+`Shape::least_distance_to` is `BRepExtrema_DistShapeShape`, which measures
+between boundaries and then, for a shape whose own type is `TopAbs_SOLID`, asks
+whether a vertex of the other lies inside it and answers zero. A compound gets
+no such pass, and two things parcad builds are always compounds: the result of
+an `intersect`, and a body in more than one piece. So the same box around the
+same piece read **0** as a plain box, a solid, and **3.5 mm** — the gap between the two
+skins — once it had been through an intersection.
+
+The missed-cut check asked exactly that question. `two.cut(swallow)`, with
+`two` a pair of 10 × 10 × 3 pieces and `swallow` an intersection holding the
+left one whole, was refused as "removed nothing … meet nowhere" over two
+extents that plainly overlap. The boolean had been right all along — measured
+beside the refusal: 6 faces, 300 mm³, the right piece alone — and only the
+check misread it. The mirror case was refused too: a tool inside the pocket
+another tool of the same cut makes, in a body of two pieces.
+
+`clear_of_material` in `backend.rs` now holds a miss to three things: the skins
+are apart, no shell point of the material is inside the tool, and none of the
+tool's is inside the material. A shell clear of a boundary is wholly on one
+side of it, so one point of each shell settles it — the argument `clear_by_at_least`
+already rests on. A real miss inside the material's box (a cutter in the gap
+between two pieces, or in a bore) is still refused, and the message now gives
+the measured gap, because there the two extents it prints overlap.
+`eval/cases/cut-swallows-a-piece.json`,
+`cut-with-a-redundant-tool-in-two-pieces.json` and
+`refuse-missed-cut-between-pieces.json` pin the three.
+
+Anything else that reads a zero from `least_distance_to` as "these overlap"
+has the same hole. The fit check does not: it takes the common volume first.
+
 ### A union that drops solids
 
 Two domes 9 mm across (a revolved smootherstep, flat where it meets the floor)

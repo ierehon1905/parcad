@@ -529,7 +529,10 @@ impl Shape {
 
     /// The least distance to `other`, and the two points it is measured
     /// between; `None` when the search fails. Zero when the shapes touch or
-    /// overlap. Added for parcad; see PARCAD-CHANGES.md.
+    /// cross. One wholly inside the other is zero only where the holder is
+    /// a bare `TopoDS_Solid`: `BRepExtrema_DistShapeShape` looks inside
+    /// nothing else, so a compound's is the gap between the two skins.
+    /// Added for parcad; see PARCAD-CHANGES.md.
     pub fn least_distance_to(&self, other: &Shape) -> Option<(f64, DVec3, DVec3)> {
         let mut on_self = make_point(DVec3::ZERO);
         let mut on_other = make_point(DVec3::ZERO);

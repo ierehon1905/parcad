@@ -4770,6 +4770,22 @@ fn nodes_phrase(doc: &Doc, ids: &[NodeId]) -> String {
     }
 }
 
+/// Whether a tool with no face on the result lies clear of `material`: their
+/// skins are apart and neither holds a shell of the other, which the distance
+/// alone does not say; see docs/GOTCHAS.md, "A shape inside another is zero
+/// apart only where the holder is a bare solid".
+fn clear_of_material(tool: &Shape, material: &Shape) -> bool {
+    // A shell with no vertex is not shown to be outside, and a refusal rests on what is shown.
+    let holds = |holder: &Shape, held: &Shape| {
+        held.shell_points()
+            .into_iter()
+            .any(|p| p.is_none_or(|p| holder.classify_point(p, CLASSIFY_TOLERANCE_MM) != PointState::Outside))
+    };
+    tool.least_distance_to(material).is_some_and(|(gap, _, _)| gap > MISS_GAP_MM)
+        && !holds(tool, material)
+        && !holds(material, tool)
+}
+
 /// Subtract `cutters` (built from `tools`) from `acc`, the body of a
 /// `difference` node, with every check a cut is held to. A function rather
 /// than the match arm so that a treatment built before its cuts can make them
@@ -4808,22 +4824,23 @@ fn cut_node(
     // another tool removed leaves no face either, but meets the
     // material, so it is not a miss.
     let nothing_at_all = cut.seam.is_empty() && cut.shape.faces().count() == faces_before;
-    let missed = tools.iter().zip(&cut.tools).find(|(_, tool)| {
-        nothing_at_all
-            || (tool.vanished
-                && tool
-                    .shape
-                    .least_distance_to(&material)
-                    .is_some_and(|(gap, _, _)| gap > MISS_GAP_MM))
-    });
+    let missed = tools
+        .iter()
+        .zip(&cut.tools)
+        .find(|(_, tool)| nothing_at_all || (tool.vanished && clear_of_material(&tool.shape, &material)));
     if let Some((t, tool)) = missed {
         let (a0, a1) = bbox(&material);
         let (t0, t1) = bbox(&tool.shape);
+        // The boxes of a tool in a bore, or between two pieces, overlap: the gap is what says it missed.
+        let apart = match tool.shape.least_distance_to(&material) {
+            Some((gap, _, _)) if gap > MISS_GAP_MM => format!(", {gap:.3} mm apart at the nearest"),
+            _ => String::new(),
+        };
         bail!(
             "node {id} ({label}) subtracts {}, and the cut removed \
              nothing: the tool spans x {:.2}..{:.2}, y {:.2}..{:.2}, \
              z {:.2}..{:.2} and the material x {:.2}..{:.2}, y {:.2}..{:.2}, \
-             z {:.2}..{:.2}, and they meet nowhere. A cutter that misses is \
+             z {:.2}..{:.2}, and they meet nowhere{apart}. A cutter that misses is \
              usually placed against the wrong feature or drawn for a part \
              that has since changed size; a cut that is meant to do nothing \
              is a tool to leave out",
@@ -8548,5 +8565,81 @@ mod tests {
                 assert_eq!(face_key(copy), face_key(&alone), "{name}: face {i}");
             }
         }
+    }
+
+    /// Two 10 × 10 × 3 pieces 10 mm apart (node 4) less `tool`, a box at
+    /// `at` intersected with a longer one: a compound, as every intersection is.
+    fn two_pieces_less_a_compound(tool: [f64; 3], at: [f64; 3]) -> Doc {
+        let [x, y, z] = tool;
+        graph(serde_json::json!({"units":"mm","root":10,"nodes":[
+            {"op":"cuboid","size":{"x":10,"y":10,"z":3}},
+            {"op":"translate","child":0,"by":{"x":-10,"y":0,"z":1.5}},
+            {"op":"cuboid","size":{"x":10,"y":10,"z":3}},
+            {"op":"translate","child":2,"by":{"x":10,"y":0,"z":1.5}},
+            {"op":"union","children":[1,3],"blend":0},
+            {"op":"cuboid","size":{"x":x,"y":y,"z":z}},
+            {"op":"translate","child":5,"by":{"x":at[0],"y":at[1],"z":at[2]}},
+            {"op":"cuboid","size":{"x":x,"y":2.0 * y,"z":z}},
+            {"op":"translate","child":7,"by":{"x":at[0],"y":at[1],"z":at[2]}},
+            {"op":"intersection","children":[6,8],"blend":0},
+            {"op":"difference","base":4,"tools":[9],"blend":0}
+        ]}))
+    }
+
+    /// A tool holding one whole piece of a body leaves no seam and no face,
+    /// with its skin 3.5 mm from the piece: the cut is right, 300 mm³, and
+    /// was refused as a miss because the distance from a compound is from
+    /// its skin.
+    #[test]
+    fn a_tool_that_holds_a_whole_piece_removes_it() {
+        let doc = two_pieces_less_a_compound([40.0, 40.0, 10.0], [-20.0, 0.0, 1.5]);
+        let material = build_node(&doc, 4, DVec3::ZERO).unwrap().shape;
+        let tool = build_node(&doc, 9, DVec3::ZERO).unwrap().shape;
+        use opencascade::primitives::ShapeType::Compound;
+        assert_eq!((material.shape_type(), tool.shape_type()), (Compound, Compound));
+        let (gap, _, _) = tool.least_distance_to(&material).unwrap();
+        assert!((gap - 3.5).abs() < 1e-9, "the skins are {gap} mm apart");
+        assert!(!clear_of_material(&tool, &material));
+
+        let part = build(&doc).unwrap();
+        assert!((part.signed_volume() - 300.0).abs() < 1e-9, "{}", part.signed_volume());
+        let (lo, hi) = bbox(&part);
+        assert!(lo.distance(DVec3::new(5.0, -5.0, 0.0)) < 1e-9 && hi.distance(DVec3::new(15.0, 5.0, 3.0)) < 1e-9, "{lo:?}..{hi:?}");
+    }
+
+    /// The same compound tool where it holds nothing: in the gap between the
+    /// pieces, inside the body's box, and well off the part.
+    #[test]
+    fn a_compound_tool_that_holds_no_piece_is_still_a_miss() {
+        for (at, apart) in [([0.0, 0.0, 1.5], "3.000 mm apart"), ([0.0, 40.0, 1.5], "33.136 mm apart")] {
+            let error = match build(&two_pieces_less_a_compound([4.0, 4.0, 2.0], at)) {
+                Ok(_) => panic!("a tool at {at:?} touches neither piece and must be refused"),
+                Err(e) => e.to_string(),
+            };
+            assert!(
+                error.contains("removed nothing") && error.contains("meet nowhere") && error.contains(apart),
+                "got: {error}"
+            );
+        }
+    }
+
+    /// A tool inside the pocket another tool of the same cut makes lies in
+    /// the material, which the distance says only of a body in one piece.
+    #[test]
+    fn a_tool_inside_another_tools_pocket_is_no_miss_in_a_body_of_two_pieces() {
+        let doc = graph(serde_json::json!({"units":"mm","root":9,"nodes":[
+            {"op":"cuboid","size":{"x":20,"y":20,"z":6}},
+            {"op":"translate","child":0,"by":{"x":-20,"y":0,"z":3}},
+            {"op":"cuboid","size":{"x":20,"y":20,"z":6}},
+            {"op":"translate","child":2,"by":{"x":20,"y":0,"z":3}},
+            {"op":"union","children":[1,3],"blend":0},
+            {"op":"cuboid","size":{"x":10,"y":10,"z":20}},
+            {"op":"translate","child":5,"by":{"x":-20,"y":0,"z":3}},
+            {"op":"cuboid","size":{"x":2,"y":2,"z":2}},
+            {"op":"translate","child":7,"by":{"x":-20,"y":0,"z":3}},
+            {"op":"difference","base":4,"tools":[6,8],"blend":0}
+        ]}));
+        let part = build(&doc).unwrap();
+        assert!((part.signed_volume() - 4200.0).abs() < 1e-9, "{}", part.signed_volume());
     }
 }
