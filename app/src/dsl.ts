@@ -1707,6 +1707,83 @@ export class Shape {
     return pointed;
   }
 
+  /**
+   * Split the shape at a plane square to the way it prints, to print it as
+   * several bodies: returns what lies under the plane and what lies over it.
+   *
+   * - `height` is where the plane is, along +z as drawn or along `up`: the
+   *   height `print_check` gives for a ceiling it flags.
+   * - Return each side as a body of its own; each then prints on its own bed.
+   * - A side that comes out in several pieces is several bodies:
+   *   `under.pieces(4)`. Returned whole it is flagged as a body in pieces.
+   * - The cut faces have to be joined again: screws, pins or glue are yours to add.
+   * - Refused when the plane misses the shape.
+   *
+   * @example
+   *     // a stool printed as its seat and the four legs under it
+   *     const leg = (x, y) => cylinder(4, 30).at(x, y, 15);
+   *     const stool = union(cylinder(30, 6).at(0, 0, 33), leg(15, 15), leg(-15, 15), leg(15, -15), leg(-15, -15));
+   *     const [under, over] = stool.splitAt(30);
+   *     const [legA, legB, legC, legD] = under.pieces(4);
+   *     return { seat: over, legA, legB, legC, legD };
+   *
+   * @remarks
+   * Each side is the shape's intersection with a slab the kernel sizes from
+   * the built solid, so no box has to be drawn around the part. `up` is read
+   * when `splitAt` is called: a `.printedUp()` given to a piece afterwards
+   * turns that piece on the printer and leaves the cut where it was.
+   */
+  splitAt(height: number, options: { up?: PrintAxis | [number, number, number] } = {}): [Shape, Shape] {
+    requireSizes(".splitAt", "splitAt takes the height of the plane in mm: .splitAt(3)", [height], "any");
+    const up = options.up === undefined ? this.printUp : Shape.upOnThePrinter("splitAt's up", options.up);
+    const asDrawn = up === undefined || (up[0] === 0 && up[1] === 0 && up[2] === 1);
+    const side = (over: boolean): Shape => {
+      const kept = new Shape(
+        ([child]) => ({
+          op: "split_at",
+          child,
+          level: height,
+          ...(over && { over }),
+          ...(!asDrawn && { up: { x: up[0], y: up[1], z: up[2] } }),
+        }),
+        [this],
+      );
+      kept.printUp = this.printUp;
+      kept.steppedUp = this.steppedUp;
+      kept.steppedBy = this.steppedBy;
+      return kept;
+    };
+    return [side(false), side(true)];
+  }
+
+  /**
+   * The separate pieces of a shape that is in several, each a shape of its
+   * own: what one side of `.splitAt()` is when the cut parts it.
+   *
+   * - `count` is how many pieces there are; `print_check` and the refusal say.
+   * - They come in order along x, then y, then z, by each piece's centre.
+   * - Refused when the shape is in another number of pieces, naming it.
+   *
+   * @example
+   *     // two posts left when a bridge is taken off its top
+   *     const gate = union(box(6, 6, 20).at(-12, 0, 10), box(6, 6, 20).at(12, 0, 10), box(30, 6, 4).at(0, 0, 22));
+   *     const [under, over] = gate.splitAt(20);
+   *     const [left, right] = under.pieces(2);
+   *     return { lintel: over, left, right };
+   */
+  pieces(count: number): Shape[] {
+    if (!Number.isInteger(count) || count < 2) {
+      throw new Error(`pieces takes how many pieces the shape is in, 2 or more: .pieces(2); got ${describeArgument(count)}`);
+    }
+    return Array.from({ length: count }, (_, index) => {
+      const piece = new Shape(([child]) => ({ op: "piece", child, index, of: count }), [this]);
+      piece.printUp = this.printUp;
+      piece.steppedUp = this.steppedUp;
+      piece.steppedBy = this.steppedBy;
+      return piece;
+    });
+  }
+
   /** The `up` a print trick was given by name, to hold against how its body prints. */
   private steppedUp?: [number, number, number];
 
@@ -4997,6 +5074,12 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.37",
     what: "pointed roofs over holes on their side (.teardropHoles())",
     uses: (n) => n.op === "teardrop_holes",
+  },
+  {
+    feature: "split-at",
+    after: "0.0.37",
+    what: "a shape split for the printer (.splitAt(), .pieces())",
+    uses: (n) => n.op === "split_at" || n.op === "piece",
   },
   {
     feature: "print-orientation",

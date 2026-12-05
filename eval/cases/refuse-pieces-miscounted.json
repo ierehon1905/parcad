@@ -1,0 +1,15 @@
+{
+  "name": "refuse-pieces-miscounted",
+  "script": "eval/scripts/refuse-pieces-miscounted.js",
+  "why": "`.pieces(n)` holds the author to the count: asked for three of the four legs a split leaves, the kernel refuses and names the count to write, so a fifth piece nobody returned cannot go missing from the print.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "asks for 3 pieces",
+        "the shape is in 4",
+        "write .pieces(4)"
+      ]
+    }
+  }
+}

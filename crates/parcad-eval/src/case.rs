@@ -724,10 +724,16 @@ pub struct OverhangExpect {
     /// summed; absent for 0, a body whose ceilings bridge whole.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hanging_mm2: f64,
-    /// What would face down with the body cut in two at its largest
-    /// ceiling; absent where no such cut is offered. Held where recorded.
+    /// What would face down with the body cut at its largest ceiling, each
+    /// piece on its own bed; absent where no such cut is offered. Held where recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_mm2: Option<f64>,
+    /// How many pieces that cut makes, both sides together. Held where recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_pieces: Option<usize>,
+    /// What the pieces over that cut rest on those under it by, mm². Held where recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_joint_mm2: Option<f64>,
     /// What would face down with the round holes on their side pointed
     /// (`.teardropHoles()`); absent where none is offered. Held where recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -751,6 +757,8 @@ impl From<&parcad_occt::protocol::Overhang> for OverhangExpect {
             bridges: o.bridges.len(),
             hanging_mm2: o.bridges.iter().map(|b| b.hanging_mm2).sum(),
             split_mm2: o.split.as_ref().map(|split| split.unsupported_mm2),
+            split_pieces: o.split.as_ref().map(|split| split.under + split.over),
+            split_joint_mm2: o.split.as_ref().map(|split| split.joint_mm2),
             teardrop_mm2: o.teardrop.as_ref().map(|t| t.unsupported_mm2),
             support_mm3: o.support_mm3,
         }
@@ -1519,6 +1527,14 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
                 (Some(want), None) => out.push(Mismatch { field: format!("overhang.{body}.split_mm2"), detail: format!("expected {want}, and no split is offered") }),
                 (None, _) => {}
             }
+            if let (Some(want), Some(got)) = (w.split_pieces, g.split_pieces) {
+                if want != got {
+                    out.push(Mismatch { field: format!("overhang.{body}.split_pieces"), detail: format!("expected {want}, got {got}") });
+                }
+            }
+            if let (Some(want), Some(got)) = (w.split_joint_mm2, g.split_joint_mm2) {
+                pct_check(&mut out, &format!("overhang.{body}.split_joint_mm2"), want, got, tol.volume_pct);
+            }
             match (w.teardrop_mm2, g.teardrop_mm2) {
                 (Some(want), Some(got)) => pct_check(&mut out, &format!("overhang.{body}.teardrop_mm2"), want, got, tol.volume_pct),
                 (Some(want), None) => out.push(Mismatch { field: format!("overhang.{body}.teardrop_mm2"), detail: format!("expected {want}, and no teardrop is offered") }),
@@ -1698,6 +1714,8 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                             bridges: o.bridges,
                             hanging_mm2: round3(o.hanging_mm2),
                             split_mm2: o.split_mm2.map(round3),
+                            split_pieces: o.split_pieces,
+                            split_joint_mm2: o.split_joint_mm2.map(round3),
                             teardrop_mm2: o.teardrop_mm2.map(round3),
                             support_mm3: o.support_mm3.map(round3),
                         },

@@ -753,9 +753,10 @@ pub struct Overhang {
     /// axis it can stand on does better.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub least: Option<Turned>,
-    /// The body cut in two at the plane of its largest overhanging face, when
-    /// that is a flat ceiling no bridge carries whole, the cut leaves one
-    /// solid each side and the upper one rests on a tenth of its footprint.
+    /// The body cut at the plane of its largest overhanging face, when that is
+    /// a flat ceiling no bridge carries whole, the cut makes six pieces or
+    /// fewer, each rests on a tenth of its footprint, and together they leave
+    /// half or less of what faces down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split: Option<Split>,
     /// The body with `.teardropHoles()` applied, when a face facing down is
@@ -776,14 +777,23 @@ pub struct Teardrop {
     pub unsupported_mm2: f64,
 }
 
-/// A body printed as two, cut at a ceiling's plane and each on its own bed:
-/// the ceiling lies on the upper one's bed and nothing else turns.
+/// A body printed as several, cut at a ceiling's plane and each piece on its
+/// own bed: the ceiling lies on a bed and nothing else turns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Split {
-    /// What would face down on the two together, mm².
+    /// What would face down on the pieces together, each on its own bed, mm².
     pub unsupported_mm2: f64,
-    /// What the upper one would stand on, mm².
+    /// What the pieces over the cut would stand on, mm².
     pub bed_mm2: f64,
+    /// Where the cut is along `up`, mm from the origin: `.splitAt()`'s height.
+    pub level_mm: f64,
+    /// The solids the cut leaves under it and over it.
+    pub under: usize,
+    pub over: usize,
+    /// The material the cut passes through, mm²: what has to be joined again.
+    pub joint_mm2: f64,
+    /// The smallest piece's extents, largest first, mm.
+    pub smallest_mm: [f64; 3],
 }
 
 /// A body turned to print up another axis: what would face down, and what

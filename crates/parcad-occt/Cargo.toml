@@ -53,6 +53,10 @@ required-features = ["kernel"]
 name = "finish_audit"
 required-features = ["kernel"]
 
+[[example]]
+name = "split_survey"
+required-features = ["kernel"]
+
 [dependencies]
 parcad-core = { path = "../parcad-core" }
 anyhow.workspace = true

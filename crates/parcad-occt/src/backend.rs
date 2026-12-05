@@ -825,6 +825,8 @@ fn op_name(op: &Op) -> &'static str {
         Op::Shell { .. } => "shell",
         Op::BridgeHoles { .. } => "bridge holes",
         Op::TeardropHoles { .. } => "teardrop holes",
+        Op::SplitAt { .. } => "split",
+        Op::Piece { .. } => "piece",
         Op::Fillet { .. } => "fillet",
         Op::Chamfer { .. } => "chamfer",
         Op::Bodies { .. } => "bodies",
@@ -6476,6 +6478,79 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
                 );
             }
             BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions }
+        }
+
+        Op::SplitAt { child, level, over, up } => {
+            let up = up.map_or(DVec3::Z, v);
+            if !(up.is_finite() && up.length() > 1e-9) {
+                bail!("node {id} ({label}) prints up ({}, {}, {}), which points nowhere", up.x, up.y, up.z);
+            }
+            let up = up.normalize();
+            if !level.is_finite() {
+                bail!("node {id} ({label}) splits at height {level}, and a height is a number of mm: .splitAt(3)");
+            }
+            let solid = build_node(doc, *child, offset)?;
+            surfaces::require_solid(doc, id, label, "splits", *child, &solid)?;
+            breadcrumb(&format!("split node {id} ({label}) at {level} mm"));
+            let seed = if up.x.abs() < 0.9 { DVec3::X } else { DVec3::Y };
+            let u = up.cross(seed).normalize();
+            let frame = [u, up.cross(u), up];
+            let (lo, hi) = crate::stepped::in_frame(&solid.shape, frame[0], frame[1], up)
+                .bounds_optimal()
+                .ok_or_else(|| anyhow::anyhow!("node {id} ({label}) splits a shape with no extent"))?;
+            // The plane is written in the node's own frame; the shape is built where its translations put it.
+            let plane = level + offset.dot(up);
+            if !(plane > lo.z + 1e-6 && plane < hi.z - 1e-6) {
+                bail!(
+                    "node {id} ({label}) splits at height {level}, and the shape runs from {:.3} to {:.3} that way up: \
+                     the plane misses it and one side would be empty. Give a height between the two, \
+                     the one print_check names for the ceiling",
+                    lo.z - offset.dot(up),
+                    hi.z - offset.dot(up)
+                );
+            }
+            let (from, to) = if *over { (plane, hi.z + crate::overhang::SPLIT_BEYOND_MM) } else { (lo.z - crate::overhang::SPLIT_BEYOND_MM, plane) };
+            let tool = crate::overhang::slab(frame, ((lo.x, lo.y), (hi.x, hi.y)), from, to);
+            let met = BooleanShape::common(&solid.shape, &tool);
+            if met.shape.faces().count() == 0 {
+                bail!("node {id} ({label}) splits at height {level} and nothing lies {} the plane; give a height inside the shape", if *over { "over" } else { "under" });
+            }
+            let mut lineage = solid.lineage.through_boolean_all(vec![EdgeLineage::primitive(&tool, None)], &met, None, false);
+            // A feature's solid is what it was before the split: nothing for a later cut to be measured against.
+            lineage.solids_by_source.clear();
+            let (shape, lineage) = unified_tracked(met.shape, lineage);
+            BuiltShape { shape, lineage, features: solid.features, collisions: solid.collisions }.named(node.tag.as_deref())
+        }
+
+        Op::Piece { child, index, of } => {
+            let whole = build_node(doc, *child, offset)?;
+            surfaces::require_solid(doc, id, label, "takes a piece of", *child, &whole)?;
+            breadcrumb(&format!("take piece {} of {of} from node {child} for node {id} ({label})", index + 1));
+            let mut solids: Vec<(DVec3, Shape)> = whole
+                .shape
+                .solids()
+                .into_iter()
+                .map(|solid| {
+                    let (lo, hi) = bbox(&solid);
+                    ((lo + hi) / 2.0, solid)
+                })
+                .collect();
+            if solids.len() != *of || index >= of {
+                let fix = match solids.len() {
+                    1 => "use the shape as it is, without .pieces()".to_owned(),
+                    n => format!("write .pieces({n})"),
+                };
+                bail!("node {id} ({label}) asks for {of} pieces, and the shape is in {}: {fix}", solids.len());
+            }
+            // Along x, then y, then z, by each piece's centre to the micron: an order the author can read off the part.
+            let key = |c: &DVec3| [(c.x * 1e3).round(), (c.y * 1e3).round(), (c.z * 1e3).round()];
+            solids.sort_by(|a, b| {
+                let (ka, kb) = (key(&a.0), key(&b.0));
+                ka[0].total_cmp(&kb[0]).then(ka[1].total_cmp(&kb[1])).then(ka[2].total_cmp(&kb[2]))
+            });
+            let shape = solids.swap_remove(*index).1;
+            let lineage = whole.lineage.through_transform(&shape, |sub| sub);
+            BuiltShape { shape, lineage, features: whole.features, collisions: whole.collisions }.named(node.tag.as_deref())
         }
 
         Op::SurfaceExtrude { curve, closed, height } => surfaces::surface_extrude(node, id, offset, curve, *closed, *height)?,

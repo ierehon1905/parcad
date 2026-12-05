@@ -1,0 +1,15 @@
+{
+  "name": "refuse-split-past-the-part",
+  "script": "eval/scripts/refuse-split-past-the-part.js",
+  "why": "A split whose plane misses the part is refused before anything is cut, naming the range the shape runs through along the way it prints and which height to give instead: one side would be empty, and an empty body is not a piece.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "splits at height 85",
+        "runs from 0.000 to 80.000",
+        "the plane misses it"
+      ]
+    }
+  }
+}

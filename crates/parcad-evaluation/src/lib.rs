@@ -1420,6 +1420,8 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                 | Op::Shell { .. }
                 | Op::BridgeHoles { .. }
                 | Op::TeardropHoles { .. }
+                | Op::SplitAt { .. }
+                | Op::Piece { .. }
                 | Op::SurfaceExtrude { .. }
                 | Op::SurfaceRevolve { .. }
                 | Op::SurfaceLoft { .. }

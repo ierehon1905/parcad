@@ -893,6 +893,25 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         up: Option<V3>,
     },
+    /// The part of the child on one side of a plane square to the way up as
+    /// printed. Two of them, one each side, are a part split for the printer.
+    SplitAt {
+        child: NodeId,
+        /// Where the plane is along `up`, mm from the origin.
+        level: f64,
+        /// Keep what lies over the plane; under it when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        over: bool,
+        /// Which way is up on the printer; +z when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
+    },
+    /// One solid of a child in `of` pieces, counted along x, then y, then z.
+    Piece {
+        child: NodeId,
+        index: usize,
+        of: usize,
+    },
 
     /// Round the B-rep edges matched by `selector`.
     ///
@@ -2965,6 +2984,8 @@ impl Doc {
             | Op::Shell { child, .. }
             | Op::BridgeHoles { child, .. }
             | Op::TeardropHoles { child, .. }
+            | Op::SplitAt { child, .. }
+            | Op::Piece { child, .. }
             | Op::Fillet { child, .. }
             | Op::Chamfer { child, .. } => vec![*child],
         })

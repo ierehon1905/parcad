@@ -1,0 +1,41 @@
+{
+  "name": "doll-chair",
+  "script": "eval/scripts/doll-chair.js",
+  "why": "A split into several pieces offered, on a part no turn clears. A doll's chair as one body, a 40 x 40 x 5 seat on four Ø6 x 35 legs with a 40 x 5 x 40 back: 8000 + 8000 + 4 x 315π = 19958.407 mm³. As drawn the seat's underside faces down, 1600 less the legs' 36π = 1486.9 mm² (1487.149 on the mesh's polygons), with nothing to bridge between. The best turn, on its side, still leaves 623.41 mm² facing down. Cut at 35 the seat lies flat with its back standing on it and the legs stand on end: five pieces that leave nothing facing down and join on the legs' ends, 36π = 113.1 mm² (112.851 on the mesh), which the fix sentence quotes with the calls that make them. docs/GOTCHAS.md, \"A split is measured piece by piece\".",
+  "brep": {
+    "size": [
+      40.0,
+      40.0,
+      80.0
+    ],
+    "volume_mm3": 19958.407,
+    "area_mm2": 10238.938,
+    "triangles": 900,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 112.851,
+    "stands_on_patches": 4,
+    "watertight": true,
+    "faces": 16,
+    "edges": 60,
+    "curves": 26,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 1487.149,
+        "bed_mm2": 112.851,
+        "faces": 1,
+        "bridges": 1,
+        "hanging_mm2": 1159.795,
+        "split_mm2": 0.0,
+        "split_pieces": 5,
+        "split_joint_mm2": 112.851,
+        "support_mm3": 52041.593
+      }
+    }
+  }
+}

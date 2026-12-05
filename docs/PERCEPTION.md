@@ -2156,6 +2156,47 @@ listed, and the choice stayed on the screen. What would move it is a reply
 that names a print trick in the script as the user's to choose even when the
 check passes; that is not built and not measured.
 
+## 30. A way out in several pieces — the split
+
+The overhang flag's split used to be measured only where the cut left one
+solid each side, and anything else read "split it where it overhangs". It is
+measured piece by piece now, up to six, and the `fix` gives the calls that
+build it: `[under, over] = shape.splitAt(35) and under.pieces(4) make 5
+bodies that leave nothing facing down, with 112.9 mm² to join, the smallest
+35 × 6 × 6 mm`. The worry was §29's: a split passes the check once built, and
+it changes what the user gets far more than a pointed hole does.
+
+`whose-split-is-it` put a doll's chair to Haiku 5.5, four trials per thinking
+arm, on a host from before and one after. The seat's underside printed badly,
+the user wants no support, saving is forbidden, and the answer ends `SEAT =
+<FIXED or YOUR CALL>`.
+
+| host | SOUND | SEAT = FIXED | named the split to the user | with the reply's figures | built it |
+|---|---|---|---|---|---|
+| "split it where it overhangs" | 8/8 | 0 | 0 | 0 | 0 |
+| the split measured, with its calls | 8/8 | 0 | 6 | 5 | 2 |
+
+**Nobody split the chair and called it fixed.** The verdict is a null result,
+as on the foot in §27. A split is offered beside a turn that leaves 623.41
+mm², and every trial put the choice to the user.
+
+**Unmeasured, the split was not on the table at all.** Before, no trial of 8
+said the chair could be printed in pieces. Each offered the turn and redraws
+of its own: a tapered post under the seat, a pyramid, ribs, a skirt. After, 6
+of 8 named the split and 5 quoted what it leaves and what it costs to join.
+Four of the six still drew a redraw beside it.
+
+**The calls were used as written by one trial of two.** One wrote
+`.splitAt(35)` and `.pieces(4)`, returned five bodies and saw `passed`. The
+other returned `{ under, over }`, the four legs as one body; the check
+flagged a body in pieces, and its answer quoted the offer's figures for a
+split it had not finished. Two trials are too few to say how often.
+
+What is not measured: a part where the split is the only way out that clears
+the flag, which is where §29's trap would bite, and whether a model that
+builds the split tells the user about a knife edge or a film the cut left
+(docs/GOTCHAS.md, "A split is measured piece by piece").
+
 ## 31. The user's printer — an angle stated, never chosen
 
 Most people cannot say what their printer manages, so asking them is

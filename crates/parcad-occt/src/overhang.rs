@@ -10,9 +10,8 @@
 //! so. Report the geometry, never a verdict about a printer.
 
 use crate::perceive::Body;
-use crate::perceive::describe_faces;
 use crate::protocol::{Bridge, FaceSummary, Overhang, OverhangFace, Split, Teardrop, Turned};
-use crate::stepped::{in_frame, outward};
+use crate::stepped::outward;
 use glam::DVec3;
 use opencascade::mesh::Mesh;
 use opencascade::adhoc::AdHocShape;
@@ -54,8 +53,12 @@ const TURN_GAIN_MM2: f64 = 1.0;
 /// And when the body would rest on at least this much of its footprint that
 /// way up: a disc on its rim leaves little facing down and stands on nothing.
 const TURN_STANDS_ON: f64 = 0.1;
+/// A split is offered up to this many pieces: past it the cut is taking an assembly apart (a plate off its eighteen pegs).
+const SPLIT_PIECES: usize = 6;
+/// And when it leaves at most this much of what faces down: a joint that still needs support under it buys little.
+const SPLIT_LEAVES: f64 = 0.5;
 /// How far past the body the two slabs that cut it reach, mm.
-const SPLIT_BEYOND_MM: f64 = 1.0;
+pub(crate) const SPLIT_BEYOND_MM: f64 = 1.0;
 /// Past this many overhanging faces the support prism is not built: one
 /// prism, fuse and cut per face is a boolean the size of the part. Nor is it
 /// built when a curved face overhangs: a prism under a NURBS flank is a
@@ -270,14 +273,36 @@ pub fn overhang(
     let support_mm3 = (face_count > 0 && face_count <= SUPPORT_FACES && all_planar)
         .then(|| support_volume(body.shape, &body_faces, &hits.iter().map(|h| (h.face, h.top)).collect::<Vec<_>>(), up, bed));
 
-    // Cut at a ceiling's plane, only what lies in that plane stops facing down: it is the upper body's bed.
+    // Cut at a ceiling's plane, what lies in that plane stops facing down: it is the bed of the pieces over the cut.
     let flat = |hit: &Hit| hit.exact && hit.angle <= CEILING_DEG && hit.top - hit.bottom <= BED_TOLERANCE_MM;
     let split = hits.first().filter(|hit| flat(hit) && !largest_bridges_whole).and_then(|ceiling| {
         let top = mesh.vertices.iter().map(|v| height(*v)).fold(f64::NEG_INFINITY, f64::max);
-        let bed_mm2 = stands_split(body.shape, [u, v, up], (foot_lo, foot_hi), (bed, top), ceiling.bottom)?;
-        let in_plane = |hit: &&Hit| flat(hit) && (hit.bottom - ceiling.bottom).abs() <= BED_TOLERANCE_MM;
+        let cut = cut_at(body.shape, [u, v, up], (foot_lo, foot_hi), (bed, top), ceiling.bottom, threshold_deg)?;
+        let whole = body.shape.signed_volume().abs();
+        let pieces: Vec<&Piece> = cut.lower.iter().chain(&cut.upper).collect();
+        let sound = cut.lost_mm3.abs() <= 1e-6 * whole + 1e-4 && !cut.lower.is_empty() && !cut.upper.is_empty();
+        if !sound || pieces.len() > SPLIT_PIECES || !pieces.iter().all(|piece| piece.stands()) {
+            return None;
+        }
         // An empty sum of floats is -0.0, which a reply would print.
-        Some(Split { unsupported_mm2: hits.iter().filter(|hit| !in_plane(hit)).map(|hit| hit.area).sum::<f64>() + 0.0, bed_mm2 })
+        let left = pieces.iter().map(|piece| piece.unsupported_mm2).sum::<f64>() + 0.0;
+        if left > SPLIT_LEAVES * unsupported {
+            return None;
+        }
+        let in_plane = |hit: &&Hit| flat(hit) && (hit.bottom - ceiling.bottom).abs() <= BED_TOLERANCE_MM;
+        let bed_mm2: f64 = cut.upper.iter().map(|piece| piece.bed_mm2).sum();
+        let mut smallest = pieces.iter().map(|piece| piece.size_mm).min_by(|a, b| (a[0] * a[1] * a[2]).total_cmp(&(b[0] * b[1] * b[2])))?;
+        smallest.sort_by(|a, b| b.total_cmp(a));
+        Some(Split {
+            unsupported_mm2: left,
+            bed_mm2,
+            level_mm: ceiling.bottom,
+            under: cut.lower.len(),
+            over: cut.upper.len(),
+            // What the upper pieces stand on is the ceilings in the cut's plane and the material it went through.
+            joint_mm2: (bed_mm2 - hits.iter().filter(in_plane).map(|hit| hit.area).sum::<f64>()).max(0.0),
+            smallest_mm: smallest,
+        })
     });
 
     let lying = |face: &FaceSummary| face.surface.kind == "cylinder" && face.surface.direction.is_some_and(|d| DVec3::from(d).dot(up).abs() <= 1e-9);
@@ -323,39 +348,61 @@ fn teardropped(shape: &Shape, up: DVec3, threshold_deg: f64) -> Option<Teardrop>
     Some(Teardrop { holes, unsupported_mm2 })
 }
 
-/// The body cut at `level` along `up`: what the upper piece would stand on,
-/// when the cut leaves one solid each side, loses no material and the upper
-/// one rests on [`TURN_STANDS_ON`] of its footprint. `across` is the body's
-/// extent in the bed plane, `along` its bed and its top.
-fn stands_split(shape: &Shape, [u, v, up]: [DVec3; 3], (low, high): ((f64, f64), (f64, f64)), (bed, top): (f64, f64), level: f64) -> Option<f64> {
-    let slab = |from: f64, to: f64| {
-        let place = |a: f64, b: f64| u * a + v * b + up * from;
-        let corners = [
-            place(low.0 - SPLIT_BEYOND_MM, low.1 - SPLIT_BEYOND_MM),
-            place(high.0 + SPLIT_BEYOND_MM, low.1 - SPLIT_BEYOND_MM),
-            place(high.0 + SPLIT_BEYOND_MM, high.1 + SPLIT_BEYOND_MM),
-            place(low.0 - SPLIT_BEYOND_MM, high.1 + SPLIT_BEYOND_MM),
-        ];
-        let sides: Vec<Edge> = (0..4).map(|k| Edge::segment(corners[k], corners[(k + 1) % 4])).collect();
-        outward(Shape::from(Face::from_wire(&Wire::from_edges(sides.iter())).extrude(up * (to - from))))
-    };
-    let lower = BooleanShape::common(shape, &slab(bed - SPLIT_BEYOND_MM, level)).shape;
-    let upper = BooleanShape::common(shape, &slab(level, top + SPLIT_BEYOND_MM)).shape;
-    let one_solid = |piece: &Shape| piece.census().is_ok_and(|census| census.solids == 1);
+/// A body cut at `level`: every solid on each side as it would print on its own bed, and the volume the cut lost.
+struct Cut {
+    lower: Vec<Piece>,
+    upper: Vec<Piece>,
+    lost_mm3: f64,
+}
+
+/// One solid a cut leaves, standing the way the body does: what faces down, what it rests on, its footprint and its extents.
+struct Piece {
+    unsupported_mm2: f64,
+    bed_mm2: f64,
+    size_mm: [f64; 3],
+}
+
+impl Piece {
+    /// On [`TURN_STANDS_ON`] of the footprint its extents across the bed give.
+    fn stands(&self) -> bool {
+        self.bed_mm2 > 0.0 && self.bed_mm2 >= TURN_STANDS_ON * self.size_mm[0] * self.size_mm[1]
+    }
+}
+
+fn cut_at(shape: &Shape, frame: [DVec3; 3], (low, high): ((f64, f64), (f64, f64)), (bed, top): (f64, f64), level: f64, threshold_deg: f64) -> Option<Cut> {
+    let up = frame[2];
+    let lower = BooleanShape::common(shape, &slab(frame, (low, high), bed - SPLIT_BEYOND_MM, level)).shape;
+    let upper = BooleanShape::common(shape, &slab(frame, (low, high), level, top + SPLIT_BEYOND_MM)).shape;
     let whole = shape.signed_volume().abs();
     let kept = lower.signed_volume().abs() + upper.signed_volume().abs();
-    if !one_solid(&lower) || !one_solid(&upper) || (kept - whole).abs() > 1e-6 * whole + 1e-4 {
-        return None;
-    }
-    let bed_mm2: f64 = describe_faces(&upper)
-        .iter()
-        .filter(|face| face.surface.kind == "plane" && face.surface.direction.is_some_and(|d| (DVec3::from(d) + up).length() <= 1e-9))
-        .filter(|face| (DVec3::from(face.centroid).dot(up) - level).abs() <= BED_TOLERANCE_MM)
-        .map(|face| face.area_mm2)
-        .sum();
-    let (from, to) = in_frame(&upper, u, v, up).bounds_optimal()?;
-    let footprint = (to.x - from.x).max(0.0) * (to.y - from.y).max(0.0);
-    (bed_mm2 > 0.0 && bed_mm2 >= TURN_STANDS_ON * footprint).then_some(bed_mm2)
+    let pieces = |side: &Shape| -> Vec<Piece> {
+        side.solids()
+            .iter()
+            .map(|solid| {
+                let mesh = solid.mesh();
+                let (unsupported_mm2, bed_mm2, _) = facing_down(&mesh, up, threshold_deg);
+                let extent = |axis: DVec3| {
+                    let (lo, hi) = mesh.vertices.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.dot(axis)), hi.max(p.dot(axis))));
+                    (hi - lo).max(0.0)
+                };
+                Piece { unsupported_mm2, bed_mm2, size_mm: [extent(frame[0]), extent(frame[1]), extent(up)] }
+            })
+            .collect()
+    };
+    Some(Cut { lower: pieces(&lower), upper: pieces(&upper), lost_mm3: whole - kept })
+}
+
+/// A slab square to `up`, from `from` to `to` along it, reaching [`SPLIT_BEYOND_MM`] past `low` and `high` in the bed plane: what a split keeps one side of.
+pub(crate) fn slab([u, v, up]: [DVec3; 3], (low, high): ((f64, f64), (f64, f64)), from: f64, to: f64) -> Shape {
+    let place = |a: f64, b: f64| u * a + v * b + up * from;
+    let corners = [
+        place(low.0 - SPLIT_BEYOND_MM, low.1 - SPLIT_BEYOND_MM),
+        place(high.0 + SPLIT_BEYOND_MM, low.1 - SPLIT_BEYOND_MM),
+        place(high.0 + SPLIT_BEYOND_MM, high.1 + SPLIT_BEYOND_MM),
+        place(low.0 - SPLIT_BEYOND_MM, high.1 + SPLIT_BEYOND_MM),
+    ];
+    let sides: Vec<Edge> = (0..4).map(|k| Edge::segment(corners[k], corners[(k + 1) % 4])).collect();
+    outward(Shape::from(Face::from_wire(&Wire::from_edges(sides.iter())).extrude(up * (to - from))))
 }
 
 /// What faces down under the threshold angle with `up` up, what lies on the
@@ -803,7 +850,122 @@ mod tests {
         let plate = o.faces.iter().find(|f| f.tag.as_deref() == Some("plate")).expect("the plate overhangs");
         assert_eq!((plate.exact, plate.angle_deg), (true, 0.0), "{plate:?}");
         assert!(o.bridges.is_empty(), "{:?}", o.bridges);
-        assert_eq!(o.split, None, "cut under the plate it is four pieces, and no two-body split is offered");
+        // Cut under the plate: three posts and the plate, each flat on its own bed, joined again on the posts' ends.
+        let split = o.split.as_ref().expect("three posts and a plate");
+        assert_eq!((split.under, split.over, split.level_mm, split.unsupported_mm2), (3, 1, 10.0, 0.0), "{split:?}");
+        assert!((split.joint_mm2 - 48.0).abs() < 1e-6 && split.smallest_mm == [10.0, 4.0, 4.0], "{split:?}");
+    }
+
+    /// Posts round a plate's rim, `count` of them, 4 x 4 x 10, and the plate Ø44 on their ends.
+    fn plate_on_posts(count: usize, last: &str) -> String {
+        let posts: Vec<String> = (0..count)
+            .map(|i| {
+                let turn = std::f64::consts::TAU * i as f64 / count as f64;
+                format!(r#"{{"op":"translate","child":0,"by":{{"x":{},"y":{},"z":5}}}}"#, 15.0 * turn.cos(), 15.0 * turn.sin())
+            })
+            .collect();
+        let children: Vec<String> = (1..=count + 2).filter(|n| *n != count + 1).map(|n| n.to_string()).collect();
+        format!(
+            r#"{{"units":"mm","root":{},"nodes":[
+            {{"op":"cuboid","size":{{"x":4,"y":4,"z":10}},"tag":"post"}},
+            {},
+            {{"op":"cylinder","r":22,"h":2,"tag":"plate"}},
+            {{"op":"translate","child":{},"by":{{"x":0,"y":0,"z":11}}}},
+            {{"op":"union","children":[{}],"blend":0}}{last}]}}"#,
+            count + 3 + last.matches(r#""op""#).count(),
+            posts.join(",\n"),
+            count + 1,
+            children.join(",")
+        )
+    }
+
+    /// Seven posts under a plate are an assembly taken apart, past what a
+    /// split is offered for; six are the most it names.
+    #[test]
+    fn a_split_is_offered_up_to_six_pieces() {
+        let six = measure_as_drawn(&plate_on_posts(5, ""));
+        assert_eq!(six.split.as_ref().map(|s| (s.under, s.over)), Some((5, 1)), "{:?}", six.split);
+        let eight = measure_as_drawn(&plate_on_posts(7, ""));
+        assert_eq!(eight.split, None);
+    }
+
+    /// Three plates up one stem, the lowest the largest: cut under it, the
+    /// two above still face down, more than half of what did. Not offered.
+    #[test]
+    fn a_split_that_leaves_most_of_the_overhang_is_not_offered() {
+        let o = measure_as_drawn(r#"{"units":"mm","root":8,"nodes":[
+            {"op":"cuboid","size":{"x":10,"y":10,"z":34},"tag":"stem"},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":17}},
+            {"op":"cuboid","size":{"x":20,"y":20,"z":2},"tag":"low"},
+            {"op":"translate","child":2,"by":{"x":0,"y":0,"z":11}},
+            {"op":"cuboid","size":{"x":19,"y":19,"z":2},"tag":"high"},
+            {"op":"translate","child":4,"by":{"x":0,"y":0,"z":21}},
+            {"op":"translate","child":4,"by":{"x":0,"y":0,"z":31}},
+            {"op":"union","children":[1,3,5,6],"blend":0},
+            {"op":"translate","child":7,"by":{"x":0,"y":0,"z":0}}]}"#);
+        assert!((o.unsupported_mm2 - (300.0 + 2.0 * 261.0)).abs() < 1e-6, "{}", o.unsupported_mm2);
+        assert_eq!(o.split, None);
+    }
+
+    fn volume_of(json: &str) -> (f64, DVec3) {
+        let doc: Doc = serde_json::from_str(json).unwrap();
+        let part = build_part(&doc).unwrap();
+        part.shape.check_validity(true).unwrap();
+        let (low, high) = part.shape.bounds_optimal().expect("a solid has bounds");
+        (part.shape.signed_volume(), (low + high) / 2.0)
+    }
+
+    fn refusal_of(json: &str) -> String {
+        let doc: Doc = serde_json::from_str(json).unwrap();
+        build_part(&doc).err().expect("refused").to_string()
+    }
+
+    /// The split the check offers for a plate on three posts, built: the
+    /// plate over the plane, and under it the posts one at a time, in order
+    /// along x and then y.
+    #[test]
+    fn a_split_side_in_pieces_is_taken_piece_by_piece() {
+        let side = |last: &str| volume_of(&plate_on_posts(3, last));
+        let plate = std::f64::consts::PI * 22.0 * 22.0 * 2.0;
+        let (over, _) = side(r#",{"op":"split_at","child":6,"level":10,"over":true}"#);
+        assert!((over - plate).abs() < 1e-6 * plate, "{over}");
+        let (under, _) = side(r#",{"op":"split_at","child":6,"level":10}"#);
+        assert!((under - 480.0).abs() < 1e-6, "{under}");
+        let piece = |index: usize| side(&format!(r#",{{"op":"split_at","child":6,"level":10}},{{"op":"piece","child":7,"index":{index},"of":3}}"#));
+        let centres: Vec<DVec3> = (0..3)
+            .map(|index| {
+                let (volume, centre) = piece(index);
+                assert!((volume - 160.0).abs() < 1e-6, "{volume}");
+                centre
+            })
+            .collect();
+        assert!(centres[0].x < -7.0 && centres[0].y < -12.0, "{centres:?}");
+        assert!(centres[1].x < -7.0 && centres[1].y > 12.0, "{centres:?}");
+        assert!((centres[2].x - 15.0).abs() < 1e-6, "{centres:?}");
+    }
+
+    /// The plane is square to the way the body prints: up +x, a 10 mm cube
+    /// about the origin cut at 2 keeps 7 of its 10 under the plane.
+    #[test]
+    fn a_split_follows_the_way_the_body_prints() {
+        let cube = |last: &str| {
+            volume_of(&format!(r#"{{"units":"mm","root":1,"nodes":[{{"op":"cuboid","size":{{"x":10,"y":10,"z":10}}}},{last}]}}"#))
+        };
+        let (under, centre) = cube(r#"{"op":"split_at","child":0,"level":2,"up":{"x":1,"y":0,"z":0}}"#);
+        assert!((under - 700.0).abs() < 1e-6 && (centre.x + 1.5).abs() < 1e-6, "{under} {centre}");
+        let (over, centre) = cube(r#"{"op":"split_at","child":0,"level":2,"over":true,"up":{"x":1,"y":0,"z":0}}"#);
+        assert!((over - 300.0).abs() < 1e-6 && (centre.x - 3.5).abs() < 1e-6, "{over} {centre}");
+    }
+
+    #[test]
+    fn a_split_that_cannot_be_made_is_refused_naming_what_to_write() {
+        let miss = refusal_of(&plate_on_posts(3, r#",{"op":"split_at","child":6,"level":40}"#));
+        assert!(miss.contains("runs from 0.000 to 12.000") && miss.contains("the plane misses it"), "{miss}");
+        let count = refusal_of(&plate_on_posts(3, r#",{"op":"split_at","child":6,"level":10},{"op":"piece","child":7,"index":0,"of":2}"#));
+        assert!(count.contains("asks for 2 pieces, and the shape is in 3: write .pieces(3)"), "{count}");
+        let whole =
+            refusal_of(&plate_on_posts(3, r#",{"op":"split_at","child":6,"level":10,"over":true},{"op":"piece","child":7,"index":0,"of":2}"#));
+        assert!(whole.contains("the shape is in 1: use the shape as it is, without .pieces()"), "{whole}");
     }
 
     /// A plate on two posts is held by the posts' four sides each, inside

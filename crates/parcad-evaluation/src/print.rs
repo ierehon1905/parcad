@@ -126,11 +126,11 @@ pub struct BodyPrint {
     #[serde(skip)]
     #[schemars(skip)]
     turned: Option<TurnedReport>,
-    /// What would face down, mm², on the two bodies the largest ceiling's
-    /// plane cuts this one into: the `fix` says it, and nowhere else.
+    /// The bodies the largest ceiling's plane cuts this one into: the `fix`
+    /// says it, and nowhere else.
     #[serde(skip)]
     #[schemars(skip)]
-    split_mm2: Option<f64>,
+    split: Option<SplitReport>,
     /// The body with its round holes on their side pointed: the `fix` says
     /// it, and nowhere else.
     #[serde(skip)]
@@ -190,6 +190,18 @@ struct TurnedReport {
     up: String,
     unsupported_mm2: f64,
     bed_mm2: f64,
+}
+
+/// The body cut at its largest ceiling's plane: where, into how many solids
+/// each side, what they leave facing down and what the cut costs.
+#[derive(Debug, Clone)]
+struct SplitReport {
+    unsupported_mm2: f64,
+    level_mm: f64,
+    under: usize,
+    over: usize,
+    joint_mm2: f64,
+    smallest_mm: [f64; 3],
 }
 
 /// The body with `.teardropHoles()` applied, and what it leaves facing down.
@@ -267,7 +279,14 @@ impl BodyPrint {
                 })
                 .collect(),
             turned: o.least.as_ref().map(|t| TurnedReport { up: up_name(t.up), unsupported_mm2: round_mm(t.unsupported_mm2), bed_mm2: round_mm(t.bed_mm2) }),
-            split_mm2: o.split.as_ref().map(|split| round_tenth(split.unsupported_mm2)),
+            split: o.split.as_ref().map(|split| SplitReport {
+                unsupported_mm2: round_tenth(split.unsupported_mm2),
+                level_mm: round_mm(split.level_mm),
+                under: split.under,
+                over: split.over,
+                joint_mm2: round_tenth(split.joint_mm2),
+                smallest_mm: split.smallest_mm.map(round_tenth),
+            }),
             teardrop: o.teardrop.as_ref().map(|t| TeardropReport { holes: t.holes, unsupported_mm2: round_tenth(t.unsupported_mm2) }),
             down_faces: o.down_faces.clone(),
             support_mm3: o.support_mm3.map(round_mm),
@@ -338,17 +357,30 @@ impl BodyPrint {
                 format!("turn it: .printedUp(\"{}\") leaves {} mm² facing down on a {} mm² bed", t.up, t.unsupported_mm2, t.bed_mm2)
             }
         });
-        // Measured where the cut leaves two solids that each stand: nothing is said of a split that does not.
-        let split = match (self.open_ceiling(), self.split_mm2) {
-            (Some(f), Some(left)) => {
-                let leaves = if left > 0.0 { format!("{left} mm²") } else { "nothing".to_string() };
+        // Measured where every solid the cut leaves stands and none is thinner than prints: nothing is said of a split that does not.
+        let split = match self.split.as_ref().filter(|cut| self.open_ceiling().is_some() && cut.smallest_mm[2] >= MINIMUM_MM) {
+            Some(cut) => {
+                let leaves = if cut.unsupported_mm2 > 0.0 { format!("{} mm²", cut.unsupported_mm2) } else { "nothing".to_string() };
+                let bodies = cut.under + cut.over;
+                let sides: Vec<String> = [("under", cut.under), ("over", cut.over)].iter().filter(|(_, solids)| *solids > 1).map(|(side, solids)| format!("{side}.pieces({solids})")).collect();
+                let calls = match sides.as_slice() {
+                    [] => " makes".to_string(),
+                    [one] => format!(" and {one} make"),
+                    more => format!(", {} make", more.join(" and ")),
+                };
+                let smallest = if bodies > 2 { format!(", the smallest {} × {} × {} mm", cut.smallest_mm[0], cut.smallest_mm[1], cut.smallest_mm[2]) } else { String::new() };
+                // The plane is square to the way this body prints, which the call names unless that is +z.
+                let up = match self.up.as_str() {
+                    "+z" => String::new(),
+                    axis if axis.starts_with('[') => format!(", {{ up: {axis} }}"),
+                    axis => format!(", {{ up: \"{axis}\" }}"),
+                };
                 format!(
-                    "make it two bodies split at that ceiling, {} mm up, which leaves {leaves} facing down: \
-                     .intersect() a box under the cut and one over it, return {{ lower, upper }}",
-                    f.height_mm
+                    "split it at that ceiling: [under, over] = shape.splitAt({}{up}){calls} {bodies} bodies that leave {leaves} facing down, with {} mm² to join{smallest}",
+                    cut.level_mm, cut.joint_mm2
                 )
             }
-            _ => "split it where it overhangs".to_string(),
+            None => "split it where it overhangs".to_string(),
         };
         // Measured, like the turn: the same ceiling with its holes stepped over.
         let step = self
@@ -1375,14 +1407,25 @@ mod tests {
         assert_eq!((&body["bridges"][0]["tag"], &body["bridges"][0]["hanging_mm2"], &body["bridges"][0]["hanging_reach_mm"]), (&serde_json::json!("module_pocket"), &serde_json::json!(96.0), &serde_json::json!(7.3)));
 
         let stepped = || Bridge { stepped_mm2: Some(15.23), ..bridge(96.04, 7.31) };
-        let cut = Split { unsupported_mm2: 3.665, bed_mm2: 500.0 };
+        let cut = Split { unsupported_mm2: 3.665, bed_mm2: 500.0, level_mm: 3.0, under: 1, over: 1, joint_mm2: 475.3, smallest_mm: [32.0, 30.4, 3.0] };
         let fix = |least: Option<Turned>| judge(&part, OverhangAngle::DEFAULT, &[Overhang { split: Some(cut.clone()), ..stem(stepped(), least) }], &[], &mut wall()).unwrap().unwrap().flagged[0].fix.clone();
-        assert!(fix(None).contains("not guessed: step the roof over its holes: .bridgeHoles() leaves 15.2 mm² of that ceiling hanging; or make it two bodies split at that ceiling, 3 mm up, which leaves 3.7 mm² facing down: .intersect()"), "{}", fix(None));
+        assert!(
+            fix(None).contains("not guessed: step the roof over its holes: .bridgeHoles() leaves 15.2 mm² of that ceiling hanging; or split it at that ceiling: [under, over] = shape.splitAt(3) makes 2 bodies that leave 3.7 mm² facing down, with 475.3 mm² to join; or redraw"),
+            "{}",
+            fix(None)
+        );
+        let fix_of = |cut: Split| judge(&part, OverhangAngle::DEFAULT, &[Overhang { split: Some(cut), ..stem(stepped(), None) }], &[], &mut wall()).unwrap().unwrap().flagged[0].fix.clone();
+        let rails = fix_of(Split { unsupported_mm2: 0.0, under: 2, joint_mm2: 271.7, smallest_mm: [20.2, 12.04, 3.0], ..cut.clone() });
+        assert!(rails.contains("[under, over] = shape.splitAt(3) and under.pieces(2) make 3 bodies that leave nothing facing down, with 271.7 mm² to join, the smallest 20.2 × 12 × 3 mm; or"), "{rails}");
+        let both = fix_of(Split { under: 2, over: 3, ..cut.clone() });
+        assert!(both.contains("shape.splitAt(3), under.pieces(2) and over.pieces(3) make 5 bodies that"), "{both}");
+        let sliver = fix_of(Split { under: 2, smallest_mm: [20.0, 20.0, 0.5], ..cut.clone() });
+        assert!(sliver.contains("hanging; or split it where it overhangs; or redraw"), "a piece under the 0.8 mm that prints is not offered: {sliver}");
         let flat = Turned { up: [0.0, 0.0, -1.0], unsupported_mm2: 0.0, bed_mm2: 615.0 };
         assert!(fix(Some(flat)).contains("not guessed: turn it: .printedUp(\"-z\") leaves nothing facing down, on a 615 mm² bed; or step the roof"), "a turn that costs nothing is read first");
         let less = Turned { up: [1.0, 0.0, 0.0], unsupported_mm2: 40.0, bed_mm2: 90.0 };
         let turned = fix(Some(less));
-        assert!(turned.contains("hanging; or turn it: .printedUp(\"+x\") leaves 40 mm² facing down on a 90 mm² bed; or make it two bodies"), "{turned}");
+        assert!(turned.contains("hanging; or turn it: .printedUp(\"+x\") leaves 40 mm² facing down on a 90 mm² bed; or split it at that ceiling: [under,"), "{turned}");
 
         // Stepped, every face that faces down is a bridge, and the flag says so beside the area.
         let what = |bridge: Bridge| {
@@ -1413,7 +1456,7 @@ mod tests {
         part.collisions.clear();
         let roof = OverhangFace { tag: Some("pin".into()), tags: vec!["pin".into()], surface: "cylinder".into(), angle_deg: 0.4, exact: false, area_mm2: 70.7, at: [0.0, 0.0, 10.2], span_mm: 20.0, height_mm: 9.6 };
         let pin = |teardrop: Option<Teardrop>| Overhang { unsupported_mm2: 70.7, face_count: 1, faces: vec![roof.clone()], teardrop, sampled: true, ..as_drawn() };
-        let flag = |o: Overhang| judge(&part, &[o], &[], &mut sweep_of(Vec::new())).unwrap().unwrap().flagged[0].clone();
+        let flag = |o: Overhang| judge(&part, OverhangAngle::DEFAULT, &[o], &[], &mut sweep_of(Vec::new())).unwrap().unwrap().flagged[0].clone();
 
         let offered = flag(pin(Some(Teardrop { holes: 1, unsupported_mm2: 0.0 })));
         assert!(offered.what.starts_with("`pin` leans 0.4° from the bed over 70.7 mm², 9.6 mm up, sampled; "), "{}", offered.what);

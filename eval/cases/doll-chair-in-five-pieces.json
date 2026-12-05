@@ -1,0 +1,153 @@
+{
+  "name": "doll-chair-in-five-pieces",
+  "script": "eval/scripts/doll-chair-in-five-pieces.js",
+  "why": "The split as operations. The doll's chair cut with .splitAt(35) and its under side taken apart with .pieces(4): the seat with its back, 16000 mm³, and four legs of 315π = 989.602 mm³, in order along x and then y. Each is a body on its own bed with nothing facing down, they touch on the legs' ends, and together they hold the chair's 19958.407 mm³. As a whole part it is five bodies and no void: the first point of a leg's mesh lies in the seat's underside, where the nesting test read the leg as a cavity of the seat, 1 body and 4 voids (docs/GOTCHAS.md, \"A piece standing on another read as a void in it\").",
+  "brep": {
+    "size": [
+      40.0,
+      40.0,
+      80.0
+    ],
+    "volume_mm3": 19958.407,
+    "area_mm2": 10465.133,
+    "triangles": 884,
+    "bodies": 5,
+    "voids": 0,
+    "stands_on_mm2": 112.851,
+    "stands_on_patches": 4,
+    "watertight": true,
+    "faces": 20,
+    "edges": 60,
+    "curves": 26,
+    "requires": [
+      "split-at"
+    ],
+    "named_bodies": {
+      "leftFront": {
+        "size": [
+          5.995,
+          5.998,
+          35.0
+        ],
+        "volume_mm3": 989.602,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "leftRear": {
+        "size": [
+          5.995,
+          5.998,
+          35.0
+        ],
+        "volume_mm3": 989.602,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "rightFront": {
+        "size": [
+          5.995,
+          5.998,
+          35.0
+        ],
+        "volume_mm3": 989.602,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "rightRear": {
+        "size": [
+          5.995,
+          5.998,
+          35.0
+        ],
+        "volume_mm3": 989.602,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "seat": {
+        "size": [
+          40.0,
+          40.0,
+          45.0
+        ],
+        "volume_mm3": 16000.0,
+        "faces": 8,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "leftFront/leftRear": {
+        "verdict": "clear",
+        "clearance_mm": 26.0,
+        "interference_mm3": 0.0
+      },
+      "leftFront/rightFront": {
+        "verdict": "clear",
+        "clearance_mm": 26.0,
+        "interference_mm3": 0.0
+      },
+      "leftFront/rightRear": {
+        "verdict": "clear",
+        "clearance_mm": 39.255,
+        "interference_mm3": 0.0
+      },
+      "leftRear/rightFront": {
+        "verdict": "clear",
+        "clearance_mm": 39.255,
+        "interference_mm3": 0.0
+      },
+      "leftRear/rightRear": {
+        "verdict": "clear",
+        "clearance_mm": 26.0,
+        "interference_mm3": 0.0
+      },
+      "rightFront/rightRear": {
+        "verdict": "clear",
+        "clearance_mm": 26.0,
+        "interference_mm3": 0.0
+      },
+      "seat/leftFront": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 28.274,
+        "contact_patches": 1
+      },
+      "seat/leftRear": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 28.274,
+        "contact_patches": 1
+      },
+      "seat/rightFront": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 28.274,
+        "contact_patches": 1
+      },
+      "seat/rightRear": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 28.274,
+        "contact_patches": 1
+      }
+    }
+  }
+}

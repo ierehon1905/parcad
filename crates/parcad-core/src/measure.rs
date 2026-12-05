@@ -474,6 +474,8 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         // An edge treatment replaces material inside the existing boundary, so
         // it cannot enlarge this conservative bound.
         Op::Fillet { child, .. } | Op::Chamfer { child, .. } | Op::BridgeHoles { child, .. } | Op::TeardropHoles { child, .. } => get(*child)?,
+        // A side of a split and a piece of a shape lie inside it.
+        Op::SplitAt { child, .. } | Op::Piece { child, .. } => get(*child)?,
     })
 }
 

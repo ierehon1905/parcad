@@ -18,6 +18,23 @@
     "watertight": true,
     "faces": 18,
     "edges": 60,
-    "curves": 24
+    "curves": 24,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 2249.453,
+        "bed_mm2": 150.547,
+        "faces": 1,
+        "bridges": 0,
+        "split_mm2": 0.0,
+        "split_pieces": 4,
+        "split_joint_mm2": 150.547,
+        "support_mm3": 4498.407
+      }
+    }
   }
 }

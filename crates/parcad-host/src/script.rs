@@ -811,6 +811,10 @@ mod tests {
                 "teardrop-holes",
                 "return box(20, 12, 16).at(0, 0, 8).cut(cylinder(2.25, 22).rotate(\"y\", 90).at(0, 0, 8)).teardropHoles();".to_owned(),
             ),
+            (
+                "split-at",
+                "const [under, over] = union(box(6, 6, 20).at(-12, 0, 10), box(6, 6, 20).at(12, 0, 10), box(30, 6, 4).at(0, 0, 22)).splitAt(20); const [left, right] = under.pieces(2); return { over, left, right };".to_owned(),
+            ),
         ];
         let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
         assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

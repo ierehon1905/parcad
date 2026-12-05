@@ -736,3 +736,10 @@ outside that solid, and classifying this one point says which. parcad bounds
 the distance between two bodies from boxes around their faces, and proves
 from these points that neither holds the other, before it decides that a
 pair needs no exact measurement.
+
+## `Shape::solids`
+
+Every solid of a shape as a shape of its own, in `TopExp_Explorer` order.
+`Shape::single_solid` unwraps exactly one and `census` only counts them; parcad
+measures each solid a cut leaves on its own, as a piece that prints on its own
+bed (`overhang.rs`'s `cut_at`).

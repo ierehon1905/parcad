@@ -586,6 +586,19 @@ impl Shape {
         found.map(|inner| Self { inner })
     }
 
+    /// Every solid of the shape, each as a shape of its own. Added for parcad.
+    pub fn solids(&self) -> Vec<Self> {
+        let mut explorer =
+            ffi::TopExp_Explorer_ctor(&self.inner, ffi::TopAbs_ShapeEnum::TopAbs_SOLID);
+        let mut found = Vec::new();
+        while explorer.More() {
+            let solid = ffi::TopoDS_cast_to_solid(explorer.Current());
+            found.push(Self { inner: ffi::TopoDS_Shape_to_owned(ffi::cast_solid_to_shape(solid)) });
+            explorer.pin_mut().Next();
+        }
+        found
+    }
+
     /// How many sealed internal voids the shape's solids enclose.
     ///
     /// A solid is bounded by one outer shell; every further shell bounds a

@@ -32,6 +32,8 @@
         "bridges": 1,
         "hanging_mm2": 11.946,
         "split_mm2": 0.0,
+        "split_pieces": 2,
+        "split_joint_mm2": 366.884,
         "support_mm3": 84.364
       }
     }

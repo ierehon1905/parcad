@@ -633,6 +633,75 @@ prism became 0. That support figure had stood as the sign that a body in
 pieces describes every face; `every_meshed_face_is_described_in_its_own_body`
 in `serve.rs` holds that fix itself.
 
+### A split is measured piece by piece
+
+The overhang flag offers to cut a body at the plane of its largest ceiling,
+and since 2026-12-06 the cut may leave several pieces a side. `cut_at` in
+`overhang.rs` takes the body's intersection with a slab under the plane and
+one over it, lists each side's solids (`Shape::solids`), meshes every one and
+measures it as a body printing on its own bed: what faces down, what it
+stands on, its extents. The offer is made when no volume is lost, there are
+six pieces or fewer, each stands on a tenth of its own footprint, and together
+they leave half or less of what faced down. It carries what it costs: the
+area the upper pieces rest on the lower ones by, which is what has to be
+glued or screwed, and the smallest piece. `print.rs` withholds it when that
+piece is under the 0.8 mm a wall is held to.
+
+`.splitAt(height)` and `.pieces(n)` are the same cut as operations, because a
+body returned in several solids is `failed` and an offer nobody can build is
+words. `Op::SplitAt` keeps one side of the plane, `Op::Piece` one solid of a
+shape in `of` pieces, in order of their centres along x, then y, then z;
+asked for another count it refuses and names the count.
+
+What the rules came from, over 288 bodies of the corpus and the examples
+(2026-12-05, read with a hook in the measure that is not kept;
+`examples/split_survey.rs` lists the offers that remain):
+
+- **37 bodies have a flat ceiling no bridge carries as their largest
+  overhang.** With one solid each side the per-piece figure equals what the
+  old rule read off the uncut body, on every one of them.
+- **Five more are offered now.** Four leave nothing facing down: coin-cups
+  (1 + 2), key-box-shades' glasses (2 + 1), stands-on-stubs (3 + 1) and
+  voxel-bonsai's pot (4 + 1). Cubism-tree's canopy (2 + 1) leaves 571 of
+  1555 mm².
+- **A piece that does not stand ends the offer:** a car's wheels, a blade
+  under a shade, a shell's five ribs. Past six pieces the cut is taking an
+  assembly apart: a plate stand's 14 and 18 pegs, a coin holder's 13 tubes.
+- **Half or less, or nothing.** Three splits offered before left more than
+  half facing down, timing-pulley 129.7 of 251.1 mm², and are not offered
+  now. A share of the ceiling was tried as the threshold first and dropped:
+  the joint's area says the same thing in a number the user can weigh.
+- **What it costs.** 3 to 13 ms on a body with such a ceiling (median of
+  five cold `evaluate_part`, under a load of 9): 205 to 217 on a 1859 mm³
+  stem cut in three, 95 to 103 on coin-cups, 56 to 59 on board-foot; nothing
+  on a part without one.
+
+**The offer measures the hang, and the built pieces are checked like any
+body.** A cut can leave a knife edge where it meets a chamfer, or a film where
+a counterbore stops 0.1 mm over the plane. The offer does not look for
+either: built, the pieces go through `print_check`, which fails the knife
+edge and the film by name and place. On the part this was written for, a
+stem outside the corpus whose pocket roof hung 108 mm², the offered split
+builds in three bodies
+that leave 55.4 mm² facing down, as the sentence says, and turns the verdict
+from `flagged` to `failed` on a 0 mm edge and a 0.1 mm wall the cut made.
+Not print-tested.
+
+### A piece standing on another read as a void in it
+
+`Tessellation::stats` nests the mesh's closed shells by ray parity from one
+point of each, and took the first vertex. A leg cut off under a seat has
+that vertex in the seat's underside: the ray starts on the seat's surface,
+crosses nothing on the way in, leaves through the top once, and the leg read
+as a cavity of the seat. The doll's chair in five pieces reported `bodies: 1,
+voids: 4`. Touching bodies had always been open to it; a split makes every
+pair of pieces touch on a plane. `lies_inside` now takes the first point of
+the shell that is more than 1e-4 mm from every triangle of the other.
+Whether two touching pieces count as one body or two still follows the
+mesh: shells are joined through vertices at one position, so box legs whose
+corners meet the seat's corners are one body with it and round legs are
+five.
+
 ### A solid can cross itself, or face inward, and pass every check
 
 `BRepCheck_Analyzer` judges each face against its own boundary; it does not ask
