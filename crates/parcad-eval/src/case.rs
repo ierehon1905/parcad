@@ -711,6 +711,10 @@ pub struct OverhangExpect {
     /// summed; absent for 0, a body whose ceilings bridge whole.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hanging_mm2: f64,
+    /// What would face down with the body cut in two at its largest
+    /// ceiling; absent where no such cut is offered. Held where recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_mm2: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_mm3: Option<f64>,
 }
@@ -728,6 +732,7 @@ impl From<&parcad_occt::protocol::Overhang> for OverhangExpect {
             faces: o.face_count,
             bridges: o.bridges.len(),
             hanging_mm2: o.bridges.iter().map(|b| b.hanging_mm2).sum(),
+            split_mm2: o.split.as_ref().map(|split| split.unsupported_mm2),
             support_mm3: o.support_mm3,
         }
     }
@@ -1446,6 +1451,11 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
                 }
             }
             pct_check(&mut out, &format!("overhang.{body}.hanging_mm2"), w.hanging_mm2, g.hanging_mm2, tol.volume_pct);
+            match (w.split_mm2, g.split_mm2) {
+                (Some(want), Some(got)) => pct_check(&mut out, &format!("overhang.{body}.split_mm2"), want, got, tol.volume_pct),
+                (Some(want), None) => out.push(Mismatch { field: format!("overhang.{body}.split_mm2"), detail: format!("expected {want}, and no split is offered") }),
+                (None, _) => {}
+            }
             match (w.support_mm3, g.support_mm3) {
                 (Some(want), Some(got)) => pct_check(&mut out, &format!("overhang.{body}.support_mm3"), want, got, tol.volume_pct),
                 (None, None) => {}
@@ -1618,6 +1628,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                             faces: o.faces,
                             bridges: o.bridges,
                             hanging_mm2: round3(o.hanging_mm2),
+                            split_mm2: o.split_mm2.map(round3),
                             support_mm3: o.support_mm3.map(round3),
                         },
                     )

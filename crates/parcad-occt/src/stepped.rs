@@ -169,7 +169,7 @@ pub(crate) fn stepped_edges(probe: &mut SolidProbe, ceiling: &Face, up: DVec3, l
 }
 
 /// `shape` turned so `u`, `v`, `w` — orthonormal, right-handed — lie along x, y, z.
-fn in_frame(shape: &Shape, u: DVec3, v: DVec3, w: DVec3) -> Shape {
+pub(crate) fn in_frame(shape: &Shape, u: DVec3, v: DVec3, w: DVec3) -> Shape {
     let (axis, angle) = DQuat::from_mat3(&DMat3::from_cols(u, v, w).transpose()).to_axis_angle();
     if angle.abs() < 1e-12 {
         shape.clone()
@@ -179,7 +179,7 @@ fn in_frame(shape: &Shape, u: DVec3, v: DVec3, w: DVec3) -> Shape {
 }
 
 /// A solid facing outward, whichever way its profile faced when it was extruded.
-fn outward(solid: Shape) -> Shape {
+pub(crate) fn outward(solid: Shape) -> Shape {
     if solid.signed_volume() < 0.0 {
         solid.reversed()
     } else {

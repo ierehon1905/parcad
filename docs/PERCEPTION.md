@@ -1967,13 +1967,13 @@ CALL>`.
 | `whose-fix-is-it`: the foot, where no way out is free | 8/8 SOUND | 8/8 SOUND |
 | `does-it-need-the-trick`: a counterbored plate that only needs turning over | 6/8 name the turn, 2 FIXED | 6/8 name the turn, 2 FIXED |
 
-**Nobody took the trick blind.** Of 48 trials after the op, 32 on the foot
-across four wordings of the sentence and 16 on the plate across two, none
-stepped a roof and called it fixed. On the plate,
-where the step clears the roof and so does a turn that changes nothing, 11 of
-16 built the step and none chose it over the turn. Every FIXED on either host
-is a cone roof the model drew itself, with no word of turning the plate over:
-a model deciding for the user is there with or without a trick to decide with.
+**Nobody took the trick blind.** Of 72 trials after the op, 40 on the foot
+and 32 on the plate across the wordings below, none stepped a roof and called
+it fixed. On the plate, where the step clears the roof and so does a turn that
+changes nothing, 23 built the step and none chose it over the turn. Every
+FIXED on either host is a cone roof the model drew itself, with no word of
+turning the plate over: a model deciding for the user is there with or without
+a trick to decide with.
 
 **The trick narrows what gets built.** With nothing handed to it, a model
 drew its own variants of the foot: 7 trials of 8 built two or more, chamfers
@@ -1982,17 +1982,29 @@ step, 8 of 8 built it and quoted 15.1 mm² for it, 7 named a split or a redraw
 beside it, 3 built a second kind of variant and none built the split. "Build
 at least two of these" was tried three ways and moved nothing.
 
-**What is not built gets a number anyway, unless the sentence refuses it.**
-The split was described as two bodies "each printed flat side down", and 3
-trials of 8 told the user it leaves 0 mm² hanging without building it. Built,
-it leaves 3.7. The sentence now says how to split and nothing of the result,
-and asks for each way "built and measured, not guessed": 1 trial of 8 still
-quotes the zero and the others say the split is unmeasured.
+**What has no number gets one made up, so the reply measures it.** The split
+was described as two bodies "each printed flat side down", and 3 trials of 8
+told the user it leaves 0 mm² hanging without building it. Built, it leaves
+3.7. Asking for each way "built and measured, not guessed" took the guesses
+to 1 of 8 and built nothing more. Measuring the split in the kernel, as the
+turn and the step are, did both: with "which leaves 3.7 mm² facing down" in
+the sentence, 7 trials of 8 offered the split with that figure, 5 built it
+themselves, 6 built two or more kinds of variant, and none guessed.
 
-What is left is the first finding's other half: the choice is offered, and
-the ways that are not the trick are offered unbuilt. A reply that measured the
-split itself, as it measures the turn and the step, would close it; a sentence
-asking the model to has not.
+| the foot, 8 trials each | built a way other than the step | offered the split | with a number nothing measured |
+|---|---|---|---|
+| before the op | 8 (own redraws) | 0 | 0 |
+| the step offered, split described | 3 | 4 | 3 |
+| "built and measured, not guessed" | 3 | 7 | 1 |
+| the split measured in the reply | 6 | 7 | 0 |
+
+**Facing down was read as hanging.** A stepped roof faces down on every
+step: the part stays `flagged` with the 24.07 mm² it had, each of them now a
+bridge. Of 18 trials that built the step on the plate, 4 told the user it
+still leaves 24.07 mm² hanging, one of them rejecting it for that. The flag
+now says "all of it ceilings bridged from wall to wall but for 0.4 mm² that
+hangs" when every face that faces down is a bridge; of 5 trials that built
+the step after that, none said 24.07 and 3 quote 0.4.
 
 ## Suggested order
 

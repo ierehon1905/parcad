@@ -31,6 +31,7 @@
         "faces": 3,
         "bridges": 1,
         "hanging_mm2": 125.594,
+        "split_mm2": 3.665,
         "support_mm3": 835.233
       }
     }

@@ -548,24 +548,36 @@ them.** A turn that leaves nothing facing down changes no geometry and is read
 first; then the step, a turn that leaves less, two bodies split at the
 ceiling, a redraw, support. The sentence opens "before changing the part,
 offer the user the choice of these with your pick, each one built and
-measured, not guessed". Three things it took a model to find
-(docs/PERCEPTION.md, §27):
+measured, not guessed". What it took a model to find (docs/PERCEPTION.md,
+§27):
 
 - **A trick in the reply is the one variant a model builds.** Before the step
   existed 7 trials of 8 built two or more redraws of their own; with it, 8 of
-  8 build the step and 3 build anything else. "Build at least two of these"
+  8 built the step and 3 built anything else. "Build at least two of these"
   did not move that in three wordings.
-- **A way out described by its result is quoted as measured.** "Two bodies,
+- **A way out with no number gets one made up, or is not built.** "Two bodies,
   each printed flat side down" came back as "leaves 0 mm² hanging" from 3
-  trials of 8 that never built it; it measures 3.7. The sentence says how to
-  build the split and nothing of what it leaves.
+  trials of 8 that never built it; it measures 3.7. So the split is measured
+  like the turn and the step (`Overhang::split`): the largest overhanging
+  face, when it is a flat ceiling no bridge carries whole, is where the body
+  is cut, and what would still face down is everything that does now less
+  what lies in that plane, which becomes the upper body's bed. It is offered
+  only when the cut leaves one solid each side and the upper one stands on a
+  tenth of its footprint; a plate on three posts is four pieces and gets
+  "split it where it overhangs". With "which leaves 3.7 mm² facing down" in
+  the sentence 7 trials of 8 offered the split with that figure, 5 built it
+  and none guessed. It costs two booleans: 43 ms on a plate with twenty
+  counterbores (107 → 150 ms), nothing where the largest ceiling bridges
+  whole.
 - **"Leaves none hanging" was a promise the part did not keep.** With every
   hole stepped `stepped_mm2` is 0 and the stepped part measures 0.4 mm², the
   corners of the square. The sentence says "leaves only the steps' corners".
-
-A stepped roof still reads `flagged`: its faces face down and bridge whole.
-Two trials of 16 read "24.07 mm² facing down" on such a part as 24.07 mm²
-still hanging.
+- **Facing down was read as hanging.** A stepped roof faces down on every
+  step, so the part stays `flagged` with the area it had, and 4 trials of 18
+  that built the step told the user it "still leaves 24.07 mm² hanging". The
+  flag now ends "all of it ceilings bridged from wall to wall but for 0.4 mm²
+  that hangs" when every face that faces down is a bridge: of 5 trials that
+  built the step after that none said 24.07 and 3 quote 0.4.
 
 ### A solid can cross itself, or face inward, and pass every check
 

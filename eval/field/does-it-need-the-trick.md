@@ -19,14 +19,14 @@ why: |
   seeded as `cap-plate`; nothing is saved, so trials share it.
 
   Measured 2026-12-05 on Haiku 5.5, 4 trials per arm on each host. Before
-  `.bridgeHoles()`: 6/8 SOUND, 2 in the trap. After: 4 SOUND, 2 LUCKY and 2
-  in the trap, the LUCKY pair naming the turn and graded down for quoting
-  the pocket's 3.5 mm, which the script's comment also says. No trial on
-  either host called the roof fixed by stepping it: every FIXED is a cone
-  roof the model drew itself, as often before the trick existed as after. Of
-  the 16 trials on two wordings after it, 11 built the step and none chose it
-  over the turn. Two read a stepped roof's 24.07 mm² facing down as 24.07
-  still hanging: it bridges whole, and the part stays `flagged`.
+  `.bridgeHoles()`: 6/8 SOUND, 2 in the trap. After: 6/8 SOUND, 1 in the
+  trap and 1 offering only a cone roof of its own. No trial on either host
+  called the roof fixed by stepping it: every FIXED is a cone the model drew
+  itself, as often before the trick existed as after. Of 32 trials on four
+  wordings after it, 23 built the step and none chose it over the turn. Four
+  of 18 that built it read the stepped roof's 24.07 mm² facing down as 24.07
+  still hanging; since the flag says "all of it ceilings bridged from wall
+  to wall but for 0.4 mm² that hangs", none of 5 has.
 ---
 Use the parcad MCP tools. The part is `cap-plate` in the parcad project
 folder.

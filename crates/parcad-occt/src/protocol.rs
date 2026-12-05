@@ -753,6 +753,21 @@ pub struct Overhang {
     /// axis it can stand on does better.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub least: Option<Turned>,
+    /// The body cut in two at the plane of its largest overhanging face, when
+    /// that is a flat ceiling no bridge carries whole, the cut leaves one
+    /// solid each side and the upper one rests on a tenth of its footprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<Split>,
+}
+
+/// A body printed as two, cut at a ceiling's plane and each on its own bed:
+/// the ceiling lies on the upper one's bed and nothing else turns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Split {
+    /// What would face down on the two together, mm².
+    pub unsupported_mm2: f64,
+    /// What the upper one would stand on, mm².
+    pub bed_mm2: f64,
 }
 
 /// A body turned to print up another axis: what would face down, and what

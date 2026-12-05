@@ -10,11 +10,13 @@
 //! so. Report the geometry, never a verdict about a printer.
 
 use crate::perceive::Body;
-use crate::protocol::{Bridge, FaceSummary, Overhang, OverhangFace, Turned};
+use crate::perceive::describe_faces;
+use crate::protocol::{Bridge, FaceSummary, Overhang, OverhangFace, Split, Turned};
+use crate::stepped::{in_frame, outward};
 use glam::DVec3;
 use opencascade::mesh::Mesh;
 use opencascade::adhoc::AdHocShape;
-use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, PointState, Shape, SolidProbe};
+use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, PointState, Shape, SolidProbe, Wire};
 use parcad_core::planar_supports;
 
 /// Faces at or under this angle to the bed need support or a bridge: the
@@ -44,6 +46,8 @@ const TURN_GAIN_MM2: f64 = 1.0;
 /// And when the body would rest on at least this much of its footprint that
 /// way up: a disc on its rim leaves little facing down and stands on nothing.
 const TURN_STANDS_ON: f64 = 0.1;
+/// How far past the body the two slabs that cut it reach, mm.
+const SPLIT_BEYOND_MM: f64 = 1.0;
 /// Past this many overhanging faces the support prism is not built: one
 /// prism, fuse and cut per face is a boolean the size of the part. Nor is it
 /// built when a curved face overhangs: a prism under a NURBS flank is a
@@ -177,7 +181,8 @@ pub fn overhang(
     let mut bridges = Vec::new();
     let mut listed = Vec::new();
     let mut stepper: Option<SolidProbe> = None;
-    for (hit, held) in hits.iter().zip(ceilings) {
+    let mut largest_bridges_whole = false;
+    for (at, (hit, held)) in hits.iter().zip(ceilings).enumerate() {
         let centre = hit.moment / hit.area;
         let span = (hit.hi.0 - hit.lo.0).max(hit.hi.1 - hit.lo.1).max(0.0);
         let summary = faces.get(hit.face);
@@ -221,6 +226,7 @@ pub fn overhang(
                     })
                     .filter(|round| !round.is_empty())
                     .map(|round| planar_supports::least_hanging(&outline_less(&round), HANGING_STRANDS).0.area);
+                largest_bridges_whole |= at == 0 && hanging.area <= 0.0;
                 bridges.push(Bridge {
                     tag: tag.clone(),
                     span_mm,
@@ -253,6 +259,16 @@ pub fn overhang(
     let support_mm3 = (face_count > 0 && face_count <= SUPPORT_FACES && all_planar)
         .then(|| support_volume(body.shape, &body_faces, &hits.iter().map(|h| (h.face, h.top)).collect::<Vec<_>>(), up, bed));
 
+    // Cut at a ceiling's plane, only what lies in that plane stops facing down: it is the upper body's bed.
+    let flat = |hit: &Hit| hit.exact && hit.angle <= CEILING_DEG && hit.top - hit.bottom <= BED_TOLERANCE_MM;
+    let split = hits.first().filter(|hit| flat(hit) && !largest_bridges_whole).and_then(|ceiling| {
+        let top = mesh.vertices.iter().map(|v| height(*v)).fold(f64::NEG_INFINITY, f64::max);
+        let bed_mm2 = stands_split(body.shape, [u, v, up], (foot_lo, foot_hi), (bed, top), ceiling.bottom)?;
+        let in_plane = |hit: &&Hit| flat(hit) && (hit.bottom - ceiling.bottom).abs() <= BED_TOLERANCE_MM;
+        // An empty sum of floats is -0.0, which a reply would print.
+        Some(Split { unsupported_mm2: hits.iter().filter(|hit| !in_plane(hit)).map(|hit| hit.area).sum::<f64>() + 0.0, bed_mm2 })
+    });
+
     Overhang {
         body: body.name.map(str::to_owned),
         up: up.to_array(),
@@ -268,7 +284,43 @@ pub fn overhang(
         support_mm3,
         sampled: hits.iter().any(|h| !h.exact),
         least: (unsupported > 0.0).then(|| least_turned(mesh, up, threshold_deg, unsupported)).flatten(),
+        split,
     }
+}
+
+/// The body cut at `level` along `up`: what the upper piece would stand on,
+/// when the cut leaves one solid each side, loses no material and the upper
+/// one rests on [`TURN_STANDS_ON`] of its footprint. `across` is the body's
+/// extent in the bed plane, `along` its bed and its top.
+fn stands_split(shape: &Shape, [u, v, up]: [DVec3; 3], (low, high): ((f64, f64), (f64, f64)), (bed, top): (f64, f64), level: f64) -> Option<f64> {
+    let slab = |from: f64, to: f64| {
+        let place = |a: f64, b: f64| u * a + v * b + up * from;
+        let corners = [
+            place(low.0 - SPLIT_BEYOND_MM, low.1 - SPLIT_BEYOND_MM),
+            place(high.0 + SPLIT_BEYOND_MM, low.1 - SPLIT_BEYOND_MM),
+            place(high.0 + SPLIT_BEYOND_MM, high.1 + SPLIT_BEYOND_MM),
+            place(low.0 - SPLIT_BEYOND_MM, high.1 + SPLIT_BEYOND_MM),
+        ];
+        let sides: Vec<Edge> = (0..4).map(|k| Edge::segment(corners[k], corners[(k + 1) % 4])).collect();
+        outward(Shape::from(Face::from_wire(&Wire::from_edges(sides.iter())).extrude(up * (to - from))))
+    };
+    let lower = BooleanShape::common(shape, &slab(bed - SPLIT_BEYOND_MM, level)).shape;
+    let upper = BooleanShape::common(shape, &slab(level, top + SPLIT_BEYOND_MM)).shape;
+    let one_solid = |piece: &Shape| piece.census().is_ok_and(|census| census.solids == 1);
+    let whole = shape.signed_volume().abs();
+    let kept = lower.signed_volume().abs() + upper.signed_volume().abs();
+    if !one_solid(&lower) || !one_solid(&upper) || (kept - whole).abs() > 1e-6 * whole + 1e-4 {
+        return None;
+    }
+    let bed_mm2: f64 = describe_faces(&upper)
+        .iter()
+        .filter(|face| face.surface.kind == "plane" && face.surface.direction.is_some_and(|d| (DVec3::from(d) + up).length() <= 1e-9))
+        .filter(|face| (DVec3::from(face.centroid).dot(up) - level).abs() <= BED_TOLERANCE_MM)
+        .map(|face| face.area_mm2)
+        .sum();
+    let (from, to) = in_frame(&upper, u, v, up).bounds_optimal()?;
+    let footprint = (to.x - from.x).max(0.0) * (to.y - from.y).max(0.0);
+    (bed_mm2 > 0.0 && bed_mm2 >= TURN_STANDS_ON * footprint).then_some(bed_mm2)
 }
 
 /// What faces down at or under the threshold with `up` up, what lies on the
@@ -501,6 +553,7 @@ mod tests {
         assert!((bridge.span_mm - 12.0).abs() < 1e-6 && (bridge.drop_mm - 5.0).abs() < 1e-6, "{bridge:?}");
         assert_eq!(bridge.sides, 2, "the slot's two walls");
         assert_eq!((bridge.hanging_mm2, bridge.hanging_reach_mm), (0.0, 0.0), "every strand across it lies on both");
+        assert_eq!(o.split, None, "a ceiling that bridges whole is not one to cut the body at");
         // Upside down the slot opens upwards and the lip lies on the bed.
         let least = o.least.as_ref().expect("an axis that leaves less");
         assert_eq!((least.up, least.unsupported_mm2), ([0.0, 0.0, -1.0], 0.0));
@@ -597,6 +650,27 @@ mod tests {
         let bridge = o.bridges.iter().find(|b| b.tags.iter().any(|t| t == "pocket")).expect("the pocket's ceiling bridges");
         assert!((bridge.span_mm - 16.0).abs() < 1e-6 && (bridge.drop_mm - 3.0).abs() < 1e-6, "{bridge:?}");
         assert!((bridge.hanging_mm2 - 22.4).abs() < 0.05 && (bridge.hanging_reach_mm - 8.0).abs() < 1e-6, "{bridge:?}");
+        // Cut at the roof, z 3: a U of walls under it and the slotted block over it, on 900 - 12 x 2.8.
+        let split = o.split.as_ref().expect("two solids, each on its own bed");
+        assert!(split.unsupported_mm2.abs() < 1e-6 && (split.bed_mm2 - 866.4).abs() < 1e-6, "{split:?}");
+    }
+
+    /// A cap on a stem: nothing bridges the cap's underside, and cut there the
+    /// stem and the cap each print flat. A ledge higher up still faces down.
+    #[test]
+    fn a_body_cut_at_its_largest_ceiling_keeps_what_hangs_elsewhere() {
+        let o = measure_as_drawn(r#"{"units":"mm","root":6,"nodes":[
+            {"op":"cuboid","size":{"x":10,"y":10,"z":10},"tag":"stem"},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":5}},
+            {"op":"cuboid","size":{"x":30,"y":30,"z":4},"tag":"cap"},
+            {"op":"translate","child":2,"by":{"x":0,"y":0,"z":12}},
+            {"op":"cuboid","size":{"x":6,"y":30,"z":2},"tag":"ledge"},
+            {"op":"translate","child":4,"by":{"x":15,"y":0,"z":13}},
+            {"op":"union","children":[1,3,5],"blend":0}]}"#);
+        // The cap's underside, 900 - 100 at z 10, and what of the ledge stands proud of it, 3 x 30 at z 12.
+        assert!((o.unsupported_mm2 - 890.0).abs() < 1e-6, "{}", o.unsupported_mm2);
+        let split = o.split.as_ref().expect("a stem and a cap");
+        assert!((split.unsupported_mm2 - 90.0).abs() < 1e-6 && (split.bed_mm2 - 900.0).abs() < 1e-6, "{split:?}");
     }
 
     /// A disc with a pocket underneath, open to the rim, and a post on top.
@@ -670,6 +744,7 @@ mod tests {
         let plate = o.faces.iter().find(|f| f.tag.as_deref() == Some("plate")).expect("the plate overhangs");
         assert_eq!((plate.exact, plate.angle_deg), (true, 0.0), "{plate:?}");
         assert!(o.bridges.is_empty(), "{:?}", o.bridges);
+        assert_eq!(o.split, None, "cut under the plate it is four pieces, and no two-body split is offered");
     }
 
     /// A plate on two posts is held by the posts' four sides each, inside
