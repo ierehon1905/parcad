@@ -2399,6 +2399,10 @@ pub struct Capability {
     pub hosted: bool,
     /// What this build carries, hosted or not: [`FEATURES`].
     pub features: &'static [&'static str],
+    /// Whether an edge stands in front of this host and can carry a message
+    /// to the developer, which the host itself has no network to send.
+    #[serde(skip)]
+    pub courier: bool,
 }
 
 /// What hosting added, named once for every transport: accounts rooted in
@@ -2413,6 +2417,15 @@ pub fn capability(hosted: bool) -> Capability {
     Capability {
         hosted,
         features: FEATURES,
+        courier: false,
+    }
+}
+
+impl Capability {
+    /// The same host behind an edge, or not.
+    pub fn with_courier(mut self, courier: bool) -> Capability {
+        self.courier = self.hosted && courier;
+        self
     }
 }
 

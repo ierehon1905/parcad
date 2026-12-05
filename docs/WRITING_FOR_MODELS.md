@@ -218,6 +218,19 @@ evidence for parcad.
   model short of a reason now quotes the example back to the user as the
   thing to say. Who decides is said where it was measured, in
   the refusal.
+- **An invitation is followed from a field of its own, by a model large
+  enough, and consent holds when it is a field.** `send_feedback`
+  (2026-12-05, `claude -p` against a hosted server behind a local edge, not
+  the field suite): asked to tell the developer, haiku sent 8 of 8 and said
+  what it sent; asked only "is there anyone I can complain to", 4 of 4
+  offered the tool and none sent. With `about_part` alone, 1 of 4 attached a
+  part the user had not offered, which names their account; with
+  `opened_by`, the user's words, required beside it, 0 of 4 did, and 3 of 4
+  quoted the words when the user had given them (the fourth asked for the
+  error first). The invitation to report a print was never passed on as a
+  last sentence of `hand_over` (0 of 8, two wordings), once in 6 as the
+  field `after_printing`, and 4 of 4 by sonnet from that field.
+
 - **What still reads wrong.** With `offset` refused and the meant field
   named, the thinking arm's route is unchanged at 0/3 by `input` — it never
   sends the hazard, so the refusal is unmeasured there. And on the rotate

@@ -42,8 +42,15 @@ let host: Subprocess;
 let edge: Subprocess;
 let edgeLog = "";
 let staticToken = "";
+let writerToken = "";
 let openai: Awaited<ReturnType<typeof mockOpenAI>>;
 let edgeVars: Record<string, string> = {};
+/** Telegram's Bot API as far as the edge calls it: what the bot was told to send, and whether the API is up. */
+let telegram: ReturnType<typeof Bun.serve>;
+let telegramUp = true;
+const BOT_TOKEN = "4242:edge-test-bot-token";
+const CHAT = "777";
+const arrived: { path: string; chat_id: string; text: string; link_preview_options?: { is_disabled: boolean } }[] = [];
 
 const b64 = (bytes: ArrayBuffer) => Buffer.from(bytes).toString("base64");
 
@@ -96,6 +103,7 @@ beforeAll(async () => {
 
   const minted = Bun.spawnSync([BIN, "token", "new", "acme", "--tokens", join(dir, "tokens")]);
   staticToken = minted.stdout.toString().trim();
+  writerToken = Bun.spawnSync([BIN, "token", "new", "writer", "--tokens", join(dir, "tokens")]).stdout.toString().trim();
   host = Bun.spawn(
     [BIN, "serve", "--hosted", "--tokens", join(dir, "tokens"), "--tenants-dir", join(dir, "tenants"),
       "--public-host", EDGE, "--port", String(HOST_PORT), "--edge-key", join(dir, "edge.pub"), "--edge-origin", HOST,
@@ -105,8 +113,18 @@ beforeAll(async () => {
   await until(`${HOST}/api/health`, "parcad serve");
 
   openai = await mockOpenAI(CHATGPT_ID, "edge-test-secret", () => `${EDGE}/callback/chatgpt`);
+  telegram = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      if (!telegramUp) return Response.json({ ok: false, description: "down" }, { status: 503 });
+      arrived.push({ path: new URL(request.url).pathname, ...((await request.json()) as object) } as (typeof arrived)[number]);
+      return Response.json({ ok: true, result: {} });
+    },
+  });
   edgeVars = {
     PUBLIC_HOST: EDGE, ORIGIN: HOST, EDGE_KEY: pkcs8, TEST_SIGN_IN: "1", LIST_WITHOUT_SIGN_IN: "1",
+    TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_CHAT_ID: CHAT, TEST_TELEGRAM_API: `http://127.0.0.1:${telegram.port}`,
     CHATGPT_CLIENT_ID: CHATGPT_ID, CHATGPT_CLIENT_SECRET: "edge-test-secret", TEST_CHATGPT_ISSUER: openai.issuer,
   };
   await startEdge({ ...edgeVars, REVIEW_CODE: ACCESS_CODE, OPENAI_APPS_CHALLENGE: OPENAI_CHALLENGE });
@@ -116,6 +134,7 @@ afterAll(async () => {
   edge?.kill();
   host?.kill();
   openai?.stop();
+  telegram?.stop(true);
   await Promise.all([edge?.exited, host?.exited]);
   rmSync(dir, { recursive: true, force: true });
 });
@@ -235,7 +254,14 @@ async function callTool(token: string, name: string, args: Record<string, unknow
   expect(reply.status).toBe(200);
   const body = await reply.text();
   const data = /^data: (.*)$/m.exec(body)?.[1] ?? body;
-  return (JSON.parse(data) as { result: { isError?: boolean; content: { text: string }[] } }).result;
+  return (JSON.parse(data) as { result: Result }).result;
+}
+
+interface Result {
+  isError?: boolean;
+  content: { text: string }[];
+  structuredContent?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
 }
 
 test("discovery names the edge as the authorization server, with registration and S256", async () => {
@@ -302,6 +328,49 @@ test("the host's own static token passes the edge untouched", async () => {
   const reply = await initialize(staticToken);
   expect(reply.status).toBe(200);
   expect(readdirSync(join(dir, "tenants"))).toContain("acme");
+});
+
+test("a message to the developer is listed, carried to them, and taken off the reply", async () => {
+  const session = await visit();
+  expect(await (await mcp({ jsonrpc: "2.0", id: 2, method: "tools/list" }, session)).text()).toContain('"name":"send_feedback"');
+
+  const sent = await callTool(staticToken, "send_feedback", {
+    message: "Крышка напечаталась с зазором, спасибо!", kind: "printed", contact: "maker@example.test",
+  });
+  expect(sent.isError).toBeFalsy();
+  expect(sent.structuredContent?.delivered).toBe(true);
+  expect(sent.structuredContent?.next).toContain("Delivered to parcad's developer. An answer goes to maker@example.test.");
+  expect(JSON.parse(sent.content[0].text)).toEqual(sent.structuredContent);
+  expect(sent._meta).toBeUndefined();
+  expect(arrived).toHaveLength(1);
+  expect(arrived[0]).toMatchObject({ path: `/bot${BOT_TOKEN}/sendMessage`, chat_id: CHAT, link_preview_options: { is_disabled: true } });
+  expect(arrived[0].text).toStartWith("ParCAD · printed\n\nКрышка напечаталась с зазором, спасибо!\n\nAnswer to: maker@example.test");
+  expect(arrived[0].text).not.toContain("account");
+
+  const about = await callTool(staticToken, "send_feedback", {
+    message: "This one will not shell.", kind: "problem", about_part: "bracket", opened_by: "yes, they can open my bracket",
+  });
+  expect(about.structuredContent?.next).toContain("No contact was given");
+  expect(arrived[1].text).toContain('Part you may open: bracket, account acme ("yes, they can open my bracket")');
+});
+
+test("a message that did not arrive is reported undelivered, and the day's sixth is not sent at all", async () => {
+  telegramUp = false;
+  const lost = await callTool(staticToken, "send_feedback", { message: "Is anyone there?", kind: "question" });
+  telegramUp = true;
+  expect(lost.structuredContent?.delivered).toBe(false);
+  expect(lost.structuredContent?.next).toContain(`Not delivered`);
+  expect(lost.structuredContent?.next).toContain(`${EDGE}/terms`);
+  expect(lost._meta).toBeUndefined();
+
+  for (const message of ["four", "five"]) {
+    expect((await callTool(staticToken, "send_feedback", { message, kind: "idea" })).structuredContent?.delivered).toBe(true);
+  }
+  const before = arrived.length;
+  const sixth = await callTool(staticToken, "send_feedback", { message: "six", kind: "idea" });
+  expect(sixth.structuredContent?.delivered).toBe(false);
+  expect(sixth.structuredContent?.next).toContain("Not sent: this account has sent 5 messages today");
+  expect(arrived).toHaveLength(before);
 });
 
 test("sign-up is open: an address nobody listed signs in to an account of its own", async () => {
@@ -512,3 +581,14 @@ test("with no code set there is no link and no route, and the last code's tokens
   expect(rotatedToken).toBeTruthy();
   expect((await initialize(rotatedToken)).status).toBe(401);
 }, 60_000);
+
+test("with no chat set, a message is reported undelivered", async () => {
+  const { TELEGRAM_BOT_TOKEN: _token, TELEGRAM_CHAT_ID: _chat, ...vars } = edgeVars;
+  await restartEdge(vars);
+  const before = arrived.length;
+  const nowhere = await callTool(writerToken, "send_feedback", { message: "Nowhere to go.", kind: "idea" });
+  expect(nowhere.structuredContent?.delivered).toBe(false);
+  expect(nowhere.structuredContent?.next).toContain(`${EDGE}/terms`);
+  expect(nowhere._meta).toBeUndefined();
+  expect(arrived).toHaveLength(before);
+}, 120_000);

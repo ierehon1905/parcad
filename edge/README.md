@@ -75,7 +75,10 @@ client through discovery, registration, sign-in, the token exchange and
 `/mcp`. ChatGPT's sign-in runs against `test/openai-mock.ts`, which
 `TEST_CHATGPT_ISSUER` points the edge at, also on a loopback `PUBLIC_HOST`
 only. It sets an access code too, then restarts the edge with a new code and
-with none, and checks that the old code's tokens are refused each time. The
+with none, and checks that the old code's tokens are refused each time.
+`TEST_TELEGRAM_API` points the edge at a mock of Telegram's Bot API, on a
+loopback `PUBLIC_HOST` only: the test sends `send_feedback` through the edge
+and reads what the bot was told to say. The
 invite switch is tested on its own, without a Worker.
 
 ## To deploy
@@ -102,6 +105,9 @@ Each of these steps belongs to the operator:
      allow the "ChatGPT" name on the button only with OpenAI's permission, so
      it stays hidden until OpenAI issues the client;
    - `RESEND_API_KEY`, with a sending domain verified for `MAIL_FROM`;
+   - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`: a bot and the developer's
+     chat with it, where a `send_feedback` message is delivered. Without
+     them none is (docs/HOSTING.md, "A message to the developer");
    - `REVIEW_CODE`, only while a directory reviews the server;
    - `OPENAI_APPS_CHALLENGE`, the token from OpenAI's plugin portal.
 

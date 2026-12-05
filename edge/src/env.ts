@@ -25,6 +25,11 @@ export interface Env {
   TEST_CHATGPT_ISSUER?: string;
   /** Sends the email codes; without it a local run prints them. */
   RESEND_API_KEY?: string;
+  /** A bot and the developer's chat with it, where a `send_feedback` message is delivered. Secrets. */
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
+  /** Where the test's mock of Telegram's Bot API runs; read on a loopback PUBLIC_HOST only. */
+  TEST_TELEGRAM_API?: string;
   /** The access code a directory's reviewer signs in with, as the account `review`; unset, the way in does not exist. A secret. */
   REVIEW_CODE?: string;
   /** The token OpenAI's plugin portal asks to find at `/.well-known/openai-apps-challenge`; unset, that path is a 404. A secret. */

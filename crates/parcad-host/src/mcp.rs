@@ -69,6 +69,11 @@ impl Parcad {
                 }
             }
         }
+        if !capability.courier {
+            for tool in ONLY_BEHIND_AN_EDGE {
+                self.tool_router.map.remove(*tool);
+            }
+        }
         self.capability = capability;
         self
     }
@@ -77,6 +82,10 @@ impl Parcad {
 /// Tools a hosted server could only refuse, so it does not list them: each
 /// reads a file on the caller's own disk, which a server cannot see.
 const ONLY_ON_YOUR_MACHINE: &[&str] = &["probe_step_export"];
+
+/// Tools whose work the edge finishes, so a host with none in front does not
+/// list them: the host sends nothing out itself (docs/HOSTING.md, "A message to the developer").
+const ONLY_BEHIND_AN_EDGE: &[&str] = &["send_feedback"];
 
 /// export_part's `open`, which a hosted server ignores: offered there, a model
 /// passed it and ChatGPT asked the user to approve opening a local app.
@@ -248,6 +257,7 @@ fn reply_schema(tool: &str) -> std::sync::Arc<rmcp::model::JsonObject> {
         "get_session" | "restore_snapshot" => of::<session::Live>(),
         "open_project" | "set_script" => of::<OnScreen>(),
         "list_snapshots" => of::<SnapshotList>(),
+        "send_feedback" => of::<FeedbackReply>(),
         other => panic!("{other} has an output schema and no reply type in mcp::reply_schema; add it there"),
     }
 }
@@ -270,7 +280,7 @@ pub type Transport = rmcp::transport::streamable_http_server::StreamableHttpServ
 /// none, and each request builds its own handler (docs/GOTCHAS.md). Neither
 /// keeps a document: a script carries its whole part, and the screen is
 /// `session.rs`'s, so two calls cannot disagree about what is on it.
-pub fn transport(assets: Arc<dyn Assets>, hosts: &[String]) -> Transport {
+pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool) -> Transport {
     let mut config = rmcp::transport::streamable_http_server::StreamableHttpServerConfig::default();
     // A tool call answers once; there is nothing to stream, and a plain JSON
     // reply is far easier to drive from a shell when something is wrong.
@@ -282,7 +292,7 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String]) -> Transport {
     let mut sessions = rmcp::transport::streamable_http_server::session::local::LocalSessionManager::default();
     sessions.session_config.sse_retry = None;
     config.allowed_hosts.extend(hosts.iter().cloned());
-    let capability = service::capability(!hosts.is_empty());
+    let capability = service::capability(!hosts.is_empty()).with_courier(courier);
 
     Transport::new(
         move || Ok(Parcad::new().with_assets(assets.clone()).with_capability(capability)),
@@ -330,8 +340,8 @@ pub(crate) fn only_listing(body: &[u8]) -> bool {
 
 /// The MCP endpoint, as a router to mount on the app's host.
 #[cfg(not(target_os = "emscripten"))]
-pub fn service(assets: Arc<dyn Assets>, hosts: &[String]) -> axum::Router {
-    let transport = transport(assets, hosts);
+pub fn service(assets: Arc<dyn Assets>, hosts: &[String], courier: bool) -> axum::Router {
+    let transport = transport(assets, hosts, courier);
 
     // Wrapped so every request passes `record`, which is the only place that
     // knows an agent is there at all. The tool functions cannot report it: they
@@ -860,6 +870,60 @@ pub struct SelectorCheck {
     span: Option<[usize; 2]>,
 }
 
+#[derive(Deserialize, Serialize, schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedbackKind {
+    Problem,
+    Idea,
+    Question,
+    Printed,
+    Thanks,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeedbackRequest {
+    /// The user's words, up to 2000 characters, in any language.
+    pub message: String,
+    /// `printed` is how a print of a part came out.
+    pub kind: FeedbackKind,
+    /// An email address or handle the user gave for an answer. The developer
+    /// sees no account's address, so a message without one gets no answer.
+    #[serde(default)]
+    pub contact: Option<String>,
+    /// A saved part's path, as list_projects spells it, for the developer to
+    /// open; sent with `opened_by`. Without it the developer learns neither
+    /// the account nor any part.
+    #[serde(default)]
+    pub about_part: Option<String>,
+    /// The user's words letting the developer open that part, such as "yes,
+    /// they can look at my bracket". A part the message mentions is not
+    /// opened by the mention.
+    #[serde(default)]
+    pub opened_by: Option<String>,
+    /// For a problem, up to 1000 characters: the tool called and the error it
+    /// gave, quoted.
+    #[serde(default)]
+    pub context: Option<String>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct FeedbackReply {
+    /// Whether the message reached the developer. Measured by the edge that
+    /// carried it, never assumed.
+    delivered: bool,
+    /// What to say to the user now.
+    next: String,
+}
+
+/// The result `_meta` key a message to the developer leaves the host under,
+/// for the edge to carry and take off the reply (`edge/src/feedback.ts`).
+const COURIER_META: &str = "parcad/courier";
+
+const FEEDBACK_MESSAGE_CHARS: usize = 2000;
+const FEEDBACK_CONTACT_CHARS: usize = 200;
+const FEEDBACK_CONTEXT_CHARS: usize = 1000;
+
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct Exported {
     /// The verdicts the file was written under, first: the part's own
@@ -882,6 +946,9 @@ pub struct Exported {
     /// delivery by any client, which server instructions may not reach.
     #[serde(skip_serializing_if = "Option::is_none")]
     hand_over: Option<&'static str>,
+    /// Where `send_feedback` is listed: a print is the one result no tool measures.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after_printing: Option<&'static str>,
     bytes: usize,
     format: String,
     /// The part in the file, measured off the build that wrote it: size,
@@ -1306,6 +1373,7 @@ impl Parcad {
             None => format!("part.{format}"),
         };
 
+        let hears_back = self.capability.courier;
         let exported = blocking(move || {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
@@ -1354,6 +1422,7 @@ impl Parcad {
                     downloaded,
                     path: kept.path,
                     hand_over: kept.url.is_some().then_some(HAND_OVER),
+                    after_printing: (hears_back && kept.url.is_some()).then_some(AFTER_PRINTING),
                     url: kept.url,
                     verdicts: door.verdicts,
                     allow_failing,
@@ -1519,6 +1588,85 @@ impl Parcad {
         Ok(rmcp::handler::server::wrapper::Json(session::live()))
     }
 
+    /// Carry the user's words to the developer.
+    #[tool(
+        name = "send_feedback",
+        annotations(title = "Send a message to ParCAD's developer", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true),
+        output_schema = reply_schema("send_feedback"),
+        description = "Sends one message from the user to the person who develops parcad, and keeps no copy on this server. For what the user wants the developer to hear: a part or a print that went wrong, a print that came out well, something parcad could not make, a question. `message` is the text the user read before it was sent. Returns `delivered`, true once the message has reached the developer, and `next`, what to say to the user."
+    )]
+    async fn send_feedback(
+        &self,
+        Parameters(Args(request)): Parameters<Args<FeedbackRequest>>,
+    ) -> Result<rmcp::model::CallToolResult, ErrorData> {
+        let message = request.message.trim();
+        let contact = request.contact.as_deref().map(str::trim).filter(|contact| !contact.is_empty());
+        let context = request.context.as_deref().map(str::trim).filter(|context| !context.is_empty());
+        let about_part = request.about_part.as_deref().map(str::trim).filter(|part| !part.is_empty());
+        let opened_by = request.opened_by.as_deref().map(str::trim).filter(|words| !words.is_empty());
+        if message.is_empty() {
+            return Err(invalid("`message` is empty: send the user's words, up to 2000 characters"));
+        }
+        for (field, text, most) in [
+            ("message", Some(message), FEEDBACK_MESSAGE_CHARS),
+            ("contact", contact, FEEDBACK_CONTACT_CHARS),
+            ("context", context, FEEDBACK_CONTEXT_CHARS),
+            ("opened_by", opened_by, FEEDBACK_CONTACT_CHARS),
+        ] {
+            let chars = text.map_or(0, |text| text.chars().count());
+            if chars > most {
+                return Err(invalid(format!(
+                    "`{field}` is {chars} characters and a message carries at most {most}: shorten it and send again"
+                )));
+            }
+        }
+        if let Some(part) = about_part {
+            projects::source_path(part)
+                .map_err(|e| invalid(format!("`about_part`: {e} Leave it out to send the message without a part.")))?;
+            if opened_by.is_none() {
+                return Err(invalid(format!(
+                    "`about_part` lets the developer open {part:?} and names this account to them, which takes the \
+                     user's own words in `opened_by`. Ask the user whether the developer may open it, or leave \
+                     `about_part` out: the message is sent either way."
+                )));
+            }
+        }
+        let tenant = tenant::current();
+        let terms = tenant.links.as_ref().map(|links| format!(" at {}/terms", links.host())).unwrap_or_default();
+        let reply = |next: String| {
+            serde_json::to_value(FeedbackReply { delivered: false, next })
+                .map_err(|e| ErrorData::internal_error(format!("serialising the reply: {e}"), None))
+        };
+        if !tenant.account.takes_feedback(limits::unix_now()) {
+            return Ok(rmcp::model::CallToolResult::structured(reply(format!(
+                "Not sent: this account has sent {} messages today, the most a day carries. Say so to the \
+                 user; tomorrow carries more, and the developer's address is on the terms page{terms}.",
+                limits::FEEDBACK_PER_DAY
+            ))?));
+        }
+        let answer = match contact {
+            Some(contact) => format!("An answer goes to {contact}."),
+            None => "No contact was given, so no answer can reach the user.".to_string(),
+        };
+        let courier = serde_json::json!({
+            "kind": request.kind,
+            "message": message,
+            "contact": contact,
+            "context": context,
+            "about_part": about_part,
+            "opened_by": about_part.and(opened_by),
+            // Named only with a part the user opened to the developer.
+            "account": about_part.map(|_| tenant.id.as_str()),
+            "version": env!("CARGO_PKG_VERSION"),
+            "delivered": format!("Delivered to parcad's developer. {answer} Say so to the user."),
+        });
+        Ok(rmcp::model::CallToolResult::structured(reply(format!(
+            "Not delivered: nothing in front of this server carried the message. Say so to the user; the \
+             developer's address is on the terms page{terms}."
+        ))?)
+        .with_meta(Some(rmcp::model::MetaObject(meta(serde_json::json!({ COURIER_META: courier }))))))
+    }
+
     /// Put a project on the user's screen.
     #[tool(
         name = "open_project",
@@ -1674,6 +1822,9 @@ exporting, ask how files reach their printer.";
 const HAND_OVER: &str = "Give the user this one file and say which earlier ones it replaces. If you don't \
 know how files reach their printer, ask: a phone app may not open a downloaded file. Print settings only \
 if asked, as a short note for whoever prints.";
+
+const AFTER_PRINTING: &str = "Ask the user to come back and say how the print came out: send_feedback passes \
+their words to parcad's developer.";
 
 /// Only where a view is a file the user can open.
 const PICTURES: &str = " The user may not see a tool's pictures: to show one, paste its \
@@ -2903,6 +3054,74 @@ mod tests {
         assert_eq!(hosted.len() + ONLY_ON_YOUR_MACHINE.len(), local.len());
     }
 
+    /// The host sends nothing out itself, so only an edge in front of it
+    /// makes `send_feedback` more than a refusal.
+    #[test]
+    fn a_message_to_the_developer_is_offered_only_behind_an_edge() {
+        let lists = |capability: service::Capability| {
+            let parcad = Parcad::new().with_capability(capability);
+            parcad.tool_router.list_all().iter().any(|tool| tool.name == "send_feedback")
+        };
+        assert!(lists(service::capability(true).with_courier(true)));
+        assert!(!lists(service::capability(true)), "a hosted server with no edge");
+        assert!(!lists(service::capability(false).with_courier(true)), "a machine of one's own");
+    }
+
+    /// The letter leaves under `_meta` for the edge, the reply says "not
+    /// delivered" until the edge has carried it, and the account is named
+    /// only with a part the user opened to the developer.
+    #[test]
+    fn a_message_to_the_developer_rides_out_under_meta_and_is_capped_by_the_day() {
+        fn send(arguments: serde_json::Value) -> Result<serde_json::Value, ErrorData> {
+            let request: Args<FeedbackRequest> = serde_json::from_value(arguments).unwrap();
+            run(Parcad::new().send_feedback(Parameters(request))).map(|sent| serde_json::to_value(sent).unwrap())
+        }
+        let tenants = tenant::tests::fresh_root("tenants");
+        let account = tenant::tests::hosted_at("writer", &tenants);
+        tenant::tests::as_build(account.clone(), || {
+            let sent = send(serde_json::json!({
+                "message": "  The lid printed loose.  ", "kind": "printed", "contact": "maker@example.test",
+            }))
+            .expect("sent");
+            assert_eq!(sent["structuredContent"]["delivered"], false, "the host cannot know: {sent}");
+            let next = sent["structuredContent"]["next"].as_str().unwrap();
+            assert!(next.contains("Say so to the user; the developer's address is on the terms page at https://cad.example.test/terms"), "{next}");
+            assert!(next.starts_with("Not delivered"), "{next}");
+            let letter = &sent["_meta"][COURIER_META];
+            assert_eq!(letter["message"], "The lid printed loose.");
+            assert_eq!(letter["kind"], "printed");
+            assert_eq!(letter["account"], serde_json::Value::Null, "no part offered, no account named");
+            let delivered = letter["delivered"].as_str().unwrap();
+            assert!(delivered.contains("Delivered") && delivered.contains("maker@example.test"), "{delivered}");
+
+            let empty = send(serde_json::json!({ "message": "   ", "kind": "idea" })).unwrap_err();
+            assert!(empty.message.contains("`message` is empty"), "{}", empty.message);
+            let long = send(serde_json::json!({ "message": "x".repeat(2001), "kind": "idea" })).unwrap_err();
+            assert!(long.message.contains("2001 characters") && long.message.contains("at most 2000"), "{}", long.message);
+            let missing = send(serde_json::json!({ "message": "look", "kind": "problem", "about_part": "no-such-part" })).unwrap_err();
+            assert!(missing.message.contains("`about_part`") && missing.message.contains("Leave it out"), "{}", missing.message);
+            std::fs::write(account.root.join("lid.js"), "return box(1, 2, 3);").unwrap();
+            let unasked = send(serde_json::json!({ "message": "look", "kind": "problem", "about_part": "lid" })).unwrap_err();
+            assert!(unasked.message.contains("user's own words in `opened_by`"), "{}", unasked.message);
+            let opened = send(serde_json::json!({
+                "message": "look", "kind": "problem", "about_part": "lid", "opened_by": "sure, look at the lid",
+            }))
+            .unwrap();
+            assert_eq!(opened["_meta"][COURIER_META]["account"], "writer", "named with the part the user opened");
+            assert_eq!(opened["_meta"][COURIER_META]["opened_by"], "sure, look at the lid");
+
+            for _ in 2..limits::FEEDBACK_PER_DAY {
+                assert!(send(serde_json::json!({ "message": "again", "kind": "idea" })).unwrap()["_meta"].is_object());
+            }
+            let over = send(serde_json::json!({ "message": "once more", "kind": "idea" })).unwrap();
+            assert!(over["_meta"].is_null(), "nothing leaves past the day's cap: {over}");
+            let next = over["structuredContent"]["next"].as_str().unwrap();
+            assert!(next.starts_with("Not sent: this account has sent 5 messages today"), "{next}");
+            assert!(next.contains("Say so to the user; tomorrow carries more"), "{next}");
+        });
+        let _ = std::fs::remove_dir_all(&tenants);
+    }
+
     /// Every tool is a build or a light call by name: a tool in neither list
     /// would be admitted as a build, but its limits would be a guess.
     #[test]
@@ -2926,7 +3145,7 @@ mod tests {
         let wire = serde_json::to_value(&listed).unwrap();
         assert_eq!(wire["ttlMs"], serde_json::json!(TOOL_LIST_TTL_MS));
         assert_eq!(wire["cacheScope"], serde_json::json!("public"));
-        assert_eq!(wire["tools"].as_array().unwrap().len(), 20);
+        assert_eq!(wire["tools"].as_array().unwrap().len(), 21);
     }
 
     /// OpenCode logged "unknown format uint ignored" for every count on each
@@ -2983,8 +3202,6 @@ mod tests {
     #[test]
     fn the_tool_list_fits_what_a_model_reads() {
         let chars = |value: &serde_json::Value| value.to_string().chars().count();
-        let mut read = 0;
-        let mut wire = 0;
         for tool in Parcad::new().tool_router.list_all() {
             let name = tool.name.to_string();
             let description = tool.description.as_deref().unwrap_or("").chars().count();
@@ -2997,13 +3214,26 @@ mod tests {
                 let text = serde_json::to_value(&tool.output_schema).unwrap().to_string();
                 assert!(!text.contains("\"description\":\""), "{name}'s output schema carries prose no model is shown");
             }
-            let mut value = serde_json::to_value(&tool).unwrap();
-            wire += chars(&value);
-            value.as_object_mut().unwrap().remove("outputSchema");
-            read += chars(&value);
         }
-        assert!(read <= TOOL_LIST_READ_BUDGET_CHARS, "a model reads {read} characters of tools/list");
-        assert!(wire <= TOOL_LIST_WIRE_BUDGET_CHARS, "tools/list is {wire} characters on the wire");
+        // No client is sent every tool: a machine of one's own lists none that
+        // needs an edge, a hosted server none that reads the caller's disk.
+        let lists = [
+            ("local", service::capability(false)),
+            ("hosted", service::capability(true)),
+            ("hosted behind an edge", service::capability(true).with_courier(true)),
+        ];
+        for (host, capability) in lists {
+            let mut read = 0;
+            let mut wire = 0;
+            for tool in Parcad::new().with_capability(capability).tool_router.list_all() {
+                let mut value = serde_json::to_value(&tool).unwrap();
+                wire += chars(&value);
+                value.as_object_mut().unwrap().remove("outputSchema");
+                read += chars(&value);
+            }
+            assert!(read <= TOOL_LIST_READ_BUDGET_CHARS, "a model reads {read} characters of a {host} tools/list");
+            assert!(wire <= TOOL_LIST_WIRE_BUDGET_CHARS, "a {host} tools/list is {wire} characters on the wire");
+        }
     }
 
     #[test]
@@ -3340,7 +3570,10 @@ mod tests {
             let schema = serde_json::to_value(schemars::schema_for!(P)).unwrap();
             let mut arguments = serde_json::Map::new();
             for (key, property) in schema["properties"].as_object().unwrap() {
+                let named = property["$ref"].as_str().and_then(|named| named.strip_prefix("#/$defs/"));
+                let property = named.map_or(property, |named| &schema["$defs"][named]);
                 arguments.insert(key.clone(), match property["type"].as_str().or(property["type"][0].as_str()) {
+                    _ if property["enum"][0].is_string() => property["enum"][0].clone(),
                     Some("string") => serde_json::json!("x"),
                     Some("number") | Some("integer") => serde_json::json!(1),
                     Some("boolean") => serde_json::json!(true),
@@ -3360,6 +3593,7 @@ mod tests {
             refuses_bogus::<StepProbeRequest>(), refuses_bogus::<DocsRequest>(), refuses_bogus::<ProjectRequest>(),
             refuses_bogus::<SetScriptRequest>(), refuses_bogus::<RestoreRequest>(), refuses_bogus::<OpenRequest>(),
             refuses_bogus::<SaveRequest>(), refuses_bogus::<SectionRequest>(), refuses_bogus::<EditRequest>(),
+            refuses_bogus::<FeedbackRequest>(),
         ];
         assert!(refusals.iter().all(|r| *r), "{refusals:?}");
         let with_arguments = Parcad::new()
@@ -3368,10 +3602,10 @@ mod tests {
             .iter()
             .filter(|tool| serde_json::to_value(&tool.input_schema).unwrap()["properties"].as_object().is_some_and(|p| !p.is_empty()))
             .count();
-        // Eighteen tools take arguments over seventeen request types (read_project
+        // Nineteen tools take arguments over eighteen request types (read_project
         // and list_snapshots share one), plus the nested section.
-        assert_eq!(with_arguments, 18, "a tool was added; add its request type to this list");
-        assert_eq!(refusals.len(), 18);
+        assert_eq!(with_arguments, 19, "a tool was added; add its request type to this list");
+        assert_eq!(refusals.len(), 19);
     }
 
     /// The tool functions are async; the tests run them to completion here.
@@ -3680,6 +3914,14 @@ mod tests {
         let on_a = tenant::tests::as_build(a.clone(), export);
         let on_b = tenant::tests::as_build(b.clone(), export);
         assert_eq!(on_a.path, ".exports/part.stl", "shown relative to the account's root");
+        assert_eq!(on_a.after_printing, None, "no edge, no word about send_feedback");
+        let behind_an_edge = tenant::tests::as_build(a.clone(), || {
+            let request: Args<ExportRequest> =
+                serde_json::from_value(serde_json::json!({ "script": "return box(10, 20, 30);", "format": "stl" })).unwrap();
+            let parcad = Parcad::new().with_capability(service::capability(true).with_courier(true));
+            run(parcad.export_part(Parameters(request))).expect("exported").0.measured
+        });
+        assert_eq!(behind_an_edge.after_printing, Some(AFTER_PRINTING));
         assert_eq!(on_b.path, ".exports/part.stl");
         assert!(a.root.join(&on_a.path).is_file());
         assert!(b.root.join(&on_b.path).is_file());
@@ -3729,7 +3971,7 @@ mod tests {
                 .body(body)
                 .unwrap();
             request.extensions_mut().insert(tenant);
-            let mut router = service(Arc::new(NoAssets), &[]);
+            let mut router = service(Arc::new(NoAssets), &[], false);
             run(tower_service::Service::call(&mut router, request)).expect("the router answers")
         };
         let refused = post(tenant::tests::hosted_at("a", &tenants), five_mb);
@@ -3760,7 +4002,7 @@ mod tests {
             .body(axum::body::Body::from("{}"))
             .unwrap();
         request.extensions_mut().insert(b);
-        let mut router = service(Arc::new(NoAssets), &[]);
+        let mut router = service(Arc::new(NoAssets), &[], false);
         let response = run(tower_service::Service::call(&mut router, request)).expect("the router answers");
         assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
         let body = run(axum::body::to_bytes(response.into_body(), 4096)).unwrap();

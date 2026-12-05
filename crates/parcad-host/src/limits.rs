@@ -390,6 +390,7 @@ pub const LIGHT_TOOLS: &[&str] = &[
     "set_script",
     "list_snapshots",
     "restore_snapshot",
+    "send_feedback",
 ];
 
 /// Called by the in-chat viewer, not the model: every viewer of a part in a
@@ -660,7 +661,14 @@ pub struct Account {
     /// The same day number for its last part built and its last file exported.
     last_build_day: AtomicU64,
     last_export_day: AtomicU64,
+    /// The UTC day of its last message to the developer, and how many that day.
+    feedback_day: AtomicU64,
+    feedback_sent: AtomicU64,
 }
+
+/// Messages one account may send the developer in a UTC day: enough for a
+/// person, too few to flood their chat from a script.
+pub const FEEDBACK_PER_DAY: u64 = 5;
 
 impl std::fmt::Debug for Account {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -685,7 +693,17 @@ impl Account {
             last_call_day: AtomicU64::new(0),
             last_build_day: AtomicU64::new(0),
             last_export_day: AtomicU64::new(0),
+            feedback_day: AtomicU64::new(0),
+            feedback_sent: AtomicU64::new(0),
         }
+    }
+
+    /// Takes one of the day's [`FEEDBACK_PER_DAY`] messages, or says there is none left.
+    pub fn takes_feedback(&self, now: u64) -> bool {
+        if first_of_its_day(&self.feedback_day, now) {
+            self.feedback_sent.store(0, Ordering::Relaxed);
+        }
+        self.feedback_sent.fetch_add(1, Ordering::Relaxed) < FEEDBACK_PER_DAY
     }
 
     /// Whether a call at `now` is the account's first of its UTC day.

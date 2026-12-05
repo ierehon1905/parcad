@@ -12,6 +12,7 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 
 import { fingerprint } from "./access";
 import type { Env } from "./env";
+import { carrying } from "./feedback";
 import { asAccount, asVisitor, isStaticToken, untouched } from "./forward";
 import { pages } from "./signin";
 
@@ -33,7 +34,7 @@ async function signedIn(request: Request, env: Env, props: Props): Promise<Respo
     const challenge = `Bearer realm="OAuth", resource_metadata="${env.PUBLIC_HOST}/.well-known/oauth-protected-resource/mcp", error="invalid_token"`;
     return new Response(null, { status: 401, headers: { "www-authenticate": challenge, "cache-control": "no-store" } });
   }
-  return asAccount(request, env, props.account);
+  return carrying(request, env, (request) => asAccount(request, env, props.account));
 }
 
 /** Built on the first request: the resource it protects is named after PUBLIC_HOST. */
@@ -80,7 +81,7 @@ const VISITING = new Set(["GET", "POST", "DELETE"]);
 export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname !== "/mcp") return provider(env).fetch(request, env, ctx);
-    if (isStaticToken(request)) return untouched(request, env);
+    if (isStaticToken(request)) return carrying(request, env, (request) => untouched(request, env));
     if (env.LIST_WITHOUT_SIGN_IN === "1" && !request.headers.has("authorization") && VISITING.has(request.method)) {
       // The host lists its tools to anyone. What it refuses gets the library's
       // challenge instead of the host's, since that one names the metadata a

@@ -296,6 +296,37 @@ docker exec parcad parcad stats /data/stats --days 30
 The privacy notice at mcp.parcad.dev/privacy names exactly these, under
 "Statistics"; counting anything more means changing it first.
 
+## A message to the developer
+
+Behind an edge, a hosted server lists one more tool, `send_feedback`: the
+user's words to whoever runs the service, sent by their AI client. The host
+sends nothing out itself and keeps none of it, so the two halves are:
+
+- **the host** (`mcp.rs`, `send_feedback`) checks the message (2000
+  characters, a contact of 200, a context of 1000, a part that exists), holds
+  an account to `limits::FEEDBACK_PER_DAY` messages a UTC day, counted in
+  memory, and answers `delivered: false` with the letter under the result's
+  `_meta["parcad/courier"]`. It writes nothing to disk or to its log. The
+  account id is in the letter only with a part the developer may open
+  (`about_part`), which the host takes only with the user's words allowing
+  it (`opened_by`);
+- **the edge** (`edge/src/feedback.ts`) reads a small `POST /mcp` to see
+  whether it calls `send_feedback`, sends the letter it finds on the host's
+  reply to the developer's Telegram chat (`TELEGRAM_BOT_TOKEN`,
+  `TELEGRAM_CHAT_ID`) as plain text. It takes the letter off the reply, and
+  only when Telegram took it sets `delivered: true` and the host's own
+  wording for it. A letter it did not take leaves the host's "not
+  delivered", which sends the user to the terms page for the address.
+
+Where the tool is listed, `export_part`'s reply carries `after_printing`,
+which has the model invite the user to say how the print came out
+(docs/WRITING_FOR_MODELS.md has what that measured).
+
+Deploy the edge before a host that lists the tool: an older edge forwards the
+reply as the host wrote it, "not delivered" and the letter still in `_meta`.
+The daily totals count the calls by the tool's name and nothing of a message.
+The privacy notice names this under "Messages you send us".
+
 ## Auth
 
 Phase 1, which is what runs now: static bearer tokens. A tokens file holds one
