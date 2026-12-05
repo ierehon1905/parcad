@@ -284,21 +284,28 @@ impl Tessellation {
         if shells.len() <= 1 {
             return vec![Vec::new(); shells.len()];
         }
-        let dir = [0.3163_f64, 0.5203, 0.7933];
         shells
             .iter()
             .enumerate()
-            .map(|(i, shell)| {
-                let p = self.vertices[shell[0][0]];
-                let origin = [p[0] as f64, p[1] as f64, p[2] as f64];
-                shells
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, other)| *j != i && other.iter().filter(|t| self.ray_hits(origin, dir, t)).count() % 2 == 1)
-                    .map(|(j, _)| j)
-                    .collect()
-            })
+            .map(|(i, shell)| (0..shells.len()).filter(|&j| j != i && self.lies_inside(shell, &shells[j])).collect())
             .collect()
+    }
+
+    /// Whether `shell` lies inside `other`, by ray parity from the first of its points that is off `other`'s surface.
+    fn lies_inside(&self, shell: &[[usize; 3]], other: &[[usize; 3]]) -> bool {
+        // A piece standing on another has points in the face they share, where a ray starts neither in nor out.
+        const ON_SURFACE_MM: f64 = 1e-4;
+        let dir = [0.3163_f64, 0.5203, 0.7933];
+        let mut tried = std::collections::HashSet::new();
+        for vertex in shell.iter().flatten().copied().filter(|v| tried.insert(*v)) {
+            let p = self.vertices[vertex];
+            let origin = [p[0] as f64, p[1] as f64, p[2] as f64];
+            let crossings: Vec<f64> = other.iter().filter_map(|t| self.ray_meets(origin, dir, t)).collect();
+            if crossings.iter().all(|at| at.abs() > ON_SURFACE_MM) {
+                return crossings.iter().filter(|at| **at > 0.0).count() % 2 == 1;
+            }
+        }
+        false
     }
 
     /// The volume a closed shell encloses, signed by the way its triangles
@@ -340,8 +347,8 @@ impl Tessellation {
             .collect()
     }
 
-    /// Möller–Trumbore, forward half-line only.
-    fn ray_hits(&self, origin: [f64; 3], dir: [f64; 3], t: &[usize; 3]) -> bool {
+    /// Möller–Trumbore on the whole line: how far along `dir` from `origin` it meets the triangle, behind it as a negative.
+    fn ray_meets(&self, origin: [f64; 3], dir: [f64; 3], t: &[usize; 3]) -> Option<f64> {
         let v = |i: usize| {
             let p = self.vertices[i];
             [p[0] as f64, p[1] as f64, p[2] as f64]
@@ -356,20 +363,20 @@ impl Tessellation {
         let h = cross(dir, e2);
         let det = dot(e1, h);
         if det.abs() < 1e-12 {
-            return false;
+            return None;
         }
         let inv = 1.0 / det;
         let s = [origin[0] - a[0], origin[1] - a[1], origin[2] - a[2]];
         let u = inv * dot(s, h);
         if !(0.0..=1.0).contains(&u) {
-            return false;
+            return None;
         }
         let q = cross(s, e1);
         let w = inv * dot(dir, q);
         if w < 0.0 || u + w > 1.0 {
-            return false;
+            return None;
         }
-        inv * dot(e2, q) > 1e-9
+        Some(inv * dot(e2, q))
     }
 
     /// Connected shells among these triangles, each as its triangles, joined
@@ -480,12 +487,17 @@ mod tests {
 
     /// A cube from `lo` to `hi`, its triangles wound outward, or inward.
     fn cube(lo: f32, hi: f32, outward: bool, into: &mut Tessellation) {
+        block([lo; 3], [hi; 3], outward, into);
+    }
+
+    /// A block from corner `lo` to corner `hi`, listed from `lo`; wound outward, or inward, when `lo` is under `hi` on every axis.
+    fn block(lo: [f32; 3], hi: [f32; 3], outward: bool, into: &mut Tessellation) {
         let base = into.vertices.len();
         for i in 0..8 {
             into.vertices.push([
-                if i & 1 == 0 { lo } else { hi },
-                if i & 2 == 0 { lo } else { hi },
-                if i & 4 == 0 { lo } else { hi },
+                if i & 1 == 0 { lo[0] } else { hi[0] },
+                if i & 2 == 0 { lo[1] } else { hi[1] },
+                if i & 4 == 0 { lo[2] } else { hi[2] },
             ]);
         }
         let quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
@@ -521,6 +533,21 @@ mod tests {
         let void_turned = mesh(&[(0.0, 10.0, true), (3.0, 6.0, true)]).inward_shells();
         assert_eq!(void_turned.len(), 1);
         assert!((void_turned[0].volume_mm3 - 27.0).abs() < 1e-6 && void_turned[0].depth == 1, "{void_turned:?}");
+    }
+
+    /// A block standing on a post, as a split leaves them: the post's first
+    /// point lies in the block's underside, and a ray from there leaves the
+    /// block once. They are two bodies and no void.
+    #[test]
+    fn a_piece_standing_on_another_is_not_a_void_in_it() {
+        let mut stacked = Tessellation { vertices: Vec::new(), triangles: Vec::new(), resolution_mm: 0.01 };
+        block([0.0, 0.0, 0.0], [10.0, 10.0, 10.0], true, &mut stacked);
+        // Listed from its top, so wound with the flag turned.
+        block([3.0, 3.0, 0.0], [5.0, 5.0, -4.0], false, &mut stacked);
+        let stats = stacked.stats();
+        assert_eq!((stats.bodies, stats.voids), (2, 0));
+        assert!(stacked.inward_shells().is_empty());
+        assert_eq!(stacked.pieces().len(), 2);
     }
 
     /// Pieces of one size are listed in the order the mesh holds them. They
