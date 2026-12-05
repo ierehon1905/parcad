@@ -6,15 +6,17 @@
 #     tools/check.sh              # build, unit tests, the relay and the edge, the browser host, worker, eval corpus
 #     tools/check.sh --fast       # everything but the corpus (~20 s)
 #
-# The order is not arbitrary:
+# The full pass runs three lanes at once: `release` builds what ships, with
+# LTO, and runs the corpus on that worker; `iterate` runs every test; `light`
+# the frontend and the browser host. The order inside each lane is not arbitrary:
 #
-#   * The worker is built *after* `cargo test`. Testing `parcad-occt` without
-#     `--features kernel` builds the crate without its binary target, and cargo
-#     then deletes the `parcad-occt-worker` it finds next to it — every case in
-#     the corpus turns to SKIP, which reads exactly like a pass. See the gotcha
-#     of the same name in docs/GOTCHAS.md.
-#   * The corpus runs last because it is the only step that needs the worker,
-#     and it finds it beside its own executable in target/release.
+#   * A worker is built *after* anything that selects `parcad-occt` without
+#     `--features kernel`: that builds the crate without its binary target, and
+#     cargo then deletes the `parcad-occt-worker` it finds next to it — every
+#     case in the corpus turns to SKIP, which reads exactly like a pass. See the
+#     gotcha of the same name in docs/GOTCHAS.md.
+#   * The corpus runs last because it is the only step that needs the release
+#     worker, and it finds it beside its own executable in target/release.
 #   * `field/selftest.py` is in both paths and costs nothing: it runs no model
 #     and touches no network, it only regrades recorded transcripts.
 set -euo pipefail
@@ -96,63 +98,136 @@ fi
 need_frontend_deps
 need_relay_deps
 
-step "cargo build --locked --release"
-cargo build --locked --release
+# The iterate lane links the OpenCASCADE the release profile built instead of
+# compiling a second one. On a cold checkout this is the five-minute step.
+step "opencascade, release"
+occt=$(cargo build --locked --release -p opencascade-sys --message-format=json |
+  jq -r 'select(.reason == "build-script-executed" and (.package_id | test("occt-sys"))) | .out_dir')
+[ -d "$occt/include" ] || { echo "cargo named no OpenCASCADE install for the release profile" >&2; exit 1; }
 
-step "cargo test"
-# `occt-sys` is excluded because it only reaches the test build as a selected
-# member, and a member is built for the target with the release profile —
-# a second unit for its build script, whose run *is* the OpenCASCADE compile.
-# Everything else reaches it as a build-dependency, which the worker build
-# already made. Selected, it compiled OCCT twice per cold checkout: 7 GB and
-# five minutes for a crate with no tests. See docs/GOTCHAS.md.
-cargo test --release --workspace --exclude occt-sys
+# Three lanes at once. Cargo locks each profile's directory separately, so the
+# release lane's single-threaded LTO links overlap the iterate lane's compiling.
+# Nothing shipped is built in iterate; it is release's opt-level without LTO,
+# so the tests, the timing ones included, run optimised.
+release_lane() {
+  lane_step "cargo build --locked --release"
+  cargo build --locked --release
 
-step "app: tsc, bun test"
-(cd app && bun x tsc --noEmit && bun test src)
+  lane_step "relay"
+  (cd relay && bun x tsc --noEmit && bun test test)
 
-step "field/selftest.py"
-field/selftest.py
+  # In front of the release `parcad serve` just built, as `--hosted` with a pass.
+  lane_step "edge"
+  (cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/release/parcad" bun test test)
 
-step "relay"
-(cd relay && bun x tsc --noEmit && bun test test)
+  # After `cargo build`, which builds parcad-occt without its binary target and
+  # so deletes a worker it finds beside it. See docs/GOTCHAS.md.
+  lane_step "tools/build-worker.sh --release"
+  tools/build-worker.sh --release
 
-# In front of the release `parcad serve` just built, as `--hosted` with a pass.
-step "edge"
-(cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/release/parcad" bun test test)
+  # Last, on the worker that ships: the only step that needs it.
+  lane_step "eval corpus"
+  cargo run -q --locked --release -p parcad-eval
+}
 
-# Nothing else here compiles the browser host, where a cfg can hide a module another still names.
-emsdk="${EMSDK:-$PWD/../emsdk}"
-if [ -f "$emsdk/emsdk_env.sh" ]; then
-  step "cargo check: the browser host, wasm32-unknown-emscripten"
-  (
-    set +u
-    source "$emsdk/emsdk_env.sh" >/dev/null 2>&1
-    BINDGEN_EXTRA_CLANG_ARGS_wasm32_unknown_emscripten="--sysroot=$emsdk/upstream/emscripten/cache/sysroot" \
-      CARGO_TARGET_DIR="$PWD/target/wasm-check" \
-      cargo check --locked --release --target wasm32-unknown-emscripten -p parcad-wasm-host --bin parcad-wasm-host
-  )
-else
-  step "the browser host: SKIPPED, no Emscripten SDK at \$EMSDK or ../emsdk"
-fi
+iterate_lane() {
+  export PARCAD_OCCT_PREBUILT="$occt"
 
-step "tools/build-worker.sh --release"
-tools/build-worker.sh --release
+  # `occt-sys` is excluded because selecting it builds its build script as a
+  # second unit, whose run *is* the OpenCASCADE compile: 7 GB and five minutes
+  # for a crate with no tests. See docs/GOTCHAS.md.
+  lane_step "cargo test --profile iterate"
+  cargo test --locked --profile iterate --workspace --exclude occt-sys
 
-# The kernel's own tests — probes, the thickness sweep, face lineage — run
-# in-process against OpenCASCADE, so they need the `kernel` feature. Release,
-# so they share the OCCT the worker was just built against rather than
-# compiling it again in the test profile.
-step "cargo test --release -p parcad-occt --features kernel --lib"
-cargo test --locked --release -p parcad-occt --features kernel --lib
+  lane_step "tools/build-worker.sh"
+  tools/build-worker.sh
+  # Out of target/: the workspace run below selects parcad-occt without
+  # `kernel`, and cargo deletes the worker beside it.
+  cp target/iterate/parcad-occt-worker "$logs/"
 
-# The host tests that need geometry are `#[ignore]`d, because `cargo test`
-# above cannot find a worker; now there is one.
-step "cargo test -p parcad-host -- --ignored"
-PARCAD_OCCT_WORKER="$PWD/target/release/parcad-occt-worker" \
-  cargo test --locked --release -p parcad-host -- --ignored
+  # The kernel's own tests run in-process against OpenCASCADE.
+  lane_step "cargo test --profile iterate -p parcad-occt --features kernel --lib"
+  cargo test --locked --profile iterate -p parcad-occt --features kernel --lib
 
-step "eval corpus"
-cargo run -q --release -p parcad-eval
+  # The host tests that need geometry are `#[ignore]`d, because the run above
+  # has no worker. The same selection as that run, so nothing recompiles: a
+  # different one unifies features differently and builds parcad-host again.
+  lane_step "cargo test --profile iterate -- --ignored"
+  PARCAD_OCCT_WORKER="$logs/parcad-occt-worker" \
+    cargo test --locked --profile iterate --workspace --exclude occt-sys --lib --bins --tests -- --ignored
+}
 
-printf '\n\033[1mall green\033[0m\n'
+light_lane() {
+  lane_step "app: tsc, bun test"
+  (cd app && bun x tsc --noEmit && bun test src)
+
+  lane_step "field/selftest.py"
+  field/selftest.py
+
+  # Nothing else here compiles the browser host, where a cfg can hide a module another still names.
+  emsdk="${EMSDK:-$PWD/../emsdk}"
+  if [ -f "$emsdk/emsdk_env.sh" ]; then
+    lane_step "cargo check: the browser host, wasm32-unknown-emscripten"
+    (
+      set +u
+      source "$emsdk/emsdk_env.sh" >/dev/null 2>&1
+      BINDGEN_EXTRA_CLANG_ARGS_wasm32_unknown_emscripten="--sysroot=$emsdk/upstream/emscripten/cache/sysroot" \
+        CARGO_TARGET_DIR="$PWD/target/wasm-check" \
+        cargo check --locked --release --target wasm32-unknown-emscripten -p parcad-wasm-host --bin parcad-wasm-host
+    )
+  else
+    lane_step "the browser host: SKIPPED, no Emscripten SDK at \$EMSDK or ../emsdk"
+  fi
+}
+
+# Each lane writes its own log; the terminal gets every lane's steps, and the
+# log of the first lane to fail, which stops the others.
+logs=$(mktemp -d "${TMPDIR:-/tmp}/parcad-check.XXXXXX")
+exec 3>&2
+lane_step() {
+  local line
+  line=$(printf '== %-8s %s (%ss)' "$lane" "$1" "$(($(date +%s) - started))")
+  printf '\n%s\n' "$line"
+  printf '\033[1m%s\033[0m\n' "$line" >&3
+}
+
+# Background jobs ignore SIGINT in a script, so Ctrl-C has to reach them by hand.
+kill_tree() {
+  local child
+  for child in $(pgrep -P "$1"); do kill_tree "$child"; done
+  kill -TERM "$1" 2>/dev/null || true
+}
+names=(release iterate light)
+pids=()
+stop_lanes() { [ ${#pids[@]} -gt 0 ] || return 0; for pid in "${pids[@]}"; do [ "$pid" = done ] || kill_tree "$pid"; done; }
+trap 'stop_lanes; exit 130' INT TERM
+
+printf '\n\033[2mlogs: %s\033[0m\n' "$logs"
+for lane in "${names[@]}"; do
+  ( set -euo pipefail; "${lane}_lane" ) >"$logs/$lane.log" 2>&1 &
+  pids+=($!)
+done
+
+left=${#names[@]}
+while [ "$left" -gt 0 ]; do
+  for i in "${!names[@]}"; do
+    pid=${pids[$i]}
+    [ "$pid" = done ] && continue
+    kill -0 "$pid" 2>/dev/null && continue
+    if wait "$pid"; then
+      pids[$i]=done
+      left=$((left - 1))
+      printf '\033[1m== %-8s done\033[0m \033[2m(%ss)\033[0m\n' "${names[$i]}" "$(($(date +%s) - started))"
+    else
+      pids[$i]=done
+      stop_lanes
+      printf '\n\033[1;31m== %s lane FAILED\033[0m — the last of %s:\n\n' "${names[$i]}" "$logs/${names[$i]}.log" >&2
+      tail -n 80 "$logs/${names[$i]}.log" >&2
+      exit 1
+    fi
+  done
+  sleep 1
+done
+
+rm -rf "$logs"
+printf '\n\033[1mall green\033[0m \033[2m(%ss)\033[0m\n' "$(($(date +%s) - started))"

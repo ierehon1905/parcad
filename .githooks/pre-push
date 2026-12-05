@@ -43,6 +43,6 @@ if [ -z "$code" ]; then
 fi
 
 printf '\n\033[1mpre-push\033[0m — tools/check.sh: release build, tests, OCCT worker, eval corpus.\n'
-printf '\033[2mAbout 5 min (measured 4m41s cold). Quiet stretches during the release build\n'
-printf 'and the worker relink are normal. Ctrl-C aborts the push.\033[0m\n'
+printf '\033[2mThree lanes at once: 17m45s at background priority, against 44m10s run one\n'
+printf 'step at a time. Quiet stretches during the release links are normal. Ctrl-C aborts the push.\033[0m\n'
 exec "$root/tools/check.sh"
