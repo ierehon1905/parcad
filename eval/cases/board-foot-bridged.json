@@ -1,0 +1,41 @@
+{
+  "name": "board-foot-bridged",
+  "script": "eval/scripts/board-foot-bridged.js",
+  "why": "board-foot with its roof stepped, and what stepping cannot reach. The two lead slots lie side by side along the way the roof's strands run, so they share one slot: a band their 12 mm length wide across the pocket's 14, less the slots themselves, 0.2 x (168 - 57.6) = 22.08 mm³ off board-foot's 3833.48. The square over a slot that fills its own box takes nothing. Of the 125.6 mm² that hung, the 110.4 over the slots is carried now; the 15 mm² past the walls' ends at the open rim still hangs between two points of the rim, on the larger of the roof's two remaining pieces, and the print check's fix on board-foot says so before the edit: 'bridgeHoles() leaves 15.2 mm²'. Seven faces face down, the same 274.659 mm² as before: stepping moves a roof up a layer, it does not turn it.",
+  "brep": {
+    "size": [
+      32.0,
+      31.992,
+      20.0
+    ],
+    "volume_mm3": 3811.4,
+    "area_mm2": 2871.243,
+    "triangles": 1010,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 475.33,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 28,
+    "edges": 154,
+    "curves": 72,
+    "requires": [
+      "bridge-holes"
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 274.659,
+        "bed_mm2": 475.33,
+        "faces": 7,
+        "bridges": 5,
+        "hanging_mm2": 15.111,
+        "support_mm3": 857.313
+      }
+    }
+  }
+}

@@ -251,9 +251,81 @@ pub fn least_hanging(outline: &[([P2; 2], bool)], strands: usize) -> (Hanging, P
         .unwrap_or((Hanging { area: 0.0, reach: 0.0 }, direction(0)))
 }
 
+/// How far a band of `outline`'s inside runs unbroken along `direction`, a unit
+/// vector, either side of the stretch `from..to`: the band lies between `low`
+/// and `high` across the direction, and runs while some of its width is inside.
+/// Each end is returned where the whole width is outside, halfway to the next
+/// piece of the inside or `beyond` past the last, so a box cut to these ends
+/// takes the piece the stretch is in and no other.
+pub fn band_run(outline: &[[P2; 2]], direction: P2, (low, high): (f64, f64), (from, to): (f64, f64), beyond: f64) -> (f64, f64) {
+    let across = |p: P2| wedge(direction, p);
+    let along = |p: P2| dot(p, direction);
+    let place = |u: f64, c: f64| [direction[0] * u - direction[1] * c, direction[1] * u + direction[0] * c];
+    // Where the band's width can start or stop meeting the inside.
+    let mut stops: Vec<f64> = Vec::new();
+    for &[a, b] in outline {
+        for p in [a, b] {
+            if (low..=high).contains(&across(p)) {
+                stops.push(along(p));
+            }
+        }
+        for level in [low, high] {
+            let (ca, cb) = (across(a), across(b));
+            if (ca <= level) != (cb <= level) {
+                stops.push(along(a) + (level - ca) / (cb - ca) * (along(b) - along(a)));
+            }
+        }
+    }
+    stops.sort_by(f64::total_cmp);
+    // Two corners a rounding apart are one stop: the gap between them is no gap in the inside.
+    stops.dedup_by(|b, a| *b - *a <= 1e-9);
+    let inside = |u: f64| {
+        encloses(outline, place(u, low))
+            || outline.iter().any(|&[a, b]| {
+                let (ua, ub) = (along(a), along(b));
+                (ua <= u) != (ub <= u) && (low..=high).contains(&(across(a) + (u - ua) / (ub - ua) * (across(b) - across(a))))
+            })
+    };
+    // Each gap between stops is wholly in or wholly out.
+    let gaps: Vec<(f64, f64, bool)> = stops.windows(2).map(|w| (w[0], w[1], inside(0.5 * (w[0] + w[1])))).collect();
+    let before = gaps.iter().rev().find(|(_, end, within)| *end <= from && !within);
+    let after = gaps.iter().find(|(start, _, within)| *start >= to && !within);
+    let first = stops.first().copied().unwrap_or(from);
+    let last = stops.last().copied().unwrap_or(to);
+    (
+        before.map_or(first.min(from) - beyond, |(start, end, _)| 0.5 * (start + end)),
+        after.map_or(last.max(to) + beyond, |(start, end, _)| 0.5 * (start + end)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A U seen from above: two 4 x 10 legs, x 0..4 and 8..12, joined along
+    /// the bottom, y 0..2. A band across the legs' tops, y 6..8, is in two
+    /// pieces with a 4 mm bay between them; along the bottom it is one.
+    #[test]
+    fn a_band_runs_to_the_bay_and_no_further() {
+        let u = polyline(&[[0.0, 0.0], [12.0, 0.0], [12.0, 10.0], [8.0, 10.0], [8.0, 2.0], [4.0, 2.0], [4.0, 10.0], [0.0, 10.0], [0.0, 0.0]]);
+        let along_x = [1.0, 0.0];
+        assert_eq!(band_run(&u, along_x, (6.0, 8.0), (1.0, 2.0), 1.0), (-1.0, 6.0));
+        assert_eq!(band_run(&u, along_x, (6.0, 8.0), (9.0, 10.0), 1.0), (6.0, 13.0));
+        assert_eq!(band_run(&u, along_x, (0.5, 1.5), (1.0, 2.0), 1.0), (-1.0, 13.0));
+        // Half in the bay, half over the joining bar: some of its width is inside all the way.
+        assert_eq!(band_run(&u, along_x, (1.0, 3.0), (1.0, 2.0), 1.0), (-1.0, 13.0));
+    }
+
+    /// An end as an edge sampler hands it over: no corner at the far point
+    /// of an arc, but one either side of it, a rounding apart along the band.
+    /// Nothing lies between those two, and the band runs on past them.
+    #[test]
+    fn two_corners_a_rounding_apart_are_not_a_gap_in_the_band() {
+        let near = f64::from_bits(3f64.to_bits() + 1);
+        let far = f64::from_bits(3f64.to_bits() + 2);
+        let slab = polyline(&[[-3.0, -0.5], [near, -0.5], [far, 0.5], [-3.0, 0.5], [-3.0, -0.5]]);
+        assert_eq!(band_run(&slab, [1.0, 0.0], (-1.0, 1.0), (-1.0, 1.0), 1.0), (-4.0, near + 1.0));
+    }
 
     fn polyline(points: &[P2]) -> Vec<[P2; 2]> {
         points.windows(2).map(|w| [w[0], w[1]]).collect()

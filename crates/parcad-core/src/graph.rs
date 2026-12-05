@@ -869,6 +869,18 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "ShellCorners::is_round")]
         corners: ShellCorners,
     },
+    /// Step the material over every hole that opens up out of a flat ceiling
+    /// facing down as printed, so each layer over it bridges: one layer up, a
+    /// slot the hole's width run the way the ceiling's strands lie; a second,
+    /// the hole squared off across that slot; above, the hole as drawn.
+    BridgeHoles {
+        child: NodeId,
+        /// The printer's layer height, mm: how deep each step is.
+        layer: f64,
+        /// Which way is up on the printer; +z when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
+    },
 
     /// Round the B-rep edges matched by `selector`.
     ///
@@ -2939,6 +2951,7 @@ impl Doc {
             | Op::Mirror { child, .. }
             | Op::Offset { child, .. }
             | Op::Shell { child, .. }
+            | Op::BridgeHoles { child, .. }
             | Op::Fillet { child, .. }
             | Op::Chamfer { child, .. } => vec![*child],
         })

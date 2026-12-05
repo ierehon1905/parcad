@@ -497,14 +497,75 @@ Nothing was unmeasured. Five things were said wrongly, and each is held now:
   it; `print::telling` picks the tag the fewest faces carry.
 - **The fix is measured.** The same mesh is read up the other five axes
   (`Overhang::least`): `.printedUp("-z")` when one leaves less facing down, and
-  "no axis it can stand on leaves less: split the body at that ceiling" when
-  none does. An axis counts only if the body rests on a tenth of its footprint
+  "No axis it can stand on leaves less facing down" after the other ways out
+  when none does. An axis counts only if the body rests on a tenth of its footprint
   that way up: the first version told a Ø32 disc to print on its rim, 44 mm²
   less facing down on a 0 mm² bed.
 
 The done rule changed with it: a part is done when `print_check` passes or the
 user is told each flag, the first with its fix, once. Whether a model reads it
 that way is not measured yet: `eval/field/` has no case for it.
+
+### A stepped bridge is cut where the ceiling says
+
+`.bridgeHoles()` is given no hole and no pocket. `stepped.rs` reads the built
+solid: a ceiling is a plane facing squarely against the print direction, above
+the bed, with a loop inside it; a hole is stepped when probes 0.01 mm either
+side of each of its edges find air inside and material outside, half a layer,
+a layer and a half and two layers up. A boss, a dimple, a flared hole and a
+roof under two layers thick are left as drawn. The strands run along one of the
+ceiling's own straight edges, the way that leaves least hanging with the holes
+filled in and then the way that bridges shortest. What it cost to get right:
+
+- **The slot stopped 0.005 mm short of a round wall.** An edge sampler puts no
+  corner at the far point of a circle and one either side of it, a rounding
+  apart along the slot. `band_run` read the zero-width gap between them as the
+  end of the ceiling: a 0.0013 mm² crescent of ceiling stayed, nine faces faced
+  down instead of eight, and the volume was 3e-4 mm³ off its closed form. Stops
+  within 1e-9 are one stop now, and the kernel tests hold the volume to
+  1e-6 mm³ so the next such crescent is not read as integration noise.
+- **The check could not see a step holding the layer above.** `held_edges`
+  probed 0.3 mm below a ceiling's edge, deeper than a layer, so the slot's roof
+  read as held by nothing. It probes 0.05 mm below. The whole corpus measured
+  the same before and after.
+- **A square tangent to its hole builds.** The Fusion add-in this follows
+  widens its strips by 1 µm to stay off the tangency; here the tangent cut is
+  valid and exact, so the square is the hole's own box.
+- **The corners of the square still hang a little, and the reply says so.**
+  Each is held on two sides, and the strand measure leaves a fifth of it
+  hanging, the tips against the hole: 0.1 mm² a corner round a Ø3.4 hole, on
+  strands 0.4 mm long.
+
+`Bridge::stepped_mm2` is the same hanging measure with the steppable holes
+filled in, which is what the fix sentence quotes: "`.bridgeHoles()` leaves
+15.2 mm² of that ceiling hanging" on `eval/scripts/board-foot.js`, and the
+stepped part measures 15.1. It costs 15 ms a hole to build (27 → 321 ms on a
+plate with twenty counterbores), and the print measure has eight faces to read
+where it had one (107 → 381 ms).
+
+**The fix is a choice put to the user, and the order is by what it costs
+them.** A turn that leaves nothing facing down changes no geometry and is read
+first; then the step, a turn that leaves less, two bodies split at the
+ceiling, a redraw, support. The sentence opens "before changing the part,
+offer the user the choice of these with your pick, each one built and
+measured, not guessed". Three things it took a model to find
+(docs/PERCEPTION.md, §27):
+
+- **A trick in the reply is the one variant a model builds.** Before the step
+  existed 7 trials of 8 built two or more redraws of their own; with it, 8 of
+  8 build the step and 3 build anything else. "Build at least two of these"
+  did not move that in three wordings.
+- **A way out described by its result is quoted as measured.** "Two bodies,
+  each printed flat side down" came back as "leaves 0 mm² hanging" from 3
+  trials of 8 that never built it; it measures 3.7. The sentence says how to
+  build the split and nothing of what it leaves.
+- **"Leaves none hanging" was a promise the part did not keep.** With every
+  hole stepped `stepped_mm2` is 0 and the stepped part measures 0.4 mm², the
+  corners of the square. The sentence says "leaves only the steps' corners".
+
+A stepped roof still reads `flagged`: its faces face down and bridge whole.
+Two trials of 16 read "24.07 mm² facing down" on such a part as 24.07 mm²
+still hanging.
 
 ### A solid can cross itself, or face inward, and pass every check
 

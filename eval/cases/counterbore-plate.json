@@ -1,0 +1,38 @@
+{
+  "name": "counterbore-plate",
+  "script": "eval/scripts/counterbore-plate.js",
+  "why": "The plate bridged-counterbore steps, as drawn: 3200 - 116.141 - 40.856 = 3043.003 mm³ in closed form. One face faces down, the head pocket's roof, a ring of 24.072 mm² round the shank's hole, and 11.9 mm² of it hangs: the band the hole's width, which no strand crosses from wall to wall. Turned over nothing faces down, on a 390.956 mm² bed. It is the part eval/field/does-it-need-the-trick.md seeds as `cap-plate`, where the turn and the step both clear the roof and only the turn changes no geometry.",
+  "brep": {
+    "size": [
+      20.0,
+      20.0,
+      8.0
+    ],
+    "volume_mm3": 3043.003,
+    "area_mm2": 1541.379,
+    "triangles": 408,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 366.884,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 9,
+    "edges": 36,
+    "curves": 16,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 24.072,
+        "bed_mm2": 366.884,
+        "faces": 1,
+        "bridges": 1,
+        "hanging_mm2": 11.946,
+        "support_mm3": 84.364
+      }
+    }
+  }
+}

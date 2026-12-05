@@ -1410,6 +1410,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                 | Op::Mirror { .. }
                 | Op::Offset { .. }
                 | Op::Shell { .. }
+                | Op::BridgeHoles { .. }
                 | Op::SurfaceExtrude { .. }
                 | Op::SurfaceRevolve { .. }
                 | Op::SurfaceLoft { .. }

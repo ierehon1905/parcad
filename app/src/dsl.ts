@@ -1269,25 +1269,25 @@ export class Shape {
    *     return { bracket, pin };
    */
   printedUp(up: PrintAxis | [number, number, number]): Shape {
+    this.printUp = Shape.upOnThePrinter("printedUp", up);
+    return this;
+  }
+
+  private static upOnThePrinter(who: string, up: PrintAxis | [number, number, number]): [number, number, number] {
     const axes: Record<PrintAxis, [number, number, number]> = {
       "+x": [1, 0, 0], x: [1, 0, 0], "-x": [-1, 0, 0],
       "+y": [0, 1, 0], y: [0, 1, 0], "-y": [0, -1, 0],
       "+z": [0, 0, 1], z: [0, 0, 1], "-z": [0, 0, -1],
     };
-    let dir: [number, number, number];
-    if (typeof up === "string" && up in axes) {
-      dir = axes[up];
-    } else if (Array.isArray(up) && up.length === 3 && up.every((n) => typeof n === "number" && Number.isFinite(n))) {
+    if (typeof up === "string" && up in axes) return axes[up];
+    if (Array.isArray(up) && up.length === 3 && up.every((n) => typeof n === "number" && Number.isFinite(n))) {
       const len = Math.hypot(up[0], up[1], up[2]);
-      if (len === 0) throw new Error("printedUp takes a direction with some length; [0, 0, 0] points nowhere");
-      dir = [up[0] / len, up[1] / len, up[2] / len];
-    } else {
-      throw new Error(
-        `printedUp takes the axis that points up on the printer — "+z" (as drawn), "-z", "x", "-x", "y", "-y" — or a direction [x, y, z]; got ${describeArgument(up)}`,
-      );
+      if (len === 0) throw new Error(`${who} takes a direction with some length; [0, 0, 0] points nowhere`);
+      return [up[0] / len, up[1] / len, up[2] / len];
     }
-    this.printUp = dir;
-    return this;
+    throw new Error(
+      `${who} takes the axis that points up on the printer — "+z" (as drawn), "-z", "x", "-x", "y", "-y" — or a direction [x, y, z]; got ${describeArgument(up)}`,
+    );
   }
 
   private printUp?: [number, number, number];
@@ -1579,6 +1579,60 @@ export class Shape {
       ([child]) => (corners === "round" ? { op: "shell", child, thickness } : { op: "shell", child, thickness, corners }),
       [this],
     );
+  }
+
+  /**
+   * Step the roof over every hole that opens up out of a flat ceiling, so it
+   * prints without support: counterbore bridging, for a bolt hole in the roof
+   * of a pocket printed open side down.
+   *
+   * - Call it last, on the body as it prints: it follows `.printedUp()`.
+   *   `up` names that axis where more operations follow.
+   * - `layer` is the layer height in mm, 0.2 by default: a slot from wall to
+   *   wall one layer up, a square the next, then the hole as drawn.
+   * - Steps only a hole inside a flat ceiling, open straight up for two
+   *   layers. A slot out through the ceiling's edge or a missing wall still
+   *   hangs, and `print_check` says so.
+   * - Refused when there is no such hole.
+   *
+   * @example
+   *     // an M3 cap screw from below: the Ø6.5 head pocket's roof has the Ø3.4 hole in it
+   *     const plate = box(20, 20, 8).at(0, 0, 4);
+   *     return plate.cut(cylinder(3.25, 3.5).at(0, 0, 1.75), cylinder(1.7, 10).at(0, 0, 4)).bridgeHoles();
+   *
+   * @remarks
+   * Also called hanging holes. The steps are found on the built solid: each
+   * ceiling's strands are laid the way that leaves least of it hanging with
+   * its holes filled in, along one of its own straight edges, the shorter
+   * bridge winning a tie, and holes side by side along that way share a slot.
+   * A roof under two layers thick has no room for the steps and its hole is
+   * left as drawn. A slicer's counterbore bridging (OrcaSlicer, Bambu Studio)
+   * bridges part of one layer or closes the hole with a skin to drill out;
+   * this is the geometry, and prints the same in any slicer.
+   */
+  bridgeHoles(options: { layer?: number; up?: PrintAxis | [number, number, number] } = {}): Shape {
+    const layer = options.layer ?? 0.2;
+    requireSizes(".bridgeHoles", "bridgeHoles takes the printer's layer height in mm, above zero: .bridgeHoles({ layer: 0.2 })", [layer], "above zero");
+    const named = options.up === undefined ? undefined : Shape.upOnThePrinter("bridgeHoles's up", options.up);
+    const stepped: Shape = new Shape(
+      ([child]) => {
+        const up = named ?? stepped.printUp;
+        const asDrawn = up === undefined || (up[0] === 0 && up[1] === 0 && up[2] === 1);
+        return asDrawn ? { op: "bridge_holes", child, layer } : { op: "bridge_holes", child, layer, up: { x: up[0], y: up[1], z: up[2] } };
+      },
+      [this],
+    );
+    stepped.printUp = this.printUp;
+    stepped.steppedUp = named;
+    return stepped;
+  }
+
+  /** The `up` a `bridgeHoles` was given by name, to hold against how its body prints. */
+  private steppedUp?: [number, number, number];
+
+  /** @internal */
+  get steppedUpDirection(): [number, number, number] | undefined {
+    return this.steppedUp;
   }
 
   /**
@@ -4838,6 +4892,12 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     uses: (n) => n.op === "bodies" && Array.isArray(n.bodies) && n.bodies.some((b) => (b as GraphNode)?.reference === true),
   },
   {
+    feature: "bridge-holes",
+    after: "0.0.36",
+    what: "steps over the holes in a ceiling (.bridgeHoles())",
+    uses: (n) => n.op === "bridge_holes",
+  },
+  {
     feature: "print-orientation",
     after: "0.0.9",
     what: "a body's print orientation (.printedUp())",
@@ -4924,6 +4984,17 @@ function stamped(doc: Doc): Doc {
     what,
   }));
   return requires.length ? { ...withBrief, requires } : withBrief;
+}
+
+/** Steps cut for one way up are overhangs printed another. */
+function refuseSteppedAnotherWay(shape: Shape, who: string, why: string): void {
+  const stepped = shape.steppedUpDirection;
+  const printed = shape.printedUpDirection ?? [0, 0, 1];
+  if (stepped && stepped.some((n, axis) => Math.abs(n - printed[axis]) > 1e-9)) {
+    throw new Error(
+      `${who} has .bridgeHoles({ up }) stepping for one way up, and ${why}; leave up off bridgeHoles and it follows .printedUp()`,
+    );
+  }
 }
 
 /** An axis that points up on the printer; see {@link Shape.printedUp}. */
@@ -5575,6 +5646,7 @@ export function build(
           "return it as a named body: return { shelf: shape.made(sheet(18)) }",
       );
     }
+    refuseSteppedAnotherWay(root, "the part", "a part in one shape prints as drawn");
     refuseMarkedMaterial(root);
     const rootId = visit(root);
     return stamped({ units: "mm", root: rootId, nodes });
@@ -5617,6 +5689,7 @@ export function build(
         `body "${name}" has a print orientation but is ${shape.madeProcess ? "made another way" : "bought"}; it is not printed, so leave .printedUp() off it`,
       );
     }
+    refuseSteppedAnotherWay(shape, `body "${name}"`, shape.printedUpDirection ? "its .printedUp() says another" : "it prints as drawn");
     const made = shape.madeProcess;
     refuseMarkedMaterial(shape);
     return {

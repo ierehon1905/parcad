@@ -823,6 +823,7 @@ fn op_name(op: &Op) -> &'static str {
         Op::Scale { .. } => "scale",
         Op::Offset { .. } => "offset",
         Op::Shell { .. } => "shell",
+        Op::BridgeHoles { .. } => "bridge holes",
         Op::Fillet { .. } => "fillet",
         Op::Chamfer { .. } => "chamfer",
         Op::Bodies { .. } => "bodies",
@@ -6338,6 +6339,63 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
                 collisions: solid.collisions,
             }
             .named(node.tag.as_deref())
+        }
+
+        Op::BridgeHoles { child, layer, up } => {
+            if !(layer.is_finite() && *layer > 0.0 && *layer <= 1.0) {
+                bail!(
+                    "node {id} ({label}) steps by {layer} mm a layer, and a layer is the printer's \
+                     layer height: above 0 and at most 1 mm, 0.2 for most prints"
+                );
+            }
+            let up = up.map_or(DVec3::Z, v);
+            if !(up.is_finite() && up.length() > 1e-9) {
+                bail!("node {id} ({label}) prints up ({}, {}, {}), which points nowhere", up.x, up.y, up.z);
+            }
+            let up = up.normalize();
+            let solid = build_node(doc, *child, offset)?;
+            surfaces::require_solid(doc, id, label, "bridges the holes of", *child, &solid)?;
+            breadcrumb(&format!("find the ceilings node {id} ({label}) steps over"));
+            let steps = crate::stepped::steps(&solid.shape, up, *layer);
+            let two = 2.0 * layer;
+            if steps.tools.is_empty() {
+                let left = match steps.left.first() {
+                    Some(at) => format!(
+                        "; {} hole(s) in a ceiling were left as drawn, the first at ({:.2}, {:.2}, {:.2}): \
+                         not open straight up for {two} mm, two layers",
+                        steps.left.len(),
+                        at.x,
+                        at.y,
+                        at.z
+                    ),
+                    None => String::new(),
+                };
+                bail!(
+                    "node {id} ({label}) found no hole to step over: printed up ({}, {}, {}), no flat \
+                     ceiling facing down has a hole opening up out of it{left}. Take .bridgeHoles() off, \
+                     or name the way the body prints: .bridgeHoles({{ up: \"-z\" }})",
+                    up.x, up.y, up.z
+                );
+            }
+            breadcrumb(&format!("cut the steps of node {id} ({label}) over {} hole(s)", steps.stepped));
+            let before = solid.shape.signed_volume();
+            let tools: Vec<BuiltShape> = steps.tools.into_iter().map(|tool| BuiltShape::primitive(tool, None)).collect();
+            let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
+            let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
+            // A step is cut in material: less taken than the steps hold is a
+            // roof thinner than two layers, or another cut inside them.
+            let took = before - shape.signed_volume();
+            if (took - steps.takes_mm3).abs() > 1e-6 * before.abs() + 1e-4 {
+                bail!(
+                    "node {id} ({label}) stepped over {} hole(s) and took {took:.4} mm³ where its steps \
+                     hold {:.4} mm³: the material over a ceiling is not solid for {two} mm, two layers, \
+                     round its holes. Thicken the roof the holes pass through to more than that, or \
+                     step by a thinner layer",
+                    steps.stepped,
+                    steps.takes_mm3
+                );
+            }
+            BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions }
         }
 
         Op::SurfaceExtrude { curve, closed, height } => surfaces::surface_extrude(node, id, offset, curve, *closed, *height)?,

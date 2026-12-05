@@ -1,0 +1,41 @@
+{
+  "name": "bridged-counterbore",
+  "script": "eval/scripts/bridged-counterbore.js",
+  "why": "Counterbore bridging on the part it is named for. The head pocket's roof is a ring, Ø6.5 round a Ø3.4 hole, 24.1 mm², and unstepped 11.9 mm² of it hangs: the band the hole's width, which no strand crosses. bridgeHoles cuts a slot that band's shape one layer up, the chord band of the pocket less the hole, 0.2 x (21.046 - 9.079) = 2.393 mm³, and the hole's own square a layer above, 0.2 x (11.56 - 9.079) = 0.496 mm³: 3200 - 116.141 - 40.856 - 2.890 = 3040.113 mm³ in closed form. Eight faces face down where one did and every one is a bridge: two halves of the roof across 4.514 mm, two ends of the slot across 3.29, four corners of the square. What still hangs is a fifth of each corner, its tips against the hole, 0.1 mm² apiece. A slot a sample short of the round wall left a ninth face, a 0.0013 mm² crescent; docs/GOTCHAS.md, 'A stepped bridge is cut where the ceiling says'.",
+  "brep": {
+    "size": [
+      20.0,
+      20.0,
+      8.0
+    ],
+    "volume_mm3": 3040.113,
+    "area_mm2": 1543.474,
+    "triangles": 440,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 366.884,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 20,
+    "edges": 98,
+    "curves": 46,
+    "requires": [
+      "bridge-holes"
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 24.07,
+        "bed_mm2": 366.884,
+        "faces": 8,
+        "bridges": 8,
+        "hanging_mm2": 0.51,
+        "support_mm3": 87.253
+      }
+    }
+  }
+}

@@ -802,6 +802,10 @@ mod tests {
                 "body-process",
                 "return { top: box(10, 10, 2).made(sheet(2)), magnet: cylinder(3, 2).at(0, 0, 2).bought(\"magnet\") };".to_owned(),
             ),
+            (
+                "bridge-holes",
+                "return box(20, 20, 8).at(0, 0, 4).cut(cylinder(3.25, 3.5).at(0, 0, 1.75), cylinder(1.7, 10).at(0, 0, 4)).bridgeHoles();".to_owned(),
+            ),
         ];
         let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
         assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

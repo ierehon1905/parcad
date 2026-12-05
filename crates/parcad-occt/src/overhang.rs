@@ -25,9 +25,10 @@ pub const THRESHOLD_DEG: f64 = 45.0;
 const CEILING_DEG: f64 = 1.0;
 /// How near the lowest point a vertex may sit and still be on the bed.
 const BED_TOLERANCE_MM: f64 = 0.01;
-/// How far past a ceiling's edge, and how far below it, a wall must reach to
-/// hold that edge up.
+/// How far past a ceiling's edge a wall must reach to hold that edge up.
 const PROBE_MM: f64 = 0.3;
+/// And how far below it: less than any layer, so a step one layer deep holds the layer laid on it.
+const PROBE_BELOW_MM: f64 = 0.05;
 /// How far a support's sampled points may stray from its edge: the mesher's
 /// own deflection, so a span is as good as every other number here.
 const SUPPORT_DEFLECTION_MM: f64 = 0.01;
@@ -36,6 +37,8 @@ const LISTED: usize = 8;
 /// How many parallel strands a ceiling is crossed by to find the ones that
 /// end short of a wall: under 0.1 mm apart on a ceiling 200 mm wide.
 const HANGING_STRANDS: usize = 2048;
+/// The layer a step over a hole is offered at: `bridgeHoles`' own default.
+const STEP_LAYER_MM: f64 = 0.2;
 /// Another axis is worth naming when it leaves this much less facing down.
 const TURN_GAIN_MM2: f64 = 1.0;
 /// And when the body would rest on at least this much of its footprint that
@@ -173,6 +176,7 @@ pub fn overhang(
     );
     let mut bridges = Vec::new();
     let mut listed = Vec::new();
+    let mut stepper: Option<SolidProbe> = None;
     for (hit, held) in hits.iter().zip(ceilings) {
         let centre = hit.moment / hit.area;
         let span = (hit.hi.0 - hit.lo.0).max(hit.hi.1 - hit.lo.1).max(0.0);
@@ -183,14 +187,19 @@ pub fn overhang(
         let middle = on_bed(centre);
         if let Some(held) = held {
             let edges: Vec<Edge> = body_faces[hit.face].edges().collect();
-            let outline: Vec<([[f64; 2]; 2], bool)> = laid_flat(edges.iter().cloned(), on_bed)
-                .iter()
-                .enumerate()
-                .flat_map(|(at, line)| {
-                    let support = held.contains(&at);
-                    line.windows(2).map(move |w| ([w[0], w[1]], support))
-                })
-                .collect();
+            let lines = laid_flat(edges.iter().cloned(), on_bed);
+            let outline_less = |left_out: &[usize]| -> Vec<([[f64; 2]; 2], bool)> {
+                lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| !left_out.contains(at))
+                    .flat_map(|(at, line)| {
+                        let support = held.contains(&at);
+                        line.windows(2).map(move |w| ([w[0], w[1]], support))
+                    })
+                    .collect()
+            };
+            let outline = outline_less(&[]);
             let walls: Vec<[[f64; 2]; 2]> = outline.iter().filter(|(_, support)| *support).map(|(segment, _)| *segment).collect();
             let hull = planar_supports::convex_hull(&walls.iter().flatten().copied().collect::<Vec<_>>());
             let crossing = planar_supports::contains(&hull, middle, SUPPORT_DEFLECTION_MM)
@@ -205,6 +214,13 @@ pub fn overhang(
                     .map(|h| h.distance + 1e-3)
                     .next();
                 let (hanging, _) = planar_supports::least_hanging(&outline, HANGING_STRANDS);
+                let stepped_mm2 = (hanging.area > 0.0)
+                    .then(|| {
+                        let probe = stepper.get_or_insert_with(|| body.shape.solid_probe());
+                        crate::stepped::stepped_edges(probe, &body_faces[hit.face], up, STEP_LAYER_MM)
+                    })
+                    .filter(|round| !round.is_empty())
+                    .map(|round| planar_supports::least_hanging(&outline_less(&round), HANGING_STRANDS).0.area);
                 bridges.push(Bridge {
                     tag: tag.clone(),
                     span_mm,
@@ -214,6 +230,7 @@ pub fn overhang(
                     tags: tags.clone(),
                     hanging_mm2: hanging.area,
                     hanging_reach_mm: hanging.reach,
+                    stepped_mm2,
                 });
             }
         }
@@ -334,7 +351,7 @@ impl<'a, 'b> Solid<'a, 'b> {
 /// just past the edge's middle and just below the ceiling. One probe per
 /// B-rep edge, however finely the mesh cut it, classified against one loaded
 /// solid.
-fn held_edges(solid: &mut SolidProbe, ceiling: &Face, up: DVec3) -> Vec<usize> {
+pub(crate) fn held_edges(solid: &mut SolidProbe, ceiling: &Face, up: DVec3) -> Vec<usize> {
     let flat = |p: DVec3| p - up * p.dot(up);
     let (edges, probes): (Vec<usize>, Vec<DVec3>) = ceiling
         .edges()
@@ -346,7 +363,7 @@ fn held_edges(solid: &mut SolidProbe, ceiling: &Face, up: DVec3) -> Vec<usize> {
             // face, as it does for `SelectableEdge::classify`.
             let away = flat(-ceiling.normal_at(at).cross(along));
             (away.length() > 1e-9).then(|| {
-                let probe = at + away.normalize() * PROBE_MM - up * PROBE_MM;
+                let probe = at + away.normalize() * PROBE_MM - up * PROBE_BELOW_MM;
                 (edge_at, probe)
             })
         })

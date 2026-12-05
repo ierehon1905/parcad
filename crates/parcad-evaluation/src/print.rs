@@ -163,6 +163,10 @@ pub struct BridgeReport {
     pub hanging_mm2: f64,
     #[serde(skip_serializing_if = "is_nothing")]
     pub hanging_reach_mm: f64,
+    /// What `.bridgeHoles()` would leave hanging of it, mm²: present when the
+    /// ceiling has a hole that can be stepped over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stepped_mm2: Option<f64>,
 }
 
 /// The body printed up another axis: `.printedUp(up)` and what it leaves.
@@ -237,6 +241,7 @@ impl BodyPrint {
                     at: round_point(b.at),
                     hanging_mm2: round_tenth(b.hanging_mm2),
                     hanging_reach_mm: round_tenth(b.hanging_reach_mm),
+                    stepped_mm2: b.stepped_mm2.map(round_tenth),
                 })
                 .collect(),
             turned: o.least.as_ref().map(|t| TurnedReport { up: up_name(t.up), unsupported_mm2: round_mm(t.unsupported_mm2), bed_mm2: round_mm(t.bed_mm2) }),
@@ -301,15 +306,39 @@ impl BodyPrint {
             .collect();
         let bridges = if others.is_empty() { String::new() } else { format!("; other bridges: {}", others.join(", ")) };
         let support = self.support_mm3.map(|v| format!("; a support prism would hold {v} mm³")).unwrap_or_default();
-        let turn = match &self.turned {
-            Some(t) if t.unsupported_mm2 <= 0.0 => format!("turn it: .printedUp(\"{}\") leaves nothing facing down, on a {} mm² bed", t.up, t.bed_mm2),
-            Some(t) => format!("turned, .printedUp(\"{}\") leaves {} mm² facing down on a {} mm² bed", t.up, t.unsupported_mm2, t.bed_mm2),
-            None => "no axis it can stand on leaves less facing down".to_string(),
-        };
+        let turn = self.turned.as_ref().map(|t| {
+            if t.unsupported_mm2 <= 0.0 {
+                format!("turn it: .printedUp(\"{}\") leaves nothing facing down, on a {} mm² bed", t.up, t.bed_mm2)
+            } else {
+                format!("turn it: .printedUp(\"{}\") leaves {} mm² facing down on a {} mm² bed", t.up, t.unsupported_mm2, t.bed_mm2)
+            }
+        });
         let split = match self.open_ceiling() {
-            Some(f) => format!("split the body at that ceiling, {} mm up, so each half prints flat side down", f.height_mm),
+            Some(f) => format!(
+                "make it two bodies split at that ceiling, {} mm up: .intersect() a box under the cut and one over it, return {{ lower, upper }}",
+                f.height_mm
+            ),
             None => "split it where it overhangs".to_string(),
         };
+        // Measured, like the turn: the same ceiling with its holes stepped over.
+        let step = self
+            .open_ceiling()
+            .and_then(|f| self.bridge_of(f))
+            .and_then(|b| b.stepped_mm2.filter(|left| *left < b.hanging_mm2))
+            .map(|left| {
+                // The square over a round hole leaves its corners on air, which this figure does not count.
+                let leaves = if left > 0.0 { format!("{left} mm²") } else { "only the steps' corners".to_string() };
+                format!("step the roof over its holes: .bridgeHoles() leaves {leaves} of that ceiling hanging")
+            });
+        // A turn that leaves nothing changes no geometry, so it is read before a trick that does.
+        let free_turn = self.turned.as_ref().is_some_and(|t| t.unsupported_mm2 <= 0.0);
+        let measured = if free_turn { [turn, step] } else { [step, turn] };
+        let ways: Vec<String> = measured
+            .into_iter()
+            .flatten()
+            .chain([split, "redraw it so nothing hangs there".to_string(), "plan support there".to_string()])
+            .collect();
+        let no_axis = if self.turned.is_none() { " No axis it can stand on leaves less facing down." } else { "" };
         Some(PrintFinding {
             kind: "overhang",
             what: format!(
@@ -324,7 +353,11 @@ impl BodyPrint {
                 bridges,
                 support
             ),
-            fix: format!("{turn}; or {split}; or plan support there and tell the user it needs it. This is the geometry, not a verdict on the printer"),
+            fix: format!(
+                "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: {}.{no_axis} \
+                 This is the geometry, not a verdict on the printer",
+                ways.join("; or ")
+            ),
             body: Some(self.body.clone()),
             thickness_mm: None,
             thin_kind: None,
@@ -1092,7 +1125,7 @@ mod tests {
                 height_mm: 12.0,
             }],
             down_faces: vec![7, 3],
-            bridges: vec![Bridge { tag: Some("slot".into()), span_mm: 12.4, drop_mm: 7.4, at: [2.5, -29.9, 7.4], sides: 2, tags: Vec::new(), hanging_mm2: 0.0, hanging_reach_mm: 0.0 }],
+            bridges: vec![Bridge { tag: Some("slot".into()), span_mm: 12.4, drop_mm: 7.4, at: [2.5, -29.9, 7.4], sides: 2, tags: Vec::new(), hanging_mm2: 0.0, hanging_reach_mm: 0.0, stepped_mm2: None }],
             support_mm3: Some(61.0),
             sampled: false,
             least: None,
@@ -1108,7 +1141,7 @@ mod tests {
         assert_eq!(f.faces, [7, 3], "the faces a window lights, the one it opens with first");
         assert!(Verdicts { print_check: Some(check.clone()), ..Verdicts::default() }.unlit().print_check.unwrap().flagged[0].faces.is_empty());
         assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down at or under 45° on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
-        assert_eq!(f.fix, "no axis it can stand on leaves less facing down; or split the body at that ceiling, 12 mm up, so each half prints flat side down; or plan support there and tell the user it needs it. This is the geometry, not a verdict on the printer");
+        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: make it two bodies split at that ceiling, 12 mm up: .intersect() a box under the cut and one over it, return { lower, upper }; or redraw it so nothing hangs there; or plan support there. No axis it can stand on leaves less facing down. This is the geometry, not a verdict on the printer");
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
         assert_eq!(names, [("lid", "-z", true), ("base", "+z", false)]);
         assert_eq!(up_name([0.0, 0.6, 0.8]), "[0, 0.6, 0.8]");
@@ -1235,7 +1268,7 @@ mod tests {
         let tags = vec!["stem".to_string(), "module_pocket".to_string()];
         let at = [0.3, 5.3, 3.0];
         let ceiling = OverhangFace { tag: Some("stem".into()), tags: tags.clone(), surface: "plane".into(), angle_deg: 0.0, exact: true, area_mm2: 226.0, at, span_mm: 18.1, height_mm: 3.0 };
-        let bridge = |hanging_mm2: f64, hanging_reach_mm: f64| Bridge { tag: Some("stem".into()), span_mm: 14.8, drop_mm: 3.0, at, sides: 5, tags: tags.clone(), hanging_mm2, hanging_reach_mm };
+        let bridge = |hanging_mm2: f64, hanging_reach_mm: f64| Bridge { tag: Some("stem".into()), span_mm: 14.8, drop_mm: 3.0, at, sides: 5, tags: tags.clone(), hanging_mm2, hanging_reach_mm, stepped_mm2: None };
         let stem = |bridge: Bridge, least: Option<Turned>| Overhang { unsupported_mm2: 337.4, face_count: 11, faces: vec![ceiling.clone()], bridges: vec![bridge], least, ..as_drawn() };
         let wall = || sweep_of(vec![ThicknessSample { tags: vec!["stem".into(), "bore".into()], ..sample(ThinKind::Wall, 0.6, ("stem", "stem"), None) }]);
 
@@ -1249,10 +1282,19 @@ mod tests {
              still hangs, on strands up to 7.3 mm long that end at a hole, a slot or an open edge; body `part` printed up +z (as drawn) has 337.4 mm² \
              facing down at or under 45° on 11 faces"
         );
-        assert!(f.fix.starts_with("no axis it can stand on leaves less facing down; or split the body at that ceiling, 3 mm up,"), "{}", f.fix);
+        assert!(f.fix.contains("not guessed: make it two bodies split at that ceiling, 3 mm up:") && f.fix.contains(". No axis it can stand on leaves less facing down. "), "{}", f.fix);
         assert_eq!(check.flagged[1].between.as_ref().unwrap()[0], "`bore`", "the wall is named by the feature, too");
         let body = serde_json::to_value(&check.bodies[0]).unwrap();
         assert_eq!((&body["bridges"][0]["tag"], &body["bridges"][0]["hanging_mm2"], &body["bridges"][0]["hanging_reach_mm"]), (&serde_json::json!("module_pocket"), &serde_json::json!(96.0), &serde_json::json!(7.3)));
+
+        let stepped = || Bridge { stepped_mm2: Some(15.23), ..bridge(96.04, 7.31) };
+        let fix = |least: Option<Turned>| judge(&part, &[stem(stepped(), least)], &[], &mut wall()).unwrap().unwrap().flagged[0].fix.clone();
+        assert!(fix(None).contains("not guessed: step the roof over its holes: .bridgeHoles() leaves 15.2 mm² of that ceiling hanging; or make it two bodies"), "{}", fix(None));
+        let flat = Turned { up: [0.0, 0.0, -1.0], unsupported_mm2: 0.0, bed_mm2: 615.0 };
+        assert!(fix(Some(flat)).contains("not guessed: turn it: .printedUp(\"-z\") leaves nothing facing down, on a 615 mm² bed; or step the roof"), "a turn that costs nothing is read first");
+        let less = Turned { up: [1.0, 0.0, 0.0], unsupported_mm2: 40.0, bed_mm2: 90.0 };
+        let turned = fix(Some(less));
+        assert!(turned.contains("hanging; or turn it: .printedUp(\"+x\") leaves 40 mm² facing down on a 90 mm² bed; or make it two bodies"), "{turned}");
 
         let turn = Turned { up: [0.0, 0.0, -1.0], unsupported_mm2: 0.0, bed_mm2: 615.0 };
         let check = judge(&part, &[stem(bridge(0.0, 0.0), Some(turn))], &[], &mut wall()).unwrap().unwrap();
@@ -1260,7 +1302,7 @@ mod tests {
         assert_eq!(kinds, ["thin", "overhang"], "a ceiling that bridges whole waits its turn");
         let f = &check.flagged[1];
         assert!(f.what.starts_with("a 226 mm² ceiling on `module_pocket`, 3 mm over the bed, bridges 14.8 mm from wall to wall; "), "{}", f.what);
-        assert!(f.fix.starts_with("turn it: .printedUp(\"-z\") leaves nothing facing down, on a 615 mm² bed; or split it where it overhangs;"), "{}", f.fix);
+        assert!(f.fix.contains("not guessed: turn it: .printedUp(\"-z\") leaves nothing facing down, on a 615 mm² bed; or split it where it overhangs;"), "{}", f.fix);
         let body = serde_json::to_value(&check.bodies[0]).unwrap();
         assert!(body["bridges"][0].get("hanging_mm2").is_none(), "{body}");
         assert!(check.note.contains("`flagged` may not print as drawn") && !check.note.contains("prints and"), "{}", check.note);

@@ -36,6 +36,8 @@ pub mod serve;
 pub mod overhang;
 #[cfg(feature = "kernel")]
 mod skinned;
+#[cfg(feature = "kernel")]
+mod stepped;
 
 pub use bodies::{body_meshes, measure_bodies, MeasuredBody};
 pub use host::{

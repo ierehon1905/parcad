@@ -811,6 +811,12 @@ pub struct Bridge {
     /// The longest such strand laid that way, mm.
     #[serde(default)]
     pub hanging_reach_mm: f64,
+    /// What would still hang, mm², with the roof stepped over every hole
+    /// that runs straight up out of the ceiling (`Op::BridgeHoles`): the
+    /// same measure with those holes filled in. Absent for a ceiling that
+    /// hangs nothing or has no such hole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepped_mm2: Option<f64>,
 }
 
 /// One treatment's resolved edges, keyed by its intent-graph node.
