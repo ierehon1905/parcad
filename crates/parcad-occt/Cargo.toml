@@ -57,6 +57,10 @@ required-features = ["kernel"]
 name = "split_survey"
 required-features = ["kernel"]
 
+[[example]]
+name = "edge_continuity"
+required-features = ["kernel"]
+
 [dependencies]
 parcad-core = { path = "../parcad-core" }
 anyhow.workspace = true

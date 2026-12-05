@@ -1005,6 +1005,11 @@ pub struct EdgeCurve {
     /// Bordered by one face only: the edge of a surface.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free: bool,
+    /// The two faces meet here without a crease: within a degree of one
+    /// tangent plane all along it, as a fillet meets the faces it was rolled
+    /// on. Measured on the exact faces, and false where it could not be.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tangent: bool,
 }
 
 /// One exact pre-treatment corner selected by a vertex-targeted treatment.
@@ -1100,6 +1105,7 @@ pub fn edge_curve(points: Vec<[f32; 3]>) -> Option<EdgeCurve> {
         treatment_node: None,
         body: None,
         free: false,
+        tangent: false,
     })
 }
 

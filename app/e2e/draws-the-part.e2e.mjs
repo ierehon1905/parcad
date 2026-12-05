@@ -58,6 +58,44 @@ async function partCoverage() {
   });
 }
 
+/**
+ * How dark the tangent edges are drawn, against the same edges drawn as creases: the summed
+ * change they make to the frame, as dressed and at a crease's full weight.
+ */
+async function tangentEdgeWeight() {
+  return browser.execute(() => {
+    const viewport = window.__viewport;
+    const renderer = viewport.renderer;
+    const gl = renderer.getContext();
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    const frame = () => {
+      renderer.render(viewport.scene, viewport.camera);
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
+    };
+    const change = (from, to) => {
+      let sum = 0;
+      for (let i = 0; i < from.length; i += 4) sum += Math.abs(from[i] - to[i]) + Math.abs(from[i + 1] - to[i + 1]) + Math.abs(from[i + 2] - to[i + 2]);
+      return sum;
+    };
+
+    const tangent = viewport.edgeLines.filter((line) => line.userData.edge.tangent);
+    const dressed = tangent.map((line) => line.material.opacity);
+    const asDressed = frame();
+    for (const line of tangent) line.visible = false;
+    const without = frame();
+    for (const line of tangent) {
+      line.visible = true;
+      line.material.opacity = 1;
+    }
+    const asCreases = frame();
+    tangent.forEach((line, i) => (line.material.opacity = dressed[i]));
+    return { edges: viewport.edgeLines.length, tangent: tangent.length, dressed: change(without, asDressed), asCreases: change(without, asCreases) };
+  });
+}
+
 describe("the window draws the part", () => {
   it("puts the bracket on screen, not only in the report", async () => {
     await browser.$("#project").click();
@@ -83,6 +121,20 @@ describe("the window draws the part", () => {
         `the part is not on screen: hiding it changed ${(coverage * 100).toFixed(3)}% ` +
           `of a ${width}x${height} frame, across ${meshes} mesh(es). ` +
           `A bracket filling a third of the viewport should change tens of percent.`,
+      );
+    }
+  });
+
+  it("draws a fillet's rails, and lighter than a crease", async () => {
+    const { edges, tangent, dressed, asCreases } = await tangentEdgeWeight();
+    if (tangent < 1) {
+      throw new Error(`none of the bracket's ${edges} edges arrived marked tangent, and its fillets have rails`);
+    }
+    if (dressed <= 0) throw new Error(`the bracket's ${tangent} tangent edges are not on screen: hiding them changed nothing`);
+    if (dressed > 0.8 * asCreases) {
+      throw new Error(
+        `the bracket's ${tangent} tangent edges are drawn as dark as creases: they change the frame by ${dressed}, ` +
+          `and by ${asCreases} at a crease's weight. A look gives them a share of it, SceneLook.edges.tangent.`,
       );
     }
   });

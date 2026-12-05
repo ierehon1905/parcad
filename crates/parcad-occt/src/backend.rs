@@ -1307,24 +1307,29 @@ fn edges_with_faces(
 
 /// One edge of the part as [`Shape::logical_edges`] groups them: its kernel
 /// pieces, and for more than one, their samples joined end to end.
-pub(crate) struct LogicalEdge {
-    pub(crate) pieces: Vec<Edge>,
+pub struct LogicalEdge {
+    pub pieces: Vec<Edge>,
     pub(crate) points: Option<Vec<DVec3>>,
+    /// Its two faces stay within a degree of one tangent plane, as a fillet meets what it was rolled on.
+    pub tangent: bool,
 }
 
 /// The edges a person counts, for selection and for the viewer alike: no
 /// seam, no split between faces of one surface, and one edge where only such
 /// a line cut a curve in two — the rim of a bead a sphere's seam runs into.
-/// See docs/GOTCHAS.md, "A seam cut the rim of a bead in two".
-pub(crate) fn logical_edges(shape: &Shape) -> Result<Vec<LogicalEdge>> {
+/// See docs/GOTCHAS.md, "A seam cut the rim of a bead in two". Two faces are
+/// one surface where they meet as closely as a `smooth()` is held to, so a
+/// blend the build accepted as curvature-continuous has no edge of its own;
+/// see docs/GOTCHAS.md, "A smooth blend drew half of its boundaries".
+pub fn logical_edges(shape: &Shape) -> Result<Vec<LogicalEdge>> {
     let groups = shape
-        .logical_edges()
+        .logical_edges(SMOOTH_COS.acos(), SMOOTH_TANGENT_TOLERANCE_DEG.to_radians(), SMOOTH_CURVATURE_TOLERANCE)
         .map_err(|e| anyhow::anyhow!("the kernel could not group the part's edges: {e}; please report the script"))?;
     groups
         .into_iter()
-        .map(|pieces| {
+        .map(|opencascade::surfacing::EdgeGroup { pieces, tangent }| {
             if pieces.len() == 1 {
-                return Ok(LogicalEdge { pieces, points: None });
+                return Ok(LogicalEdge { pieces, points: None, tangent });
             }
             let runs: Vec<Vec<DVec3>> = pieces.iter().map(|edge| edge.approximation_segments().collect()).collect();
             let points = joined_end_to_end(runs).ok_or_else(|| {
@@ -1333,7 +1338,7 @@ pub(crate) fn logical_edges(shape: &Shape) -> Result<Vec<LogicalEdge>> {
                     pieces.len()
                 )
             })?;
-            Ok(LogicalEdge { pieces, points: Some(points) })
+            Ok(LogicalEdge { pieces, points: Some(points), tangent })
         })
         .collect()
 }

@@ -83,6 +83,7 @@ fn edge_curves(shape: &opencascade::primitives::Shape) -> anyhow::Result<Vec<(Ke
             curve.points = nodes.iter().map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect();
         }
         curve.free = faces.iter().all(|&count| count == 1);
+        curve.tangent = logical.tangent;
         edges.push(((order, curve), keys));
     }
     Ok(edges)
@@ -1888,6 +1889,37 @@ mod tests {
         let rail = rounded.edges.iter().find(|edge| (edge.center[2] - 2.0).abs() < 1e-3).expect("the rail on the wall");
         let around = std::f32::consts::TAU * 20.0;
         assert!((rail.length_mm - around).abs() < 2e-3 * around, "{} mm", rail.length_mm);
+    }
+
+    /// A blend's boundaries were drawn or hidden by the blend builder's noise:
+    /// docs/GOTCHAS.md, "A smooth blend drew half of its boundaries".
+    #[test]
+    fn a_blend_s_boundaries_are_drawn_by_how_its_faces_meet() {
+        let slab = |treatment: Option<serde_json::Value>| {
+            let corner = |x: f64, y: f64, along_x_first: bool| {
+                let mut poles = vec![[x - x.signum() * 8.4, y], [x - x.signum() * 4.2, y], [x, y - y.signum() * 4.2], [x, y - y.signum() * 8.4]];
+                if !along_x_first {
+                    poles.reverse();
+                }
+                serde_json::json!({ "bezier": poles })
+            };
+            let mut nodes = vec![serde_json::json!({"op": "extrude", "height": 8, "draft": 0, "profile": [
+                [-18, -20], [18, -20], corner(30.0, -20.0, true),
+                [30, -8], [30, 8], corner(30.0, 20.0, false),
+                [18, 20], [-18, 20], corner(-30.0, 20.0, true),
+                [-30, 8], [-30, -8], corner(-30.0, -20.0, false),
+            ]})];
+            nodes.extend(treatment);
+            served(serde_json::json!({"units": "mm", "root": nodes.len() - 1, "nodes": nodes}))
+        };
+        let drawn = |part: &Success| (part.edges.len(), part.edges.iter().filter(|edge| edge.tangent).count());
+        let top = serde_json::json!({"op": "fillet", "child": 0, "radius": 1.5, "selector": {"at": {"z": "max"}}});
+        let mut smooth = top.clone();
+        smooth["recipe"] = serde_json::json!({"continuity": "curvature"});
+
+        assert_eq!(drawn(&slab(None)), (16, 0), "both rims in eight pieces, and no line down a wall that only changes curve");
+        assert_eq!(drawn(&slab(Some(top))), (24, 16), "a fillet's sixteen rails are tangent edges, and no seam crosses it");
+        assert_eq!(drawn(&slab(Some(smooth))), (8, 0), "a curvature-continuous blend has no edge of its own");
     }
 
     fn treatment_edge_count(doc: &Doc, node: usize) -> usize {

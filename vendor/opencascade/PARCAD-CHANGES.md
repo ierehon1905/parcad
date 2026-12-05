@@ -566,11 +566,17 @@ made of arcs and splines.
   `Shape::free_edges` returns the free edges as a compound.
   `Shape::logical_edges` groups the edges into the ones a person counts:
   seams (one face, closed on it), degenerate edges and splits — edges whose two
-  faces have the same tangent plane and the same mean and Gaussian curvature at
-  three points along it (`BRepLProp_SLProps` at the edge's parameter curve on
-  each face) — are left out, and two edges meeting at a vertex that only such an
+  faces have the same tangent plane and the same mean curvature at three points
+  along it (`BRepLProp_SLProps` at the edge's parameter curve on each face),
+  within the turn and the relative curvature step the caller passes, the two
+  points no further apart than twice the edge's tolerance — are left out,
+  and an edge that is kept is `tangent` where the normals stay within the
+  `crease` angle the caller passes at all three points, and two edges meeting at a vertex that only such an
   edge also reaches are one group when they lie on one curve: the same basis
-  `Geom_Curve` at the same location, or equal lines or circles. `prism_of`, `revolution_of`,
+  `Geom_Curve` at the same location, or equal lines or circles.
+  `Edge::bend_on` is that one evaluation for a caller: the point, the outward
+  normal and the mean and Gaussian curvature of a face at a fraction of an
+  edge's parameter range on it. `prism_of`, `revolution_of`,
   `loft_surface` (`BRepOffsetAPI_ThruSections` with `isSolid` off and the
   compatibility pass off) and `pipe_surface` (`MakePipeShell`, no solid) build
   open shells from wires. `bspline_bands` builds a B-spline surface from poles

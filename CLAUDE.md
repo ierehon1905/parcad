@@ -319,6 +319,7 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | the section controls | `app/src/ui/view-tools.tsx` — on the viewport, not the titlebar |
 | any control's tooltip | `tip()` from `app/src/ui/tooltip.tsx`, spread onto the element |
 | how it looks | `app/src/viewport.ts`, `app/src/outline.ts` |
+| which kernel edges are edges at all, and which are drawn lighter | `backend::logical_edges` over `parcad_join` in `vendor/opencascade/include/surfacing.hxx` (crease, tangent or split; a split of one surface is no edge, and its tolerances are `smooth()`'s own); `EdgeCurve::tangent` on the wire; `SceneLook.edges.tangent` in `app/src/viewport.ts` is its weight; `crates/parcad-occt/examples/edge_continuity.rs` tallies a part's edges by how their faces meet; docs/GOTCHAS.md, "A smooth blend drew half of its boundaries" |
 | which points an edge line is drawn through | `edge_curves` in `crates/parcad-occt/src/serve.rs` — the mesh's own nodes on the edge (`Edge::polygon_on`), never fresh samples of the curve; docs/GOTCHAS.md, "An edge drawn from its own samples dashes on a curved face" |
 | colours, type, the design tokens | `@theme` in `app/src/style.css` — never a literal in a component |
 | what "still correct" means | `eval/cases/*.json`, `eval/scripts/*.js` |

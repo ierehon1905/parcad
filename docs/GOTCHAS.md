@@ -3307,6 +3307,58 @@ drawn before and 95 429 after.
 Do not fix this kind of thing with a larger polygon offset: it lets edges on
 the far side of a thin wall show through, and it still depends on the view.
 
+## A smooth blend drew half of its boundaries *(fixed 2026-12-05)*
+
+A slab over a squircle plan with `.smooth(1.5)` around its top drew short dark
+stubs across the blend, each ending in a hook, and nothing along it. Neither
+the mesh nor the depth test was involved: all 20 drawn edges ran through mesh
+nodes, and on the GPU every one had the same pixel count with the depth test
+on and off. The picture was already in the reply. The kernel wrapper
+(`parcad_join` in `surfacing.hxx`, then `parcad_is_split`) leaves out
+an edge whose two faces are one surface there, and compared their normals to
+1e-6 rad, their mean curvature to 1e-6 relative and their pcurves to 1e-6 mm:
+inside what a blend builder leaves behind. Of the smoothed slab's 24 blend
+boundaries, measured at the three points the rule samples:
+
+| boundary | n | turn | step in mean curvature | old rule |
+|---|---|---|---|---|
+| top / blend | 8 | 2e-13° | 2e-14 /mm | hidden |
+| wall / blend, straight | 4 | 2e-13° | 2e-15 /mm | hidden |
+| wall / blend, on a corner | 4 | 1.3e-4° | 2.9e-6 /mm, pcurves 2e-6 mm apart | drawn |
+| join across the blend, between two of its pieces | 8 | 2e-10° | 2.9e-5 /mm | drawn |
+
+The eight joins were the stubs and the four corner rails the hooks. A
+`fillet()` drew the same eight joins (4.5e-6 /mm against its own step of
+0.33 /mm at each rail), and a selector counted every one of them as an edge.
+
+The tolerances are now the ones `smooth()` is already held to,
+`SMOOTH_TANGENT_TOLERANCE_DEG` and `SMOOTH_CURVATURE_TOLERANCE` in
+`backend.rs`: 0.05° of turn, and a step in mean curvature under 1% of the
+larger of the two curvatures there. The pcurves may be apart by twice the
+edge's own tolerance, and the Gaussian term is gone: two faces tangent along a
+curve can differ only in how they bend across it, and the mean curvature
+carries that. Over 211 corpus and seed parts that build, the relative
+step of every edge under 1° of turn falls in two groups with nothing between:
+round-off up to 4.8e-4, and real steps from 1.6% (a wash bottle's shoulder)
+up. One seam at 0.59% on `plate-rack` is the only edge the rule hides between
+them. Three parts draw fewer lines, `plate-rack` 488 to 470, `smooth-boss-root`
+14 to 12 and `twisted-planter` 463 to 426, and no part builds differently.
+
+What is left is drawn by how the faces meet. The same three samples that
+decide a split say whether the faces stay within 1° of one tangent plane; a
+second pass over the faces for it cost a third of a spur gear pair's
+evaluation, whose flanks are large B-splines. Such an edge is `tangent` in
+the reply, and a look draws it at a share of a crease's weight
+(`SceneLook.edges.tangent`): fainter as a hairline in the window, narrower as
+a wide line in the chat viewer, where a translucent line beads. So a fillet
+shows its rails lightly and a smooth blend shows none, which is how the two
+differ on the part.
+
+`cargo run --profile iterate -p parcad-occt --features kernel --example
+edge_continuity -- part.json...` prints the tally these numbers came from.
+Rerun it before moving either tolerance: the two groups have to stay in
+different cells.
+
 ## A server out of kernel time measures the rest of the pairs in the next call *(fixed 2026-12-01)*
 
 A 24-body part on the hosted server failed evaluate_part twice with "the

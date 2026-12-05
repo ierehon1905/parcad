@@ -190,6 +190,10 @@ pub struct Expect {
     pub edges: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curves: Option<usize>,
+    /// How many of those curves lie where two faces meet without a crease,
+    /// which the window draws lighter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tangent_curves: Option<usize>,
     /// For a part with a `{ fit }` section: the worst distance from a fitted
     /// point to the built curve, as the kernel reported it. Recorded so a
     /// case holds the fit to what it measured, and a fit that quietly
@@ -972,6 +976,7 @@ pub struct Observed {
     pub faces: Option<usize>,
     pub edges: Option<usize>,
     pub curves: Option<usize>,
+    pub tangent_curves: Option<usize>,
     pub bodies: usize,
     pub voids: usize,
     pub stands_on: Option<parcad_core::mesh::BedContact>,
@@ -1554,6 +1559,7 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         ("faces", expect.faces, observed.faces),
         ("edges", expect.edges, observed.edges),
         ("curves", expect.curves, observed.curves),
+        ("tangent_curves", expect.tangent_curves, observed.tangent_curves),
     ] {
         let Some(want) = want else { continue };
         match got {
@@ -1662,6 +1668,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     expect.faces = observed.faces;
     expect.edges = observed.edges;
     expect.curves = observed.curves;
+    expect.tangent_curves = observed.tangent_curves;
     expect.deviation_mm = observed.deviation_mm.map(|d| (d * 1e4).round() / 1e4);
     expect.requires = (!observed.requires.is_empty()).then(|| observed.requires.clone());
     expect.curve_bound_mm = observed.curve_bound.map(|b| b.mm);

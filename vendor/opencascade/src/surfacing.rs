@@ -199,12 +199,22 @@ impl Shape {
 
     /// The edges a person would count, each as the kernel edges it is made
     /// of: no seams, no splits between faces of one surface, and pieces of
-    /// one curve joined where only such an edge cut them.
-    pub fn logical_edges(&self) -> Result<Vec<Vec<Edge>>, String> {
-        let groups = ffi::parcad_logical_edges(&self.inner).map_err(|e| e.what().to_string())?;
+    /// one curve joined where only such an edge cut them. Two faces are one
+    /// surface across an edge where their normals stay within `turn` radians
+    /// and their mean curvatures within the fraction `bend` of the larger.
+    /// An edge is `tangent` where its two faces stay within `crease` radians
+    /// of one tangent plane and are not one surface.
+    pub fn logical_edges(&self, crease: f64, turn: f64, bend: f64) -> Result<Vec<EdgeGroup>, String> {
+        let mut tangent = Vec::new();
+        let groups = ffi::parcad_logical_edges(&self.inner, crease, turn, bend, &mut tangent)
+            .map_err(|e| e.what().to_string())?;
         Ok(groups
             .iter()
-            .map(|group| Shape { inner: opencascade_sys::ffi::TopoDS_Shape_to_owned(group) }.edges().collect())
+            .zip(tangent)
+            .map(|(group, tangent)| EdgeGroup {
+                pieces: Shape { inner: opencascade_sys::ffi::TopoDS_Shape_to_owned(group) }.edges().collect(),
+                tangent: tangent != 0,
+            })
             .collect())
     }
 
@@ -316,6 +326,35 @@ impl Edge {
         let flat = ffi::parcad_polygon_on_face(&self.inner, &face.inner).map_err(|e| e.what().to_string())?;
         Ok((!flat.is_empty()).then(|| flat.chunks_exact(3).map(|c| DVec3::new(c[0], c[1], c[2])).collect()))
     }
+
+    /// How `face` bends at fraction `t` along this edge, which must be one
+    /// of `face.edges()`: the point, the face's outward normal there, and
+    /// its mean and Gaussian curvature signed by that normal. `None` where
+    /// the face has no normal or no curvature.
+    pub fn bend_on(&self, face: &Face, t: f64) -> Result<Option<Bend>, String> {
+        let v = ffi::parcad_bend_on_face(&self.inner, &face.inner, t).map_err(|e| e.what().to_string())?;
+        Ok((v.len() == 8).then(|| Bend {
+            at: DVec3::new(v[0], v[1], v[2]),
+            normal: DVec3::new(v[3], v[4], v[5]),
+            mean: v[6],
+            gauss: v[7],
+        }))
+    }
+}
+
+/// One edge as a person counts it; see [`Shape::logical_edges`].
+pub struct EdgeGroup {
+    pub pieces: Vec<Edge>,
+    pub tangent: bool,
+}
+
+/// A face's bend at a point of one of its edges; see [`Edge::bend_on`].
+#[derive(Debug, Clone, Copy)]
+pub struct Bend {
+    pub at: DVec3,
+    pub normal: DVec3,
+    pub mean: f64,
+    pub gauss: f64,
 }
 
 #[cxx::bridge]
@@ -332,8 +371,15 @@ pub(crate) mod ffi {
         fn parcad_volume_by_spans(shape: &TopoDS_Shape, eps: f64) -> Result<Vec<f64>>;
         fn parcad_uncovered_faces(shape: &TopoDS_Shape, rel: f64) -> Result<Vec<f64>>;
         fn parcad_polygon_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face) -> Result<Vec<f64>>;
+        fn parcad_bend_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face, t: f64) -> Result<Vec<f64>>;
         fn parcad_free_edges(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;
-        fn parcad_logical_edges(shape: &TopoDS_Shape) -> Result<UniquePtr<CxxVector<TopoDS_Shape>>>;
+        fn parcad_logical_edges(
+            shape: &TopoDS_Shape,
+            crease: f64,
+            turn: f64,
+            bend: f64,
+            tangent: &mut Vec<u8>,
+        ) -> Result<UniquePtr<CxxVector<TopoDS_Shape>>>;
         fn parcad_prism(wire: &TopoDS_Shape, dx: f64, dy: f64, dz: f64) -> Result<UniquePtr<TopoDS_Shape>>;
         fn parcad_revolve(wire: &TopoDS_Shape, degrees: f64) -> Result<UniquePtr<TopoDS_Shape>>;
         fn parcad_thru_sections(wires: &TopoDS_Shape, ruled: bool) -> Result<UniquePtr<TopoDS_Shape>>;

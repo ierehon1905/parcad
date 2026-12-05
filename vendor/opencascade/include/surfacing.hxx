@@ -419,14 +419,45 @@ inline bool parcad_bend_at(const TopoDS_Edge& edge, const TopoDS_Face& face, dou
   return true;
 }
 
-// Edges no one could see: two faces meeting there with the same tangent
-// plane and the same curvature at points along it, as the pieces of one
-// surface do where a loft is cut into bands. A fillet's boundary keeps its
-// jump in curvature and stays an edge. Like a closed surface's seam, such an
-// edge is a split in the representation, not an edge of the shape.
-// Whether `edge` between `first` and `second` is a split in the
-// representation: the faces agree on position, normal and bend along it.
-inline bool parcad_is_split(const TopoDS_Edge& edge, const TopoDS_Face& first, const TopoDS_Face& second) {
+// `parcad_bend_at` for the Rust side: the point, the outward normal, and the
+// mean and Gaussian curvature of `face` at fraction `t` along `edge`, which
+// must be one of the face's edges; empty where the face has no normal or no
+// curvature there. Added for parcad; see PARCAD-CHANGES.md.
+inline rust::Vec<double> parcad_bend_on_face(const TopoDS_Edge& edge, const TopoDS_Face& face, double t) {
+  return parcad_surfacing_guard("reading how a face bends along an edge", [&]() {
+    rust::Vec<double> out;
+    gp_Pnt at;
+    gp_Dir normal;
+    double mean = 0.0, gauss = 0.0;
+    if (parcad_bend_at(edge, face, t, at, normal, mean, gauss)) {
+      for (double value : {at.X(), at.Y(), at.Z(), normal.X(), normal.Y(), normal.Z(), mean, gauss}) {
+        out.push_back(value);
+      }
+    }
+    return out;
+  });
+}
+
+// How `first` and `second` meet along `edge`, read at three points of it.
+enum class ParcadJoin {
+  // Their normals part by more than `crease` somewhere, or cannot be read.
+  Crease,
+  // One tangent plane all along, and a step in curvature: a fillet's rail.
+  Tangent,
+  // No edge anyone could see: normals within `turn` radians, mean curvatures
+  // within `bend` of the larger one, as the pieces of one surface meet where
+  // a loft is cut into bands, or a curvature-continuous blend and the face it
+  // runs into. A split in the representation, like a closed surface's seam.
+  Split,
+};
+
+// Two faces tangent along a curve differ only in how they bend across it, so
+// the mean curvature says all the Gaussian would; and both tolerances have to
+// clear a blend builder's noise (PARCAD-CHANGES.md).
+inline ParcadJoin parcad_join(const TopoDS_Edge& edge, const TopoDS_Face& first, const TopoDS_Face& second,
+                              double crease, double turn, double bend) {
+  const double apart = std::max(1e-6, 2.0 * BRep_Tool::Tolerance(edge));
+  bool split = true;
   for (double t : {0.2, 0.5, 0.8}) {
     gp_Pnt p;
     gp_Pnt q;
@@ -434,15 +465,17 @@ inline bool parcad_is_split(const TopoDS_Edge& edge, const TopoDS_Face& first, c
     gp_Dir m;
     double h1 = 0.0, k1 = 0.0, h2 = 0.0, k2 = 0.0;
     if (!parcad_bend_at(edge, first, t, p, n, h1, k1) || !parcad_bend_at(edge, second, t, q, m, h2, k2)) {
-      return false;
+      return ParcadJoin::Crease;
     }
-    const double scale = 1.0 + std::abs(h1) + std::abs(h2);
-    if (n.Angle(m) > 1e-6 || std::abs(h1 - h2) > 1e-6 * scale ||
-        std::abs(k1 - k2) > 1e-6 * scale * scale || p.Distance(q) > 1e-6) {
-      return false;
+    const double angle = n.Angle(m);
+    if (angle > crease) {
+      return ParcadJoin::Crease;
     }
+    const double flat = 1e-6 * (1.0 + std::abs(h1) + std::abs(h2));
+    split = split && p.Distance(q) <= apart && angle <= turn &&
+            std::abs(h1 - h2) <= flat + bend * std::max(std::abs(h1), std::abs(h2));
   }
-  return true;
+  return split ? ParcadJoin::Split : ParcadJoin::Tangent;
 }
 
 // Whether two edges lie on one curve: the same underlying curve, or equal
@@ -495,20 +528,29 @@ inline bool parcad_same_curve(const TopoDS_Edge& a, const TopoDS_Edge& b) {
 // and where only such an edge ends on a vertex, the vertex is no corner, so
 // the two pieces meeting there are one edge when they lie on one curve. A
 // sphere's seam ending on the rim of a boss fused onto it no longer halves
-// the rim. Added for parcad; see PARCAD-CHANGES.md.
-inline std::unique_ptr<std::vector<TopoDS_Shape>> parcad_logical_edges(const TopoDS_Shape& shape) {
+// the rim. `tangent` gets one entry per edge returned: 1 where its two faces
+// stay within `crease` radians of one tangent plane along every piece.
+// Added for parcad; see PARCAD-CHANGES.md.
+inline std::unique_ptr<std::vector<TopoDS_Shape>> parcad_logical_edges(const TopoDS_Shape& shape, double crease,
+                                                                        double turn, double bend,
+                                                                        rust::Vec<uint8_t>& tangent) {
   return parcad_surfacing_guard("grouping the edges", [&]() {
     ParcadAncestors edge_faces;
     TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces);
     const int count = edge_faces.Extent();
     std::vector<bool> hidden(count + 1, false);
+    std::vector<bool> smooth(count + 1, false);
     for (int i = 1; i <= count; ++i) {
       const TopoDS_Edge edge = TopoDS::Edge(edge_faces.FindKey(i));
       const NCollection_List<TopoDS_Shape>& around = edge_faces.FindFromIndex(i);
       hidden[i] = BRep_Tool::Degenerated(edge) ||
-                  (around.Extent() == 1 && BRep_Tool::IsClosed(edge, TopoDS::Face(around.First()))) ||
-                  (around.Extent() == 2 &&
-                   parcad_is_split(edge, TopoDS::Face(around.First()), TopoDS::Face(around.Last())));
+                  (around.Extent() == 1 && BRep_Tool::IsClosed(edge, TopoDS::Face(around.First())));
+      if (!hidden[i] && around.Extent() == 2) {
+        const ParcadJoin join =
+            parcad_join(edge, TopoDS::Face(around.First()), TopoDS::Face(around.Last()), crease, turn, bend);
+        hidden[i] = join == ParcadJoin::Split;
+        smooth[i] = join == ParcadJoin::Tangent;
+      }
     }
 
     std::vector<int> group(count + 1);
@@ -557,20 +599,24 @@ inline std::unique_ptr<std::vector<TopoDS_Shape>> parcad_logical_edges(const Top
     }
 
     std::map<int, std::vector<TopoDS_Shape>> members;
+    std::map<int, bool> creased;
     for (int i = 1; i <= count; ++i) {
       if (!hidden[i]) {
         members[root(i)].push_back(edge_faces.FindKey(i));
+        creased[root(i)] = creased[root(i)] || !smooth[i];
       }
     }
     auto out = std::unique_ptr<std::vector<TopoDS_Shape>>(new std::vector<TopoDS_Shape>());
-    for (const auto& [_, edges] : members) {
+    for (const auto& [at, edges] : members) {
       out->push_back(parcad_compound(edges));
+      tangent.push_back(creased[at] ? 0 : 1);
     }
     // An edge no face bounds, a loose wire's, is an edge of the shape by itself.
     ParcadShapeMap loose;
     for (TopExp_Explorer e(shape, TopAbs_EDGE); e.More(); e.Next()) {
       if (!edge_faces.Contains(e.Current()) && loose.Add(e.Current())) {
         out->push_back(parcad_compound({e.Current()}));
+        tangent.push_back(0);
       }
     }
     return out;
