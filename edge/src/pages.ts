@@ -165,6 +165,7 @@ const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
 const EFFECTIVE = "10 November 2026";
+const PRIVACY_EFFECTIVE = "5 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -173,7 +174,7 @@ export function privacy(): string {
   return page(
     "Privacy · ParCAD",
     `<h1>Privacy</h1>
-<p>Effective ${EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev is run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
+<p>Effective ${PRIVACY_EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev is run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
 <h2>What we keep</h2>
 <ul>
 <li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted.</li>
@@ -181,7 +182,7 @@ export function privacy(): string {
 <li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night and each backup is kept for 14 days, so a deleted part can outlive its deletion by that long.</li>
 <li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it.</li>
 <li><strong>Usage against your limits</strong>: build time and exports per day and month, while your account exists.</li>
-<li><strong>Network data</strong>: Cloudflare processes your IP address to deliver traffic and stop attacks. Our server does not log it. Its logs record start-up, errors and maintenance, with an account id at most, and are rotated out as they grow.</li>
+<li><strong>Network data</strong>: our network provider processes your IP address to deliver traffic and stop attacks. Our server does not log it. Its logs record start-up, errors and maintenance, with an account id at most, and are rotated out as they grow.</li>
 <li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, and new and active accounts. They keep no IP address, account id or per-person record, and read nothing from your device.</li>
 </ul>
 <p>Your parts hold whatever you or your AI client put in them, so keep other people's personal data and your own secrets out of them. We look inside a part only to run the service, to deal with abuse or a legal demand, or when you ask us to.</p>
@@ -191,11 +192,12 @@ export function privacy(): string {
 <p>Signing in sets two short cookies, one after the other, each gone within 10 minutes, that hold one sign-in together. They are strictly necessary, so they need no consent. There are no other cookies, and these pages load nothing from other sites.</p>
 <h2>Who else handles it</h2>
 <ul>
-<li><strong>Cloudflare</strong> (USA) runs the sign-in, stores the address table and the sign-in records, and carries all traffic.</li>
-<li><strong>Contabo</strong> (Germany) hosts the server.</li>
-<li><strong>Resend</strong> (USA) delivers sign-in codes, when you sign in by email, and keeps a delivery log.</li>
+<li><strong>A network and edge provider</strong> (USA) runs the sign-in, stores the address table and the sign-in records, and carries all traffic.</li>
+<li><strong>A hosting provider</strong> (Germany) hosts the server.</li>
+<li><strong>An email delivery provider</strong> (USA) delivers sign-in codes, when you sign in by email, and keeps a delivery log.</li>
+<li><strong>A messaging service</strong> (outside the EEA) carries a message you have your AI client send to the developer.</li>
 </ul>
-<p>They act on our instructions under data processing terms. Transfers outside the EEA rely on the EU-US Data Privacy Framework or the Standard Contractual Clauses. Google and GitHub handle their side of a sign-in as separate controllers.</p>
+<p>The first three act on our instructions under data processing terms, and their transfers outside the EEA rely on the EU-US Data Privacy Framework or the Standard Contractual Clauses. The messaging service handles a message under its own terms, and a message holds only what you chose to put in it. Write to ${mail(PRIVACY_MAIL)} for who they are by name. Google and GitHub handle their side of a sign-in as separate controllers.</p>
 <p>Your AI client (Claude, ChatGPT or another) sends us your requests and receives our replies, scripts and pictures included. Its maker is a separate controller under its own privacy policy, and never gets your email address from us.</p>
 <p>We do not sell personal data or share it for advertising. We disclose it otherwise only when the law requires it, or to protect people or the service.</p>
 <h2>Google user data</h2>
@@ -207,7 +209,7 @@ export function privacy(): string {
 <h2>Security</h2>
 <p>Tokens and codes are stored only as hashes, and all traffic is encrypted. If a breach puts your data at risk, we tell you and the authority as the law requires.</p>
 <h2>Changes</h2>
-<p>We post changes here with a new date, and email account holders before a change to how we use their data takes effect. Earlier versions are in ParCAD's public source, <code>edge/src/pages.ts</code>. The <a href="/terms">terms</a> cover the rest of using the service.</p>`,
+<p>We post changes here with a new date, and email account holders before a material change to how we use their data takes effect. Earlier versions are in ParCAD's public source, <code>edge/src/pages.ts</code>. The <a href="/terms">terms</a> cover the rest of using the service.</p>`,
     true,
   );
 }
