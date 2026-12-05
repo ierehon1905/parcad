@@ -178,10 +178,27 @@ export interface FilletOptions {
   corner?: "rollingBall" | "setback";
 }
 
-/** How equal-distance chamfers meet where selected edges share a corner. */
+/**
+ * A chamfer's unequal legs, and how chamfers meet where selected edges share
+ * a corner.
+ *
+ * - `face` with `other` or `angle` makes the two legs differ; without them
+ *   both are `distance`.
+ * - `face` is required with either, and names one face of every selected
+ *   edge.
+ */
 export interface ChamferOptions {
   /** Planar chamfer is available now; miter and blend are reserved for the exact backend. */
   corner?: "chamfer" | "miter" | "blend";
+  /**
+   * The face `distance` lies on: its outward normal (`"-z"` is the
+   * underside), or `{ on: tag }` for a face carrying that tag.
+   */
+  face?: AxisDirection | { on: string };
+  /** The distance on each edge's other face, mm. */
+  other?: number;
+  /** In place of `other`: the angle between the bevel and `face`, degrees. */
+  angle?: number;
 }
 
 /** @internal The position of a treatment call in the editor source. */
@@ -990,8 +1007,23 @@ function assertFilletOptions(options?: FilletOptions) {
   }
 }
 
+const CHAMFER_FACES = ["+x", "-x", "+y", "-y", "+z", "-z"];
+const UNEQUAL_CHAMFER = 'chamfer(1.2, { face: "-z", other: 0.4 })';
+
 function assertChamferOptions(options?: ChamferOptions) {
-  if (!options) return;
+  if (options === undefined) return;
+  if (!isQuery(options)) {
+    throw new Error(
+      `chamfer options are an object, as in ${UNEQUAL_CHAMFER} for unequal legs, not ${describeArgument(options)}.`,
+    );
+  }
+  const unknown = Object.keys(options).filter((key) => !["corner", "face", "other", "angle"].includes(key));
+  if (unknown.length > 0) {
+    throw new Error(
+      `chamfer options have no key ${unknown.map((key) => JSON.stringify(key)).join(", ")}. ` +
+        `They are face, other and angle, as in ${UNEQUAL_CHAMFER}: 1.2 mm on the face facing -z, 0.4 mm on each edge's other face.`,
+    );
+  }
   if (
     options.corner &&
     options.corner !== "chamfer" &&
@@ -1000,6 +1032,53 @@ function assertChamferOptions(options?: ChamferOptions) {
   ) {
     throw new Error('chamfer corner must be "chamfer", "miter", or "blend"');
   }
+  const { face, other, angle } = options;
+  if (face === undefined && other === undefined && angle === undefined) return;
+  if (face === undefined) {
+    throw new Error(
+      `a chamfer with ${other !== undefined ? "other" : "angle"} needs face: which of each edge's two faces the distance lies on, ` +
+        `as its outward normal or { on: tag }. Write ${UNEQUAL_CHAMFER}.`,
+    );
+  }
+  const tagged = isQuery(face) && typeof (face as { on?: unknown }).on === "string" && Object.keys(face).length === 1;
+  if (!tagged && !(typeof face === "string" && CHAMFER_FACES.includes(face))) {
+    const meant = typeof face === "string" ? CHAMFER_FACES.find((known) => known === (face.length === 1 ? `+${face}` : face).toLowerCase()) : undefined;
+    throw new Error(
+      `chamfer face must be "+x", "-x", "+y", "-y", "+z" or "-z", the outward normal of the face the distance lies on, ` +
+        `or { on: tag } for a tagged face, not ${describeArgument(face)}${meant ? ` (write "${meant}" instead)` : ""}.`,
+    );
+  }
+  if (other !== undefined && angle !== undefined) {
+    throw new Error("a chamfer takes other or angle, not both: each fixes the bevel on its own. Keep one.");
+  }
+  if (other === undefined && angle === undefined) {
+    throw new Error(
+      `a chamfer with face needs the leg on each edge's other face: other in mm, or angle in degrees. Write ${UNEQUAL_CHAMFER}.`,
+    );
+  }
+  if (other !== undefined && !(typeof other === "number" && Number.isFinite(other) && other > 0)) {
+    throw new Error(`chamfer other must be a distance in mm above zero, not ${describeArgument(other)}.`);
+  }
+  if (angle !== undefined && !(typeof angle === "number" && angle > 0 && angle < 180)) {
+    throw new Error(
+      `chamfer angle must be in degrees, above 0 and below the turn between the edge's two faces (90 on a square edge), not ${describeArgument(angle)}.`,
+    );
+  }
+}
+
+/** A chamfer's options as the node carries them: the corner in `recipe`, the legs in `unequal`. */
+function chamferFields(options?: ChamferOptions): { recipe?: { corner: string }; unequal?: Omit<ChamferOptions, "corner"> } {
+  if (!options) return {};
+  const { corner, ...legs } = options;
+  return {
+    recipe: corner ? { corner } : undefined,
+    unequal: legs.face !== undefined ? legs : undefined,
+  };
+}
+
+/** Whether `value` is chamfer options written where the expectation goes: `.chamfer(1.2, "<Z", { face: "-z", other: 0.4 })`. */
+function isChamferOptions(value: unknown): value is ChamferOptions {
+  return isQuery(value) && ["corner", "face", "other", "angle"].some((key) => key in (value as object));
 }
 
 /** A selected edge set, ready for an edge-specific operation. */
@@ -1043,10 +1122,28 @@ export class EdgeSelection {
   }
 
   /**
-   * Bevel the selected edges by an equal distance in millimetres.
+   * Bevel the selected edges: `distance` mm back along both faces of each,
+   * or with `{ face, other }` by two different distances.
    *
+   * - `{ face: "-z", other: 0.4 }`: `distance` lies on the face whose outward
+   *   normal is -z, 0.4 mm on each edge's other face. `{ face, angle: 30 }`
+   *   gives the bevel's angle to `face` in degrees instead of `other`.
+   * - `face` may be `{ on: tag }`, a face carrying that tag.
+   * - Every selected edge must have exactly one such face, or the build is
+   *   refused: an upright edge has no `"-z"` face.
    * - A chamfer that runs over a hole cut before it is built before that cut,
    *   and the cut made again through it, as a fillet is.
+   *
+   * @example
+   *     // a 40 × 30 × 10 block with its four bed edges relieved 1.2 mm across the bed and 0.4 mm up the walls:
+   *     // 12000 − 0.24·(2·40 + 2·30) + (4/3)·1.2²·0.4 = 11,967.168 mm³, standing on 37.6 × 27.6 mm
+   *     return box(40, 30, 10).edges("<Z").chamfer(1.2, { face: "-z", other: 0.4 });
+   *
+   * @remarks
+   * Both legs are measured on the built solid and a bevel that is not the
+   * one asked for is refused. OpenCASCADE gives a chain of edges that meet
+   * without a corner one bevel, so `face` must name the same side of the
+   * whole chain.
    */
   chamfer(distance: number, options?: ChamferOptions): Shape {
     return this.owner.chamfer(
@@ -1973,22 +2070,28 @@ export class Shape {
     );
   }
 
-  /** Bevel the edges matched by an authored selector. Either order: `.chamfer(">Z", 1)` is `.chamfer(1, ">Z")`. */
-  chamfer(distance: number, selector: EdgeSelector, expectation?: EdgeExpectation, options?: ChamferOptions, source?: SourceLocation): Shape;
-  chamfer(selector: EdgeSelector, distance: number, expectation?: EdgeExpectation, options?: ChamferOptions, source?: SourceLocation): Shape;
+  /**
+   * Bevel the edges matched by an authored selector. Either order: `.chamfer(">Z", 1)` is `.chamfer(1, ">Z")`.
+   *
+   * - Unequal legs go last: `.chamfer(1.2, "<Z", { face: "-z", other: 0.4 })`, as on `.edges(...).chamfer`.
+   */
+  chamfer(distance: number, selector: EdgeSelector, expectation?: EdgeExpectation | ChamferOptions, options?: ChamferOptions, source?: SourceLocation): Shape;
+  chamfer(selector: EdgeSelector, distance: number, expectation?: EdgeExpectation | ChamferOptions, options?: ChamferOptions, source?: SourceLocation): Shape;
   chamfer(
     first: number | EdgeSelector,
     second: EdgeSelector | number,
-    expectation?: EdgeExpectation,
-    options?: ChamferOptions,
+    third?: EdgeExpectation | ChamferOptions,
+    fourth?: ChamferOptions,
     source = treatmentSource("chamfer"),
   ): Shape {
     const [distance, selector] = sizeFirst(first, second);
     assertTreatmentSelector(selector, "chamfer", distance);
+    const [expectation, options] =
+      fourth === undefined && isChamferOptions(third) ? [undefined, third] : [third as EdgeExpectation | undefined, fourth];
     if (expectation) assertEdgeExpectation(expectation);
     assertChamferOptions(options);
     return new Shape(
-      ([child]) => ({ op: "chamfer", child, distance, selector, expect: expectation, recipe: options }),
+      ([child]) => ({ op: "chamfer", child, distance, selector, expect: expectation, ...chamferFields(options) }),
       [this],
       undefined,
       { kind: "chamfer", source },
@@ -2028,7 +2131,7 @@ export class Shape {
     if (expectation) assertEdgeExpectation(expectation);
     assertChamferOptions(options);
     return new Shape(
-      ([child]) => ({ op: "chamfer", child, distance, vertices, expect: expectation, recipe: options }),
+      ([child]) => ({ op: "chamfer", child, distance, vertices, expect: expectation, ...chamferFields(options) }),
       [this],
       undefined,
       { kind: "chamfer", source },
@@ -5080,6 +5183,12 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.37",
     what: "a shape split for the printer (.splitAt(), .pieces())",
     uses: (n) => n.op === "split_at" || n.op === "piece",
+  },
+  {
+    feature: "chamfer-legs",
+    after: "0.0.37",
+    what: "a chamfer with two legs (.chamfer(1.2, { face: \"-z\", other: 0.4 }))",
+    uses: (n) => n.op === "chamfer" && n.unequal !== undefined,
   },
   {
     feature: "print-orientation",

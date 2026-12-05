@@ -1108,6 +1108,57 @@ describe("a boolean's arguments", () => {
 });
 
 /**
+ * Twelve of seventeen agents finishing somebody else's part met something the
+ * language could not say, and the costliest was a bed-side relief wider than
+ * it is tall: a second profile in place of one treatment.
+ */
+describe("a chamfer with unequal legs", () => {
+  const last = (shape: Shape) => build(shape).nodes.at(-1);
+  const block = box(40, 30, 10);
+
+  test("carries its legs on the node, and one distance writes the node it always did", () => {
+    expect(last(block.edges("<Z").chamfer(1))).toEqual({ op: "chamfer", child: 0, distance: 1, selector: "<Z" });
+    expect(last(block.edges("<Z").chamfer(1.2, { face: "-z", other: 0.4 }))).toEqual({
+      op: "chamfer",
+      child: 0,
+      distance: 1.2,
+      selector: "<Z",
+      unequal: { face: "-z", other: 0.4 },
+    });
+    expect(last(block.edges("<Z").chamfer(1.2, { face: { on: "lip" }, angle: 30 }))).toMatchObject({
+      unequal: { face: { on: "lip" }, angle: 30 },
+    });
+    expect(last(block.edges("<Z").chamfer(1, { corner: "chamfer" }))).toMatchObject({ recipe: { corner: "chamfer" } });
+  });
+
+  test("is the same node written on the shape, options last, and takes an expectation after it", () => {
+    const selected = last(block.edges("<Z").expect({ count: 4 }).chamfer(1.2, { face: "-z", other: 0.4 }));
+    expect(last(block.chamfer(1.2, "<Z", { face: "-z", other: 0.4 }).expect({ count: 4 }))).toEqual(selected!);
+    expect(last(block.chamfer("<Z", 1.2, { count: 4 }, { face: "-z", other: 0.4 }))).toEqual(selected!);
+  });
+
+  test("refuses a half-written pair of legs with the call that writes one", () => {
+    const refused = (options: object) => {
+      try {
+        block.edges("<Z").chamfer(1.2, options as never);
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return "";
+    };
+    expect(refused({ other: 0.4 })).toContain('needs face: which of each edge\'s two faces the distance lies on');
+    expect(refused({ other: 0.4 })).toContain('chamfer(1.2, { face: "-z", other: 0.4 })');
+    expect(refused({ face: "-z" })).toContain("other in mm, or angle in degrees");
+    expect(refused({ face: "-Z", other: 0.4 })).toContain('(write "-z" instead)');
+    expect(refused({ face: "bottom", other: 0.4 })).toContain("or { on: tag } for a tagged face");
+    expect(refused({ face: "-z", other: 0.4, angle: 30 })).toContain("other or angle, not both");
+    expect(refused({ face: "-z", other: 0 })).toContain("above zero");
+    expect(refused({ face: "-z", angle: 180 })).toContain("below the turn between the edge's two faces");
+    expect(refused({ face: "-z", second: 0.4 })).toContain('no key "second"');
+  });
+});
+
+/**
  * Sonnet wrote `.fillet(">Z", 2)` in two trials of the competitor bench, and
  * the bench's author once: a number and a selector say which is which, so the
  * order costs no round trip.

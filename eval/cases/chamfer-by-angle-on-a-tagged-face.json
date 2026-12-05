@@ -1,0 +1,89 @@
+{
+  "name": "chamfer-by-angle-on-a-tagged-face",
+  "script": "eval/scripts/chamfer-by-angle-on-a-tagged-face.js",
+  "why": "The other two ways to say an unequal chamfer, on an inside corner, where a chamfer adds material: the face named by its tag, the second leg by an angle. A 10 mm post on a 40 x 30 x 6 base, the seam bevelled 3 mm out along the base at 20 degrees to it, so 3 tan 20 = 1.0919 mm up the post. Both legs read off the solid: a ray along the base 0.5 mm above it crosses the bevel at radius 8 - 0.5 / tan 20 = 6.6263, 13.2525 of material where the bare post has 10; one 1.1 above it, past the leg's end, has 10; and one straight up at radius 7.99 meets 0.0036 of bevel over the 6 mm base, where radius 8.01 has the base alone. Volume 7200 + 300 pi + 2 pi x 6 x (3 x 1.0919 / 2) = 8204.224 mm3; with the distance on the post instead the ring would be 3 up and 1.0919 out.",
+  "brep": {
+    "size": [
+      40.0,
+      30.0,
+      18.0
+    ],
+    "volume_mm3": 8204.224,
+    "area_mm2": 3590.551,
+    "triangles": 726,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1200.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 9,
+    "edges": 34,
+    "curves": 15,
+    "treatments": [
+      {
+        "op": "chamfer",
+        "edges": 1
+      }
+    ],
+    "perception": {
+      "rays": [
+        {
+          "origin": [
+            -30.0,
+            0.0,
+            3.5
+          ],
+          "direction": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "crossings": 2,
+          "solid_mm": 13.2525
+        },
+        {
+          "origin": [
+            -30.0,
+            0.0,
+            4.1
+          ],
+          "direction": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "crossings": 2,
+          "solid_mm": 10.0
+        },
+        {
+          "origin": [
+            7.99,
+            0.0,
+            -10.0
+          ],
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "crossings": 2,
+          "solid_mm": 6.0036
+        },
+        {
+          "origin": [
+            8.01,
+            0.0,
+            -10.0
+          ],
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "crossings": 2,
+          "solid_mm": 6.0
+        }
+      ]
+    }
+  }
+}

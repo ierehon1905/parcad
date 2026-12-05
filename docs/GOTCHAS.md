@@ -1675,6 +1675,35 @@ kernel's own self-crossing chamfer stays refused in
 `a_chamfer_through_the_wall_behind_it_is_refused_with_a_size_that_builds`,
 which puts the cut tray to the kernel directly.
 
+### A chamfer with unequal legs is measured, because a chain takes its first edge's legs
+
+`.chamfer(1.2, { face: "-z", other: 0.4 })` is `BRepFilletAPI_MakeChamfer`'s
+own `Add(Dis1, Dis2, E, F)`: `Dis1` on face `F`. `Add` grows a contour from
+`E` along every edge that meets it without a corner, and a later `Add` for an
+edge that contour already holds is skipped without a word
+(`if (!Contains(E) && myEFMap.Contains(E))` in `ChFi3d_ChBuilder::Add`). So
+along a chain the first edge handed over decides which side the first
+distance lies on, and an edge whose named face is on the other side of the
+chain would come out with its legs traded, a valid solid of nearly the right
+volume: on the corpus plate the traded bevel differs by 0.40 mm³ in 11,754.
+
+So the legs are read off the result before the part is returned
+(`ChamferSides::measured` in `backend.rs`): for each treated edge, the least
+distance from the edge to the rail its bevel shares with what each of its two
+faces became, and for `angle` the turn between the bevel and the first face.
+A leg more than a micron off, or an angle more than 0.01° off, is refused
+with both numbers, and the probes below a failed size are held to the same.
+The least distance and not the rail's ends, because past a reflex corner of
+the outline a rail runs on beyond the end of its edge.
+
+Two things found building it. The faces a history hands back (`Generated`,
+`Modified`) do not carry the side the solid wears them on: the first reading
+of a 30° bevel was 150°, until the normals were taken on the result's own
+faces, found by identity. And an edge names its face the way a selector's
+`adjacentTo` does, by the outward normal at the edge's start, or by tag;
+exactly one of the two faces must match, and `refuse-chamfer-face-on-no-edge`
+holds the refusal that says which selector keeps the edges that qualify.
+
 ### `ThruSections` quietly untwisted a loft — `CheckCompatibility` re-origins wires
 
 A ruled loft between a square and the same square listed a quarter turn on should

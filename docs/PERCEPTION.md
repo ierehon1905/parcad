@@ -2085,6 +2085,10 @@ first draw (`Request::drawing`) skips it.
 - **Whether a drawn round and a `fillet` are the same finish.** Treatments
   are compared by name and amount, so three corners at `fillet(6)` and one
   rounded 6 mm in the section are a set with no one treatment, and silent.
+  A chamfer with unequal legs is named with them, `chamfer(1.2, { face:
+  "-z", other: 0.4 })`, and two are one finish only when the face and the
+  second leg are written alike; a bevel under about 3° to one of its faces
+  is not read as a chamfer at all.
   A fillet a later `shell` copied inward has lost its node and is named by
   its shape: the tray's inner corners are "a 4 mm round".
 - **A blend no node made, on anything but two flats.** A round in a revolved

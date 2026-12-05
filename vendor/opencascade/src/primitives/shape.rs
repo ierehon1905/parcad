@@ -379,6 +379,27 @@ impl Shape {
         self.treat_edges_with_history(distance, edges, TreatmentKind::Chamfer)
     }
 
+    /// Chamfer selected edges with unequal legs and retain the result shapes
+    /// generated from them: `distance` lies on the face paired with each
+    /// edge, one of its two, and `second` says how far the bevel reaches on
+    /// the other. Added for parcad; see PARCAD-CHANGES.md.
+    pub fn chamfer_edges_unequal_with_history(
+        &mut self,
+        distance: f64,
+        second: SecondLeg,
+        edges: &[(Edge, Face)],
+    ) -> Result<Treatment, String> {
+        let mut treatment = history::parcad_chamfer_with_history(&self.inner);
+        let (amount, by_angle) = match second {
+            SecondLeg::Distance(other) => (other, false),
+            SecondLeg::AngleDeg(angle) => (angle.to_radians(), true),
+        };
+        for (edge, face) in edges {
+            treatment.pin_mut().add_unequal(distance, amount, by_angle, &edge.inner, &face.inner);
+        }
+        self.finish_treatment(treatment, edges.iter().map(|(edge, _)| edge.clone()).collect())
+    }
+
     fn treat_edges_with_history<T: AsRef<Edge>>(
         &mut self,
         distance: f64,
@@ -399,6 +420,14 @@ impl Shape {
         for edge in &edges {
             treatment.pin_mut().add(distance, &edge.inner);
         }
+        self.finish_treatment(treatment, edges)
+    }
+
+    fn finish_treatment(
+        &mut self,
+        mut treatment: UniquePtr<history::ParcadEdgeTreatment>,
+        edges: Vec<Edge>,
+    ) -> Result<Treatment, String> {
         if !treatment.pin_mut().build() {
             return Err(treatment_failure(&treatment));
         }
@@ -1454,6 +1483,16 @@ pub enum BlendContinuity {
     /// A section whose curvature matches each face's where it meets it, so
     /// the blend is G2 to its faces. Built by a vendored kernel patch.
     Curvature,
+}
+
+/// The leg of an unequal chamfer on the face across the edge from the one
+/// its distance lies on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SecondLeg {
+    /// Its own distance from the edge, mm.
+    Distance(f64),
+    /// The angle between the bevel and the face the first distance lies on.
+    AngleDeg(f64),
 }
 
 /// Which local operation `Shape::treat_edges_with_history` runs.

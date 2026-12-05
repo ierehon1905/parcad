@@ -58,6 +58,7 @@ pub const FEATURES: &[&str] = &[
     "overhang-angle",
     "teardrop-holes",
     "split-at",
+    "chamfer-legs",
 ];
 
 /// The version of parcad reading the graph.

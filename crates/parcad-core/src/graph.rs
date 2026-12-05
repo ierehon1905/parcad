@@ -6,7 +6,7 @@
 //! the only one, without invalidating a single script.
 
 use crate::section::{self, BSpline, Section, SectionEntry};
-use crate::selectors::{EdgeExpectation, EdgeSelector, VertexSelector};
+use crate::selectors::{AxisDirection, EdgeExpectation, EdgeSelector, VertexSelector};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -174,6 +174,53 @@ pub struct ChamferRecipe {
 impl ChamferRecipe {
     pub fn is_default(recipe: &Self) -> bool {
         *recipe == Self::default()
+    }
+}
+
+/// Which of an edge's two faces a chamfer's `distance` is measured on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ChamferFace {
+    /// The face whose outward normal is this direction: `"-z"` is an underside.
+    Normal(AxisDirection),
+    /// The face that carries this tag.
+    Tagged { on: String },
+}
+
+impl ChamferFace {
+    /// As a script writes it: `"-z"`, or `{ on: "lip" }`.
+    pub fn written(&self) -> String {
+        match self {
+            Self::Normal(direction) => serde_json::to_string(direction).unwrap_or_default(),
+            Self::Tagged { on } => format!("{{ on: {on:?} }}"),
+        }
+    }
+}
+
+/// A chamfer whose two legs differ: the node's `distance` lies on `face`,
+/// and exactly one of `other` and `angle` says how far the bevel reaches on
+/// the face across the edge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChamferLegs {
+    pub face: ChamferFace,
+    /// The distance on each edge's other face, mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<f64>,
+    /// The angle between the bevel and `face`, degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
+}
+
+impl ChamferLegs {
+    /// As a script writes it: `{ face: "-z", other: 0.4 }`.
+    pub fn written(&self) -> String {
+        let second = match (self.other, self.angle) {
+            (Some(other), _) => format!("other: {other}"),
+            (None, Some(angle)) => format!("angle: {angle}"),
+            (None, None) => "other: ?".to_owned(),
+        };
+        format!("{{ face: {}, {second} }}", self.face.written())
     }
 }
 
@@ -412,6 +459,30 @@ mod tests {
         };
         assert_eq!(recipe, ChamferRecipe::default());
         assert!(matches!(target, EdgeTarget::Edges { .. }));
+    }
+
+    /// A chamfer saved before unequal legs reads and writes as it did, and the two new forms round-trip.
+    #[test]
+    fn a_chamfer_with_one_distance_keeps_its_json_and_unequal_legs_round_trip() {
+        let equal = r#"{"op":"chamfer","child":0,"distance":1.0,"selector":"<Z"}"#;
+        let op: Op = serde_json::from_str(equal).unwrap();
+        assert!(matches!(&op, Op::Chamfer { unequal: None, .. }));
+        assert_eq!(serde_json::to_string(&op).unwrap(), equal);
+
+        for (legs, written) in [
+            (r#"{"face":"-z","other":0.4}"#, r#"{ face: "-z", other: 0.4 }"#),
+            (r#"{"face":{"on":"lip"},"angle":30.0}"#, r#"{ face: { on: "lip" }, angle: 30 }"#),
+        ] {
+            let json = format!(r#"{{"op":"chamfer","child":0,"distance":1.2,"selector":"<Z","unequal":{legs}}}"#);
+            let op: Op = serde_json::from_str(&json).unwrap();
+            assert_eq!(serde_json::to_string(&op).unwrap(), json);
+            let Op::Chamfer { unequal: Some(unequal), .. } = op else { panic!("expected unequal legs") };
+            assert_eq!(unequal.written(), written);
+        }
+        assert!(serde_json::from_str::<Op>(
+            r#"{"op":"chamfer","child":0,"distance":1,"selector":"<Z","unequal":{"face":"-z","othr":0.4}}"#
+        )
+        .is_err());
     }
 
     #[test]
@@ -930,16 +1001,20 @@ pub enum Op {
     },
     /// Bevel the B-rep edges matched by `selector`.
     ///
-    /// The initial exact implementation supports equal-distance chamfers. Its
-    /// selection target is deliberately shared with fillets: selectors identify
-    /// entities, while the feature selects the geometric treatment.
+    /// Its selection target is deliberately shared with fillets: selectors
+    /// identify entities, while the feature selects the geometric treatment.
     Chamfer {
         child: NodeId,
+        /// The distance on both faces of each edge, or with `unequal` on the
+        /// face it names.
         distance: f64,
         #[serde(flatten)]
         target: EdgeTarget,
         #[serde(default, skip_serializing_if = "ChamferRecipe::is_default")]
         recipe: ChamferRecipe,
+        /// On the node and not in `recipe`, so a host that predates it refuses the field instead of building equal legs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unequal: Option<ChamferLegs>,
     },
 
 

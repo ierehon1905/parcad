@@ -910,6 +910,10 @@ pub struct UnevenFinish {
     pub treatment: String,
     /// Its radius, or a chamfer's distance; a `round`'s is the cylinder's own.
     pub amount_mm: f64,
+    /// For a chamfer with unequal legs, its options as the script writes
+    /// them: `{ face: "-z", other: 0.4 }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unequal: Option<String>,
     #[serde(flatten)]
     pub found: Uneven,
 }

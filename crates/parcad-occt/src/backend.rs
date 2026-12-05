@@ -15,13 +15,13 @@ use glam::{DMat3, DVec3};
 use opencascade::{
     adhoc::AdHocShape,
     angle::Angle,
-    primitives::{BooleanShape, Edge, Face, Identity, OffsetJoin, PointState, Shape, Solid, Wire},
+    primitives::{BooleanShape, Edge, Face, Identity, OffsetJoin, PointState, SecondLeg, Shape, Solid, Wire},
     curve::LoftProfile,
     sweep::{Helix as SweptHelix, HelixByTurn, SweepFrame},
 };
 use parcad_core::{
     graph::{
-        loft_extent, ChamferCorner, Doc, EdgeTarget, FilletContinuity, FilletCorner, Hand, NodeId, Op, ShellCorners,
+        loft_extent, ChamferCorner, ChamferFace, ChamferLegs, Doc, EdgeTarget, FilletContinuity, FilletCorner, Hand, NodeId, Op, ShellCorners,
         tightest_bend, SpinePiece, SweepSection, SweepSpine, ThreadForm, V3,
     },
     section::{Section, Segment},
@@ -1208,8 +1208,12 @@ pub(crate) fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
 /// change of bend, so no one counts an edge there, and whoever reads which
 /// faces a blend joins still has to cross it.
 pub(crate) fn edges_shown_and_split(shape: &Shape, splits: bool) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
-    use std::collections::HashMap;
+    edges_with_faces(shape, splits, faces_by_edge(shape))
+}
 
+/// Every kernel edge's faces, by the edge's key: one record for each face
+/// whose boundary holds the edge.
+fn faces_by_edge(shape: &Shape) -> HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>> {
     let mut adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>> = HashMap::new();
     for (index, face) in shape.faces().enumerate() {
         let key = face_key(&face);
@@ -1238,7 +1242,15 @@ pub(crate) fn edges_shown_and_split(shape: &Shape, splits: bool) -> Result<(Vec<
                 });
         }
     }
+    adjacent_faces
+}
 
+/// The rest of [`edges_shown_and_split`], split from the face walk above it.
+fn edges_with_faces(
+    shape: &Shape,
+    splits: bool,
+    adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>>,
+) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
     let free: HashSet<Vec<[i64; 3]>> = shape
         .free_edges()
         .map(|edges| edges.edges().filter_map(|e| describe_edge(e).map(|d| d.key)).collect())
@@ -2274,6 +2286,13 @@ fn attempt_treatment(
     let treatment = match kind {
         Treat::Chamfer => candidate.chamfer_edges_with_history(size, edges)?,
         Treat::Fillet(continuity) => candidate.fillet_edges_with_history(size, edges, continuity)?,
+        Treat::Unequal(sides, legs) => {
+            let mut treatment = candidate.chamfer_edges_unequal_with_history(size, legs.at(size), &sides.pairs())?;
+            if let Some(fault) = legs.fault(size, &sides.measured(&mut treatment, &candidate)) {
+                return Err(fault);
+            }
+            treatment
+        }
     };
     let slip = growth_slip(before, bbox(&candidate));
     if slip > SLIP_TOLERANCE_MM {
@@ -2309,10 +2328,12 @@ struct ProbedRepair {
 /// worker's deadline still covers a probe that spins. The breadcrumb carries
 /// the original failure so a probe that dies keeps it named.
 /// Which edge treatment a probe rebuilds: the one that failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Treat {
+#[derive(Clone, Copy)]
+enum Treat<'a> {
     Fillet(BlendContinuity),
     Chamfer,
+    /// A chamfer with unequal legs, on the sides its distance was resolved to.
+    Unequal(&'a ChamferSides, UnequalLegs),
 }
 
 fn probe_below(
@@ -4941,29 +4962,283 @@ fn cut_node(
     })
 }
 
-/// A fillet or a chamfer, with the words its refusals use.
+/// The second leg of an unequal chamfer, as the kernel takes it.
 #[derive(Clone, Copy)]
-enum TreatmentKind {
-    Fillet(f64, BlendContinuity),
-    Chamfer(f64),
+struct UnequalLegs {
+    second: SecondLeg,
+    /// The distance `second` was written beside, which a probe scales it from.
+    distance: f64,
 }
 
-impl TreatmentKind {
+/// How far a measured leg may lie from the one asked for. OpenCASCADE's
+/// blend walk is held to 1e-4 mm; two planes come out exact.
+const LEG_TOLERANCE_MM: f64 = 1.0e-3;
+const LEG_TOLERANCE_DEG: f64 = 0.01;
+
+impl UnequalLegs {
+    fn of(legs: &ChamferLegs, distance: f64) -> Self {
+        let second = match (legs.other, legs.angle) {
+            (Some(other), _) => SecondLeg::Distance(other),
+            (None, angle) => SecondLeg::AngleDeg(angle.unwrap_or(45.0)),
+        };
+        Self { second, distance }
+    }
+
+    /// The same bevel, scaled to a first leg of `size`.
+    fn at(self, size: f64) -> SecondLeg {
+        match self.second {
+            SecondLeg::Distance(other) => SecondLeg::Distance(other * size / self.distance),
+            angle => angle,
+        }
+    }
+
+    /// The leg across the edge for a first leg of `size`, where the two
+    /// faces turn `turn_deg` from one another: by the law of sines for an
+    /// angle, and without bound where a bevel at that angle never meets the
+    /// other face.
+    fn across(self, size: f64, turn_deg: f64) -> f64 {
+        match self.at(size) {
+            SecondLeg::Distance(other) => other,
+            SecondLeg::AngleDeg(angle) if angle < turn_deg => {
+                size * angle.to_radians().sin() / (turn_deg - angle).to_radians().sin()
+            }
+            SecondLeg::AngleDeg(_) => f64::INFINITY,
+        }
+    }
+
+    /// What was built at a first leg of `size`, when it is not what was
+    /// asked: the first edge whose measured legs differ, in a clause.
+    fn fault(self, size: f64, measured: &[MeasuredLegs]) -> Option<String> {
+        if measured.iter().all(|legs| legs.on.is_none()) {
+            return Some(
+                "no edge of the result lies between a bevel and the face its distance was to lie on, so \
+                 the legs built cannot be measured"
+                    .to_owned(),
+            );
+        }
+        measured.iter().find_map(|legs| {
+            let at = format!("({:.2}, {:.2}, {:.2})", legs.at.x, legs.at.y, legs.at.z);
+            let off = |got: f64, want: f64| (got - want).abs() > LEG_TOLERANCE_MM;
+            match (self.at(size), legs.on, legs.across, legs.angle_deg) {
+                (SecondLeg::Distance(other), Some(on), Some(across), _) if off(on, size) || off(across, other) => Some(format!(
+                    "the bevel built on the edge at {at} measures {on:.4} mm on that face and {across:.4} mm \
+                     across the edge, where {size} and {other} were asked"
+                )),
+                (SecondLeg::Distance(_), Some(on), None, _) | (SecondLeg::AngleDeg(_), Some(on), _, None) if off(on, size) => Some(format!(
+                    "the bevel built on the edge at {at} measures {on:.4} mm on that face, where {size} was asked"
+                )),
+                (SecondLeg::AngleDeg(angle), Some(on), _, Some(built)) if off(on, size) || (built - angle).abs() > LEG_TOLERANCE_DEG => Some(format!(
+                    "the bevel built on the edge at {at} measures {on:.4} mm on that face at {built:.3}° to it, \
+                     where {size} mm at {angle}° were asked"
+                )),
+                _ => None,
+            }
+        })
+    }
+}
+
+/// One treated edge's bevel as built: how far from the edge it meets each of
+/// the edge's two faces, and the angle it makes with the first.
+#[derive(Debug)]
+struct MeasuredLegs {
+    /// The middle of the edge.
+    at: DVec3,
+    /// On the face the distance was to lie on; `None` where the bevel shares no edge with it.
+    on: Option<f64>,
+    across: Option<f64>,
+    angle_deg: Option<f64>,
+}
+
+/// The selected edges of an unequal chamfer, each with the face its distance
+/// lies on and the face across it.
+struct ChamferSides {
+    sides: Vec<(Edge, Face, Face)>,
+}
+
+impl ChamferSides {
+    /// Each edge's two faces, told apart by `legs.face`: exactly one of them
+    /// must be the face it names, or the chamfer is refused in `what`'s words.
+    fn resolve(solid: &BuiltShape, edges: &[Edge], legs: &ChamferLegs, what: &str) -> Result<Self> {
+        let tags = match &legs.face {
+            ChamferFace::Normal(_) => None,
+            ChamferFace::Tagged { on } => {
+                if !solid.lineage.faces_by_source.contains_key(on) {
+                    let known: Vec<&str> = solid.lineage.faces_by_source.keys().map(String::as_str).collect();
+                    bail!(
+                        "{what}, and no face here carries the tag {on:?}. A tag names the faces of the node \
+                         it is on; they survive booleans, fillets, chamfers and rigid motions, not an offset, \
+                         a shell or an intersection. Tags with faces at this point: {}. Name one of them, or \
+                         the face by its outward normal: face: \"-z\"",
+                        if known.is_empty() { "none".to_owned() } else { known.join(", ") }
+                    );
+                }
+                Some(solid.lineage.face_tags())
+            }
+        };
+        let named = |side: &AdjacentFaceInfo| match &legs.face {
+            ChamferFace::Normal(direction) => side.normal.dot(axis_direction_vector(*direction)) >= PARALLEL_TOLERANCE,
+            ChamferFace::Tagged { on } => tags
+                .as_ref()
+                .and_then(|tags| tags.get(&side.face_key))
+                .is_some_and(|names| names.iter().any(|name| name == on)),
+        };
+        // Rounded first, so a normal along an axis reads 0.00 and never -0.00.
+        let facing = |side: &AdjacentFaceInfo| {
+            let n = ((side.normal * 100.0).round() + DVec3::ZERO) / 100.0;
+            format!("({:.2}, {:.2}, {:.2})", n.x, n.y, n.z)
+        };
+        let face = legs.face.written();
+        let by_edge = faces_by_edge(&solid.shape);
+        let faces: Vec<Face> = solid.shape.faces().collect();
+        let mut sides = Vec::with_capacity(edges.len());
+        for edge in edges {
+            let middle = edge.middle().0;
+            let at = format!("({:.2}, {:.2}, {:.2})", middle.x, middle.y, middle.z);
+            let between = describe_edge(edge.clone()).and_then(|described| by_edge.get(&described.key));
+            let Some([a, b]) = between.map(Vec::as_slice).filter(|sides| matches!(sides, [a, b] if a.face != b.face)) else {
+                bail!("{what}, and the edge at {at} does not lie between two faces, so it has no face for the distance to lie on. Select edges where two faces meet");
+            };
+            let (on, across) = match (named(a), named(b)) {
+                (true, false) => (a, b),
+                (false, true) => (b, a),
+                (false, false) => match &legs.face {
+                    ChamferFace::Normal(_) => bail!(
+                        "{what}, and the edge at {at} has no face facing {face}: its two faces face {} and {} there. \
+                         `face` names the one of an edge's two faces the distance lies on, so every selected \
+                         edge must have it. Select only that face's edges, .edges({{ adjacentTo: {{ faceNormal: {face} }} }}), \
+                         or chamfer the other edges in a call of their own",
+                        facing(a),
+                        facing(b),
+                    ),
+                    ChamferFace::Tagged { on } => bail!(
+                        "{what}, and neither face of the edge at {at} carries the tag {on:?}. `face` names the \
+                         one of an edge's two faces the distance lies on, so every selected edge must have it. \
+                         Select only that feature's edges, .edges({{ on: {on:?} }}), or name the face by its \
+                         outward normal: face: \"-z\""
+                    ),
+                },
+                (true, true) => bail!(
+                    "{what}, and both faces of the edge at {at} are face: {face}, so the distance could \
+                     lie on either. Name the one it lies on by its outward normal, face: \"-z\", or tag \
+                     only the feature that face belongs to"
+                ),
+            };
+            if let Some(angle) = legs.angle {
+                let turn = on.normal.dot(across.normal).clamp(-1.0, 1.0).acos().to_degrees();
+                if angle >= turn - LEG_TOLERANCE_DEG {
+                    bail!(
+                        "{what}, and the two faces of the edge at {at} turn {turn:.2}° from one another, so a \
+                         bevel at {angle}° to the first never meets the second. Give an angle below {turn:.2}°, \
+                         or the second leg as a distance: other: <mm>"
+                    );
+                }
+            }
+            sides.push((edge.clone(), faces[on.face].clone(), faces[across.face].clone()));
+        }
+        Ok(Self { sides })
+    }
+
+    fn pairs(&self) -> Vec<(Edge, Face)> {
+        self.sides.iter().map(|(edge, on, _)| (edge.clone(), on.clone())).collect()
+    }
+
+    /// Both legs of every edge's bevel, read off the result: the least
+    /// distance from the edge to the rail the bevel shares with what each of
+    /// its two faces became. The least, because past a reflex corner a rail
+    /// runs on beyond the end of its edge. The angle is between the two
+    /// faces as `result` holds them: a history hands a face back without
+    /// the side the solid wears it on.
+    fn measured(&self, treatment: &mut Treatment, result: &Shape) -> Vec<MeasuredLegs> {
+        let placed: Vec<Face> = result.faces().collect();
+        let as_placed: HashMap<Identity, &Face> = placed.iter().map(|face| (face.identity(), face)).collect();
+        let outward = |face: &Face, at: DVec3| as_placed.get(&face.identity())?.normal_at(at).try_normalize();
+        let keys = |face: &Face| -> HashSet<Vec<[i64; 3]>> {
+            face.edges().filter_map(|edge| describe_edge(edge).map(|described| described.key)).collect()
+        };
+        let bevels: Vec<Vec<Face>> = treatment
+            .generated
+            .iter()
+            .map(|(_, made)| made.iter().flat_map(|shape| shape.faces()).collect())
+            .collect();
+        self.sides
+            .iter()
+            .zip(bevels)
+            .map(|((edge, on, across), bevels)| {
+                let line = Shape::from(edge.clone());
+                let bevel_keys: Vec<HashSet<Vec<[i64; 3]>>> = bevels.iter().map(keys).collect();
+                let mut leg = |face: &Face| {
+                    let mut least: Option<(f64, DVec3, Face, usize)> = None;
+                    for image in treatment.modified_face(face) {
+                        for rail in image.edges() {
+                            let Some(described) = describe_edge(rail.clone()) else { continue };
+                            let Some(bevel) = bevel_keys.iter().position(|keys| keys.contains(&described.key)) else { continue };
+                            for point in rail.approximation_segments().chain([rail.middle().0]) {
+                                let Some((gap, _)) = line.distance_to_point(point) else { continue };
+                                if least.as_ref().is_none_or(|(best, ..)| gap < *best) {
+                                    least = Some((gap, point, image.clone(), bevel));
+                                }
+                            }
+                        }
+                    }
+                    least
+                };
+                let on = leg(on);
+                let across = leg(across).map(|(gap, ..)| gap);
+                let angle_deg = on.as_ref().and_then(|(_, point, image, bevel)| {
+                    let (flat, slope) = (outward(image, *point)?, outward(&bevels[*bevel], *point)?);
+                    Some(flat.dot(slope).clamp(-1.0, 1.0).acos().to_degrees())
+                });
+                MeasuredLegs { at: edge.middle().0, on: on.map(|(gap, ..)| gap), across, angle_deg }
+            })
+            .collect()
+    }
+}
+
+/// A fillet or a chamfer, with the words its refusals use.
+#[derive(Clone, Copy)]
+enum TreatmentKind<'a> {
+    Fillet(f64, BlendContinuity),
+    /// The distance, and for unequal legs the face it lies on and the second leg.
+    Chamfer(f64, Option<&'a ChamferLegs>),
+}
+
+impl TreatmentKind<'_> {
     fn size(self) -> f64 {
         match self {
-            Self::Fillet(r, _) | Self::Chamfer(r) => r,
+            Self::Fillet(r, _) | Self::Chamfer(r, _) => r,
+        }
+    }
+
+    /// The size as a refusal quotes it: `1.2 mm`, or with unequal legs the
+    /// options that give the second one too.
+    fn amount(self) -> String {
+        match self {
+            Self::Chamfer(distance, Some(legs)) => format!("{distance} mm {}", legs.written()),
+            _ => format!("{} mm", self.size()),
+        }
+    }
+
+    /// The longer leg at an edge whose faces turn `angle_deg` from one another.
+    fn longest_leg(self, angle_deg: f64) -> f64 {
+        match self {
+            Self::Chamfer(distance, Some(legs)) => distance.max(UnequalLegs::of(legs, distance).across(distance, angle_deg)),
+            _ => self.size(),
+        }
+    }
+
+    /// What a refusal that names a size that builds tells the reader to write.
+    fn reduce(self) -> String {
+        match self {
+            Self::Chamfer(_, Some(ChamferLegs { other: Some(_), .. })) => {
+                "reduce the chamfer's distance to that, and `other` in the same proportion".to_owned()
+            }
+            Self::Chamfer(_, Some(_)) => "reduce the chamfer's distance to that".to_owned(),
+            _ => format!("reduce the {} to that", self.thing()),
         }
     }
 
     fn chamfer(self) -> bool {
-        matches!(self, Self::Chamfer(_))
-    }
-
-    fn treat(self) -> Treat {
-        match self {
-            Self::Fillet(_, continuity) => Treat::Fillet(continuity),
-            Self::Chamfer(_) => Treat::Chamfer,
-        }
+        matches!(self, Self::Chamfer(..))
     }
 
     fn thing(self) -> &'static str {
@@ -4972,7 +5247,7 @@ impl TreatmentKind {
 
     fn verb(self) -> &'static str {
         match self {
-            Self::Chamfer(_) => "chamfers",
+            Self::Chamfer(..) => "chamfers",
             Self::Fillet(_, BlendContinuity::Curvature) => "smooths",
             Self::Fillet(_, BlendContinuity::Tangent) => "fillets",
         }
@@ -5015,34 +5290,48 @@ fn apply_treatment(
     tag: Option<&str>,
     id: NodeId,
     label: &str,
-    kind: TreatmentKind,
+    kind: TreatmentKind<'_>,
     mut solid: BuiltShape,
     selected: &ResolvedEdgeTarget,
 ) -> Result<BuiltShape> {
     let count = selected.report.edges;
     let size = kind.size();
+    let amount = kind.amount();
     let (thing, verb, noun) = (kind.thing(), kind.verb(), kind.noun());
     let before = bbox(&solid.shape);
     let stage = format!("{thing} at node {id}");
     // A cheap handle clone: probes on a failure need the pre-treatment
     // shape, and success replaces `solid.shape` in place.
     let input = solid.shape.clone();
-    let built = match kind {
-        TreatmentKind::Chamfer(_) => solid.shape.chamfer_edges_with_history(size, &selected.edges),
-        TreatmentKind::Fillet(_, continuity) => solid.shape.fillet_edges_with_history(size, &selected.edges, continuity),
+    let unequal = match kind {
+        TreatmentKind::Chamfer(distance, Some(legs)) => Some((
+            ChamferSides::resolve(&solid, &selected.edges, legs, &format!("node {id} ({label}) {verb} {count} edge(s) by {amount}"))?,
+            UnequalLegs::of(legs, distance),
+        )),
+        _ => None,
+    };
+    let treat = match (kind, &unequal) {
+        (_, Some((sides, legs))) => Treat::Unequal(sides, *legs),
+        (TreatmentKind::Fillet(_, continuity), None) => Treat::Fillet(continuity),
+        (TreatmentKind::Chamfer(..), None) => Treat::Chamfer,
+    };
+    let built = match treat {
+        Treat::Unequal(sides, legs) => solid.shape.chamfer_edges_unequal_with_history(size, legs.at(size), &sides.pairs()),
+        Treat::Chamfer => solid.shape.chamfer_edges_with_history(size, &selected.edges),
+        Treat::Fillet(continuity) => solid.shape.fillet_edges_with_history(size, &selected.edges, continuity),
     };
     let mut treatment = match built {
         Ok(treatment) => treatment,
         Err(reason) => bail!(
-            "node {id} ({label}) {verb} {count} edge(s) by {size} mm, and \
+            "node {id} ({label}) {verb} {count} edge(s) by {amount}, and \
              OpenCASCADE could not build it ({reason}).{measured}{listing}\n\
              inspect_treatment_target with node: {id} lists every edge this {thing} \
              would act on, without rebuilding.",
             measured = repair_sentence(
-                &probe_below(&input, &selected.edges, size, kind.treat(), before, &stage),
+                &probe_below(&input, &selected.edges, size, treat, before, &stage),
                 "these edges",
                 noun,
-                &format!("reduce the {thing} to that, or select fewer edges"),
+                &format!("{}, or select fewer edges", kind.reduce()),
             ),
             listing = selection_listing(&input, &selected.edges),
         ),
@@ -5051,29 +5340,42 @@ fn apply_treatment(
     let slip = growth_slip(before, bbox(&solid.shape));
     if slip > SLIP_TOLERANCE_MM {
         bail!(
-            "node {id} ({label}) {verb} {count} edge(s) by {size} mm, and the \
+            "node {id} ({label}) {verb} {count} edge(s) by {amount}, and the \
              kernel returned a shape reaching {slip:.2} mm outside the solid it \
              started from. {}{measured}",
             kind.slip_reason(),
             measured = repair_sentence(
-                &probe_below(&input, &selected.edges, size, kind.treat(), before, &stage),
+                &probe_below(&input, &selected.edges, size, treat, before, &stage),
                 "these edges",
                 noun,
-                &format!("reduce the {thing} to that"),
+                &kind.reduce(),
             ),
         );
     }
     if let Some(crossing) = self_crossing(&solid.shape, Some(&treatment.input())) {
         bail!(
-            "node {id} ({label}) {verb} {count} edge(s) by {size} mm, and {crossing}. {}{measured}",
+            "node {id} ({label}) {verb} {count} edge(s) by {amount}, and {crossing}. {}{measured}",
             kind.crossing_reason(),
             measured = repair_sentence(
-                &probe_below(&input, &selected.edges, size, kind.treat(), before, &stage),
+                &probe_below(&input, &selected.edges, size, treat, before, &stage),
                 "these edges",
                 noun,
-                &format!("reduce the {thing} to that"),
+                &kind.reduce(),
             ),
         );
+    }
+    if let Some((sides, legs)) = &unequal {
+        let measured = sides.measured(&mut treatment, &solid.shape);
+        breadcrumb(&format!("chamfer node {id} ({label}): legs measured on the result, {measured:?}"));
+        if let Some(fault) = legs.fault(size, &measured) {
+            bail!(
+"node {id} ({label}) {verb} {count} edge(s) by {amount}, and {fault}. The cause known: \
+                 OpenCASCADE runs one bevel along a chain of edges that meet without a corner and gives \
+                 the whole chain the legs of the first edge it was handed, so an edge whose named face \
+                 lies on the other side of the chain comes out swapped. Select edges whose `face` is on \
+                 one side of the chain, or chamfer the others in a call of their own."
+            );
+        }
     }
     if let TreatmentKind::Fillet(radius, BlendContinuity::Curvature) = kind {
         let join = treatment.join_continuity();
@@ -5178,7 +5480,7 @@ fn treat_before_cuts(
     id: NodeId,
     label: &str,
     child: NodeId,
-    kind: TreatmentKind,
+    kind: TreatmentKind<'_>,
     target: &EdgeTarget,
     selected: &ResolvedEdgeTarget,
     offset: DVec3,
@@ -5203,7 +5505,7 @@ fn treat_before_cuts(
         .collect();
     let pieces: Vec<(&Edge, f64)> = found
         .iter()
-        .flat_map(|edge| edge.edges.iter().map(move |piece| (piece, treatment_reach(kind.size(), edge.angle_deg))))
+        .flat_map(|edge| edge.edges.iter().map(move |piece| (piece, treatment_reach(kind.longest_leg(edge.angle_deg), edge.angle_deg))))
         .collect();
     if pieces.is_empty() {
         return Ok(None);
@@ -6634,9 +6936,27 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             distance,
             target,
             recipe,
+            unequal,
         } => {
-            if *distance <= 0.0 {
+            if !(distance.is_finite() && *distance > 0.0) {
                 bail!("node {id} ({label}) chamfers by {distance} mm, which is not a distance");
+            }
+            if let Some(legs) = unequal {
+                let call = format!("node {id} ({label}) chamfers by {distance} mm {}", legs.written());
+                match (legs.other, legs.angle) {
+                    (Some(other), None) if other.is_finite() && other > 0.0 => {}
+                    (None, Some(angle)) if angle > 0.0 && angle < 180.0 => {}
+                    (Some(other), None) => bail!("{call}, and an `other` of {other} mm is not a distance: give the leg on each edge's other face, above zero"),
+                    (None, Some(angle)) => bail!(
+                        "{call}, and {angle}° is not an angle a bevel can make with the face its distance lies on: \
+                         give one above 0° and below the turn between the edge's two faces, 90° on a square edge"
+                    ),
+                    (Some(_), Some(_)) => bail!("{call}, and `other` and `angle` each fix the bevel on their own: keep one of the two"),
+                    (None, None) => bail!(
+                        "{call}, which names the face its distance lies on and nothing for the face across the edge: \
+                         add other: <mm>, or angle: <degrees>"
+                    ),
+                }
             }
             if recipe.corner != ChamferCorner::Chamfer {
                 let corner = match recipe.corner {
@@ -6656,7 +6976,7 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             breadcrumb(&format!(
                 "chamfer node {id} ({label}) {distance} mm on {count} selected edge(s)"
             ));
-            let kind = TreatmentKind::Chamfer(*distance);
+            let kind = TreatmentKind::Chamfer(*distance, unequal.as_ref());
             if let Some(built) = treat_before_cuts(doc, node, id, label, *child, kind, target, &selected, offset)? {
                 return Ok(built);
             }
@@ -8195,6 +8515,60 @@ mod tests {
         assert!(err.contains("lofts through 2 sections") && err.contains("runs into itself"), "{err}");
     }
 
+    /// A bed relief in one call: 1.2 mm across the underside, 0.4 mm up the
+    /// walls, round a plate whose corners are rounded, so the bevel runs one
+    /// chain of lines and arcs. Removed is b·((50 + 5π)·a − π·a²/3) off a
+    /// plate of (1200 − (4 − π)·25)·10 mm³; the same legs the other way
+    /// round would leave 11,754.06, 0.40 mm³ less.
+    #[test]
+    fn an_unequal_chamfer_puts_its_distance_on_the_named_face() {
+        let relief = |legs: &str| {
+            build(&serde_json::from_str(&format!(
+                r#"{{"units":"mm","root":2,"nodes":[
+                    {{"op":"cuboid","size":{{"x":40,"y":30,"z":10}}}},
+                    {{"op":"fillet","child":0,"radius":5,"selector":"|Z"}},
+                    {{"op":"chamfer","child":1,"distance":1.2,"selector":"<Z","unequal":{legs}}}]}}"#
+            ))
+            .unwrap())
+        };
+        let (a, b) = (1.2, 0.4);
+        let plate = (1200.0 - (4.0 - std::f64::consts::PI) * 25.0) * 10.0;
+        let removed = |a: f64, b: f64| b * ((50.0 + 5.0 * std::f64::consts::PI) * a - std::f64::consts::PI * a * a / 3.0);
+        let built = relief(r#"{"face":"-z","other":0.4}"#).unwrap().signed_volume();
+        assert!((built - (plate - removed(a, b))).abs() < 1e-6, "{built}");
+        // 1.2 mm at atan(0.4 / 1.2) to the underside is the same bevel.
+        let angled = relief(&format!(r#"{{"face":"-z","angle":{}}}"#, (b / a).atan().to_degrees())).unwrap().signed_volume();
+        assert!((angled - built).abs() < 1e-6, "{angled} against {built}");
+        // The walls face sideways: with the distance on them the legs trade places.
+        let err = relief(r#"{"face":"+z","other":0.4}"#).err().expect("no selected edge has a face facing up").to_string();
+        assert!(err.contains("has no face facing \"+z\"") && err.contains("adjacentTo: { faceNormal: \"+z\" }"), "{err}");
+    }
+
+    /// The legs a gate reads are the ones built: a bevel measured with its
+    /// legs traded, or at another angle, is named with both numbers, and one
+    /// within a micron passes.
+    #[test]
+    fn an_unequal_chamfer_built_with_other_legs_is_named() {
+        let legs = |other: Option<f64>, angle: Option<f64>| {
+            UnequalLegs::of(&ChamferLegs { face: ChamferFace::Normal(AxisDirection::NegZ), other, angle }, 1.2)
+        };
+        let built = |on: f64, across: f64, angle_deg: f64| {
+            vec![MeasuredLegs { at: DVec3::new(20.0, 0.0, -5.0), on: Some(on), across: Some(across), angle_deg: Some(angle_deg) }]
+        };
+        let two = legs(Some(0.4), None);
+        assert_eq!(two.fault(1.2, &built(1.2, 0.4000004, 18.43)), None);
+        let traded = two.fault(1.2, &built(0.4, 1.2, 71.57)).expect("traded legs are a fault");
+        assert!(traded.contains("measures 0.4000 mm on that face and 1.2000 mm across the edge, where 1.2 and 0.4 were asked"), "{traded}");
+        // A probe at half the size is held to half of both legs.
+        assert_eq!(two.fault(0.6, &built(0.6, 0.2, 18.43)), None);
+        let angled = legs(None, Some(30.0));
+        assert_eq!(angled.fault(1.2, &built(1.2, 0.6928, 30.0)), None);
+        let steep = angled.fault(1.2, &built(1.2, 2.0785, 60.0)).expect("another angle is a fault");
+        assert!(steep.contains("at 60.000° to it, where 1.2 mm at 30° were asked"), "{steep}");
+        let unmeasured = vec![MeasuredLegs { at: DVec3::ZERO, on: None, across: None, angle_deg: None }];
+        assert!(two.fault(1.2, &unmeasured).expect("no rail is a fault").contains("cannot be measured"));
+    }
+
     /// Written cut-then-chamfer, built chamfer-then-cut: the chamfer's reach
     /// meets the pocket, so the box is chamfered first and the pocket cut
     /// through it. The kernel's own chamfer of the cut tray is the self-
@@ -8232,7 +8606,7 @@ mod tests {
         let target = EdgeTarget::Edges { selector: EdgeSelector::Directional("<Z".to_owned()), expect: None };
         let selected = select_edge_target(&tray, &target, &EdgeLineage::default(), 4, "tray").unwrap();
         assert_eq!(selected.report.edges, 4);
-        let err = apply_treatment(None, 4, "tray", TreatmentKind::Chamfer(5.41), BuiltShape::untracked(tray), &selected)
+        let err = apply_treatment(None, 4, "tray", TreatmentKind::Chamfer(5.41, None), BuiltShape::untracked(tray), &selected)
             .err()
             .map(|e| format!("{e:#}"))
             .expect("the kernel's own chamfer is refused");

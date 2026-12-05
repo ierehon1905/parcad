@@ -955,6 +955,17 @@ pub struct Treatment {
     /// Radius for a fillet, distance for a chamfer. The authored parameter, not
     /// a measurement: what the treatment did is `inspect_edge_target`'s answer.
     pub amount_mm: f64,
+    /// For a chamfer with unequal legs, the face `amount_mm` lies on, as the
+    /// script names it: `"-z"`, or `{ on: "lip" }`. Both legs were measured
+    /// on the built solid before the part was returned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face: Option<String>,
+    /// With `face`: the distance on each edge's other face.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_mm: Option<f64>,
+    /// With `face`, in place of `other_mm`: the bevel's angle to that face.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<f64>,
     /// `tangent` (G1) or `curvature` (G2), for a fillet. `.smooth()` and
     /// `.squircle()` are DSL spellings of a G2 fillet, so without this a caller
     /// that wrote one cannot tell its request survived.
@@ -1379,6 +1390,9 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                     node,
                     op: "fillet".to_string(),
                     amount_mm: *radius,
+                    face: None,
+                    other_mm: None,
+                    angle_deg: None,
                     continuity: Some(
                         match recipe.continuity {
                             parcad_core::graph::FilletContinuity::Tangent => "tangent",
@@ -1390,10 +1404,13 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                     edges: edges_of(node),
                     mixed_corners: mixed_at(node),
                 },
-                Op::Chamfer { distance, .. } => Treatment {
+                Op::Chamfer { distance, unequal, .. } => Treatment {
                     node,
                     op: "chamfer".to_string(),
                     amount_mm: *distance,
+                    face: unequal.as_ref().map(|legs| legs.face.written().trim_matches('"').to_owned()),
+                    other_mm: unequal.as_ref().and_then(|legs| legs.other),
+                    angle_deg: unequal.as_ref().and_then(|legs| legs.angle),
                     continuity: None,
                     before_cuts: before_cuts_of(node),
                     edges: edges_of(node),
@@ -1462,9 +1479,10 @@ impl FinishFinding {
         use parcad_occt::protocol::Uneven;
         let amount = round_mm(found.amount_mm);
         // A treatment as the script writes it; a round no fillet made was drawn in a section.
-        let worn = match found.treatment.as_str() {
-            "round" => format!("a {amount} mm round"),
-            op => format!("{op}({amount})"),
+        let worn = match (found.treatment.as_str(), &found.unequal) {
+            ("round", _) => format!("a {amount} mm round"),
+            (op, Some(legs)) => format!("{op}({amount}, {legs})"),
+            (op, None) => format!("{op}({amount})"),
         };
         let mm = |v: f64| (v * 10.0).round() / 10.0;
         match &found.found {
@@ -1862,6 +1880,7 @@ mod tests {
             body: None,
             treatment: treatment.into(),
             amount_mm: 6.0,
+            unequal: None,
             found: Uneven::SharpSibling {
                 alike,
                 treated: 4,
@@ -1886,10 +1905,17 @@ mod tests {
             "6 like edges (straight, 20 mm, inside corners turning 60°): 4 wear a 6 mm round, 2 are sharp. \
              If the sharp ones are meant, leave them; otherwise treat them like the others"
         );
+        let relief = FinishFinding::of(&UnevenFinish {
+            amount_mm: 1.2,
+            unequal: Some(r#"{ face: "-z", other: 0.4 }"#.into()),
+            ..sibling("chamfer", 5, true, 90.0)
+        });
+        assert!(relief.what.contains(r#"4 wear chamfer(1.2, { face: "-z", other: 0.4 }), 1 is sharp"#), "{}", relief.what);
         let ends = FinishFinding::of(&UnevenFinish {
             body: Some("key0".into()),
             treatment: "round".into(),
             amount_mm: 1.5,
+            unequal: None,
             found: Uneven::BlendEnds { blend_mm: 21.57, blend_at: [0.0; 3], ends_at: [-33.9686, -69.9376, 19.5884], sharp_mm: 34.569, pieces: 3 },
         });
         assert_eq!(

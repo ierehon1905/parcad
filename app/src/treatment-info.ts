@@ -33,6 +33,8 @@ export interface TreatmentNode {
   vertices?: unknown;
   expect?: { count: number };
   recipe?: { continuity?: string; corner?: string };
+  /** A chamfer's unequal legs: `distance` lies on `face`. */
+  unequal?: { face: string | { on: string }; other?: number; angle?: number };
 }
 
 /** One line of the tooltip: a label, a value, and how it should read. */
@@ -94,11 +96,18 @@ export function treatmentRows(
 ): InfoRow[] {
   const rows: InfoRow[] = [];
   const size = node.op === "chamfer" ? node.distance : node.radius;
+  const legs = node.op === "chamfer" ? node.unequal : undefined;
   if (size !== undefined) {
+    const face = typeof legs?.face === "string" ? `the ${legs.face} face` : legs ? `"${legs.face.on}"` : undefined;
     rows.push({
       label: node.op === "chamfer" ? "distance" : "radius",
-      value: `${size} mm`,
+      value: face ? `${size} mm on ${face}` : `${size} mm`,
     });
+  }
+  if (legs?.other !== undefined) {
+    rows.push({ label: "other face", value: `${legs.other} mm` });
+  } else if (legs?.angle !== undefined) {
+    rows.push({ label: "angle", value: `${legs.angle}° to that face` });
   }
 
   const selector = selectorText(node);
