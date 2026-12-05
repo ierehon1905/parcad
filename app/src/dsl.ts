@@ -4927,7 +4927,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   },
   {
     feature: "bridge-holes",
-    after: "0.0.36",
+    after: "0.0.37",
     what: "steps over the holes in a ceiling (.bridgeHoles())",
     uses: (n) => n.op === "bridge_holes",
   },
