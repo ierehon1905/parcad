@@ -3,6 +3,7 @@
 //!     cargo run -p parcad-eval                 # run everything
 //!     cargo run -p parcad-eval -- --case bracket
 //!     cargo run -p parcad-eval -- --update
+//!     cargo run -p parcad-eval -- --jobs 1     # one case at a time
 //!
 //! Two things it exists to catch, which nothing else here does:
 //!
@@ -42,11 +43,14 @@ const KERNEL: &str = "brep";
 struct Args {
     filter: Option<String>,
     update: bool,
+    /// How many cases run at once; half the machine's threads unless `--jobs` says.
+    jobs: usize,
 }
 
 fn parse_args() -> Result<Args> {
     let mut filter = None;
     let mut update = false;
+    let mut jobs = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
 
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -63,12 +67,17 @@ fn parse_args() -> Result<Args> {
                 eprintln!("--backend brep is the only kernel there is; the flag does nothing");
             }
             "--update" => update = true,
+            "--jobs" => {
+                let n = it.next().context("--jobs needs a number")?;
+                jobs = n.parse().ok().filter(|&j: &usize| j > 0).with_context(|| format!("--jobs {n:?}: give a whole number above zero"))?;
+            }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: parcad-eval [--case NAME] [--update]\n\
+                    "usage: parcad-eval [--case NAME] [--update] [--jobs N]\n\
                      \n\
                      Runs every case in eval/cases against the recorded measurements.\n\
-                     --update rewrites those measurements from what was observed."
+                     --update rewrites those measurements from what was observed.\n\
+                     --jobs N runs N cases at once (default: half the machine's threads)."
                 );
                 std::process::exit(0);
             }
@@ -76,7 +85,7 @@ fn parse_args() -> Result<Args> {
         }
     }
 
-    Ok(Args { filter, update })
+    Ok(Args { filter, update, jobs })
 }
 
 fn load_cases(root: &Path, filter: Option<&str>) -> Result<Vec<(PathBuf, Case)>> {
@@ -354,6 +363,135 @@ fn rebuild_suggestion(
     }
 }
 
+/// What one case contributed to the run's totals.
+enum Tally {
+    Passed,
+    Failed,
+    Skipped,
+    Known,
+    /// The case says nothing about the kernel, so it counts nowhere.
+    Silent,
+}
+
+/// One case's report, printed in corpus order whatever order it finished in.
+struct CaseRun {
+    out: String,
+    tally: Tally,
+    timing: Option<(String, std::time::Duration, std::time::Duration)>,
+    slow: bool,
+    rewrote: bool,
+    timed_out: bool,
+}
+
+fn run_case(root: &Path, path: &Path, mut case: Case, brep_note: Option<&str>, update: bool) -> Result<CaseRun> {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", case.name);
+    let _ = writeln!(out, "  {}", case.why);
+    let mut run = CaseRun { out: String::new(), tally: Tally::Silent, timing: None, slow: false, rewrote: false, timed_out: false };
+
+    let doc = match run::build_doc(root, &case.script) {
+        Ok(d) => d,
+        Err(e) => {
+            let message = format!("{e:#}");
+            let required = case.brep.as_ref().and_then(|b| b.refuses.as_ref()).filter(|r| r.kind == RefusalKind::Error);
+            match required.map(|r| case::check_refusal(r, RefusalKind::Error, &message)) {
+                Some(bad) if bad.is_empty() => {
+                    let _ = writeln!(out, "  {KERNEL:<9} ok    refused before the kernel, as required\n");
+                    run.tally = Tally::Passed;
+                }
+                Some(bad) => {
+                    let _ = writeln!(out, "  {KERNEL:<9} FAIL");
+                    for m in bad {
+                        let _ = writeln!(out, "            {:<14} {}", m.field, m.detail);
+                    }
+                    let _ = writeln!(out);
+                    run.tally = Tally::Failed;
+                }
+                None => {
+                    let _ = writeln!(out, "  FAIL  {message}\n");
+                    run.tally = Tally::Failed;
+                }
+            }
+            run.out = out;
+            return Ok(run);
+        }
+    };
+
+    let mut dirty = false;
+    // A case that says nothing about the part is not asserting that it
+    // builds. Silence is not a claim.
+    if let Some(expect) = case.brep.as_mut() {
+        if brep_note.is_some() {
+            let _ = writeln!(out, "  {KERNEL:<9} SKIP");
+            run.tally = Tally::Skipped;
+        } else {
+            let (verdict, recorded, spent) = evaluate(expect, &doc, update);
+            let allowed = budget(expect);
+            run.timing = Some((case.name.clone(), spent, allowed));
+            run.timed_out = spent >= allowed;
+            dirty |= recorded;
+            match verdict {
+                Verdict::Pass(s) => {
+                    let _ = writeln!(out, "  {KERNEL:<9} ok    {s}");
+                    run.tally = Tally::Passed;
+                }
+                Verdict::Updated(s) => {
+                    let _ = writeln!(out, "  {KERNEL:<9} UPDATED  {s}");
+                    run.tally = Tally::Passed;
+                }
+                Verdict::Fail(bad) => {
+                    let _ = writeln!(out, "  {KERNEL:<9} FAIL");
+                    for m in bad {
+                        let _ = writeln!(out, "            {:<14} {}", m.field, m.detail);
+                    }
+                    run.tally = Tally::Failed;
+                }
+                Verdict::Skipped(why) => {
+                    let _ = writeln!(out, "  {KERNEL:<9} SKIP  {why}");
+                    run.tally = Tally::Skipped;
+                }
+                Verdict::KnownDefect(reason, bad) => {
+                    let _ = writeln!(out, "  {KERNEL:<9} XFAIL {reason}");
+                    for m in bad {
+                        let _ = writeln!(out, "            {:<14} {}", m.field, m.detail);
+                    }
+                    run.tally = Tally::Known;
+                }
+                Verdict::Fixed(s) => {
+                    let _ = writeln!(
+                        out,
+                        "  {KERNEL:<9} FAIL  passed while still marked a known defect — \
+                         delete known_defect from the case"
+                    );
+                    let _ = writeln!(out, "            {s}");
+                    run.tally = Tally::Failed;
+                }
+            }
+            // A case that uses most of its budget passes until the day the
+            // machine is busy; say so while it still passes.
+            if spent > allowed / 2 {
+                let _ = writeln!(
+                    out,
+                    "  {KERNEL:<9} SLOW  {:.1} s of a {:.0} s budget: state a larger `timeout_s` in the case, or make the part cheaper",
+                    spent.as_secs_f64(),
+                    allowed.as_secs_f64()
+                );
+                run.slow = true;
+            }
+        }
+    }
+
+    if dirty {
+        let text = serde_json::to_string_pretty(&case)? + "\n";
+        std::fs::write(path, text).with_context(|| format!("rewriting {}", path.display()))?;
+        run.rewrote = true;
+    }
+    let _ = writeln!(out);
+    run.out = out;
+    Ok(run)
+}
+
 fn main() -> Result<()> {
     let args = parse_args()?;
     let root = repo_root();
@@ -380,115 +518,86 @@ fn main() -> Result<()> {
     let mut known = 0usize;
     let mut updated_files = 0usize;
     let mut slow = 0usize;
+    let mut rerun_alone = 0usize;
     let mut timings: Vec<(String, std::time::Duration, std::time::Duration)> = Vec::new();
+    let mut first_error = None;
 
-    for (path, mut case) in cases {
-        println!("{}", case.name);
-        println!("  {}", case.why);
+    // Cases share nothing but the worker pool, so `jobs` run at once. A case
+    // that hits its budget meanwhile is run again with every other case held
+    // back, and that run is its verdict: a timeout under the runner's own load
+    // says nothing about the part.
+    let jobs = args.jobs.min(cases.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let alone = std::sync::RwLock::new(());
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Result<CaseRun>, bool)>();
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            let tx = tx.clone();
+            let (cases, next, alone, root, brep_note) = (&cases, &next, &alone, &root, brep_note.as_deref());
+            s.spawn(move || loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((path, case)) = cases.get(i) else { break };
+                let shared = alone.read().unwrap_or_else(|e| e.into_inner());
+                let first = run_case(root, path, case.clone(), brep_note, args.update);
+                drop(shared);
+                let (result, again) = match first {
+                    Ok(run) if run.timed_out && jobs > 1 => {
+                        let _only = alone.write().unwrap_or_else(|e| e.into_inner());
+                        (run_case(root, path, case.clone(), brep_note, args.update), true)
+                    }
+                    other => (other, false),
+                };
+                if tx.send((i, result, again)).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx);
 
-        let doc = match run::build_doc(&root, &case.script) {
-            Ok(d) => d,
-            Err(e) => {
-                let message = format!("{e:#}");
-                let required = case.brep.as_ref().and_then(|b| b.refuses.as_ref()).filter(|r| r.kind == RefusalKind::Error);
-                match required.map(|r| case::check_refusal(r, RefusalKind::Error, &message)) {
-                    Some(bad) if bad.is_empty() => {
-                        println!("  {KERNEL:<9} ok    refused before the kernel, as required\n");
-                        passed += 1;
+        let mut pending = std::collections::BTreeMap::new();
+        let mut want = 0usize;
+        for (i, result, again) in rx {
+            pending.insert(i, (result, again));
+            while let Some((result, again)) = pending.remove(&want) {
+                want += 1;
+                let run = match result {
+                    Ok(run) => run,
+                    Err(e) => {
+                        first_error.get_or_insert(e);
+                        continue;
                     }
-                    Some(bad) => {
-                        println!("  {KERNEL:<9} FAIL");
-                        for m in bad {
-                            println!("            {:<14} {}", m.field, m.detail);
-                        }
-                        println!();
-                        failed += 1;
-                    }
-                    None => {
-                        println!("  FAIL  {message}\n");
-                        failed += 1;
-                    }
+                };
+                print!("{}", run.out);
+                if again {
+                    println!("  (timed out beside other cases; the verdict above is from a run on its own)\n");
+                    rerun_alone += 1;
                 }
-                continue;
-            }
-        };
-
-        let mut dirty = false;
-        // A case that says nothing about the part is not asserting that it
-        // builds. Silence is not a claim.
-        if let Some(expect) = case.brep.as_mut() {
-            if brep_note.is_some() {
-                println!("  {KERNEL:<9} SKIP");
-                skipped += 1;
-            } else {
-                let (verdict, recorded, spent) = evaluate(expect, &doc, args.update);
-                let allowed = budget(expect);
-                timings.push((case.name.clone(), spent, allowed));
-                dirty |= recorded;
-                match verdict {
-                    Verdict::Pass(s) => {
-                        println!("  {KERNEL:<9} ok    {s}");
-                        passed += 1;
-                    }
-                    Verdict::Updated(s) => {
-                        println!("  {KERNEL:<9} UPDATED  {s}");
-                        passed += 1;
-                    }
-                    Verdict::Fail(bad) => {
-                        println!("  {KERNEL:<9} FAIL");
-                        for m in bad {
-                            println!("            {:<14} {}", m.field, m.detail);
-                        }
-                        failed += 1;
-                    }
-                    Verdict::Skipped(why) => {
-                        println!("  {KERNEL:<9} SKIP  {why}");
-                        skipped += 1;
-                    }
-                    Verdict::KnownDefect(reason, bad) => {
-                        println!("  {KERNEL:<9} XFAIL {reason}");
-                        for m in bad {
-                            println!("            {:<14} {}", m.field, m.detail);
-                        }
-                        known += 1;
-                    }
-                    Verdict::Fixed(s) => {
-                        println!(
-                            "  {KERNEL:<9} FAIL  passed while still marked a known defect — \
-                             delete known_defect from the case"
-                        );
-                        println!("            {s}");
-                        failed += 1;
-                    }
+                match run.tally {
+                    Tally::Passed => passed += 1,
+                    Tally::Failed => failed += 1,
+                    Tally::Skipped => skipped += 1,
+                    Tally::Known => known += 1,
+                    Tally::Silent => {}
                 }
-                // A case that uses most of its budget passes until the day the
-                // machine is busy; say so while it still passes.
-                if spent > allowed / 2 {
-                    println!(
-                        "  {KERNEL:<9} SLOW  {:.1} s of a {:.0} s budget: state a larger `timeout_s` in the case, or make the part cheaper",
-                        spent.as_secs_f64(),
-                        allowed.as_secs_f64()
-                    );
-                    slow += 1;
-                }
+                slow += usize::from(run.slow);
+                updated_files += usize::from(run.rewrote);
+                timings.extend(run.timing);
             }
         }
-
-        if dirty {
-            let text = serde_json::to_string_pretty(&case)? + "\n";
-            std::fs::write(&path, text)
-                .with_context(|| format!("rewriting {}", path.display()))?;
-            updated_files += 1;
-        }
-        println!();
+    });
+    if let Some(e) = first_error {
+        return Err(e);
     }
 
     println!("{passed} passed, {failed} failed, {skipped} skipped, {known} known defect(s)");
+    if rerun_alone > 0 {
+        println!("{rerun_alone} case(s) timed out beside others and were judged on a run of their own");
+    }
     if slow > 0 {
         println!("{slow} case(s) used over half their kernel budget — see SLOW above");
     }
     timings.sort_by(|a, b| (b.1.as_secs_f64() / b.2.as_secs_f64()).total_cmp(&(a.1.as_secs_f64() / a.2.as_secs_f64())));
-    println!("nearest their kernel budget:");
+    println!("nearest their kernel budget, {jobs} case(s) at a time:");
     for (name, spent, allowed) in timings.iter().take(10) {
         println!("  {:>6.1} s of {:>4.0} s  {name}", spent.as_secs_f64(), allowed.as_secs_f64());
     }
