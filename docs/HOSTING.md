@@ -532,13 +532,23 @@ be done from this repository.
 
 ### The release and its image
 
-`publish.yml` runs when a release is published and builds
-`ghcr.io/ierehon1905/parcad:<version>` (and `latest`) from that release's
-Linux archive, checksum-verified by `packaging/docker/Dockerfile`, puts one
-account through it with `packaging/docker/smoke.sh` — token, handshake, build,
-export, the signed url fetched back — and pushes it with the workflow's own
-token. 0.0.14 is the first release that carries `--hosted`; an image built
-from 0.0.13 refuses to start and says so.
+On a `v<version>` tag, `release.yml`'s `image` job waits only for the Linux
+build. It builds `ghcr.io/ierehon1905/parcad:<version>` from that build's
+archive, the same file the draft will carry. The Dockerfile gets it as
+`PARCAD_SOURCE=local`, because a draft's files have no download URL yet. The
+job then puts one account through the image with `packaging/docker/smoke.sh`
+(token, handshake, build, export, the signed url fetched back) and pushes it
+with the workflow's own token. That is about 40 minutes after the tag, where
+the draft waits up to 75 for the macOS and Windows builds. So a fix reaches the
+box (`PARCAD_VERSION` in `/srv/parcad/.env`, then `docker compose pull &&
+docker compose up -d`) before the release is read or published.
+
+`latest` moves only when the release is published: `publish.yml` then copies
+`<version>`'s manifest to `latest`, without rebuilding, so `latest` is the very
+image that was tested and an abandoned tag never becomes it. If the tag's
+image job failed, `publish.yml` stops and says to re-run that job first.
+0.0.14 is the first release that carries `--hosted`; an image built from
+0.0.13 refuses to start and says so.
 
 **Click, once:** the first push makes a *private* package. Make it public at
 github.com/users/ierehon1905/packages/container/parcad/settings, *Change
@@ -646,7 +656,7 @@ packaging/docker/smoke.sh https://cad.example.com "$TOKEN"
 | tunnel token | Cloudflare, at tunnel creation | Hetzner's *Cloud config* (the server's metadata), then `/etc/cloudflared/tunnel.env`, root only | you, once, in the dashboard |
 | account token | `parcad-token` on the box | its hash in `/srv/parcad/tokens`; the token in the client's own secret store | you, once, on stdout |
 | link secret | the host, first start | `/data/link-secret` on the volume | nobody |
-| GitHub | — | none: `publish.yml` pushes with the workflow's token | — |
+| GitHub | — | none: `release.yml` and `publish.yml` push with the workflow's token | — |
 
 Rotating: a new tunnel token is a new `tunnel.env` and `systemctl restart
 cloudflared`; a revoked account is its line deleted from the tokens file and

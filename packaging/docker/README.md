@@ -11,8 +11,9 @@ how the image is run.
 ## Build
 
 The published image is `ghcr.io/ierehon1905/parcad:<version>`, built by
-`publish.yml` when a release is published, from that release's archive. To
-build the same thing here:
+`release.yml` from a tag's Linux archive as soon as that build passes, before
+the release is published; `latest` follows when it is. To build the same thing
+from a published release here:
 
 ```bash
 docker build --platform linux/amd64 -t parcad:0.0.14 --build-arg PARCAD_VERSION=0.0.14 packaging/docker
@@ -123,7 +124,7 @@ send a bearer, and the window has nothing to show a caller that is a service.
 the container either. `smoke.sh <base url> <token>` beside this file is the
 shell's way in: the health block, the MCP handshake, a build of the bracket,
 an export, and its signed url fetched back with no bearer, each step with its
-status and time — the check `publish.yml` runs on every image and the one to
+status and time — the check `release.yml` runs on every image and the one to
 run against a box; `--hold N` adds a build that takes N seconds, which is how
 a proxy's response timeout is measured.
 

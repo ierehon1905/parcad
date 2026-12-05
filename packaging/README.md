@@ -13,7 +13,7 @@ one costs something every release.
 | Claude Code / Codex plugin | `plugin/` | the repository itself; see `plugin/README.md` | none |
 | Claude Desktop extension | `mcpb/manifest.json` | `release.yml` packs it per platform | none |
 | the desktop app's updater | `updater-manifest.py` | `release.yml`'s draft job signs each bundle and attaches `latest.json` | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
-| the hosted server's image, `ghcr.io/ierehon1905/parcad` | `docker/` | `publish.yml` builds it from the release's Linux archive and pushes the version and `latest` | none: the workflow's own token; the package is made public once, by hand |
+| the hosted server's image, `ghcr.io/ierehon1905/parcad` | `docker/` | `release.yml` builds `<version>` from the tag's Linux archive and pushes it once that build passes, before the draft exists; `publish.yml` points `latest` at it | none: the workflow's own token; the package is made public once, by hand |
 
 ## Templates
 
@@ -99,11 +99,16 @@ the steps. 0.0.14 is the first release that carries `--hosted`.
 1. Bump the version everywhere; `packaging_manifests_carry_the_crate_version`
    fails until `mcpb/manifest.json` and the plugin manifests carry it.
 2. Tag `v<version>`; `release.yml` drafts the release with every platform's files.
+   The image `ghcr.io/ierehon1905/parcad:<version>` is pushed as soon as the
+   Linux build passes (about 40 minutes in, against 75 for the draft), so the
+   box can take the fix before the release is published. Tagging is therefore
+   what ships the image; only `latest` waits for step 4.
 3. On the Mac with the Developer ID, `tools/sign-mac-release.sh v<version>`.
    The draft's notes say the Mac app is notarised; until this runs, it is not.
-4. Read the draft, then publish it. `publish.yml` runs on that publish.
-   A channel whose secret is missing skips with a notice and leaves its rendered
-   manifest in the run's `manifests` artifact.
+4. Read the draft, then publish it. `publish.yml` runs on that publish and
+   points the image's `latest` at `<version>`. A channel whose secret is missing
+   skips with a notice and leaves its rendered manifest in the run's `manifests`
+   artifact.
 
 To check a release's manifests without sending anything:
 

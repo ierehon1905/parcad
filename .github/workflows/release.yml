@@ -13,6 +13,10 @@
 #
 # The sidecar is named for the host triple (tools/build-worker.sh), so each
 # target has to build on its own runner.
+#
+# One exception: the hosted server's image, ghcr.io/ierehon1905/parcad:<version>,
+# is pushed once the Linux build passes (the image job), so for the image the tag
+# is the decision. `latest` still waits for the publish (publish.yml).
 name: release
 
 on:
@@ -39,11 +43,6 @@ jobs:
             # over AppleScript to lay out the disk image window, which has no
             # session to talk to on a headless runner.
             bundles: app
-          # 22.04 rather than latest: an AppImage and a .deb run on the glibc they
-          # were linked against and newer, so the oldest runner reaches furthest.
-          - runner: ubuntu-22.04
-            triple: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
           - runner: windows-2022
             triple: x86_64-pc-windows-msvc
             bundles: msi,nsis
@@ -52,10 +51,10 @@ jobs:
     # 3-vCPU runner. Generous on purpose; it is here so a hung cmake cannot burn
     # a runner for six hours.
     timeout-minutes: 240
-    env:
+    env: &bundle-env
       # linuxdeploy is itself an AppImage, and a runner has no FUSE to mount it.
       APPIMAGE_EXTRACT_AND_RUN: '1'
-    steps:
+    steps: &bundle-steps
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: oven-sh/setup-bun@v2
@@ -292,12 +291,86 @@ jobs:
           name: parcad-${{ matrix.triple }}
           path: dist/*
 
+  # bundle's steps for Linux alone: `needs` cannot wait on one leg of a matrix.
+  bundle-linux:
+    strategy:
+      matrix:
+        include:
+          # 22.04 rather than latest: an AppImage and a .deb run on the glibc they
+          # were linked against and newer, so the oldest runner reaches furthest.
+          - runner: ubuntu-22.04
+            triple: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    env: *bundle-env
+    steps: *bundle-steps
+
+  # The hosted server's image (packaging/docker) from the Linux archive the draft
+  # will carry, as `<version>` only; publish.yml moves `latest` onto it.
+  image:
+    needs: bundle-linux
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    # Here, not in bundle-linux, so no build script holds packages:write.
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/docker
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: parcad-x86_64-unknown-linux-gnu
+          path: dist
+
+      # PARCAD_SOURCE=local: a draft's files have no download URL until it is published.
+      - name: Build the image from the Linux archive
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          asset=parcad-cli-x86_64-unknown-linux-gnu
+          sha256sum "dist/$asset.tar.gz"
+          mkdir unpacked
+          tar -xzf "dist/$asset.tar.gz" -C unpacked
+          docker build --build-arg PARCAD_SOURCE=local --build-arg "PARCAD_VERSION=$version" \
+            --build-context "archive=unpacked/$asset" -t "$image:$version" packaging/docker
+          docker run --rm --entrypoint parcad "$image:$version" --version | grep -F "$version"
+
+      # Every hosted path once, on the image that will be pushed: a token
+      # minted by the image's own parcad, the host up, a build, an export and
+      # its signed url fetched back with no bearer.
+      - name: Put an account through it
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          # Minted as root inside the image, then handed to the image's own user,
+          # who reads the file when the host starts.
+          mkdir -p smoke
+          token=$(docker run --rm --user 0 -v "$PWD/smoke:/work" --entrypoint bash "$IMAGE:$version" \
+                    -c 'parcad token new ci --tokens /work/tokens 2>/dev/null && chown 10001 /work/tokens')
+          docker run -d --name parcad -p 127.0.0.1:4242:4242 -e PARCAD_PUBLIC_HOST=http://127.0.0.1:4242 \
+            -v "$PWD/smoke/tokens:/etc/parcad/tokens:ro" "$IMAGE:$version"
+          for _ in $(seq 30); do curl -fs http://127.0.0.1:4242/api/health >/dev/null && break; sleep 1; done
+          packaging/docker/smoke.sh http://127.0.0.1:4242 "$token" || { docker logs parcad; exit 1; }
+          docker rm -f parcad >/dev/null
+
+      - name: Push it
+        run: |
+          set -euo pipefail
+          echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}"
+
   # Only a tag makes a release. A manual run is a build test: it still produces
   # the same artefacts, downloadable from the run's summary page, but leaves no
   # release behind — there is no version for one to be about.
   # The only job that sees the updater's signing key, and it runs no project code.
   draft:
-    needs: bundle
+    needs: [bundle, bundle-linux]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
