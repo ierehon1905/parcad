@@ -2322,11 +2322,27 @@ One trial of the 32 wrote a `brief`, which the same description asks for
 in the middle of a sentence and the reply asks for after the build: in a
 task that ends on its first build, neither place is acted on.
 
-Not measured: the rest of the instructions on the same routes (one script
-then `edit_part`, selectors by intent, read before you write); a `feature`
-or motion check, which the sentence in the description does not show; a
-subagent itself, whose own prompt differs from the session's the proxy
-stands in for.
+**The other rules, the same night, same model and arms.** Each case run
+with the instructions and behind the proxy:
+
+| rule in the instructions | case | with | without |
+|---|---|---|---|
+| select edges by intent | `round-only-the-seam` | 7 of 8 | 8 of 8 |
+| one script, then `edit_part` | `change-one-dimension` | 6 of 8 | 7 of 8 |
+| checks, where the number is a feature's place | `notch-from-the-request` | 7 of 8 | 2 of 8 |
+
+Two rules lose nothing without the instructions: the tool descriptions
+and the docs already carry them, and they stay where they are. The checks
+rule is the one that is lost, and the sentence in the description showed
+only a size and a hole count where the instructions also show a `feature`
+and a motion check. With the description carrying the instructions'
+examples whole, the notch without instructions is 4 of 8 SOUND and six of
+eight write checks of some kind where three did; the plate stays 7 of 8.
+At eight trials that gain is inside the noise.
+
+Not measured: a request whose numbers match no example in either text,
+which is what both cases' numbers do; a subagent itself, whose own prompt
+differs from the session's the proxy stands in for.
 
 ## Suggested order
 

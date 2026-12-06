@@ -237,7 +237,9 @@ evidence for parcad.
   written as `checks`, went from 8 of 8 to 0 of 8 without them and back to
   7 of 8 once it opened `evaluate_part`'s description. `brief`, asked for
   mid-sentence in that description and again in the reply, was written by
-  1 of 32. docs/PERCEPTION.md §32.
+  1 of 32. Selecting edges by intent and editing in place lost nothing
+  without the instructions (8 of 8 and 7 of 8): measure which rule is lost
+  before repeating it. docs/PERCEPTION.md §32.
 
 - **What still reads wrong.** With `offset` refused and the meant field
   named, the thinking arm's route is unchanged at 0/3 by `input` — it never
