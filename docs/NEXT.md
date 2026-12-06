@@ -640,6 +640,38 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
 
+### Left from ParCAD web's sign-in (2026-12-06)
+
+- **The hosted server still tells a model it shares no screen.** `HOSTED` in
+  `mcp.rs` says so, and has the model save and `open_project` to show a part.
+  A user with ParCAD web signed in has a window on the same account and the
+  same live session, so `set_script` reaches their screen. The host knows when
+  a window is watching (`session/shown`). Say so in the instructions only
+  after a field run shows a model reads it: before and after, both arms.
+- **Only the open part comes along.** Signing in carries the part on screen
+  into the account. The browser's other parts stay behind until the visitor
+  signs out; a "bring the rest" would read them from the tab's own host,
+  which a signed-in page does not load today.
+- **Nothing drives the page through a sign-in automatically.** `account.ts`
+  has its units and the edge its test against a real host; the whole path
+  (site, edge, host) was walked by hand. A test of it needs the WebAssembly
+  modules built, which only `web.yml` does today.
+- **No offer during a slow build.** A line pointing at the desktop app while
+  a part builds was designed and left out: it belongs beside real progress
+  and a way to stop the build, which the window does not have yet, and
+  without them it is a pitch that interrupts work. The titlebar already
+  carries "Get the app". Build the progress first.
+- **No offer in the export menu.** A fourth row there ("keep it in your
+  account") was considered. Three places already offer the account; add this
+  one only if those three turn out not to be seen.
+- **Whether anyone takes the offers is not measured.** The hosted daily
+  totals count calls by tool and `/api` as one. Counting first sign-ins from
+  the page, by which offer opened the panel, would say which of the three
+  earns its place; it needs a line in the privacy notice first.
+- **The panel promises no speed, on purpose.** Signed in, a part builds on the
+  hosted box, which is several times slower than the tab on a many-body part.
+  Revisit the copy when the box changes.
+
 ### Left from the stated overhang angle (2026-12-06)
 
 **A bed-edge relief is flagged like any overhang.** A part's bottom edge

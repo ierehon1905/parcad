@@ -7,6 +7,8 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig(({ mode }) => {
   const web = mode === "web";
+  // ParCAD web is served at https://parcad.dev/app/; the landing page (site/) has the root.
+  const base = web ? (process.env.PARCAD_WEB_BASE ?? "/app/") : "/";
   return {
     // Tailwind v4 as a Vite plugin: no PostCSS pipeline and no config file. The
     // design tokens live in `src/style.css`'s `@theme` block, which is also where
@@ -16,9 +18,8 @@ export default defineConfig(({ mode }) => {
     // model that has never seen this repository already knows, at a tenth of the
     // weight. `@preact/signals` carries the state the whole window shares — see
     // src/state.ts for why that is signals and not component state.
-    plugins: [preact(), tailwindcss(), ...(web ? [kernel(), shareCard()] : [])],
-    // ParCAD web is served at https://parcad.dev/app/; the landing page (site/) has the root.
-    base: web ? (process.env.PARCAD_WEB_BASE ?? "/app/") : "/",
+    plugins: [preact(), tailwindcss(), ...(web ? [kernel(), shareCard(), accountClient(base)] : [])],
+    base,
     // Tauri drives the dev server on a fixed port and fails loudly rather than
     // silently moving if it is taken.
     clearScreen: false,
@@ -81,6 +82,34 @@ function shareCard(): Plugin {
         meta("name", "twitter:card", "summary_large_image"),
       ],
     }),
+  };
+}
+
+/**
+ * The name ParCAD web signs in under on a hosted ParCAD: an OAuth client
+ * metadata document, which the server fetches from the address that is the
+ * client's id and holds every sign-in to. `app/src/account.ts` names this file;
+ * the edge's `BROWSER_CLIENTS` lists its address (edge/wrangler.toml). Written
+ * only for a site built with somewhere to sign in.
+ */
+function accountClient(base: string): Plugin {
+  const home = new URL(base, process.env.PARCAD_WEB_ORIGIN ?? "https://parcad.dev").href;
+  return {
+    name: "parcad-account-client",
+    generateBundle() {
+      if (!process.env.VITE_PARCAD_ACCOUNT) return;
+      const document = {
+        client_id: `${home}oauth-client.json`,
+        client_name: "ParCAD web",
+        client_uri: home,
+        logo_uri: `${home}icon-192.png`,
+        redirect_uris: [home],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      };
+      this.emitFile({ type: "asset", fileName: "oauth-client.json", source: `${JSON.stringify(document, null, 2)}\n` });
+    },
   };
 }
 

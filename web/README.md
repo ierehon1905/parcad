@@ -134,8 +134,8 @@ own MCP tools on this tab — reading and editing what is on screen, saving
 parts, exporting files to the visitor's downloads, and, in a client that speaks
 MCP Apps, showing the part in 3D.
 
-**A visitor cannot** keep parts as files or see them anywhere but that browser,
-give a heavy part more than 60 s unless an agent asks for up to 600, reach the
+**A visitor cannot** keep parts as files or, without signing in ("Signing in",
+below), see them anywhere but that browser, give a heavy part more than 60 s unless an agent asks for up to 600, reach the
 tab from an agent while the tab is closed, or run two shared windows on one
 session: the session lives in the tab, and a reload starts it again (a client
 re-initialises on the 404 it then gets). Scripts the visitor types run in the
@@ -145,6 +145,70 @@ QuickJS sandbox, never in the page.
 Parts the kernel-only page kept in IndexedDB (`parcad-playground`) move into
 the new folder on the first visit, with titles, thumbnails, and the seed parts
 the visitor had deleted staying deleted.
+
+## Signing in
+
+A site built with `VITE_PARCAD_ACCOUNT` naming a hosted ParCAD
+(`https://mcp.parcad.dev`) offers a sign-in, and a tab that has signed in is the
+window of that account: it lists, opens, builds, saves and exports the parts an
+agent builds through the hosted server, from any browser. Nothing changes for a
+visitor who does not sign in, and the parts a tab keeps in its browser stay
+there and come back when the visitor signs out.
+
+- **The page is an OAuth public client of the server's edge** (`edge/`,
+  `app/src/account.ts`): it reads the server's metadata, signs in by
+  authorization code with PKCE for the resource `/mcp`, and keeps the access
+  and refresh tokens in that browser's `localStorage`. Where the server reads
+  client metadata documents the page names itself by `oauth-client.json`,
+  which the build writes beside `index.html`; on a loopback server it
+  registers once instead.
+- **The token opens the routes behind the window at `/mcp/api/<route>`**,
+  which the edge forwards to the host's `/api/<route>` as the account. Under
+  `/mcp` because a token is bound to that resource and what is below it.
+- **Signed in, the host is the server.** The tab downloads no kernel, opens no
+  relay link, and builds on the hosted box under the account's limits
+  (docs/HOSTING.md, "Limits"). The window therefore builds what the visitor
+  opens or edits and draws no thumbnail it would have to build for
+  (`backend.buildsAreCounted`).
+- **The list says what the server will do.** Its foot names the account, an
+  example the server gives every account is marked, and a part of the
+  account's own carries the day it is deleted unless used.
+- **The open part comes along.** A sign-in takes the part on screen with it
+  (`backend.broughtPart`): a part of the browser's is created in the account
+  under a free name, unless the account already holds that very script, and
+  the page opens it. A sign-in that ended brings back what was typed and not
+  saved, into the same part.
+- **An account is offered where the visitor has just done something it
+  answers, and nowhere on its own.** Under the part's name after a save
+  ("Saved in this browser only"), until the next edit; in the agent panel,
+  beside the link to the tab, as the place an agent builds with no tab kept
+  open; and as one quiet line at the foot of the parts list. Each opens the
+  account panel (`ui/account.tsx`), which is the only place a sign-in
+  starts. Nothing pops up, and nothing is asked twice.
+- **Signed in, the panel gives the address an agent connects to**, with a
+  button that copies it.
+- **Signing in and out load the page again**, so the panel offers to save the
+  open part first. `app/src/backend.ts` reads the sign-in once, as the page
+  loads, and every call of that page goes to one host.
+
+Deploy the edge before a site that signs in: an older edge answers
+`/mcp/api/…` with the host's 404. The site's address is in two places that
+must agree: `PARCAD_WEB_ORIGIN` and `PARCAD_WEB_BASE` when the site is built
+(`https://parcad.dev` and `/app/` unless set), and the edge's
+`BROWSER_CLIENTS` (`edge/wrangler.toml`).
+
+To try it on one machine: a hosted host, the edge in front of it with the
+test sign-in, and the site pointed at the edge. `$K` holds an Ed25519 pair as
+`edge/README.md`, "To deploy", describes it (`edge.key`, `edge.pub`).
+
+```bash
+parcad token new operator --tokens $K/tokens
+parcad serve --hosted --tokens $K/tokens --tenants-dir $K/tenants --port 4398 \
+  --public-host http://127.0.0.1:8788 --edge-key $K/edge.pub --edge-origin http://127.0.0.1:4398
+(cd edge && bun x wrangler dev --port 8788 --ip 127.0.0.1 --var TEST_SIGN_IN:1 \
+  --var PUBLIC_HOST:http://127.0.0.1:8788 --var ORIGIN:http://127.0.0.1:4398 --var EDGE_KEY:$(cat $K/edge.key))
+(cd app && VITE_PARCAD_ACCOUNT=http://127.0.0.1:8788 bun x vite --mode web)
+```
 
 ## What had to change for WebAssembly
 

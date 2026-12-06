@@ -29,6 +29,7 @@ import { useEffect, useRef } from "preact/hooks";
 import * as backend from "../backend";
 import * as engine from "../engine";
 import {
+  day,
   flatten,
   folderPaths,
   freePath,
@@ -201,11 +202,16 @@ export function ProjectBrowser() {
           class="overflow-hidden text-ellipsis whitespace-nowrap font-mono"
           {...tip({
             title: "Where the parts are",
-            text: "The app and parcad serve keep every part as a file in one folder, which you and any agent on MCP read and write too. ParCAD web has no folder and no MCP: its parts stay in that browser.",
+            text: "The app and parcad serve keep every part as a file in one folder, which you and any agent on MCP read and write too. ParCAD web has no folder and no MCP: its parts stay in that browser, or, signed in, in your account on the server your AI builds through.",
           })}
         >
           {projects?.directory ?? ""}
         </span>
+        {backend.accountDoor && !backend.accountDoor.signedIn && (
+          <button type="button" class="self-start text-accent cursor-pointer hover:underline" onClick={() => (S.accountPanel.value = true)}>
+            Sign in to open them anywhere
+          </button>
+        )}
       </footer>
 
       {menu.value && (
@@ -363,6 +369,33 @@ function Card({
                   })}
                 >
                   .js
+                </Chip>
+              </>
+            )}
+            {part.shipped && (
+              <>
+                {" "}
+                <Chip
+                  {...tip({
+                    title: "An example",
+                    text: "One of the parts every account starts with. Saving it makes a copy of your own, and the example stays as it is.",
+                  })}
+                >
+                  example
+                </Chip>
+              </>
+            )}
+            {part.expires && (
+              <>
+                {" "}
+                <Chip
+                  variant="note"
+                  {...tip({
+                    title: `Kept until ${day(part.expires)}`,
+                    text: "The server deletes a part of your account that nothing has opened, built or saved for a while. Using the part moves the day on. Export what you want to keep.",
+                  })}
+                >
+                  until {day(part.expires)}
                 </Chip>
               </>
             )}

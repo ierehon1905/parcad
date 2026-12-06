@@ -11,10 +11,11 @@
 import { useSignal } from "@preact/signals";
 import { useRef } from "preact/hooks";
 
-import type { AgentLink as Link, McpStatus } from "../backend";
+import { accountDoor, type AgentLink as Link, type McpStatus } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
 import { Button } from "./components/Button";
+import { Copyable } from "./components/Copyable";
 import { Glass } from "./components/Glass";
 import { Icon } from "./icons";
 import { tip } from "./tooltip";
@@ -119,7 +120,10 @@ function Panel() {
       {!engine.RELAY ? (
         <p class="m-0 text-bad">This build of ParCAD web has no relay to open a link through.</p>
       ) : link.kind === "off" ? (
-        <Offer />
+        <>
+          <Offer />
+          {accountDoor && <InAccount host={accountDoor.host} />}
+        </>
       ) : link.kind === "connecting" ? (
         <p class="m-0 flex items-center gap-2">
           <Spark tone={TONE.busy} /> Opening a link…
@@ -155,6 +159,27 @@ function Offer() {
         The link goes through {new URL(engine.RELAY!).host}, which passes messages between your AI and this tab and
         keeps none of them.
       </p>
+    </div>
+  );
+}
+
+/** The other place an agent can build: the account, which needs no tab. */
+function InAccount({ host }: { host: string }) {
+  return (
+    <div class="flex flex-col gap-2 pt-3 border-t border-line">
+      <p class="m-0 leading-[1.5]">
+        Or let it build in your account on {host}. There is no tab to keep open, and what it builds opens here on any
+        device.
+      </p>
+      <Button
+        layout="self-start"
+        onClick={() => {
+          S.agentPanel.value = false;
+          S.accountPanel.value = true;
+        }}
+      >
+        Use my account
+      </Button>
     </div>
   );
 }
@@ -273,31 +298,6 @@ function Step({ text, children }: { text: preact.ComponentChildren; children: pr
   );
 }
 
-function Copyable({ text }: { text: string }) {
-  const copied = useSignal(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      copied.value = true;
-      window.setTimeout(() => (copied.value = false), 1500);
-    } catch {
-      // No clipboard permission: the text is on screen to select by hand.
-    }
-  };
-  return (
-    <div class="flex items-stretch gap-1.5">
-      <code
-        class="flex-1 min-w-0 px-2 py-1.5 bg-well border border-line rounded-md font-mono text-tiny text-ink
-               [overflow-wrap:anywhere] select-all leading-[1.45]"
-      >
-        {text}
-      </code>
-      <Button variant={copied.value ? "default" : "primary"} layout="shrink-0 self-start" onClick={copy}>
-        {copied.value ? "Copied" : "Copy"}
-      </Button>
-    </div>
-  );
-}
 
 function Spark({ tone, pulse }: { tone: string; pulse?: boolean }) {
   return (

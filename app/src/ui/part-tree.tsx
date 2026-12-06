@@ -85,6 +85,15 @@ export function PartTree() {
             {snapshot.size.map((d) => fmt(d)).join(" × ")} mm
           </p>
         )}
+        {/* Answers a save, where the part is named, and stays until the next edit: the titlebar's line is gone with the next build. */}
+        {S.savedHereOnly.value && !S.isDirty.value && (
+          <p class="m-0 mt-1.5 text-small text-ink-dim">
+            Saved in this browser only.{" "}
+            <button type="button" class="text-accent cursor-pointer hover:underline" onClick={() => (S.accountPanel.value = true)}>
+              Keep it in your account
+            </button>
+          </p>
+        )}
       </header>
 
       {!snapshot ? (

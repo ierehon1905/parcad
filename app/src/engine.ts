@@ -23,7 +23,7 @@ import { setTreatmentHover } from "./editor-marks";
 import { verticesFromEdges } from "./entities";
 import { formatSource } from "./format";
 import { stackLines } from "./provenance";
-import { describeProjects, label as projectLabel, partAt } from "./projects";
+import { describeProjects, label as projectLabel, partAt, sourceOf } from "./projects";
 import { instrumentTreatmentCalls, sourceOffset, treatmentAtCursor, treatmentCallRange } from "./source-link";
 import { shortestUniqueSelector } from "./shortest-selector";
 import * as S from "./state";
@@ -399,12 +399,6 @@ let drawings = 0;
 /** The build the viewport is drawing of a saved part, and the script it came from. */
 let held: { geometry: Geometry; bounds: S.Bounds; source: string; path: string } | undefined;
 
-/** `service::script_sha256`: what a listing calls a part's `source`. */
-async function scriptDigest(script: string): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script));
-  return Array.from(new Uint8Array(hash).slice(0, 6), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 /**
  * The viewport's own build of `path`, when it is of exactly the script whose
  * digest is `source`: the open part's thumbnail is then a picture of what is
@@ -414,7 +408,7 @@ async function scriptDigest(script: string): Promise<string> {
 export async function heldBuild(path: string, source: string): Promise<{ geometry: Geometry; bounds: S.Bounds } | undefined> {
   const build = held;
   if (!build || build.path !== path) return undefined;
-  const digest = await scriptDigest(build.source).catch(() => undefined);
+  const digest = await sourceOf(build.source).catch(() => undefined);
   return digest === source ? build : undefined;
 }
 
@@ -838,6 +832,7 @@ export function titleFor(path: string): string {
  * still reloaded, because there the dispatch is the point.
  */
 export async function openProject(path: string) {
+  if (path !== S.openPath.value) S.savedHereOnly.value = false;
   const source = await backend.readProject(path);
   const editor = S.editor();
   if (path === S.openPath.value && editor.state.doc.toString() === source) {
@@ -893,6 +888,7 @@ export async function saveOpenPart() {
     if (S.openPath.value === path) S.savedSource.value = source;
     await reloadProjects();
     S.setStatus(clean ? "saved" : "saved — description left as it was");
+    S.savedHereOnly.value = backend.accountDoor !== null && !backend.accountDoor.signedIn;
   } catch (e) {
     showError(e);
     S.setStatus("could not save", "failed");
@@ -1242,10 +1238,19 @@ function differingSpan(current: string, next: string) {
  * empty document would report "the script must return a shape", which is true
  * and useless as a first impression.
  */
+/** The open part as the editor holds it, saved or not: what a sign-in takes along. */
+export function typedPart(): { name: string; script: string } | undefined {
+  const name = S.openPath.peek();
+  return name ? { name, script: S.editor().state.doc.toString() } : undefined;
+}
+
 export async function start() {
   S.setStatus("loading projects", "busy");
   let projects;
+  let brought: backend.Brought | undefined;
+  let notBrought: unknown;
   try {
+    brought = await backend.broughtPart().catch((e) => void (notBrought = e));
     projects = await reloadProjects();
   } catch (e) {
     showError(e);
@@ -1268,13 +1273,22 @@ export async function start() {
   // its own default would push that name and move every other window off it.
   const session = await backend.getSession().catch(() => undefined);
   const current = projects.parts.some((part) => part.path === session?.name);
-  await openProject(current && session?.name ? session.name : projects.initial);
-  if (current && session) {
-    sessionRevision = session.revision;
-    const editor = S.editor();
-    if (editor.state.doc.toString() !== session.script) {
-      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: session.script } });
+  // A part that came through a sign-in is what its owner is waiting to see, ahead of what the session last showed.
+  const arrived = brought && projects.parts.some((part) => part.path === brought.path) ? brought : undefined;
+  const opened = arrived?.path ?? (current && session?.name ? session.name : projects.initial);
+  await openProject(opened);
+  const editor = S.editor();
+  const type = (script: string) => {
+    if (editor.state.doc.toString() !== script) {
+      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: script } });
     }
+  };
+  if (current && session && session.name === opened) {
+    sessionRevision = session.revision;
+    type(session.script);
   }
-  void run();
+  if (arrived?.typed !== undefined) type(arrived.typed);
+  await run();
+  // After the build, which would otherwise clear it: the window works, and one part did not arrive.
+  if (notBrought) showError(notBrought);
 }

@@ -527,6 +527,9 @@ const DRAWINGS = {
   ),
   play: <path d="M8.2 5.4v13.2a.8.8 0 0 0 1.2.7l10.4-6.6a.8.8 0 0 0 0-1.4L9.4 4.7a.8.8 0 0 0-1.2.7Z" fill="currentColor" />,
   pause: <path d="M6.6 5h3.6v14H6.6ZM13.8 5h3.6v14h-3.6Z" fill="currentColor" />,
+  account: (
+    <Line d="M12 12.2a3.9 3.9 0 1 0 0-7.8 3.9 3.9 0 0 0 0 7.8ZM4.8 19.8c.7-3.4 3.6-5.4 7.2-5.4s6.5 2 7.2 5.4" />
+  ),
   // The one mark in the set that is not geometry, because it is the only one
   // about the other author rather than the part.
   agent: (

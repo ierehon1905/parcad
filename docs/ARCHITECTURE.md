@@ -1067,6 +1067,14 @@ and keeps nothing. The tab opens that socket only when the visitor asks for a
 link (`ui/agent-link.tsx`), under a key made in the browser that the link is
 derived from.
 
+A tab that has signed in to a hosted ParCAD is a fourth caller of the same
+routes and no host at all: `backend.ts` sends each request to the server's edge
+with the account's token (`account.ts`), the edge forwards it to the host's
+`/api` as that account, and the tab loads neither WebAssembly module. Session
+events are the host's SSE, read by `fetch` because `EventSource` carries no
+bearer. Which of the two a page is, is read once as it loads; web/README.md,
+"Signing in", has the rest.
+
 Under `tauri dev` the UI comes from Vite on 1420, which proxies `/api` to the
 app's port. That keeps every frontend call same-origin, which is what lets the
 app ship no CORS configuration at all.

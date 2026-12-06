@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  day,
   flatten,
   folderPaths,
   freePath,
@@ -153,5 +154,12 @@ describe("when", () => {
 
   test("says nothing when the host could not read a time", () => {
     expect(when(null, now)).toBe("");
+  });
+});
+
+describe("day", () => {
+  test("reads the host's date as a day and a month, whatever the time zone", () => {
+    expect(day("2027-01-05")).toBe("5 Jan");
+    expect(day("2026-12-31")).toBe("31 Dec");
   });
 });

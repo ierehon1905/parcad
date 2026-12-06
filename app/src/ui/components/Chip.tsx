@@ -6,7 +6,7 @@ const SHAPE = "border rounded-xs px-1";
 
 const COLOURS = {
   default: "border-line",
-  /** A part stored as a loose `.js` rather than a `.parcad` folder. */
+  /** Something about the part to act on: it is a loose `.js`, or it is kept only until a day. */
   note: "text-note border-note-edge",
 } as const;
 

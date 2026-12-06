@@ -142,6 +142,12 @@ export const parentOf = (path: string) => path.split("/").slice(0, -1).join("/")
 
 export const leafOf = (path: string) => path.split("/").slice(-1)[0] ?? path;
 
+/** `service::script_sha256`: what a listing calls a part's `source`. */
+export async function sourceOf(script: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script));
+  return Array.from(new Uint8Array(hash).slice(0, 6), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** `bracket`, `bracket-2`, `bracket-3`… — the first that nothing else holds. */
 export function freePath(taken: Iterable<string>, folder: string, name: string): string {
   const used = new Set(taken);
@@ -164,6 +170,12 @@ export function when(modified: number | null, now = Date.now()): string {
   if (hours < 24) return `${Math.round(hours)} h ago`;
   const days = Math.round(hours / 24);
   return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+/** "5 Jan", for a card: the day a hosted account's part is deleted, from the host's `YYYY-MM-DD`. */
+export function day(date: string): string {
+  const [year, month, dayOfMonth] = date.split("-").map(Number);
+  return new Date(year, month - 1, dayOfMonth).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
 /**

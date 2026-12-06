@@ -7,4 +7,6 @@ interface ImportMetaEnv {
   /** The relay ParCAD web opens itself to agents through, e.g. `https://relay.example`. */
   readonly VITE_PARCAD_RELAY?: string;
   readonly VITE_PARCAD_PAGE?: string;
+  /** The hosted ParCAD that ParCAD web signs in to, e.g. `https://mcp.parcad.dev`; unset, the site offers no sign-in. */
+  readonly VITE_PARCAD_ACCOUNT?: string;
 }

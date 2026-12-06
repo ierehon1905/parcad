@@ -1,13 +1,15 @@
 /**
  * The one way the editor reaches the host.
  *
- * There are three transports and deliberately no third behaviour. Inside the
+ * There are four transports and deliberately no second behaviour. Inside the
  * desktop webview a call goes over Tauri IPC; in a browser it goes to the API
  * the desktop process hosts on a local port, which lands in the same Rust
- * functions; and in ParCAD web the host is in the tab — `parcad-host` compiled
+ * functions; in ParCAD web the host is in the tab — `parcad-host` compiled
  * to WebAssembly in a Web Worker (`page/host.ts`), answering the same routes,
  * with the kernel in a worker of its own and parts kept in the browser's
- * storage. Nothing above this module may branch on which one it got — the
+ * storage; and ParCAD web signed in calls the same routes on a hosted ParCAD,
+ * as the account an agent builds in (`account.ts`).
+ * Nothing above this module may branch on which one it got — the
  * browser build used to serve a frozen geometry fixture, and every feature the
  * editor gated on `inTauri` was a difference the user had to learn.
  *
@@ -19,6 +21,9 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+
+import { browser, signIn, signedIn, type Carried } from "./account";
+import { flatten, freePath, leafOf, sourceOf } from "./projects";
 
 /**
  * Is the Tauri bridge present, or are we a browser talking to the host?
@@ -43,6 +48,25 @@ const page = (): Promise<typeof import("./page")> =>
     ? import("./page")
     : Promise.reject(new Error("the page host exists only in the ParCAD web build"));
 
+/**
+ * The hosted ParCAD this site signs in to, e.g. `https://mcp.parcad.dev`: set
+ * when the site is built, and read by no other build.
+ */
+const accountServer: string | undefined =
+  import.meta.env.VITE_PARCAD_PAGE === "1" ? import.meta.env.VITE_PARCAD_ACCOUNT?.replace(/\/+$/, "") || undefined : undefined;
+
+const thisBrowser = () => browser(new URL(import.meta.env.BASE_URL, location.origin).href);
+
+/**
+ * The account this page loaded signed in to. Fixed for the page's life:
+ * signing in returns by a navigation and signing out reloads, so no part is
+ * half in the tab and half on the server.
+ */
+const account = accountServer ? signedIn(accountServer, thisBrowser()) : null;
+
+/** The host is in this tab: ParCAD web, signed out. */
+const inTab = inPage && !account;
+
 const NOT_ANSWERING =
   "the parcad desktop process is not answering.\n" +
   "It hosts this page and its geometry kernel; start it with:\n" +
@@ -63,8 +87,16 @@ const sending = (method: string, body: unknown): RequestInit => ({
  */
 async function request(route: string, init: RequestInit, refused: string): Promise<Response> {
   let response: Response;
-  if (inPage) {
+  if (inTab) {
     response = await (await page()).host.request(route, init);
+  } else if (account) {
+    try {
+      response = await account.request(route, init);
+    } catch (failed) {
+      // `fetch` rejects with a TypeError when nothing answered; anything else already names its fix.
+      if (!(failed instanceof TypeError)) throw failed;
+      throw new Error(`${account.host} is not answering. Your parts there are as you left them: try again in a moment.`);
+    }
   } else {
     try {
       response = await fetch(`/api/${route}`, init);
@@ -123,6 +155,10 @@ export interface ProjectPart {
   hidden?: string[];
   /** Seconds since the epoch, from the file itself. */
   modified: number | null;
+  /** One of the parts a hosted server gives every account: saving it makes a copy of the account's own. */
+  shipped?: boolean;
+  /** In an account on a hosted server, the day (`YYYY-MM-DD`) this part is deleted unless it is opened, built or saved first. */
+  expires?: string;
 }
 
 /** Both null for a picture from before thumbnails carried them. */
@@ -151,8 +187,13 @@ export interface ProjectList {
   preferred?: string;
 }
 
-export function listProjects(): Promise<ProjectList> {
-  return inTauri ? invoke<ProjectList>("list_projects") : get<ProjectList>("projects");
+export async function listProjects(): Promise<ProjectList> {
+  if (inTauri) return invoke<ProjectList>("list_projects");
+  const listed = await get<ProjectList>("projects");
+  // A hosted server keeps its own layout to itself and answers `.`; where the parts are is the account.
+  if (account) return { ...listed, directory: `your account on ${account.host}` };
+  // The tab's host names a folder of a filesystem nobody can open; where the parts are is the browser.
+  return inTab ? { ...listed, directory: "this browser" } : listed;
 }
 
 /**
@@ -299,7 +340,7 @@ export async function saveProjectPreview(name: string, preview: string, source: 
 
 /** A saved part built by the host, its script run in the host's sandbox rather than this page. */
 export async function buildProject<T>(name: string): Promise<T> {
-  if (inPage) return (await (await page()).host.buildProject(name)) as T;
+  if (inTab) return (await (await page()).host.buildProject(name)) as T;
   if (inTauri) return invoke<T>("build_project", { name });
   const response = await request(`built/${route(name)}`, { method: "GET" }, "could not build");
   return (await response.json()) as T;
@@ -323,6 +364,44 @@ export async function projectPreview(name: string): Promise<string | null> {
   }
 }
 
+/** A part that came with its owner through a sign-in: where it is now, and what the editor held if that was not saved. */
+export interface Brought {
+  path: string;
+  typed?: string;
+}
+
+/**
+ * The part the sign-in that loaded this page carried, now in the account.
+ *
+ * A part of the browser's becomes a part of the account, under a name
+ * nothing there holds, unless the account already has that very script: an
+ * example the visitor only looked at is the account's own example. A part of
+ * the account whose sign-in ended comes back as itself, with what was typed.
+ * Undefined on every load that no sign-in carried a part into.
+ */
+export async function broughtPart(): Promise<Brought | undefined> {
+  const carried = account?.carried();
+  if (!account || !carried) return undefined;
+  try {
+    if (carried.as === "edits") return { path: carried.name, typed: carried.script };
+    const listed = await get<ProjectList>("projects");
+    const source = await sourceOf(carried.script);
+    const same = flatten(listed.tree).find((part) => part.source === source);
+    if (same) return { path: same.path };
+    const path = freePath(listed.projects, "", leafOf(carried.name));
+    await createProject(path, carried.script);
+    return { path };
+  } catch (failed) {
+    throw new Error(
+      `could not bring "${leafOf(carried.name)}" into your account on ${account.host}: ${(failed as Error).message}\n` +
+        "It is still in this browser: sign out to open it.",
+    );
+  } finally {
+    // Once, whatever came of it: a part that cannot be brought must not be tried again on every load.
+    account.settle();
+  }
+}
+
 /** What the host has seen an agent do on the MCP endpoint it also serves. */
 export interface McpStatus {
   /** Sessions that handshook and have not hung up or gone silent. */
@@ -338,17 +417,56 @@ export interface McpStatus {
 
 /**
  * Whether agents reach this window's host through a relay link it has to be
- * given, rather than an endpoint a local client can already find: ParCAD web.
+ * given, rather than an endpoint a client can already find: ParCAD web with
+ * its host in the tab. Signed in, the host is the hosted server agents connect to.
  */
-export const mcpThroughRelay = inPage;
+export const mcpThroughRelay = inTab;
+
+/**
+ * Whether each build is counted against a budget: an account on a hosted
+ * server has so many build-seconds a day, which its agent draws on too. The
+ * window then builds what the user opens or edits and nothing on its own.
+ */
+export const buildsAreCounted = account !== null;
+
+/** Whether this window is a page of the site, which leads on to the installed app. */
+export const onTheWeb = inPage;
+
+/** The way in to an account on a hosted ParCAD, and out of it. */
+export interface AccountDoor {
+  /** The hosted server's name. */
+  host: string;
+  /** Whether this page shows the account's parts; false, it shows this browser's own. */
+  signedIn: boolean;
+  /** Leave for the server's sign-in page; the page it returns to is signed in, and opens `carrying`. */
+  signIn(carrying?: Carried): Promise<void>;
+  signOut(): Promise<void>;
+  /** Call `listener` once a signed-in page's sign-in has ended and only signing in again opens the account. */
+  onEnded(listener: () => void): void;
+}
+
+/**
+ * Null wherever there is no account to sign in to: the desktop, a browser on
+ * a local host, and a site built without `VITE_PARCAD_ACCOUNT`.
+ */
+export const accountDoor: AccountDoor | null = accountServer
+  ? {
+      host: new URL(accountServer).host,
+      signedIn: account !== null,
+      signIn: (carrying) => signIn(accountServer, thisBrowser(), carrying),
+      signOut: () => account?.signOut() ?? Promise.resolve(),
+      onEnded: (listener) => account?.onEnded(listener),
+    }
+  : null;
 
 /**
  * Whether a part is a file on the machine the user is sitting at, so something
  * else can be pointed at it.
  *
- * True of both host transports, which share one project folder with the user's
+ * True of both local transports, which share one project folder with the user's
  * filesystem and with agents. ParCAD web keeps its parts in the browser's
- * storage, where there is no path to give an editor — so `openProjectSource`
+ * storage or in an account on a server, where there is no path to give an
+ * editor — so `openProjectSource`
  * is not a thing that fails there, it is a thing that does not exist, and the
  * button for it is not drawn. See CLAUDE.md, "A control that cannot do
  * anything is deleted, not dimmed".
@@ -447,8 +565,13 @@ export function reportShown(shown: Shown): Promise<unknown> {
  * that is this module's whole job.
  */
 export function subscribeSession(viewer: string, onEvent: (session: Session) => void): void {
-  if (inPage) {
+  if (inTab) {
     void page().then((p) => p.host.onSession(onEvent));
+    return;
+  }
+  if (account) {
+    // `EventSource` cannot carry a bearer, so the account reads the same stream by `fetch`.
+    account.events(`session/events?viewer=${encodeURIComponent(viewer)}`, (data) => onEvent(JSON.parse(data) as Session));
     return;
   }
   if (inTauri) {
@@ -477,7 +600,7 @@ export function watchFirstRebuild(listener: (evaluated: unknown) => void): () =>
  * named in `measuring`, for {@link measure} to fill in while it is on screen.
  */
 export async function evaluate<T>(graph: unknown, showing?: { part?: string; source: string }): Promise<T> {
-  if (inPage) {
+  if (inTab) {
     const host = await page();
     const shipped = showing && (await host.prebuilt.take(showing.part, showing.source));
     if (shipped) {
@@ -548,7 +671,7 @@ export async function exportStep(graph: unknown, project: string | undefined): P
 
 /**
  * How far the kernel has got to arriving, for a page that has to download it.
- * The two host transports have their kernel before the window opens, so this
+ * Every other transport has its kernel before the window opens, so this
  * never calls back for them.
  */
 export interface KernelLoad {
@@ -559,7 +682,7 @@ export interface KernelLoad {
 }
 
 export function watchKernelLoad(listener: (load: KernelLoad) => void): () => void {
-  if (!inPage) return () => {};
+  if (!inTab) return () => {};
   let stop = () => {};
   let stopped = false;
   void page().then((p) => {
@@ -583,7 +706,7 @@ export type AgentLink =
   | { kind: "failed"; error: string };
 
 export function watchAgentLink(listener: (link: AgentLink) => void): () => void {
-  if (!inPage) return () => {};
+  if (!inTab) return () => {};
   let stop = () => {};
   let stopped = false;
   void page().then((p) => {
@@ -597,13 +720,13 @@ export function watchAgentLink(listener: (link: AgentLink) => void): () => void 
 
 /** Open this tab to agents through `relay` under `key`, or close it with null. */
 export async function openToAgents(relay: string | null, key: string): Promise<void> {
-  if (!inPage) throw new Error("only ParCAD web is reached through a relay link");
+  if (!inTab) throw new Error("only a ParCAD web tab that hosts itself is reached through a relay link");
   await (await page()).host.useRelay(relay, key);
 }
 
 /** Call `listener` whenever an agent's request reaches this tab. */
 export function watchAgentRequests(listener: () => void): () => void {
-  if (!inPage) return () => {};
+  if (!inTab) return () => {};
   let stop = () => {};
   void page().then((p) => {
     stop = p.host.onMcp(listener);

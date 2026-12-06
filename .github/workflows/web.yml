@@ -112,9 +112,12 @@ jobs:
 
       # PARCAD_RELAY is a repository variable naming the deployed relay
       # (relay/README.md); without it the site builds with no way to connect an agent.
+      # PARCAD_ACCOUNT names the hosted ParCAD the site signs in to
+      # (web/README.md, "Signing in"); without it the site offers no sign-in.
       - name: Build ParCAD web
         env:
           VITE_PARCAD_RELAY: ${{ vars.PARCAD_RELAY }}
+          VITE_PARCAD_ACCOUNT: ${{ vars.PARCAD_ACCOUNT }}
         run: |
           cd app && bun x vite build --mode web
           bun x vite build --config vite.viewer.config.ts --outDir dist-web

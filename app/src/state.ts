@@ -441,6 +441,8 @@ export const bounds = signal<Bounds | undefined>(undefined);
 
 export type Tone = "" | "busy" | "failed";
 export const status = signal<{ text: string; tone: Tone }>({ text: "ready", tone: "" });
+/** The open part was saved where only this browser has it, and there is an account it could be kept in instead. */
+export const savedHereOnly = signal(false);
 export const errorText = signal("");
 
 /** A newer release of the app, while the user has not dismissed it. */
@@ -453,6 +455,8 @@ export const mcp = signal<McpStatus | undefined>(undefined);
 export const agentLink = signal<AgentLink>({ kind: "off" });
 /** Whether the panel that gives an agent that link is showing. */
 export const agentPanel = signal(false);
+/** Whether the panel that signs in and out of an account is showing; opened from wherever an account is offered. */
+export const accountPanel = signal(false);
 
 /**
  * How far a kernel that has to be downloaded has got. Undefined whenever the

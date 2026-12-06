@@ -20,9 +20,10 @@
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 
-import { editor as findEditor, mcpThroughRelay, partsAreFiles, type Editor, type McpStatus } from "../backend";
+import { accountDoor, editor as findEditor, mcpThroughRelay, onTheWeb, partsAreFiles, type Editor, type McpStatus } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
+import { Account } from "./account";
 import { AgentLink } from "./agent-link";
 import { Glass } from "./components/Glass";
 import { Toggle } from "./components/Toggle";
@@ -44,7 +45,8 @@ export function Titlebar() {
       <span class="w-px h-[18px] bg-line" />
       {mcpThroughRelay ? <AgentLink /> : <Agent />}
       <span class="flex-1" />
-      {mcpThroughRelay && <WebLinks />}
+      {onTheWeb && <WebLinks />}
+      {accountDoor && <Account door={accountDoor} />}
       {/* Transient only: saving, exported, copied, and how long the last
           evaluation took. Everything durable about the part is measured, and
           is under Problems, beside Code. */}
@@ -375,3 +377,4 @@ function Status() {
   const { text, tone } = S.status.value;
   return <span id="status" class={`text-small ${STATUS_TONE[tone]}`}>{text}</span>;
 }
+

@@ -7,7 +7,9 @@
  * bound: a folder of a thousand stale parts is a thousand idle builds in a
  * row, never two at once. The open part is not built at all when the viewport
  * is showing a build of the script on disk. A part that fails to build or draw
- * is not retried until its script changes.
+ * is not retried until its script changes. Where every build is counted against
+ * the user's budget (`backend.buildsAreCounted`), that picture of the open part
+ * is the only one drawn: a card is not worth a build its owner did not ask for.
  */
 
 import { effect, signal } from "@preact/signals";
@@ -46,7 +48,8 @@ function isStale(part: ProjectPart): boolean {
 function nextStale(): ProjectPart | undefined {
   const parts = S.projects.peek()?.parts ?? [];
   const open = parts.find((part) => part.path === S.openPath.peek());
-  return open && isStale(open) ? open : parts.find(isStale);
+  if (open && isStale(open)) return open;
+  return backend.buildsAreCounted ? undefined : parts.find(isStale);
 }
 
 function later(ms: number) {
@@ -67,6 +70,8 @@ async function step() {
     let png: string;
     if (held) {
       png = drawThumbnail(held.geometry, held.bounds);
+    } else if (backend.buildsAreCounted) {
+      return;
     } else {
       const built = await backend.buildProject<Evaluated>(part.path);
       png = drawThumbnail(geometryOf(built), boundsOf(built.snapshot));
@@ -91,8 +96,14 @@ export function watchThumbnails(): () => void {
     drawn.value = new Map();
     later(IDLE_MS);
   });
+  // The open part's build is a picture already paid for, and it lands after the listing did.
+  const stopBuilt = effect(() => {
+    S.snapshot.value;
+    later(IDLE_MS);
+  });
   return () => {
     stop();
+    stopBuilt();
     window.clearTimeout(timer);
   };
 }

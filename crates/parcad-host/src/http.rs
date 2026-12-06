@@ -19,7 +19,8 @@
 //!   `/api/health`, a front page saying where an agent connects, that
 //!   page's icons and, behind an edge that lists without sign-in, the
 //!   listing methods of `/mcp` ([`visiting`]) stay open, and no frontend is
-//!   served at all — a browser cannot send a bearer. What an account wrote
+//!   served at all: the page that sends a bearer is ParCAD web, from its own
+//!   site, signed in at the edge (web/README.md, "Signing in"). What an account wrote
 //!   it fetches back from `/api/exports/<name>` with the same bearer, or by
 //!   the signed, expiring link the reply carried (`signing.rs`), which is how
 //!   a picture a model pastes reaches the user's chat client; that is the one
