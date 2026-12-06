@@ -101,9 +101,11 @@ need_relay_deps
 # The iterate lane links the OpenCASCADE the release profile built instead of
 # compiling a second one. On a cold checkout this is the five-minute step.
 step "opencascade, release"
-occt=$(cargo build --locked --release -p opencascade-sys --message-format=json |
+# A worktree given another checkout's install builds none: cargo's out_dir is then empty.
+occt=${PARCAD_OCCT_PREBUILT:-}
+[ -n "$occt" ] || occt=$(cargo build --locked --release -p opencascade-sys --message-format=json |
   jq -r 'select(.reason == "build-script-executed" and (.package_id | test("occt-sys"))) | .out_dir')
-[ -d "$occt/include" ] || { echo "cargo named no OpenCASCADE install for the release profile" >&2; exit 1; }
+[ -d "$occt/include" ] || { echo "no OpenCASCADE install at '${occt:-the release profile}': PARCAD_OCCT_PREBUILT, when set, names a finished target/release/build/occt-sys-*/out" >&2; exit 1; }
 
 # Three lanes at once. Cargo locks each profile's directory separately, so the
 # release lane's single-threaded LTO links overlap the iterate lane's compiling.
