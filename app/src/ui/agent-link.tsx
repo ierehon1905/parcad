@@ -167,18 +167,9 @@ function Offer() {
 function InAccount({ host }: { host: string }) {
   return (
     <div class="flex flex-col gap-2 pt-3 border-t border-line">
-      <p class="m-0 leading-[1.5]">
-        Or let it build in your account on {host}. There is no tab to keep open, and what it builds opens here on any
-        device.
-      </p>
-      <Button
-        layout="self-start"
-        onClick={() => {
-          S.agentPanel.value = false;
-          S.accountPanel.value = true;
-        }}
-      >
-        Use my account
+      <p class="m-0 leading-[1.5]">Or sign in, and it builds in your account on {host} with no tab to keep open.</p>
+      <Button layout="self-start" onClick={() => void engine.signInToAccount()}>
+        Sign in
       </Button>
     </div>
   );

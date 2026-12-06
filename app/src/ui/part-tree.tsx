@@ -89,7 +89,7 @@ export function PartTree() {
         {S.savedHereOnly.value && !S.isDirty.value && (
           <p class="m-0 mt-1.5 text-small text-ink-dim">
             Saved in this browser only.{" "}
-            <button type="button" class="text-accent cursor-pointer hover:underline" onClick={() => (S.accountPanel.value = true)}>
+            <button type="button" class="text-accent cursor-pointer hover:underline" onClick={() => void engine.signInToAccount()}>
               Keep it in your account
             </button>
           </p>

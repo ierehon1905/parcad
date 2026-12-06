@@ -438,6 +438,8 @@ export interface AccountDoor {
   host: string;
   /** Whether this page shows the account's parts; false, it shows this browser's own. */
   signedIn: boolean;
+  /** The address the user signed in with; null when signed out, or when the sign-in carries none. */
+  who(): Promise<string | null>;
   /** Leave for the server's sign-in page; the page it returns to is signed in, and opens `carrying`. */
   signIn(carrying?: Carried): Promise<void>;
   signOut(): Promise<void>;
@@ -453,6 +455,7 @@ export const accountDoor: AccountDoor | null = accountServer
   ? {
       host: new URL(accountServer).host,
       signedIn: account !== null,
+      who: () => account?.who() ?? Promise.resolve(null),
       signIn: (carrying) => signIn(accountServer, thisBrowser(), carrying),
       signOut: () => account?.signOut() ?? Promise.resolve(),
       onEnded: (listener) => account?.onEnded(listener),

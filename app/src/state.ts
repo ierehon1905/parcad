@@ -455,8 +455,6 @@ export const mcp = signal<McpStatus | undefined>(undefined);
 export const agentLink = signal<AgentLink>({ kind: "off" });
 /** Whether the panel that gives an agent that link is showing. */
 export const agentPanel = signal(false);
-/** Whether the panel that signs in and out of an account is showing; opened from wherever an account is offered. */
-export const accountPanel = signal(false);
 
 /**
  * How far a kernel that has to be downloaded has got. Undefined whenever the

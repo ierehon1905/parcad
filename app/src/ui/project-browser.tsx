@@ -208,7 +208,7 @@ export function ProjectBrowser() {
           {projects?.directory ?? ""}
         </span>
         {backend.accountDoor && !backend.accountDoor.signedIn && (
-          <button type="button" class="self-start text-accent cursor-pointer hover:underline" onClick={() => (S.accountPanel.value = true)}>
+          <button type="button" class="self-start text-accent cursor-pointer hover:underline" onClick={() => void engine.signInToAccount()}>
             Sign in to open them anywhere
           </button>
         )}

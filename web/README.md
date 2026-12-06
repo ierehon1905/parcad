@@ -182,11 +182,14 @@ there and come back when the visitor signs out.
   answers, and nowhere on its own.** Under the part's name after a save
   ("Saved in this browser only"), until the next edit; in the agent panel,
   beside the link to the tab, as the place an agent builds with no tab kept
-  open; and as one quiet line at the foot of the parts list. Each opens the
-  account panel (`ui/account.tsx`), which is the only place a sign-in
-  starts. Nothing pops up, and nothing is asked twice.
-- **Signed in, the panel gives the address an agent connects to**, with a
-  button that copies it.
+  open; and as one quiet line at the foot of the parts list. Each goes
+  straight to the server's sign-in page, as "Sign in" in the titlebar does
+  (`engine.signInToAccount`): one press, with what it does in the tooltip.
+  Nothing pops up, and nothing is asked twice.
+- **Signed in, the entry is the user's address**, which the edge tells the
+  page that holds the token (`GET /mcp/account`), and its panel gives the
+  server, the address an agent connects to with a button that copies it,
+  and the way out.
 - **Signing in and out load the page again**, so the panel offers to save the
   open part first. `app/src/backend.ts` reads the sign-in once, as the page
   loads, and every call of that page goes to one host.

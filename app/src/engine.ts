@@ -1244,6 +1244,40 @@ export function typedPart(): { name: string; script: string } | undefined {
   return name ? { name, script: S.editor().state.doc.toString() } : undefined;
 }
 
+/**
+ * Leave for the account's sign-in page, taking the open part along.
+ *
+ * Saved first, so the browser keeps what it had as well: the page loads again
+ * on the way back, and nobody pressing "Sign in" has agreed to lose an edit.
+ * From a sign-in that ended, the part is the account's and what was typed
+ * comes back into it.
+ */
+export async function signInToAccount() {
+  const door = backend.accountDoor;
+  if (!door) return;
+  S.setStatus("opening the sign-in", "busy");
+  try {
+    if (!door.signedIn && S.isDirty.peek()) await saveOpenPart();
+    const typed = typedPart();
+    await door.signIn(typed && { ...typed, as: door.signedIn ? "edits" : "copy" });
+  } catch (e) {
+    showError(e);
+    S.setStatus("could not sign in", "failed");
+  }
+}
+
+/** Sign out of the account, with the open part saved there first, and load the browser's own parts. */
+export async function signOutOfAccount() {
+  const door = backend.accountDoor;
+  if (!door) return;
+  if (S.isDirty.peek()) {
+    await saveOpenPart();
+    // What could not be saved would be gone with the reload; `saveOpenPart` has said why.
+    if (S.isDirty.peek()) return;
+  }
+  await door.signOut();
+}
+
 export async function start() {
   S.setStatus("loading projects", "busy");
   let projects;

@@ -23,6 +23,8 @@ function hosted(options: { documents?: boolean } = {}) {
     /** Refresh tokens the token endpoint still takes. */
     refreshable: new Set<string>(),
     lifetime: 3600,
+    /** The address the server tells a page it signed in; null when the sign-in carries none. */
+    email: "visitor@example.test" as string | null,
     down: false,
     issued: 0,
     asked: [] as { url: string; fields: Record<string, string> }[],
@@ -62,6 +64,10 @@ function hosted(options: { documents?: boolean } = {}) {
         server.refreshes += 1;
         if (!server.refreshable.delete(fields.refresh_token)) return Response.json({ error: "invalid_grant" }, { status: 400 });
         return server.issue();
+      }
+      if (url.pathname === "/mcp/account") {
+        const bearer = new Headers(init.headers).get("authorization")?.slice("Bearer ".length) ?? "";
+        return server.good.has(bearer) ? Response.json({ account: "u-test", email: server.email }) : new Response(null, { status: 401 });
       }
       if (url.pathname === "/mcp/api/projects") {
         const bearer = new Headers(init.headers).get("authorization")?.slice("Bearer ".length) ?? "";
@@ -242,6 +248,35 @@ describe("a signed-in page", () => {
     expect(ended).toBe(1);
     account.onEnded(() => (ended += 1));
     expect(ended).toBe(2);
+  });
+
+  test("is told once who signed in, and keeps knowing through a renewed token and a reload", async () => {
+    const { server, tab, account } = await signedInPage();
+    const asked = () => server.asked.filter((ask) => ask.url.endsWith("/mcp/account")).length;
+    expect(await account.who()).toBe("visitor@example.test");
+    tab.clock += (server.lifetime - 30) * 1000;
+    await account.request("projects", { method: "GET" });
+    expect(await account.who()).toBe("visitor@example.test");
+    expect(await signedIn(SERVER, tab.env)!.who()).toBe("visitor@example.test");
+    expect(asked()).toBe(1);
+  });
+
+  test("a sign-in that carries no address has none, and a server that cannot say is asked again", async () => {
+    const none = hosted();
+    none.email = null;
+    const { account } = await signedInPage(none);
+    expect(await account.who()).toBeNull();
+    expect(await account.who()).toBeNull();
+    expect(none.asked.filter((ask) => ask.url.endsWith("/mcp/account")).length).toBe(1);
+
+    const old = hosted();
+    const page = await signedInPage(old);
+    const real = old.fetch;
+    old.fetch = async (url, init) => (new URL(url).pathname === "/mcp/account" ? new Response("not found", { status: 404 }) : real(url, init));
+    page.tab.env.fetch = (url, init) => old.fetch(url, init);
+    expect(await signedIn(SERVER, page.tab.env)!.who()).toBeNull();
+    old.fetch = real;
+    expect(await signedIn(SERVER, page.tab.env)!.who()).toBe("visitor@example.test");
   });
 
   test("signing out revokes the sign-in on the server, forgets it here, and loads the page again", async () => {

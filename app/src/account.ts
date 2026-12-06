@@ -49,6 +49,8 @@ export interface Account {
   host: string;
   /** One of the window's routes, as the account. */
   request(route: string, init: RequestInit): Promise<Response>;
+  /** The address the user signed in with, as the server tells the page; null for a sign-in that carries none. */
+  who(): Promise<string | null>;
   /** A route that streams server-sent events, kept open until the returned function is called. */
   events(route: string, onMessage: (data: string) => void): () => void;
   /** Call `listener` once the sign-in has ended and only signing in again will open the account. */
@@ -86,6 +88,8 @@ interface Kept extends Endpoints {
   refresh?: string;
   /** Milliseconds since the epoch. */
   expires: number;
+  /** The signed-in address once asked for; null when the server has none to give. */
+  email?: string | null;
 }
 
 interface Pending extends Endpoints {
@@ -213,6 +217,7 @@ function keep(env: Browser, endpoints: Endpoints, server: string, client: string
     access: tokens.access_token,
     refresh: tokens.refresh_token ?? before?.refresh,
     expires: env.now() + tokens.expires_in * 1000,
+    email: before?.email,
   };
   env.kept.setItem(KEPT, JSON.stringify(kept));
   return kept;
@@ -267,17 +272,30 @@ function account(server: string, env: Browser, arrived: Promise<void>): Account 
     return now.expires - env.now() < RENEW_WITHIN_MS && now.refresh ? renewed(now.access) : now.access;
   };
 
-  const request = async (route: string, init: RequestInit): Promise<Response> => {
+  /** `path` under the resource the token is bound to, with a token renewed once if the server refuses the first. */
+  const call = async (path: string, init: RequestInit): Promise<Response> => {
     const send = (bearer: string) =>
-      env.fetch(`${server}/mcp/api/${route}`, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${bearer}` } });
+      env.fetch(`${server}/mcp/${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${bearer}` } });
     const first = await token();
     const response = await send(first);
     return response.status === 401 ? send(await renewed(first)) : response;
   };
+  const request = (route: string, init: RequestInit) => call(`api/${route}`, init);
 
   return {
     host,
     request,
+    async who() {
+      await token();
+      const known = kept().email;
+      if (known !== undefined) return known;
+      const response = await call("account", { method: "GET" });
+      // An edge from before it told a page who is signed in: nothing to show, and worth asking again later.
+      if (!response.ok) return null;
+      const email = ((await response.json()) as { email: string | null }).email;
+      env.kept.setItem(KEPT, JSON.stringify({ ...kept(), email }));
+      return email;
+    },
     events(route, onMessage) {
       const stop = new AbortController();
       const wait = () =>
