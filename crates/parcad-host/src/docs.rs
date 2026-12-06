@@ -1182,9 +1182,9 @@ mod tests {
             for reply in replies(topic.name) {
                 let sent = serde_json::to_value(&reply).unwrap().to_string().chars().count();
                 // Beside the text, every reply carries the topic's section list and
-                // the first the topic list: about 2,000 characters for gotchas,
-                // whose 32 chapters are each a name in the list.
-                let allowed = SECTION_BUDGET_CHARS + 2_500;
+                // the first the topic list: about 2,800 characters for gotchas,
+                // whose 49 sections are each a name in the list.
+                let allowed = SECTION_BUDGET_CHARS + 3_000;
                 assert!(
                     sent <= allowed && allowed <= CLIENT_RESULT_LIMIT_CHARS,
                     "read_docs {} section {:?} is {sent} characters, over {allowed}. \
