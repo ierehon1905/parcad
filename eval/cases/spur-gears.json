@@ -21,6 +21,7 @@
     "curves": 904,
     "deviation_mm": 0.0,
     "requires": [
+      "part-checks",
       "section-curves",
       "bspline-knots",
       "held-curves"
@@ -61,6 +62,9 @@
         "clearance_mm": 0.094,
         "interference_mm3": 0.0
       }
+    },
+    "checks": {
+      "passed": 1
     }
   }
 }

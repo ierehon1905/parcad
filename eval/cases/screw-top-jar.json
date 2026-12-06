@@ -19,6 +19,9 @@
     "faces": 45,
     "edges": 176,
     "curves": 58,
+    "requires": [
+      "part-checks"
+    ],
     "named_bodies": {
       "cap": {
         "size": [
@@ -53,6 +56,9 @@
         "clearance_mm": 0.25,
         "interference_mm3": 0.0
       }
+    },
+    "checks": {
+      "passed": 1
     }
   }
 }

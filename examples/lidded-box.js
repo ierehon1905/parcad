@@ -1,11 +1,12 @@
 // Lidded box: an open base and a lid with a locating lip, printed as two parts.
 //
 // The one thing this part shows is a script returning two bodies that stay
-// two — `return { base, lid }` — so the report measures each one and says how
-// they sit: the lip is drawn 0.3 mm inside the pocket all round and the lid
+// two — `return { base, lid, checks }` — so the report measures each one and
+// says how they sit: the lip is drawn 0.3 mm inside the pocket all round and the lid
 // stands 0.5 mm above the rim, so the closest the two come is 0.3 mm, and
 // `between_bodies` reports exactly that on the built solids. Nothing here is
-// fused, mated or constrained: the lid sits where this script placed it.
+// fused, mated or constrained: the lid sits where this script placed it, and
+// the `clear` check beside the bodies says how far apart they must stay.
 //
 // Base: 60 x 40 x 20 with a 2 mm wall and floor, so 48000 - 56·36·18 =
 // 11712 mm³. Lid: a 60 x 40 x 3 plate plus a 55.4 x 35.4 x 4 lip hanging
@@ -28,4 +29,8 @@ const lip = box(L - 2 * wall - 2 * fit, W - 2 * wall - 2 * fit, lipH)
   .tag("lip");
 const lid = plate.union(lip).tag("lid");
 
-return { base, lid };
+return {
+  base,
+  lid,
+  checks: [{ clear: ["base", "lid"], atLeast: 0.25, why: "the lip must slide into the pocket" }],
+};

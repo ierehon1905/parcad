@@ -48,4 +48,8 @@ const cap = cylinder(capR, capHeight)
   )
   .tag("cap");
 
-return { jar, cap };
+return {
+  jar,
+  cap,
+  checks: [{ clear: ["jar", "cap"], atLeast: 0.2, why: "the threads must turn without binding" }],
+};

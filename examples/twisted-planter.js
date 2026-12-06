@@ -97,4 +97,5 @@ const saucer = dish
 return {
   planter: planter.at(0, 0, saucerFloor + bumpHeight),
   saucer,
+  checks: [{ touching: ["planter", "saucer"], why: "the pot stands on the saucer's bumps" }],
 };

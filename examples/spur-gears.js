@@ -32,4 +32,8 @@ const wheel = extrude(spurGearOutline({ module: m, teeth: wheelTeeth, backlash }
   .at(centres, 0, 0)
   .tag("wheel");
 
-return { pinion, wheel };
+return {
+  pinion,
+  wheel,
+  checks: [{ clear: ["pinion", "wheel"], atLeast: 0.05, why: "backlash: the teeth must not bind" }],
+};

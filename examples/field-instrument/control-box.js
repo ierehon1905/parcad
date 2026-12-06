@@ -93,4 +93,12 @@ const knobH = 11.8;
 const knob = cylinder(4, knobH).at(knobX, knobY, H - pocketDepth + knobH / 2);
 const caps = union(repeat(pad, padPockets), repeat(fn, fnPockets), knob).tag("caps");
 
-return { shell, plate, caps };
+return {
+  shell,
+  plate,
+  caps,
+  checks: [
+    { touching: ["shell", "plate"], contactAtLeast: 100, why: "the base plate bears on the four screw bosses" },
+    { touching: ["shell", "caps"], contactAtLeast: 1000, why: "the caps and the knob sit on the floors of their pockets" },
+  ],
+};

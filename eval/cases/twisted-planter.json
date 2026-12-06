@@ -20,6 +20,7 @@
     "edges": 1207,
     "curves": 426,
     "requires": [
+      "part-checks",
       "section-curves"
     ],
     "facet_sag_mm": 0.1845,
@@ -84,6 +85,9 @@
         "faces": 1,
         "bridges": 0
       }
+    },
+    "checks": {
+      "passed": 1
     }
   }
 }

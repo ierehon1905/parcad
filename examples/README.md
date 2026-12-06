@@ -23,7 +23,7 @@ cargo run -p parcad-eval -- --case flange                # against recorded valu
 | `bracket.js` | the whole language: blended union, a hole pattern, three kinds of selector |
 | `enclosure.js` | `shell()` and `offset()`, and opening a face by cutting one away |
 | `edge-fillets.js` | directional edge selectors on their own |
-| `lidded-box.js` | a part in two bodies: `return { base, lid }`, measured per body and between them |
+| `lidded-box.js` | a part in two bodies: `return { base, lid, checks }`, measured per body and between them, with one `clear` check stating how the two must sit |
 
 ## Parts
 

@@ -132,4 +132,8 @@ const tray = box(TRAY_L, TRAY_W, trayFloor + pool)
   .material(accent)
   .tag("tray");
 
-return { pot, tray };
+return {
+  pot,
+  tray,
+  checks: [{ touching: ["pot", "tray"], contactAtLeast: 100, why: "the pot stands on the tray's four pads" }],
+};
