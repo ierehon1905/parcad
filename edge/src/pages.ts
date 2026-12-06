@@ -165,7 +165,7 @@ const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
 const EFFECTIVE = "10 November 2026";
-const PRIVACY_EFFECTIVE = "5 December 2026";
+const PRIVACY_EFFECTIVE = "6 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -183,7 +183,7 @@ export function privacy(): string {
 <li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it.</li>
 <li><strong>Usage against your limits</strong>: build time and exports per day and month, while your account exists.</li>
 <li><strong>Network data</strong>: our network provider processes your IP address to deliver traffic and stop attacks. Our server does not log it. Its logs record start-up, errors and maintenance, with an account id at most, and are rotated out as they grow.</li>
-<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, and new and active accounts. They keep no IP address, account id or per-person record, and read nothing from your device.</li>
+<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, and new and active accounts, and, when your AI client names your language, how many accounts used each. They keep no IP address, account id or per-person record, and read nothing from your device.</li>
 </ul>
 <p>Your parts hold whatever you or your AI client put in them, so keep other people's personal data and your own secrets out of them. We look inside a part only to run the service, to deal with abuse or a legal demand, or when you ask us to.</p>
 <h2>Why</h2>

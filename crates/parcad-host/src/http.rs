@@ -1227,15 +1227,21 @@ mod tests {
 
     /// One MCP `tools/call` over the socket, as a client past its handshake sends it.
     fn call_tool(port: u16, token: &str, tool: &str, arguments: serde_json::Value) -> Reply {
+        call_tool_saying(port, token, tool, arguments, None)
+    }
+
+    /// [`call_tool`], from a client that puts one more `_meta` entry on it.
+    fn call_tool_saying(port: u16, token: &str, tool: &str, arguments: serde_json::Value, said: Option<(&str, &str)>) -> Reply {
+        let mut meta = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        if let Some((key, value)) = said {
+            meta[key] = value.into();
+        }
         let body = serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {
-                "name": tool, "arguments": arguments,
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                },
-            },
+            "params": { "name": tool, "arguments": arguments, "_meta": meta },
         })
         .to_string();
         exchange(
@@ -1292,6 +1298,44 @@ mod tests {
         assert_eq!(large["result"]["isError"], true, "{large}");
         assert!(large["result"]["content"][0]["text"].as_str().unwrap().starts_with("Not run: the script is 301 KB, over the 256 KB"));
         assert_eq!(large["result"]["_meta"]["parcad/limit"], serde_json::json!({ "type": "too_large", "limit": { "name": "script_kb", "max": 256 } }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A client's language is counted once a day for its account, as a name
+    /// from a closed list: what it sent is never written down.
+    #[test]
+    fn the_daily_totals_count_each_account_s_language_once() {
+        let dir = crate::tenant::tests::fresh_root("languages");
+        let file = dir.join("tokens");
+        let [acme, bolt, cask, dune] =
+            ["acme", "bolt", "cask", "dune"].map(|name| tenant::issue(TenantId::new(name).unwrap(), &file).unwrap());
+        let totals = dir.join("stats");
+        let policy = tenant::Policy {
+            limits: crate::limits::Limits::hosted(),
+            server: Arc::new(crate::limits::Gate::new(Some(4))),
+            shipped: None,
+            stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+        };
+        let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
+        let port = on_a_spare_port(Some(accounts));
+        let docs = |token: &str, said| {
+            assert_eq!(call_tool_saying(port, token, "read_docs", serde_json::json!({ "topic": "gaps" }), said).status, 200);
+        };
+        docs(&acme, None);
+        docs(&acme, Some(("openai/locale", "pt-BR")));
+        docs(&acme, Some(("openai/locale", "en-US")));
+        docs(&bolt, Some(("webplus/i18n", "nb_NO")));
+        docs(&cask, Some(("openai/locale", "gizmo-Shelf")));
+        docs(&dune, None);
+
+        let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
+        let counted: Vec<(&str, u32)> = day.languages.iter().map(|(name, count)| (name.as_str(), *count)).collect();
+        assert_eq!(counted, [("no", 1), ("other", 1), ("pt", 1)], "{day:?}");
+        assert_eq!(day.accounts, 4, "{day:?}");
+        let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
+        for sent in ["BR", "NO", "gizmo", "Shelf"] {
+            assert!(!written.contains(sent), "{sent:?} is in the totals: {written}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

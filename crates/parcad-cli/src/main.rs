@@ -637,6 +637,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut failures = std::collections::BTreeMap::<String, u64>::new();
     let mut refused = std::collections::BTreeMap::<String, u64>::new();
     let mut limits = std::collections::BTreeMap::<String, u64>::new();
+    let mut languages = std::collections::BTreeMap::<String, u64>::new();
     let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
     for day in shown {
         let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
@@ -659,6 +660,9 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
                 *into.entry(name.clone()).or_default() += count;
             }
         }
+        for (name, count) in &day.languages {
+            *languages.entry(name.clone()).or_default() += u64::from(*count);
+        }
         for (tool, by_cause) in &day.failed_by_tool {
             for (cause, count) in by_cause {
                 *causes.entry(tool.clone()).or_default().entry(cause.clone()).or_default() += count;
@@ -680,6 +684,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     }
     println!("refused:  {}", ranked(refused));
     println!("limited:  {}", ranked(limits));
+    println!("language: {} (accounts a day, summed; ones whose client names none are not here)", ranked(languages));
     if shown.iter().any(|day| day.starts > 1) {
         println!("\nOn a day with more than one start an account active on both sides of a restart is counted twice.");
     }

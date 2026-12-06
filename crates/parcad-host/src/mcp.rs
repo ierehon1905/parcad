@@ -1906,6 +1906,9 @@ impl ServerHandler for Parcad {
                 None,
             ));
         }
+        if let Some(locale) = named_locale(&context) {
+            stats::speaks(&tenant, locale);
+        }
         // Admitted before anything runs, and held until the reply is made:
         // a hosted account's slots and rates, for the whole call (`limits.rs`).
         let arguments = request.arguments.as_ref().map(|a| serde_json::to_vec(a).unwrap_or_default()).unwrap_or_default();
@@ -2560,6 +2563,12 @@ tokio::task_local! {
 /// False outside a call, where no client has said what it can draw.
 fn the_chat_draws_the_part() -> bool {
     DRAWS_THE_PART.try_with(|draws| *draws).unwrap_or(false)
+}
+
+/// The user's language as the client names it on a call: ChatGPT's key, then
+/// the one its older versions send.
+fn named_locale(context: &rmcp::service::RequestContext<rmcp::RoleServer>) -> Option<&str> {
+    ["openai/locale", "webplus/i18n"].iter().find_map(|&key| context.meta.get(key)?.as_str())
 }
 
 /// Whether the client declared it renders the viewer's media type, in this

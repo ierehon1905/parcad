@@ -661,6 +661,8 @@ pub struct Account {
     /// The same day number for its last part built and its last file exported.
     last_build_day: AtomicU64,
     last_export_day: AtomicU64,
+    /// And for the last time its AI client named a language.
+    last_language_day: AtomicU64,
     /// The UTC day of its last message to the developer, and how many that day.
     feedback_day: AtomicU64,
     feedback_sent: AtomicU64,
@@ -693,6 +695,7 @@ impl Account {
             last_call_day: AtomicU64::new(0),
             last_build_day: AtomicU64::new(0),
             last_export_day: AtomicU64::new(0),
+            last_language_day: AtomicU64::new(0),
             feedback_day: AtomicU64::new(0),
             feedback_sent: AtomicU64::new(0),
         }
@@ -719,6 +722,11 @@ impl Account {
     /// Whether a file exported at `now` is the account's first of its UTC day.
     pub fn first_export_today(&self, now: u64) -> bool {
         first_of_its_day(&self.last_export_day, now)
+    }
+
+    /// Whether a language named at `now` is the account's first of its UTC day.
+    pub fn first_language_today(&self, now: u64) -> bool {
+        first_of_its_day(&self.last_language_day, now)
     }
 
     /// The call's fingerprint, unless the account made it too often already.

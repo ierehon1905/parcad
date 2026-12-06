@@ -1,7 +1,8 @@
 //! A hosted server's daily totals, and nothing that names anyone: calls by
 //! tool, builds and the seconds they took, failures by kind and by tool and
-//! cause, the kernel's refusals by the op refused, refusals by limit, and how
-//! many accounts were new, active, got a part built and exported a file.
+//! cause, the kernel's refusals by the op refused, refusals by limit, how many
+//! accounts were new, active, got a part built and exported a file, and how
+//! many used each language their AI client named.
 //! Integers under names from closed sets. No account id, address, part name
 //! or argument reaches this module, which is what the edge's privacy notice
 //! promises (`edge/src/pages.ts`).
@@ -36,6 +37,10 @@ pub struct Day {
     pub accounts_built: u32,
     /// Accounts an export_part answered with a file.
     pub accounts_exported: u32,
+    /// Accounts by the language their AI client named, each once a day under
+    /// the first it named: a subtag of [`LANGUAGES`] or `other`. A client
+    /// that names none is in no entry.
+    pub languages: BTreeMap<String, u32>,
     /// MCP calls by tool name; every `/api` request under `/api`.
     pub calls: BTreeMap<String, u64>,
     /// Calls answered with an error, by its kind (`mcp::error_data`).
@@ -92,6 +97,33 @@ pub fn record(tenant: &crate::tenant::Tenant, tool: &str, outcome: Outcome) {
 pub fn refused(tenant: &crate::tenant::Tenant, op: &str) {
     if let Some(stats) = &tenant.stats {
         stats.change(unix_now(), |day| *day.refused_by_op.entry(op.to_string()).or_default() += 1);
+    }
+}
+
+/// The primary language subtags counted by name. What a client sends is its
+/// own text, so anything else is `other` and never written down.
+const LANGUAGES: [&str; 40] = [
+    "ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "he", "hi", "hr", "hu", "id", "it", "ja", "kk",
+    "ko", "ms", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sr", "sv", "ta", "te", "th", "tl", "tr", "uk", "ur", "vi", "zh",
+];
+
+fn language_of(locale: &str) -> &'static str {
+    let primary = locale.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
+    let primary = match primary.as_str() {
+        "nb" | "nn" => "no",
+        "fil" => "tl",
+        other => other,
+    };
+    LANGUAGES.iter().find(|&&known| known == primary).copied().unwrap_or("other")
+}
+
+/// Count the language of `locale`, a tag such as `pt-BR` a client sent for
+/// `tenant`'s user, when its server keeps totals.
+pub fn speaks(tenant: &crate::tenant::Tenant, locale: &str) {
+    let Some(stats) = &tenant.stats else { return };
+    let now = unix_now();
+    if tenant.account.first_language_today(now) {
+        stats.change(now, |day| *day.languages.entry(language_of(locale).to_string()).or_default() += 1);
     }
 }
 
