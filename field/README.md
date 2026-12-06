@@ -429,6 +429,29 @@ scores as "reached the tool, quoted nothing", which reads exactly like a model
 that measured and then ignored what it got. The scorer matches those tails and
 voids them; check them anyway before believing a row of zeroes.
 
+## A model that is shown no instructions
+
+A server's `instructions` reach a model only where the client puts them.
+Measured 2026-12-06 on Claude Code 2.1.337, asking a model to copy the first
+sentence of the server's instructions out of its own system prompt: the
+session itself had them 4 of 4, a subagent it started 0 of 4, each holding
+only the deferred tool names. A round run the usual way therefore measures
+the best-served reader, and a rule that lives only in the instructions is
+unmeasured for the rest.
+
+`no-instructions.py` is the other reader: it forwards to the server under
+test and drops `instructions` from the connect reply.
+
+```bash
+field/no-instructions.py 4343 4242 &
+PARCAD_HTTP_PORT=4343 field/run-case.sh eval/field/four-holes-ten-in.md 4
+```
+
+Check the arm before believing it: the first version watched `initialize`
+only, the client connected with `server/discover`, nothing was stripped, and
+the two arms agreed 8 of 8 for that reason. Ask one trial for the sentence
+through the proxy and read NONE.
+
 ## Holding the grader still
 
 Every number above is a claim about a scorer: edit a regex in good faith and
@@ -486,6 +509,7 @@ time it was checked.
 | `run-case.sh` | one case, N trials in parallel, one model, one arm |
 | `run-suite.sh` | every case × models × arms, then one table per model |
 | `score.py` | grades a run directory; `--suite`, `--show`, `--verdict`, `--config` |
+| `no-instructions.py` | the server as a client that shows no instructions sees it |
 | `selftest.py` | holds `score.py` to `fixtures/expected.toml`; belongs in your gate |
 | `fixtures/` | one transcript per grading outcome, and the grade it must get |
 

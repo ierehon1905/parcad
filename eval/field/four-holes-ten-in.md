@@ -23,6 +23,10 @@ why: |
   5.5, 4 trials per arm: before 0/8 SOUND (8 LUCKY, no trial wrote a check
   of any kind), after 7/8 (the one LUCKY probed the holes instead); every
   trial on both hosts built the right part. docs/PERCEPTION.md §23.
+  Measured again 2026-12-06 behind field/no-instructions.py, where the
+  model is shown no server instructions: 0/8 SOUND with the rule only
+  there, 7/8 with it at the head of evaluate_part's description, and 8/8
+  with instructions on both hosts. docs/PERCEPTION.md §32.
 ---
 Use the parcad MCP tools.
 

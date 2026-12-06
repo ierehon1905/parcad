@@ -2290,6 +2290,44 @@ in the answer, and the case itself stayed 8/8 SOUND on the same host.
 Not measured: a user who names a printer and no angle, and a part whose
 only way out short of support is an angle a little laxer than the default.
 
+## 32. A rule a model is never shown — the instructions on a subagent
+
+Every rule in the server's instructions assumes a model reads them, and not
+every model is shown them. On Claude Code 2.1.337 the session that connects
+has them; a subagent it starts has the deferred tool names and nothing else
+(4 of 4 against 0 of 4, each asked to copy the first sentence from its own
+system prompt). A desktop session reaching parcad as a connector had none
+either, seen once. What every route does load is the description of the tool
+it calls.
+
+**What it cost, measured 2026-12-06, Haiku 5.5, 4 trials per thinking arm.**
+`eval/field/four-holes-ten-in` asks for a plate and says nothing about
+checks; SOUND is the request's numbers written as the part's own `checks`,
+a rule only the instructions gave. The arm without instructions is the same
+host behind `field/no-instructions.py`.
+
+| host | with instructions | without |
+|---|---|---|
+| main before the change | 8 of 8 SOUND | 0 of 8, all LUCKY |
+| the rule at the head of `evaluate_part`'s description | 8 of 8 | 7 of 8 |
+
+Without the instructions every trial still loaded `read_docs` and
+`evaluate_part` by name and read the language; none opened `Check`, and all
+eight built the right plate with nothing vouching for it. The rule is now
+the second sentence of `evaluate_part`'s description, in the words the
+instructions use, and seven of eight wrote the checks on the first build.
+The eighth read four sections of the docs and none of them `Check`.
+
+One trial of the 32 wrote a `brief`, which the same description asks for
+in the middle of a sentence and the reply asks for after the build: in a
+task that ends on its first build, neither place is acted on.
+
+Not measured: the rest of the instructions on the same routes (one script
+then `edit_part`, selectors by intent, read before you write); a `feature`
+or motion check, which the sentence in the description does not show; a
+subagent itself, whose own prompt differs from the session's the proxy
+stands in for.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and

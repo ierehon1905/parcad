@@ -340,6 +340,7 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | how to write tools, replies, errors and docs a model reads, the evidence, and how to prove a change helped | `docs/WRITING_FOR_MODELS.md` |
 | whether a model can *read* a tool | `eval/field/*.md`, run by `field/run-suite.sh` |
 | which server that harness is pointed at | `field/field.toml` — the only file under `field/` that names parcad |
+| what a model does when its client shows it no server instructions | `field/no-instructions.py`, a proxy in front of the host under test; a rule every route must read opens the description of the tool it calls — docs/PERCEPTION.md §32 |
 | whether the DSL, the core and the kernel agree about a section | `eval/sections.json`, read by `agrees_with_the_shared_section_corpus` (Rust, both crates) and `section-corpus.test.ts`; `tools/section-fuzz.sh` finds new cases; docs/SECTION_CHECKS.md |
 | where a section's arcs and curves cross | `crates/parcad-core/src/section_crossing.rs` — fitted curves too, once the kernel has built them (`fitted_crossing`) |
 | what `BRepCheck` passes and what catches it instead | `docs/VALIDITY_CHECKS.md`; `self_crossing`, `facing_outward` and `check_finished` in `backend.rs`, the orientation backstop in `serve::measure` |

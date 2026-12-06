@@ -231,6 +231,14 @@ evidence for parcad.
   last sentence of `hand_over` (0 of 8, two wordings), once in 6 as the
   field `after_printing`, and 4 of 4 by sonnet from that field.
 
+- **Instructions are not shown to every model.** A subagent of a Claude Code
+  session gets the tool names and no server instructions (0 of 4 against the
+  session's 4 of 4). A rule that lived only there, the request's numbers
+  written as `checks`, went from 8 of 8 to 0 of 8 without them and back to
+  7 of 8 once it opened `evaluate_part`'s description. `brief`, asked for
+  mid-sentence in that description and again in the reply, was written by
+  1 of 32. docs/PERCEPTION.md §32.
+
 - **What still reads wrong.** With `offset` refused and the meant field
   named, the thinking arm's route is unchanged at 0/3 by `input` — it never
   sends the hazard, so the refusal is unmeasured there. And on the rotate
@@ -257,6 +265,9 @@ evidence for parcad.
 **Descriptions and errors**
 
 5. Say when to call the tool, what comes back, and how to ask for less of it.
+   A rule to follow before the first call opens the description, in the
+   instructions' own words: a subagent is shown no instructions
+   (docs/PERCEPTION.md §32).
    A tool that writes says it as facts — what it takes, does, returns and
    refuses — and leaves who decides to its refusal: a client's approval
    classifier flags a description that tells the reader how to decide
