@@ -302,7 +302,8 @@ fn merged(runs: impl Iterator<Item = [f64; 2]>) -> Vec<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use crate::backend::build_part;
-    use crate::overhang::{overhang, THRESHOLD_DEG};
+    use crate::overhang::overhang;
+    use parcad_core::brief::OVERHANG_FROM_BED_DEG;
     use crate::perceive::Body;
     use crate::protocol::Overhang;
     use glam::DVec3;
@@ -343,7 +344,7 @@ mod tests {
         for (face, tags) in faces.iter_mut().zip(&body.face_tags) {
             face.tags = tags.clone();
         }
-        (part.shape.signed_volume(), overhang(&body, &mesh, &faces, up, false, THRESHOLD_DEG))
+        (part.shape.signed_volume(), overhang(&body, &mesh, &faces, up, false, OVERHANG_FROM_BED_DEG))
     }
 
     fn refusal(json: &str) -> String {

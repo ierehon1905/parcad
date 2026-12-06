@@ -384,7 +384,8 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                         .and_then(|named| named.iter().find(|n| Some(n.name.as_str()) == body.name))
                         .and_then(|n| n.printed_up);
                     let up = declared.map_or(glam::DVec3::Z, |u| glam::DVec3::new(u.x, u.y, u.z));
-                    let mut found = cache.measures.overhang(body, key, &measured, up, declared.is_some());
+                    let threshold = parcad_core::brief::OverhangAngle::of(doc.brief.as_ref()).deg;
+                    let mut found = cache.measures.overhang(body, key, &measured, up, declared.is_some(), threshold);
                     // Kept per body, numbered from its own first face.
                     for face in &mut found.down_faces {
                         *face += whole.numbered_faces as u32;
@@ -972,6 +973,7 @@ struct KeptBody {
 struct OverhangAsk {
     up: [u64; 3],
     declared: bool,
+    threshold_deg: u64,
     face_tags: Vec<Vec<String>>,
 }
 
@@ -1036,13 +1038,13 @@ impl MeasureCache {
         body.extent = Some(extent);
     }
 
-    fn overhang(&mut self, body: &perceive::Body, key: &Option<String>, measured: &Measured, up: glam::DVec3, declared: bool) -> Overhang {
-        let ask = OverhangAsk { up: up.to_array().map(f64::to_bits), declared, face_tags: body.face_tags.clone() };
+    fn overhang(&mut self, body: &perceive::Body, key: &Option<String>, measured: &Measured, up: glam::DVec3, declared: bool, threshold_deg: f64) -> Overhang {
+        let ask = OverhangAsk { up: up.to_array().map(f64::to_bits), declared, threshold_deg: threshold_deg.to_bits(), face_tags: body.face_tags.clone() };
         let mut kept = self.kept(body, key);
         if let Some((_, found)) = kept.as_ref().and_then(|kept| kept.overhang.as_ref()).filter(|(asked, _)| *asked == ask) {
             return found.clone();
         }
-        let found = overhang::overhang(body, &measured.mesh, &measured.faces, up, declared, overhang::THRESHOLD_DEG);
+        let found = overhang::overhang(body, &measured.mesh, &measured.faces, up, declared, threshold_deg);
         if let Some(kept) = kept.as_mut() {
             kept.overhang = Some((ask, found.clone()));
         }
@@ -1311,6 +1313,33 @@ mod tests {
         assert_eq!(lit.len(), 1, "{tee}");
         let face = &whole["faces"][lit[0]];
         assert_eq!((face["body"].as_str(), face["surface"]["direction"][2].as_f64()), (Some("tee"), Some(-1.0)), "face {}: {face}", lit[0]);
+    }
+
+    /// A plate tilted 40° leans its underside 40° from the bed: overhang at
+    /// the default 45°, not at a brief's 30°. Asked at one angle and then the
+    /// other, the worker meshes the body once and answers each as a fresh one.
+    #[test]
+    fn a_kept_body_answers_each_overhang_angle_with_its_own_numbers() {
+        let at = |brief: serde_json::Value| {
+            let mut doc = serde_json::json!({"units":"mm","root":1,"nodes":[
+                {"op":"cuboid","size":{"x":20,"y":20,"z":2}},
+                {"op":"rotate","child":0,"axis":{"x":1,"y":0,"z":0},"degrees":40}]});
+            if !brief.is_null() {
+                doc["brief"] = brief;
+            }
+            doc
+        };
+        let default = at(serde_json::Value::Null);
+        let stated = at(serde_json::json!({"overhangFromBedDeg": 30}));
+        let mut cache = BuildCache::default();
+        let steep = reply(&default, &mut cache, false);
+        let laxer = reply(&stated, &mut cache, false);
+        assert_eq!(cache.measures.measured.len(), 1, "one body, meshed once");
+        let measured = |r: &serde_json::Value| (r["overhang"][0]["threshold_deg"].as_f64(), r["overhang"][0]["face_count"].as_u64());
+        assert_eq!(measured(&steep), (Some(45.0), Some(1)), "{}", steep["overhang"]);
+        assert_eq!(measured(&laxer), (Some(30.0), Some(0)), "{}", laxer["overhang"]);
+        assert_eq!(laxer, fresh(&stated));
+        assert_eq!(reply(&default, &mut cache, false), fresh(&default));
     }
 
     /// The same part again measures nothing, and says what a fresh worker says.

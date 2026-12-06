@@ -309,8 +309,9 @@ pub struct Expect {
     /// Each body's overhang as it prints, keyed by body (`part` for one
     /// solid): the unsupported mm², bed mm² and support mm³ in its declared
     /// orientation, held to `volume_pct`, and its face and bridge counts
-    /// exactly. Recorded whenever any body overhangs or declares an
-    /// orientation; a lip that stops overhanging goes red.
+    /// exactly. Recorded whenever any body overhangs, declares an
+    /// orientation or is measured at an angle the brief states; a lip that
+    /// stops overhanging goes red.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overhang: Option<BTreeMap<String, OverhangExpect>>,
 
@@ -711,6 +712,10 @@ fn check_made_by(expect: &[MadeByExpect], observed: &Observed) -> Vec<Mismatch> 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OverhangExpect {
     pub up: [f64; 3],
+    /// The angle from the bed it was measured at, when the brief states one;
+    /// absent for the default, so a case that records none is held to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_deg: Option<f64>,
     pub unsupported_mm2: f64,
     pub bed_mm2: f64,
     pub faces: usize,
@@ -735,6 +740,7 @@ impl From<&parcad_occt::protocol::Overhang> for OverhangExpect {
     fn from(o: &parcad_occt::protocol::Overhang) -> Self {
         Self {
             up: o.up,
+            threshold_deg: (o.threshold_deg != parcad_core::brief::OVERHANG_FROM_BED_DEG).then_some(o.threshold_deg),
             unsupported_mm2: o.unsupported_mm2,
             bed_mm2: o.bed_mm2,
             faces: o.face_count,
@@ -1491,6 +1497,10 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
             if w.up != g.up {
                 out.push(Mismatch { field: format!("overhang.{body}.up"), detail: format!("expected {:?}, got {:?}", w.up, g.up) });
             }
+            if w.threshold_deg != g.threshold_deg {
+                let angle = |deg: Option<f64>| deg.map_or("the default".to_string(), |deg| format!("{deg}°"));
+                out.push(Mismatch { field: format!("overhang.{body}.threshold_deg"), detail: format!("expected {}, measured at {}", angle(w.threshold_deg), angle(g.threshold_deg)) });
+            }
             pct_check(&mut out, &format!("overhang.{body}.unsupported_mm2"), w.unsupported_mm2, g.unsupported_mm2, tol.volume_pct);
             pct_check(&mut out, &format!("overhang.{body}.bed_mm2"), w.bed_mm2, g.bed_mm2, tol.stands_on_pct.unwrap_or(tol.volume_pct));
             for (field, want, got) in [("faces", w.faces, g.faces), ("bridges", w.bridges, g.bridges)] {
@@ -1661,7 +1671,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     expect.overhang = observed
         .overhang
         .values()
-        .any(|o| o.unsupported_mm2 > 0.0 || o.up != [0.0, 0.0, 1.0])
+        .any(|o| o.unsupported_mm2 > 0.0 || o.up != [0.0, 0.0, 1.0] || o.threshold_deg.is_some())
         .then(|| {
             observed
                 .overhang
@@ -1671,6 +1681,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                         body.clone(),
                         OverhangExpect {
                             up: o.up,
+                            threshold_deg: o.threshold_deg,
                             unsupported_mm2: round3(o.unsupported_mm2),
                             bed_mm2: round3(o.bed_mm2),
                             faces: o.faces,

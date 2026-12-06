@@ -55,6 +55,7 @@ pub const FEATURES: &[&str] = &[
     "inset-past-axis",
     "body-process",
     "bridge-holes",
+    "overhang-angle",
 ];
 
 /// The version of parcad reading the graph.

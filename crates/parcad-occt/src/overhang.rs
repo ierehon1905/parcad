@@ -19,10 +19,6 @@ use opencascade::adhoc::AdHocShape;
 use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, PointState, Shape, SolidProbe, Wire};
 use parcad_core::planar_supports;
 
-/// Faces at or under this angle to the bed need support or a bridge: the
-/// slicers' usual default. Reported, never judged: a face exactly here is
-/// listed, not passed.
-pub const THRESHOLD_DEG: f64 = 45.0;
 /// A face is a ceiling below this angle: a candidate bridge.
 const CEILING_DEG: f64 = 1.0;
 /// How near the lowest point a vertex may sit and still be on the bed.
@@ -55,7 +51,9 @@ const SPLIT_BEYOND_MM: f64 = 1.0;
 /// budget (the corpus's M8 pairs). Report nothing rather than something.
 const SUPPORT_FACES: usize = 48;
 
-/// Measure one body as it prints, `up` a unit vector.
+/// Measure one body as it prints, `up` a unit vector. A face at or under
+/// `threshold_deg` from the bed is overhang, one exactly at it included; the
+/// turn, the split and the support prism all measure at the same angle.
 pub fn overhang(
     body: &Body,
     mesh: &Mesh,
@@ -462,6 +460,7 @@ fn support_volume(shape: &Shape, all: &[Face], faces: &[(usize, f64)], up: DVec3
 mod tests {
     use super::*;
     use crate::backend::build_part;
+    use parcad_core::brief::OVERHANG_FROM_BED_DEG;
     use parcad_core::graph::Doc;
 
     /// A tee — a 20 x 20 x 2 plate on a 4 x 4 x 8 post — drawn post down.
@@ -497,7 +496,7 @@ mod tests {
             }
             let up = doc.bodies().unwrap()[0].up();
             let declared = doc.bodies().unwrap()[0].printed_up.is_some();
-            overhang(&body, &mesh, &faces, DVec3::new(up.x, up.y, up.z), declared, THRESHOLD_DEG)
+            overhang(&body, &mesh, &faces, DVec3::new(up.x, up.y, up.z), declared, OVERHANG_FROM_BED_DEG)
         };
         let drawn = measure(&doc(None));
         assert!(!drawn.declared);
@@ -544,7 +543,7 @@ mod tests {
         for (face, tags) in faces.iter_mut().zip(&body.face_tags) {
             face.tags = tags.clone();
         }
-        let o = overhang(&body, &mesh, &faces, DVec3::Z, false, THRESHOLD_DEG);
+        let o = overhang(&body, &mesh, &faces, DVec3::Z, false, OVERHANG_FROM_BED_DEG);
         // The slot's ceiling, 12 x 20 at z 5, and the lip's underside, 4 x 20 at z 8.
         assert!((o.unsupported_mm2 - 320.0).abs() < 1e-6, "{}", o.unsupported_mm2);
         assert_eq!(o.bridges.len(), 1, "{:?}", o.bridges);
@@ -562,6 +561,29 @@ mod tests {
         assert!((lip.area_mm2 - 80.0).abs() < 1e-6 && (lip.height_mm - 8.0).abs() < 1e-6, "{lip:?}");
     }
 
+    /// A plate tilted 40° about x: its underside leans 40° from the bed, so it
+    /// is overhang at the default 45° and not at a printer's stated 30°, and
+    /// at 30° there is nothing left for a turn to improve on.
+    #[test]
+    fn an_underside_between_two_angles_is_overhang_at_the_steeper_only() {
+        let doc: Doc = serde_json::from_str(r#"{"units":"mm","root":1,"nodes":[
+            {"op":"cuboid","size":{"x":20,"y":20,"z":2},"tag":"plate"},
+            {"op":"rotate","child":0,"axis":{"x":1,"y":0,"z":0},"degrees":40}]}"#)
+        .unwrap();
+        let part = build_part(&doc).unwrap();
+        let body = Body::new(None, &part.shape, &part.names[0]);
+        let mesh = body.shape.mesh();
+        let faces = crate::perceive::describe_faces(body.shape);
+        let at = |deg: f64| overhang(&body, &mesh, &faces, DVec3::Z, false, deg);
+        let steep = at(OVERHANG_FROM_BED_DEG);
+        assert_eq!((steep.threshold_deg, steep.face_count), (45.0, 1), "{:?}", steep.faces);
+        assert!((steep.unsupported_mm2 - 400.0).abs() < 1e-6, "{}", steep.unsupported_mm2);
+        assert!((steep.faces[0].angle_deg - 40.0).abs() < 1e-9, "{:?}", steep.faces[0]);
+        let laxer = at(30.0);
+        assert_eq!((laxer.threshold_deg, laxer.face_count, laxer.unsupported_mm2, laxer.least), (30.0, 0, 0.0, None));
+        assert_eq!(laxer.bed_mm2, steep.bed_mm2, "the bed does not move with the angle");
+    }
+
     fn measure_as_drawn(json: &str) -> Overhang {
         let doc: Doc = serde_json::from_str(json).unwrap();
         let part = build_part(&doc).unwrap();
@@ -571,7 +593,7 @@ mod tests {
         for (face, tags) in faces.iter_mut().zip(&body.face_tags) {
             face.tags = tags.clone();
         }
-        overhang(&body, &mesh, &faces, DVec3::Z, false, THRESHOLD_DEG)
+        overhang(&body, &mesh, &faces, DVec3::Z, false, OVERHANG_FROM_BED_DEG)
     }
 
     /// A lip inside a cup's bore hangs from the one wall its root is merged

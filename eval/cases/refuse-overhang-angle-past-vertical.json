@@ -1,0 +1,15 @@
+{
+  "name": "refuse-overhang-angle-past-vertical",
+  "script": "eval/scripts/refuse-overhang-angle-past-vertical.js",
+  "why": "An overhang angle is measured from the bed and lies between a flat ceiling (0) and a vertical wall (90). 120 is refused, and the refusal says which way the angle is measured and how a slicer's number from the vertical converts, because slicers disagree on it and a number in the wrong convention is the likeliest mistake.",
+  "brep": {
+    "refuses": {
+      "kind": "error",
+      "message_contains": [
+        "angle from the bed",
+        "above 0 and under 90",
+        "90 less its number"
+      ]
+    }
+  }
+}

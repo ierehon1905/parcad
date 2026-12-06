@@ -13,6 +13,7 @@
 
 use crate::{round_mm, round_point, ChecksReport, Collision, EvaluationSnapshot};
 use parcad_core::mesh::Tessellation;
+use parcad_core::brief::OverhangAngle;
 use parcad_occt::protocol::{Overhang, ThicknessResult, ThicknessSample, ThinKind};
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
@@ -75,8 +76,12 @@ pub struct PrintCheck {
     pub not_printed: Option<String>,
     pub floor_mm: f64,
     pub minimum_mm: f64,
-    /// Faces at or under this angle to the bed are overhang.
+    /// Faces at or under this angle from the bed are overhang: 0 is a flat
+    /// ceiling, 90 a vertical wall.
     pub overhang_deg: f64,
+    /// Where `overhang_deg` came from: the default, or the brief's
+    /// `overhangFromBedDeg`, the user's word on their printer.
+    pub overhang_deg_from: &'static str,
     /// Surface points the sweep measured from.
     pub samples: usize,
     /// What was measured and what the thresholds mean.
@@ -269,7 +274,7 @@ impl BodyPrint {
     }
 
     /// The flag, when anything overhangs.
-    fn finding(&self, threshold_deg: f64) -> Option<PrintFinding> {
+    fn finding(&self, angle: OverhangAngle) -> Option<PrintFinding> {
         if self.unsupported_mm2 <= 0.0 {
             return None;
         }
@@ -360,21 +365,21 @@ impl BodyPrint {
         Some(PrintFinding {
             kind: "overhang",
             what: format!(
-                "{lead}body `{}` printed up {}{} has {} mm² facing down at or under {}° on {} face{}{carried}{}{}",
+                "{lead}body `{}` printed up {}{} has {} mm² facing down at or under {}° from the bed on {} face{}{carried}{}{}",
                 self.body,
                 self.up,
                 if self.declared { "" } else { " (as drawn)" },
                 self.unsupported_mm2,
-                threshold_deg,
+                angle.deg,
                 self.overhanging_faces,
                 if self.overhanging_faces == 1 { "" } else { "s" },
                 bridges,
                 support
             ),
             fix: format!(
-                "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: {}.{no_axis} \
-                 This is the geometry, not a verdict on the printer",
-                ways.join("; or ")
+                "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: {}.{no_axis} {}",
+                ways.join("; or "),
+                measured_at(angle)
             ),
             body: Some(self.body.clone()),
             thickness_mm: None,
@@ -387,6 +392,27 @@ impl BodyPrint {
             pieces: Vec::new(),
             faces: self.down_faces.clone(),
         })
+    }
+}
+
+/// The overhang fix's last sentence: the angle measured at, and whose word it is.
+fn measured_at(angle: OverhangAngle) -> String {
+    if angle.stated {
+        return format!("This is the geometry at {}° from the bed, the angle the brief states for the user's printer, not a verdict on the printer", angle.deg);
+    }
+    format!(
+        "This is the geometry at the default {}° from the bed, not a verdict on the printer. If the user says what angle from the bed \
+         their printer prints without support, brief({{ overhangFromBedDeg }}) measures at that; it is their word, never an angle chosen to clear this flag",
+        angle.deg
+    )
+}
+
+/// Where the print check's angle came from, as the reply says it.
+fn angle_from(angle: OverhangAngle) -> &'static str {
+    if angle.stated {
+        "the brief's overhangFromBedDeg, the user's word on their printer"
+    } else {
+        "the default, the slicers' usual"
     }
 }
 
@@ -837,6 +863,7 @@ fn not_printed(snapshot: &EvaluationSnapshot) -> Option<String> {
 /// surface, which has no material to be thick and nothing to print.
 pub fn judge(
     snapshot: &EvaluationSnapshot,
+    angle: OverhangAngle,
     overhang: &[Overhang],
     pieces: &[BodyPieces],
     sweep: &mut dyn FnMut(f64, usize) -> Result<ThicknessResult, String>,
@@ -900,11 +927,11 @@ pub fn judge(
     flagged.extend(snapshot.collisions.iter().map(PrintFinding::collision));
     let bodies: Vec<BodyPrint> =
         overhang.iter().filter(|o| Holding::of(snapshot, o.body.as_deref()).is_none()).map(|o| BodyPrint::of(o, snapshot)).collect();
-    let overhang_deg = overhang.first().map_or(45.0, |o| o.threshold_deg);
+    debug_assert!(overhang.iter().all(|o| o.threshold_deg == angle.deg), "the worker measured at another angle than the doc states");
     // A ceiling on air is read before any wall: a thin wall is laid, and this is not.
     let (open, leaning): (Vec<&BodyPrint>, Vec<&BodyPrint>) = bodies.iter().partition(|b| b.open_ceiling().is_some());
-    flagged.splice(named_count..named_count, open.iter().filter_map(|b| b.finding(overhang_deg)));
-    flagged.extend(leaning.iter().filter_map(|b| b.finding(overhang_deg)));
+    flagged.splice(named_count..named_count, open.iter().filter_map(|b| b.finding(angle)));
+    flagged.extend(leaning.iter().filter_map(|b| b.finding(angle)));
     let unlisted = failed.len().saturating_sub(LISTED) + flagged.len().saturating_sub(LISTED);
     failed.truncate(LISTED);
     flagged.truncate(LISTED);
@@ -924,7 +951,8 @@ pub fn judge(
         not_printed: not_printed(snapshot),
         floor_mm: FLOOR_MM,
         minimum_mm: MINIMUM_MM,
-        overhang_deg,
+        overhang_deg: angle.deg,
+        overhang_deg_from: angle_from(angle),
         samples: result.samples,
         note: "`failed` is material under floor_mm, a returned shape in several pieces or a piece \
                above its bed: export_part, save_project and a saving edit_part refuse it unless \
@@ -1086,7 +1114,7 @@ mod tests {
             sample(ThinKind::Wall, 0.5, ("lip", "floor"), Some("stand")),
             sample(ThinKind::Edge, 0.2, ("slab", "slab"), Some("stand")),
         ];
-        let check = judge(&snapshot(), &[], &[], &mut sweep_of(spots)).unwrap().unwrap();
+        let check = judge(&snapshot(), OverhangAngle::DEFAULT, &[], &[], &mut sweep_of(spots)).unwrap().unwrap();
         assert_eq!(check.verdict, "failed");
         assert_eq!(check.failed.len(), 1);
         assert_eq!(check.failed[0].between, Some(["`cable`".into(), "`slot`".into()]));
@@ -1107,14 +1135,14 @@ mod tests {
     fn a_clean_part_passes_and_a_collision_alone_flags() {
         let mut clean = snapshot();
         clean.collisions.clear();
-        let check = judge(&clean, &[], &[], &mut sweep_of(vec![sample(ThinKind::Edge, 0.2, ("a", "b"), None)])).unwrap().unwrap();
+        let check = judge(&clean, OverhangAngle::DEFAULT, &[], &[], &mut sweep_of(vec![sample(ThinKind::Edge, 0.2, ("a", "b"), None)])).unwrap().unwrap();
         assert_eq!((check.verdict, check.failed.len(), check.flagged.len()), ("passed", 0, 0));
         assert!(check.thinnest.is_none(), "an edge is not a wall");
-        let check = judge(&snapshot(), &[], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
+        let check = judge(&snapshot(), OverhangAngle::DEFAULT, &[], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
         assert_eq!((check.verdict, check.flagged.len()), ("flagged", 1));
         let mut surface = snapshot();
         surface.kind = "surface";
-        assert!(judge(&surface, &[], &[], &mut |_, _| panic!("a surface is not swept")).unwrap().is_none());
+        assert!(judge(&surface, OverhangAngle::DEFAULT, &[], &[], &mut |_, _| panic!("a surface is not swept")).unwrap().is_none());
     }
 
     /// An overhanging body flags, named with its orientation, the worst face
@@ -1122,7 +1150,7 @@ mod tests {
     #[test]
     fn an_overhanging_body_flags_in_its_own_orientation() {
         use parcad_occt::protocol::{Bridge, OverhangFace};
-        let lid = Overhang {
+        let the_lid = || Overhang {
             body: Some("lid".into()),
             up: [0.0, 0.0, -1.0],
             declared: true,
@@ -1149,21 +1177,33 @@ mod tests {
             least: None,
             split: None,
         };
+        let lid = the_lid();
         let base = Overhang { body: Some("base".into()), up: [0.0, 0.0, 1.0], declared: false, unsupported_mm2: 0.0, face_count: 0, faces: Vec::new(), bridges: Vec::new(), support_mm3: None, ..lid.clone() };
         let mut clean = snapshot();
         clean.collisions.clear();
-        let check = judge(&clean, &[lid, base], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
+        let check = judge(&clean, OverhangAngle::DEFAULT, &[lid, base], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
         assert_eq!(check.verdict, "flagged");
         assert_eq!(check.flagged.len(), 1);
         let f = &check.flagged[0];
         assert_eq!((f.kind, f.body.as_deref(), f.unsupported_mm2), ("overhang", Some("lid"), Some(214.3)));
         assert_eq!(f.faces, [7, 3], "the faces a window lights, the one it opens with first");
         assert!(Verdicts { print_check: Some(check.clone()), ..Verdicts::default() }.unlit().print_check.unwrap().flagged[0].faces.is_empty());
-        assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down at or under 45° on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
-        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or plan support there. No axis it can stand on leaves less facing down. This is the geometry, not a verdict on the printer");
+        assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down at or under 45° from the bed on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
+        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or plan support there. No axis it can stand on leaves less facing down. This is the geometry at the default 45° from the bed, not a verdict on the printer. If the user says what angle from the bed their printer prints without support, brief({ overhangFromBedDeg }) measures at that; it is their word, never an angle chosen to clear this flag");
+        assert_eq!((check.overhang_deg, check.overhang_deg_from), (45.0, "the default, the slicers' usual"));
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
         assert_eq!(names, [("lid", "-z", true), ("base", "+z", false)]);
         assert_eq!(up_name([0.0, 0.6, 0.8]), "[0, 0.6, 0.8]");
+
+        // Measured at the brief's angle, the reply says so and offers no other.
+        let stated = OverhangAngle { deg: 30.0, stated: true };
+        let at_30 = Overhang { threshold_deg: 30.0, ..the_lid() };
+        let check = judge(&clean, stated, &[at_30], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
+        assert_eq!((check.overhang_deg, check.overhang_deg_from), (30.0, "the brief's overhangFromBedDeg, the user's word on their printer"));
+        let f = &check.flagged[0];
+        assert!(f.what.contains("facing down at or under 30° from the bed on 9 faces"), "{}", f.what);
+        assert!(f.fix.ends_with("This is the geometry at 30° from the bed, the angle the brief states for the user's printer, not a verdict on the printer"), "{}", f.fix);
+        assert!(!f.fix.contains("overhangFromBedDeg"), "a stated angle is not offered again: {}", f.fix);
     }
 
     /// The failing verdict is the first thing in the reply: `checks` keeps
@@ -1201,6 +1241,7 @@ mod tests {
             floor_mm: FLOOR_MM,
             minimum_mm: MINIMUM_MM,
             overhang_deg: 45.0,
+            overhang_deg_from: "the default, the slicers' usual",
             samples: 1,
             note: "",
         };
@@ -1292,7 +1333,7 @@ mod tests {
         let stem = |bridge: Bridge, least: Option<Turned>| Overhang { unsupported_mm2: 337.4, face_count: 11, faces: vec![ceiling.clone()], bridges: vec![bridge], least, ..as_drawn() };
         let wall = || sweep_of(vec![ThicknessSample { tags: vec!["stem".into(), "bore".into()], ..sample(ThinKind::Wall, 0.6, ("stem", "stem"), None) }]);
 
-        let check = judge(&part, &[stem(bridge(96.04, 7.31), None)], &[], &mut wall()).unwrap().unwrap();
+        let check = judge(&part, OverhangAngle::DEFAULT, &[stem(bridge(96.04, 7.31), None)], &[], &mut wall()).unwrap().unwrap();
         let kinds: Vec<&str> = check.flagged.iter().map(|f| f.kind).collect();
         assert_eq!(kinds, ["overhang", "thin"], "the ceiling on air before the wall a nozzle lays");
         let f = &check.flagged[0];
@@ -1300,7 +1341,7 @@ mod tests {
             f.what,
             "a 226 mm² ceiling on `module_pocket`, 3 mm over the bed, is cut through where it would bridge 14.8 mm: laid the best way 96 mm² of it \
              still hangs, on strands up to 7.3 mm long that end at a hole, a slot or an open edge; body `part` printed up +z (as drawn) has 337.4 mm² \
-             facing down at or under 45° on 11 faces"
+             facing down at or under 45° from the bed on 11 faces"
         );
         assert!(f.fix.contains("not guessed: split it where it overhangs;") && f.fix.contains(". No axis it can stand on leaves less facing down. "), "{}", f.fix);
         assert_eq!(check.flagged[1].between.as_ref().unwrap()[0], "`bore`", "the wall is named by the feature, too");
@@ -1309,7 +1350,7 @@ mod tests {
 
         let stepped = || Bridge { stepped_mm2: Some(15.23), ..bridge(96.04, 7.31) };
         let cut = Split { unsupported_mm2: 3.665, bed_mm2: 500.0 };
-        let fix = |least: Option<Turned>| judge(&part, &[Overhang { split: Some(cut.clone()), ..stem(stepped(), least) }], &[], &mut wall()).unwrap().unwrap().flagged[0].fix.clone();
+        let fix = |least: Option<Turned>| judge(&part, OverhangAngle::DEFAULT, &[Overhang { split: Some(cut.clone()), ..stem(stepped(), least) }], &[], &mut wall()).unwrap().unwrap().flagged[0].fix.clone();
         assert!(fix(None).contains("not guessed: step the roof over its holes: .bridgeHoles() leaves 15.2 mm² of that ceiling hanging; or make it two bodies split at that ceiling, 3 mm up, which leaves 3.7 mm² facing down: .intersect()"), "{}", fix(None));
         let flat = Turned { up: [0.0, 0.0, -1.0], unsupported_mm2: 0.0, bed_mm2: 615.0 };
         assert!(fix(Some(flat)).contains("not guessed: turn it: .printedUp(\"-z\") leaves nothing facing down, on a 615 mm² bed; or step the roof"), "a turn that costs nothing is read first");
@@ -1320,13 +1361,13 @@ mod tests {
         // Stepped, every face that faces down is a bridge, and the flag says so beside the area.
         let what = |bridge: Bridge| {
             let only = Overhang { unsupported_mm2: 226.0, face_count: 1, ..stem(bridge, None) };
-            judge(&part, &[only], &[], &mut wall()).unwrap().unwrap().flagged.iter().find(|f| f.kind == "overhang").unwrap().what.clone()
+            judge(&part, OverhangAngle::DEFAULT, &[only], &[], &mut wall()).unwrap().unwrap().flagged.iter().find(|f| f.kind == "overhang").unwrap().what.clone()
         };
-        assert!(what(bridge(0.0, 0.0)).ends_with("has 226 mm² facing down at or under 45° on 1 face, all of it ceilings bridged from wall to wall"), "{}", what(bridge(0.0, 0.0)));
+        assert!(what(bridge(0.0, 0.0)).ends_with("has 226 mm² facing down at or under 45° from the bed on 1 face, all of it ceilings bridged from wall to wall"), "{}", what(bridge(0.0, 0.0)));
         assert!(what(bridge(0.46, 0.4)).ends_with("on 1 face, all of it ceilings bridged from wall to wall but for 0.5 mm² that hangs"), "{}", what(bridge(0.46, 0.4)));
 
         let turn = Turned { up: [0.0, 0.0, -1.0], unsupported_mm2: 0.0, bed_mm2: 615.0 };
-        let check = judge(&part, &[stem(bridge(0.0, 0.0), Some(turn))], &[], &mut wall()).unwrap().unwrap();
+        let check = judge(&part, OverhangAngle::DEFAULT, &[stem(bridge(0.0, 0.0), Some(turn))], &[], &mut wall()).unwrap().unwrap();
         let kinds: Vec<&str> = check.flagged.iter().map(|f| f.kind).collect();
         assert_eq!(kinds, ["thin", "overhang"], "a ceiling that bridges whole waits its turn");
         let f = &check.flagged[1];
@@ -1370,7 +1411,7 @@ mod tests {
             sample(ThinKind::Wall, 0.1, ("ring", "bore"), Some("magnet")),
         ];
         let hanging = |body: &str| Overhang { body: Some(body.into()), unsupported_mm2: 300.0, face_count: 1, ..as_drawn() };
-        let check = judge(&snap, &[hanging("board"), hanging("magnet")], &[], &mut sweep_of(fine)).unwrap().unwrap();
+        let check = judge(&snap, OverhangAngle::DEFAULT, &[hanging("board"), hanging("magnet")], &[], &mut sweep_of(fine)).unwrap().unwrap();
         assert_eq!((check.verdict, check.failed.len(), check.flagged.len()), ("passed", 0, 0), "{:?}", check.flagged);
         assert!(check.bodies.is_empty(), "neither body prints, so neither has an orientation");
         assert!(check.thinnest.is_none(), "{:?}", check.thinnest);
@@ -1388,7 +1429,7 @@ mod tests {
             sample(ThinKind::Wall, 0.2, ("lip", "floor"), Some("board")),
             sample(ThinKind::Wall, 0.5, ("rib", "web"), Some("bracket")),
         ];
-        let check = judge(&snap, &[hanging("bracket")], &[], &mut sweep_of(defects)).unwrap().unwrap();
+        let check = judge(&snap, OverhangAngle::DEFAULT, &[hanging("bracket")], &[], &mut sweep_of(defects)).unwrap().unwrap();
         assert_eq!(check.verdict, "failed");
         let failed: Vec<(Option<&str>, Option<&str>)> = check.failed.iter().map(|f| (f.body.as_deref(), f.thin_kind)).collect();
         assert_eq!(failed, [(Some("board"), Some("feather")), (Some("board"), Some("wall"))]);
@@ -1396,7 +1437,7 @@ mod tests {
         assert_eq!(flagged, [("thin", Some("bracket")), ("overhang", Some("bracket"))], "the printed body is judged as before");
 
         snap.named_bodies[0].pieces = 2;
-        let check = judge(&snap, &[], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
+        let check = judge(&snap, OverhangAngle::DEFAULT, &[], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
         assert_eq!(check.flagged[0].what, "body `board` (sheet, 18 mm birch plywood) is 2 separate pieces");
     }
 
@@ -1416,7 +1457,7 @@ mod tests {
         assert_eq!((found[0].pieces[1].bounds_min, found[0].pieces[1].bounds_max), ([4.0, 4.0, 15.0], [6.0, 6.0, 17.0]));
 
         let thin = vec![sample(ThinKind::Feather, 0.0, ("cable", "slot"), None)];
-        let check = judge(&clean, &[as_drawn()], &found, &mut sweep_of(thin)).unwrap().unwrap();
+        let check = judge(&clean, OverhangAngle::DEFAULT, &[as_drawn()], &found, &mut sweep_of(thin)).unwrap().unwrap();
         assert_eq!(check.verdict, "failed");
         let kinds: Vec<&str> = check.failed.iter().map(|f| f.kind).collect();
         assert_eq!(kinds, ["pieces", "floating", "thin"]);
@@ -1443,7 +1484,7 @@ mod tests {
         clean.collisions.clear();
         let side_by_side = cubes(&[([0.0, 0.0, 0.0], 10.0), ([20.0, 0.0, 0.0], 10.0)]);
         let found = pieces(&clean, &side_by_side, &[as_drawn()]);
-        let check = judge(&clean, &[as_drawn()], &found, &mut sweep_of(Vec::new())).unwrap().unwrap();
+        let check = judge(&clean, OverhangAngle::DEFAULT, &[as_drawn()], &found, &mut sweep_of(Vec::new())).unwrap().unwrap();
         let kinds: Vec<&str> = check.failed.iter().map(|f| f.kind).collect();
         assert_eq!(kinds, ["pieces"]);
         assert!(
@@ -1479,7 +1520,7 @@ mod tests {
             snap.named_bodies = parcad_occt::measure_bodies(&success).iter().map(|b| crate::BodyReport::of(b, None)).collect();
             let up = Overhang { body: Some("caps".into()), ..as_drawn() };
             let found = pieces(&snap, &success, std::slice::from_ref(&up));
-            judge(&snap, &[up], &found, &mut sweep_of(Vec::new())).unwrap().unwrap()
+            judge(&snap, OverhangAngle::DEFAULT, &[up], &found, &mut sweep_of(Vec::new())).unwrap().unwrap()
         };
         let seated = check_of(&[([0.0, 0.0, 30.0], 4.0), ([10.0, 0.0, 30.0], 4.0)]);
         assert_eq!((seated.verdict, seated.failed.len()), ("flagged", 0));

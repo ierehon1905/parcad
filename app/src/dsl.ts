@@ -235,24 +235,28 @@ export function __parcadTreatmentSource<T>(source: SourceLocation, run: () => T)
  * fails for a reason of its own.
  */
 /**
- * What this part is for: the requirement it is judged against on every build.
- *
- * Every reply carries a `brief` key — with none declared it says the part's
- * size and volume are measured against nothing, which is the whole nudge.
- * A brief never refuses a save; it is a sentence, in the place a reader
- * meets first.
+ * What this part is for: the requirement every build is judged against. It
+ * never refuses a save.
  *
  * - `envelope` is `[x, y, z]` in mm and is judged in the best of the six
  *   axis orientations, so the order does not matter.
  * - `budgetCm3` is plastic in cm³; `printer` is a bed name from `BEDS`.
+ * - `overhangFromBedDeg` is the angle from the bed the user says their
+ *   printer prints without support (0 a flat ceiling, 90 a vertical wall);
+ *   faces at or under it are overhang, 45 without it. Only the user's word,
+ *   never an angle chosen to clear a flag.
  * - `holds`, `gesture` and `material` are prose, echoed and never judged.
- * - Call it once, anywhere in the script, before or after the geometry.
+ * - Call it once, anywhere in the script.
  *
  * @example
  *     brief({ envelope: [95, 70, 16], budgetCm3: 12, holds: ["3 × 2€"] });
  *     return box(90, 60, 12).cut(box(80, 50, 10).at(0, 0, 2));
  *
  * @remarks
+ * Every reply carries a `brief` key — with none declared it says the part's
+ * size and volume are measured against nothing, which is the whole nudge.
+ * A brief is a sentence in the place a reader meets first, never a door.
+ *
  * The coin-holder session (docs/COIN_HOLDER_REVIEW.md, Appendix C §1) built
  * five designs against "pocket", a word in the first user turn that no reply
  * ever compared anything to: the first build was 97 × 56 × 20 mm and every
@@ -270,6 +274,8 @@ export function brief(declared: Brief): void {
     const own = BRIEF_KEYS.find((known) => known.toLowerCase() === normal);
     if (own !== undefined) return spelled(own, value);
     const synonym = BRIEF_SYNONYMS[normal];
+    // An angle under another name may be in another convention, so its number is not carried over.
+    if (synonym === "overhangFromBedDeg") return "overhangFromBedDeg, measured from the bed,";
     return synonym === undefined ? undefined : spelled(synonym, value);
   });
   if (named) throw new Error(`brief() ${named}. A brief's keys are ${list(BRIEF_KEYS)}.`);
@@ -284,6 +290,10 @@ export function brief(declared: Brief): void {
   }
   if (declared.holds !== undefined && !(Array.isArray(declared.holds) && declared.holds.every((h) => typeof h === "string"))) {
     throw new Error(`brief() holds is a list of strings, what the part holds in your own words; got ${describeArgument(declared.holds)}`);
+  }
+  const angle = declared.overhangFromBedDeg;
+  if (angle !== undefined && !(typeof angle === "number" && angle > 0 && angle < 90)) {
+    throw new Error(`brief() overhangFromBedDeg is ${OVERHANG_FROM_RULE}; got ${describeArgument(angle)}`);
   }
   for (const key of ["gesture", "printer", "material"] as const) {
     if (declared[key] !== undefined && typeof declared[key] !== "string") {
@@ -366,9 +376,18 @@ export interface Brief {
   printer?: string;
   /** The filament it is for. Prose. */
   material?: string;
+  /**
+   * The angle from the bed the user's printer prints without support,
+   * degrees: 0 a flat ceiling, 90 a vertical wall; a face at or under it is
+   * overhang. The user's word about their printer; without it, 45.
+   */
+  overhangFromBedDeg?: number;
 }
 
-const BRIEF_KEYS = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material"];
+const BRIEF_KEYS = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material", "overhangFromBedDeg"];
+/** What `overhangFromBedDeg` takes; `OVERHANG_FROM_RULE` in `parcad-core`'s brief.rs says the same. */
+const OVERHANG_FROM_RULE =
+  "the angle from the bed the user's printer prints without support, above 0 and under 90: 0 is a flat ceiling, 90 a vertical wall, Bambu Studio's default is 30; a slicer that measures from the vertical, as Cura's support overhang angle does, means 90 less its number";
 const BRIEF_SYNONYMS: Record<string, string> = {
   budget: "budgetCm3",
   budgetcm: "budgetCm3",
@@ -384,6 +403,14 @@ const BRIEF_SYNONYMS: Record<string, string> = {
   holding: "holds",
   for: "holds",
   filament: "material",
+  overhang: "overhangFromBedDeg",
+  overhangdeg: "overhangFromBedDeg",
+  overhangangle: "overhangFromBedDeg",
+  overhangthreshold: "overhangFromBedDeg",
+  maxoverhang: "overhangFromBedDeg",
+  supportangle: "overhangFromBedDeg",
+  supportthreshold: "overhangFromBedDeg",
+  thresholdangle: "overhangFromBedDeg",
 };
 
 let declaredBrief: Brief | undefined;
@@ -4884,6 +4911,13 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     what: "a brief carried in the part (brief({ envelope, budgetCm3, ... }))",
     uses: () => false,
     doc: (doc) => doc.brief !== undefined,
+  },
+  {
+    feature: "overhang-angle",
+    after: "0.0.37",
+    what: "the overhang angle a brief states (brief({ overhangFromBedDeg }))",
+    uses: () => false,
+    doc: (doc) => doc.brief?.overhangFromBedDeg !== undefined,
   },
   {
     feature: "reference-bodies",

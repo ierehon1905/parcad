@@ -1,0 +1,44 @@
+{
+  "name": "overhang-at-a-stated-angle",
+  "script": "eval/scripts/overhang-at-a-stated-angle.js",
+  "why": "The bracket of overhang-at-the-default-angle with brief({ overhangFromBedDeg: 30 }): its 40° underside is steeper than the stated angle, so the worker, measuring at 30°, finds nothing facing down, and records threshold_deg 30. Every other number is the default case's: the angle changes what is reported, never the solid.",
+  "brep": {
+    "size": [
+      40.0,
+      20.0,
+      40.0
+    ],
+    "volume_mm3": 18448.103,
+    "area_mm2": 4724.595,
+    "triangles": 20,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 200.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 8,
+    "edges": 36,
+    "curves": 18,
+    "requires": [
+      "part-brief",
+      "overhang-angle"
+    ],
+    "brief": {
+      "verdict": "meets"
+    },
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "threshold_deg": 30.0,
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 200.0,
+        "faces": 0,
+        "bridges": 0
+      }
+    }
+  }
+}

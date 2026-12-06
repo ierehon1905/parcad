@@ -149,7 +149,10 @@ export interface EvaluationSnapshot {
     }[];
     floor_mm: number;
     minimum_mm: number;
+    /** From the bed: 0 a flat ceiling, 90 a vertical wall. */
     overhang_deg: number;
+    /** The default, or the brief's `overhangFromBedDeg`. */
+    overhang_deg_from: string;
   };
   units: string;
   /** `solid`, `surface` (faces with no inside) or `mixed` (named bodies of both). */

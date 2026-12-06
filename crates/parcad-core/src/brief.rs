@@ -41,14 +41,44 @@ pub struct Brief {
     /// The filament it is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// The angle from the bed the user's printer prints without support,
+    /// degrees: 0 a flat ceiling, 90 a vertical wall, and a face at or under
+    /// it is overhang. The user's word about their printer; absent, the
+    /// print check measures at [`OVERHANG_FROM_BED_DEG`].
+    #[serde(default, rename = "overhangFromBedDeg", skip_serializing_if = "Option::is_none")]
+    pub overhang_from_bed_deg: Option<f64>,
+}
+
+/// Faces at or under this angle from the bed are overhang when the brief
+/// states no other: the slicers' usual default, which no printer's maker
+/// publishes a figure against.
+pub const OVERHANG_FROM_BED_DEG: f64 = 45.0;
+
+/// The angle a build's overhang is measured at, and whether the brief stated it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OverhangAngle {
+    pub deg: f64,
+    pub stated: bool,
+}
+
+impl OverhangAngle {
+    pub const DEFAULT: Self = Self { deg: OVERHANG_FROM_BED_DEG, stated: false };
+
+    /// The brief's angle, or the default with none stated.
+    pub fn of(brief: Option<&Brief>) -> Self {
+        match brief.and_then(|b| b.overhang_from_bed_deg) {
+            Some(deg) => Self { deg, stated: true },
+            None => Self::DEFAULT,
+        }
+    }
 }
 
 /// Every key a brief may carry: what the envelope names when one is unknown.
-pub const KEYS: [&str; 6] = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material"];
+pub const KEYS: [&str; 7] = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material", "overhangFromBedDeg"];
 
 /// A key an author might write for one of [`KEYS`], and the key they meant.
 /// `app/src/dsl.ts` carries the same table for the editor's own refusal.
-pub const SYNONYMS: [(&str, &str); 14] = [
+pub const SYNONYMS: [(&str, &str); 22] = [
     ("budget", "budgetCm3"),
     ("budgetcm", "budgetCm3"),
     ("budgetmm3", "budgetCm3"),
@@ -63,6 +93,14 @@ pub const SYNONYMS: [(&str, &str); 14] = [
     ("holding", "holds"),
     ("for", "holds"),
     ("filament", "material"),
+    ("overhang", "overhangFromBedDeg"),
+    ("overhangdeg", "overhangFromBedDeg"),
+    ("overhangangle", "overhangFromBedDeg"),
+    ("overhangthreshold", "overhangFromBedDeg"),
+    ("maxoverhang", "overhangFromBedDeg"),
+    ("supportangle", "overhangFromBedDeg"),
+    ("supportthreshold", "overhangFromBedDeg"),
+    ("thresholdangle", "overhangFromBedDeg"),
 ];
 
 /// The key a written one means, if any.
@@ -91,6 +129,11 @@ impl Brief {
                 return Err(format!("brief budgetCm3 is a volume in cm³, above zero, not {budget}"));
             }
         }
+        if let Some(deg) = self.overhang_from_bed_deg {
+            if !(deg > 0.0 && deg < 90.0) {
+                return Err(format!("brief overhangFromBedDeg is {OVERHANG_FROM_RULE}, not {deg}"));
+            }
+        }
         if self.is_empty() {
             return Err(format!(
                 "brief() was given nothing to judge the part against; its keys are {}, and \
@@ -108,8 +151,14 @@ impl Brief {
             && self.gesture.is_none()
             && self.printer.is_none()
             && self.material.is_none()
+            && self.overhang_from_bed_deg.is_none()
     }
 }
+
+/// What `overhangFromBedDeg` takes, as a refusal of it says: `app/src/dsl.ts` says the same.
+pub const OVERHANG_FROM_RULE: &str = "the angle from the bed the user's printer prints without support, \
+    above 0 and under 90: 0 is a flat ceiling, 90 a vertical wall, Bambu Studio's default is 30; a slicer \
+    that measures from the vertical, as Cura's support overhang angle does, means 90 less its number";
 
 /// How a part's measured size sits against an envelope.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -197,5 +246,21 @@ mod tests {
         assert_eq!(meant("size"), Some("envelope"));
         assert_eq!(meant("gesture"), Some("gesture"));
         assert_eq!(meant("colour"), None);
+        assert_eq!(meant("overhang_angle"), Some("overhangFromBedDeg"));
+    }
+
+    #[test]
+    fn an_overhang_angle_is_from_the_bed_and_inside_a_right_angle() {
+        let at = |deg: f64| Brief { overhang_from_bed_deg: Some(deg), ..Brief::default() };
+        at(30.0).validate().expect("an angle alone is a brief");
+        for nonsense in [0.0, 90.0, -30.0, 135.0, f64::NAN, f64::INFINITY] {
+            let refused = at(nonsense).validate().unwrap_err();
+            assert!(refused.contains("above 0 and under 90") && refused.contains("90 less its number"), "{refused}");
+        }
+        assert_eq!(OverhangAngle::of(Some(&at(30.0))), OverhangAngle { deg: 30.0, stated: true });
+        assert_eq!(OverhangAngle::of(Some(&Brief { printer: Some("Bambu A1".into()), ..Brief::default() })), OverhangAngle::DEFAULT);
+        assert_eq!(OverhangAngle::of(None).deg, 45.0);
+        let written: Brief = serde_json::from_str(r#"{ "overhangFromBedDeg": 30 }"#).unwrap();
+        assert_eq!(written.overhang_from_bed_deg, Some(30.0));
     }
 }

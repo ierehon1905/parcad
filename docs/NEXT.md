@@ -640,6 +640,21 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
 
+### Left from the stated overhang angle (2026-12-06)
+
+**A bed-edge relief is flagged like any overhang.** A part's bottom edge
+chamfered or undercut a layer or two up, against elephant's foot, faces down
+at a steep angle a fraction of a millimetre over the bed. The print check
+reports it as overhang at whatever angle the brief states, though a printer
+lays that band on the layers under it without support. No rule exempts an
+overhang only a layer or two tall; one would need a layer height the part
+does not carry, and would have to say so in the reply rather than pass the
+face silently. Not built: `brief({ overhangFromBedDeg })` landed without it.
+
+**The angle is the part's, not each body's.** One brief states one angle for
+every printed body in the part, which is right while a part is one print job.
+A part whose bodies go to different printers has no way to say so.
+
 ### Left from the bridge fix (2026-09-27)
 
 **A filleted ceiling is never a bridge.** `overhang::held_edges` asks for

@@ -1400,7 +1400,8 @@ fn judged_print_check(
     let mut for_print = |min: f64, samples: usize| thickness_sweep(doc, budget, min, samples);
     let overhang = &built.success.overhang;
     let pieces = parcad_evaluation::print::pieces(snapshot, &built.success, overhang);
-    let judged = parcad_evaluation::print::judge(snapshot, overhang, &pieces, &mut for_print)?;
+    let angle = parcad_core::brief::OverhangAngle::of(doc.brief.as_ref());
+    let judged = parcad_evaluation::print::judge(snapshot, angle, overhang, &pieces, &mut for_print)?;
     keep_print_check(&built.key, &judged);
     Ok(judged)
 }
@@ -2924,6 +2925,7 @@ pub(crate) mod tests {
             floor_mm: parcad_evaluation::print::FLOOR_MM,
             minimum_mm: parcad_evaluation::print::MINIMUM_MM,
             overhang_deg: 45.0,
+            overhang_deg_from: "the default, the slicers' usual",
             samples: 1,
             note: "",
         };
