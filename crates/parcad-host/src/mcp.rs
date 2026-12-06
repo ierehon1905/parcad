@@ -880,12 +880,22 @@ pub enum FeedbackKind {
     Thanks,
 }
 
+// Inlined: a `$ref` property carries no `type`, which the Claude directory's
+// submission check flags.
+fn feedback_kind_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let mut schema = generator.root_schema_for::<FeedbackKind>();
+    schema.remove("$schema");
+    schema.remove("title");
+    schema
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedbackRequest {
     /// The user's words, up to 2000 characters, in any language.
     pub message: String,
     /// `printed` is how a print of a part came out.
+    #[schemars(schema_with = "feedback_kind_schema")]
     pub kind: FeedbackKind,
     /// An email address or handle the user gave for an answer. The developer
     /// sees no account's address, so a message without one gets no answer.
@@ -3260,6 +3270,25 @@ mod tests {
                      reply a type that derives JsonSchema. Schema: {}",
                     tool.name,
                     serde_json::to_string(schema).unwrap_or_default(),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_input_parameter_has_a_type() {
+        for tool in Parcad::new().tool_router.list_all() {
+            let Some(properties) = tool.input_schema.get("properties").and_then(|p| p.as_object()) else { continue };
+            for (name, property) in properties {
+                let typed = property.get("type").is_some()
+                    || ["anyOf", "oneOf"].iter().any(|k| {
+                        property.get(*k).and_then(|v| v.as_array()).is_some_and(|alts| alts.iter().any(|a| a.get("type").is_some()))
+                    });
+                assert!(
+                    typed,
+                    "{}'s parameter `{name}` has no `type`; the Claude directory's submission check \
+                     flags it. Inline the schema (see feedback_kind_schema). Schema: {property}",
+                    tool.name,
                 );
             }
         }
