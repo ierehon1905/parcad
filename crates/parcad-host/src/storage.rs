@@ -162,19 +162,24 @@ fn remove(path: &Path) -> bool {
     removed.is_ok()
 }
 
-/// The export folder's files and its `renders/`. A file is rewritten with
-/// every link that names it, so its time is the newest link's signing.
+/// The export folder's files, its `renders/`, and the folder each linked
+/// export is kept under (`service::keep_export`), which goes with its last
+/// file. A file is rewritten with every link that names it, so its time is
+/// the newest link's signing.
 fn sweep_exports(exports: &Path, link_lifetime: Duration, now: SystemTime) -> usize {
+    let entries = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().filter_map(Result::ok);
+    let expired = |file: &Path| file.is_file() && older_than(file, link_lifetime, now) && remove(file);
     let mut removed = 0;
-    for dir in [exports.to_path_buf(), exports.join("renders")] {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    for entry in entries(exports) {
+        let path = entry.path();
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            removed += usize::from(expired(&path));
             continue;
-        };
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            if path.is_file() && older_than(&path, link_lifetime, now) && remove(&path) {
-                removed += 1;
-            }
+        }
+        removed += entries(&path).filter(|file| expired(&file.path())).count();
+        if entry.file_name() != "renders" {
+            // Fails on a folder that still holds a file, which is the test.
+            let _ = std::fs::remove_dir(&path);
         }
     }
     removed
@@ -353,6 +358,8 @@ mod tests {
         write(&a.join(".exports/part.3mf"), "3mf");
         write(&a.join(".exports/renders/x-iso.png"), "png");
         write(&a.join(".exports/new.stl"), "stl");
+        write(&a.join(".exports/0123456789ab/lid.3mf"), "3mf");
+        write(&a.join(".exports/ba9876543210/lid.3mf"), "3mf");
         write(&tenants.join("Not An Account/old.js"), "kept");
         for (path, days) in [
             ("old.parcad", 31),
@@ -367,16 +374,19 @@ mod tests {
         }
         set_modified(&a.join(".exports/part.3mf"), SystemTime::now() - Duration::from_secs(25 * 3600)).unwrap();
         set_modified(&a.join(".exports/renders/x-iso.png"), SystemTime::now() - Duration::from_secs(25 * 3600)).unwrap();
+        set_modified(&a.join(".exports/0123456789ab/lid.3mf"), SystemTime::now() - Duration::from_secs(25 * 3600)).unwrap();
         aged(&tenants.join("Not An Account/old.js"), 400);
 
         let swept = sweep(&tenants, Duration::from_secs(86_400), &Limits::hosted(), SystemTime::now());
-        assert_eq!(swept, Swept { exports: 2, parts: 2, trash: 1, histories: 1 });
+        assert_eq!(swept, Swept { exports: 3, parts: 2, trash: 1, histories: 1 });
         assert!(!a.join("old.parcad").exists() && !a.join("Mounts/stale.js").exists());
         assert!(!a.join(".history/old").exists(), "an expired part takes its history");
         assert!(!a.join(".history/gone").exists(), "a deleted part's old history goes");
         assert!(a.join(".history/fresh").exists(), "a live part keeps its history, however old");
         assert!(a.join("fresh.parcad/part.js").exists() && a.join(".trash/recent.js").exists());
         assert!(a.join(".exports/new.stl").exists(), "an export inside its link's lifetime stays");
+        assert!(!a.join(".exports/0123456789ab").exists(), "an expired export takes the folder it was kept under");
+        assert!(a.join(".exports/ba9876543210/lid.3mf").exists() && a.join(".exports/renders").exists());
         assert!(tenants.join("Not An Account/old.js").exists(), "a folder no account could own is not swept");
 
         let mut keep_forever = Limits::hosted();

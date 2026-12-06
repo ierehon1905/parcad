@@ -1365,7 +1365,7 @@ mod tests {
             assert!(built.body.contains("print_check"), "the part was built: {}", built.body);
         }
         let exported = call_tool(port, &acme, "export_part", serde_json::json!({ "script": "return box(10, 20, 30);", "format": "3mf", "filename": "gizmo.3mf" }));
-        assert!(exported.body.contains(".exports/gizmo.3mf"), "the file was written: {}", exported.body);
+        assert!(exported.body.contains("/gizmo.3mf?t=acme"), "the file was written: {}", exported.body);
         let no_radius = build(&bolt, "return box(10, 10, 10).tag('gizmo').fillet(-1, '|Z');");
         assert!(no_radius.body.contains("which is not a radius"), "the kernel refused the fillet: {}", no_radius.body);
         let no_rim = build(&bolt, "return box(10, 10, 10).edges({ curve: 'circle' }).expect({ count: 4 }).fillet(1);");
@@ -1503,7 +1503,7 @@ mod tests {
             assert_eq!(refused.status, 422, "{name}: {}", refused.body);
             let message = error(&refused);
             assert!(message.contains("is not the name of an export"), "{name}: {message}");
-            assert!(message.contains("one plain file name"), "the rule is named: {name}: {message}");
+            assert!(message.contains("what follows \"exports/\" in an export_part reply"), "the rule is named: {name}: {message}");
         }
         assert_eq!(fetch(&acme, "x.3mf/").status, 422, "an empty segment");
         assert_eq!(exchange(port, "GET", "/api/exports/x.3mf", &[], "").status, 401, "no bearer, no file");
@@ -1564,6 +1564,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Two parts exported under one name are two links, and each fetches its
+    /// own part with no bearer, saved under the name alone: the first link
+    /// used to serve whatever the account exported last.
+    #[test]
+    fn a_link_handed_out_earlier_still_fetches_its_own_part() {
+        let (dir, _, _, port) = two_accounts();
+        let account = crate::tenant::tests::hosted_at("acme", &dir.join("tenants"));
+        let (lidded_box, flange) = tenant::scope(account, || {
+            let export = |bytes: &[u8]| service::keep_export("part.3mf", bytes).unwrap().url.expect("a hosted export carries a link");
+            (export(b"a lidded box"), export(b"a flange"))
+        });
+        for (url, part) in [(&lidded_box, &b"a lidded box"[..]), (&flange, b"a flange")] {
+            let fetched = exchange(port, "GET", route_of(url), &[], "");
+            assert_eq!(fetched.status, 200, "{}", fetched.body);
+            assert_eq!(fetched.bytes, part, "{url}");
+            assert_eq!(fetched.header("content-disposition"), Some("attachment; filename=\"part.3mf\""));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The whole loop a hosted client runs: export_part over `/mcp`, then
     /// the reply's `url` fetched with no bearer gives the file written, as it
     /// does with the bearer that wrote it.
@@ -1580,19 +1600,22 @@ mod tests {
         assert_eq!(exported.status, 200, "{}", exported.body);
         let reply: serde_json::Value = serde_json::from_str(&exported.body).unwrap();
         let written = &reply["result"]["structuredContent"];
-        assert_eq!(written["path"], ".exports/x.3mf", "{written}");
+        let path = written["path"].as_str().expect("a path");
+        let name = path.strip_prefix(".exports/").filter(|name| name.len() == "0123456789ab/x.3mf".len() && name.ends_with("/x.3mf"));
+        let name = name.unwrap_or_else(|| panic!("under the folder of its bytes: {written}"));
         let url = written["url"].as_str().expect("a hosted reply carries the url");
         assert!(written["hand_over"].as_str().is_some_and(|h| h.contains("how files reach their printer")), "{written}");
         assert_eq!(
             crate::signing::tests::verified(&links(), url),
-            ("https://cad.example.test/api/exports/x.3mf".to_string(), Some(TenantId::new("acme").unwrap()))
+            (format!("https://cad.example.test/api/exports/{name}"), Some(TenantId::new("acme").unwrap()))
         );
 
         let route = route_of(url);
         let fetched = exchange(port, "GET", route, &[], "");
         assert_eq!(fetched.status, 200, "no bearer needed: {}", fetched.body);
         assert_eq!(fetched.header("content-type"), Some("model/3mf"));
-        assert_eq!(fetched.bytes, std::fs::read(dir.join("tenants/acme/.exports/x.3mf")).unwrap());
+        assert_eq!(fetched.bytes, std::fs::read(dir.join("tenants/acme").join(path)).unwrap());
+        assert_eq!(fetched.header("content-disposition"), Some("attachment; filename=\"x.3mf\""));
         assert_eq!(fetched.bytes.len(), written["bytes"].as_u64().unwrap() as usize);
         let bare = route.split_once('?').unwrap().0;
         assert_eq!(exchange(port, "GET", bare, &[("Authorization", &bearer(&acme))], "").bytes, fetched.bytes);

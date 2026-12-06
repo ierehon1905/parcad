@@ -3432,3 +3432,27 @@ save and resending `timeout_s: 600`; now 8/8, each calling again on
 A held pair is never pending: a worker that measured these shapes before
 returns their pairs at any deadline. A test that needs pairs left over needs a
 graph no warm worker in the process has built, or an uncached request.
+
+## A hosted link served the last part exported, whichever it was handed out for *(fixed 2026-12-06)*
+
+`export_part` wrote every export without a `filename` to `.exports/part.<format>`,
+and a hosted reply's `url` is signed over the path alone. Two exports in one
+account were therefore one path with two valid links, and the earlier link
+served the later part: a lidded box exported as 3MF (1351 bytes), then a
+flange, and the first link returned 166237 bytes of flange. Nothing failed —
+the link verified, the file was a 3MF — and a `filename` given twice did the
+same.
+
+Where a reply carries a link, `service::keep_export` now writes the file under
+a folder named for its bytes (the first 12 hex digits of their SHA-256), so a
+path a link names is written once: the old link keeps fetching the old part
+until it expires, a re-export of an edited project is a new path, and the same
+file exported again is the same path signed afresh. The sweep removes the
+folder with its last file. A local user has no link and keeps one flat file
+per name, replaced by the newest export.
+
+The default name is the project's, then the body's (`service::export_name`):
+`lidded-box.3mf`, `lidded-box-lid.3mf`. A script sent whole has no name and is
+still `part.<format>`; the tool's schema says so beside `filename`.
+`a_link_handed_out_earlier_still_fetches_its_own_part` (`http.rs`) holds the
+link, `an_unnamed_export_is_called_after_its_project_and_its_body` the name.

@@ -576,8 +576,9 @@ pub struct ExportRequest {
     pub edits: Vec<service::Edit>,
     /// `3mf` for a slicer, `stl` for a bare mesh, or `step` for exact surfaces.
     pub format: String,
-    /// File name to write, without any directory part. Defaults to
-    /// `part.3mf` / `part.stl` / `part.step`.
+    /// File name to write, without any directory part. Defaults to the
+    /// project's name, then the body's: `bracket.3mf`, `box-lid.3mf`. A
+    /// `script` has no name and is written as `part.3mf` unless this names it.
     #[serde(default)]
     pub filename: Option<String>,
     /// For a part that returns several bodies (`return { base, lid }`): the
@@ -1355,7 +1356,7 @@ impl Parcad {
     #[tool(
         name = "export_part",
         annotations(title = "Export a part to a file", read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false),
-        description = "Export a part and return the absolute path written. `format` is `3mf` for printing — what Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open, with every body its own named object in millimetres — `stl` for a bare mesh any tool reads, or `step` for exact surfaces, for another CAD program or a machine shop. Files are written to the parcad export directory; the filename must have no directory part. On a hosted parcad the reply also carries `url`, a signed link that fetches the file with no token until it expires, and `path` is then relative to the account's folder. The reply's `measured` describes the part in the file, off the same build that wrote it: size, volume, `watertight`, `bodies`, `voids`, and for 3MF and STL the `deflection_mm` every triangle is within. Reuses the build of an earlier evaluate_part on the same script; `timeout_s` gives a heavy part longer.\n\nA part that returns several bodies (`return { base, lid }`) is written whole by default — one object per body in 3MF, one solid per body in STEP, every body's triangles merged into one STL, where a slicer can no longer tell them apart — and `measured.named_bodies` then measures each body in the file. Pass `body: \"lid\"` to write that one body alone. A `.reference()` body is never in the file and cannot be asked for by name.\n\n`open: true` also hands the file to the application this machine opens that extension with, so a 3MF lands in the user's slicer with no path to find, for a part the user wants to print or look at now. `opened` says whether the system took the file, and `open_error` why not. The path is written either way. STL and 3MF describe closed solids and refuse a part with a surface body, naming `.thicken(t)`; STEP carries surfaces exactly.\n\nA part whose `print_check` fails — material under 0.3 mm, where nothing prints — or that carries its own `checks` and fails one is refused, with the finding or the check and its measurement named, and nothing is written. `allow_failing` carries the user's words accepting that it fails, for writing it anyway; the reply keeps it and the file carries it: in an STL's header, a STEP comment, or a 3MF's Description. The reply opens with `print_check` and `checks`, the verdicts the file was written under; a `flagged` print_check writes the file and lists what to read."
+        description = "Export a part and return the absolute path written. `format` is `3mf` for printing — what Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open, with every body its own named object in millimetres — `stl` for a bare mesh any tool reads, or `step` for exact surfaces, for another CAD program or a machine shop. Files are written to the parcad export directory, named after the project, with the body after it when `body` picks one: `bracket.3mf`, `box-lid.3mf`. A `script` has no name and is written as `part.3mf` unless `filename` names it; the filename must have no directory part. On a hosted parcad the reply also carries `url`, a signed link that fetches this file with no token until it expires, whatever is exported after it, and `path` is then relative to the account's folder. The reply's `measured` describes the part in the file, off the same build that wrote it: size, volume, `watertight`, `bodies`, `voids`, and for 3MF and STL the `deflection_mm` every triangle is within. Reuses the build of an earlier evaluate_part on the same script; `timeout_s` gives a heavy part longer.\n\nA part that returns several bodies (`return { base, lid }`) is written whole by default — one object per body in 3MF, one solid per body in STEP, every body's triangles merged into one STL, where a slicer can no longer tell them apart — and `measured.named_bodies` then measures each body in the file. Pass `body: \"lid\"` to write that one body alone. A `.reference()` body is never in the file and cannot be asked for by name.\n\n`open: true` also hands the file to the application this machine opens that extension with, so a 3MF lands in the user's slicer with no path to find, for a part the user wants to print or look at now. `opened` says whether the system took the file, and `open_error` why not. The path is written either way. STL and 3MF describe closed solids and refuse a part with a surface body, naming `.thicken(t)`; STEP carries surfaces exactly.\n\nA part whose `print_check` fails — material under 0.3 mm, where nothing prints — or that carries its own `checks` and fails one is refused, with the finding or the check and its measurement named, and nothing is written. `allow_failing` carries the user's words accepting that it fails, for writing it anyway; the reply keeps it and the file carries it: in an STL's header, a STEP comment, or a 3MF's Description. The reply opens with `print_check` and `checks`, the verdicts the file was written under; a `flagged` print_check writes the file and lists what to read."
     )]
     async fn export_part(
         &self,
@@ -1369,25 +1370,20 @@ impl Parcad {
             )));
         }
 
-        let filename = match request.filename {
-            Some(name) => {
-                // A path is a write primitive, and this caller is a model. Take
-                // a name, never a location.
-                if let Some(why) = projects::not_a_name(&name) {
-                    return Err(invalid(format!(
-                        "{name:?} must be a bare file name with no directory part ({why}); \
-                         exports always go to the parcad export directory"
-                    )));
-                }
-                name
-            }
-            None => format!("part.{format}"),
-        };
+        // A path is a write primitive, and this caller is a model. Take a
+        // name, never a location.
+        if let Some((name, why)) = request.filename.as_deref().and_then(|name| Some((name, projects::not_a_name(name)?))) {
+            return Err(invalid(format!(
+                "{name:?} must be a bare file name with no directory part ({why}); \
+                 exports always go to the parcad export directory"
+            )));
+        }
 
         let hears_back = self.capability.courier;
         let exported = blocking(move || {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
+            let filename = request.filename.clone().unwrap_or_else(|| service::export_name(&source, request.body.as_deref(), &format));
             let built = script::build_within(&source.script, budget.script)?;
             let mut doc = service::parse_graph(built.graph.clone())?;
             // The whole part's checks stand before the file, whichever body
@@ -3943,7 +3939,8 @@ mod tests {
         let b = tenant::tests::hosted_at("b", &tenants);
         let on_a = tenant::tests::as_build(a.clone(), export);
         let on_b = tenant::tests::as_build(b.clone(), export);
-        assert_eq!(on_a.path, ".exports/part.stl", "shown relative to the account's root");
+        let folder = on_a.path.strip_prefix(".exports/").and_then(|rest| rest.strip_suffix("/part.stl")).expect("under a folder of its own");
+        assert_eq!(folder.len(), 12, "shown relative to the account's root, under its bytes' folder: {}", on_a.path);
         assert_eq!(on_a.after_printing, None, "no edge, no word about send_feedback");
         let behind_an_edge = tenant::tests::as_build(a.clone(), || {
             let request: Args<ExportRequest> =
@@ -3952,12 +3949,12 @@ mod tests {
             run(parcad.export_part(Parameters(request))).expect("exported").0.measured
         });
         assert_eq!(behind_an_edge.after_printing, Some(AFTER_PRINTING));
-        assert_eq!(on_b.path, ".exports/part.stl");
+        assert_eq!(on_b.path, on_a.path, "the same bytes are the same name, each under its own root");
         assert!(a.root.join(&on_a.path).is_file());
         assert!(b.root.join(&on_b.path).is_file());
         assert_eq!(
             crate::signing::tests::verified(&tenant::tests::links(), on_a.url.as_deref().unwrap()),
-            ("https://cad.example.test/api/exports/part.stl".to_string(), Some(a.id.clone())),
+            (format!("https://cad.example.test/api/exports/{folder}/part.stl"), Some(a.id.clone())),
             "the public host and the route, signed for the account that wrote it"
         );
 
@@ -3968,7 +3965,7 @@ mod tests {
         let on_c = tenant::tests::as_build(Arc::new(c), export);
         assert_eq!(
             crate::signing::tests::verified(&plain_links, on_c.url.as_deref().unwrap()),
-            ("http://127.0.0.1:4398/api/exports/part.stl".to_string(), Some(tenant::TenantId::new("c").unwrap())),
+            (format!("http://127.0.0.1:4398/api/exports/{folder}/part.stl"), Some(tenant::TenantId::new("c").unwrap())),
             "a plain-HTTP host under test"
         );
         let _ = std::fs::remove_dir_all(&tenants);

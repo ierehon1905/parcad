@@ -1035,19 +1035,31 @@ impl Kept {
 
 /// Write `bytes` as `name` in the account's export folder. `name` is a plain
 /// file name, or one under `renders/`, where the views a reply draws are kept.
+///
+/// A link is signed over its path alone, so where a reply carries one the
+/// export goes under a folder named for its bytes ([`content_folder`]): the
+/// link fetches the part it was handed out for until it expires, whatever
+/// the account exports under the same name afterwards.
 pub fn keep_export(name: &str, bytes: &[u8]) -> Result<Kept, String> {
-    let file = export_path(name).map_err(|refused| refused.message())?;
-    if !name.starts_with("renders/") {
+    let tenant = tenant::current();
+    let is_render = name.starts_with("renders/");
+    if !is_render {
+        export_path(name).map_err(|refused| refused.message())?;
         crate::limits::exported(name, bytes.len())?;
     }
+    let name = match &tenant.links {
+        Some(_) if !is_render => format!("{}/{name}", content_folder(bytes)),
+        _ => name.to_string(),
+    };
+    let file = export_path(&name).map_err(|refused| refused.message())?;
     let dir = file.parent().ok_or_else(|| format!("{name:?} is under no folder"))?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("creating the export folder {}: {e}", tenant::shown(dir)))?;
-    std::fs::write(&file, bytes).map_err(|e| format!("writing {}: {e}", tenant::shown(&file)))?;
-    let tenant = tenant::current();
+    let write = || std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&file, bytes));
+    // The sweep removes a content folder with its last file, which can fall inside the first try.
+    write().or_else(|_| write()).map_err(|e| format!("writing {}: {e}", tenant::shown(&file)))?;
     let url = tenant.links.as_ref().map(|links| {
         links.signed(
             &tenant.id,
-            &format!("/api/exports/{}", percent_encoded(name)),
+            &format!("/api/exports/{}", percent_encoded(&name)),
             crate::signing::unix_now(),
         )
     });
@@ -1081,8 +1093,9 @@ impl ExportRefused {
     pub fn message(&self) -> String {
         match self {
             ExportRefused::NotAName { name, why } => format!(
-                "{name:?} is not the name of an export ({why}). A name is one plain file name as \
-                 export_part wrote it, such as \"part.3mf\", or a render's under \"renders/\"."
+                "{name:?} is not the name of an export ({why}). A name is what follows \"exports/\" in \
+                 an export_part reply's `path` or `url`: one file name such as \"bracket.3mf\", under \
+                 the folder the reply put it in, or a render's under \"renders/\"."
             ),
             ExportRefused::Missing { name } => format!(
                 "no export named {name:?} exists for this account; export_part writes one, and its \
@@ -1092,6 +1105,8 @@ impl ExportRefused {
         }
     }
 }
+
+const NOT_AN_EXPORT_FOLDER: &str = "a folder that is neither renders/ nor one export_part made, or more than one";
 
 /// Read `name` back from the account's export folder, as `export_part` or a
 /// reply's `markdown` named it.
@@ -1115,9 +1130,21 @@ pub fn export_file(name: &str) -> Result<ExportFile, ExportRefused> {
     })
 }
 
+/// The folder a linked export is kept under: the first 12 hex digits of the
+/// SHA-256 of its bytes, so the same file written twice is one path and a
+/// different file never is.
+fn content_folder(bytes: &[u8]) -> String {
+    sha256_12(bytes)
+}
+
+fn is_content_folder(folder: &str) -> bool {
+    folder.len() == 12 && folder.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Where `name` lives in the account's export folder: one plain name, or one
-/// under exactly `renders/`, each segment held to the rule a project path's
-/// segments obey. On a hosted root a link out of the folder is refused too.
+/// under exactly `renders/` or a [`content_folder`], each segment held to the
+/// rule a project path's segments obey. On a hosted root a link out of the
+/// folder is refused too.
 fn export_path(name: &str) -> Result<PathBuf, ExportRefused> {
     let refused = |why| ExportRefused::NotAName {
         name: name.to_string(),
@@ -1125,8 +1152,8 @@ fn export_path(name: &str) -> Result<PathBuf, ExportRefused> {
     };
     let (folder, file) = match name.split_once('/') {
         None => (None, name),
-        Some(("renders", file)) => (Some("renders"), file),
-        Some(_) => return Err(refused("a folder other than renders/, or more than one")),
+        Some((folder, file)) if folder == "renders" || is_content_folder(folder) => (Some(folder), file),
+        Some(_) => return Err(refused(NOT_AN_EXPORT_FOLDER)),
     };
     if let Some(why) = crate::projects::not_a_name(file) {
         return Err(refused(why));
@@ -2491,9 +2518,36 @@ pub struct Resolved {
 /// The first 12 hex digits of the SHA-256 of a script: how every reply
 /// identifies the text it was measured on without carrying it.
 pub fn script_sha256(script: &str) -> String {
+    sha256_12(script.as_bytes())
+}
+
+fn sha256_12(bytes: &[u8]) -> String {
     use sha2::Digest;
-    let digest = sha2::Sha256::digest(script.as_bytes());
+    let digest = sha2::Sha256::digest(bytes);
     digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The file name `export_part` writes under when the caller gives none: the
+/// project's, with the body's after it when one body is written alone. A
+/// script sent whole has no name, and is `part`.
+pub fn export_name(source: &Resolved, body: Option<&str>, format: &str) -> String {
+    let project = match source.project.as_deref() {
+        Some(SESSION) => crate::session::get().name,
+        named => named.map(str::to_string),
+    };
+    let project = project.as_deref().map(|path| {
+        let leaf = path.rsplit('/').next().unwrap_or(path);
+        leaf.strip_suffix(".parcad").or_else(|| leaf.strip_suffix(".js")).unwrap_or(leaf)
+    });
+    let stem = [project, body].into_iter().flatten().map(as_file_name).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+    format!("{}.{format}", if stem.is_empty() { "part" } else { &stem })
+}
+
+/// `text` with whatever [`crate::projects::not_a_name`] refuses taken out: a
+/// body's name is any object key a script wrote.
+fn as_file_name(text: &str) -> String {
+    let kept: String = text.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':') { '-' } else { c }).collect();
+    kept.trim_matches(|c: char| c == '.' || c == '-' || c.is_whitespace()).to_string()
 }
 
 /// Which script a tool builds: `script` sent whole, or `project` as saved —
@@ -2782,9 +2836,10 @@ pub(crate) mod tests {
     }
 
     /// A name is one plain file name, or one under `renders/`; a file kept
-    /// under it reads back by that name with the type its extension says, and
-    /// a hosted account's reply carries a URL signed for that account and
-    /// that path, which `markdown` points at.
+    /// under it reads back with the type its extension says, and a hosted
+    /// account's reply carries a URL signed for that account and that path,
+    /// which `markdown` points at. An export a link names sits under the
+    /// folder of its bytes, and reads back by the name the reply gave.
     #[test]
     fn an_export_is_kept_by_a_plain_name_and_read_back_by_it() {
         use crate::signing::tests::verified;
@@ -2794,10 +2849,12 @@ pub(crate) mod tests {
         let a = Some(account.id.clone());
         crate::tenant::scope(account.clone(), || {
             let kept = keep_export("x.3mf", b"model").unwrap();
-            assert_eq!(kept.file, account.exports.join("x.3mf"));
-            assert_eq!(kept.path, ".exports/x.3mf");
+            let folder = content_folder(b"model");
+            assert_eq!(folder, "9372c470eead", "the first 12 hex digits of the SHA-256 of the bytes");
+            assert_eq!(kept.file, account.exports.join(&folder).join("x.3mf"));
+            assert_eq!(kept.path, format!(".exports/{folder}/x.3mf"));
             let url = kept.url.as_deref().expect("a hosted reply carries a url");
-            assert_eq!(verified(&links, url), ("https://cad.example.test/api/exports/x.3mf".to_string(), a.clone()));
+            assert_eq!(verified(&links, url), (format!("https://cad.example.test/api/exports/{folder}/x.3mf"), a.clone()));
             assert_eq!(kept.reference(), url);
             let render = keep_export("renders/abc-iso.png", b"png").unwrap();
             assert_eq!(render.path, ".exports/renders/abc-iso.png");
@@ -2806,9 +2863,10 @@ pub(crate) mod tests {
                 ("https://cad.example.test/api/exports/renders/abc-iso.png".to_string(), a.clone())
             );
             let spaced = keep_export("my part (v2).stl", b"stl").unwrap();
+            let stl = content_folder(b"stl");
             assert_eq!(
                 verified(&links, spaced.url.as_deref().unwrap()),
-                ("https://cad.example.test/api/exports/my%20part%20%28v2%29.stl".to_string(), a.clone()),
+                (format!("https://cad.example.test/api/exports/{stl}/my%20part%20%28v2%29.stl"), a.clone()),
                 "signed over the path as encoded"
             );
             let plain_http = crate::tenant::PublicHost::parse("http://127.0.0.1:4398").unwrap();
@@ -2818,26 +2876,29 @@ pub(crate) mod tests {
             let kept = crate::tenant::scope(std::sync::Arc::new(under_test), || keep_export("x.3mf", b"model").unwrap());
             assert_eq!(
                 verified(&plain_links, kept.url.as_deref().unwrap()),
-                ("http://127.0.0.1:4398/api/exports/x.3mf".to_string(), Some(crate::tenant::TenantId::new("b").unwrap())),
+                (format!("http://127.0.0.1:4398/api/exports/{folder}/x.3mf"), Some(crate::tenant::TenantId::new("b").unwrap())),
                 "the url carries the scheme given"
             );
 
-            let read = export_file("x.3mf").unwrap();
+            let read = export_file(&format!("{folder}/x.3mf")).unwrap();
             assert_eq!((read.bytes.as_slice(), read.filename.as_str(), read.content_type), (&b"model"[..], "x.3mf", "model/3mf"));
             let read = export_file("renders/abc-iso.png").unwrap();
             assert_eq!((read.filename.as_str(), read.content_type), ("abc-iso.png", "image/png"));
-            assert_eq!(export_file("my part (v2).stl").unwrap().content_type, "model/stl");
+            assert_eq!(export_file(&format!("{stl}/my part (v2).stl")).unwrap().content_type, "model/stl");
+            assert_eq!(export_file("x.3mf").unwrap_err(), ExportRefused::Missing { name: "x.3mf".into() }, "nothing is left where a later export would land on it");
             assert_eq!(export_file("x.step").unwrap_err(), ExportRefused::Missing { name: "x.step".into() });
             assert_eq!(export_file("renders").unwrap_err(), ExportRefused::Missing { name: "renders".into() }, "a folder is no export");
             assert!(ExportRefused::Missing { name: "x.step".into() }.message().contains("export_part writes one"));
 
             for (name, why) in [
                 ("..", "a segment starts with a dot"),
-                ("/etc/passwd", "a folder other than renders/, or more than one"),
+                ("/etc/passwd", NOT_AN_EXPORT_FOLDER),
                 ("renders/../x.3mf", "a segment starts with a dot"),
                 (".hidden.3mf", "a segment starts with a dot"),
-                ("a/b/x.3mf", "a folder other than renders/, or more than one"),
-                ("exports/x.3mf", "a folder other than renders/, or more than one"),
+                ("a/b/x.3mf", NOT_AN_EXPORT_FOLDER),
+                ("exports/x.3mf", NOT_AN_EXPORT_FOLDER),
+                ("9372C470EEAD/x.3mf", NOT_AN_EXPORT_FOLDER),
+                ("9372c470eead/renders/x.png", "a segment contains a character that is not part of a name"),
                 ("renders/", "it has an empty segment"),
                 ("", "it has an empty segment"),
                 ("x:y.3mf", "a segment contains a character that is not part of a name"),
@@ -2845,7 +2906,7 @@ pub(crate) mod tests {
             ] {
                 let refused = export_file(name).unwrap_err();
                 assert_eq!(refused, ExportRefused::NotAName { name: name.into(), why }, "{name:?}");
-                assert!(refused.message().contains("one plain file name"), "the rule is named: {}", refused.message());
+                assert!(refused.message().contains("what follows \"exports/\" in an export_part reply"), "the rule is named: {}", refused.message());
                 assert!(keep_export(name, b"x").is_err(), "{name:?} cannot be written either");
             }
         });
@@ -2855,6 +2916,74 @@ pub(crate) mod tests {
             assert_eq!(kept.path, local.exports.join("x.3mf").to_string_lossy(), "a local user's path is the file");
             assert_eq!(kept.url, None, "and needs no URL");
             assert_eq!(kept.reference(), kept.path);
+        });
+        let _ = std::fs::remove_dir_all(&tenants);
+    }
+
+    /// A link handed out for one part fetches that part for as long as it
+    /// lasts: a later export under the same name, of another part or of this
+    /// one edited, is another file with a link of its own. 0.0.37 wrote every
+    /// unnamed export to `part.<format>`, and the first link served the last
+    /// part. A local user has no link, and the one path holds the newest file.
+    #[test]
+    fn a_link_fetches_the_part_it_was_handed_out_for_whatever_is_exported_after() {
+        let tenants = crate::tenant::tests::fresh_root("exports");
+        let account = crate::tenant::tests::hosted_at("a", &tenants);
+        let named_by = |kept: &Kept| kept.path.strip_prefix(".exports/").expect("under the export folder").to_string();
+        crate::tenant::scope(account, || {
+            let lidded_box = keep_export("part.3mf", b"a lidded box").unwrap();
+            let flange = keep_export("part.3mf", b"a flange").unwrap();
+            assert_ne!(lidded_box.url, flange.url, "two parts, two links");
+            assert_eq!(export_file(&named_by(&lidded_box)).unwrap().bytes, b"a lidded box", "the first link's file is still the first part");
+            assert_eq!(export_file(&named_by(&flange)).unwrap().bytes, b"a flange");
+            assert_eq!(export_file(&named_by(&flange)).unwrap().filename, "part.3mf", "the folder is no part of the name a download is saved under");
+
+            let again = keep_export("part.3mf", b"a lidded box").unwrap();
+            assert_eq!(again.path, lidded_box.path, "the same file exported again is the same path, signed afresh");
+        });
+        let local = crate::tenant::tests::local_at(&tenants.join("local"));
+        crate::tenant::scope(local.clone(), || {
+            keep_export("part.3mf", b"a lidded box").unwrap();
+            let flange = keep_export("part.3mf", b"a flange").unwrap();
+            assert_eq!(flange.file, local.exports.join("part.3mf"));
+            assert_eq!(std::fs::read(&flange.file).unwrap(), b"a flange");
+        });
+        let _ = std::fs::remove_dir_all(&tenants);
+    }
+
+    /// An unnamed export is called after the project, then the one body
+    /// written alone, in a form that is always one file name; a script sent
+    /// whole has no name.
+    #[test]
+    fn an_unnamed_export_is_called_after_its_project_and_its_body() {
+        let from = |project: Option<&str>| Resolved {
+            script: String::new(),
+            project: project.map(str::to_string),
+            before: String::new(),
+            edits_applied: 0,
+            matched_loosely: Vec::new(),
+        };
+        for (project, body, format, name) in [
+            (Some("lidded-box"), None, "3mf", "lidded-box.3mf"),
+            (Some("Mounts/Wall hook v1.2"), None, "step", "Wall hook v1.2.step"),
+            (Some("lidded-box"), Some("lid"), "3mf", "lidded-box-lid.3mf"),
+            (Some("flange.parcad"), None, "stl", "flange.stl"),
+            (Some("loose.js"), Some("cap"), "stl", "loose-cap.stl"),
+            (None, Some("lid"), "3mf", "lid.3mf"),
+            (None, None, "3mf", "part.3mf"),
+            (None, Some("a/b:c"), "stl", "a-b-c.stl"),
+            (None, Some(".."), "stl", "part.stl"),
+            (Some("коробка"), Some("крышка"), "3mf", "коробка-крышка.3mf"),
+        ] {
+            let named = export_name(&from(project), body, format);
+            assert_eq!(named, name, "{project:?} {body:?}");
+            assert_eq!(crate::projects::not_a_name(&named), None, "{named:?} is one file name");
+        }
+        let tenants = crate::tenant::tests::fresh_root("exports");
+        crate::tenant::scope(crate::tenant::tests::local_at(&tenants), || {
+            assert_eq!(export_name(&from(Some(SESSION)), None, "3mf"), "part.3mf", "nothing on screen");
+            crate::session::push(Some("Mounts/bracket".into()), "return box(1, 1, 1);".into(), "test".into(), None);
+            assert_eq!(export_name(&from(Some(SESSION)), Some("arm"), "3mf"), "bracket-arm.3mf", "the screen's project");
         });
         let _ = std::fs::remove_dir_all(&tenants);
     }

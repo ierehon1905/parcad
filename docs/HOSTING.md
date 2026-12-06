@@ -118,12 +118,19 @@ runs **one process with tenants inside it**, which is what landed:
   id>&exp=<unix seconds>&sig=<signature>`, `renders/<name>` for a view, which
   `GET`s the bytes under the file's media type with no bearer at all until
   `exp`; a `markdown` line names that URL, the only form a remote client can
-  show. The bare path, `/api/exports/<name>` with no query, still answers the
-  bearer that wrote the file. A name is one plain file name, or one under
-  `renders/`, held to the rule a project path's segments obey
+  show. An export's `<name>` is `<folder>/<file>`, the folder the first 12 hex
+  digits of the SHA-256 of the file: the link is signed over its path alone,
+  so a path a link names holds one file, and the link fetches the part it was
+  handed out for whatever the account exports afterwards, a later version of
+  the same part included. The download is saved under `<file>`, which
+  defaults to the project's name and then the body's. The bare path,
+  `/api/exports/<name>` with no query, still answers the bearer that wrote the
+  file. A name is one plain file name, or one under `renders/` or such a
+  folder, held to the rule a project path's segments obey
   (`projects::not_a_name`), and another account's name is a 404 saying
-  `export_part` writes one. Local replies are unchanged: `path` is the file,
-  and there is no `url`. The MCP instructions a hosted client reads say the
+  `export_part` writes one. Local replies carry no `url`: `path` is the file,
+  written flat in the export directory, where the newest export of a name
+  replaces the last. The MCP instructions a hosted client reads say the
   same in place of the desktop's screen paragraph, which would send a model to
   `open_project` on a host with no window; whether a model reads the hosted
   text is unmeasured — the harness takes the token as `FIELD_MCP_BEARER`
@@ -242,7 +249,8 @@ do locally, but an account's folder is a cache with a quota, not a vault
   or a write sets; nothing extra is stored. A trash entry goes 30 days after
   it was trashed, and a deleted part's history 30 days after its last version;
 - an export or a render goes when its signed link expires, 24 h after the
-  reply that last wrote it. Nothing deleted `.exports` before;
+  reply that last wrote it, and an export's folder with it. Nothing deleted
+  `.exports` before;
 - the parts the server ships are not copied into every account: they are
   listed beside its own, read-only, from `PARCAD_SEED_DIR` in the image.
   Reading, building and `importPart` treat one as a part; saving under its name
