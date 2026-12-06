@@ -26,10 +26,10 @@
 it on an exact kernel, swings the lid shut and checks the latch actually catches.
 [Full video](https://youtube.com/shorts/orbZTZztxEY).*
 
-**Status: 0.0.38, experimental.** Made by Maging Studio, and the DSL still moves. Every
-operation is checked against measured geometry ([eval/cases/](eval/cases/)), but
-none of it has had the years of abuse that make a CAD kernel trustworthy.
-Measure a part before you machine it.
+**Status: 0.0.38, experimental.** Made by Leon Minasian and Maging Studio, and the DSL
+still moves. Every operation is checked against measured geometry
+([eval/cases/](eval/cases/)), but none of it has had the years of abuse that make a
+CAD kernel trustworthy. Measure a part before you machine it.
 
 Start here: [Getting started](docs/GETTING_STARTED.md), five minutes in a browser
 tab. Or [install ParCAD in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6afa3e76a9a481919a4854e2446d5801),
