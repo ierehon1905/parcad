@@ -170,7 +170,8 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
     userId: account,
     metadata: {},
     scope: resumed.request.scope,
-    props: { account },
+    // A page shows its user which account is open; an AI client is never given the address (the privacy notice says so).
+    props: perBrowser(env, resumed.request.clientId) ? { account, email } : { account },
     // The default ends the account's earlier sign-ins through this client: right for an app that keeps one token, and a sign-out of the laptop by the phone for a page.
     revokeExistingGrants: !perBrowser(env, resumed.request.clientId),
   });

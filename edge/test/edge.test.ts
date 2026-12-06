@@ -636,13 +636,15 @@ test("with no chat set, a message is reported undelivered", async () => {
   expect(arrived).toHaveLength(before);
 }, 120_000);
 
-test("a client that keeps its token in each browser signs in twice without ending the first, and any other client's second sign-in ends its first", async () => {
+test("a client that keeps its token in each browser signs in twice without ending the first and is told its user's address; any other client's second sign-in ends its first, and it is told none", async () => {
   const page = await register();
   const app = await register();
   await restartEdge({ ...edgeVars, BROWSER_CLIENTS: `https://elsewhere.example.test/client.json, ${page}` });
 
   const laptop = await signInAs(page, "two-browsers@example.test");
   const phone = await signInAs(page, "two-browsers@example.test");
+  const who = (token: string) => fetch(`${EDGE}/mcp/account`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.json()) as Promise<{ account: string; email: string | null }>;
+  expect(await who(phone.access_token)).toMatchObject({ account: expect.stringMatching(/^u-/), email: "two-browsers@example.test" });
   expect((await fetch(`${EDGE}/mcp/api/projects`, { headers: { authorization: `Bearer ${phone.access_token}` } })).status).toBe(200);
   expect((await fetch(`${EDGE}/mcp/api/projects`, { headers: { authorization: `Bearer ${laptop.access_token}` } })).status).toBe(200);
 
@@ -650,4 +652,6 @@ test("a client that keeps its token in each browser signs in twice without endin
   const after = await signInAs(app, "one-app@example.test");
   expect((await initialize(after.access_token)).status).toBe(200);
   expect((await initialize(before.access_token)).status).toBe(401);
+  // An app is told which account its token opens, and never the address.
+  expect(await who(after.access_token)).toMatchObject({ account: expect.stringMatching(/^u-/), email: null });
 }, 60_000);

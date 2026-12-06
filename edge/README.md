@@ -46,6 +46,10 @@ and forwards their requests to `parcad serve --hosted` behind it.
   keeps one token. ParCAD web keeps a token in each browser, so the client
   ids listed in `BROWSER_CLIENTS` (its metadata document's address) are
   exempt: signing in on a phone leaves the laptop signed in.
+- **A page is told who is signed in.** `GET /mcp/account` answers the token's
+  account id, and the address for a sign-in through a `BROWSER_CLIENTS`
+  client, which ParCAD web shows beside its account entry. An AI client's
+  sign-in carries no address and is told none.
 - **Shutting someone out.** The host's `--revoked` (`PARCAD_REVOKED` in the
   container) does it. Signing in again gives the same account id, so a
   revoked account stays shut.

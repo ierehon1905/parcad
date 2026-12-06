@@ -22,11 +22,19 @@ import { pages } from "./signin";
 const ACCESS_TOKEN_S = 7 * 86_400;
 const REFRESH_TOKEN_S = 30 * 86_400;
 
-/** What a grant carries: the account, and the code's fingerprint when the access code signed it in. */
+/**
+ * What a grant carries: the account, the code's fingerprint when the access
+ * code signed it in, and the address for a client that shows its user who is
+ * signed in (`BROWSER_CLIENTS`). No other client is given the address.
+ */
 interface Props {
   account: string;
   access?: string;
+  email?: string;
 }
+
+/** Who a token signs in, for the page that holds it: ParCAD web shows this beside its account entry. */
+const WHO = "/mcp/account";
 
 let built: { host: string; provider: OAuthProvider<Env> } | undefined;
 
@@ -36,7 +44,11 @@ async function signedIn(request: Request, env: Env, props: Props): Promise<Respo
     const challenge = `Bearer realm="OAuth", resource_metadata="${env.PUBLIC_HOST}/.well-known/oauth-protected-resource/mcp", error="invalid_token"`;
     return new Response(null, { status: 401, headers: { "www-authenticate": challenge, "cache-control": "no-store" } });
   }
-  const route = windowRoute(new URL(request.url).pathname);
+  const path = new URL(request.url).pathname;
+  if (path === WHO && request.method === "GET") {
+    return Response.json({ account: props.account, email: props.email ?? null }, { headers: { "cache-control": "no-store" } });
+  }
+  const route = windowRoute(path);
   if (route) return asAccount(request, env, props.account, route);
   return carrying(request, env, (request) => asAccount(request, env, props.account));
 }
