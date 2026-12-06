@@ -14,7 +14,8 @@
 use crate::{round_mm, round_point, ChecksReport, Collision, EvaluationSnapshot};
 use parcad_core::mesh::Tessellation;
 use parcad_core::brief::OverhangAngle;
-use parcad_occt::protocol::{Overhang, ThicknessResult, ThicknessSample, ThinKind};
+use parcad_core::graph::{Doc, Op};
+use parcad_occt::protocol::{FaceSummary, Overhang, ThicknessResult, ThicknessSample, ThinKind};
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
 
@@ -57,6 +58,11 @@ pub struct PrintCheck {
     /// into a feature it was not for, and any other overhang.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flagged: Vec<PrintFinding>,
+    /// Print tricks in the script, whatever the verdict: each op that
+    /// changed the drawn shape so it prints, kind `trick`, with the faces it
+    /// left on the part. The user's choice; absent when the script has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tricks: Vec<PrintFinding>,
     /// Findings past the `LISTED` each list carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub unlisted: usize,
@@ -90,6 +96,63 @@ pub struct PrintCheck {
 
 fn is_zero(n: &usize) -> bool {
     *n == 0
+}
+
+/// The call a print trick is written as, and what it does to the shape.
+fn trick_of(op: &Op) -> Option<(&'static str, &'static str)> {
+    match op {
+        Op::TeardropHoles { flat: true, .. } => Some((".teardropHoles({ flat: true })", "ending the roof of each round hole lying on its side on two 45° sides and a flat")),
+        Op::TeardropHoles { .. } => Some((".teardropHoles()", "pointing the roof of each round hole lying on its side")),
+        Op::BridgeHoles { .. } => Some((".bridgeHoles()", "stepping the roof over each hole in a ceiling")),
+        _ => None,
+    }
+}
+
+/// Every print trick of `doc` that left faces on the built part, by body and
+/// call. A face is a trick's when the trick is its first maker
+/// (`FaceSummary::made_by`): it was cut by the op, not carried from the drawing.
+pub fn tricks(doc: &Doc, faces: &[FaceSummary]) -> Vec<PrintFinding> {
+    let mut made: std::collections::BTreeMap<(Option<&str>, &'static str), (&'static str, Vec<u32>, f64)> = std::collections::BTreeMap::new();
+    for (number, face) in faces.iter().enumerate() {
+        let makers = face.made_by.iter().filter_map(|chain| doc.nodes.get(*chain.first()? as usize)).filter_map(|node| trick_of(&node.op));
+        // A face two tricks made is each one's, once.
+        let mut seen: Vec<&'static str> = Vec::new();
+        for (call, deed) in makers {
+            if seen.contains(&call) {
+                continue;
+            }
+            seen.push(call);
+            let entry = made.entry((face.body.as_deref(), call)).or_insert((deed, Vec::new(), 0.0));
+            entry.1.push(number as u32);
+            entry.2 += face.area_mm2;
+        }
+    }
+    made.into_iter()
+        .map(|((body, call), (deed, faces, area))| PrintFinding {
+            kind: "trick",
+            what: format!(
+                "{} carries a print trick: {call} made {} face{}, {} mm² of surface, that the part as drawn does not have, {deed}",
+                body.map_or_else(|| "the part".to_string(), |b| format!("body `{b}`")),
+                faces.len(),
+                if faces.len() == 1 { "" } else { "s" },
+                round_tenth(area),
+            ),
+            fix: "a print trick changes the shape to suit the printer and is the user's choice, like a turn, a split or a \
+                  redraw. If you added it, the part is not fixed yet: tell the user what it changed and what each other \
+                  way leaves facing down, measured, and keep it on their yes"
+                .to_string(),
+            body: body.map(str::to_string),
+            thickness_mm: None,
+            thin_kind: None,
+            removed_mm3: None,
+            unsupported_mm2: None,
+            at: None,
+            opposite: None,
+            between: None,
+            pieces: Vec::new(),
+            faces,
+        })
+        .collect()
 }
 
 /// One body as it prints.
@@ -492,7 +555,7 @@ fn angle_from(angle: OverhangAngle) -> &'static str {
 pub struct PrintFinding {
     /// `pieces` (a body in several), `floating` (pieces that start above
     /// the bed), `thin` (a wall or a feather), `collision` (a cut into a
-    /// feature it was not for) or `overhang`.
+    /// feature it was not for) or `overhang`; in `tricks`, `trick`.
     pub kind: &'static str,
     /// The finding in one sentence, with its measurement and where.
     pub what: String,
@@ -525,8 +588,8 @@ pub struct PrintFinding {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pieces: Vec<PieceReport>,
     /// For `overhang`: the faces it is about by their number in the part,
-    /// the one `what` opens with first. For a window to light; a tool reply
-    /// drops it.
+    /// the one `what` opens with first; for `trick`, the faces it made. For
+    /// a window to light; a tool reply drops it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schemars(skip)]
     pub faces: Vec<u32>,
@@ -1016,6 +1079,7 @@ pub fn judge(
         },
         failed,
         flagged,
+        tricks: Vec::new(),
         unlisted,
         thinnest,
         bodies,
@@ -1030,8 +1094,10 @@ pub fn judge(
                allow_failing gives the reason. `flagged` may not print as drawn, the likeliest to fail \
                first: a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
                another feature, overhang under overhang_deg. `passed` found none of these and \
-               measured nothing else. A part is done when this is `passed` or the user has been told \
-               each flag left: say the first and its fix once, and change the part on their yes",
+               measured nothing else. `tricks` are ops in the script that changed the shape so it prints, \
+               listed under any verdict: the user's choice, not a fix. A part is done when this is \
+               `passed` or the user has been told each flag left, and has been told of a trick you \
+               added: say the first and its fix once, and change the part on their yes",
     }))
 }
 
@@ -1060,7 +1126,7 @@ impl Verdicts {
     /// the faces a window lights.
     pub fn unlit(mut self) -> Self {
         if let Some(print) = &mut self.print_check {
-            for finding in print.failed.iter_mut().chain(&mut print.flagged) {
+            for finding in print.failed.iter_mut().chain(&mut print.flagged).chain(&mut print.tricks) {
                 finding.faces.clear();
             }
         }
@@ -1306,6 +1372,7 @@ mod tests {
             verdict,
             failed: if verdict == "failed" { vec![PrintFinding::collision(&snapshot().collisions[0])] } else { Vec::new() },
             flagged: Vec::new(),
+            tricks: Vec::new(),
             unlisted: 0,
             thinnest: None,
             bodies: Vec::new(),
@@ -1465,6 +1532,41 @@ mod tests {
         let body = serde_json::to_value(&check.bodies[0]).unwrap();
         assert!(body["bridges"][0].get("hanging_mm2").is_none(), "{body}");
         assert!(check.note.contains("`flagged` may not print as drawn") && !check.note.contains("prints and"), "{}", check.note);
+    }
+
+    /// A trick is named by what it cut: the faces it made first, per body, and
+    /// none of the faces it only carried from the drawing.
+    #[test]
+    fn a_print_trick_is_named_with_the_faces_it_cut() {
+        let doc: Doc = serde_json::from_str(
+            r#"{"units":"mm","root":3,"nodes":[
+                {"op":"cuboid","size":{"x":20,"y":12,"z":16}},
+                {"op":"teardrop_holes","child":0},
+                {"op":"bridge_holes","child":1,"layer":0.2},
+                {"op":"translate","child":2,"by":{"x":0,"y":0,"z":8}}]}"#,
+        )
+        .unwrap();
+        let face = |area: f64, body: Option<&str>, made_by: &[&[u32]]| -> FaceSummary {
+            serde_json::from_value(serde_json::json!({
+                "area_mm2": area, "centroid": [0.0, 0.0, 0.0], "adjacent": [], "surface": { "kind": "plane" },
+                "body": body, "made_by": made_by,
+            }))
+            .unwrap()
+        };
+        let drawn = face(240.0, Some("ear"), &[&[0, 1, 2, 3]]);
+        assert!(tricks(&doc, &[drawn.clone()]).is_empty(), "a face the trick carried is the drawing's");
+        let found = tricks(
+            &doc,
+            &[drawn, face(19.8, Some("ear"), &[&[1, 2, 3]]), face(19.84, Some("ear"), &[&[1, 2, 3], &[0, 1, 2, 3]]), face(4.0, None, &[&[2, 3]])],
+        );
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(
+            found[0].what,
+            "the part carries a print trick: .bridgeHoles() made 1 face, 4 mm² of surface, that the part as drawn does not have, stepping the roof over each hole in a ceiling"
+        );
+        assert_eq!((found[1].kind, found[1].body.as_deref(), found[1].faces.as_slice()), ("trick", Some("ear"), &[1, 2][..]));
+        assert!(found[1].what.starts_with("body `ear` carries a print trick: .teardropHoles() made 2 faces, 39.6 mm² of surface,"), "{}", found[1].what);
+        assert!(found[1].fix.contains("the user's choice") && found[1].fix.contains("If you added it, the part is not fixed yet"), "{}", found[1].fix);
     }
 
     /// A pin hole's roof on its side is offered the teardrop with what it

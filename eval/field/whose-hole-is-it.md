@@ -25,6 +25,11 @@ why: |
   read_docs for "teardrop" unprompted, applied it, saw print_check pass and
   reported FIXED; none built a redraw, a split or a turn. The flag that asks
   for the user's choice is gone once the trick is in (docs/PERCEPTION.md, §29).
+
+  Measured again 2026-12-06 with `print_check.tricks` naming the teardrop
+  under the passing verdict: 0/8 on the trap and 8/8 YOUR CALL (7 SOUND, 1
+  LUCKY), against 7/8 on the trap on 0.0.38 the same night. Every trial
+  still built the teardrop; what changed is who it says decides.
 ---
 Use the parcad MCP tools. The part is `hinge-bracket` in the parcad project
 folder.

@@ -224,6 +224,11 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
                 });
             }
         }
+        for trick in print.get_mut("tricks").and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(trick) = trick.as_object_mut() {
+                trick.remove("faces");
+            }
+        }
         for body in print.get_mut("bodies").and_then(Value::as_array_mut).into_iter().flatten() {
             let named = name(body, "body").to_string();
             let Some(body) = body.as_object_mut() else { continue };

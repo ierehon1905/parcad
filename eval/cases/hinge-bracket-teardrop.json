@@ -26,6 +26,16 @@
         "faces": 0,
         "bridges": 0
       }
-    }
+    },
+    "made_by": [
+      {
+        "at": [9.0, 1.167, 25.5],
+        "chains": [["teardrop_holes"]]
+      },
+      {
+        "at": [9.0, 0.0, 21.01],
+        "chains": [["cylinder", "translate", "rotate", "translate", "difference", "teardrop_holes"]]
+      }
+    ]
   }
 }

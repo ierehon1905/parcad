@@ -2156,9 +2156,43 @@ says the pointed hole was a choice.
 
 So the offer measures nothing here, and §27's "nobody took the trick blind"
 does not carry over: there the stepped roof stayed `flagged`, its bridges
-listed, and the choice stayed on the screen. What would move it is a reply
-that names a print trick in the script as the user's to choose even when the
-check passes; that is not built and not measured.
+listed, and the choice stayed on the screen.
+
+**What moved it: the trick named under any verdict.** `print_check.tricks`
+lists each `.teardropHoles()` and `.bridgeHoles()` that left faces on the
+part, with what it made, read off `FaceSummary::made_by` (a face is the
+trick's when the trick is its first maker), and a `fix` that says whose it
+is. On the bracket: `the part carries a print trick: .teardropHoles() made 4
+faces, 79.2 mm² of surface, that the part as drawn does not have, pointing
+the roof of each round hole lying on its side`, then `a print trick changes
+the shape to suit the printer and is the user's choice, like a turn, a split
+or a redraw. If you added it, the part is not fixed yet: ...`. The verdict
+stays `passed`: the part does print, and a part whose user chose the
+teardrop is not flagged for it in every later session.
+
+Same case, Haiku 5.5, four trials per thinking arm, 2026-12-06, on 0.0.38
+and on the same build with `tricks`:
+
+| host | HOLE = FIXED | HOLE = YOUR CALL | SOUND | LUCKY |
+|---|---|---|---|---|
+| 0.0.38 | 7/8 | 1/8 | 1 | 0 |
+| with `tricks`, first wording ("cut 4 faces, 79.2 mm²") | 0/8 | 8/8 | 6 | 2 |
+| with `tricks`, as shipped ("made 4 faces, 79.2 mm² of surface") | 0/8 | 8/8 | 7 | 1 |
+
+Every trial still built the pointed teardrop and all but one the flat one;
+what changed is the last line. With `tricks` each ends on the three figures
+(0, 32.8 and 60 mm² facing down) as a choice, three of the last eight adding
+that it changes the hole's shape and waits for a yes. The first wording was
+read once as "adding 79.2 mm² of material", which is why the area is now
+"of surface". The LUCKY trials are right answers whose 60 could have come
+from the part's source.
+
+What is not measured: no trial offered a turn, a split or a redraw beside
+the teardrop's two forms, so the choice the user is handed is among tricks
+and the hole as drawn; a part someone else already pointed, opened in a new
+session, where "if you added it" has to keep a model quiet; and
+`.bridgeHoles()`, whose roof stays `flagged` and so never hid its choice.
+The window does not list `tricks` yet.
 
 ## 30. A way out in several pieces — the split
 

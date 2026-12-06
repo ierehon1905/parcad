@@ -184,7 +184,7 @@ fn without_number_formats(schema: &rmcp::model::JsonObject) -> rmcp::model::Json
 /// docs/WRITING_FOR_MODELS.md, rule 11.
 pub const TOOL_DESCRIPTION_LIMIT_CHARS: usize = 4_000;
 pub const INPUT_SCHEMA_BUDGET_CHARS: usize = 4_000;
-pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 12_000;
+pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 12_500;
 pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 56_000;
 pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 90_000;
 

@@ -1401,7 +1401,10 @@ fn judged_print_check(
     let overhang = &built.success.overhang;
     let pieces = parcad_evaluation::print::pieces(snapshot, &built.success, overhang);
     let angle = parcad_core::brief::OverhangAngle::of(doc.brief.as_ref());
-    let judged = parcad_evaluation::print::judge(snapshot, angle, overhang, &pieces, &mut for_print)?;
+    let mut judged = parcad_evaluation::print::judge(snapshot, angle, overhang, &pieces, &mut for_print)?;
+    if let Some(check) = &mut judged {
+        check.tricks = parcad_evaluation::print::tricks(doc, &built.success.faces);
+    }
     keep_print_check(&built.key, &judged);
     Ok(judged)
 }
@@ -2918,6 +2921,7 @@ pub(crate) mod tests {
             verdict: if !failed.is_empty() { "failed" } else if !flagged.is_empty() { "flagged" } else { "passed" },
             failed,
             flagged,
+            tricks: Vec::new(),
             unlisted: 0,
             thinnest: None,
             bodies: Vec::new(),
@@ -3331,6 +3335,50 @@ pub(crate) mod tests {
             assert!(evaluated.snapshot.verdicts.print_check.is_some(), "the print check is judged too");
             assert!(evaluated.measuring.is_empty(), "nothing is left to measure: {:?}", evaluated.measuring);
             assert!(Door::of(&evaluated).pass(None, "save_project").is_ok(), "and the door judges it");
+        });
+    }
+
+    /// A teardrop passes the print check, so the passing verdict is where the
+    /// reply says it is in the part and whose it is to keep: without that a
+    /// model applied it and reported the hole fixed (docs/PERCEPTION.md, §29).
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_print_trick_that_passes_is_named_in_the_passing_verdict() {
+        crate::projects::tests::scoped(|_| {
+            let bored = |root: u32| {
+                doc(serde_json::json!({
+                    "units": "mm", "root": root,
+                    "nodes": [
+                        { "op": "cuboid", "size": { "x": 20, "y": 12, "z": 16 } },
+                        { "op": "translate", "child": 0, "by": { "x": 0, "y": 0, "z": 8 } },
+                        { "op": "cylinder", "r": 2.25, "h": 22 },
+                        { "op": "rotate", "child": 2, "axis": { "x": 0, "y": 1, "z": 0 }, "degrees": 90 },
+                        { "op": "translate", "child": 3, "by": { "x": 0, "y": 0, "z": 8 } },
+                        { "op": "difference", "base": 1, "tools": [4], "blend": 0 },
+                        { "op": "teardrop_holes", "child": 5 }
+                    ]
+                }))
+            };
+            let _cache = own_build_cache(&[&tenant::current()]);
+            let print_of = |part: &Doc| {
+                let built = build_exact(part, None, false, Needs::Everything).expect("the part should build");
+                judged(part, &built, None).expect("the part should be judged").snapshot.verdicts.print_check.expect("a solid is judged")
+            };
+            let drawn = print_of(&bored(5));
+            assert_eq!((drawn.verdict, drawn.tricks.len()), ("flagged", 0), "{:?}", drawn.tricks);
+            let pointed = print_of(&bored(6));
+            assert_eq!(pointed.verdict, "passed", "{:?}", pointed.flagged);
+            // Each side runs the hole's 20 mm and is its radius wide: 2 × 2.25 × 20.
+            let trick = match pointed.tricks.as_slice() {
+                [trick] => trick,
+                other => panic!("one trick, the teardrop: {other:?}"),
+            };
+            assert_eq!((trick.kind, trick.faces.len()), ("trick", 2));
+            assert!(
+                trick.what.starts_with("the part carries a print trick: .teardropHoles() made 2 faces, 90 mm² of surface, that the part as drawn does not have"),
+                "{}",
+                trick.what
+            );
         });
     }
 
