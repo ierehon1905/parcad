@@ -202,6 +202,9 @@ struct SplitReport {
     over: usize,
     joint_mm2: f64,
     smallest_mm: [f64; 3],
+    /// Where the cut leaves a knife edge, and the skin it leaves with where: what the built pieces would be failed or flagged for.
+    knife_at: Option<[f64; 3]>,
+    skin: Option<(f64, [f64; 3])>,
 }
 
 /// The body with `.teardropHoles()` applied, and what it leaves facing down.
@@ -286,6 +289,8 @@ impl BodyPrint {
                 over: split.over,
                 joint_mm2: round_tenth(split.joint_mm2),
                 smallest_mm: split.smallest_mm.map(round_tenth),
+                knife_at: split.knife.as_ref().map(|knife| knife.at.map(round_mm)),
+                skin: split.skin.as_ref().map(|skin| (round_mm(skin.thickness_mm), skin.at.map(round_mm))),
             }),
             teardrop: o.teardrop.as_ref().map(|t| TeardropReport { holes: t.holes, unsupported_mm2: round_tenth(t.unsupported_mm2) }),
             down_faces: o.down_faces.clone(),
@@ -369,6 +374,16 @@ impl BodyPrint {
                     more => format!(", {} make", more.join(" and ")),
                 };
                 let smallest = if bodies > 2 { format!(", the smallest {} × {} × {} mm", cut.smallest_mm[0], cut.smallest_mm[1], cut.smallest_mm[2]) } else { String::new() };
+                // What the pieces would be failed or flagged for once built, so it is not found one build later.
+                let place = |at: [f64; 3]| format!("[{}, {}, {}]", at[0], at[1], at[2]);
+                let thin = match (cut.knife_at, cut.skin.filter(|(mm, _)| *mm < MINIMUM_MM)) {
+                    (Some(knife), Some((mm, skin))) => {
+                        format!("; the cut leaves a knife edge at {} and a {mm} mm skin at {}, to blunt and to open or thicken", place(knife), place(skin))
+                    }
+                    (Some(knife), None) => format!("; the cut leaves a knife edge at {}, to blunt", place(knife)),
+                    (None, Some((mm, skin))) => format!("; the cut leaves a {mm} mm skin at {}, to open or thicken", place(skin)),
+                    (None, None) => String::new(),
+                };
                 // The plane is square to the way this body prints, which the call names unless that is +z.
                 let up = match self.up.as_str() {
                     "+z" => String::new(),
@@ -376,7 +391,7 @@ impl BodyPrint {
                     axis => format!(", {{ up: \"{axis}\" }}"),
                 };
                 format!(
-                    "split it at that ceiling: [under, over] = shape.splitAt({}{up}){calls} {bodies} bodies that leave {leaves} facing down, with {} mm² to join{smallest}",
+                    "split it at that ceiling: [under, over] = shape.splitAt({}{up}){calls} {bodies} bodies that leave {leaves} facing down, with {} mm² to join{smallest}{thin}",
                     cut.level_mm, cut.joint_mm2
                 )
             }
@@ -1379,7 +1394,7 @@ mod tests {
     /// axis clears is told to turn.
     #[test]
     fn a_ceiling_cut_through_is_read_first_and_named_by_its_own_feature() {
-        use parcad_occt::protocol::{Bridge, OverhangFace, Split, Turned};
+        use parcad_occt::protocol::{Bridge, CutThin, OverhangFace, Split, Turned};
         let extent = |tag: &str, faces: usize| crate::TagExtent { tag: tag.into(), bounds_min: [0.0; 3], bounds_max: [0.0; 3], size: [0.0; 3], center: [0.0; 3], faces, nodes: 1 };
         let mut part = snapshot();
         part.collisions.clear();
@@ -1407,7 +1422,7 @@ mod tests {
         assert_eq!((&body["bridges"][0]["tag"], &body["bridges"][0]["hanging_mm2"], &body["bridges"][0]["hanging_reach_mm"]), (&serde_json::json!("module_pocket"), &serde_json::json!(96.0), &serde_json::json!(7.3)));
 
         let stepped = || Bridge { stepped_mm2: Some(15.23), ..bridge(96.04, 7.31) };
-        let cut = Split { unsupported_mm2: 3.665, bed_mm2: 500.0, level_mm: 3.0, under: 1, over: 1, joint_mm2: 475.3, smallest_mm: [32.0, 30.4, 3.0] };
+        let cut = Split { unsupported_mm2: 3.665, bed_mm2: 500.0, level_mm: 3.0, under: 1, over: 1, joint_mm2: 475.3, smallest_mm: [32.0, 30.4, 3.0], knife: None, skin: None };
         let fix = |least: Option<Turned>| judge(&part, OverhangAngle::DEFAULT, &[Overhang { split: Some(cut.clone()), ..stem(stepped(), least) }], &[], &mut wall()).unwrap().unwrap().flagged[0].fix.clone();
         assert!(
             fix(None).contains("not guessed: step the roof over its holes: .bridgeHoles() leaves 15.2 mm² of that ceiling hanging; or split it at that ceiling: [under, over] = shape.splitAt(3) makes 2 bodies that leave 3.7 mm² facing down, with 475.3 mm² to join; or redraw"),
@@ -1419,6 +1434,11 @@ mod tests {
         assert!(rails.contains("[under, over] = shape.splitAt(3) and under.pieces(2) make 3 bodies that leave nothing facing down, with 271.7 mm² to join, the smallest 20.2 × 12 × 3 mm; or"), "{rails}");
         let both = fix_of(Split { under: 2, over: 3, ..cut.clone() });
         assert!(both.contains("shape.splitAt(3), under.pieces(2) and over.pieces(3) make 5 bodies that"), "{both}");
+        let thin = |thickness_mm: f64, wedge_deg: Option<f64>| Some(CutThin { thickness_mm, wedge_deg, at: [1.5081, -10.1, 3.0] });
+        let grazed = fix_of(Split { knife: thin(0.0, Some(45.0)), skin: thin(0.1, None), ..cut.clone() });
+        assert!(grazed.contains("475.3 mm² to join; the cut leaves a knife edge at [1.508, -10.1, 3] and a 0.1 mm skin at [1.508, -10.1, 3], to blunt and to open or thicken; or"), "{grazed}");
+        let thick = fix_of(Split { skin: thin(0.9, None), ..cut.clone() });
+        assert!(thick.contains("475.3 mm² to join; or"), "a skin the wall minimum passes is not named: {thick}");
         let sliver = fix_of(Split { under: 2, smallest_mm: [20.0, 20.0, 0.5], ..cut.clone() });
         assert!(sliver.contains("hanging; or split it where it overhangs; or redraw"), "a piece under the 0.8 mm that prints is not offered: {sliver}");
         let flat = Turned { up: [0.0, 0.0, -1.0], unsupported_mm2: 0.0, bed_mm2: 615.0 };

@@ -794,6 +794,21 @@ pub struct Split {
     pub joint_mm2: f64,
     /// The smallest piece's extents, largest first, mm.
     pub smallest_mm: [f64; 3],
+    /// The sharpest edge the cut leaves along its plane, where its face meets another over less than 60° of material.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knife: Option<CutThin>,
+    /// The thinnest skin the cut leaves between its plane and a face that lies along it, under a millimetre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<CutThin>,
+}
+
+/// Material a cut leaves thin on one of its pieces: how thick, 0 on an edge, the angle an edge encloses, and where.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CutThin {
+    pub thickness_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wedge_deg: Option<f64>,
+    pub at: [f64; 3],
 }
 
 /// A body turned to print up another axis: what would face down, and what

@@ -676,15 +676,32 @@ What the rules came from, over 288 bodies of the corpus and the examples
   stem cut in three, 95 to 103 on coin-cups, 56 to 59 on board-foot; nothing
   on a part without one.
 
-**The offer measures the hang, and the built pieces are checked like any
-body.** A cut can leave a knife edge where it meets a chamfer, or a film where
-a counterbore stops 0.1 mm over the plane. The offer does not look for
-either: built, the pieces go through `print_check`, which fails the knife
-edge and the film by name and place. On the part this was written for, a
-stem outside the corpus whose pocket roof hung 108 mm², the offered split
-builds in three bodies
-that leave 55.4 mm² facing down, as the sentence says, and turns the verdict
-from `flagged` to `failed` on a 0 mm edge and a 0.1 mm wall the cut made.
+**The offer names what its cut leaves thin.** A cut can leave a knife edge
+where it meets a chamfer, or a skin where a counterbore stops 0.1 mm over the
+plane, and a split built from an offer that said neither turned `flagged`
+into `failed`. `thinned` in `overhang.rs` reads each piece the way
+`measure_wall_thickness` reads a built one: `edge_wedges` along the cut
+face's boundary for an edge with under 60° of material, `close_pairs` for a
+face within a millimetre of the cut face with material between the two. The
+sentence gives each with its place, "the cut leaves a knife edge at [-4.371,
+-13.3, 3] and a 0.1 mm skin at [0.813, -8.423, 3], to blunt and to open or
+thicken", and leaves out a skin of the 0.8 mm a wall is held to or more.
+
+- **It says what the check then says.** On the part this was written for, a
+  stem outside the corpus whose pocket roof hung 108 mm², the offered split
+  builds in three bodies that leave 55.4 mm² facing down, as offered, and
+  `print_check` fails them on a 0 mm edge at that same point and a 0.1 mm
+  wall. cover-plate's offer names a knife edge at [22.316, 0, 0], where its
+  spigot meets the plane at 0°; built, the under piece fails on a feather
+  there.
+- **Of 25 splits offered over the corpus and the examples, one carries a
+  knife edge and three a skin:** cover-plate; board-foot-bridged 0.2 mm, the
+  steps' own layer; voxel-bonsai's pad 0.5; key-box-shades' glasses 0.904,
+  which is not named.
+- **What it costs.** 14 ms more on the stem (215 to 229, median of five,
+  load 4) and 1 to 4 on board-foot, coin-cups and the doll's chair, on a cut
+  that is otherwise offered and nowhere else.
+
 Not print-tested.
 
 ### A piece standing on another read as a void in it

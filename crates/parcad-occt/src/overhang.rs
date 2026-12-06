@@ -10,12 +10,12 @@
 //! so. Report the geometry, never a verdict about a printer.
 
 use crate::perceive::Body;
-use crate::protocol::{Bridge, FaceSummary, Overhang, OverhangFace, Split, Teardrop, Turned};
+use crate::protocol::{Bridge, CutThin, FaceSummary, Overhang, OverhangFace, Split, Teardrop, Turned};
 use crate::stepped::outward;
 use glam::DVec3;
 use opencascade::mesh::Mesh;
 use opencascade::adhoc::AdHocShape;
-use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, PointState, Shape, SolidProbe, Wire};
+use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, NearestBoundary, PointState, Shape, SolidProbe, Wire};
 use parcad_core::planar_supports;
 
 /// A plane this near the threshold lies on it: its angle is exact to about 1e-13°.
@@ -293,7 +293,14 @@ pub fn overhang(
         let bed_mm2: f64 = cut.upper.iter().map(|piece| piece.bed_mm2).sum();
         let mut smallest = pieces.iter().map(|piece| piece.size_mm).min_by(|a, b| (a[0] * a[1] * a[2]).total_cmp(&(b[0] * b[1] * b[2])))?;
         smallest.sort_by(|a, b| b.total_cmp(a));
+        // Read last, on a cut that is otherwise offered: the one part of this that costs a search apiece.
+        let diagonal = (foot_hi.0 - foot_lo.0).hypot(foot_hi.1 - foot_lo.1).hypot(top - bed);
+        let spacing = (diagonal / crate::perceive::EDGE_SAMPLES_PER_DIAGONAL).max(1e-3);
+        let thin: Vec<(Option<CutThin>, Option<CutThin>)> = pieces.iter().map(|piece| thinned(&piece.solid, up, ceiling.bottom, spacing)).collect();
+        let thinnest = |of: Vec<&CutThin>| of.into_iter().min_by(|a, b| (a.thickness_mm, a.wedge_deg).partial_cmp(&(b.thickness_mm, b.wedge_deg)).unwrap_or(std::cmp::Ordering::Equal)).cloned();
         Some(Split {
+            knife: thinnest(thin.iter().filter_map(|(knife, _)| knife.as_ref()).collect()),
+            skin: thinnest(thin.iter().filter_map(|(_, skin)| skin.as_ref()).collect()),
             unsupported_mm2: left,
             bed_mm2,
             level_mm: ceiling.bottom,
@@ -357,6 +364,7 @@ struct Cut {
 
 /// One solid a cut leaves, standing the way the body does: what faces down, what it rests on, its footprint and its extents.
 struct Piece {
+    solid: Shape,
     unsupported_mm2: f64,
     bed_mm2: f64,
     size_mm: [f64; 3],
@@ -377,7 +385,7 @@ fn cut_at(shape: &Shape, frame: [DVec3; 3], (low, high): ((f64, f64), (f64, f64)
     let kept = lower.signed_volume().abs() + upper.signed_volume().abs();
     let pieces = |side: &Shape| -> Vec<Piece> {
         side.solids()
-            .iter()
+            .into_iter()
             .map(|solid| {
                 let mesh = solid.mesh();
                 let (unsupported_mm2, bed_mm2, _) = facing_down(&mesh, up, threshold_deg);
@@ -385,11 +393,54 @@ fn cut_at(shape: &Shape, frame: [DVec3; 3], (low, high): ((f64, f64), (f64, f64)
                     let (lo, hi) = mesh.vertices.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.dot(axis)), hi.max(p.dot(axis))));
                     (hi - lo).max(0.0)
                 };
-                Piece { unsupported_mm2, bed_mm2, size_mm: [extent(frame[0]), extent(frame[1]), extent(up)] }
+                let size_mm = [extent(frame[0]), extent(frame[1]), extent(up)];
+                Piece { solid, unsupported_mm2, bed_mm2, size_mm }
             })
             .collect()
     };
     Some(Cut { lower: pieces(&lower), upper: pieces(&upper), lost_mm3: whole - kept })
+}
+
+/// A skin is looked for this near the cut's plane: past it a wall is a wall.
+const SPLIT_SKIN_MM: f64 = 1.0;
+
+/// What a cut at `level` leaves thin on one of its pieces: the sharpest edge
+/// of its cut face, where that meets another face over less than 60° of
+/// material, and the thinnest skin between the cut face and a face lying
+/// along it. Both are read the way `measure_wall_thickness` reads the built
+/// piece, so the offer names what the check would.
+fn thinned(solid: &Shape, up: DVec3, level: f64, spacing: f64) -> (Option<CutThin>, Option<CutThin>) {
+    let mut nearest = solid.nearest_boundary();
+    let on_plane = |p: DVec3| (p.dot(up) - level).abs() <= BED_TOLERANCE_MM;
+    // The piece's face in the cut's plane at `point`, as its outward normal: along `up`, either way.
+    let mut cut_face = |nearest: &mut NearestBoundary, face: usize, point: DVec3| {
+        on_plane(point).then(|| nearest.project(face, point)).flatten().map(|(_, outward)| outward).filter(|outward| outward.dot(up).abs() >= 1.0 - 1e-9)
+    };
+    let knife = nearest
+        .edge_wedges(spacing)
+        .into_iter()
+        .filter(|wedge| wedge.angle_deg < crate::perceive::EDGE_MIN_WEDGE_DEG && on_plane(wedge.point))
+        .filter(|wedge| cut_face(&mut nearest, wedge.faces.0, wedge.point).is_some() || cut_face(&mut nearest, wedge.faces.1, wedge.point).is_some())
+        .min_by(|a, b| a.angle_deg.total_cmp(&b.angle_deg))
+        .map(|wedge| CutThin { thickness_mm: 0.0, wedge_deg: Some(wedge.angle_deg), at: wedge.point.to_array() });
+    let skin = nearest
+        .close_pairs(SPLIT_SKIN_MM)
+        .into_iter()
+        .filter(|pair| pair.inside && pair.distance > 1e-6 && pair.distance < SPLIT_SKIN_MM)
+        .filter_map(|pair| {
+            let (a, c) = pair.faces;
+            let (pa, pc) = pair.points;
+            // The cut face is one of the two, and the material lies between them: each faces away from the other.
+            let (at, cut, other, beside) = match cut_face(&mut nearest, a, pa) {
+                Some(outward) => (pa, outward, c, pc),
+                None => (pc, cut_face(&mut nearest, c, pc)?, a, pa),
+            };
+            let (_, facing) = nearest.project(other, beside)?;
+            ((beside - at).dot(cut) < 0.0 && (at - beside).dot(facing) < 0.0).then_some((pair.distance, at))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(distance, at)| CutThin { thickness_mm: distance, wedge_deg: None, at: at.to_array() });
+    (knife, skin)
 }
 
 /// A slab square to `up`, from `from` to `to` along it, reaching [`SPLIT_BEYOND_MM`] past `low` and `high` in the bed plane: what a split keeps one side of.
@@ -942,6 +993,40 @@ mod tests {
         assert!(centres[0].x < -7.0 && centres[0].y < -12.0, "{centres:?}");
         assert!(centres[1].x < -7.0 && centres[1].y > 12.0, "{centres:?}");
         assert!((centres[2].x - 15.0).abs() < 1e-6, "{centres:?}");
+    }
+
+    /// A cap on a stem whose side leans in at 45° to the cap's underside, with
+    /// a pocket in the cap stopping 0.2 mm over the stem. Cut at the underside,
+    /// the stem's top meets its leaning side over 45° of material, and the
+    /// pocket's floor is 0.2 mm of cap: the offer names both. Posts under a
+    /// plate are cut square and leave neither.
+    #[test]
+    fn a_split_names_the_knife_edge_and_the_skin_its_cut_leaves() {
+        let o = measure_as_drawn(r#"{"units":"mm","root":11,"nodes":[
+            {"op":"cuboid","size":{"x":20,"y":10,"z":10},"tag":"stem"},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":5}},
+            {"op":"cuboid","size":{"x":40,"y":40,"z":40},"tag":"lean"},
+            {"op":"rotate","child":2,"axis":{"x":0,"y":1,"z":0},"degrees":45},
+            {"op":"translate","child":3,"by":{"x":14.142135623730951,"y":0,"z":-14.142135623730951}},
+            {"op":"difference","base":1,"tools":[4],"blend":0},
+            {"op":"cuboid","size":{"x":30,"y":30,"z":6},"tag":"cap"},
+            {"op":"translate","child":6,"by":{"x":0,"y":0,"z":13}},
+            {"op":"union","children":[5,7],"blend":0},
+            {"op":"cuboid","size":{"x":6,"y":6,"z":5.8},"tag":"pocket"},
+            {"op":"translate","child":9,"by":{"x":-5,"y":0,"z":13.1}},
+            {"op":"difference","base":8,"tools":[10],"blend":0}]}"#);
+        let split = o.split.as_ref().expect("a stem and a cap");
+        assert_eq!((split.under, split.over, split.unsupported_mm2), (1, 1, 0.0), "{split:?}");
+        let knife = split.knife.as_ref().expect("the stem's top meets its leaning side");
+        assert!((knife.wedge_deg.unwrap() - 45.0).abs() < 1e-6 && knife.thickness_mm == 0.0, "{knife:?}");
+        assert!((knife.at[0] - 10.0).abs() < 1e-6 && (knife.at[2] - 10.0).abs() < 1e-6, "{knife:?}");
+        let skin = split.skin.as_ref().expect("the pocket's floor over the cut");
+        assert!((skin.thickness_mm - 0.2).abs() < 1e-6 && (skin.at[2] - 10.0).abs() < 1e-6, "{skin:?}");
+        assert!(skin.at[0] >= -8.0 - 1e-6 && skin.at[0] <= -2.0 + 1e-6 && skin.at[1].abs() <= 3.0 + 1e-6, "{skin:?}");
+
+        let square = measure_as_drawn(&plate_on_posts(3, ""));
+        let split = square.split.as_ref().expect("three posts and a plate");
+        assert_eq!((&split.knife, &split.skin), (&None, &None));
     }
 
     /// The plane is square to the way the body prints: up +x, a 10 mm cube

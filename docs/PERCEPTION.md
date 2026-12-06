@@ -2193,9 +2193,10 @@ flagged a body in pieces, and its answer quoted the offer's figures for a
 split it had not finished. Two trials are too few to say how often.
 
 What is not measured: a part where the split is the only way out that clears
-the flag, which is where §29's trap would bite, and whether a model that
-builds the split tells the user about a knife edge or a film the cut left
-(docs/GOTCHAS.md, "A split is measured piece by piece").
+the flag, which is where §29's trap would bite, and whether a model reads
+the knife edge or the skin an offer names when its cut leaves one: the
+chair's leaves neither (docs/GOTCHAS.md, "A split is measured piece by
+piece").
 
 ## 31. The user's printer — an angle stated, never chosen
 

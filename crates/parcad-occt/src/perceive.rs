@@ -35,7 +35,7 @@ const MAX_EDGE_SPOTS: usize = 3;
 
 /// Faces that meet at this angle or steeper make an edge reading, not a feather:
 /// the band thinner than a reading of `t` is at most `t / tan(60°)` ≈ 0.58 t wide.
-const EDGE_MIN_WEDGE_DEG: f64 = 60.0;
+pub(crate) const EDGE_MIN_WEDGE_DEG: f64 = 60.0;
 
 /// Below this the two faces are parallel enough to be a wall rather than
 /// material running out: a rod measured across itself, a floor under a pocket,
@@ -658,7 +658,7 @@ const DEEPEST_MAX_SAMPLES: usize = 4000;
 
 /// Edge samples per part diagonal for the feather search, at least eight per
 /// edge: the angle between two faces changes slowly along their edge.
-const EDGE_SAMPLES_PER_DIAGONAL: f64 = 400.0;
+pub(crate) const EDGE_SAMPLES_PER_DIAGONAL: f64 = 400.0;
 
 /// The inscribed-ball thickness at every sampled surface point: the diameter of
 /// the largest ball inside the material that touches the surface there, which
