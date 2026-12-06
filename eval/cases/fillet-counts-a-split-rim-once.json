@@ -32,9 +32,9 @@
           0.0,
           1.0
         ],
-        "unsupported_mm2": 114.038,
+        "unsupported_mm2": 118.629,
         "bed_mm2": 0.0,
-        "faces": 19,
+        "faces": 34,
         "bridges": 0
       }
     }

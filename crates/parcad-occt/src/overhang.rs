@@ -5,9 +5,11 @@
 //! by docs/COIN_HOLDER_REVIEW.md (mechanical §2.1, workflow §3).
 //!
 //! Measured on the mesh the kernel just laid on the exact solid, face by
-//! face: a plane's angle is one number and is exact; anything curved is
-//! sampled on its triangles, to the mesher's deflection, and the reply says
-//! so. Report the geometry, never a verdict about a printer.
+//! face: a plane's angle is one number and is exact; anything curved leans
+//! as its surface does at each triangle's corners and is cut where that
+//! crosses the threshold, its area the triangles' own, to the mesher's
+//! deflection, and the reply says so. Report the geometry, never a verdict
+//! about a printer.
 
 use crate::perceive::Body;
 use crate::protocol::{Bridge, CutThin, FaceSummary, Overhang, OverhangFace, Split, Teardrop, Turned};
@@ -18,17 +20,69 @@ use opencascade::adhoc::AdHocShape;
 use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, NearestBoundary, PointState, Shape, SolidProbe, Wire};
 use parcad_core::planar_supports;
 
-/// A plane this near the threshold lies on it: its angle is exact to about 1e-13°.
-const THRESHOLD_TIE_DEG: f64 = 1e-6;
+/// A lean this near the threshold lies on it. A plane's is exact; a curved
+/// face's comes from normals the mesher keeps in single precision, good to
+/// about 1e-6°.
+const THRESHOLD_TIE_DEG: f64 = 1e-4;
 
-/// Whether a triangle `angle` degrees to the bed, facing down, with the
-/// mesher's `normals` at its corners, is overhang. On a plane the three are
-/// one normal and the angle is the face's own; a curved face's triangle is a
-/// chord whose angle can read 45° exactly while half the surface under it
-/// lies past the threshold, so it is counted as the sample it is.
-fn overhangs(angle: f64, normals: [DVec3; 3], threshold_deg: f64) -> bool {
-    let planar = normals[0].normalize().dot(normals[1].normalize()) > 1.0 - 1e-12 && normals[0].normalize().dot(normals[2].normalize()) > 1.0 - 1e-12;
-    if planar { angle < threshold_deg - THRESHOLD_TIE_DEG } else { angle <= threshold_deg + 1e-9 }
+/// How far the surface leans from the bed at each corner of a triangle,
+/// degrees, facing down: 90 is a wall, past it faces up. A plane's is the
+/// triangle's own; a curved face's is read from the mesher's `normals`, since
+/// its triangle is a chord (docs/GOTCHAS.md, "A cone on the angle read half
+/// overhanging"). A corner with no normal, a cone's apex, takes the chord's.
+fn leans(chord: DVec3, normals: [DVec3; 3], up: DVec3) -> [f64; 3] {
+    let lean = |n: DVec3| (-n.dot(up)).clamp(-1.0, 1.0).acos().to_degrees();
+    let unit = normals.map(|normal| normal.try_normalize().filter(|n| n.dot(chord) > 0.5));
+    match unit {
+        [Some(a), Some(b), Some(c)] if a.dot(b) > 1.0 - 1e-12 && a.dot(c) > 1.0 - 1e-12 => [lean(chord); 3],
+        _ => unit.map(|n| lean(n.unwrap_or(chord))),
+    }
+}
+
+/// Up to four points in a plane, and how many of them there are.
+type Outline = ([DVec3; 4], usize);
+
+/// The part of a triangle that leans under `threshold_deg`, the lean running
+/// evenly from corner to corner: its outline, with no points when nothing
+/// does. A lean on the threshold is not under it.
+fn under(corners: [DVec3; 3], leans: [f64; 3], threshold_deg: f64) -> Outline {
+    let over = leans.map(|lean| if (lean - threshold_deg).abs() <= THRESHOLD_TIE_DEG { 0.0 } else { lean - threshold_deg });
+    let mut outline = ([DVec3::ZERO; 4], 0);
+    if over.iter().all(|d| *d >= 0.0) {
+        return outline;
+    }
+    for at in 0..3 {
+        let (before, next) = ((at + 2) % 3, (at + 1) % 3);
+        // A corner on the threshold bounds what is under it, when a neighbour is.
+        if over[at] < 0.0 || over[at] == 0.0 && (over[before] < 0.0 || over[next] < 0.0) {
+            outline.0[outline.1] = corners[at];
+            outline.1 += 1;
+        }
+        if over[at] * over[next] < 0.0 {
+            outline.0[outline.1] = corners[at].lerp(corners[next], over[at] / (over[at] - over[next]));
+            outline.1 += 1;
+        }
+    }
+    outline
+}
+
+/// What of a mesh triangle hangs under the threshold with `up` up, and the
+/// least its surface leans; `cross` is its two sides crossed.
+fn hanging(corners: [DVec3; 3], cross: DVec3, normals: [DVec3; 3], up: DVec3, threshold_deg: f64) -> Option<(Outline, f64)> {
+    // The mesher's own normals say which way is out.
+    let out = normals[0] + normals[1] + normals[2];
+    let chord = cross.normalize() * if cross.dot(out) < 0.0 { -1.0 } else { 1.0 };
+    let leans = leans(chord, normals, up);
+    let outline = under(corners, leans, threshold_deg);
+    (outline.1 > 0).then(|| (outline, leans.into_iter().fold(f64::INFINITY, f64::min)))
+}
+
+/// An outline's area, and its centroid times that area.
+fn area_and_moment((points, count): &Outline) -> (f64, DVec3) {
+    (1..count.saturating_sub(1)).fold((0.0, DVec3::ZERO), |(area, moment), at| {
+        let piece = 0.5 * (points[at] - points[0]).cross(points[at + 1] - points[0]).length();
+        (area + piece, moment + (points[0] + points[at] + points[at + 1]) / 3.0 * piece)
+    })
 }
 /// A face is a ceiling below this angle: a candidate bridge.
 const CEILING_DEG: f64 = 1.0;
@@ -67,7 +121,7 @@ pub(crate) const SPLIT_BEYOND_MM: f64 = 1.0;
 const SUPPORT_FACES: usize = 48;
 
 /// Measure one body as it prints, `up` a unit vector. A face under
-/// `threshold_deg` from the bed is overhang; a plane on it, a 45° chamfer or a
+/// `threshold_deg` from the bed is overhang; a face on it, a 45° chamfer or a
 /// teardrop's side at the default, is drawn there to print and is not. The
 /// turn, the split and the support prism all measure at the same angle.
 pub fn overhang(
@@ -110,31 +164,19 @@ pub fn overhang(
         let mut hit: Option<Hit> = None;
         for t in run.start..run.start + run.count {
             let [i, j, k] = [mesh.indices[3 * t], mesh.indices[3 * t + 1], mesh.indices[3 * t + 2]];
-            let (a, b, c) = (mesh.vertices[i], mesh.vertices[j], mesh.vertices[k]);
-            let cross = (b - a).cross(c - a);
+            let corners = [mesh.vertices[i], mesh.vertices[j], mesh.vertices[k]];
+            let cross = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
             let area = 0.5 * cross.length();
             if area <= 0.0 {
                 continue;
             }
-            let mut n = cross / (2.0 * area);
-            // The mesher's own normals say which way is out.
-            let out = mesh.normals[i] + mesh.normals[j] + mesh.normals[k];
-            if n.dot(out) < 0.0 {
-                n = -n;
-            }
-            let (ha, hb, hc) = (height(a), height(b), height(c));
-            if ha - bed <= BED_TOLERANCE_MM && hb - bed <= BED_TOLERANCE_MM && hc - bed <= BED_TOLERANCE_MM {
+            if corners.iter().all(|p| height(*p) - bed <= BED_TOLERANCE_MM) {
                 bed_area += area;
                 continue;
             }
-            let down = -n.dot(up);
-            if down <= 1e-9 {
+            let Some((outline, lean)) = hanging(corners, cross, [mesh.normals[i], mesh.normals[j], mesh.normals[k]], up, threshold_deg) else {
                 continue;
-            }
-            let angle = down.clamp(0.0, 1.0).acos().to_degrees();
-            if !overhangs(angle, [mesh.normals[i], mesh.normals[j], mesh.normals[k]], threshold_deg) {
-                continue;
-            }
+            };
             let entry = hit.get_or_insert_with(|| Hit {
                 face: run.face,
                 area: 0.0,
@@ -146,15 +188,16 @@ pub fn overhang(
                 top: f64::NEG_INFINITY,
                 bottom: f64::INFINITY,
             });
-            entry.area += area;
-            entry.angle = entry.angle.min(angle);
-            entry.moment += (a + b + c) / 3.0 * area;
-            for p in [a, b, c] {
+            let (hung, moment) = area_and_moment(&outline);
+            entry.area += hung;
+            entry.angle = entry.angle.min(lean);
+            entry.moment += moment;
+            for p in &outline.0[..outline.1] {
                 let (pa, pb) = (p.dot(u), p.dot(v));
                 entry.lo = (entry.lo.0.min(pa), entry.lo.1.min(pb));
                 entry.hi = (entry.hi.0.max(pa), entry.hi.1.max(pb));
-                entry.top = entry.top.max(height(p));
-                entry.bottom = entry.bottom.min(height(p));
+                entry.top = entry.top.max(height(*p));
+                entry.bottom = entry.bottom.min(height(*p));
             }
         }
         hits.extend(hit);
@@ -471,23 +514,18 @@ fn facing_down(mesh: &Mesh, up: DVec3, threshold_deg: f64) -> (f64, f64, f64) {
     let (mut unsupported, mut on_bed) = (0.0, 0.0);
     for t in 0..mesh.indices.len() / 3 {
         let [i, j, k] = [mesh.indices[3 * t], mesh.indices[3 * t + 1], mesh.indices[3 * t + 2]];
-        let (a, b, c) = (mesh.vertices[i], mesh.vertices[j], mesh.vertices[k]);
-        let cross = (b - a).cross(c - a);
+        let corners = [mesh.vertices[i], mesh.vertices[j], mesh.vertices[k]];
+        let cross = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
         let area = 0.5 * cross.length();
         if area <= 0.0 {
             continue;
         }
-        let mut n = cross / (2.0 * area);
-        if n.dot(mesh.normals[i] + mesh.normals[j] + mesh.normals[k]) < 0.0 {
-            n = -n;
-        }
-        if [a, b, c].iter().all(|p| height(*p) - bed <= BED_TOLERANCE_MM) {
+        if corners.iter().all(|p| height(*p) - bed <= BED_TOLERANCE_MM) {
             on_bed += area;
             continue;
         }
-        let down = -n.dot(up);
-        if down > 1e-9 && overhangs(down.clamp(0.0, 1.0).acos().to_degrees(), [mesh.normals[i], mesh.normals[j], mesh.normals[k]], threshold_deg) {
-            unsupported += area;
+        if let Some((outline, _)) = hanging(corners, cross, [mesh.normals[i], mesh.normals[j], mesh.normals[k]], up, threshold_deg) {
+            unsupported += area_and_moment(&outline).0;
         }
     }
     (unsupported, on_bed, footprint)
@@ -717,6 +755,46 @@ mod tests {
         let laxer = at(30.0);
         assert_eq!((laxer.threshold_deg, laxer.face_count, laxer.unsupported_mm2, laxer.least), (30.0, 0, 0.0, None));
         assert_eq!(laxer.bed_mm2, steep.bed_mm2, "the bed does not move with the angle");
+    }
+
+    /// A boss on the bed whose foot is bevelled 1 mm out and `rise` up: one cone, leaning atan(rise) from the bed.
+    fn bevelled_boss(rise: f64) -> Overhang {
+        measure_as_drawn(&format!(r#"{{"units":"mm","root":0,"nodes":[{{"op":"revolve","profile":[[0,0],[14,0],[15,{rise}],[15,6],[0,6]]}}]}}"#))
+    }
+
+    /// A 45° chamfer is drawn at the angle to print without support, and it
+    /// is the same chamfer round a boss as along a straight edge. Its
+    /// triangles are chords that read 44.3° and 45.7° by turns, which used to
+    /// report half the cone.
+    #[test]
+    fn a_cone_on_the_angle_is_no_more_overhang_than_a_plane_on_it() {
+        let o = bevelled_boss(1.0);
+        assert_eq!((o.face_count, o.unsupported_mm2), (0, 0.0), "{:?}", o.faces);
+    }
+
+    #[test]
+    fn a_cone_under_the_angle_hangs_whole_at_its_own_lean() {
+        let lean = 44.7_f64;
+        let o = bevelled_boss(lean.to_radians().tan());
+        let cone = std::f64::consts::PI * (14.0 + 15.0) * 1.0_f64.hypot(lean.to_radians().tan());
+        assert_eq!(o.face_count, 1, "{:?}", o.faces);
+        assert!((o.faces[0].angle_deg - lean).abs() < 1e-5, "{:?}", o.faces[0]);
+        assert!((o.unsupported_mm2 / cone - 1.0).abs() < 2e-3, "{} of {cone}", o.unsupported_mm2);
+        assert_eq!(bevelled_boss(45.3_f64.to_radians().tan()).face_count, 0, "a cone past the angle");
+    }
+
+    /// A bar lying on the bed faces down under 45° over the quarter turn
+    /// round its lowest line, and the face is cut there, not at the nearest
+    /// row of triangles.
+    #[test]
+    fn a_round_underside_is_cut_where_it_crosses_the_angle() {
+        let o = measure_as_drawn(r#"{"units":"mm","root":1,"nodes":[
+            {"op":"cylinder","r":5,"h":20},
+            {"op":"rotate","child":0,"axis":{"x":0,"y":1,"z":0},"degrees":90}]}"#);
+        let quarter = 5.0 * std::f64::consts::FRAC_PI_2 * 20.0;
+        assert_eq!(o.face_count, 1, "{:?}", o.faces);
+        assert!((o.unsupported_mm2 / quarter - 1.0).abs() < 2e-3, "{} of {quarter}", o.unsupported_mm2);
+        assert!(o.faces[0].angle_deg < 1.0, "{:?}", o.faces[0]);
     }
 
     fn measure_as_drawn(json: &str) -> Overhang {

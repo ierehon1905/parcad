@@ -617,21 +617,46 @@ tangency, side to circle, is inside one extruded wire. What it cost:
   one boolean. Only a body with a hole's roof among its overhangs pays it, once
   per shape: the worker keeps the reading.
 
-**A plane at 45° is not an overhang, and a curved face is still sampled.**
+**A plane at 45° is not an overhang.**
 The check counted a face "at or under" 45°, so a pointed hole measured 2r of
 side per mm where its roof had been r·π/2, more than before, and a flag on it
 offered "split it or plan support" for faces drawn at 45° to print. A plane
 within 1e-6° of the threshold is on it now and counts for nothing. A curved
 face's triangle is a chord, and a chord whose ends sit either side of 45°
 reads 45° exactly while half the surface under it is past the threshold; on
-the hinged box's knuckle bores that was 34.2 mm². So the tie is for planes
-only, told by the mesher's three normals at a triangle's corners being one,
-and one predicate (`overhangs` in `overhang.rs`) decides for the body, the
-turn and the teardrop alike. chamfer-through-a-tray-wall faced down on its
+the hinged box's knuckle bores that was 34.2 mm². So the tie was given to
+planes only, told by the mesher's three normals at a triangle's corners being
+one, and a curved face stayed on its chords until the next paragraph.
+chamfer-through-a-tray-wall faced down on its
 eight 45° chamfers and nothing else: 970.5 mm² and a 1999.176 mm³ support
 prism became 0. That support figure had stood as the sign that a body in
 pieces describes every face; `every_meshed_face_is_described_in_its_own_body`
 in `serve.rs` holds that fix itself.
+
+**A cone on the angle read half overhanging** *(fixed 2026-12-06)*. Left to
+its chords, a cone has no lean of its own: a 45° chamfer round a boss is
+triangles that read 44.3° and 45.7° by turns, so the check reported the half
+that read under, 64.499 mm² of 128.8, and flagged the part, where the same
+chamfer along a straight edge passed. Of the 36 seed parts 12 carried such a
+cone and five were flagged for nothing else. The lean is now the surface's
+own at each corner of a triangle, from the mesher's normals (`leans` in
+`overhang.rs`), and a triangle is cut where that lean crosses the angle
+(`under`), for the body, the turn, the split and the teardrop alike. A plane
+keeps its chord, which is exact. One tie covers both and is 1e-4°, because
+the mesher keeps its normals in single precision: a plane drawn at 40° read
+40.0000013° from them. What moved, against closed forms:
+
+- all-but-the-uprights, four bed fillets: 80.344 to 90.182 of 90.308 mm²;
+- hinge-bracket, the pin bore's roof: 60.029 to 62.173 of 3.3 × π/2 × 12 =
+  62.204;
+- hinged-box's base, three bores and the groove's 16: 220.943 to 203.865 of
+  204.03.
+
+Each is now a chord under its surface, 0.05 to 0.15 %, where it had been 2
+to 12 % off either way. chamfer-round-bed-rim holds the cone at nothing
+facing down. A bed relief shallower than the angle, 0.4 up over 1.2 across,
+is still overhang by this measure, on a round rim as on a straight one
+(docs/NEXT.md, "A bed-edge relief is flagged like any overhang").
 
 ### A split is measured piece by piece
 

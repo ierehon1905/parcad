@@ -85,7 +85,7 @@
           0.0,
           1.0
         ],
-        "unsupported_mm2": 204.943,
+        "unsupported_mm2": 187.865,
         "bed_mm2": 5564.5,
         "faces": 3,
         "bridges": 0
@@ -96,7 +96,7 @@
           0.0,
           1.0
         ],
-        "unsupported_mm2": 154.496,
+        "unsupported_mm2": 150.633,
         "bed_mm2": 5386.0,
         "faces": 3,
         "bridges": 0
