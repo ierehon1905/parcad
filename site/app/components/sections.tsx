@@ -361,7 +361,7 @@ export function FAQ() {
               <Corner />
               <h3 className="text-[21px] leading-snug font-light tracking-tight">{f.q}</h3>
               {f.a.map((p) => (
-                <p key={p} className="text-[14px] leading-relaxed text-ink-dim">
+                <p key={p} className="text-[14px] leading-relaxed wrap-anywhere text-ink-dim">
                   {p}
                 </p>
               ))}

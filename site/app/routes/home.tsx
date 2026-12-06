@@ -80,7 +80,7 @@ export default function Home() {
     <div className="relative min-h-svh">
       <Rails />
       <Nav />
-      <main className="relative">
+      <main className="relative overflow-x-clip">
         <Hero />
         <GetIt />
         <Divider hue="gold" />
