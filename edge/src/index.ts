@@ -5,6 +5,8 @@
  * the host with a pass naming the account; a request with the host's own
  * static token goes on untouched, for the host to check; one with no token
  * goes on as a visitor, whose listing the host answers and nothing else.
+ * Under `/mcp/api/` the same tokens open the routes behind the window, for
+ * ParCAD web signed in.
  * parcad-infra's ACCOUNTS.md has the design; edge/README.md how to run it.
  */
 
@@ -13,7 +15,7 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { fingerprint } from "./access";
 import type { Env } from "./env";
 import { carrying } from "./feedback";
-import { asAccount, asVisitor, isStaticToken, untouched } from "./forward";
+import { asAccount, asVisitor, isStaticToken, untouched, windowRoute } from "./forward";
 import { pages } from "./signin";
 
 /** Long, because claude.ai often fails to refresh (anthropics/claude-ai-mcp #228); a grant is revoked by deleting it. */
@@ -34,6 +36,8 @@ async function signedIn(request: Request, env: Env, props: Props): Promise<Respo
     const challenge = `Bearer realm="OAuth", resource_metadata="${env.PUBLIC_HOST}/.well-known/oauth-protected-resource/mcp", error="invalid_token"`;
     return new Response(null, { status: 401, headers: { "www-authenticate": challenge, "cache-control": "no-store" } });
   }
+  const route = windowRoute(new URL(request.url).pathname);
+  if (route) return asAccount(request, env, props.account, route);
   return carrying(request, env, (request) => asAccount(request, env, props.account));
 }
 

@@ -41,6 +41,11 @@ and forwards their requests to `parcad serve --hosted` behind it.
   text and nothing else. The secret `OPENAI_APPS_CHALLENGE` is that token
   (`bun x wrangler secret put OPENAI_APPS_CHALLENGE --env production`);
   unset, the path is a 404.
+- **A page signs in from every browser.** A sign-in normally ends the
+  account's earlier ones through the same client, which suits an app that
+  keeps one token. ParCAD web keeps a token in each browser, so the client
+  ids listed in `BROWSER_CLIENTS` (its metadata document's address) are
+  exempt: signing in on a phone leaves the laptop signed in.
 - **Shutting someone out.** The host's `--revoked` (`PARCAD_REVOKED` in the
   container) does it. Signing in again gives the same account id, so a
   revoked account stays shut.
@@ -50,6 +55,10 @@ and forwards their requests to `parcad serve --hosted` behind it.
 - **Forwarding.** A request carrying one of the edge's tokens goes to `ORIGIN`
   with a pass in its place: an Ed25519 JWS naming the account, which the host
   checks with `--edge-key` and `--edge-origin` (docs/HOSTING.md, "Auth").
+  - Under `/mcp/api/<route>` the same token opens the host's `/api/<route>`:
+    the routes behind the window, for ParCAD web signed in (web/README.md,
+    "Signing in"). The library answers that page's preflights and puts the
+    CORS headers on the replies, as it does for `/mcp`.
   - A static token (no colon) goes through untouched.
   - So do signed export links, the host's front page and `/api/health`.
   - The icons and fonts are the edge's own static files (`public/`, links into

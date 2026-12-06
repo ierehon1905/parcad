@@ -382,6 +382,49 @@ test("sign-up is open: an address nobody listed signs in to an account of its ow
   expect((await tokenFor(client, finished.headers.get("location")!)).access_token).toBeTruthy();
 });
 
+/** The test way in, start to finish: this address's tokens through `client`. */
+async function signInAs(client: string, email: string) {
+  const { jar, handle } = await openSignIn(client);
+  const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email }));
+  const finished = await go(jar, new URL(started.headers.get("location")!, EDGE).href);
+  expect(finished.status).toBe(302);
+  return tokenFor(client, finished.headers.get("location")!);
+}
+
+test("a signed-in page reads and writes its account's parts under /mcp/api, from another origin", async () => {
+  const page = "https://page.example.test";
+  const { access_token } = await signInAs(await register(), "window@example.test");
+  const asPage = { authorization: `Bearer ${access_token}`, origin: page };
+
+  const preflight = await fetch(`${EDGE}/mcp/api/projects`, {
+    method: "OPTIONS",
+    headers: { origin: page, "access-control-request-method": "GET", "access-control-request-headers": "authorization" },
+  });
+  expect(preflight.status).toBeLessThan(300);
+  expect(preflight.headers.get("access-control-allow-origin")).toBe(page);
+
+  const listed = await fetch(`${EDGE}/mcp/api/projects`, { headers: asPage });
+  expect(listed.status).toBe(200);
+  expect(listed.headers.get("access-control-allow-origin")).toBe(page);
+  expect(((await listed.json()) as { projects: string[] }).projects).toContain("bracket");
+
+  const made = await fetch(`${EDGE}/mcp/api/projects/${encodeURIComponent("from the window")}`, {
+    method: "POST",
+    headers: { ...asPage, "content-type": "application/json" },
+    body: JSON.stringify({ op: "create", script: "return box(10, 10, 10);" }),
+  });
+  expect(made.status).toBe(200);
+  const seen = await callTool(access_token, "list_projects");
+  expect(JSON.parse(seen.content[0].text).projects).toContain("from the window");
+
+  // Without a token the page is told to sign in, and can read that it was.
+  const refused = await fetch(`${EDGE}/mcp/api/projects`, { headers: { origin: page } });
+  expect(refused.status).toBe(401);
+  expect(refused.headers.get("access-control-allow-origin")).toBe(page);
+  // The host's own path stays shut to a token of the edge's: it is bound to /mcp.
+  expect((await fetch(`${EDGE}/api/projects`, { headers: asPage })).status).toBe(404);
+});
+
 test("INVITE_ONLY lets in listed addresses only, from the variable or the namespace", async () => {
   const kv = new Map([["allow:listed@example.test", "1"]]);
   const env = (vars: Partial<Env>) =>
@@ -592,3 +635,19 @@ test("with no chat set, a message is reported undelivered", async () => {
   expect(nowhere._meta).toBeUndefined();
   expect(arrived).toHaveLength(before);
 }, 120_000);
+
+test("a client that keeps its token in each browser signs in twice without ending the first, and any other client's second sign-in ends its first", async () => {
+  const page = await register();
+  const app = await register();
+  await restartEdge({ ...edgeVars, BROWSER_CLIENTS: `https://elsewhere.example.test/client.json, ${page}` });
+
+  const laptop = await signInAs(page, "two-browsers@example.test");
+  const phone = await signInAs(page, "two-browsers@example.test");
+  expect((await fetch(`${EDGE}/mcp/api/projects`, { headers: { authorization: `Bearer ${phone.access_token}` } })).status).toBe(200);
+  expect((await fetch(`${EDGE}/mcp/api/projects`, { headers: { authorization: `Bearer ${laptop.access_token}` } })).status).toBe(200);
+
+  const before = await signInAs(app, "one-app@example.test");
+  const after = await signInAs(app, "one-app@example.test");
+  expect((await initialize(after.access_token)).status).toBe(200);
+  expect((await initialize(before.access_token)).status).toBe(401);
+}, 60_000);

@@ -9,9 +9,9 @@ import { sign } from "./pass";
 /** Hop-by-hop and edge-only headers, and the visitor's address in every form: none of it reaches the host. */
 const DROPPED = ["host", "cookie", "x-forwarded-host", "cf-connecting-ip", "cf-connecting-ipv6", "true-client-ip", "x-forwarded-for", "x-real-ip", "cf-ipcountry"];
 
-function toOrigin(request: Request, env: Env, authorization: string | null): Request {
+function toOrigin(request: Request, env: Env, authorization: string | null, path?: string): Request {
   const url = new URL(request.url);
-  const target = new URL(url.pathname + url.search, env.ORIGIN);
+  const target = new URL((path ?? url.pathname) + url.search, env.ORIGIN);
   const headers = new Headers(request.headers);
   for (const name of DROPPED) headers.delete(name);
   if (authorization === null) headers.delete("authorization");
@@ -24,10 +24,22 @@ function toOrigin(request: Request, env: Env, authorization: string | null): Req
   });
 }
 
-/** A request whose account the edge has signed in: forwarded with a pass. */
-export async function asAccount(request: Request, env: Env, account: string): Promise<Response> {
+/** A request whose account the edge has signed in: forwarded with a pass, to `path` on the host when that is not the path it came by. */
+export async function asAccount(request: Request, env: Env, account: string, path?: string): Promise<Response> {
   const pass = await sign(env.EDGE_KEY, env.PUBLIC_HOST, env.ORIGIN, account);
-  return fetch(toOrigin(request, env, `Bearer ${pass}`));
+  return fetch(toOrigin(request, env, `Bearer ${pass}`, path));
+}
+
+/**
+ * Where a signed-in browser reaches the routes behind the window: a token is
+ * bound to `/mcp` and what is under it (RFC 8707), so the host's `/api/<route>`
+ * is `/mcp/api/<route>` here. ParCAD web signed in calls these.
+ */
+const WINDOW = "/mcp/api/";
+
+/** The host's path for a window request, or null for a path that is not one. */
+export function windowRoute(path: string): string | null {
+  return path.startsWith(WINDOW) ? path.slice("/mcp".length) : null;
 }
 
 /** A request the host checks itself: a static token, or a signed link with none. */

@@ -15,7 +15,7 @@ import { AuthorizationError, CimdFetchError, type AuthRequest } from "@cloudflar
 
 import { REVIEW_ACCOUNT, checkAccessCode, fingerprint, offered } from "./access";
 import { accountFor, allowed, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
-import { type Env, testSignIn } from "./env";
+import { type Env, perBrowser, testSignIn } from "./env";
 import { untouched } from "./forward";
 import { accessCode, enterCode, inviteOnly, privacy, problem, signIn, terms } from "./pages";
 import { type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
@@ -171,6 +171,8 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
     metadata: {},
     scope: resumed.request.scope,
     props: { account },
+    // The default ends the account's earlier sign-ins through this client: right for an app that keeps one token, and a sign-out of the laptop by the phone for a page.
+    revokeExistingGrants: !perBrowser(env, resumed.request.clientId),
   });
   return redirect(redirectTo, resumed.headers);
 }

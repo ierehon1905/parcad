@@ -34,7 +34,7 @@ enabled = false
 # Local runs leave it off so the edge can reach a host on 127.0.0.1.
 [env.production]
 compatibility_flags = ["global_fetch_strictly_public"]
-vars = { PUBLIC_HOST = "https://mcp.parcad.dev", ORIGIN = "https://origin.parcad.dev", MAIL_FROM = "ParCAD <sign-in@parcad.dev>" }
+vars = { PUBLIC_HOST = "https://mcp.parcad.dev", ORIGIN = "https://origin.parcad.dev", MAIL_FROM = "ParCAD <sign-in@parcad.dev>", BROWSER_CLIENTS = "https://parcad.dev/app/oauth-client.json" }
 kv_namespaces = [
   { binding = "OAUTH_KV", id = "5d88b81ea33345afa711f9025ca93959" },
   { binding = "ACCOUNTS", id = "37d929c6c31840fbb4f35883b7bd158b" },

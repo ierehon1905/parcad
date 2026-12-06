@@ -10,6 +10,11 @@ export interface Env {
   EDGE_KEY: string;
   /** "1" forwards a tokenless `/mcp` request to the host as a visitor; unset, the edge answers 401 itself. */
   LIST_WITHOUT_SIGN_IN?: string;
+  /**
+   * Comma-separated client ids whose tokens each browser keeps for itself: ParCAD web's
+   * metadata document. A sign-in through one leaves the same account's other sign-ins standing.
+   */
+  BROWSER_CLIENTS?: string;
   /** "1" lets in only listed addresses; unset, every verified address signs in. */
   INVITE_ONLY?: string;
   /** With INVITE_ONLY: comma-separated addresses let in besides `allow:<email>` in ACCOUNTS. */
@@ -49,4 +54,9 @@ export function loopbackHost(env: Env): boolean {
 /** The test sign-in, which trusts any address typed, never runs on a public host. */
 export function testSignIn(env: Env): boolean {
   return env.TEST_SIGN_IN === "1" && loopbackHost(env);
+}
+
+/** Whether `client` keeps a token in every browser it signs in from, so that one sign-in must not end another. */
+export function perBrowser(env: Env, client: string): boolean {
+  return (env.BROWSER_CLIENTS ?? "").split(",").some((listed) => listed.trim() === client);
 }
