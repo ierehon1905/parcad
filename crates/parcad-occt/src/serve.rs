@@ -363,6 +363,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     let mut whole = Assembled::default();
     let mut overhangs = Vec::new();
     let mut uneven_finish = Vec::new();
+    let mut edge_finish = crate::protocol::EdgeFinish::default();
     for ((body, material), key) in every_body.iter().zip(materials).zip(&part.keys) {
         let who = body.name.map(|name| format!("body `{name}`: ")).unwrap_or_default();
         let reference = body.name.is_some_and(|name| references.contains(&name));
@@ -403,7 +404,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                     breadcrumb(&format!("{who}reading the edge finish"));
                     let others: Vec<&Shape> =
                         part.bodies.iter().filter(|other| Some(other.name.as_str()) != body.name).map(|other| &other.shape).collect();
-                    uneven_finish.extend(crate::finish::census(body, &measured.faces, &doc, &others));
+                    let census = crate::finish::census(body, &measured.faces, &doc, &others);
+                    uneven_finish.extend(census.uneven);
+                    edge_finish += census.finish;
                 }
                 whole.append(body.name, reference, measured)
             }
@@ -528,6 +531,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         unlocated_tags,
         treatment_edges: part.treatment_edges.values().cloned().collect(),
         uneven_finish,
+        edge_finish,
         mass: masses.into_iter().collect::<Option<Vec<_>>>().and_then(|all| ExactMass::combined(&all)),
         timings: Timings {
             build_ms,

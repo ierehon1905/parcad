@@ -3033,7 +3033,7 @@ pub(crate) mod tests {
             motions: Vec::new(),
             mechanism: Vec::new(),
         };
-        let door = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed.clone()), brief: None, print_check: None }, measuring: Vec::new() };
+        let door = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed.clone()), brief: None, print_check: None, form: None }, measuring: Vec::new() };
         let refusal = door.pass(None, "export_part").unwrap_err();
         assert_eq!(
             refusal,
@@ -3045,14 +3045,14 @@ pub(crate) mod tests {
         assert!(door.pass(Some("  "), "save_project").unwrap_err().starts_with("save_project refused"));
         assert_eq!(door.pass(Some("the user accepts the binding"), "save_project").unwrap(), Some("the user accepts the binding".into()));
         let passed = parcad_evaluation::ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), motions: Vec::new(), mechanism: Vec::new() };
-        let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None }, measuring: Vec::new() };
+        let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None, form: None }, measuring: Vec::new() };
         assert_eq!(open.pass(None, "export_part").unwrap(), None);
         assert_eq!(open.pass(Some("unneeded"), "export_part").unwrap(), None, "a reason nothing needs is not echoed");
         assert_eq!(Door::default().pass(None, "export_part").unwrap(), None, "a part with no checks has no door");
         let mut over = parcad_evaluation::BriefReport::none(false);
         over.verdict = "over: 110 mm along x against a 95 mm envelope".into();
         assert!(over.failing());
-        let briefed = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: Some(over), print_check: None }, measuring: Vec::new() };
+        let briefed = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: Some(over), print_check: None, form: None }, measuring: Vec::new() };
         assert_eq!(briefed.pass(None, "save_project").unwrap(), None, "a brief never refuses a save, nor refuses with nothing to name");
 
         // The second slot: a failing print_check refuses through the same
@@ -3088,7 +3088,7 @@ pub(crate) mod tests {
             pieces: Vec::new(),
             faces: Vec::new(),
         };
-        let refused = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print(vec![feather.clone()], Vec::new())) }, measuring: Vec::new() };
+        let refused = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print(vec![feather.clone()], Vec::new())), form: None }, measuring: Vec::new() };
         assert_eq!(
             refused.pass(None, "export_part").unwrap_err(),
             "export_part refused: print_check fails, nothing prints under 0.3 mm — material thins to 0 mm \
@@ -3097,13 +3097,13 @@ pub(crate) mod tests {
              with the reason they give you."
         );
         assert_eq!(refused.pass(Some("a knife edge the user wants"), "export_part").unwrap(), Some("a knife edge the user wants".into()));
-        let flagged = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(Vec::new(), vec![feather.clone()])) }, measuring: Vec::new() };
+        let flagged = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(Vec::new(), vec![feather.clone()])), form: None }, measuring: Vec::new() };
         assert_eq!(flagged.pass(None, "save_project").unwrap(), None, "a flag passes the door");
         let pieces = parcad_evaluation::PrintFinding { kind: "pieces", what: "the part is 9 separate pieces, not one".into(), thickness_mm: None, thin_kind: None, at: None, ..feather.clone() };
-        let split = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(vec![pieces], Vec::new())) }, measuring: Vec::new() };
+        let split = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(vec![pieces], Vec::new())), form: None }, measuring: Vec::new() };
         let message = split.pass(None, "export_part").unwrap_err();
         assert!(message.starts_with("export_part refused: print_check fails — the part is 9 separate pieces, not one. Fix"), "no 0.3 mm floor behind a split: {message}");
-        let both = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed), brief: None, print_check: Some(print(vec![feather], Vec::new())) }, measuring: Vec::new() };
+        let both = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed), brief: None, print_check: Some(print(vec![feather], Vec::new())), form: None }, measuring: Vec::new() };
         let message = both.pass(None, "save_project").unwrap_err();
         assert!(message.starts_with("save_project refused: 1 of the part's own check fails — clear top↔stacks"), "{message}");
         assert!(message.contains("; and print_check fails, nothing prints under 0.3 mm — material thins"), "{message}");

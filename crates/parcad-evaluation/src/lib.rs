@@ -16,10 +16,12 @@ use serde::Serialize;
 /// Read an intent graph, naming the fix if it will not parse.
 pub mod brief;
 pub mod checks;
+pub mod form;
 pub mod print;
 
 pub use brief::BriefReport;
 pub use checks::{ChecksReport, FailedCheck};
+pub use form::FormReport;
 pub use print::{PrintCheck, PrintFinding, Verdicts};
 
 /// One value a script reported with `note(label, value)`.
@@ -1240,7 +1242,7 @@ pub fn describe(
         centroid
     };
     EvaluationSnapshot {
-        verdicts: Verdicts::default(),
+        verdicts: Verdicts { form: FormReport::of(s.edge_finish), ..Verdicts::default() },
         units: report.units.clone(),
         kind,
         size: round_point([report.size.x, report.size.y, report.size.z]),
@@ -1711,6 +1713,7 @@ mod tests {
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
+            edge_finish: Default::default(),
             mass: None,
             timings: Timings::default(),
             step_path: None,
@@ -1782,6 +1785,7 @@ mod tests {
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
+            edge_finish: Default::default(),
             mass: None,
             timings: Timings::default(),
             step_path: None,
@@ -1852,6 +1856,7 @@ mod tests {
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
+            edge_finish: Default::default(),
             mass,
             timings: Timings::default(),
             step_path: None,

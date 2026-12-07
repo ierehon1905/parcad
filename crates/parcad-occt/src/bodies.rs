@@ -177,6 +177,7 @@ mod tests {
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
+            edge_finish: Default::default(),
             mass: None,
             timings: Timings::default(),
             step_path: None,

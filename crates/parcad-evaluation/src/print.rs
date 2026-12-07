@@ -1119,6 +1119,11 @@ pub struct Verdicts {
     /// Whether the part prints; absent for a surface.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub print_check: Option<PrintCheck>,
+    /// The second task, for a part none of whose edges is finished. Written
+    /// only when no verdict above fails: a part that does not yet do its job
+    /// is not asked how it looks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<crate::FormReport>,
 }
 
 impl Verdicts {
@@ -1170,7 +1175,8 @@ impl Serialize for Verdicts {
             ("brief", self.brief.is_some(), self.brief_failing()),
             ("print_check", self.print_check.is_some(), self.print_failing()),
         ];
-        let mut map = serializer.serialize_map(Some(present.iter().filter(|(_, here, _)| *here).count()))?;
+        let form = self.form.as_ref().filter(|_| self.failing().is_empty());
+        let mut map = serializer.serialize_map(Some(present.iter().filter(|(_, here, _)| *here).count() + usize::from(form.is_some())))?;
         for failing in [true, false] {
             for (key, here, fails) in present.iter().filter(|(_, here, fails)| *here && *fails == failing) {
                 let _ = (here, fails);
@@ -1180,6 +1186,9 @@ impl Serialize for Verdicts {
                     _ => map.serialize_entry(key, self.print_check.as_ref().expect("print_check"))?,
                 }
             }
+        }
+        if let Some(form) = form {
+            map.serialize_entry("form", form)?;
         }
         map.end()
     }
@@ -1388,16 +1397,27 @@ mod tests {
             let value = serde_json::to_value(v).unwrap();
             value.as_object().unwrap().keys().cloned().collect()
         };
-        assert_eq!(keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("passed")) }), ["checks", "print_check"]);
-        assert_eq!(keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("failed")) }), ["print_check", "checks"]);
-        assert_eq!(keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("failed")) }), ["checks", "print_check"]);
-        assert_eq!(keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("passed")) }), ["checks", "print_check"]);
-        assert_eq!(keys(&Verdicts { checks: None, brief: None, print_check: Some(print("failed")) }), ["print_check"]);
-        let both = Verdicts { checks: Some(failing), brief: None, print_check: Some(print("failed")) };
+        assert_eq!(keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("passed")), form: None }), ["checks", "print_check"]);
+        assert_eq!(keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("failed")), form: None }), ["print_check", "checks"]);
+        assert_eq!(keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("failed")), form: None }), ["checks", "print_check"]);
+        assert_eq!(keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("passed")), form: None }), ["checks", "print_check"]);
+        assert_eq!(keys(&Verdicts { checks: None, brief: None, print_check: Some(print("failed")), form: None }), ["print_check"]);
+        // The second task is the last of them, and only when nothing above fails.
+        let plain = crate::FormReport::of(parcad_occt::protocol::EdgeFinish { sharp_outside: 12, finished: 0 });
+        assert_eq!(
+            keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("passed")), form: plain.clone() }),
+            ["checks", "print_check", "form"]
+        );
+        assert_eq!(
+            keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("passed")), form: plain.clone() }),
+            ["checks", "print_check"]
+        );
+        assert_eq!(keys(&Verdicts { checks: None, brief: None, print_check: Some(print("failed")), form: plain }), ["print_check"]);
+        let both = Verdicts { checks: Some(failing), brief: None, print_check: Some(print("failed")), form: None };
         assert_eq!(both.failing().len(), 2, "one reason opens both");
         // Flattened into the snapshot, the verdicts are its first keys.
         let mut with = snapshot();
-        with.verdicts = Verdicts { checks: Some(passed), brief: None, print_check: Some(print("failed")) };
+        with.verdicts = Verdicts { checks: Some(passed), brief: None, print_check: Some(print("failed")), form: None };
         let text = serde_json::to_string(&with).unwrap();
         assert!(text.starts_with("{\"print_check\":{\"verdict\":\"failed\",\"failed\":[{\"kind\":\"collision\""), "{text}");
     }
@@ -1688,7 +1708,7 @@ mod tests {
              it is 2 x 2 x 2 mm from [4, 4, 15] to [6, 6, 17]"
         );
         assert_eq!(check.thinnest.as_ref().unwrap().kind, "thin", "the thinnest is a wall, never a piece");
-        assert_eq!(Verdicts { checks: None, brief: None, print_check: Some(check) }.failing().len(), 3);
+        assert_eq!(Verdicts { checks: None, brief: None, print_check: Some(check), form: None }.failing().len(), 3);
     }
 
     /// Two pieces side by side on the bed still fail, with no floating

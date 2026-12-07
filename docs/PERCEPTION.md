@@ -2416,6 +2416,63 @@ the reason this section counts the space stated rather than the carrier.
 **Not measured:** a space named in words and no numbers, which is what
 `POCKETS` is for and where the 2026-11 session went wrong.
 
+## 35. A part nobody finished — the second task
+
+A model asked for a part with numbers builds the numbers. Asked afterwards to
+"make its exterior form more finished and considered, the way a careful
+designer would before sign-off", it finds things to do and stays inside the
+checks; nothing in a reply ever asked. `uneven_finish` (§28) speaks
+of a finish begun and not carried through, and a part with no finish at all
+gives it nothing to compare.
+
+So the reply asks. The kernel's census of corners counts two things over the
+author's solid bodies: sharp edges that turn outward, and faces a fillet or
+chamfer made together with rounds drawn in a section (`Success::edge_finish`).
+A part with outside edges and none finished gets a fourth verdict, `form`:
+
+> plain: no edge of this part is rounded or chamfered; all 20 of its outside
+> edges are sharp. Before saying it is done, make its exterior form more
+> finished and considered, the way a careful designer would before sign-off,
+> without changing what it does and without failing or loosening a check; or
+> tell the user it is left plain.
+
+- **It is written only when no verdict fails.** A part that does not yet do
+  its job is not asked how it looks.
+- **It has a way out, and the way out is the user's.** "Left plain" said to
+  the user is a finished answer; the choice of a sharp part stays theirs.
+- **One finished corner silences it.** What is uneven after that is §28's.
+- **Never a door.**
+
+Measured 2026-12-07 on `eval/field/a-tray-for-the-desk.md`, a tray with
+numbers and no word about finish; four trials per arm, Haiku 5.5 in both
+thinking arms and Sonnet 5.5:
+
+| | finished the edges | told the user they are sharp | handed over sharp, silent |
+|---|---|---|---|
+| before | 1/12 | 1/12 | 10/12 |
+| with the line | 8/12 | 4/12 | 0/12 |
+
+Every finished tray kept its size and passed its checks. A first wording
+ended "or failing a check", and two of eight finishers lowered the wall check
+to fit a rim chamfer; with "or loosening" none of eight did.
+
+The same line on a routine edit of a saved part
+(`eval/field/a-thicker-plate-and-nothing-else.md`, and the same on a tray
+saved for the purpose): no trial of 24 added a treatment, and 22 said the
+edges are sharp.
+
+Six of the 29 seed examples read as plain, a cut gem and a pair of gears
+among them. The line cannot know an edge is meant sharp; its second half is
+for that.
+
+**Not measured:** whether a person finds the finished parts better, a part
+in several bodies, and a model that is shown no instructions (§32).
+
+**Found on the way:** `{ wall: { min: 2.4 } }` failed a tray drawn with
+2.4 mm walls, and ten of the twelve baseline trials lowered or dropped the
+check on a later build. A wall is now under its minimum by what the reply
+shows.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and

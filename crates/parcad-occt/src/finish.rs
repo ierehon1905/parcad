@@ -16,7 +16,7 @@
 
 use crate::backend::{self, EdgeCurveKind, SelectableEdge};
 use crate::perceive::Body;
-use crate::protocol::{FaceSummary, Uneven, UnevenFinish};
+use crate::protocol::{EdgeFinish, FaceSummary, Uneven, UnevenFinish};
 use glam::DVec3;
 use opencascade::primitives::{Face, Shape};
 use parcad_core::graph::{Doc, FilletContinuity, Op};
@@ -358,10 +358,18 @@ impl<'a> Seams<'a> {
     }
 }
 
-/// One body's uneven finish. `others` are the part's other bodies, which
+/// One body's corners: where its finish is not carried through, and how
+/// many are finished at all.
+#[derive(Default)]
+pub struct Census {
+    pub uneven: Vec<UnevenFinish>,
+    pub finish: EdgeFinish,
+}
+
+/// One body's corners by finish. `others` are the part's other bodies, which
 /// decide what is a seam.
-pub fn census(body: &Body, summaries: &[FaceSummary], doc: &Doc, others: &[&Shape]) -> Vec<UnevenFinish> {
-    let Some(solid) = Solid::of(body, summaries, doc) else { return Vec::new() };
+pub fn census(body: &Body, summaries: &[FaceSummary], doc: &Doc, others: &[&Shape]) -> Census {
+    let Some(solid) = Solid::of(body, summaries, doc) else { return Census::default() };
     let strips: Vec<Strip> = (0..solid.faces.len()).filter_map(|face| solid.strip(face)).collect();
 
     // An edge is a sharp corner unless a treatment owns it: a rail, the end
@@ -415,10 +423,14 @@ pub fn census(body: &Body, summaries: &[FaceSummary], doc: &Doc, others: &[&Shap
         });
     }
 
+    let finish = EdgeFinish {
+        sharp_outside: sharp.iter().filter(|convex| **convex == Some(true)).count(),
+        finished: treated.iter().filter(|treated| **treated).count(),
+    };
     let mut seams = Seams::new(others);
-    let mut found = sharp_siblings(&solid, &corners, &mut seams);
-    found.extend(blends_that_end(&solid, &strips, &treated, &mut seams));
-    found
+    let mut uneven = sharp_siblings(&solid, &corners, &mut seams);
+    uneven.extend(blends_that_end(&solid, &strips, &treated, &mut seams));
+    Census { uneven, finish }
 }
 
 /// Corners alike in what made their faces, their curve, their length and

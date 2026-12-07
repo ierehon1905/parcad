@@ -918,6 +918,22 @@ pub struct UnevenFinish {
     pub found: Uneven,
 }
 
+/// A part's corners by finish, over the bodies `uneven_finish` reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct EdgeFinish {
+    /// Sharp edges that turn outward: the ones a hand and an eye meet.
+    pub sharp_outside: usize,
+    /// Faces a fillet or chamfer made, and rounds drawn in a section.
+    pub finished: usize,
+}
+
+impl std::ops::AddAssign for EdgeFinish {
+    fn add_assign(&mut self, other: Self) {
+        self.sharp_outside += other.sharp_outside;
+        self.finished += other.finished;
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Uneven {
@@ -1282,6 +1298,10 @@ pub struct Success {
     /// bought bodies and surfaces left out. Empty is the common case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uneven_finish: Vec<UnevenFinish>,
+    /// The same bodies' corners, counted: all zero from a worker older than
+    /// the field and for a part drawn before it is measured.
+    #[serde(default)]
+    pub edge_finish: EdgeFinish,
     /// The part's volume, area and centre, integrated over the exact
     /// surfaces; reference bodies left out. Absent from a worker older than
     /// the field, whose host then falls back to the mesh.
