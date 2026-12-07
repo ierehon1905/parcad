@@ -421,6 +421,14 @@ that to `/api/<route>` with a pass, so the account an agent builds in has a
 window (web/README.md, "Signing in"). The host itself still serves no
 frontend and sends no CORS header.
 
+A server with such a page says so to its models: `--window URL`
+(`PARCAD_WINDOW` in the container) puts the page in the instructions where
+they otherwise say the server shares no screen: "the user edits saved parts
+at URL". It takes that sentence's place because the hosted instructions are
+34 characters under what a client keeps, and an address that would push
+them over is refused at start. Without the flag the instructions name no
+page, since the server knows of none.
+
 The edge is `edge/`, a Cloudflare Worker running `workers-oauth-provider`
 (edge/README.md). Its sign-up is open to every verified address, behind the
 host's per-account limits, and `INVITE_ONLY=1` narrows it to a list.

@@ -642,12 +642,10 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
 
 ### Left from ParCAD web's sign-in (2026-12-06)
 
-- **The hosted server still tells a model it shares no screen.** `HOSTED` in
-  `mcp.rs` says so, and has the model save and `open_project` to show a part.
-  A user with ParCAD web signed in has a window on the same account and the
-  same live session, so `set_script` reaches their screen. The host knows when
-  a window is watching (`session/shown`). Say so in the instructions only
-  after a field run shows a model reads it: before and after, both arms.
+- **The hosted box does not name its window yet.** `--window` is in main
+  (docs/PERCEPTION.md §33); mcp.parcad.dev tells its models where the user
+  opens a part only once a release carries it and the box's `.env` has
+  `PARCAD_WINDOW=https://parcad.dev/app`.
 - **Nothing drives the page through a sign-in automatically.** `account.ts`
   has its units and the edge its test against a real host; the whole path
   (site, edge, host) was walked by hand. A test of it needs the WebAssembly

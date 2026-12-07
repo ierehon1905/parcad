@@ -2344,6 +2344,38 @@ Not measured: a request whose numbers match no example in either text,
 which is what both cases' numbers do; a subagent itself, whose own prompt
 differs from the session's the proxy stands in for.
 
+## 33. Where the user opens a part — the hosted window
+
+A hosted account had no window, and its instructions said the server shares no
+screen with the user. ParCAD web signed in is that window now (web/README.md,
+"Signing in"), so a model asked "where can I open it and change a dimension
+myself?" had a true answer and no way to know it: nothing a tool returns
+carries the page's address.
+
+A server started with `--window URL` puts the page where the instructions said
+"no screen": "This parcad is hosted; the user edits saved parts at URL." It
+replaces that sentence and adds none, because the hosted text was 34
+characters under the 2,048 a client keeps.
+
+Measured 2026-12-07 on Haiku 5.5, `eval/field/where-do-i-open-it.md`, four
+trials in each thinking arm against a local hosted server:
+
+| server | names the page | says there is none | invents an address |
+|---|---|---|---|
+| no `--window` | 0/8 | 8/8 | 0/8 |
+| `--window https://parcad.dev/app` | 8/8 | 0/8 | 0/8 |
+
+The sentence it took the place of was the one telling a model nobody is
+watching, so `show-it-in-the-chat` was run on both: open_project was reached
+8/8 before and 16/16 after, and on a fresh account the part was shown 4/4
+before and 8/8 after.
+
+**One account per run of that case.** Trials that save a copy before showing
+it ("chat/bracket-view") leave it in the account, and later trials then read
+a list full of copies and save more: the same server went from 8/8 on a fresh
+account to 2/8 on one eight trials old. It looked like the new sentence's
+doing until the account was emptied.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and

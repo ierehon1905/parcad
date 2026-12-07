@@ -410,6 +410,8 @@ pub struct Accounts {
     revoked: Vec<TenantId>,
     /// Whether a request with no bearer may list what `/mcp` offers.
     lists_to_visitors: bool,
+    /// The page where an account's user opens their parts, `--window URL`.
+    window: Option<&'static str>,
     /// Each account's tenant, made on its first request, so its
     /// `Arc<Tenant>`, its folder and its slots exist once.
     resolved: Mutex<HashMap<TenantId, Arc<Tenant>>>,
@@ -447,6 +449,7 @@ impl Accounts {
             edge: None,
             revoked: Vec::new(),
             lists_to_visitors: false,
+            window: None,
             resolved: Mutex::new(HashMap::new()),
         })
     }
@@ -465,6 +468,18 @@ impl Accounts {
     pub fn listing_without_sign_in(mut self) -> Accounts {
         self.lists_to_visitors = true;
         self
+    }
+
+    /// Tell each account's model where its user opens and edits their parts:
+    /// a page that signs in to this server, such as ParCAD web.
+    pub fn with_window(mut self, url: &str) -> Accounts {
+        // Kept for the server's life, as the rest of what a handler is built from is.
+        self.window = Some(Box::leak(url.to_string().into_boxed_str()));
+        self
+    }
+
+    pub fn window(&self) -> Option<&'static str> {
+        self.window
     }
 
     /// Refuse these accounts, by token, pass or link.

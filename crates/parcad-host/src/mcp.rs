@@ -280,7 +280,7 @@ pub type Transport = rmcp::transport::streamable_http_server::StreamableHttpServ
 /// none, and each request builds its own handler (docs/GOTCHAS.md). Neither
 /// keeps a document: a script carries its whole part, and the screen is
 /// `session.rs`'s, so two calls cannot disagree about what is on it.
-pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool) -> Transport {
+pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, window: Option<&'static str>) -> Transport {
     let mut config = rmcp::transport::streamable_http_server::StreamableHttpServerConfig::default();
     // A tool call answers once; there is nothing to stream, and a plain JSON
     // reply is far easier to drive from a shell when something is wrong.
@@ -292,7 +292,7 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool) -> Tr
     let mut sessions = rmcp::transport::streamable_http_server::session::local::LocalSessionManager::default();
     sessions.session_config.sse_retry = None;
     config.allowed_hosts.extend(hosts.iter().cloned());
-    let capability = service::capability(!hosts.is_empty()).with_courier(courier);
+    let capability = service::capability(!hosts.is_empty()).with_courier(courier).with_window(window);
 
     Transport::new(
         move || Ok(Parcad::new().with_assets(assets.clone()).with_capability(capability)),
@@ -340,8 +340,8 @@ pub(crate) fn only_listing(body: &[u8]) -> bool {
 
 /// The MCP endpoint, as a router to mount on the app's host.
 #[cfg(not(target_os = "emscripten"))]
-pub fn service(assets: Arc<dyn Assets>, hosts: &[String], courier: bool) -> axum::Router {
-    let transport = transport(assets, hosts, courier);
+pub fn service(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, window: Option<&'static str>) -> axum::Router {
+    let transport = transport(assets, hosts, courier, window);
 
     // Wrapped so every request passes `record`, which is the only place that
     // knows an agent is there at all. The tool functions cannot report it: they
@@ -1793,10 +1793,38 @@ name and open_project it. Read before you write.";
 
 /// In place of [`SCREEN`] on a hosted account, which has no window: a chat that
 /// renders MCP Apps draws open_project's part, and any other client fetches a URL.
-const HOSTED: &str = "This parcad is hosted and shares no screen with the user. To show a part in \
+const HOSTED_SHOWS: &str = "To show a part in \
 3D, save_project and open_project it: a chat that renders MCP Apps draws it beside your reply. Or \
 paste a view's `markdown` from evaluate_part, or export_part's `url`: signed links needing no \
-token. Unused parts expire (list_projects): the user keeps a copy.";
+token.";
+const HOSTED_KEEPS: &str = "Unused parts expire (list_projects): the user keeps a copy.";
+
+/// What a hosted account's model is told about showing a part and keeping it,
+/// with the page the user opens their parts in when the operator named one.
+fn hosted(window: Option<&str>) -> String {
+    // The page takes the place of "no screen" rather than a sentence of its own: the text is 34 characters under what a client keeps.
+    let screen = match window {
+        None => "This parcad is hosted and shares no screen with the user.".to_string(),
+        Some(url) => format!("This parcad is hosted; the user edits saved parts at {url}."),
+    };
+    format!("{screen} {HOSTED_SHOWS} {HOSTED_KEEPS}")
+}
+
+/// Whether a hosted server's instructions still fit what a client keeps with
+/// `url` named in them, or how far over they run.
+pub fn window_fits(url: &str) -> Result<(), String> {
+    let chars = instructions(Screen::None, Some(url)).chars().count();
+    if chars <= INSTRUCTIONS_KEPT {
+        return Ok(());
+    }
+    Err(format!(
+        "--window {url} makes the instructions a model reads {chars} characters, and a client keeps {INSTRUCTIONS_KEPT}:          name a page whose address is {} characters shorter",
+        chars - INSTRUCTIONS_KEPT
+    ))
+}
+
+/// What Claude Code keeps of a server's instructions; the rest it drops, and says so only in its debug log.
+const INSTRUCTIONS_KEPT: usize = 2048;
 
 /// The rule the coin-holder session lacked: 241 KB of script resent to change
 /// a few lines at a time (docs/COIN_HOLDER_REVIEW.md, B1).
@@ -1867,11 +1895,11 @@ impl Screen {
 /// What a model is told before its first call, for the host it is talking to.
 /// Claude Code keeps the first 2048 characters, so what differs by host comes
 /// early and every version fits.
-fn instructions(screen: Screen) -> String {
+fn instructions(screen: Screen, window: Option<&str>) -> String {
     match screen {
         Screen::App => format!("{LANGUAGE}\n\n{SCREEN}\n\n{ONCE}\n\n{SELECTING}{PICTURES}\n\n{WHERE}"),
         Screen::Tab => format!("{LANGUAGE}\n\n{}\n\n{ONCE}\n\n{SELECTING}\n\n{WHERE}", crate::page::INSTRUCTIONS),
-        Screen::None => format!("{LANGUAGE}\n\n{HOSTED}\n\n{PEOPLE}\n\n{ONCE}\n\n{SELECTING_HOSTED}"),
+        Screen::None => format!("{LANGUAGE}\n\n{}\n\n{PEOPLE}\n\n{ONCE}\n\n{SELECTING_HOSTED}", hosted(window)),
     }
 }
 
@@ -2026,7 +2054,7 @@ impl ServerHandler for Parcad {
         // work out from the schemas: the unit rule, where the origin is,
         // and that a refusal is information rather than a wall to route
         // around.
-        info.instructions = Some(instructions(Screen::of(self.capability)));
+        info.instructions = Some(instructions(Screen::of(self.capability), self.capability.window));
         info
     }
 }
@@ -3002,23 +3030,23 @@ mod tests {
         // Claude Code truncates server instructions at 2048 characters and
         // says so only in its debug log.
         for screen in [Screen::App, Screen::Tab, Screen::None] {
-            let text = instructions(screen);
+            let text = instructions(screen, None);
             assert!(text.chars().count() <= 2048, "{} chars for {screen:?}", text.chars().count());
             assert!(text.contains("between: [\"arm\", \"hub\"]"));
         }
         for screen in [Screen::App, Screen::Tab] {
-            let text = instructions(screen);
+            let text = instructions(screen, None);
             assert!(text.contains("open_project"), "a host with a screen says how to show the user a part");
-            assert!(!text.contains(HOSTED), "{screen:?} is not hosted");
+            assert!(!text.contains(HOSTED_SHOWS), "{screen:?} is not hosted");
         }
-        assert!(instructions(Screen::App).contains(SCREEN));
-        assert!(instructions(Screen::App).contains(PICTURES));
-        assert!(instructions(Screen::Tab).contains(crate::page::INSTRUCTIONS));
-        assert!(instructions(Screen::Tab).contains("ParCAD web"));
-        assert!(!instructions(Screen::Tab).contains("`markdown`"), "a tab has no file to point at");
+        assert!(instructions(Screen::App, None).contains(SCREEN));
+        assert!(instructions(Screen::App, None).contains(PICTURES));
+        assert!(instructions(Screen::Tab, None).contains(crate::page::INSTRUCTIONS));
+        assert!(instructions(Screen::Tab, None).contains("ParCAD web"));
+        assert!(!instructions(Screen::Tab, None).contains("`markdown`"), "a tab has no file to point at");
         // docs/NEXT.md, item 1: the weakest layer, and one line.
-        assert!(instructions(Screen::App).contains("A part is done when its checks pass and print_check passes or the user is told each flag."));
-        assert!(instructions(Screen::App).contains("Before modelling, write the request's numbers as checks"));
+        assert!(instructions(Screen::App, None).contains("A part is done when its checks pass and print_check passes or the user is told each flag."));
+        assert!(instructions(Screen::App, None).contains("Before modelling, write the request's numbers as checks"));
     }
 
     /// A hosted account has no window, so its instructions name no screen to
@@ -3027,8 +3055,16 @@ mod tests {
     /// picks the text off the capability the transport built the handler with.
     #[test]
     fn a_hosted_client_is_told_to_show_a_part_in_the_chat_or_by_url() {
-        let text = instructions(Screen::None);
-        assert!(text.contains(HOSTED));
+        let text = instructions(Screen::None, None);
+        assert!(text.contains("shares no screen with the user. To show a part in 3D") && text.contains(HOSTED_KEEPS), "{text}");
+        // With a page its users open their parts in, the model is told where, in place of "no screen".
+        let windowed = instructions(Screen::None, Some("https://parcad.dev/app"));
+        assert!(windowed.contains("This parcad is hosted; the user edits saved parts at https://parcad.dev/app. To show a part in 3D"), "{windowed}");
+        assert!(!windowed.contains("shares no screen"), "{windowed}");
+        assert!(windowed.contains(HOSTED_KEEPS));
+        assert_eq!(window_fits("https://parcad.dev/app"), Ok(()));
+        let long = window_fits(&format!("https://{}.example.test/app", "p".repeat(60))).unwrap_err();
+        assert!(long.contains("a client keeps 2048") && long.contains("characters shorter"), "{long}");
         for screen_tool in ["share the parcad app's screen", "set_script"] {
             assert!(!text.contains(screen_tool), "{screen_tool:?} is in the hosted text");
         }
@@ -3041,7 +3077,7 @@ mod tests {
         let hosted = Parcad::new().with_capability(service::capability(true)).get_info();
         assert_eq!(hosted.instructions.as_deref(), Some(text.as_str()));
         let local = Parcad::new().with_capability(service::capability(false)).get_info();
-        assert_eq!(local.instructions.as_deref(), Some(instructions(Screen::App).as_str()));
+        assert_eq!(local.instructions.as_deref(), Some(instructions(Screen::App, None).as_str()));
     }
 
     /// A tool that could only refuse on a server is not offered there: a
@@ -3843,7 +3879,7 @@ mod tests {
     /// than back to a whole script.
     #[test]
     fn every_change_after_the_first_is_an_edit() {
-        assert!(instructions(Screen::App).contains("Every change after the first is an edit_part"));
+        assert!(instructions(Screen::App, None).contains("Every change after the first is an edit_part"));
         let tools = Parcad::new().tool_router.list_all();
         let description = |name: &str| tools.iter().find(|t| t.name == name).unwrap().description.clone().unwrap_or_default();
         assert!(description("set_script").contains("edit_part with project \"@session\""));
@@ -3998,7 +4034,7 @@ mod tests {
                 .body(body)
                 .unwrap();
             request.extensions_mut().insert(tenant);
-            let mut router = service(Arc::new(NoAssets), &[], false);
+            let mut router = service(Arc::new(NoAssets), &[], false, None);
             run(tower_service::Service::call(&mut router, request)).expect("the router answers")
         };
         let refused = post(tenant::tests::hosted_at("a", &tenants), five_mb);
@@ -4029,7 +4065,7 @@ mod tests {
             .body(axum::body::Body::from("{}"))
             .unwrap();
         request.extensions_mut().insert(b);
-        let mut router = service(Arc::new(NoAssets), &[], false);
+        let mut router = service(Arc::new(NoAssets), &[], false, None);
         let response = run(tower_service::Service::call(&mut router, request)).expect("the router answers");
         assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
         let body = run(axum::body::to_bytes(response.into_body(), 4096)).unwrap();

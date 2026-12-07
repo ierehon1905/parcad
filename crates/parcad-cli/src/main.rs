@@ -256,6 +256,8 @@ const SERVE_USAGE: &str = "usage: parcad serve [--port N] [--bind ADDR]\n\
                      a pass it signs opens the account it names, with no token here\n\
   --edge-origin NAME the host the edge forwards to, which its passes are addressed to\n\
   --revoked FILE     account ids to refuse however they arrive, one a line; ends their links too\n\
+  --window URL       the page where an account's user opens and edits their parts, signed in\n\
+                     (ParCAD web, https://parcad.dev/app): a model is told it, so it can say where\n\
   --list-without-sign-in  with --edge-key: answer initialize, tools/list and the other listings of\n\
                      /mcp with no bearer, so a directory or an agent sees the tools; every call\n\
                      still signs in. Off by default: a client that signs in only when initialize\n\
@@ -290,6 +292,8 @@ struct HostedFlags {
     revoked: Vec<parcad_host::tenant::TenantId>,
     /// Whether `/mcp` lists its tools to a request with no bearer.
     list_without_sign_in: bool,
+    /// The page where an account's user opens their parts, which a model is told.
+    window: Option<String>,
     limits: parcad_host::limits::Limits,
     /// Bytes each worker may allocate; `None` is no cap.
     worker_memory: Option<u64>,
@@ -311,6 +315,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
     let mut edge_origin = None;
     let mut revoked_file = None;
     let mut list_without_sign_in = false;
+    let mut window = None;
     let mut stats = None;
     let mut limit_flags: Vec<String> = Vec::new();
     let mut worker_memory: Option<String> = std::env::var("PARCAD_WORKER_MEMORY_MB").ok();
@@ -341,6 +346,14 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
             }
             "--revoked" => revoked_file = Some(PathBuf::from(value("a file")?)),
             "--list-without-sign-in" => list_without_sign_in = true,
+            "--window" => {
+                let url = value("a URL")?;
+                if !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(char::is_whitespace) {
+                    anyhow::bail!("--window takes the address of a page, such as https://parcad.dev/app, and got {url:?}");
+                }
+                parcad_host::mcp::window_fits(&url).map_err(anyhow::Error::msg)?;
+                window = Some(url);
+            }
             "--stats-dir" => stats = Some(PathBuf::from(value("a folder")?)),
             "--limit" => limit_flags.push(value("NAME=VALUE")?),
             "--worker-memory-mb" => worker_memory = Some(value("a count of MB, or off")?),
@@ -365,9 +378,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
         if tokens.is_some() || tenants.is_some() || public_host.is_some() || link_secret.is_some() || link_lifetime.is_some() {
             anyhow::bail!("--tokens, --tenants-dir, --public-host, --link-secret and --link-lifetime are read only with --hosted");
         }
-        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || stats.is_some() || list_without_sign_in {
+        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() {
             anyhow::bail!(
-                "--edge-key, --edge-origin, --revoked, --list-without-sign-in and --stats-dir are read only with --hosted"
+                "--edge-key, --edge-origin, --revoked, --list-without-sign-in, --window and --stats-dir are read only with --hosted"
             );
         }
         if !limit_flags.is_empty() {
@@ -424,6 +437,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                 },
                 revoked,
                 list_without_sign_in,
+                window,
                 tokens,
                 tenants,
                 public_host,
@@ -507,6 +521,10 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     if flags.list_without_sign_in {
         accounts = accounts.listing_without_sign_in();
         eprintln!("parcad: /mcp lists its tools to a request with no bearer; every call still signs in");
+    }
+    if let Some(url) = &flags.window {
+        accounts = accounts.with_window(url);
+        eprintln!("parcad: a model is told its user opens and edits saved parts at {url}");
     }
     std::fs::create_dir_all(&flags.tenants)
         .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
@@ -1170,6 +1188,10 @@ mod tests {
         assert!(!flags.list_without_sign_in, "a visitor is refused unless the operator says otherwise");
         let listing = with(&["--edge-key", key, "--edge-origin", "origin.example.test", "--list-without-sign-in"]).unwrap();
         assert!(listing.hosted.expect("hosted").list_without_sign_in);
+        let windowed = with(&["--window", "https://parts.example.test/app"]).unwrap();
+        assert_eq!(windowed.hosted.expect("hosted").window.as_deref(), Some("https://parts.example.test/app"));
+        let no_page = with(&["--window", "parts.example.test"]).err().expect("refused").to_string();
+        assert!(no_page.contains("https://parcad.dev/app"), "{no_page}");
         let no_edge = with(&["--list-without-sign-in"]).err().expect("refused").to_string();
         assert!(no_edge.contains("needs --edge-key"), "{no_edge}");
 

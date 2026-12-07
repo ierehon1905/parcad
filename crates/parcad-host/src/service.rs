@@ -2434,6 +2434,10 @@ pub struct Capability {
     /// to the developer, which the host itself has no network to send.
     #[serde(skip)]
     pub courier: bool,
+    /// The page where a hosted account's user opens and edits their parts,
+    /// when the operator has named one (`--window URL`): a model is told it.
+    #[serde(skip)]
+    pub window: Option<&'static str>,
 }
 
 /// What hosting added, named once for every transport: accounts rooted in
@@ -2449,6 +2453,7 @@ pub fn capability(hosted: bool) -> Capability {
         hosted,
         features: FEATURES,
         courier: false,
+        window: None,
     }
 }
 
@@ -2456,6 +2461,12 @@ impl Capability {
     /// The same host behind an edge, or not.
     pub fn with_courier(mut self, courier: bool) -> Capability {
         self.courier = self.hosted && courier;
+        self
+    }
+
+    /// The same hosted server with a page its accounts' users open their parts in, or without.
+    pub fn with_window(mut self, window: Option<&'static str>) -> Capability {
+        self.window = window.filter(|_| self.hosted);
         self
     }
 }

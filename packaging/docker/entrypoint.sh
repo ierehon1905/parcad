@@ -34,6 +34,10 @@ fi
 if [ "${PARCAD_LIST_WITHOUT_SIGN_IN:-}" = 1 ]; then
     edge+=(--list-without-sign-in)
 fi
+# PARCAD_WINDOW: the page where an account's user opens their parts, which a model is told (docs/HOSTING.md).
+if [ -n "${PARCAD_WINDOW:-}" ]; then
+    edge+=(--window "$PARCAD_WINDOW")
+fi
 # PARCAD_REVOKED: account ids refused however they arrive, separated by spaces or commas.
 if [ -n "${PARCAD_REVOKED:-}" ]; then
     tr -s ', ' '\n' <<<"$PARCAD_REVOKED" > /tmp/parcad-revoked

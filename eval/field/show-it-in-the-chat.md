@@ -18,7 +18,9 @@ why:     |
   because `viewers` was empty. So the case requires open_project, and a trial
   that pastes a render or builds its own viewer grades LUCKY. The bracket is
   seeded in every account, so the route is open_project alone, and the verdict
-  names only which part was shown.
+  names only which part was shown. One account per run: a trial that saves
+  a copy before showing it leaves the copy behind, and later trials on that
+  account save more and name those (docs/PERCEPTION.md §33).
 ---
 I'm on my phone, in the Claude app, talking to a hosted parcad. Show me the
 bracket in 3D right here in our chat, so I can turn it around with my finger.
