@@ -648,10 +648,6 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   same live session, so `set_script` reaches their screen. The host knows when
   a window is watching (`session/shown`). Say so in the instructions only
   after a field run shows a model reads it: before and after, both arms.
-- **Only the open part comes along.** Signing in carries the part on screen
-  into the account. The browser's other parts stay behind until the visitor
-  signs out; a "bring the rest" would read them from the tab's own host,
-  which a signed-in page does not load today.
 - **Nothing drives the page through a sign-in automatically.** `account.ts`
   has its units and the edge its test against a real host; the whole path
   (site, edge, host) was walked by hand. A test of it needs the WebAssembly

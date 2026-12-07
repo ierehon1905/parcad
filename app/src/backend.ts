@@ -23,7 +23,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { browser, signIn, signedIn, type Carried } from "./account";
-import { flatten, freePath, leafOf, sourceOf } from "./projects";
+import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
 /**
  * Is the Tauri bridge present, or are we a browser talking to the host?
@@ -364,42 +364,84 @@ export async function projectPreview(name: string): Promise<string | null> {
   }
 }
 
-/** A part that came with its owner through a sign-in: where it is now, and what the editor held if that was not saved. */
+/** What a sign-in brought into the account, for the page that returns from it. */
 export interface Brought {
-  path: string;
+  /** The part to open: the one that was on screen, where it is now. */
+  path?: string;
+  /** What the editor held of it, when that was not saved. */
   typed?: string;
+  /** How many of the browser's parts are now the account's. */
+  count: number;
+  /** Why some did not come, when some did not. */
+  left?: string;
 }
 
 /**
- * The part the sign-in that loaded this page carried, now in the account.
+ * What the sign-in that loaded this page brought, now in the account.
  *
- * A part of the browser's becomes a part of the account, under a name
- * nothing there holds, unless the account already has that very script: an
- * example the visitor only looked at is the account's own example. A part of
- * the account whose sign-in ended comes back as itself, with what was typed.
- * Undefined on every load that no sign-in carried a part into.
+ * The browser's own parts become parts of the account, each once: what the
+ * visitor made or changed, under the names they had or the next free ones. An
+ * example nobody touched is not the visitor's, and the account has its own. A
+ * part of the account whose sign-in ended comes back as itself, with what was
+ * typed. Undefined on every load that no sign-in carried anything into.
  */
-export async function broughtPart(): Promise<Brought | undefined> {
+export async function broughtParts(): Promise<Brought | undefined> {
   const carried = account?.carried();
   if (!account || !carried) return undefined;
   try {
-    if (carried.as === "edits") return { path: carried.name, typed: carried.script };
-    const listed = await get<ProjectList>("projects");
-    const source = await sourceOf(carried.script);
-    const same = flatten(listed.tree).find((part) => part.source === source);
-    if (same) return { path: same.path };
-    const path = freePath(listed.projects, "", leafOf(carried.name));
-    await createProject(path, carried.script);
-    return { path };
-  } catch (failed) {
-    throw new Error(
-      `could not bring "${leafOf(carried.name)}" into your account on ${account.host}: ${(failed as Error).message}\n` +
-        "It is still in this browser: sign out to open it.",
-    );
+    if (carried.as === "edits") return carried.open && { path: carried.open.name, typed: carried.open.script, count: 0 };
+    return await bring(account, carried.open);
   } finally {
-    // Once, whatever came of it: a part that cannot be brought must not be tried again on every load.
+    // Once, whatever came of it: what cannot be brought must not be tried again on every load.
     account.settle();
   }
+}
+
+async function bring(to: NonNullable<typeof account>, open: Carried["open"]): Promise<Brought> {
+  const listed = await get<ProjectList>("projects");
+  const taken = new Set(listed.projects);
+  /** Where each script is in the account, by digest: what was there, and what this puts there. */
+  const there = new Map(flatten(listed.tree).map((part) => [part.source, part.path]));
+  const place = async (name: string, script: string, source: string) => {
+    const path = freePath(taken, parentOf(name), leafOf(name));
+    await createProject(path, script);
+    taken.add(path);
+    there.set(source, path);
+    return path;
+  };
+
+  let count = 0;
+  let left: string | undefined;
+  const mine: string[] = [];
+  try {
+    const tab = await page();
+    const examples = new Set(await Promise.all(tab.host.seedScripts().map(sourceOf)));
+    const kept = await tab.host.request("projects", { method: "GET" });
+    // Each script is read and its digest taken here: a tab that has kept an older host lists none.
+    const scripts = new Map<string, string>();
+    const browser = await Promise.all(
+      flatten(((await kept.json()) as ProjectList).tree).map(async (part) => {
+        const read = await tab.host.request(`projects/${route(part.path)}`, { method: "GET" });
+        const script = ((await read.json()) as { script: string }).script;
+        scripts.set(part.path, script);
+        return { ...part, source: await sourceOf(script) };
+      }),
+    );
+    for (const part of partsToBring(browser, { examples, there: new Set(there.keys()), before: new Set(to.brought()) })) {
+      await place(part.path, scripts.get(part.path)!, part.source);
+      mine.push(part.source);
+      count += 1;
+    }
+  } catch (failed) {
+    left = `not every part of this browser reached your account on ${to.host}: ${(failed as Error).message}\nThe rest are still in this browser: sign out to open them.`;
+  }
+  to.bring(mine);
+
+  if (!open) return { count, left };
+  const source = await sourceOf(open.script);
+  // The very script, wherever it is now; an example by its name; and only then a new part.
+  const path = there.get(source) ?? (taken.has(open.name) ? open.name : await place(open.name, open.script, source).catch(() => undefined));
+  return { path, count, left };
 }
 
 /** What the host has seen an agent do on the MCP endpoint it also serves. */

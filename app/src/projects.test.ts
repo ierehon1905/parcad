@@ -9,6 +9,7 @@ import {
   nameProblem,
   parentOf,
   partAt,
+  partsToBring,
   search,
   when,
   within,
@@ -161,5 +162,21 @@ describe("day", () => {
   test("reads the host's date as a day and a month, whatever the time zone", () => {
     expect(day("2027-01-05")).toBe("5 Jan");
     expect(day("2026-12-31")).toBe("31 Dec");
+  });
+});
+
+describe("partsToBring", () => {
+  const kept = (path: string, source: string) => ({ ...bare(path), source });
+  const none = { examples: new Set<string>(), there: new Set<string>(), before: new Set<string>() };
+
+  test("is what the visitor made or changed, each script once", () => {
+    const browser = [kept("bracket", "seed-a"), kept("planter", "edited"), kept("stands/phone", "new"), kept("phone copy", "new")];
+    expect(partsToBring(browser, { ...none, examples: new Set(["seed-a", "seed-b"]) }).map((part) => part.path)).toEqual(["planter", "stands/phone"]);
+  });
+
+  test("leaves what the account holds and what was brought before", () => {
+    const browser = [kept("a", "in-account"), kept("b", "brought-then-deleted"), kept("c", "fresh")];
+    const known = { ...none, there: new Set(["in-account"]), before: new Set(["brought-then-deleted"]) };
+    expect(partsToBring(browser, known).map((part) => part.path)).toEqual(["c"]);
   });
 });

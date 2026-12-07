@@ -832,7 +832,10 @@ export function titleFor(path: string): string {
  * still reloaded, because there the dispatch is the point.
  */
 export async function openProject(path: string) {
-  if (path !== S.openPath.value) S.savedHereOnly.value = false;
+  if (path !== S.openPath.value) {
+    S.savedHereOnly.value = false;
+    S.cameAlong.value = 0;
+  }
   const source = await backend.readProject(path);
   const editor = S.editor();
   if (path === S.openPath.value && editor.state.doc.toString() === source) {
@@ -1258,8 +1261,7 @@ export async function signInToAccount() {
   S.setStatus("opening the sign-in", "busy");
   try {
     if (!door.signedIn && S.isDirty.peek()) await saveOpenPart();
-    const typed = typedPart();
-    await door.signIn(typed && { ...typed, as: door.signedIn ? "edits" : "copy" });
+    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart() });
   } catch (e) {
     showError(e);
     S.setStatus("could not sign in", "failed");
@@ -1284,7 +1286,7 @@ export async function start() {
   let brought: backend.Brought | undefined;
   let notBrought: unknown;
   try {
-    brought = await backend.broughtPart().catch((e) => void (notBrought = e));
+    brought = await backend.broughtParts().catch((e) => void (notBrought = e));
     projects = await reloadProjects();
   } catch (e) {
     showError(e);
@@ -1308,7 +1310,7 @@ export async function start() {
   const session = await backend.getSession().catch(() => undefined);
   const current = projects.parts.some((part) => part.path === session?.name);
   // A part that came through a sign-in is what its owner is waiting to see, ahead of what the session last showed.
-  const arrived = brought && projects.parts.some((part) => part.path === brought.path) ? brought : undefined;
+  const arrived = brought?.path && projects.parts.some((part) => part.path === brought.path) ? brought : undefined;
   const opened = arrived?.path ?? (current && session?.name ? session.name : projects.initial);
   await openProject(opened);
   const editor = S.editor();
@@ -1324,5 +1326,7 @@ export async function start() {
   if (arrived?.typed !== undefined) type(arrived.typed);
   await run();
   // After the build, which would otherwise clear it: the window works, and one part did not arrive.
-  if (notBrought) showError(notBrought);
+  S.cameAlong.value = brought?.count ?? 0;
+  const short = notBrought ?? (brought?.left && new Error(brought.left));
+  if (short) showError(short);
 }

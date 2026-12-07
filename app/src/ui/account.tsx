@@ -33,7 +33,7 @@ const TONE = { out: "text-ink-dim hover:text-ink", in: "text-ink-dim hover:text-
 const HINT = {
   out: (host: string) => ({
     title: "Sign in",
-    text: `Opens your account on ${host}, where your AI builds. The part on screen comes with you.`,
+    text: `Opens your account on ${host}, where your AI builds. The parts you made in this browser come with you.`,
   }),
   in: (host: string) => ({ title: `Your account on ${host}`, text: "These are its parts: the ones you save here and the ones your AI builds there." }),
   ended: (host: string) => ({

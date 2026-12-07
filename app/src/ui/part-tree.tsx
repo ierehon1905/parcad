@@ -85,6 +85,13 @@ export function PartTree() {
             {snapshot.size.map((d) => fmt(d)).join(" × ")} mm
           </p>
         )}
+        {S.cameAlong.value > 0 && (
+          <p class="m-0 mt-1.5 text-small text-ink-dim">
+            {S.cameAlong.value === 1
+              ? "Your part from this browser is now in your account."
+              : `Your ${S.cameAlong.value} parts from this browser are now in your account.`}
+          </p>
+        )}
         {/* Answers a save, where the part is named, and stays until the next edit: the titlebar's line is gone with the next build. */}
         {S.savedHereOnly.value && !S.isDirty.value && (
           <p class="m-0 mt-1.5 text-small text-ink-dim">

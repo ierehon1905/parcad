@@ -294,7 +294,7 @@ describe("a signed-in page", () => {
 });
 
 describe("a part taken through the sign-in", () => {
-  const part = { name: "stands/phone stand", script: "return box(1, 2, 3);", as: "copy" as const };
+  const part = { as: "copy" as const, open: { name: "stands/phone stand", script: "return box(1, 2, 3);" } };
 
   test("is there for the page that returns, until the page says it has it", async () => {
     const server = hosted();
@@ -324,6 +324,22 @@ describe("a part taken through the sign-in", () => {
     await signIn(SERVER, tab.env, part);
     await comeBack(tab, returned);
     expect(signedIn(SERVER, tab.env)!.carried()).toBeNull();
+  });
+});
+
+describe("what was brought", () => {
+  test("is remembered in the browser, each digest once, across sign-ins", async () => {
+    const server = hosted();
+    const tab = page(server.fetch);
+    await comeBack(tab, returned);
+    const account = signedIn(SERVER, tab.env)!;
+    await account.request("projects", { method: "GET" });
+    expect(account.brought()).toEqual([]);
+    account.bring(["a", "b"]);
+    account.bring(["b", "c"]);
+    await account.signOut();
+    await comeBack(tab, returned);
+    expect(signedIn(SERVER, tab.env)!.brought()).toEqual(["a", "b", "c"]);
   });
 });
 

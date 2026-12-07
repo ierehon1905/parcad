@@ -441,6 +441,8 @@ export const bounds = signal<Bounds | undefined>(undefined);
 
 export type Tone = "" | "busy" | "failed";
 export const status = signal<{ text: string; tone: Tone }>({ text: "ready", tone: "" });
+/** How many of the browser's parts the sign-in that loaded this page put in the account; said beside the part until another is opened. */
+export const cameAlong = signal(0);
 /** The open part was saved where only this browser has it, and there is an account it could be kept in instead. */
 export const savedHereOnly = signal(false);
 export const errorText = signal("");

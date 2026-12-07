@@ -148,6 +148,24 @@ export async function sourceOf(script: string): Promise<string> {
   return Array.from(new Uint8Array(hash).slice(0, 6), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * The parts of a browser that are its visitor's own and not yet in the
+ * account, by script digest: no example as it shipped, nothing the account
+ * holds, nothing brought before (which its owner may since have deleted
+ * there), and one of any two that are the same script.
+ */
+export function partsToBring(
+  kept: ProjectPart[],
+  known: { examples: ReadonlySet<string>; there: ReadonlySet<string>; before: ReadonlySet<string> },
+): ProjectPart[] {
+  const seen = new Set<string>();
+  return kept.filter((part) => {
+    if (known.examples.has(part.source) || known.there.has(part.source) || known.before.has(part.source) || seen.has(part.source)) return false;
+    seen.add(part.source);
+    return true;
+  });
+}
+
 /** `bracket`, `bracket-2`, `bracket-3`… — the first that nothing else holds. */
 export function freePath(taken: Iterable<string>, folder: string, name: string): string {
   const used = new Set(taken);

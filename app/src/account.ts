@@ -34,13 +34,12 @@ export interface Browser {
   now(): number;
 }
 
-/** The open part, taken through a sign-in so the page that returns can show it. */
+/** What a sign-in takes along, for the page that returns. */
 export interface Carried {
-  name: string;
-  /** The script as the editor held it, saved or not. */
-  script: string;
-  /** `copy`: a part of this browser, to keep in the account. `edits`: an account's part with changes the ended sign-in could not save. */
+  /** `copy`: the browser's own parts become the account's. `edits`: an account's part comes back with changes the ended sign-in could not save. */
   as: "copy" | "edits";
+  /** The open part as the editor held it, saved or not; absent when none was open. */
+  open?: { name: string; script: string };
 }
 
 /** A signed-in page's way to its account. */
@@ -55,9 +54,12 @@ export interface Account {
   events(route: string, onMessage: (data: string) => void): () => void;
   /** Call `listener` once the sign-in has ended and only signing in again will open the account. */
   onEnded(listener: () => void): void;
-  /** The part the sign-in brought, until `settle` says the page has it. */
+  /** What the sign-in brought, until `settle` says the page has it. */
   carried(): Carried | null;
   settle(): void;
+  /** The digests of the browser's parts already copied to the account, which a later sign-in leaves alone. */
+  brought(): string[];
+  bring(sources: string[]): void;
   /** End the sign-in here and on the server, and load the page signed out. */
   signOut(): Promise<void>;
 }
@@ -69,6 +71,7 @@ const KEPT = "parcad.account";
 const CLIENT = "parcad.account.client";
 const PENDING = "parcad.account.signing-in";
 const CARRIED = "parcad.account.carried";
+const BROUGHT = "parcad.account.brought";
 const REFRESH_LOCK = "parcad.account.refresh";
 
 /** A token this close to its expiry is renewed before it is sent. */
@@ -322,6 +325,10 @@ function account(server: string, env: Browser, arrived: Promise<void>): Account 
     },
     carried: () => read<Carried>(env.passing, CARRIED),
     settle: () => env.passing.removeItem(CARRIED),
+    brought: () => read<string[]>(env.kept, BROUGHT) ?? [],
+    bring(sources) {
+      env.kept.setItem(BROUGHT, JSON.stringify([...new Set([...this.brought(), ...sources])]));
+    },
     async signOut() {
       const now = read<Kept>(env.kept, KEPT);
       env.kept.removeItem(KEPT);

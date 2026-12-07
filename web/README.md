@@ -173,11 +173,15 @@ there and come back when the visitor signs out.
 - **The list says what the server will do.** Its foot names the account, an
   example the server gives every account is marked, and a part of the
   account's own carries the day it is deleted unless used.
-- **The open part comes along.** A sign-in takes the part on screen with it
-  (`backend.broughtPart`): a part of the browser's is created in the account
-  under a free name, unless the account already holds that very script, and
-  the page opens it. A sign-in that ended brings back what was typed and not
-  saved, into the same part.
+- **The visitor's parts come along.** The page that returns from a sign-in
+  copies the browser's own parts into the account (`backend.broughtParts`):
+  what the visitor made or changed, each once, under the names they had or
+  the next free ones, read from the tab's own host. An example nobody
+  touched stays behind, since the account has its own, and so does a part
+  already brought, which its owner may have deleted there since
+  (`projects.partsToBring`). The part that was on screen opens, and the
+  sidebar says how many came. A sign-in that ended brings back what was
+  typed and not saved, into the same part.
 - **An account is offered where the visitor has just done something it
   answers, and nowhere on its own.** Under the part's name after a save
   ("Saved in this browser only"), until the next edit; in the agent panel,

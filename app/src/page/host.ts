@@ -21,6 +21,9 @@ const SEEDS = import.meta.glob("../../../examples/**/*.js", {
   eager: true,
 }) as Record<string, string>;
 
+/** Every seed's script, for telling a part the visitor made from an example nobody touched. */
+export const seedScripts = (): string[] => Object.values(SEEDS);
+
 /** The part a first visit opens. */
 const PREFERRED = "twisted-planter";
 
