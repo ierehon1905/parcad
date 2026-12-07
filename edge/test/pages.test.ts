@@ -1,6 +1,7 @@
 /** The sign-in page offers only the ways in this server can complete. */
 
 import { expect, test } from "bun:test";
+import { codeMail } from "../src/mail";
 import { accessCode, privacy, signIn, terms } from "../src/pages";
 
 const choices = { handle: "h", back: "/authorize?x=1", client: "a client", google: false, github: false, chatgpt: false, email: false, access: false, test: false };
@@ -58,4 +59,13 @@ test("no page sends its visitor to another site for a font", () => {
     expect(page).not.toContain("googleapis");
     expect(page).toContain("url(/fonts/geist.woff2)");
   }
+});
+
+test("a phone can find the code in the email: it stands alone, right after the word that names it", () => {
+  const { subject, text, html } = codeMail("402913", "https://mcp.parcad.dev");
+  expect(subject).toBe("402913 is your ParCAD sign-in code");
+  expect(text).toContain("sign-in code is:\n\n402913\n");
+  expect(html).toContain(">402913</td>");
+  const read = html.slice(html.indexOf("Your sign-in code</td>"), html.indexOf(">402913</td>") + 1).replace(/<[^>]*>/g, "");
+  expect(read).not.toMatch(/\d/);
 });

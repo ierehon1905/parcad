@@ -124,7 +124,7 @@ ${error ? `<p class="bad">${escape(error)}</p>` : ""}
 <form method="get" action="/callback/email">
 <input type="hidden" name="state" value="${escape(state)}">
 <label for="code">Code</label>
-<input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code">
+<input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code">
 <button class="primary" type="submit">Sign in</button></form>
 ${startOver(back, "Use another address")}`,
   );

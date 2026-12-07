@@ -13,6 +13,7 @@
 
 import type { Env } from "./env";
 import { testSignIn } from "./env";
+import { codeMail } from "./mail";
 
 const CODE_TTL_S = 600;
 const CODE_TRIES = 5;
@@ -89,8 +90,7 @@ export async function sendCode(env: Env, email: string, state: string, back: str
     body: JSON.stringify({
       from: env.MAIL_FROM,
       to: [email],
-      subject: `${code} is your ParCAD sign-in code`,
-      text: `Your ParCAD sign-in code is ${code}. It works for 10 minutes.\n\nIf you did not ask for it, ignore this email.`,
+      ...codeMail(code, env.PUBLIC_HOST),
     }),
   });
   if (!sentMail.ok) throw new Error(`the mail service answered ${sentMail.status}`);
