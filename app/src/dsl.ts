@@ -5305,7 +5305,7 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
 /**
  * One rule the built part must hold, written as `checks: [...]` beside the
  * bodies. Judged on every build and reported first: a verdict, then each
- * failure with what differs, what was measured and where.
+ * failure, measured and located.
  *
  * - Before modelling, write the request's numbers as checks — size, holes,
  *   where features sit — so the verdict says the part is what was asked.
@@ -5355,13 +5355,13 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
 export interface Check {
   /** The two never touch, by `atLeast` mm. */
   clear?: [string, string];
-  /** The two overlap: a catch that has to catch. */
+  /** The two overlap: a catch. */
   interferes?: [string, string];
-  /** The two are flush: neither gap nor overlap. */
+  /** The two touch: no gap, no overlap. */
   touching?: [string, string];
   turns?: TurnCheck;
   slides?: SlideCheck;
-  /** For a motion: bodies to stay clear of; default all others. */
+  /** For a motion: bodies to clear; default all others. */
   clearOf?: string | string[];
   /** For a motion: the body to bite into. */
   catches?: string;
@@ -5379,23 +5379,27 @@ export interface Check {
   holes?: { diameter: number; count?: number; through?: boolean; at?: number[][]; axis?: "x" | "y" | "z" };
   /** The faces tagged `tag` span `size` centred at `center`; tag the cutter. */
   feature?: { tag: string; size?: number[]; center?: number[] };
-  /** This fraction of the footprint reaches the bed, 0 to 1. */
+  /** This fraction of the footprint is on the bed, 0 to 1. */
   standsOn?: { atLeast: number };
-  /** Exactly this many free-standing pieces. */
+  /** This many free-standing pieces. */
   bodies?: number;
   /** The mesh closes; `true` only. */
   watertight?: true;
   /** For `clear` the least gap, mm; for `interferes` the least shared mm³. */
   atLeast?: number;
-  /** For `interferes`, `catches`: how deep the two must overlap, mm. */
+  /** For `interferes`, `catches`: least overlap depth, mm. */
   deeperThan?: number;
   /** For `touching`: the least shared surface, mm²; a graze is 0. */
   contactAtLeast?: number;
+  /** For `touching`: least gap beside the contact, mm. */
+  gapAtLeast?: number;
+  /** And the most. */
+  gapAtMost?: number;
   /** For `wall`: tags left out, or `"feather"`/`"edge"` for that reading. */
   ignore?: string[];
-  /** For `wall`: only material on these tags counts. */
+  /** For `wall`: only material on these tags. */
   on?: string[];
-  /** Free text, echoed when the check fails. */
+  /** Echoed when the check fails. */
   why?: string;
 }
 
@@ -5696,7 +5700,7 @@ function knotsOf(law: Law, drive: [number, number], at: string, unit = "mm"): [n
 }
 
 /** The keys a check may carry, and the key an author might write for one. */
-const CHECK_KEYS = ["clear", "interferes", "touching", "turns", "slides", "moves", "pushes", "wall", "size", "holes", "feature", "standsOn", "bodies", "watertight", "clearOf", "catches", "atLeast", "deeperThan", "contactAtLeast", "within", "ignore", "on", "why"];
+const CHECK_KEYS = ["clear", "interferes", "touching", "turns", "slides", "moves", "pushes", "wall", "size", "holes", "feature", "standsOn", "bodies", "watertight", "clearOf", "catches", "atLeast", "deeperThan", "contactAtLeast", "gapAtLeast", "gapAtMost", "within", "ignore", "on", "why"];
 const CHECK_HEADS = CHECK_KEYS.slice(0, 14);
 const CHECK_SYNONYMS: Record<string, string> = {
   turn: "turns",

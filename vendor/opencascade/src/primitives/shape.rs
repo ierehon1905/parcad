@@ -255,6 +255,13 @@ impl Shape {
         ffi::Shape_has_derived_surfaces(&self.inner)
     }
 
+    /// Whether every face lies on a plane, cylinder, cone, sphere or torus,
+    /// where a distance is a closed form and not a search. Added for parcad;
+    /// see PARCAD-CHANGES.md.
+    pub fn is_analytic(&self) -> bool {
+        ffi::Shape_is_analytic(&self.inner)
+    }
+
     pub fn fillet_edge(&mut self, radius: f64, edge: &Edge) {
         let mut make_fillet = ffi::BRepFilletAPI_MakeFillet_ctor(&self.inner);
         make_fillet.pin_mut().add_edge(radius, &edge.inner);

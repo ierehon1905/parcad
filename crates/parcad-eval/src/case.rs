@@ -664,6 +664,10 @@ pub struct BetweenExpect {
     pub contact_mm2: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_patches: Option<usize>,
+    /// How far apart they are beside that contact, mm: a lip to its wall.
+    /// Only where they touch and two of their faces look across a gap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_mm: Option<f64>,
 }
 
 /// The makers of the face whose centroid is `at`.
@@ -1096,6 +1100,14 @@ pub fn check_pairs(field: &str, want: &BTreeMap<String, BetweenExpect>, got: &BT
                 field: format!("{field}.{pair}.contact_patches"),
                 detail: format!("expected {:?}, measured {:?}", want.contact_patches, got.contact_patches),
             });
+        }
+        match (want.gap_mm, got.gap_mm) {
+            (Some(w), Some(g)) => abs_check(&mut out, &format!("{field}.{pair}.gap_mm"), w, g, tol.size_mm),
+            (None, None) => {}
+            (w, g) => out.push(Mismatch {
+                field: format!("{field}.{pair}.gap_mm"),
+                detail: format!("expected {w:?}, measured {g:?}"),
+            }),
         }
     }
     out
@@ -1770,6 +1782,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                         depth_mm: f.depth_mm.map(round3),
                         contact_mm2: f.contact_mm2.map(round3),
                         contact_patches: f.contact_patches,
+                        gap_mm: f.gap_mm.map(round3),
                     },
                 )
             })

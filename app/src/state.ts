@@ -231,6 +231,9 @@ export interface EvaluationSnapshot {
     contact_mm2?: number;
     contact_patches?: number;
     contact_center_mm?: [number, number, number];
+    /** How far apart they are beside that contact: a lid's lip to its wall. */
+    gap_mm?: number;
+    gap_at_mm?: [[number, number, number], [number, number, number]];
     /** In place of `clearance_mm` for a pair beyond the nearest, which alone
      *  are measured exactly: certainly clear, by at least this much. */
     clearance_at_least_mm?: number;

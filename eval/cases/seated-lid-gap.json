@@ -1,0 +1,96 @@
+{
+  "name": "seated-lid-gap",
+  "script": "eval/scripts/seated-lid-gap.js",
+  "why": "A seated fit is two numbers and a contact reports one. The lid's plate rests on the rim, so the pair is `touching` at clearance 0 over the rim's 60·40 - 56·36 = 384 mm², and that reads the same whether the lip under it is 0.3 mm from the pocket wall or 2. gap_mm is the 0.3: the least distance between a face of the lid and a face of the base that look at each other across open space and that the contact does not hold apart — the lip's long sides, 55.4 against 56, where its short sides are 0.5 away. The pocket's floor 14 mm under the lip is no part of it. The part's own check holds the gap between 0.25 and 0.35, so a lip that drifts fails twice. docs/PERCEPTION.md §36.",
+  "brep": {
+    "size": [
+      60.0,
+      40.0,
+      23.0
+    ],
+    "volume_mm3": 26668.0,
+    "area_mm2": 18235.2,
+    "triangles": 56,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2400.0,
+    "stands_on_patches": 1,
+    "watertight": false,
+    "faces": 22,
+    "edges": 96,
+    "curves": 48,
+    "tangent_curves": 0,
+    "requires": [
+      "part-checks"
+    ],
+    "named_bodies": {
+      "base": {
+        "size": [
+          60.0,
+          40.0,
+          20.0
+        ],
+        "volume_mm3": 11712.0,
+        "faces": 11,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lid": {
+        "size": [
+          60.0,
+          40.0,
+          7.0
+        ],
+        "volume_mm3": 14956.0,
+        "faces": 11,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "base/lid": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 384.0,
+        "contact_patches": 1,
+        "gap_mm": 0.3
+      }
+    },
+    "checks": {
+      "passed": 1
+    },
+    "overhang": {
+      "base": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 2400.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "lid": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 461.0,
+        "bed_mm2": 1939.0,
+        "faces": 1,
+        "bridges": 0,
+        "split_mm2": 0.0,
+        "split_pieces": 2,
+        "split_joint_mm2": 1939.0,
+        "support_mm3": 1844.0
+      }
+    }
+  }
+}

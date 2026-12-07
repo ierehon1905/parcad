@@ -640,6 +640,30 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
 
+### Left from the gap beside a contact (2026-12-07)
+
+docs/PERCEPTION.md §36.
+
+- **A pair too dear to search gets no `gap_mm`.** Two bodies of B-spline
+  faces lying close over a wide area are given up before the first distance
+  (`SEATED_SEARCH_COST`), and the reply then reads as it did before: a
+  contact and no gap. A cheaper exact bound on a face pair than its box
+  would let the search afford them.
+- **A pin tangent to its hole reads as a contact.** The gap is measured face
+  pair by face pair, and a pair that touches at one place is a contact
+  wherever else it stands apart.
+- **Nothing in the window shows where the gap is.** `gap_at_mm` is in the
+  reply and the window's summary line has the number; the viewport lights
+  nothing.
+- **A lid redrawn as it prints goes through its box.** One trial of twelve
+  answered the lid's overhang flag by drawing it lip up at the origin, where
+  it interferes with the base by 2232 mm³, and reported the fit it had
+  measured two builds earlier. `.printedUp()` says which way a body prints
+  without moving it; the flag's sentence does not say so.
+- **Which gap is right is still nobody's.** A printer's own tolerance would
+  turn `gapAtLeast` from a number the author picks into one the brief
+  states.
+
 ### Left from ParCAD web's sign-in (2026-12-06)
 
 - **Nothing drives the page through a sign-in automatically.** `account.ts`

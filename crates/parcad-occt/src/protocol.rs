@@ -1505,6 +1505,12 @@ pub struct BodyFit {
     pub contact_patches: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_center_mm: Option<[f64; 3]>,
+    /// The nearest the two come where they do not touch, and a point on
+    /// `a`, then one on `b`, it is between. See [`FitReport::gap_mm`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_at_mm: Option<[[f64; 3]; 2]>,
     /// Present instead of the measured figures for a pair [`Exactly`] left
     /// out: certainly clear, by at least this much.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1526,6 +1532,8 @@ impl BodyFit {
             contact_mm2: None,
             contact_patches: None,
             contact_center_mm: None,
+            gap_mm: None,
+            gap_at_mm: None,
             clearance_at_least_mm: Some(mm),
         }
     }
@@ -1544,6 +1552,8 @@ impl BodyFit {
             contact_mm2: fit.contact_mm2,
             contact_patches: fit.contact_patches,
             contact_center_mm: fit.contact_center_mm,
+            gap_mm: fit.gap_mm,
+            gap_at_mm: fit.gap_at_mm,
             clearance_at_least_mm: None,
         }
     }
@@ -1684,6 +1694,14 @@ pub struct FitReport {
     /// The area-weighted centre of the contact. Absent unless they touch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_center_mm: Option<[f64; 3]>,
+    /// The nearest the two come where they do not touch, mm: between two
+    /// faces that look at each other across open space, a lid's lip and the
+    /// wall it drops inside. Absent unless they touch and such faces exist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_mm: Option<f64>,
+    /// A point on the part, then one on the reference, that gap is between.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_at_mm: Option<[[f64; 3]; 2]>,
     pub part_bounds: [[f64; 3]; 2],
     pub reference_bounds: [[f64; 3]; 2],
 }
@@ -2066,6 +2084,8 @@ mod tests {
             contact_mm2: None,
             contact_patches: None,
             contact_center_mm: None,
+            gap_mm: None,
+            gap_at_mm: None,
             part_bounds: [[0.0; 3]; 2],
             reference_bounds: [[0.0; 3]; 2],
         })

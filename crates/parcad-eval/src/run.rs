@@ -207,6 +207,7 @@ fn expect_of(f: &parcad_occt::BodyFit) -> BetweenExpect {
         depth_mm: f.depth_mm,
         contact_mm2: f.contact_mm2,
         contact_patches: f.contact_patches,
+        gap_mm: f.gap_mm,
     }
 }
 

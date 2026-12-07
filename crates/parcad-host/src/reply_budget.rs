@@ -720,6 +720,8 @@ mod tests {
                         contact_mm2: (verdict == "touching").then_some(12.5),
                         contact_patches: (verdict == "touching").then_some(1),
                         contact_center_mm: None,
+                        gap_mm: None,
+                        gap_at_mm: None,
                         part_bounds: [[0.0; 3]; 2],
                         reference_bounds: [[0.0; 3]; 2],
                     }));

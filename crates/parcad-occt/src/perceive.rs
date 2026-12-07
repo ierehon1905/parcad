@@ -294,6 +294,121 @@ pub fn contact_between(a: &Shape, b: &Shape) -> (f64, usize, DVec3) {
     }
 }
 
+/// Nearer than this, two faces are in contact and no gap.
+const CONTACT_MM: f64 = 1e-6;
+
+/// The cosine past which a face looks across a gap: a wall square to the gap
+/// is 1, and a face the gap only passes the edge of is 0.
+const FACING: f64 = 0.1;
+
+/// Farther apart than this, two faces are not a fit: a seat's far wall, a
+/// leg's other side. What bounds the search, and keeps those out of a reply.
+pub const SEATED_REACH_MM: f64 = 5.0;
+
+/// What a search for the gap may cost, a pair of elementary faces being 1
+/// and a pair with any other surface [`CURVED_COST`]: a twisted pot on a
+/// dish of bumps was 755 distances and 2.2 s, beside 0.09 s for everything
+/// else about the pair.
+pub const SEATED_SEARCH_COST: usize = 400;
+
+/// A distance to a B-spline is a search; between elementary faces it is a
+/// closed form, 0.4 ms against 3.
+const CURVED_COST: usize = 8;
+
+/// The cosine past which a contact holds a gap: closing the gap would push
+/// the two together where they already rest, within 60° of square to it.
+const HELD: f64 = 0.5;
+
+/// How far apart two touching bodies are beside where they touch, and a
+/// point on each: the least distance between a face of `a` and a face of `b`
+/// that look at each other across open space and that no contact holds
+/// apart. `None` when no two faces do within [`SEATED_REACH_MM`], and where
+/// the search would cost over [`SEATED_SEARCH_COST`].
+///
+/// A lid seated on a rim touches it, and what decides how it fits is beside
+/// that contact, lip to wall. A pot standing on feet 2 mm over its tray is
+/// held there by the feet, and is no play: docs/PERCEPTION.md §36.
+pub fn gap_beside_contact(a: &Shape, b: &Shape) -> Option<(f64, DVec3, DVec3)> {
+    type Face = opencascade::primitives::Face;
+    let boxed = |s: &Shape| -> Vec<(Face, Shape, (DVec3, DVec3), bool)> {
+        s.faces()
+            .zip(s.faces())
+            .filter_map(|(face, again)| {
+                let skin = Shape::from(again);
+                let bounds = skin.bounds_enclosing()?;
+                let analytic = skin.is_analytic();
+                Some((face, skin, bounds, analytic))
+            })
+            .collect()
+    };
+    let (of_a, of_b) = (boxed(a), boxed(b));
+    // Nearest boxes first: two walls a gap apart have boxes that far apart,
+    // so the first gap found leaves out every pair whose boxes are farther.
+    let mut near: Vec<(f64, usize, usize)> = Vec::new();
+    for (i, (_, _, box_a, _)) in of_a.iter().enumerate() {
+        for (j, (_, _, box_b, _)) in of_b.iter().enumerate() {
+            let bound = crate::backend::box_gap(*box_a, *box_b);
+            if bound < SEATED_REACH_MM {
+                near.push((bound, i, j));
+            }
+        }
+    }
+    near.sort_by(|x, y| x.0.total_cmp(&y.0));
+
+    let outward = |face: &Face, at: DVec3| face.normal_at(at).try_normalize();
+    // `a`'s outward normal wherever a face of it is seated on a face of `b`.
+    let mut seats: Vec<DVec3> = Vec::new();
+    let mut open: Vec<(f64, DVec3, DVec3)> = Vec::new();
+    let meeting = near.partition_point(|(bound, _, _)| *bound <= 0.0);
+    let cost = |i: usize, j: usize| if of_a[i].3 && of_b[j].3 { 1 } else { CURVED_COST };
+    // Every pair whose boxes meet is measured, so their cost is known now.
+    if near[..meeting].iter().map(|&(_, i, j)| cost(i, j)).sum::<usize>() > SEATED_SEARCH_COST {
+        return None;
+    }
+    let spent = std::cell::Cell::new(0usize);
+    let measured = |i: usize, j: usize| {
+        spent.set(spent.get() + cost(i, j));
+        let ((face_a, skin_a, _, _), (face_b, skin_b, _, _)) = (&of_a[i], &of_b[j]);
+        let (gap, on_a, on_b) = skin_a.least_distance_to(skin_b)?;
+        Some((gap, on_a, on_b, outward(face_a, on_a)?, outward(face_b, on_b)?))
+    };
+    let looks_across = |gap: f64, on_a: DVec3, on_b: DVec3, out_a: DVec3, out_b: DVec3| {
+        let across = (on_b - on_a) / gap;
+        out_a.dot(across) > FACING && out_b.dot(-across) > FACING
+    };
+    // Every contact is between faces whose boxes meet, so all of them are
+    // known before any gap is held against them.
+    for &(_, i, j) in &near[..meeting] {
+        let Some((gap, on_a, on_b, out_a, out_b)) = measured(i, j) else { continue };
+        if gap <= CONTACT_MM {
+            if out_a.dot(out_b) < -1.0 + FACING {
+                seats.push(out_a);
+            }
+        } else if gap < SEATED_REACH_MM && looks_across(gap, on_a, on_b, out_a, out_b) {
+            open.push((gap, on_a, on_b));
+        }
+    }
+    let held = |gap: f64, on_a: DVec3, on_b: DVec3| seats.iter().any(|seat| seat.dot((on_b - on_a) / gap) > HELD);
+    let mut least = open
+        .into_iter()
+        .filter(|(gap, on_a, on_b)| !held(*gap, *on_a, *on_b))
+        .min_by(|x, y| x.0.total_cmp(&y.0));
+    for &(bound, i, j) in &near[meeting..] {
+        let reach = least.map_or(SEATED_REACH_MM, |(gap, _, _)| gap);
+        if bound >= reach {
+            break;
+        }
+        if spent.get() >= SEATED_SEARCH_COST {
+            return None;
+        }
+        let Some((gap, on_a, on_b, out_a, out_b)) = measured(i, j) else { continue };
+        if gap > CONTACT_MM && gap < reach && looks_across(gap, on_a, on_b, out_a, out_b) && !held(gap, on_a, on_b) {
+            least = Some((gap, on_a, on_b));
+        }
+    }
+    least
+}
+
 /// How many separate patches these faces make: two that share an edge are one
 /// patch, so a lid seated on one face is 1 and a lid on two bosses is 2.
 fn patches(shape: &Shape) -> usize {

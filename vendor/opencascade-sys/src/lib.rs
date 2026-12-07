@@ -616,6 +616,9 @@ pub mod ffi {
         // Whether any face lies on a surface derived from another — added for
         // parcad, see PARCAD-CHANGES.md.
         pub fn Shape_has_derived_surfaces(shape: &TopoDS_Shape) -> bool;
+        // Whether every face lies on an elementary surface — added for
+        // parcad, see PARCAD-CHANGES.md.
+        pub fn Shape_is_analytic(shape: &TopoDS_Shape) -> bool;
         // Healing of stale seam representations — added for parcad, see
         // PARCAD-CHANGES.md.
         pub fn Shape_drop_unused_seam_pcurves(shape: &TopoDS_Shape) -> i32;

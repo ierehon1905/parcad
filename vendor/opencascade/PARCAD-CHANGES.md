@@ -217,6 +217,11 @@ integrates adaptively, to 1e-5, through `BRepGProp_SurfaceProperties_eps`.
 `Shape_has_derived_surfaces`: whether the integrals above can be trusted on
 this shape. See opencascade-sys's PARCAD-CHANGES.md.
 
+## `Shape::is_analytic`
+
+`Shape_is_analytic`: whether every face is a plane, cylinder, cone, sphere or
+torus. See opencascade-sys's PARCAD-CHANGES.md.
+
 ## `Shape::surface_properties`
 
 `BRepGProp::SurfaceProperties` with its centre of mass, over a whole shape

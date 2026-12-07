@@ -58,6 +58,10 @@ name = "split_survey"
 required-features = ["kernel"]
 
 [[example]]
+name = "seated_gaps"
+required-features = ["kernel"]
+
+[[example]]
 name = "edge_continuity"
 required-features = ["kernel"]
 

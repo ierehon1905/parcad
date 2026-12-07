@@ -966,7 +966,8 @@ function readmeFor(path: string, source: string): string {
         const patches = pair.contact_patches ?? 0;
         return (
           `- ${pair.a} and ${pair.b}: touching over ${fmt(pair.contact_mm2)} mm² ` +
-          `in ${patches} ${patches === 1 ? "patch" : "patches"}`
+          `in ${patches} ${patches === 1 ? "patch" : "patches"}` +
+          (pair.gap_mm !== undefined ? `, ${fmt(pair.gap_mm)} mm apart beside it` : "")
         );
       }
       const by =

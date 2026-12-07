@@ -783,10 +783,15 @@ fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> 
         Some(want) => fit.contact_mm2.is_some_and(|area| area >= want),
         None => true,
     };
+    let asks_gap = check.gap_at_least.is_some() || check.gap_at_most.is_some();
+    let gap_held = |fit: &BodyFit| match fit.gap_mm {
+        Some(gap) => check.gap_at_least.is_none_or(|least| gap >= least) && check.gap_at_most.is_none_or(|most| gap <= most),
+        None => !asks_gap,
+    };
     let holds = match kind {
         CheckKind::Clear => fit.verdict == "clear" && fit.clearance_mm.unwrap_or(0.0) >= least,
         CheckKind::Interferes => fit.verdict == "interfering" && fit.interference_mm3 >= least && deep_enough(fit),
-        CheckKind::Touching => fit.verdict == "touching" && wide_enough(fit),
+        CheckKind::Touching => fit.verdict == "touching" && wide_enough(fit) && gap_held(fit),
         _ => unreachable!("not a pair check"),
     };
     if holds {
@@ -808,6 +813,15 @@ fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> 
             if fit.verdict == "interfering" {
                 f.measured_mm3 = Some(fit.interference_mm3);
                 f.measured = Some(serde_json::json!(fit.verdict));
+            } else if kind == CheckKind::Touching && fit.verdict == "touching" && wide_enough(fit) {
+                // The contact held, so the gap beside it is what failed.
+                f.measured_mm = fit.gap_mm;
+                f.measured = Some(serde_json::json!(match fit.gap_mm {
+                    Some(gap) => format!("touching, {gap} mm apart beside the contact"),
+                    None => "touching, and no gap was found beside the contact: no faces of the two look at each other within 5 mm".to_owned(),
+                }));
+                f.at = fit.gap_at_mm;
+                return Some(f);
             } else if kind == CheckKind::Touching && fit.verdict == "touching" {
                 f.measured_mm2 = fit.contact_mm2;
                 f.measured = Some(serde_json::json!(format!(
@@ -968,6 +982,8 @@ pub(crate) mod tests {
             contact_mm2: None,
             contact_patches: None,
             contact_center_mm: None,
+            gap_mm: None,
+            gap_at_mm: None,
             clearance_at_least_mm: None,
         }]);
         let report = judged(&doc, &snapshot, &mut no_wall).unwrap();
@@ -1005,6 +1021,8 @@ pub(crate) mod tests {
             contact_mm2: None,
             contact_patches: None,
             contact_center_mm: None,
+            gap_mm: None,
+            gap_at_mm: None,
             clearance_at_least_mm: None,
         }]);
         let report = judged(&doc, &bite, &mut no_wall).unwrap();
@@ -1034,6 +1052,8 @@ pub(crate) mod tests {
             contact_mm2: None,
             contact_patches: None,
             contact_center_mm: None,
+            gap_mm: None,
+            gap_at_mm: None,
             clearance_at_least_mm: None,
         }]);
         let catch = doc(serde_json::json!([
@@ -1059,6 +1079,8 @@ pub(crate) mod tests {
             contact_mm2: Some(0.0),
             contact_patches: Some(0),
             contact_center_mm: Some([45.0, 0.0, 12.32]),
+            gap_mm: None,
+            gap_at_mm: None,
             clearance_at_least_mm: None,
         }]);
         let seat = doc(serde_json::json!([{ "touching": ["coin", "arm"], "contactAtLeast": 500 }]));
@@ -1066,6 +1088,48 @@ pub(crate) mod tests {
         assert_eq!(report.verdict, "failed");
         assert_eq!(report.failed[0].measured_mm2, Some(0.0));
         assert_eq!(report.failed[0].measured, Some(serde_json::json!("touching over 0 mm² in 0 patch(es)")));
+    }
+
+    /// A lid seated on its box touches it whether its lip is 0.3 mm from the
+    /// wall or 2: the gap beside the contact is what a seated fit is held to.
+    #[test]
+    fn a_seated_fit_is_judged_on_the_gap_beside_its_contact() {
+        let seated = |gap_mm: Option<f64>| {
+            snapshot(vec![BodyFit {
+                a: "base".into(),
+                b: "lid".into(),
+                verdict: "touching".into(),
+                interference_mm3: 0.0,
+                clearance_mm: Some(0.0),
+                closest_mm: Some([[-30.0, -20.0, 20.0], [-30.0, -20.0, 20.0]]),
+                depth_mm: None,
+                deepest_mm: None,
+                contact_mm2: Some(384.0),
+                contact_patches: Some(1),
+                contact_center_mm: Some([0.0, 0.0, 20.0]),
+                gap_mm,
+                gap_at_mm: gap_mm.map(|gap| [[28.0, 0.0, 18.0], [28.0 - gap, 0.0, 18.0]]),
+                clearance_at_least_mm: None,
+            }])
+        };
+        let fit = doc(serde_json::json!([
+            { "touching": ["lid", "base"], "contactAtLeast": 380, "gapAtLeast": 0.2, "gapAtMost": 0.5 }
+        ]));
+        assert_eq!(judged(&fit, &seated(Some(0.3)), &mut no_wall).unwrap().verdict, "passed");
+
+        let loose = judged(&fit, &seated(Some(2.0)), &mut no_wall).unwrap();
+        assert_eq!(loose.verdict, "failed");
+        assert_eq!(loose.failed[0].measured_mm, Some(2.0));
+        assert_eq!(loose.failed[0].measured, Some(serde_json::json!("touching, 2 mm apart beside the contact")));
+        assert_eq!(loose.failed[0].at, Some([[28.0, 0.0, 18.0], [26.0, 0.0, 18.0]]));
+
+        let none = judged(&fit, &seated(None), &mut no_wall).unwrap();
+        assert_eq!(none.verdict, "failed");
+        assert!(none.failed[0].measured.as_ref().unwrap().as_str().unwrap().contains("no gap was found beside the contact"));
+
+        // With no gap asked, a seat with none beside it still holds.
+        let seat = doc(serde_json::json!([{ "touching": ["lid", "base"], "contactAtLeast": 380 }]));
+        assert_eq!(judged(&seat, &seated(None), &mut no_wall).unwrap().verdict, "passed");
     }
 
     /// The bench's plate, misread: one Ø12 hole where four Ø6 were asked, and

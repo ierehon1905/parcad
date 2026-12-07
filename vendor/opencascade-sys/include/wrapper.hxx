@@ -3032,6 +3032,20 @@ inline bool Shape_has_derived_surfaces(const TopoDS_Shape &shape) {
   return false;
 }
 
+// Whether every face of `shape` lies on a plane, cylinder, cone, sphere or
+// torus: the surfaces whose extrema are closed forms. Added for parcad.
+inline bool Shape_is_analytic(const TopoDS_Shape &shape) {
+  for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+    const BRepAdaptor_Surface surface(TopoDS::Face(f.Current()), false);
+    const GeomAbs_SurfaceType type = surface.GetType();
+    if (type != GeomAbs_Plane && type != GeomAbs_Cylinder && type != GeomAbs_Cone && type != GeomAbs_Sphere &&
+        type != GeomAbs_Torus) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // What each face of `shape` *is*, without its boundary or pole grid, listed in
 // the traversal the mesher numbers faces by: every solid of a compound, and a
 // shell's or a loose face's too, so position in the list is the face number a

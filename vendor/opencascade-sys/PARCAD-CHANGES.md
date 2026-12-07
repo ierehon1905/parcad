@@ -217,6 +217,14 @@ none does: over 169 corpus and seed parts the integral matched the mesh to its
 chord error on every other part, and read three of the seven parts with such a
 face 4.6 %, 18.7 % and 72 % wrong.
 
+## Added: `Shape_is_analytic`
+
+Whether every face of a shape lies on one of the five elementary surfaces.
+parcad measures the gap beside a contact face pair by face pair, and a pair
+with a B-spline in it costs several times one without: a twisted pot on a dish
+of bumps was 755 distances and 2.2 s. The search weighs each pair by this
+before it starts, and gives up on one it cannot afford.
+
 ## Added: ray casting, point classification and exact bounds
 
 The three primitives parcad's perception runs on once the exact kernel is the

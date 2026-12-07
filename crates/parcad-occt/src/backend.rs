@@ -3459,7 +3459,7 @@ pub fn clear_by_at_least(first: (&Shape, &Outline), second: (&Shape, &Outline)) 
 const CLASSIFY_TOLERANCE_MM: f64 = 1e-7;
 
 /// The least distance between a point of one box and a point of the other.
-fn box_gap((a0, a1): (DVec3, DVec3), (b0, b1): (DVec3, DVec3)) -> f64 {
+pub(crate) fn box_gap((a0, a1): (DVec3, DVec3), (b0, b1): (DVec3, DVec3)) -> f64 {
     (b0 - a1).max(a0 - b1).max(DVec3::ZERO).length()
 }
 
@@ -3494,6 +3494,8 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
             contact_mm2: None,
             contact_patches: None,
             contact_center_mm: None,
+            gap_mm: None,
+            gap_at_mm: None,
             part_bounds: [p0.to_array(), p1.to_array()],
             reference_bounds: [r0.to_array(), r1.to_array()],
         });
@@ -3543,12 +3545,14 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
         }
         _ => (None, None),
     };
-    let contact = match verdict {
+    let (contact, gap) = match verdict {
         "touching" => {
             breadcrumb("measuring where the two touch");
-            Some(crate::perceive::contact_between(part, other))
+            let contact = crate::perceive::contact_between(part, other);
+            breadcrumb("measuring the gap beside the contact");
+            (Some(contact), crate::perceive::gap_beside_contact(part, other))
         }
-        _ => None,
+        _ => (None, None),
     };
     Ok(crate::protocol::FitReport {
         verdict: verdict.to_owned(),
@@ -3560,6 +3564,8 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
         contact_mm2: contact.map(|(area, _, _)| area),
         contact_patches: contact.map(|(_, patches, _)| patches),
         contact_center_mm: contact.map(|(_, _, centre)| centre.to_array()),
+        gap_mm: gap.map(|(mm, _, _)| mm),
+        gap_at_mm: gap.map(|(_, on_part, on_other)| [on_part.to_array(), on_other.to_array()]),
         part_bounds: [p0.to_array(), p1.to_array()],
         reference_bounds: [r0.to_array(), r1.to_array()],
     })
@@ -7444,6 +7450,66 @@ mod tests {
         assert_eq!(fit.verdict, "touching");
         assert!((fit.contact_mm2.unwrap() - 50.0).abs() < 1e-6, "{fit:?}");
         assert_eq!(fit.contact_patches, Some(2));
+    }
+
+    /// A lid seated on a rim touches it, and how it fits is beside that
+    /// contact: the lip to the wall. A box on a plate has no such gap.
+    #[test]
+    fn a_seated_lid_says_how_far_its_lip_is_from_the_wall() {
+        let doc = |json: serde_json::Value| -> Doc { serde_json::from_value(json).unwrap() };
+        // 60 × 40 × 20 outside, a 56 × 36 pocket from z = 2 up through the top.
+        let base = doc(serde_json::json!({"units":"mm","root":4,"nodes":[
+            {"op":"cuboid","size":{"x":60,"y":40,"z":20}},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":10}},
+            {"op":"cuboid","size":{"x":56,"y":36,"z":20}},
+            {"op":"translate","child":2,"by":{"x":0,"y":0,"z":12}},
+            {"op":"difference","base":1,"tools":[3],"blend":0}
+        ]}));
+        // A plate resting on the rim at z = 20, and a lip 0.3 mm inside the
+        // pocket along x and 0.5 mm along y, hanging 4 mm under it.
+        let lid = |lip_x: f64, lip_y: f64| {
+            doc(serde_json::json!({"units":"mm","root":4,"nodes":[
+                {"op":"cuboid","size":{"x":60,"y":40,"z":3}},
+                {"op":"translate","child":0,"by":{"x":0,"y":0,"z":21.5}},
+                {"op":"cuboid","size":{"x":lip_x,"y":lip_y,"z":4}},
+                {"op":"translate","child":2,"by":{"x":0,"y":0,"z":18}},
+                {"op":"union","children":[1,3],"blend":0}
+            ]}))
+        };
+        let base = build(&base).unwrap();
+        let fit = fit_between(&base, &build(&lid(55.4, 35.0)).unwrap()).unwrap();
+        assert_eq!(fit.verdict, "touching");
+        let gap = fit.gap_mm.expect("a lip inside a pocket has a gap to the wall");
+        assert!((gap - 0.3).abs() < 1e-9, "{fit:?}");
+        let [on_base, on_lid] = fit.gap_at_mm.unwrap();
+        assert!((on_base[0].abs() - 28.0).abs() < 1e-9 && (on_lid[0].abs() - 27.7).abs() < 1e-9, "{fit:?}");
+
+        // No lip: the plate only rests, and nothing looks across a gap but
+        // the pocket's floor, 18 mm under the plate and no part of the fit.
+        let plate = doc(serde_json::json!({"units":"mm","root":1,"nodes":[
+            {"op":"cuboid","size":{"x":60,"y":40,"z":3}},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":21.5}}
+        ]}));
+        let rests = fit_between(&base, &build(&plate).unwrap()).unwrap();
+        assert_eq!(rests.verdict, "touching");
+        assert_eq!(rests.gap_mm, None, "{rests:?}");
+
+        // A lip standing on the pocket's floor holds the plate 1 mm over the
+        // rim: nothing can close that, and the lip's 0.3 mm is still the play.
+        let stands = doc(serde_json::json!({"units":"mm","root":4,"nodes":[
+            {"op":"cuboid","size":{"x":60,"y":40,"z":3}},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":22.5}},
+            {"op":"cuboid","size":{"x":55.4,"y":35.0,"z":19}},
+            {"op":"translate","child":2,"by":{"x":0,"y":0,"z":11.5}},
+            {"op":"union","children":[1,3],"blend":0}
+        ]}));
+        let stood = fit_between(&base, &build(&stands).unwrap()).unwrap();
+        assert_eq!(stood.verdict, "touching");
+        assert!((stood.gap_mm.unwrap() - 0.3).abs() < 1e-9, "{stood:?}");
+
+        // Two cubes face to face look at each other nowhere but the contact.
+        let seated = fit_between(&build(&cube_offset(0.0, 0.0, 0.0)).unwrap(), &build(&cube_offset(10.0, 0.0, 0.0)).unwrap()).unwrap();
+        assert_eq!((seated.verdict.as_str(), seated.gap_mm), ("touching", None));
     }
 
     /// The review's own worked example: a 5 mm cube sunk 0.4 mm into a plate.

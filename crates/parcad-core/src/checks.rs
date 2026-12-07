@@ -100,6 +100,13 @@ pub struct Check {
     /// a patch of a face; a corner graze is `touching` at 0 mm².
     #[serde(default, rename = "contactAtLeast", skip_serializing_if = "Option::is_none")]
     pub contact_at_least: Option<f64>,
+    /// For `touching`: the least and the most the two may be apart beside
+    /// their contact, mm, between faces that look at each other: a lid's lip
+    /// and the wall it drops inside. The slack of a seated fit.
+    #[serde(default, rename = "gapAtLeast", skip_serializing_if = "Option::is_none")]
+    pub gap_at_least: Option<f64>,
+    #[serde(default, rename = "gapAtMost", skip_serializing_if = "Option::is_none")]
+    pub gap_at_most: Option<f64>,
     /// For `wall`: tags whose surfaces are left out, and `feather` or `edge`
     /// to leave out that kind of thin reading — an intended knife edge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -341,7 +348,7 @@ pub const HEAD_KEYS: [&str; 14] = [
 ];
 
 /// Every key a check may carry: what the envelope names when one is unknown.
-pub const KEYS: [&str; 23] = [
+pub const KEYS: [&str; 25] = [
     "clear",
     "interferes",
     "touching",
@@ -361,6 +368,8 @@ pub const KEYS: [&str; 23] = [
     "atLeast",
     "deeperThan",
     "contactAtLeast",
+    "gapAtLeast",
+    "gapAtMost",
     "within",
     "ignore",
     "on",
@@ -528,6 +537,12 @@ impl Check {
                 }
                 if let Some(contact) = self.contact_at_least {
                     s.push_str(&format!(" contactAtLeast {contact}"));
+                }
+                if let Some(gap) = self.gap_at_least {
+                    s.push_str(&format!(" gapAtLeast {gap}"));
+                }
+                if let Some(gap) = self.gap_at_most {
+                    s.push_str(&format!(" gapAtMost {gap}"));
                 }
                 s
             }
@@ -775,6 +790,26 @@ impl Check {
                     "{at} ({}): contactAtLeast is the shared surface in mm², 0 or more, not {contact}",
                     self.sentence()
                 ));
+            }
+        }
+        for (key, gap) in [("gapAtLeast", self.gap_at_least), ("gapAtMost", self.gap_at_most)] {
+            let Some(gap) = gap else { continue };
+            if kind != CheckKind::Touching {
+                return Err(format!(
+                    "{at} ({}) has {key}, which only touching reads: the gap beside a contact. Two bodies that never touch are held apart by clear atLeast",
+                    self.sentence()
+                ));
+            }
+            if !(gap >= 0.0) || !gap.is_finite() {
+                return Err(format!(
+                    "{at} ({}): {key} is the gap beside the contact in mm, 0 or more, not {gap}",
+                    self.sentence()
+                ));
+            }
+        }
+        if let (Some(least), Some(most)) = (self.gap_at_least, self.gap_at_most) {
+            if least > most {
+                return Err(format!("{at} ({}): gapAtLeast {least} is above gapAtMost {most}", self.sentence()));
             }
         }
         if kind != CheckKind::Wall && (!self.ignore.is_empty() || !self.on.is_empty()) {
@@ -1099,6 +1134,18 @@ mod tests {
         assert!(also.validate(1, &bodies, &[], None).unwrap_err().contains("only touching reads"));
         assert_eq!(meant("depth"), Some("deeperThan"));
         assert_eq!(meant("contact_mm2"), Some("contactAtLeast"));
+    }
+
+    #[test]
+    fn a_gap_beside_a_contact_belongs_to_touching() {
+        let bodies = ["lid", "base"];
+        let seated = read(serde_json::json!({ "touching": ["lid", "base"], "gapAtLeast": 0.2, "gapAtMost": 0.5 }));
+        seated.validate(1, &bodies, &[], None).unwrap();
+        assert_eq!(seated.sentence(), "touching lid↔base gapAtLeast 0.2 gapAtMost 0.5");
+        let apart = read(serde_json::json!({ "clear": ["lid", "base"], "gapAtMost": 0.5 }));
+        assert!(apart.validate(1, &bodies, &[], None).unwrap_err().contains("only touching reads: the gap beside a contact"));
+        let crossed = read(serde_json::json!({ "touching": ["lid", "base"], "gapAtLeast": 0.5, "gapAtMost": 0.2 }));
+        assert!(crossed.validate(1, &bodies, &[], None).unwrap_err().contains("gapAtLeast 0.5 is above gapAtMost 0.2"));
     }
 
     /// A request's numbers, written as checks: what each says back, and the

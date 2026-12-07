@@ -764,6 +764,15 @@ pub struct BodyFit {
     /// a corner graze's is at the corner.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contact_center_mm: Option<[f64; 3]>,
+    /// The nearest the two come where they do not touch, mm: between faces
+    /// that look at each other across open space, such as a lid's lip and
+    /// the wall it drops inside. Present only when they touch and such faces
+    /// exist, and the number that says how loosely one sits in the other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_mm: Option<f64>,
+    /// A point on `a`, then one on `b`, that gap is between.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_at_mm: Option<[[f64; 3]; 2]>,
     /// In place of `clearance_mm` for a pair farther apart than the nearest
     /// ones, which alone are measured exactly: certainly clear, by at least
     /// this much. `bodies: [a, b]` measures it.
@@ -803,6 +812,8 @@ impl From<&parcad_occt::BodyFit> for BodyFit {
             contact_mm2: f.contact_mm2.map(round_mm),
             contact_patches: f.contact_patches,
             contact_center_mm: f.contact_center_mm.map(round_point),
+            gap_mm: f.gap_mm.map(round_mm),
+            gap_at_mm: f.gap_at_mm.map(|[a, b]| [round_point(a), round_point(b)]),
             // Down, so the figure stays a lower bound.
             clearance_at_least_mm: f.clearance_at_least_mm.map(|mm| (mm * 1e3).floor() / 1e3),
         }

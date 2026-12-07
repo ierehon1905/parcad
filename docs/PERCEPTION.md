@@ -2473,6 +2473,81 @@ in several bodies, and a model that is shown no instructions (§32).
 check on a later build. A wall is now under its minimum by what the reply
 shows.
 
+## 36. A lid that rests on its box — the gap beside the contact
+
+Two bodies that never touch have a clearance, and a reply has always carried
+it. A lid seated on a rim touches it: the pair is `touching`, `clearance_mm`
+is 0, and the contact is the rim. How loosely the lid sits is the distance
+from its lip to the wall it drops inside, and no field held it. Drawn 2 mm
+narrower, the lid rattles, and the verdict, the clearance and the contact all
+read the same.
+
+`gap_mm` on a `touching` pair is that distance, with `gap_at_mm` a point on
+each body: the least distance between a face of one and a face of the other
+that
+
+- **look at each other across open space** — each face's outward normal
+  points along the line between the two nearest points;
+- **are nearer than 5 mm** (`SEATED_REACH_MM`) — a pocket's floor 14 mm under
+  a lip is no part of a fit;
+- **no contact holds apart** — a pot standing on feet 2 mm over its tray
+  cannot come nearer, because closing that gap pushes the feet into the
+  tray. A gap whose direction is within 60° of pushing into a seat is left
+  out.
+
+A check holds it: `{ touching: ["lid", "base"], gapAtLeast: 0.2, gapAtMost:
+0.5 }`.
+
+The search measures face pairs, nearest boxes first, and stops at the first
+gap no nearer box can beat. A distance between elementary faces is a closed
+form, about 0.4 ms; one to a B-spline is a search, about 3. Each pair is
+weighed by that before the search starts (`SEATED_SEARCH_COST`), and a pair
+it cannot afford gets no `gap_mm`: a twisted pot on a dish of bumps was 755
+distances and 2.2 s beside 0.09 s for everything else about the pair, and is
+now given up at once.
+
+Over the 32 touching pairs of the corpus and the seed parts
+(`crates/parcad-occt/examples/seated_gaps.rs`), two have a gap, both in one
+seed part: the control box's plate 0.2 mm and its caps 0.5 mm inside the
+shell. The dearest search is 125 ms; the 24-body knob controller's 14
+contacts cost 0.1 s between them.
+
+Measured 2026-12-07, Haiku 5.5, four trials a round.
+
+Asked outright (`eval/field/how-loose-is-the-lid.md`: a lid whose lip
+corners stand 0.217 mm from the pocket's where the script says 0.3):
+
+| | right | calls to get there |
+|---|---|---|
+| before, both thinking arms | 7/8 | 2 to 3 |
+| with `gap_mm`, both arms and a round more | 12/12 | 1 |
+
+Before, a model rebuilt the lip as a body of its own, which never touches the
+base and so has a clearance, or probed for it. The number was reachable; it
+took a second design to reach.
+
+Not asked ("a box and a separate lid, with a lip so it stays put", no word
+about the fit):
+
+| | lid's gap held by a check | gap per side, mm |
+|---|---|---|
+| before | 0/4 | 0.3, 2.0, 0.2, 0.5 |
+| with `gap_mm` | 11/12 | 0.2 ten times, 0.25, 0.3 |
+
+The twelfth held its 0.25 mm for two builds, then redrew the lid the way it
+prints, lip up and through the base, to clear an overhang flag, and dropped
+the check with the pose. The qualifier is named once, in `evaluate_part`'s
+description; no trial read the docs for it.
+
+**What it cannot decide.** Which gap is right: 0.2 mm is a snug lid on one
+printer and a stuck one on another. Two faces of one pair that touch at one
+place and stand apart at another, a pin tangent to its hole, read as a
+contact and no gap. And a pair given up for cost says nothing where a number
+may exist.
+
+**Not measured:** a model shown no instructions (§32), Sonnet, and a part of
+more than two bodies.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and
