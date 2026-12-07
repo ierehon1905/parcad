@@ -47,16 +47,20 @@ const NO_BRIEF: &str = "none: this script has no brief(), so its size and volume
                         \"that's too big\" on build one instead of in a later turn; POCKETS and \
                         BEDS in read_docs dsl have sizes to write there.";
 
+/// The same place when a `size` check already states the size: no nudge.
+const NO_BRIEF_SIZE_CHECKED: &str = "none: this script has no brief(); its `size` check is what the size is measured against.";
+
 impl BriefReport {
     /// Whether the part misses what it was declared for.
     pub fn failing(&self) -> bool {
         self.verdict.starts_with("over")
     }
 
-    /// The reply for a script that carries no brief.
-    pub fn none() -> Self {
+    /// The reply for a script that carries no brief, and whether one of its
+    /// checks is a `size`.
+    pub fn none(size_checked: bool) -> Self {
         Self {
-            verdict: NO_BRIEF.to_string(),
+            verdict: if size_checked { NO_BRIEF_SIZE_CHECKED } else { NO_BRIEF }.to_string(),
             envelope: None,
             budget_cm3: None,
             printer: None,
@@ -266,9 +270,12 @@ mod tests {
 
     #[test]
     fn no_brief_is_a_sentence_rather_than_a_missing_key() {
-        let none = BriefReport::none();
+        let none = BriefReport::none(false);
         assert!(!none.failing());
         assert!(none.verdict.contains("measured against nothing"));
         assert!(none.verdict.contains("brief({ envelope:"));
+        let checked = BriefReport::none(true);
+        assert!(!checked.failing());
+        assert!(!checked.verdict.contains("against nothing"), "a size check is something to measure against");
     }
 }

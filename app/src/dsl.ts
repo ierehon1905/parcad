@@ -271,7 +271,8 @@ export function __parcadTreatmentSource<T>(source: SourceLocation, run: () => T)
  *
  * @remarks
  * Every reply carries a `brief` key — with none declared it says the part's
- * size and volume are measured against nothing, which is the whole nudge.
+ * size and volume are measured against nothing, which is the whole nudge;
+ * a script with a `size` check is told that check holds the size instead.
  * A brief is a sentence in the place a reader meets first, never a door.
  *
  * The coin-holder session (docs/COIN_HOLDER_REVIEW.md, Appendix C §1) built

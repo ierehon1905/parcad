@@ -1407,7 +1407,7 @@ fn judged_checks(
 fn brief_of(doc: &Doc, snapshot: &EvaluationSnapshot) -> Option<parcad_evaluation::BriefReport> {
     (snapshot.kind != "surface").then(|| match &doc.brief {
         Some(brief) => parcad_evaluation::brief::judge(brief, snapshot.size, snapshot.volume_mm3, &snapshot.prints_on),
-        None => parcad_evaluation::BriefReport::none(),
+        None => parcad_evaluation::BriefReport::none(doc.checks.iter().any(|check| check.size.is_some())),
     })
 }
 
@@ -3049,7 +3049,7 @@ pub(crate) mod tests {
         assert_eq!(open.pass(None, "export_part").unwrap(), None);
         assert_eq!(open.pass(Some("unneeded"), "export_part").unwrap(), None, "a reason nothing needs is not echoed");
         assert_eq!(Door::default().pass(None, "export_part").unwrap(), None, "a part with no checks has no door");
-        let mut over = parcad_evaluation::BriefReport::none();
+        let mut over = parcad_evaluation::BriefReport::none(false);
         over.verdict = "over: 110 mm along x against a 95 mm envelope".into();
         assert!(over.failing());
         let briefed = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: Some(over), print_check: None }, measuring: Vec::new() };

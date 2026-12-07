@@ -1512,6 +1512,8 @@ the shape of it:
   size and volume are measured against nothing, and what to write. That line
   is the whole nudge — a model reads it on the first build of the first turn,
   while the requirement it has just been given is still in front of it.
+  A script with a `size` check gets a shorter line, that the check is what
+  the size is measured against (§34).
 - **It is never a door.** `checks` refuse an export; a brief does not. A part
   is over its envelope for most of the time it is being designed, and a door
   there would only teach an author to leave the brief out.
@@ -2375,6 +2377,44 @@ it ("chat/bracket-view") leave it in the account, and later trials then read
 a list full of copies and save more: the same server went from 8/8 on a fresh
 account to 2/8 on one eight trials old. It looked like the new sentence's
 doing until the account was emptied.
+
+## 34. The space a part goes into — stated already, and twice
+
+The brief was added because a session built five designs against "pocket"
+and nothing compared a build to it (§21). The open question was whether a
+model writes that space down before its first build, or needs a rule saying
+so.
+
+It writes it down. `eval/field/the-tray-and-its-slot.md` asks for a tray for
+three coins that slides into a slot of 90 × 32 × 6 mm and leaves the tray's
+size open. Haiku 5.5, four trials in each thinking arm, with the server's
+instructions and behind `field/no-instructions.py`, on 0.0.40:
+
+| | slot in the first build's script | as `brief({ envelope })` | as `size: { max }` | final tray fits |
+|---|---|---|---|---|
+| with instructions | 8/8 | 6/8 | 7/8 | 8/8 |
+| without | 7/8 | 4/8 | 7/8 | 8/8 |
+
+Nine of the sixteen wrote the same box twice in one script, as a brief and
+as a check. A second task that names every dimension of the part as well as
+the slot got the slot stated in 11 of 16 first builds, three of them as a
+brief: with the part's own size fixed, `size: { is }` already says it.
+
+So no rule was added, and one sentence was wrong. A script with a `size`
+check and no brief was told its "size and volume are measured against
+nothing" under a `checks` verdict that had just passed that size. It is now
+told the check is what the size is measured against, in 88 characters for
+255. The nudge is unchanged for a script that states no size at all.
+
+Measured again on the changed host, same case and arms: the slot was in the
+first build 8/8 and 7/8, every final tray fits, and the builds per trial
+were 28 for 16 against 29. Briefs fell from 10 of 16 to 3 of 16 between the
+two runs, on first builds written before any reply is read and from
+descriptions that did not change: that is the spread of sixteen trials, and
+the reason this section counts the space stated rather than the carrier.
+
+**Not measured:** a space named in words and no numbers, which is what
+`POCKETS` is for and where the 2026-11 session went wrong.
 
 ## Suggested order
 
