@@ -642,10 +642,6 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
 
 ### Left from ParCAD web's sign-in (2026-12-06)
 
-- **The hosted box does not name its window yet.** `--window` is in main
-  (docs/PERCEPTION.md §33); mcp.parcad.dev tells its models where the user
-  opens a part only once a release carries it and the box's `.env` has
-  `PARCAD_WINDOW=https://parcad.dev/app`.
 - **Nothing drives the page through a sign-in automatically.** `account.ts`
   has its units and the edge its test against a real host; the whole path
   (site, edge, host) was walked by hand. A test of it needs the WebAssembly
