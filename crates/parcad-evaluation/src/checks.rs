@@ -827,6 +827,8 @@ fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> 
     Some(f)
 }
 
+/// A wall is under `min` by what the reply shows: a wall drawn at 2.4 mm is
+/// sampled a hair under it, and "2.4 against 2.4, failed" names no fix.
 fn judge_wall(
     check: &Check,
     wall: &mut dyn FnMut(f64) -> Result<ThicknessResult, String>,
@@ -846,7 +848,7 @@ fn judge_wall(
         !skip_kind(sample.kind)
             && !tagged(sample, &check.ignore)
             && (check.on.is_empty() || tagged(sample, &check.on))
-            && sample.thickness_mm < min
+            && round_mm(sample.thickness_mm) < min
     };
     let worst = result
         .thin_spots
@@ -1324,5 +1326,49 @@ pub(crate) mod tests {
         assert_eq!(measured, [Some(0.0), Some(0.5), Some(0.0), Some(0.5)]);
         assert_eq!(report.failed[0].surface_of.as_deref(), Some("cups"));
         assert_eq!(report.failed[1].check, "wall min 1 ignore feather");
+    }
+
+    #[test]
+    fn a_wall_drawn_at_its_minimum_passes() {
+        let doc = |min: f64| {
+            parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 0, "nodes": [
+                { "op": "cuboid", "size": { "x": 10, "y": 10, "z": 10 } }
+            ], "checks": [{ "wall": { "min": min } }] }))
+            .unwrap()
+        };
+        let mut sweep = |_: f64| {
+            let at_the_limit = ThicknessSample {
+                thickness_mm: 2.399_999_6,
+                at: [0.0; 3],
+                opposite: [0.0, 0.0, 2.4],
+                inward: [0.0, 0.0, 1.0],
+                tags: Vec::new(),
+                opposite_tags: Vec::new(),
+                body: None,
+                kind: ThinKind::Wall,
+                wedge_deg: None,
+                surface: None,
+                opposite_surface: None,
+                faces: (0, 1),
+                samples: 1,
+                extent_mm: None,
+                span: None,
+            };
+            Ok(ThicknessResult {
+                samples: 1,
+                discarded: 0,
+                min: Some(at_the_limit.clone()),
+                below_threshold: 1,
+                below_threshold_at_edges: 0,
+                thin_spots: vec![at_the_limit],
+                spacing_mm: 0.5,
+                edges_checked: 1,
+                face_pairs_checked: 1,
+                surfaces_skipped: Vec::new(),
+            })
+        };
+        assert_eq!(judged(&doc(2.4), &snapshot(Vec::new()), &mut sweep).unwrap().verdict, "passed");
+        let failed = judged(&doc(2.5), &snapshot(Vec::new()), &mut sweep).unwrap();
+        assert_eq!(failed.failed[0].measured_mm, Some(2.4));
     }
 }
