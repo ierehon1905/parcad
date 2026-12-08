@@ -16,6 +16,7 @@
 import { effect, signal } from "@preact/signals";
 
 import { applied, type Exchange, keptLog, restoredLog } from "./assistant-log";
+import { KEPT_WITH_IT as KEPT } from "./account";
 import * as backend from "./backend";
 import type { AssistantState } from "./backend";
 import * as engine from "./engine";
@@ -35,15 +36,16 @@ const last = (change: (exchange: Exchange) => Exchange) => {
   if (all.length > 0) exchanges.value = [...all.slice(0, -1), change(all[all.length - 1])];
 };
 
-/** Where this browser keeps the requests made here, and for whom. */
-const KEPT = "parcad.assistant";
+/** Whose requests this browser is keeping; null keeps none. */
 let keptFor: string | null = null;
 
 /** Bring back what this person asked here before the page was loaded again. Anybody else's is dropped. */
 async function restore() {
-  if (typeof localStorage === "undefined") return;
-  const who = (await backend.accountDoor?.who().catch(() => null)) ?? null;
-  const before = who === null ? [] : restoredLog(localStorage.getItem(KEPT), who);
+  const door = backend.accountDoor;
+  if (typeof localStorage === "undefined" || !door?.signedIn) return;
+  // A sign-in that carries no address is still one person's until it ends, which empties what was kept with it.
+  const who = (await door.who().catch(() => null)) ?? "the account signed in";
+  const before = restoredLog(localStorage.getItem(KEPT), who);
   if (before.length === 0) localStorage.removeItem(KEPT);
   else if (exchanges.peek().length === 0) exchanges.value = before;
   keptFor = who;
@@ -120,10 +122,7 @@ export function stop() {
 
 /** Ask the host whether it has an assistant, and pick up a job this account left running. */
 export function watch() {
-  backend.accountDoor?.onEnded(() => {
-    keptFor = null;
-    if (typeof localStorage !== "undefined") localStorage.removeItem(KEPT);
-  });
+  backend.accountDoor?.onEnded(() => (keptFor = null));
   void restore()
     .then(refresh)
     .then(() => {

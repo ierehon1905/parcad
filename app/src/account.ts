@@ -68,6 +68,8 @@ export interface Account {
 export class SignInEnded extends Error {}
 
 const KEPT = "parcad.account";
+/** What else this browser keeps for the person signed in, and forgets with the sign-in: the conversation with the assistant (assistant.ts). */
+export const KEPT_WITH_IT = "parcad.assistant";
 const CLIENT = "parcad.account.client";
 const PENDING = "parcad.account.signing-in";
 const CARRIED = "parcad.account.carried";
@@ -235,6 +237,7 @@ function account(server: string, env: Browser, arrived: Promise<void>): Account 
 
   const end = (reason: string): SignInEnded => {
     env.kept.removeItem(KEPT);
+    env.kept.removeItem(KEPT_WITH_IT);
     ended = new SignInEnded(reason);
     for (const listener of listeners.splice(0)) listener();
     return ended;
@@ -332,6 +335,7 @@ function account(server: string, env: Browser, arrived: Promise<void>): Account 
     async signOut() {
       const now = read<Kept>(env.kept, KEPT);
       env.kept.removeItem(KEPT);
+      env.kept.removeItem(KEPT_WITH_IT);
       const token = now?.refresh ?? now?.access;
       // The server forgets the sign-in too (RFC 7009); a page that cannot reach it is signed out here all the same.
       if (now?.revocation && token) {
