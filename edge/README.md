@@ -152,3 +152,20 @@ Each of these steps belongs to the operator:
 5. **The host.** Start it with
    `--edge-key FILE --edge-origin https://origin.parcad.dev`.
 6. **Deploy.** `bun x wrangler deploy --env production`.
+
+## A notice to account holders
+
+`/privacy` promises an email before a material change to how account data is
+used. `src/mail.ts` draws one in the sign-in pages' look (`noticeMail`, beside
+the sign-in code's `codeMail`), `notices/` keeps each notice that was sent, as
+data, and `tools/send-notice.ts` sends one through Resend, a message a person:
+
+```bash
+bun tools/send-notice.ts notices/2026-12-08-assistant.ts used --preview used.html   # the page a mail client draws
+RESEND_API_KEY=… bun tools/send-notice.ts notices/2026-12-08-assistant.ts used --to used.txt --send
+```
+
+Without `--send` nothing leaves, and an address is never printed. A notice may
+have two forms: one for accounts that hold a part, with what the change offers
+them, and a shorter one for accounts that hold none. Which address is which is
+the operator's to work out, from the accounts table and the host.
