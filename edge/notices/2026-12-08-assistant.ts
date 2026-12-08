@@ -17,8 +17,8 @@ export const used: Notice = {
   detail: {
     heading: "What it changes for your data",
     points: [
-      "What you type there, with the scripts and measurements of the parts the assistant reads and builds for it, goes to Anthropic (USA), whose model writes the part. Anthropic is not given your email address.",
-      "A request stays in our server's memory for about an hour and is never written to disk or to a log. We keep how much model use your account has had this week, as a sum of money.",
+      "What you type there, with the scripts and measurements of the parts the assistant reads and builds for it, goes to Anthropic (USA), whose model writes the part. Anthropic gets an id for your account, so that it can tell one account's requests from another's, and nothing else about you: not your email address.",
+      "A request stays in our server's memory for about an hour and is never written to disk or to a log. We keep how much model use your account has had this week, as a sum of money, and that id.",
       "If you never open the tab, nothing is sent. Your own AI client connected to ParCAD works as before.",
       "Where Anthropic does not offer its service, the tab is not available and nothing is sent.",
     ],
