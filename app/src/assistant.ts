@@ -1,0 +1,94 @@
+/**
+ * The host's own assistant, as the window keeps it: what it has left for this
+ * person, each request typed here, and what the model did about it, step by
+ * step, while the part appears in the view.
+ *
+ * The window draws none of the part itself. A job builds through the host's
+ * MCP tools as this account, the part it saves is opened in the live session,
+ * and the window follows that as it follows any agent (`engine.subscribeSession`).
+ * This module only starts a job, follows its events and stops it.
+ */
+
+import { signal } from "@preact/signals";
+
+import { applied, type Exchange } from "./assistant-log";
+import * as backend from "./backend";
+import type { AssistantState } from "./backend";
+import * as engine from "./engine";
+import * as S from "./state";
+
+/** The host's assistant as it last described itself: null where the host has none, undefined until it has answered. */
+export const state = signal<AssistantState | null | undefined>(undefined);
+/** Every request of this page's life, oldest first. */
+export const exchanges = signal<readonly Exchange[]>([]);
+/** The job being followed, while one is. */
+export const working = signal<string | undefined>(undefined);
+/** When the job being followed was asked for, to count its seconds from. */
+export const since = signal(0);
+
+const last = (change: (exchange: Exchange) => Exchange) => {
+  const all = exchanges.peek();
+  if (all.length > 0) exchanges.value = [...all.slice(0, -1), change(all[all.length - 1])];
+};
+
+async function refresh() {
+  state.value = await backend.assistant();
+}
+
+/** Follow `job` to its end, into the last exchange. */
+async function follow(job: string) {
+  working.value = job;
+  const giveUp = new AbortController();
+  try {
+    await backend.followAssistant(
+      job,
+      (event) => {
+        last((exchange) => applied(exchange, event));
+        // A part saved in the account is one more row of the list the sidebar keeps.
+        if (event.type === "tool_done" && event.ok) void engine.reloadProjects().catch(() => {});
+      },
+      giveUp.signal,
+    );
+  } catch (failed) {
+    last((exchange) => ({ ...exchange, doing: undefined, error: (failed as Error).message }));
+  } finally {
+    working.value = undefined;
+    void engine.reloadProjects().catch(() => {});
+    void engine.settleSaved().catch(() => {});
+    void refresh();
+  }
+}
+
+/** Ask for a part in words. The part on screen is saved first: the window moves to what the assistant builds. */
+export async function ask(prompt: string) {
+  if (working.peek() !== undefined) return;
+  if (S.isDirty.peek()) await engine.saveOpenPart();
+  since.value = Date.now();
+  exchanges.value = [...exchanges.peek(), { prompt, steps: [], text: "", doing: { label: "Starting" } }];
+  let job: string;
+  try {
+    job = await backend.askAssistant(prompt, S.openPath.peek());
+  } catch (failed) {
+    last((exchange) => ({ ...exchange, doing: undefined, error: (failed as Error).message }));
+    // A refusal is the allowance run out or the region closed, which the panel shows in place of the field.
+    void refresh();
+    return;
+  }
+  await follow(job);
+}
+
+export function stop() {
+  const job = working.peek();
+  if (job !== undefined) void backend.stopAssistant(job).catch(() => {});
+}
+
+/** Ask the host whether it has an assistant, and pick up a job this account left running. */
+export function watch() {
+  void refresh().then(() => {
+    const now = state.peek();
+    if (now?.state !== "ready" || !now.job || working.peek() !== undefined) return;
+    since.value = Date.now();
+    exchanges.value = [...exchanges.peek(), { prompt: "", steps: [], text: "" }];
+    void follow(now.job);
+  });
+}

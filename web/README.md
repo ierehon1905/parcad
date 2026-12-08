@@ -198,6 +198,23 @@ there and come back when the visitor signs out.
   open part first. `app/src/backend.ts` reads the sign-in once, as the page
   loads, and every call of that page goes to one host.
 
+- **A hosted server may have an assistant of its own**, and the window then
+  has an Assistant tab beside Code and Problems (`app/src/ui/assistant.tsx`):
+  a signed-in person types what they need, a model the server pays for builds
+  it through the same MCP tools any agent uses, as their account, and the part
+  appears in the view as each step saves it.
+  - The window asks its host (`GET assistant`, `backend.assistant`) and draws
+    the tab only where a host answers. The edge sends that route to the
+    assistant's service (`ASSISTANT`, edge/README.md); the desktop host, a
+    local `parcad serve` and a tab's own host have no such route.
+  - The window draws nothing of the part itself. A job saves the part and
+    opens it in the live session, which the window follows as it follows any
+    agent, and `engine.settleSaved` marks it saved once the editor holds what
+    the server wrote.
+  - What is left of the free allowance reads as parts. When it is used up, or
+    the assistant does not serve the person's region, the field is not drawn:
+    the reason is, with the address their own AI connects to.
+
 Deploy the edge before a site that signs in: an older edge answers
 `/mcp/api/…` with the host's 404. The site's address is in two places that
 must agree: `PARCAD_WEB_ORIGIN` and `PARCAD_WEB_BASE` when the site is built

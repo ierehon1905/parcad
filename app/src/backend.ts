@@ -22,7 +22,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-import { browser, signIn, signedIn, type Carried } from "./account";
+import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
 import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
 /**
@@ -520,6 +520,87 @@ export const partsAreFiles = !inPage;
 
 export function mcpStatus(): Promise<McpStatus> {
   return inTauri ? invoke<McpStatus>("mcp_status") : get<McpStatus>("mcp");
+}
+
+/**
+ * What the host's own assistant has for this person right now. `parts_left` is
+ * what remains of the free allowance, counted in parts and never in what a
+ * model charges by.
+ */
+export type AssistantState =
+  | { state: "ready"; parts_left: number; resets_at: string; job?: string }
+  | { state: "spent"; message: string; resets_at: string }
+  | { state: "unavailable"; message: string };
+
+/** One thing the assistant did or said while building, in the order it happened. */
+export type AssistantEvent =
+  | { type: "status"; text: string }
+  | { type: "thinking"; delta: string }
+  | { type: "text"; delta: string }
+  | { type: "writing"; name: string; label: string; chars: number }
+  | { type: "tool"; id: string; name: string; label: string }
+  | { type: "tool_done"; id: string; ok: boolean; summary: string }
+  | { type: "done"; result: { project: string | null; summary: string; check_first: string[]; seconds: number } }
+  | { type: "stopped" }
+  | { type: "error"; message: string };
+
+const ENDS = new Set<AssistantEvent["type"]>(["done", "stopped", "error"]);
+
+/**
+ * The assistant the host has of its own, or null where it has none.
+ *
+ * Asked of the host like every other capability, so the window draws the
+ * assistant wherever a host answers and nowhere else: a hosted ParCAD with
+ * the service behind it does, and the desktop host and a tab's own host have
+ * no such route. The desktop's IPC has no command to ask by.
+ */
+export async function assistant(): Promise<AssistantState | null> {
+  if (inTauri) return null;
+  try {
+    return await get<AssistantState>("assistant");
+  } catch {
+    return null;
+  }
+}
+
+/** Hand the assistant a request in words; `open` is the part on screen. Resolves to the job to follow. */
+export async function askAssistant(prompt: string, open: string | undefined): Promise<string> {
+  return (await post<{ id: string }>("assistant/jobs", { prompt, open })).id;
+}
+
+/**
+ * Every event of a job, from its first, until it ends. A connection that
+ * drops is opened again where it stopped; `signal` gives up on it.
+ */
+export async function followAssistant(job: string, onEvent: (event: AssistantEvent) => void, signal: AbortSignal): Promise<void> {
+  let seen = 0;
+  let ended = false;
+  for (let dropped = 0; !ended && !signal.aborted; ) {
+    try {
+      const response = await request(
+        `assistant/jobs/${encodeURIComponent(job)}/events?after=${seen}`,
+        { method: "GET", headers: { accept: "text/event-stream" }, signal },
+        "the assistant stopped answering",
+      );
+      if (!response.body) throw new TypeError("no stream");
+      await eachEvent(response.body, (data) => {
+        const event = JSON.parse(data) as AssistantEvent;
+        seen += 1;
+        dropped = 0;
+        ended ||= ENDS.has(event.type);
+        onEvent(event);
+      });
+    } catch (failed) {
+      // A refusal names its fix; only a connection that went away is worth opening again.
+      if (signal.aborted || !(failed instanceof TypeError) || ++dropped > 5) throw failed;
+    }
+    if (!ended) await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+/** Stop a job. What it saved before stays saved. */
+export async function stopAssistant(job: string): Promise<void> {
+  await send(`assistant/jobs/${encodeURIComponent(job)}`, { method: "DELETE" });
 }
 
 /** A release newer than the running app. */

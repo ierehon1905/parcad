@@ -574,8 +574,8 @@ export const browserAsked = signal(0);
 /** What the sidebar shows: the open part's bodies and features, or every part there is. */
 export const sidebarTab = signal<"part" | "parts">("part");
 
-/** What the editor pane shows: the source, or what is wrong with the part it builds. */
-export const editorTab = signal<"code" | "problems">("code");
+/** What the editor pane shows: the source, what is wrong with the part it builds, or the host's assistant. */
+export const editorTab = signal<"code" | "problems" | "assistant">("code");
 
 /** What the snapshot on screen does not say yet: measured after the part is drawn. */
 export const measuring = signal<readonly Pending[]>([]);

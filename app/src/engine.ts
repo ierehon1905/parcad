@@ -852,6 +852,21 @@ export async function openProject(path: string) {
 }
 
 /**
+ * Say the open part is saved when the host has just what the editor holds.
+ *
+ * An agent's edit_part writes the file and then lands in the editor as an
+ * edit, so the window would call text that is already on disk unsaved. The
+ * editor is never written to here: a keystroke since the edit leaves the
+ * part unsaved, as it is.
+ */
+export async function settleSaved() {
+  const path = S.openPath.peek();
+  if (!path) return;
+  const source = await backend.readProject(path);
+  if (S.openPath.peek() === path && S.editor().state.doc.toString() === source) S.savedSource.value = source;
+}
+
+/**
  * Write the part, and the two files that describe it, together.
  *
  * The description is built from the *measured* report rather than from the

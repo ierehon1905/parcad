@@ -9,11 +9,13 @@
 
 import { useEffect } from "preact/hooks";
 
+import * as assistant from "./assistant";
 import * as engine from "./engine";
 import { watchThumbnails } from "./thumbnails";
 import * as S from "./state";
+import { Assistant } from "./ui/assistant";
 import { Editor } from "./ui/editor";
-import { TabCount, Tabs } from "./ui/components/Tabs";
+import { type Tab, TabCount, Tabs } from "./ui/components/Tabs";
 import { OpPalette } from "./ui/op-palette";
 import { problemCount, problemsOf, Problems } from "./ui/problems";
 import { Sidebar } from "./ui/sidebar";
@@ -28,6 +30,7 @@ export function App() {
   useEffect(() => engine.watchAgentLink(), []);
   useEffect(() => engine.watchKernel(), []);
   useEffect(() => engine.watchUpdates(), []);
+  useEffect(assistant.watch, []);
   useEffect(watchThumbnails, []);
   useEffect(keys, []);
 
@@ -54,6 +57,7 @@ export function App() {
             <Editor />
           </div>
           {S.editorTab.value === "problems" && <Problems />}
+          {S.editorTab.value === "assistant" && <Assistant />}
           <ErrorPane />
         </section>
         {S.codeVisible.value && <Splitter />}
@@ -64,26 +68,42 @@ export function App() {
   );
 }
 
-/** Code, and what is wrong with the part it builds; the count is how a glance knows whether to look. */
+/**
+ * Code, and what is wrong with the part it builds; the count is how a glance
+ * knows whether to look. The assistant is a tab where the host has one, and
+ * no tab at all where it has none.
+ */
 function EditorTabs() {
   const snapshot = S.snapshot.value;
   const count = snapshot ? problemCount(problemsOf(snapshot)) : undefined;
   const measuring = S.measuring.value.length > 0;
+  const tabs: Tab<"code" | "problems" | "assistant">[] = [
+    { key: "code", label: "Code" },
+    {
+      key: "problems",
+      label: (
+        <>
+          Problems
+          {count && <TabCount n={count.n} tone={count.tone} />}
+          {measuring && <span class="text-ink-dim">…</span>}
+        </>
+      ),
+    },
+  ];
+  if (assistant.state.value) {
+    tabs.push({
+      key: "assistant",
+      label: (
+        <>
+          Assistant
+          {assistant.working.value !== undefined && <span class="text-ink-dim">…</span>}
+        </>
+      ),
+    });
+  }
   return (
     <Tabs
-      tabs={[
-        { key: "code", label: "Code" },
-        {
-          key: "problems",
-          label: (
-            <>
-              Problems
-              {count && <TabCount n={count.n} tone={count.tone} />}
-              {measuring && <span class="text-ink-dim">…</span>}
-            </>
-          ),
-        },
-      ]}
+      tabs={tabs}
       current={S.editorTab.value}
       onChoose={(key) => {
         S.editorTab.value = key;
