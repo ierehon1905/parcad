@@ -64,3 +64,32 @@ export function applied(exchange: Exchange, event: AssistantEvent): Exchange {
       return { ...exchange, doing: undefined, error: event.message };
   }
 }
+
+/** How many requests a window keeps for a reload. */
+const KEPT_AT_MOST = 30;
+
+/**
+ * What of the log is kept in the browser for a reload: the newest finished requests, without what was in flight.
+ * A request still being built is left out: the window picks its job up again from the host and follows it afresh.
+ */
+export function keptLog(exchanges: readonly Exchange[]): Exchange[] {
+  return exchanges
+    .filter((exchange) => exchange.result !== undefined || exchange.stopped === true || exchange.error !== undefined)
+    .slice(-KEPT_AT_MOST)
+    .map(({ doing: _doing, ...kept }) => ({ ...kept, text: "" }));
+}
+
+/** The log as `keptLog` wrote it for `who`, or none: text that is not one, or one kept for somebody else. */
+export function restoredLog(text: string | null, who: string): Exchange[] {
+  if (!text) return [];
+  try {
+    const kept = JSON.parse(text) as { who?: unknown; exchanges?: unknown };
+    if (kept.who !== who || !Array.isArray(kept.exchanges)) return [];
+    return kept.exchanges.filter(
+      (exchange): exchange is Exchange =>
+        typeof exchange === "object" && exchange !== null && typeof (exchange as Exchange).prompt === "string" && Array.isArray((exchange as Exchange).steps),
+    );
+  } catch {
+    return [];
+  }
+}

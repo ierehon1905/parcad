@@ -539,7 +539,8 @@ export type AssistantEvent =
   | { type: "text"; delta: string }
   | { type: "writing"; name: string; label: string; chars: number }
   | { type: "tool"; id: string; name: string; label: string }
-  | { type: "tool_done"; id: string; ok: boolean; summary: string }
+  /** `project` names the part the call wrote, when it wrote one. */
+  | { type: "tool_done"; id: string; ok: boolean; summary: string; project?: string }
   | { type: "done"; result: { project: string | null; summary: string; check_first: string[]; seconds: number } }
   | { type: "stopped" }
   | { type: "error"; message: string };

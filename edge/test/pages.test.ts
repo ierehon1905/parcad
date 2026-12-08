@@ -45,6 +45,7 @@ test("the privacy page says what the assistant sends and counts only on a server
   const withOne = privacy("anthropic-and-elsewhere");
   expect(withOne).toContain("we send your words, and the scripts and measurements of the parts the assistant reads and builds for it, to a model provider named below");
   expect(withOne).toContain("never written to disk or to a log");
+  expect(withOne).toContain("ParCAD web keeps the conversation in your browser, on your own device, until you sign out.");
   expect(withOne).toContain("as a sum of money, and the id Anthropic made for your account, both under your account id");
   expect(withOne).toContain("with an id it made for your account at our request");
   expect(withOne).toContain("we tell it nothing else about you");

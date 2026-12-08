@@ -4,14 +4,18 @@
  * step, while the part appears in the view.
  *
  * The window draws none of the part itself. A job builds through the host's
- * MCP tools as this account, the part it saves is opened in the live session,
- * and the window follows that as it follows any agent (`engine.subscribeSession`).
- * This module only starts a job, follows its events and stops it.
+ * MCP tools as this account and names each part it writes; the window that
+ * asked opens it, and follows edits to it as it follows any agent
+ * (`engine.subscribeSession`). This module starts a job, follows its events
+ * and stops it.
+ *
+ * The host keeps no request. What was asked here is kept in this browser, on
+ * the person's own device, so that a reload does not empty the tab.
  */
 
-import { signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 
-import { applied, type Exchange } from "./assistant-log";
+import { applied, type Exchange, keptLog, restoredLog } from "./assistant-log";
 import * as backend from "./backend";
 import type { AssistantState } from "./backend";
 import * as engine from "./engine";
@@ -31,6 +35,34 @@ const last = (change: (exchange: Exchange) => Exchange) => {
   if (all.length > 0) exchanges.value = [...all.slice(0, -1), change(all[all.length - 1])];
 };
 
+/** Where this browser keeps the requests made here, and for whom. */
+const KEPT = "parcad.assistant";
+let keptFor: string | null = null;
+
+/** Bring back what this person asked here before the page was loaded again. Anybody else's is dropped. */
+async function restore() {
+  if (typeof localStorage === "undefined") return;
+  const who = (await backend.accountDoor?.who().catch(() => null)) ?? null;
+  const before = who === null ? [] : restoredLog(localStorage.getItem(KEPT), who);
+  if (before.length === 0) localStorage.removeItem(KEPT);
+  else if (exchanges.peek().length === 0) exchanges.value = before;
+  keptFor = who;
+}
+
+effect(() => {
+  const all = exchanges.value;
+  if (keptFor === null || typeof localStorage === "undefined") return;
+  // A browser with no room left, or none to give, keeps nothing: the tab still works for this page's life.
+  try {
+    localStorage.setItem(KEPT, JSON.stringify({ who: keptFor, exchanges: keptLog(all) }));
+  } catch {}
+});
+
+/** Put the part a job wrote in this window. An edit to the part already open arrives with the session, as any agent's does. */
+function show(project: string) {
+  if (S.openPath.peek() !== project) void engine.openProject(project).catch(() => {});
+}
+
 /** Ask the host again. Once it has said it has an assistant, a later answer that fails takes nothing away: the tab stays for the page's life. */
 async function refresh() {
   const said = await backend.assistant();
@@ -48,6 +80,8 @@ async function follow(job: string) {
         last((exchange) => applied(exchange, event));
         // A part saved in the account is one more row of the list the sidebar keeps.
         if (event.type === "tool_done" && event.ok) void engine.reloadProjects().catch(() => {});
+        if (event.type === "tool_done" && event.ok && event.project) show(event.project);
+        if (event.type === "done" && event.result.project) show(event.result.project);
       },
       giveUp.signal,
     );
@@ -86,11 +120,17 @@ export function stop() {
 
 /** Ask the host whether it has an assistant, and pick up a job this account left running. */
 export function watch() {
-  void refresh().then(() => {
-    const now = state.peek();
-    if (now?.state !== "ready" || !now.job || working.peek() !== undefined) return;
-    since.value = Date.now();
-    exchanges.value = [...exchanges.peek(), { prompt: "", steps: [], text: "" }];
-    void follow(now.job);
+  backend.accountDoor?.onEnded(() => {
+    keptFor = null;
+    if (typeof localStorage !== "undefined") localStorage.removeItem(KEPT);
   });
+  void restore()
+    .then(refresh)
+    .then(() => {
+      const now = state.peek();
+      if (now?.state !== "ready" || !now.job || working.peek() !== undefined) return;
+      since.value = Date.now();
+      exchanges.value = [...exchanges.peek(), { prompt: "", steps: [], text: "" }];
+      void follow(now.job);
+    });
 }
