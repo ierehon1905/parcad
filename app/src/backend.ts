@@ -557,7 +557,9 @@ const ENDS = new Set<AssistantEvent["type"]>(["done", "stopped", "error"]);
 export async function assistant(): Promise<AssistantState | null> {
   if (inTauri) return null;
   try {
-    return await get<AssistantState>("assistant");
+    const said = await get<AssistantState>("assistant");
+    // A local host answers a route it does not have with its front page: only one of the three states is an assistant.
+    return ["ready", "spent", "unavailable"].includes(said?.state) ? said : null;
   } catch {
     return null;
   }
