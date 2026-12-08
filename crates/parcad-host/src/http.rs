@@ -38,10 +38,10 @@ use crate::projects;
 use crate::routes::{self, ProjectOp, SaveRequest, SessionPush};
 use crate::service;
 use crate::session;
-use crate::stats::Outcome;
+use crate::stats::{Asked, Outcome};
 use crate::tenant;
 use axum::{
-    extract::{Path, Request, State},
+    extract::{MatchedPath, Path, Request, State},
     http::{header, StatusCode, Uri},
     middleware::Next,
     response::{Html, IntoResponse, Response},
@@ -310,7 +310,9 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
 /// 429 with `Retry-After` when waiting would let it in, 413 for a body or a
 /// script too large, 507 for a full account. A geometry route is a build; a
 /// signed link's download is a file read, which a chat client showing
-/// pictures makes many of, and is not counted.
+/// pictures makes many of, and is not counted. Only a build asked again is a
+/// loop: the rest is what a window reads and reports, on a timer and from
+/// every window of the account alike.
 async fn admitted(request: Request, next: Next) -> Response {
     let tenant = tenant::current();
     let route = request.uri().path().to_string();
@@ -320,6 +322,10 @@ async fn admitted(request: Request, next: Next) -> Response {
     let builds = ["/api/evaluate", "/api/measure", "/api/built/", "/api/inspect-edge-target", "/api/export/"]
         .iter()
         .any(|prefix| route.starts_with(prefix));
+    // The pattern, for the totals: the path can hold a part's name.
+    let pattern = request.extensions().get::<MatchedPath>().map_or("/api", MatchedPath::as_str);
+    let counted = format!("{} {pattern}", request.method());
+    let counted = Asked::Route(&counted);
     let (parts, body) = request.into_parts();
     let limit = tenant.limits.body_bytes;
     let Ok(bytes) = axum::body::to_bytes(body, limit).await else {
@@ -337,11 +343,12 @@ async fn admitted(request: Request, next: Next) -> Response {
         arguments: &bytes,
         kind: if builds { crate::limits::Kind::Build } else { crate::limits::Kind::Light },
         exports: route.starts_with("/api/export/"),
+        loops: builds,
     };
     let call = match crate::limits::admit(&tenant, &ask).await {
         Ok(call) => call,
         Err(refused) => {
-            crate::stats::record(&tenant, "/api", Outcome::Limited(refused.name));
+            crate::stats::record(&tenant, counted, Outcome::Limited(refused.name));
             return limited(&refused);
         }
     };
@@ -352,7 +359,7 @@ async fn admitted(request: Request, next: Next) -> Response {
         _ if !response.status().is_success() => (Outcome::Failed { kind: "api", cause: "api" }, response),
         _ => (Outcome::Answered, response),
     };
-    crate::stats::record(&tenant, "/api", outcome);
+    crate::stats::record(&tenant, counted, outcome);
     response
 }
 
@@ -1330,6 +1337,7 @@ mod tests {
         assert_eq!(day.calls["read_docs"], 3, "{day:?}");
         assert_eq!(day.calls["evaluate_part"], 3, "{day:?}");
         assert_eq!(day.limited["same_call"], 1, "{day:?}");
+        assert_eq!(day.limited_by_tool["read_docs"]["same_call"], 1, "{day:?}");
         assert_eq!(day.failed["script"], 1, "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
         assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (1, 1, 1), "{day:?}");
@@ -1425,15 +1433,60 @@ mod tests {
         let mut limits = crate::limits::Limits::hosted();
         limits.repeats = Some(1);
         let (dir, acme, _, port) = governed_accounts(limits, 4);
-        let list = || exchange(port, "GET", "/api/projects", &[("Authorization", &bearer(&acme))], "");
-        assert_eq!(list().status, 200);
-        let refused = list();
+        let build = || exchange(port, "GET", "/api/built/gizmo-shelf", &[("Authorization", &bearer(&acme))], "");
+        assert_ne!(build().status, 429, "the first is admitted, and finds no such part");
+        let refused = build();
         assert_eq!(refused.status, 429, "{}", refused.body);
         let wait: u64 = refused.header("retry-after").expect("Retry-After").parse().unwrap();
         assert!((1..=30).contains(&wait), "{wait}");
         let body: serde_json::Value = serde_json::from_str(&refused.body).unwrap();
-        assert!(body["error"].as_str().unwrap().starts_with("Not run: GET /api/projects was called"), "{body}");
+        assert!(body["error"].as_str().unwrap().starts_with("Not run: GET /api/built/gizmo-shelf was called"), "{body}");
         assert_eq!(body["limit"]["type"], "rate_limited");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What 2026-12-08's 22 `same_call` refusals were: two windows of one
+    /// account, each asking for the agent status every 4 s, are 15 identical
+    /// requests in the guard's 30 s, and a window following an assistant
+    /// reads the project list after each tool call. Neither is a loop, at
+    /// the hosted limits; a route that builds asked again still is, and the
+    /// totals name it by its pattern, never by the part in its path.
+    #[test]
+    fn a_windows_polls_are_no_loop_and_the_totals_name_the_route_a_limit_refused() {
+        let dir = crate::tenant::tests::fresh_root("polls");
+        let file = dir.join("tokens");
+        let acme = tenant::issue(TenantId::new("acme").unwrap(), &file).unwrap();
+        let mut limits = crate::limits::Limits::hosted();
+        limits.builds_per_minute = None;
+        let totals = dir.join("stats");
+        let policy = tenant::Policy {
+            limits,
+            server: Arc::new(crate::limits::Gate::new(Some(4))),
+            shipped: None,
+            stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+        };
+        let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
+        let port = on_a_spare_port(Some(accounts));
+        let asks = |method: &str, route: &str| exchange(port, method, route, &[("Authorization", &bearer(&acme))], "").status;
+        for _ in 0..15 {
+            assert_eq!(asks("GET", "/api/mcp"), 200, "two windows' status polls in 30 s");
+        }
+        for _ in 0..12 {
+            assert_eq!(asks("GET", "/api/projects"), 200, "the list again after each of an assistant's tool calls");
+        }
+        for _ in 0..10 {
+            assert_ne!(asks("GET", "/api/built/gizmo-shelf"), 429, "under the count");
+        }
+        assert_eq!(asks("GET", "/api/built/gizmo-shelf"), 429, "the same build asked an eleventh time is a loop");
+
+        let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
+        assert_eq!(day.calls["/api"], 38, "{day:?}");
+        assert_eq!(day.limited["same_call"], 1, "{day:?}");
+        assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["same_call"], 1, "{day:?}");
+        let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
+        for name in ["acme", "gizmo", "shelf", &acme] {
+            assert!(!written.contains(name), "{name:?} is in the totals: {written}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

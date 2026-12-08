@@ -53,7 +53,7 @@ draco-core = "2.1"
 # application rather than a reduced one. Whoever embeds this crate owns the
 # tokio reactor — Tauri runs one, the CLI starts one — and only the listener is
 # added here.
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 tokio = { version = "1", default-features = false, features = ["net"] }
 # Adapts a broadcast receiver into the SSE stream browsers watch for session events.
 tokio-stream = { version = "0.1", default-features = false, features = ["sync"] }

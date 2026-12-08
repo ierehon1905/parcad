@@ -66,7 +66,8 @@ pub struct Limits {
     /// How long a part nobody has read, built or saved is kept.
     pub part_lifetime: Option<Duration>,
     /// The same tool with the same arguments more than this many times
-    /// within `repeat_window` is refused.
+    /// within `repeat_window` is refused, where asking again is a loop
+    /// ([`Ask::loops`]).
     pub repeats: Option<u32>,
     pub repeat_window: Duration,
 }
@@ -415,6 +416,12 @@ pub struct Ask<'a> {
     pub kind: Kind,
     /// Whether it writes an export, which the account has so many of a day.
     pub exports: bool,
+    /// Whether the same call again is a loop ([`Limits::repeats`]). A model's
+    /// tool call and a route that builds are; a light `/api` request is not:
+    /// a window asks for the agent status every 4 s and for the project list
+    /// after each thing an assistant does, and every window of an account
+    /// asks the same.
+    pub loops: bool,
 }
 
 /// A call admitted: its slots, and what it did with them. Shared between
@@ -729,7 +736,7 @@ impl Account {
         hash.update([0]);
         hash.update(ask.arguments);
         let print: [u8; 32] = hash.finalize().into();
-        let Some(most) = limits.repeats.filter(|_| !NOT_A_LOOP.contains(&ask.tool)) else {
+        let Some(most) = limits.repeats.filter(|_| ask.loops && !NOT_A_LOOP.contains(&ask.tool)) else {
             return Ok(print);
         };
         let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
@@ -1242,7 +1249,7 @@ mod tests {
     }
 
     fn ask(tool: &'static str, kind: Kind) -> Ask<'static> {
-        Ask { tool, arguments: b"{}", kind, exports: tool == "export_part" }
+        Ask { tool, arguments: b"{}", kind, exports: tool == "export_part", loops: true }
     }
 
     /// The calendar a day's and a month's budget reset on.
@@ -1433,7 +1440,7 @@ mod tests {
         limits.builds_per_minute = None;
         let a = hosted_with("a", &tenants, limits, None);
         runtime().block_on(async {
-            let same = Ask { tool: "evaluate_part", arguments: br#"{"project":"bracket"}"#, kind: Kind::Build, exports: false };
+            let same = Ask { tool: "evaluate_part", arguments: br#"{"project":"bracket"}"#, kind: Kind::Build, exports: false, loops: true };
             for _ in 0..3 {
                 drop(admit(&a, &same).await.expect("under the count"));
             }
@@ -1449,6 +1456,15 @@ mod tests {
             for _ in 0..5 {
                 drop(admit(&a, &viewer).await.expect("each viewer in a chat loads the part with the same arguments"));
             }
+            let poll = Ask { tool: "GET /api/mcp", arguments: b"", kind: Kind::Light, exports: false, loops: false };
+            for _ in 0..5 {
+                drop(admit(&a, &poll).await.expect("every window of an account asks for its status on a timer"));
+            }
+            let built = Ask { tool: "POST /api/evaluate", loops: true, ..poll.clone() };
+            for _ in 0..3 {
+                drop(admit(&a, &built).await.expect("under the count"));
+            }
+            assert_eq!(admit(&a, &built).await.unwrap_err().name, "same_call", "a route that builds is still counted");
         });
         let _ = std::fs::remove_dir_all(&tenants);
     }

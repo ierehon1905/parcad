@@ -3158,7 +3158,7 @@ pub(crate) mod tests {
         assert!(refused.contains("reached the kernel without a build slot, which is a bug in parcad"), "{refused}");
 
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-        let ask = |tool, kind| crate::limits::Ask { tool, arguments: b"{}", kind, exports: false };
+        let ask = |tool, kind| crate::limits::Ask { tool, arguments: b"{}", kind, exports: false, loops: true };
         let light = runtime.block_on(crate::limits::admit(&account, &ask("read_docs", crate::limits::Kind::Light))).unwrap();
         let inside_light = crate::tenant::scope(account.clone(), || crate::limits::enter(Some(light), || kernel(|| Ok(()))));
         assert!(inside_light.is_err(), "a light call holds no build slot, and a kernel call in it is refused");

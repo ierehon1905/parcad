@@ -1,10 +1,10 @@
 //! A hosted server's daily totals, and nothing that names anyone: calls by
 //! tool, builds and the seconds they took, failures by kind and by tool and
-//! cause, the kernel's refusals by the op refused, refusals by limit, and how
-//! many accounts were new, active, got a part built and exported a file.
-//! Integers under names from closed sets. No account id, address, part name
-//! or argument reaches this module, which is what the edge's privacy notice
-//! promises (`edge/src/pages.ts`).
+//! cause, the kernel's refusals by the op refused, refusals by limit and by
+//! the tool or route refused, and how many accounts were new, active, got a
+//! part built and exported a file. Integers under names from closed sets. No
+//! account id, address, part name or argument reaches this module, which is
+//! what the edge's privacy notice promises (`edge/src/pages.ts`).
 //!
 //! An account counts as active once a UTC day through a day number on its
 //! own [`crate::limits::Account`], so no list of who called exists here
@@ -48,6 +48,9 @@ pub struct Day {
     pub refused_by_op: BTreeMap<String, u64>,
     /// Calls a limit refused, by the limit's name (`limits::Limited::name`).
     pub limited: BTreeMap<String, u64>,
+    /// The same refusals by what was refused, then by limit: an MCP tool, or
+    /// an `/api` route as the router spells it (`GET /api/projects/{*name}`).
+    pub limited_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
     /// Builds charged to an account: the ones a cache did not answer.
     pub builds: u64,
     pub build_ms: u64,
@@ -70,16 +73,44 @@ pub enum Outcome {
     Limited(&'static str),
 }
 
+/// What a call asked for, as the totals name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked<'a> {
+    /// An MCP tool, by its name.
+    Tool(&'a str),
+    /// An `/api` request, by its method and its route's pattern: the path
+    /// itself can hold a part's name, and is never passed here.
+    Route(&'a str),
+}
+
+impl<'a> Asked<'a> {
+    /// What `calls` and `failed_by_tool` count it under: every route is one `/api`.
+    fn counted(self) -> &'a str {
+        match self {
+            Asked::Tool(tool) => tool,
+            Asked::Route(_) => "/api",
+        }
+    }
+
+    /// What a limit's refusal of it is counted under.
+    fn refused(self) -> &'a str {
+        match self {
+            Asked::Tool(name) | Asked::Route(name) => name,
+        }
+    }
+}
+
 const TODAY: &str = "today.json";
 
 /// Count a call `tenant` made, when its server keeps totals.
-pub fn record(tenant: &crate::tenant::Tenant, tool: &str, outcome: Outcome) {
+pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome) {
     let Some(stats) = &tenant.stats else { return };
     let now = unix_now();
-    stats.call(tool, outcome, tenant.account.first_call_today(now));
+    stats.call(asked, outcome, tenant.account.first_call_today(now));
     if outcome != Outcome::Answered {
         return;
     }
+    let Asked::Tool(tool) = asked else { return };
     match tool {
         "evaluate_part" | "edit_part" if tenant.account.first_build_today(now) => stats.change(now, |day| day.accounts_built += 1),
         "export_part" if tenant.account.first_export_today(now) => stats.change(now, |day| day.accounts_exported += 1),
@@ -117,7 +148,8 @@ impl Stats {
 
     /// A call ended, by the account `first_today` says whether it is the
     /// first of today.
-    pub fn call(&self, tool: &str, outcome: Outcome, first_today: bool) {
+    pub fn call(&self, asked: Asked<'_>, outcome: Outcome, first_today: bool) {
+        let tool = asked.counted();
         self.change(unix_now(), |day| {
             *day.calls.entry(tool.to_string()).or_default() += 1;
             match outcome {
@@ -126,7 +158,10 @@ impl Stats {
                     *day.failed.entry(kind.to_string()).or_default() += 1;
                     *day.failed_by_tool.entry(tool.to_string()).or_default().entry(cause.to_string()).or_default() += 1;
                 }
-                Outcome::Limited(name) => *day.limited.entry(name.to_string()).or_default() += 1,
+                Outcome::Limited(name) => {
+                    *day.limited.entry(name.to_string()).or_default() += 1;
+                    *day.limited_by_tool.entry(asked.refused().to_string()).or_default().entry(name.to_string()).or_default() += 1;
+                }
             }
             if first_today {
                 day.accounts += 1;
@@ -254,15 +289,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// What a call records: its tool, how it ended, and the account once.
+    /// What a call records: its tool, how it ended, what a limit refused,
+    /// and the account once.
     #[test]
     fn a_call_counts_its_tool_its_outcome_and_its_account_once() {
         let dir = fresh("call");
         let stats = Stats::open(&dir).unwrap();
-        stats.call("evaluate_part", Outcome::Answered, true);
-        stats.call("evaluate_part", Outcome::Failed { kind: "script", cause: "script" }, false);
-        stats.call("edit_part", Outcome::Failed { kind: "invalid_request", cause: "edit_not_found" }, false);
-        stats.call("read_docs", Outcome::Limited("calls_per_minute"), false);
+        stats.call(Asked::Tool("evaluate_part"), Outcome::Answered, true);
+        stats.call(Asked::Tool("evaluate_part"), Outcome::Failed { kind: "script", cause: "script" }, false);
+        stats.call(Asked::Tool("edit_part"), Outcome::Failed { kind: "invalid_request", cause: "edit_not_found" }, false);
+        stats.call(Asked::Tool("read_docs"), Outcome::Limited("calls_per_minute"), false);
+        stats.call(Asked::Route("GET /api/built/{*name}"), Outcome::Limited("builds_per_minute"), false);
+        stats.call(Asked::Route("GET /api/built/{*name}"), Outcome::Failed { kind: "api", cause: "api" }, false);
         stats.built(1500);
         stats.new_account();
         let day = read_today(&dir).unwrap();
@@ -273,6 +311,10 @@ mod tests {
         assert_eq!(day.failed_by_tool["evaluate_part"]["script"], 1);
         assert_eq!(day.failed_by_tool["edit_part"]["edit_not_found"], 1);
         assert_eq!(day.limited["calls_per_minute"], 1);
+        assert_eq!(day.limited_by_tool["read_docs"]["calls_per_minute"], 1);
+        assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["builds_per_minute"], 1);
+        assert_eq!(day.calls["/api"], 2, "every route is one /api among the calls");
+        assert_eq!(day.failed_by_tool["/api"]["api"], 1);
         assert_eq!((day.accounts, day.new_accounts, day.builds, day.build_ms, day.starts), (1, 1, 1, 1500, 1));
         let _ = std::fs::remove_dir_all(&dir);
     }

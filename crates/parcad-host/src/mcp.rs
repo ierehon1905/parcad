@@ -1940,11 +1940,12 @@ impl ServerHandler for Parcad {
             // open_project builds the part for a chat that draws it.
             kind: if draws && request.name == "open_project" { limits::Kind::Build } else { limits::kind(&request.name) },
             exports: request.name == "export_part",
+            loops: true,
         };
         let admitted = match limits::admit(&tenant, &ask).await {
             Ok(admitted) => admitted,
             Err(limited) => {
-                stats::record(&tenant, &request.name, stats::Outcome::Limited(limited.name));
+                stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name));
                 return Ok(limited_in_the_result(&limited));
             }
         };
@@ -1962,7 +1963,7 @@ impl ServerHandler for Parcad {
                 (outcome_of(&replied), replied)
             }
         };
-        stats::record(&tenant, &tool, outcome);
+        stats::record(&tenant, stats::Asked::Tool(&tool), outcome);
         replied
     }
 

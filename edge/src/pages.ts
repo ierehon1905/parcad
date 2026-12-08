@@ -195,7 +195,7 @@ ${
     : ""
 }<li><strong>Usage against your limits</strong>: build time and exports per day and month, while your account exists.</li>
 <li><strong>Network data</strong>: our network provider processes your IP address to deliver traffic and stop attacks. Our server does not log it. Its logs record start-up, errors and maintenance, with an account id at most, and are rotated out as they grow.</li>
-<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, and new and active accounts${
+<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, calls a limit refused, and new and active accounts${
   assistant !== "none" ? ", and of the built-in assistant's requests: how many accounts made one, how many ended in a saved part, how many accounts used up their week's allowance, how many requests were refused and why, and what the model use cost by provider" : ""
 }. They keep no IP address, account id or per-person record, and read nothing from your device.</li>
 </ul>

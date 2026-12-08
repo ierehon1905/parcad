@@ -623,7 +623,8 @@ fn token(args: impl Iterator<Item = String>) -> Result<()> {
 }
 
 /// `parcad stats DIR [--days N]`: the daily totals a hosted server keeps
-/// with `--stats-dir DIR`, a line a day, then the calls and failures summed.
+/// with `--stats-dir DIR`, a line a day, then the calls, failures and
+/// refusals summed, the last two also by the tool or route they were of.
 fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     const USAGE: &str = "usage: parcad stats DIR [--days N]   # DIR is the server's --stats-dir";
     let mut args = args;
@@ -656,6 +657,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut refused = std::collections::BTreeMap::<String, u64>::new();
     let mut limits = std::collections::BTreeMap::<String, u64>::new();
     let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
+    let mut limited = causes.clone();
     for day in shown {
         let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
         println!(
@@ -677,9 +679,11 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
                 *into.entry(name.clone()).or_default() += count;
             }
         }
-        for (tool, by_cause) in &day.failed_by_tool {
-            for (cause, count) in by_cause {
-                *causes.entry(tool.clone()).or_default().entry(cause.clone()).or_default() += count;
+        for (into, from) in [(&mut causes, &day.failed_by_tool), (&mut limited, &day.limited_by_tool)] {
+            for (tool, by_name) in from {
+                for (name, count) in by_name {
+                    *into.entry(tool.clone()).or_default().entry(name.clone()).or_default() += count;
+                }
             }
         }
     }
@@ -689,15 +693,20 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
         let list: Vec<String> = ranked.iter().map(|(name, count)| format!("{name} {count}")).collect();
         if list.is_empty() { "none".to_string() } else { list.join(", ") }
     };
+    // Under a total, the tools and routes it was of, the most first.
+    let by_tool = |map: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>| {
+        let mut by_tool: Vec<_> = map.into_iter().map(|(tool, by_name)| (by_name.values().sum::<u64>(), tool, by_name)).collect();
+        by_tool.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, tool, by_name) in by_tool {
+            println!("  {tool}: {}", ranked(by_name));
+        }
+    };
     println!("\ncalls:    {}", ranked(tools));
     println!("failed:   {}", ranked(failures));
-    let mut by_tool: Vec<_> = causes.into_iter().map(|(tool, by_cause)| (by_cause.values().sum::<u64>(), tool, by_cause)).collect();
-    by_tool.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    for (_, tool, by_cause) in by_tool {
-        println!("  {tool}: {}", ranked(by_cause));
-    }
+    by_tool(causes);
     println!("refused:  {}", ranked(refused));
     println!("limited:  {}", ranked(limits));
+    by_tool(limited);
     if shown.iter().any(|day| day.starts > 1) {
         println!("\nOn a day with more than one start an account active on both sides of a restart is counted twice.");
     }

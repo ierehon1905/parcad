@@ -162,7 +162,7 @@ and `parcad serve --help` lists them with their defaults:
 | exports | 50 MB each, 60 a UTC day; swept when their link expires | `export-mb`, `exports-per-day` |
 | storage | 50 MB and 5,000 files of parts, history and trash | `storage-mb`, `storage-files` |
 | an unused part | deleted after 30 days | `part-days` |
-| the same call | the same tool with the same arguments more than 10 times in 30 s is refused; not `view_part`, which every viewer in a chat calls with the same arguments as it loads | `repeats`, `repeats-within-s` |
+| the same call | the same tool, or the same `/api` route that builds, with the same arguments more than 10 times in 30 s is refused; not `view_part`, which every viewer in a chat calls with the same arguments as it loads, and not a light `/api` route, which every window of an account asks on a timer | `repeats`, `repeats-within-s` |
 
 A build is a call that runs a script, the kernel or a render:
 `limits::BUILD_TOOLS`, and on `/api` the geometry routes. It holds one of the
@@ -182,6 +182,17 @@ the account gets a call every second and a build every three, delayed rather
 than refused. Twenty seconds of wait, 30 of script and 60 of kernel are 110 s,
 inside the tunnel's 125 s ("What was measured through a tunnel"); the 120 s
 script backstop this replaced was not.
+
+**The same-call guard counts tool calls and builds, not what a window
+reads.** It used to count every `/api` request, by method, path and body. A
+signed-in window asks `GET /api/mcp` every 4 s with no body, so two windows of
+one account are 15 identical requests in the guard's 30 s. Measured against a
+hosted server at the defaults for two minutes: one window, 0 of its 30 status
+polls refused; two windows of one account, 20 of 60; and a window reading the
+project list once a second, as it does after each tool call of an assistant
+it follows, 4 of 14. The totals showed that as `limited: same_call 24`, which
+reads as a looping agent. A light route is now paced by `calls-per-minute`
+alone, and the totals name what a limit refused (`limited_by_tool`).
 
 **A limit is a tool result a model can act on.** Past the wait, or over a
 budget, the reply is `isError: true` with a sentence — what was not run, the
@@ -284,7 +295,9 @@ the service works and is used, and nothing that names anyone
 - the kernel's refusals of an MCP call by the op of the node the refusal
   names first (`fillet`, `shell`, …, the graph's own op names, or `no_node`),
   which says what models ask for that the kernel will not build;
-- refusals by the limit's name;
+- refusals by the limit's name, and the same refusals by what was refused:
+  the tool, or the `/api` route as the router spells it
+  (`GET /api/built/{*name}`: the pattern, never the path a part's name is in);
 - accounts new that day, accounts that made a call, accounts that had a part
   built (an `evaluate_part` or `edit_part` answered) and accounts that
   exported a file. Each counts an account once a day through a day number on
