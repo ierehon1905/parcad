@@ -48,6 +48,7 @@ test("the privacy page says what the assistant sends and counts only on a server
   expect(withOne).toContain("The country your request arrives from decides which provider receives it, and is not kept.");
   expect(withOne).toContain("Anthropic (USA) receives what you ask");
   expect(withOne).toContain("OpenRouter (USA) receives it instead");
+  expect(withOne).toContain("how many accounts used up their week's allowance");
   expect(withOne).toContain("what the model use cost by provider");
   // What it adds, it adds: nothing the notice said before is gone.
   for (const sentence of without.split(/(?<=\.)\s+/).filter((part) => part.includes("<strong>Your parts</strong>") || part.includes("Limited Use"))) {
