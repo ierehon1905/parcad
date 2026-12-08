@@ -31,8 +31,10 @@ const last = (change: (exchange: Exchange) => Exchange) => {
   if (all.length > 0) exchanges.value = [...all.slice(0, -1), change(all[all.length - 1])];
 };
 
+/** Ask the host again. Once it has said it has an assistant, a later answer that fails takes nothing away: the tab stays for the page's life. */
 async function refresh() {
-  state.value = await backend.assistant();
+  const said = await backend.assistant();
+  if (said !== null || state.peek() === undefined) state.value = said;
 }
 
 /** Follow `job` to its end, into the last exchange. */
