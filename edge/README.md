@@ -63,6 +63,17 @@ and forwards their requests to `parcad serve --hosted` behind it.
     the routes behind the window, for ParCAD web signed in (web/README.md,
     "Signing in"). The library answers that page's preflights and puts the
     CORS headers on the replies, as it does for `/mcp`.
+  - Under `/mcp/api/assistant` the same token reaches the built-in
+    assistant's service at `ASSISTANT`, when the server has one: `…/assistant`
+    is its `/assistant`, and anything below is its path as given. The request
+    goes on with a pass naming the account, addressed to that service (`aud`);
+    the person's own bearer as `x-parcad-bearer`, so that a job builds through
+    `/mcp` as them; and `x-parcad-country` with `x-parcad-region`, the country
+    Cloudflare places the request in and its subdivision, which the service
+    chooses a model provider by and keeps nowhere. A page's own headers of
+    those names are dropped. With `ASSISTANT` unset the route answers 404,
+    which is why a window of such a server draws no assistant, and `/privacy`
+    leaves out what an assistant sends and counts.
   - A static token (no colon) goes through untouched.
   - So do signed export links, the host's front page and `/api/health`.
   - The icons and fonts are the edge's own static files (`public/`, links into
@@ -91,8 +102,11 @@ only. It sets an access code too, then restarts the edge with a new code and
 with none, and checks that the old code's tokens are refused each time.
 `TEST_TELEGRAM_API` points the edge at a mock of Telegram's Bot API, on a
 loopback `PUBLIC_HOST` only: the test sends `send_feedback` through the edge
-and reads what the bot was told to say. The
-invite switch is tested on its own, without a Worker.
+and reads what the bot was told to say. `ASSISTANT` points the edge at a
+stand-in for the assistant's service, and `TEST_COUNTRY` (`RU`, `UA-43`), read
+on a loopback `PUBLIC_HOST` only, is the country every request is taken to
+come from. The invite switch and the assistant's route are also tested on
+their own, without a Worker.
 
 ## To deploy
 
@@ -122,6 +136,10 @@ Each of these steps belongs to the operator:
      chat with it, where a `send_feedback` message is delivered. Without
      them none is (docs/HOSTING.md, "A message to the developer");
    - `REVIEW_CODE`, only while a directory reviews the server;
+   - `ASSISTANT`, a variable and no secret: where the edge reaches the
+     built-in assistant's service, which is started with the same public key
+     the host has. Turning it on changes `/privacy`, so tell account holders
+     first, as that page promises;
    - `OPENAI_APPS_CHALLENGE`, the token from OpenAI's plugin portal.
 
    A way in whose secrets are missing is simply not offered.

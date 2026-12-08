@@ -169,8 +169,11 @@ const PRIVACY_EFFECTIVE = "5 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
-/** What the hosted service keeps about a person. Every sentence is a claim about the code and the box: change them together. */
-export function privacy(): string {
+/**
+ * What the hosted service keeps about a person. Every sentence is a claim about the code and the box: change them together.
+ * `assistant` adds what the built-in assistant sends and counts, on a server that has one (`ASSISTANT`).
+ */
+export function privacy(assistant = false): string {
   return page(
     "Privacy · ParCAD",
     `<h1>Privacy</h1>
@@ -181,9 +184,15 @@ export function privacy(): string {
 <li><strong>Sign-in records</strong>: which AI client you connected, where it asked to be sent back to, and hashes of its tokens. A sign-in from ParCAD web also holds your address, encrypted, so that the page can show which account is open. An access token lasts 7 days and a refresh token 30. While you sign in by email, the address you typed is held for up to an hour after the last code, with a hash of the code for 10 minutes.</li>
 <li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night and each backup is kept for 14 days, so a deleted part can outlive its deletion by that long.</li>
 <li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it.</li>
-<li><strong>Usage against your limits</strong>: build time and exports per day and month, while your account exists.</li>
+${
+  assistant
+    ? `<li><strong>What you ask the built-in assistant</strong>: when you type a request into the Assistant tab of ParCAD web, we send your words, and the scripts and measurements of the parts the assistant reads and builds for it, to a model provider named below, which writes the part. The request is held in the server's memory while it is built and for about an hour after, and is never written to disk or to a log. We keep how much model use your account has had this week, as a sum of money under your account id. The country your request arrives from decides which provider receives it, and is not kept.</li>\n`
+    : ""
+}<li><strong>Usage against your limits</strong>: build time and exports per day and month, while your account exists.</li>
 <li><strong>Network data</strong>: our network provider processes your IP address to deliver traffic and stop attacks. Our server does not log it. Its logs record start-up, errors and maintenance, with an account id at most, and are rotated out as they grow.</li>
-<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, and new and active accounts. They keep no IP address, account id or per-person record, and read nothing from your device.</li>
+<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, and new and active accounts${
+  assistant ? ", and of the built-in assistant's requests: how many accounts made one, how many ended in a saved part, how many were refused and why, and what the model use cost by provider" : ""
+}. They keep no IP address, account id or per-person record, and read nothing from your device.</li>
 </ul>
 <p>Your parts hold whatever you or your AI client put in them, so keep other people's personal data and your own secrets out of them. We look inside a part only to run the service, to deal with abuse or a legal demand, or when you ask us to.</p>
 <h2>Why</h2>
@@ -195,7 +204,11 @@ export function privacy(): string {
 <li><strong>A network and edge provider</strong> (USA) runs the sign-in, stores the address table and the sign-in records, and carries all traffic.</li>
 <li><strong>A hosting provider</strong> (Germany) hosts the server.</li>
 <li><strong>An email delivery provider</strong> (USA) delivers sign-in codes, when you sign in by email, and keeps a delivery log.</li>
-<li><strong>A messaging service</strong> (outside the EEA) carries a message you have your AI client send to the developer.</li>
+<li><strong>A messaging service</strong> (outside the EEA) carries a message you have your AI client send to the developer.</li>${
+  assistant
+    ? `\n<li><strong>A model provider</strong>, for the built-in assistant only: Anthropic (USA) receives what you ask and what the assistant reads and builds for it. Where Anthropic does not offer its service, OpenRouter (USA) receives it instead and passes it to the company that runs the model, DeepSeek (China). Each handles it under its own terms, and neither is given your email address.</li>`
+    : ""
+}
 </ul>
 <p>The first three act on our instructions under data processing terms, and their transfers outside the EEA rely on the EU-US Data Privacy Framework or the Standard Contractual Clauses. The messaging service handles a message under its own terms, and a message holds only what you chose to put in it. Write to ${mail(PRIVACY_MAIL)} for who they are by name. Google and GitHub handle their side of a sign-in as separate controllers.</p>
 <p>Your AI client (Claude, ChatGPT or another) sends us your requests and receives our replies, scripts and pictures included. Its maker is a separate controller under its own privacy policy, and never gets your email address from us.</p>

@@ -38,6 +38,23 @@ test("the access code is a quiet link only while the server has one, and its for
   expect(accessCode("h", "https://evil.test/")).not.toContain("evil.test");
 });
 
+test("the privacy page says what the assistant sends and counts only on a server that has one", () => {
+  const without = privacy();
+  for (const word of ["model provider", "Anthropic", "OpenRouter", "built-in assistant"]) expect(without).not.toContain(word);
+
+  const withOne = privacy(true);
+  expect(withOne).toContain("we send your words, and the scripts and measurements of the parts the assistant reads and builds for it, to a model provider named below");
+  expect(withOne).toContain("never written to disk or to a log");
+  expect(withOne).toContain("The country your request arrives from decides which provider receives it, and is not kept.");
+  expect(withOne).toContain("Anthropic (USA) receives what you ask");
+  expect(withOne).toContain("OpenRouter (USA) receives it instead");
+  expect(withOne).toContain("what the model use cost by provider");
+  // What it adds, it adds: nothing the notice said before is gone.
+  for (const sentence of without.split(/(?<=\.)\s+/).filter((part) => part.includes("<strong>Your parts</strong>") || part.includes("Limited Use"))) {
+    expect(withOne).toContain(sentence);
+  }
+});
+
 test("the privacy page names what is kept and carries Google's Limited Use statement", () => {
   const page = privacy();
   expect(page).toContain("Your email address");

@@ -8,6 +8,13 @@ export interface Env {
   MAIL_FROM: string;
   /** The Ed25519 private key the passes are signed with, PKCS#8 base64. A secret. */
   EDGE_KEY: string;
+  /**
+   * Where the edge reaches the built-in assistant's service, such as `https://assistant-origin.parcad.dev`;
+   * unset, this server has no assistant and `/mcp/api/assistant` says so.
+   */
+  ASSISTANT?: string;
+  /** The country every request is taken to come from, as `RU` or `UA-43`; read on a loopback PUBLIC_HOST only. */
+  TEST_COUNTRY?: string;
   /** "1" forwards a tokenless `/mcp` request to the host as a visitor; unset, the edge answers 401 itself. */
   LIST_WITHOUT_SIGN_IN?: string;
   /**

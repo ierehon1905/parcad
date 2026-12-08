@@ -52,6 +52,11 @@ const BOT_TOKEN = "4242:edge-test-bot-token";
 const CHAT = "777";
 const arrived: { path: string; chat_id: string; text: string; link_preview_options?: { is_disabled: boolean } }[] = [];
 
+/** The assistant's service as far as the edge reaches it: what arrived, with the headers it came by. */
+let assistant: ReturnType<typeof Bun.serve>;
+const asked: { method: string; path: string; headers: Headers; body: string }[] = [];
+let edgePublic: CryptoKey;
+
 const b64 = (bytes: ArrayBuffer) => Buffer.from(bytes).toString("base64");
 
 /** `wrangler dev` with these variables, on the one port the host knows the edge by; KV persists across restarts. */
@@ -99,6 +104,7 @@ beforeAll(async () => {
   if (!existsSync(BIN)) throw new Error(`no parcad at ${BIN}: build it with cargo build -p parcad-cli, or set PARCAD_BIN`);
   const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
   writeFileSync(join(dir, "edge.pub"), b64(await crypto.subtle.exportKey("raw", pair.publicKey)));
+  edgePublic = pair.publicKey;
   const pkcs8 = b64(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
 
   const minted = Bun.spawnSync([BIN, "token", "new", "acme", "--tokens", join(dir, "tokens")]);
@@ -122,8 +128,22 @@ beforeAll(async () => {
       return Response.json({ ok: true, result: {} });
     },
   });
+  assistant = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const url = new URL(request.url);
+      asked.push({ method: request.method, path: url.pathname + url.search, headers: request.headers, body: await request.text() });
+      if (url.pathname.endsWith("/events")) {
+        return new Response('data: {"type":"status","text":"Thinking"}\n\ndata: {"type":"stopped"}\n\n', { headers: { "content-type": "text/event-stream" } });
+      }
+      if (url.pathname === "/assistant") return Response.json({ state: "ready", parts_left: 13, resets_at: "2026-12-14T00:00:00.000Z" });
+      return Response.json({ id: "hook-1a2b" });
+    },
+  });
   edgeVars = {
     PUBLIC_HOST: EDGE, ORIGIN: HOST, EDGE_KEY: pkcs8, TEST_SIGN_IN: "1", LIST_WITHOUT_SIGN_IN: "1",
+    ASSISTANT: `http://127.0.0.1:${assistant.port}/`, TEST_COUNTRY: "UA-43",
     TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_CHAT_ID: CHAT, TEST_TELEGRAM_API: `http://127.0.0.1:${telegram.port}`,
     CHATGPT_CLIENT_ID: CHATGPT_ID, CHATGPT_CLIENT_SECRET: "edge-test-secret", TEST_CHATGPT_ISSUER: openai.issuer,
   };
@@ -135,6 +155,7 @@ afterAll(async () => {
   host?.kill();
   openai?.stop();
   telegram?.stop(true);
+  assistant?.stop(true);
   await Promise.all([edge?.exited, host?.exited]);
   rmSync(dir, { recursive: true, force: true });
 });
@@ -423,6 +444,59 @@ test("a signed-in page reads and writes its account's parts under /mcp/api, from
   expect(refused.headers.get("access-control-allow-origin")).toBe(page);
   // The host's own path stays shut to a token of the edge's: it is bound to /mcp.
   expect((await fetch(`${EDGE}/api/projects`, { headers: asPage })).status).toBe(404);
+});
+
+test("a signed-in page reaches the assistant's service under /mcp/api/assistant, as its account, with its own bearer and the country", async () => {
+  const page = "https://page.example.test";
+  const { access_token } = await signInAs(await register(), "assistant@example.test");
+  const account = ((await (await fetch(`${EDGE}/mcp/account`, { headers: { authorization: `Bearer ${access_token}` } })).json()) as { account: string }).account;
+  // What a page claims about itself is dropped: only the edge says where a request is from and whose bearer it carries.
+  const asPage = { authorization: `Bearer ${access_token}`, origin: page, "x-parcad-country": "US", "x-parcad-region": "CA", "x-parcad-bearer": "someone-elses" };
+  asked.length = 0;
+
+  const state = await fetch(`${EDGE}/mcp/api/assistant`, { headers: asPage });
+  expect(state.status).toBe(200);
+  expect(state.headers.get("access-control-allow-origin")).toBe(page);
+  expect(await state.json()).toMatchObject({ state: "ready", parts_left: 13 });
+
+  const made = await fetch(`${EDGE}/mcp/api/assistant/jobs`, {
+    method: "POST",
+    headers: { ...asPage, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "A wall hook", open: "bracket" }),
+  });
+  expect(await made.json()).toEqual({ id: "hook-1a2b" });
+  const events = await fetch(`${EDGE}/mcp/api/assistant/jobs/hook-1a2b/events?after=3`, { headers: asPage });
+  expect(events.headers.get("content-type")).toContain("text/event-stream");
+  expect(await events.text()).toContain('{"type":"stopped"}');
+  expect((await fetch(`${EDGE}/mcp/api/assistant/jobs/hook-1a2b`, { method: "DELETE", headers: asPage })).status).toBe(200);
+
+  expect(asked.map((request) => `${request.method} ${request.path}`)).toEqual([
+    "GET /assistant",
+    "POST /jobs",
+    "GET /jobs/hook-1a2b/events?after=3",
+    "DELETE /jobs/hook-1a2b",
+  ]);
+  expect(JSON.parse(asked[1].body)).toEqual({ prompt: "A wall hook", open: "bracket" });
+  const service = `http://127.0.0.1:${assistant.port}`;
+  for (const { headers } of asked) {
+    expect(headers.get("x-parcad-bearer")).toBe(access_token);
+    expect(headers.get("x-parcad-country")).toBe("UA");
+    expect(headers.get("x-parcad-region")).toBe("43");
+    expect(headers.get("cookie")).toBeNull();
+    // The pass is the edge's, for this service and no other, and names the account the token signs in.
+    const [header, claims, signature] = headers.get("authorization")!.replace(/^Bearer /, "").split(".");
+    const signed = await crypto.subtle.verify({ name: "Ed25519" }, edgePublic, Buffer.from(signature, "base64url"), new TextEncoder().encode(`${header}.${claims}`));
+    expect(signed).toBe(true);
+    expect(JSON.parse(Buffer.from(claims, "base64url").toString())).toMatchObject({ iss: EDGE, aud: service, sub: account });
+  }
+
+  // With no token there is no assistant to reach, and nothing is sent on.
+  asked.length = 0;
+  expect((await fetch(`${EDGE}/mcp/api/assistant`, { headers: { origin: page } })).status).toBe(401);
+  expect(asked).toEqual([]);
+  // The window's other routes still go to the host.
+  expect((await fetch(`${EDGE}/mcp/api/projects`, { headers: asPage })).status).toBe(200);
+  expect(asked).toEqual([]);
 });
 
 test("INVITE_ONLY lets in listed addresses only, from the variable or the namespace", async () => {
