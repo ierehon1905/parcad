@@ -193,7 +193,7 @@ export async function pages(request: Request, env: Env): Promise<Response> {
     return untouched(request, env);
   }
   try {
-    if (path === "/privacy" && request.method === "GET") return html(privacy(Boolean(env.ASSISTANT)));
+    if (path === "/privacy" && request.method === "GET") return html(privacy(!env.ASSISTANT ? "none" : env.ASSISTANT_ELSEWHERE === "1" ? "anthropic-and-elsewhere" : "anthropic"));
     if (path === "/terms" && request.method === "GET") return html(terms());
     if (path === "/authorize" && request.method === "GET") return await showSignIn(request, env);
     if (path === "/authorize" && request.method === "POST") return await startSignIn(request, env);

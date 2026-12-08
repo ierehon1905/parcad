@@ -32,9 +32,11 @@ enabled = false
 # Deployed with --env production: Client ID Metadata Documents are fetched from
 # the client's own domain, and this keeps that fetch on the public internet.
 # Local runs leave it off so the edge can reach a host on 127.0.0.1.
+# ASSISTANT is where the edge reaches the built-in assistant's service (the tunnel's third name, parcad-infra);
+# set ASSISTANT_ELSEWHERE = "1" in the same deploy that gives that service a second provider, so /privacy names it.
 [env.production]
 compatibility_flags = ["global_fetch_strictly_public"]
-vars = { PUBLIC_HOST = "https://mcp.parcad.dev", ORIGIN = "https://origin.parcad.dev", MAIL_FROM = "ParCAD <sign-in@parcad.dev>", BROWSER_CLIENTS = "https://parcad.dev/app/oauth-client.json" }
+vars = { PUBLIC_HOST = "https://mcp.parcad.dev", ORIGIN = "https://origin.parcad.dev", MAIL_FROM = "ParCAD <sign-in@parcad.dev>", BROWSER_CLIENTS = "https://parcad.dev/app/oauth-client.json", ASSISTANT = "https://assistant-origin.parcad.dev" }
 kv_namespaces = [
   { binding = "OAUTH_KV", id = "5d88b81ea33345afa711f9025ca93959" },
   { binding = "ACCOUNTS", id = "37d929c6c31840fbb4f35883b7bd158b" },

@@ -139,7 +139,10 @@ Each of these steps belongs to the operator:
    - `ASSISTANT`, a variable and no secret: where the edge reaches the
      built-in assistant's service, which is started with the same public key
      the host has. Turning it on changes `/privacy`, so tell account holders
-     first, as that page promises;
+     first, as that page promises. `ASSISTANT_ELSEWHERE = "1"` goes with a
+     second provider on that service, for the countries Anthropic does not
+     serve: `/privacy` names that provider only then, so set it in the same
+     deploy that gives the service the key;
    - `OPENAI_APPS_CHALLENGE`, the token from OpenAI's plugin portal.
 
    A way in whose secrets are missing is simply not offered.

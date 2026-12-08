@@ -13,6 +13,8 @@ export interface Env {
    * unset, this server has no assistant and `/mcp/api/assistant` says so.
    */
   ASSISTANT?: string;
+  /** "1" when the assistant's service has a second provider for the countries Anthropic does not serve: `/privacy` names it only then. */
+  ASSISTANT_ELSEWHERE?: string;
   /** The country every request is taken to come from, as `RU` or `UA-43`; read on a loopback PUBLIC_HOST only. */
   TEST_COUNTRY?: string;
   /** "1" forwards a tokenless `/mcp` request to the host as a visitor; unset, the edge answers 401 itself. */

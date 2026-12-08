@@ -42,7 +42,7 @@ test("the privacy page says what the assistant sends and counts only on a server
   const without = privacy();
   for (const word of ["model provider", "Anthropic", "OpenRouter", "built-in assistant"]) expect(without).not.toContain(word);
 
-  const withOne = privacy(true);
+  const withOne = privacy("anthropic-and-elsewhere");
   expect(withOne).toContain("we send your words, and the scripts and measurements of the parts the assistant reads and builds for it, to a model provider named below");
   expect(withOne).toContain("never written to disk or to a log");
   expect(withOne).toContain("The country your request arrives from decides which provider receives it, and is not kept.");
@@ -54,6 +54,13 @@ test("the privacy page says what the assistant sends and counts only on a server
   for (const sentence of without.split(/(?<=\.)\s+/).filter((part) => part.includes("<strong>Your parts</strong>") || part.includes("Limited Use"))) {
     expect(withOne).toContain(sentence);
   }
+
+  // A service with Anthropic alone names no second provider, and says nothing leaves where it is not offered.
+  const alone = privacy("anthropic");
+  expect(alone).toContain("Anthropic (USA) receives what you ask");
+  expect(alone).toContain("The country your request arrives from decides whether the assistant is offered, and is not kept.");
+  expect(alone).toContain("Where Anthropic does not offer its service, the assistant is not offered and nothing is sent.");
+  for (const word of ["OpenRouter", "DeepSeek", "which provider receives it"]) expect(alone).not.toContain(word);
 });
 
 test("the privacy page names what is kept and carries Google's Limited Use statement", () => {
