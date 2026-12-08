@@ -69,6 +69,8 @@
   --color-well: #050607;
   --color-bad-bg: #1e1416;
   --color-bad-ink: #ffb4b4;
+  /* A scrollbar's thumb, on whichever surface scrolls; its track is that surface. */
+  --color-scrollbar: #3a3d44;
 
   /* Small and alike, as parcad.dev's are square: a radius that size reads as a
      finished edge rather than a pill. */
@@ -105,6 +107,38 @@
   body,
   #app {
     @apply h-full m-0;
+  }
+
+  /* Without `color-scheme` a browser draws its light scrollbars and controls on this dark window. */
+  html {
+    color-scheme: dark;
+    scrollbar-color: var(--color-scrollbar) transparent;
+  }
+
+  @supports (scrollbar-color: auto) {
+    * {
+      scrollbar-width: thin;
+    }
+  }
+
+  /* WebKit before Safari 26.2 has no `scrollbar-color`, and `scrollbar-width` there would switch these off. */
+  @supports not (scrollbar-color: auto) {
+    ::-webkit-scrollbar {
+      width: 11px;
+      height: 11px;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--color-scrollbar);
+      background-clip: padding-box;
+      border: 3px solid transparent;
+      border-radius: 6px;
+    }
   }
 
   body {
