@@ -7,14 +7,14 @@ import assert from "node:assert/strict";
  * the confirm half had no coverage at all — its only trigger is destructive, so
  * it is the one path nobody exercises by hand twice. This drives it and cancels.
  *
- * The panels are told apart by the scrim rather than by button text: the part
- * menu lives inside the same `<dialog>` and has a "Move to trash" button of its
- * own, so text alone matches two different things at two different moments.
+ * The panels are told apart by their `<dialog>` rather than by button text: the
+ * part menu has a "Move to trash" button of its own, so text alone matches two
+ * different things at two different moments.
  */
 const onScreen = () =>
   browser.execute(() => ({
-    scrims: document.querySelectorAll("dialog .absolute.inset-0").length,
-    panelButtons: [...document.querySelectorAll("dialog .absolute.inset-0 button")].map((b) =>
+    panels: document.querySelectorAll("dialog[open]").length,
+    panelButtons: [...document.querySelectorAll("dialog[open] button")].map((b) =>
       b.textContent.trim(),
     ),
   }));
@@ -42,10 +42,10 @@ describe("the parts picker's per-part menu", () => {
 
   it("opens the confirm dialog from Move to trash, and Cancel deletes nothing", async () => {
     await openMenu();
-    assert.equal((await onScreen()).scrims, 0, "a panel was open before the menu item was pressed");
+    assert.equal((await onScreen()).panels, 0, "a panel was open before the menu item was pressed");
 
     await (await browser.$("//button[text()='Move to trash']")).click();
-    await browser.waitUntil(async () => (await onScreen()).scrims === 1, {
+    await browser.waitUntil(async () => (await onScreen()).panels === 1, {
       timeout: 5_000,
       timeoutMsg: "Move to trash opened no confirm dialog",
     });
@@ -53,8 +53,8 @@ describe("the parts picker's per-part menu", () => {
     // button would be a different bug worth failing on.
     assert.deepEqual((await onScreen()).panelButtons, ["Cancel", "Move to trash"]);
 
-    await (await browser.$("//dialog//div[contains(@class,'inset-0')]//button[text()='Cancel']")).click();
-    await browser.waitUntil(async () => (await onScreen()).scrims === 0, {
+    await (await browser.$("//dialog//button[text()='Cancel']")).click();
+    await browser.waitUntil(async () => (await onScreen()).panels === 0, {
       timeout: 5_000,
       timeoutMsg: "Cancel did not dismiss the confirm dialog",
     });

@@ -7,7 +7,8 @@
  * Each is a promise the panel settles, so a caller reads as a sentence —
  * `const answer = await ask({...})` — rather than as a state machine. The
  * signals holding the pending request live in `useDialogs`, and the caller
- * renders `<Dialogs>` wherever the scrim should sit.
+ * renders `<Dialogs>` anywhere: a panel is a modal `<dialog>`, which the
+ * browser draws over the whole window whatever it is mounted inside.
  */
 
 import { useSignal, type Signal } from "@preact/signals";
@@ -41,11 +42,6 @@ interface TellRequest {
 export type Ask = (request: Omit<AskRequest, "settle">) => Promise<{ value: string; from?: string } | null>;
 export type Tell = (text: string, confirm?: string) => Promise<boolean>;
 export type Failed = (error: unknown) => Promise<boolean>;
-
-/** The card a question is asked on, over the dimmed page. */
-const CARD =
-  "w-[min(420px,84%)] p-[18px] rounded-xl border border-line bg-panel " +
-  "shadow-[0_18px_44px_rgb(0_0_0/0.55)]";
 
 export function useDialogs() {
   const asking = useSignal<AskRequest | undefined>(undefined);
@@ -102,55 +98,47 @@ function AskPanel({ request }: { request: Signal<AskRequest | undefined> }) {
   };
 
   return (
-    <Scrim>
-      <div class={CARD}>
-        <h3 class="m-0 mb-2.5 text-sm">{ask.title}</h3>
-        <Caption>{ask.label}</Caption>
-        <Field
-          ref={input}
-          type="text"
-          spellcheck={false}
-          value={value.value}
-          onInput={(e) => (value.value = e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              submit();
-            }
-            // Escape closes the question, not the whole dialog behind it.
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              done(null);
-            }
-          }}
-        />
-        <p class="min-h-4 mt-1.5 mb-1 text-bad text-[11.5px]">{problem ?? ""}</p>
-        {ask.from && (
-          <Caption>
-            Start from
-            <select
-              class="w-full mt-1"
-              value={from.value}
-              onChange={(e) => (from.value = e.currentTarget.value)}
-            >
-              <option value="">an empty part</option>
-              {ask.from.map((part) => (
-                <option key={part.path} value={part.path}>
-                  {part.path}
-                </option>
-              ))}
-            </select>
-          </Caption>
-        )}
-        <div class="flex justify-end gap-2 mt-2.5">
-          <Button onClick={() => done(null)}>Cancel</Button>
-          <Button variant="primary" disabled={problem !== null} onClick={submit}>
-            {ask.confirm}
-          </Button>
-        </div>
+    <Panel onCancel={() => done(null)}>
+      <h3 class="m-0 mb-2.5 text-sm">{ask.title}</h3>
+      <Caption>{ask.label}</Caption>
+      <Field
+        ref={input}
+        type="text"
+        spellcheck={false}
+        value={value.value}
+        onInput={(e) => (value.value = e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <p class="min-h-4 mt-1.5 mb-1 text-bad text-[11.5px]">{problem ?? ""}</p>
+      {ask.from && (
+        <Caption>
+          Start from
+          <select
+            class="w-full mt-1"
+            value={from.value}
+            onChange={(e) => (from.value = e.currentTarget.value)}
+          >
+            <option value="">an empty part</option>
+            {ask.from.map((part) => (
+              <option key={part.path} value={part.path}>
+                {part.path}
+              </option>
+            ))}
+          </select>
+        </Caption>
+      )}
+      <div class="flex justify-end gap-2 mt-2.5">
+        <Button onClick={() => done(null)}>Cancel</Button>
+        <Button variant="primary" disabled={problem !== null} onClick={submit}>
+          {ask.confirm}
+        </Button>
       </div>
-    </Scrim>
+    </Panel>
   );
 }
 
@@ -165,28 +153,62 @@ function TellPanel({ request }: { request: Signal<TellRequest | undefined> }) {
   };
 
   return (
-    <Scrim>
-      <div class={CARD}>
-        <p class="m-0 mb-3.5 whitespace-pre-wrap">{ask.text}</p>
-        <div class="flex justify-end gap-2 mt-2.5">
-          <Button ref={ask.confirm ? undefined : focus} onClick={() => done(false)}>
-            {ask.confirm ? "Cancel" : "OK"}
+    <Panel onCancel={() => done(false)}>
+      <p class="m-0 mb-3.5 whitespace-pre-wrap">{ask.text}</p>
+      <div class="flex justify-end gap-2 mt-2.5">
+        <Button ref={ask.confirm ? undefined : focus} onClick={() => done(false)}>
+          {ask.confirm ? "Cancel" : "OK"}
+        </Button>
+        {ask.confirm && (
+          <Button variant="danger" ref={focus} onClick={() => done(true)}>
+            {ask.confirm}
           </Button>
-          {ask.confirm && (
-            <Button variant="danger" ref={focus} onClick={() => done(true)}>
-              {ask.confirm}
-            </Button>
-          )}
-        </div>
+        )}
       </div>
-    </Scrim>
+    </Panel>
   );
 }
 
+/**
+ * The card, over the dimmed window.
+ *
+ * Opened with `showModal`, which puts it in the browser's top layer: a scrim
+ * that was only an element was painted under the viewport, which is positioned.
+ */
+function Panel({ children, onCancel }: { children: ComponentChildren; onCancel: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const settled = useRef(false);
+  useEffect(() => {
+    const opened = dialog.current;
+    opened?.showModal();
+    return () => {
+      // Closing, rather than only unmounting, gives the focus back to what had it;
+      // its `close` event arrives after the request is settled and must not settle the next.
+      settled.current = true;
+      opened?.close();
+    };
+  }, []);
 
-
-const Scrim = ({ children }: { children: ComponentChildren }) => (
-  <div class="absolute inset-0 flex items-center justify-center bg-[rgb(8_9_12/0.66)]">
-    {children}
-  </div>
-);
+  return (
+    <dialog
+      ref={dialog}
+      class="m-auto w-[min(420px,84vw)] p-[18px] rounded-xl border border-line bg-panel text-ink
+             shadow-[0_18px_44px_rgb(0_0_0/0.55)] backdrop:bg-[rgb(8_9_12/0.66)]"
+      onCancel={(e) => {
+        // Escape: the caller settles the request, and that is what unmounts this.
+        e.preventDefault();
+        onCancel();
+      }}
+      // A second Escape in a row closes it without asking: settle then too.
+      onClose={() => {
+        if (!settled.current) onCancel();
+      }}
+      onKeyDown={(e) => {
+        // The window's own Escape listeners are for what is behind the panel.
+        if (e.key === "Escape") e.stopPropagation();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
