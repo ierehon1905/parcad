@@ -31,19 +31,31 @@ import { Icon, type IconName } from "./icons";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
 
+/** The hairline between two groups of the row. */
+const RULE = "w-px h-[18px] bg-line";
+
 export function Titlebar() {
   return (
-    <header class="flex flex-none items-center gap-2.5 h-11 px-3 bg-panel border-b border-line">
-      <span class="font-semibold tracking-[0.02em] pr-0.5">ParCAD</span>
-      <span class="w-px h-[18px] bg-line" />
+    // Hidden, never unmounted, while a phone's keyboard is up: the row is not what is being typed into, and it comes back as it was.
+    <header
+      hidden={S.keyboardUp.value}
+      class="flex flex-none items-center gap-2.5 h-11 px-3 bg-panel border-b border-line [&[hidden]]:hidden
+             max-md:gap-2 max-md:h-12 max-md:px-2"
+    >
+      <span class="font-semibold tracking-[0.02em] pr-0.5 max-md:hidden">ParCAD</span>
+      <span class={`${RULE} max-md:hidden`} />
       <OpenPart />
       <Save />
       <Export />
-      <span class="w-px h-[18px] bg-line" />
-      <ShowCode />
-      {partsAreFiles && <EditElsewhere />}
-      <span class="w-px h-[18px] bg-line" />
-      {mcpThroughRelay ? <AgentLink /> : <Agent />}
+      {/* A narrow window keeps the part, its file and the account: the code is a
+          tab under the part there, and an agent is connected from a desk. */}
+      <div class="contents max-md:hidden">
+        <span class={RULE} />
+        <ShowCode />
+        {partsAreFiles && <EditElsewhere />}
+        <span class={RULE} />
+        {mcpThroughRelay ? <AgentLink /> : <Agent />}
+      </div>
       <span class="flex-1" />
       {onTheWeb && <WebLinks />}
       {accountDoor && <Account door={accountDoor} />}
@@ -62,8 +74,8 @@ function OpenPart() {
     <button
       id="project"
       type="button"
-      class="flex items-center gap-2 max-w-[260px] px-2.5 py-1 bg-panel-2 text-ink
-             border border-line rounded-md cursor-pointer hover:border-accent"
+      class="flex items-center gap-2 min-w-0 max-w-[260px] px-2.5 py-1 bg-panel-2 text-ink
+             border border-line rounded-md cursor-pointer hover:border-accent max-md:py-2"
       {...tip({
         title: "All parts",
         key: "⌘O",
@@ -88,7 +100,7 @@ function Save() {
       type="button"
       disabled={!changed}
       class="flex items-center gap-1.5 px-2 py-1 bg-panel-2 border border-line rounded-md
-             text-small cursor-pointer
+             text-small cursor-pointer max-md:px-2.5 max-md:py-2.5
              disabled:opacity-55 disabled:cursor-default
              enabled:text-accent enabled:border-accent-deep enabled:hover:border-accent"
       {...tip({
@@ -99,7 +111,7 @@ function Save() {
       onClick={() => void engine.saveOpenPart()}
     >
       <Icon name="save" class="size-4 shrink-0" />
-      <span>{changed ? "save •" : "saved"}</span>
+      <span class="max-md:hidden">{changed ? "save •" : "saved"}</span>
     </button>
   );
 }
@@ -152,7 +164,7 @@ function Export() {
       <button
         type="button"
         class="flex items-center gap-1.5 px-2 py-1 bg-panel-2 text-ink border border-line
-               rounded-md text-small cursor-pointer hover:border-accent"
+               rounded-md text-small cursor-pointer hover:border-accent max-md:px-2.5 max-md:py-2"
         {...tip({
           title: "Export",
           key: "⌘E",
@@ -167,7 +179,8 @@ function Export() {
       {open.value && (
         <Glass
           variant="menu"
-          layout="absolute top-full left-0 z-40 mt-1.5 w-[min(380px,86vw)] p-1.5"
+          layout="absolute top-full left-0 z-40 mt-1.5 w-[min(380px,86vw)] p-1.5
+                  max-md:fixed max-md:top-12 max-md:inset-x-2 max-md:w-auto"
         >
           {EXPORTS.map((entry) => (
             <button
@@ -280,7 +293,7 @@ const LINK = "text-small text-ink-dim hover:text-ink whitespace-nowrap";
 /** Where ParCAD web leads: the app it is a tab of, its source, and what it is built on. */
 function WebLinks() {
   return (
-    <nav class="flex items-center gap-3 pr-1">
+    <nav class="flex items-center gap-3 pr-1 max-md:hidden">
       <a
         class={LINK}
         href={`${REPO}#install-it`}
@@ -375,6 +388,7 @@ const STATUS_TONE = { "": "text-ink-dim", busy: "text-accent", failed: "text-bad
 
 function Status() {
   const { text, tone } = S.status.value;
-  return <span id="status" class={`text-small ${STATUS_TONE[tone]}`}>{text}</span>;
+  // A narrow window has no room for it; a failure is still said in full under the editor.
+  return <span id="status" class={`text-small max-md:hidden ${STATUS_TONE[tone]}`}>{text}</span>;
 }
 

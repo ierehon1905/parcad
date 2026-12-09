@@ -1087,6 +1087,18 @@ export function showPartTree() {
   S.sidebarTab.value = "part";
 }
 
+/** A part was chosen from the list: on to its tree, or in a narrow window, where the sidebar covers the part, to the part. */
+export function leavePartsList() {
+  if (S.narrow.peek()) S.browserOpen.value = false;
+  else showPartTree();
+}
+
+/** Bring the assistant's tab in front, wherever the window was. */
+export function showAssistant() {
+  showCode(true);
+  S.chooseEditorTab("assistant");
+}
+
 /**
  * Hide a named body from the view, or show it again, and remember it: in the
  * part's `parcad.json`, so the view travels with the folder, or for a loose
@@ -1269,15 +1281,16 @@ export function typedPart(): { name: string; script: string } | undefined {
  * Saved first, so the browser keeps what it had as well: the page loads again
  * on the way back, and nobody pressing "Sign in" has agreed to lose an edit.
  * From a sign-in that ended, the part is the account's and what was typed
- * comes back into it.
+ * comes back into it. `ask` is a request typed for the assistant, which the
+ * page that returns builds.
  */
-export async function signInToAccount() {
+export async function signInToAccount(ask?: string) {
   const door = backend.accountDoor;
   if (!door) return;
   S.setStatus("opening the sign-in", "busy");
   try {
     if (!door.signedIn && S.isDirty.peek()) await saveOpenPart();
-    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart() });
+    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart(), ask });
   } catch (e) {
     showError(e);
     S.setStatus("could not sign in", "failed");

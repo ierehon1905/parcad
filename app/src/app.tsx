@@ -14,6 +14,7 @@ import * as engine from "./engine";
 import { watchThumbnails } from "./thumbnails";
 import * as S from "./state";
 import { Assistant } from "./ui/assistant";
+import { AssistantInvite } from "./ui/assistant-invite";
 import { Editor } from "./ui/editor";
 import { type Tab, TabCount, Tabs } from "./ui/components/Tabs";
 import { OpPalette } from "./ui/op-palette";
@@ -32,13 +33,18 @@ export function App() {
   useEffect(() => engine.watchUpdates(), []);
   useEffect(assistant.watch, []);
   useEffect(watchThumbnails, []);
+  useEffect(S.watchVisibleHeight, []);
   useEffect(keys, []);
 
+  const visible = S.visibleHeight.value;
   return (
-    <div class="flex flex-col h-full">
+    <div class="flex flex-col h-full" style={visible === undefined ? undefined : { height: `${visible}px` }}>
       <Titlebar />
       <UpdateBar />
-      <main class="flex flex-1 min-h-0">
+      <AssistantInvite />
+      {/* A window as narrow as a phone stacks the two panes, the part above
+          the editor pane, and the sidebar covers both: `max-md:` on each. */}
+      <main class="relative flex flex-1 min-h-0 max-md:flex-col">
         <Sidebar />
         {/* Hidden, never unmounted: CodeMirror owns the document and the
             evaluation cycle starts with it, so a window showing only the part
@@ -46,7 +52,9 @@ export function App() {
         <section
           id="editor-pane"
           hidden={!S.codeVisible.value}
-          class="flex flex-col w-[42%] min-w-[280px] min-h-0 bg-panel [&[hidden]]:hidden"
+          class={`flex flex-col w-[42%] min-w-[280px] min-h-0 bg-panel [&[hidden]]:hidden
+                  max-md:order-last max-md:w-full! max-md:min-w-0 max-md:border-t max-md:border-line
+                  ${S.askingOnPhone.value ? "max-md:flex-none" : "max-md:flex-1"}`}
         >
           <EditorTabs />
           <div hidden={S.editorTab.value !== "code"} class="flex flex-col flex-1 min-h-0 [&[hidden]]:hidden">
@@ -60,7 +68,7 @@ export function App() {
           {S.editorTab.value === "assistant" && <Assistant />}
           <ErrorPane />
         </section>
-        {S.codeVisible.value && <Splitter />}
+        {S.codeVisible.value && !S.narrow.value && <Splitter />}
         <ViewportPane />
       </main>
       <TooltipLayer />
@@ -70,14 +78,15 @@ export function App() {
 
 /**
  * Code, and what is wrong with the part it builds; the count is how a glance
- * knows whether to look. The assistant is a tab where the host has one, and
- * no tab at all where it has none.
+ * knows whether to look. The assistant is the first tab where the host has
+ * one, since asking it is the first thing a newcomer can do here, and no tab
+ * at all where it has none.
  */
 function EditorTabs() {
   const snapshot = S.snapshot.value;
   const count = snapshot ? problemCount(problemsOf(snapshot)) : undefined;
   const measuring = S.measuring.value.length > 0;
-  const tabs: Tab<"code" | "problems" | "assistant">[] = [
+  const tabs: Tab<S.EditorTab>[] = [
     { key: "code", label: "Code" },
     {
       key: "problems",
@@ -91,7 +100,7 @@ function EditorTabs() {
     },
   ];
   if (assistant.state.value) {
-    tabs.push({
+    tabs.unshift({
       key: "assistant",
       label: (
         <>
@@ -106,7 +115,7 @@ function EditorTabs() {
       tabs={tabs}
       current={S.editorTab.value}
       onChoose={(key) => {
-        S.editorTab.value = key;
+        S.chooseEditorTab(key);
         // CodeMirror measured nothing while it was hidden.
         if (key === "code") requestAnimationFrame(() => S.editorRef.current?.requestMeasure());
       }}

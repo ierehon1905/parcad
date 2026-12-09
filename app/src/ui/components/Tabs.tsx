@@ -29,7 +29,7 @@ export function Tabs<K extends string>({
   children?: ComponentChildren;
 }) {
   return (
-    <div role="tablist" class="flex flex-none items-stretch gap-4 h-9 px-3 border-b border-line">
+    <div role="tablist" class="flex flex-none items-stretch gap-4 h-9 px-3 border-b border-line max-md:gap-5 max-md:h-11">
       {tabs.map((tab) => {
         const chosen = tab.key === current;
         return (

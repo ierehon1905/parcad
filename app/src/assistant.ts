@@ -28,6 +28,8 @@ export const state = signal<AssistantState | null | undefined>(undefined);
 export const exchanges = signal<readonly Exchange[]>([]);
 /** The job being followed, while one is. */
 export const working = signal<string | undefined>(undefined);
+/** What is typed and not sent, kept while another tab is showing. */
+export const draft = signal("");
 /** When the job being followed was asked for, to count its seconds from. */
 export const since = signal(0);
 
@@ -68,7 +70,9 @@ function show(project: string) {
 /** Ask the host again. Once it has said it has an assistant, a later answer that fails takes nothing away: the tab stays for the page's life. */
 async function refresh() {
   const said = await backend.assistant();
-  if (said !== null || state.peek() === undefined) state.value = said;
+  const first = state.peek() === undefined;
+  if (said !== null || first) state.value = said;
+  if (said !== null && first) S.openOnAssistant();
 }
 
 /** Follow `job` to its end, into the last exchange. */
@@ -97,12 +101,23 @@ async function follow(job: string) {
   }
 }
 
+/** Show `prompt` as a request that is starting, and count its seconds from now. */
+function begin(prompt: string) {
+  since.value = Date.now();
+  exchanges.value = [...exchanges.peek(), { prompt, steps: [], text: "", doing: { label: "Starting" } }];
+}
+
 /** Ask for a part in words. The part on screen is saved first: the window moves to what the assistant builds. */
 export async function ask(prompt: string) {
   if (working.peek() !== undefined) return;
+  begin(prompt);
+  await send(prompt);
+}
+
+/** Hand the last exchange's request to the host and follow what comes of it. */
+async function send(prompt: string) {
+  S.assistantMet.value = true;
   if (S.isDirty.peek()) await engine.saveOpenPart();
-  since.value = Date.now();
-  exchanges.value = [...exchanges.peek(), { prompt, steps: [], text: "", doing: { label: "Starting" } }];
   let job: string;
   try {
     job = await backend.askAssistant(prompt, S.openPath.peek());
@@ -120,16 +135,48 @@ export function stop() {
   if (job !== undefined) void backend.stopAssistant(job).catch(() => {});
 }
 
-/** Ask the host whether it has an assistant, and pick up a job this account left running. */
+/** Resolves once the window has a part open, which a request names as the part on screen. */
+function partOpen(): Promise<void> {
+  return new Promise((resolve) => {
+    const stop = effect(() => {
+      if (S.openPath.value === undefined) return;
+      queueMicrotask(() => stop());
+      resolve();
+    });
+  });
+}
+
+/**
+ * Ask the host whether it has an assistant, pick up a job this account left
+ * running, and build what was typed before the sign-in that loaded this page.
+ */
 export function watch() {
   backend.accountDoor?.onEnded(() => (keptFor = null));
+  const typed = backend.askedBeforeSignIn?.trim();
   void restore()
-    .then(refresh)
     .then(() => {
+      // On screen before the host has answered: the person pressed for this a sign-in ago.
+      if (typed) begin(typed);
+    })
+    .then(refresh)
+    .then(async () => {
       const now = state.peek();
-      if (now?.state !== "ready" || !now.job || working.peek() !== undefined) return;
-      since.value = Date.now();
-      exchanges.value = [...exchanges.peek(), { prompt: "", steps: [], text: "" }];
-      void follow(now.job);
+      const busy = now?.state === "ready" && now.job !== undefined;
+      if (typed && (now?.state !== "ready" || busy)) {
+        // Not to be built now: it goes back to the field, and the panel says why where it has the words.
+        exchanges.value = exchanges.peek().slice(0, -1);
+        draft.value = typed;
+        if (!now) S.setStatus("the assistant is not answering: what you typed was not built", "failed");
+      }
+      if (now?.state !== "ready" || working.peek() !== undefined) return;
+      if (now.job) {
+        since.value = Date.now();
+        exchanges.value = [...exchanges.peek(), { prompt: "", steps: [], text: "" }];
+        void follow(now.job);
+        return;
+      }
+      if (!typed) return;
+      await partOpen();
+      void send(typed);
     });
 }

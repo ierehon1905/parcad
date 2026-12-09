@@ -70,12 +70,18 @@ export function ViewportPane() {
   }, []);
 
   return (
-    <section class="relative flex-1 min-w-0">
+    // In a narrow window the part is above the editor pane, at a height that leaves the pane the larger share;
+    // while a phone's keyboard is up over the assistant it has whatever the field leaves (`state.askingOnPhone`).
+    <section
+      class={`relative flex-1 min-w-0 max-md:order-first max-md:min-h-0 ${
+        S.codeVisible.value && !S.askingOnPhone.value ? "max-md:flex-none max-md:h-[40%]" : ""
+      }`}
+    >
       <div id="viewport" ref={host} class="absolute inset-0" />
 
       {/* Everything that changes what you are looking at, and then everything
           that describes what you are pointing at, down one edge. */}
-      <div class="absolute top-3.5 right-3.5 flex flex-col items-end gap-2.5">
+      <div class="absolute top-3.5 right-3.5 flex flex-col items-end gap-2.5 max-md:top-2 max-md:right-2">
         <ViewTools />
         <EntityInspector />
       </div>

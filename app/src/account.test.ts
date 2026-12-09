@@ -310,6 +310,14 @@ describe("a part taken through the sign-in", () => {
     expect(signedIn(SERVER, tab.env)!.carried()).toBeNull();
   });
 
+  test("takes along what was typed for the assistant, for the page that returns to build", async () => {
+    const server = hosted();
+    const tab = page(server.fetch);
+    await signIn(SERVER, tab.env, { ...part, ask: "a hook for a 20 mm broom handle" });
+    tab.address = `${HOME}?${new URLSearchParams(returned(new URL(tab.went.at(-1)!).searchParams))}`;
+    expect(signedIn(SERVER, tab.env)!.carried()?.ask).toBe("a hook for a 20 mm broom handle");
+  });
+
   test("is dropped when nobody signed in, and when the next sign-in carries none", async () => {
     const server = hosted();
     const tab = page(server.fetch);

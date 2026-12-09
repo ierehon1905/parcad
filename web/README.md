@@ -199,10 +199,25 @@ there and come back when the visitor signs out.
   loads, and every call of that page goes to one host.
 
 - **A hosted server may have an assistant of its own**, and the window then
-  has an Assistant tab beside Code and Problems (`app/src/ui/assistant.tsx`):
+  has an Assistant tab ahead of Code and Problems (`app/src/ui/assistant.tsx`):
   a signed-in person types what they need, a model the server pays for builds
   it through the same MCP tools any agent uses, as their account, and the part
   appears in the view as each step saves it.
+  - A window with an assistant opens on that tab, unless the person chose the
+    code there before (`state.chooseEditorTab`); an address ending in
+    `#assistant` opens on it whatever was chosen. A window not showing the tab
+    has a strip that brings it in front (`ui/assistant-invite.tsx`) until the
+    person has pressed it, closed it or built a part by asking.
+  - In a window as narrow as a phone the part is above the pane and the
+    button is beside the field. Under the keyboard the window is laid out in
+    what stays visible (`state.watchVisibleHeight`): iOS would pan the page
+    up instead, taking the part off the screen. The titlebar and the
+    conversation wait until the keyboard goes, so the part keeps the room.
+  - A page nobody is signed in to has the tab too, when the server its
+    account would be on says it has an assistant (`GET <server>/assistant`,
+    which answers anyone). The press that would build leaves for the sign-in
+    with what was typed (`Carried.ask` in `account.ts`), and the page that
+    returns builds it (`assistant.watch`).
   - The window asks its host (`GET assistant`, `backend.assistant`) and draws
     the tab only where a host answers. The edge sends that route to the
     assistant's service (`ASSISTANT`, edge/README.md); the desktop host, a

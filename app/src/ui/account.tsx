@@ -26,7 +26,7 @@ import { Icon } from "./icons";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
 
-const ENTRY = "flex items-center gap-1.5 text-small whitespace-nowrap cursor-pointer";
+const ENTRY = "flex items-center gap-1.5 text-small whitespace-nowrap cursor-pointer max-md:py-2.5 max-md:pl-1";
 /** What the entry says about the sign-in, as colour. */
 const TONE = { out: "text-ink-dim hover:text-ink", in: "text-ink-dim hover:text-ink", ended: "text-bad" } as const;
 
@@ -57,20 +57,27 @@ export function Account({ door }: { door: AccountDoor }) {
   }, [door]);
 
   const state = ended.value ? "ended" : door.signedIn ? "in" : "out";
+  const initial = state === "in" ? email.value?.[0] : undefined;
   return (
-    <div ref={host} class="relative flex items-center gap-3 pr-1" id="account">
+    <div ref={host} class="relative flex flex-none items-center gap-3 pr-1" id="account">
       <button
         type="button"
         class={`${ENTRY} ${TONE[state]}`}
         {...(open.value ? {} : tip(HINT[state](door.host)))}
         onClick={() => (state === "in" ? (open.value = !open.value) : void engine.signInToAccount())}
       >
-        <Icon name="account" class="size-4 shrink-0" />
-        <span class="max-w-[240px] overflow-hidden text-ellipsis">
+        {/* A narrow window has no room for the address: its first letter says whose account this is, and the menu says the rest. */}
+        {initial && (
+          <span class="flex size-7 items-center justify-center rounded-full bg-accent-deep text-ink font-medium uppercase md:hidden">
+            {initial}
+          </span>
+        )}
+        <Icon name="account" class={`size-4 shrink-0 ${initial ? "max-md:hidden" : ""}`} />
+        <span class={`max-w-[240px] overflow-hidden text-ellipsis ${state === "in" ? "max-md:hidden" : ""}`}>
           {state === "in" ? (email.value ?? "Signed in") : state === "ended" ? "Sign in again" : "Sign in"}
         </span>
       </button>
-      <span class="w-px h-[18px] bg-line" />
+      <span class="w-px h-[18px] bg-line max-md:hidden" />
       {open.value && state === "in" && (
         <Glass variant="menu" layout="absolute top-full right-0 z-40 mt-1.5 w-[min(340px,92vw)] p-3">
           <div class="flex flex-col gap-2.5 text-small text-ink-dim">

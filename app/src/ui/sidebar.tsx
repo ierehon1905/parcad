@@ -17,7 +17,12 @@ export function Sidebar() {
   if (!S.browserOpen.value) return null;
   const tab = S.sidebarTab.value;
   return (
-    <aside id="sidebar" aria-label="Sidebar" class="flex flex-col flex-none w-[272px] min-h-0 bg-panel border-r border-line">
+    <aside
+      id="sidebar"
+      aria-label="Sidebar"
+      class="flex flex-col flex-none w-[272px] min-h-0 bg-panel border-r border-line
+             max-md:absolute max-md:inset-0 max-md:z-30 max-md:w-full max-md:border-r-0"
+    >
       <Tabs
         tabs={[
           { key: "part", label: "Part" },

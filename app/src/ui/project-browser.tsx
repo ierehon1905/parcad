@@ -97,7 +97,7 @@ export function ProjectBrowser() {
   const choose = async (path: string) => {
     try {
       await engine.openProject(path);
-      engine.showPartTree();
+      engine.leavePartsList();
     } catch (e) {
       await failed(e);
     }

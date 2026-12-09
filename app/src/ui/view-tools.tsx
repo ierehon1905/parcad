@@ -88,7 +88,7 @@ export function ViewTools() {
         })}
       >
         <Icon name="section" class="size-4 shrink-0" />
-        <span>section</span>
+        <span class="max-md:hidden">section</span>
         <Segments
           value={S.sectionAxis.value}
           options={[

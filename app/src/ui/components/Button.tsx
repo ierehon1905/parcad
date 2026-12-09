@@ -8,8 +8,9 @@ import { forwardRef } from "preact/compat";
 
 type Variant = "default" | "primary" | "quiet" | "danger";
 
+/** Taller in a window as narrow as a phone, where a finger presses it. */
 const SHAPE =
-  "px-3 py-1.5 border rounded-md cursor-pointer hover:border-accent " +
+  "px-3 py-1.5 border rounded-md cursor-pointer hover:border-accent max-md:px-4 max-md:py-2.5 " +
   "disabled:opacity-45 disabled:cursor-default";
 
 const COLOURS: Record<Variant, string> = {

@@ -530,7 +530,9 @@ export function mcpStatus(): Promise<McpStatus> {
 export type AssistantState =
   | { state: "ready"; parts_left: number; resets_at: string; job?: string }
   | { state: "spent"; message: string; resets_at: string }
-  | { state: "unavailable"; message: string };
+  | { state: "unavailable"; message: string }
+  /** The page is signed out, and the server its account would be on has one for whoever signs in. */
+  | { state: "offered" };
 
 /** One thing the assistant did or said while building, in the order it happened. */
 export type AssistantEvent =
@@ -557,6 +559,8 @@ const ENDS = new Set<AssistantEvent["type"]>(["done", "stopped", "error"]);
  */
 export async function assistant(): Promise<AssistantState | null> {
   if (inTauri) return null;
+  // Signed out, the host is this tab and has none: the server an account would be on says whether it does.
+  if (accountServer && !account) return (await offersAssistant(accountServer)) ? { state: "offered" } : null;
   try {
     const said = await get<AssistantState>("assistant");
     // A local host answers a route it does not have with its front page: only one of the three states is an assistant.
@@ -565,6 +569,23 @@ export async function assistant(): Promise<AssistantState | null> {
     return null;
   }
 }
+
+/** Whether `server` has an assistant for its accounts, as it tells anyone who asks. */
+async function offersAssistant(server: string): Promise<boolean> {
+  try {
+    const said = (await (await fetch(`${server}/assistant`)).json()) as { assistant?: unknown };
+    return said?.assistant === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What was typed for the assistant before the sign-in that loaded this page,
+ * to build now that there is an account to build in. Read as the page loads,
+ * ahead of the start that settles what the sign-in carried.
+ */
+export const askedBeforeSignIn: string | undefined = account?.carried()?.ask;
 
 /** Hand the assistant a request in words; `open` is the part on screen. Resolves to the job to follow. */
 export async function askAssistant(prompt: string, open: string | undefined): Promise<string> {

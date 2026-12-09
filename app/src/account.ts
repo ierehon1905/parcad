@@ -40,6 +40,8 @@ export interface Carried {
   as: "copy" | "edits";
   /** The open part as the editor held it, saved or not; absent when none was open. */
   open?: { name: string; script: string };
+  /** What was typed for the assistant, when the sign-in was the way to have it built. */
+  ask?: string;
 }
 
 /** A signed-in page's way to its account. */

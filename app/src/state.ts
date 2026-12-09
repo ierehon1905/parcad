@@ -556,17 +556,64 @@ export const codeVisible = signal(stored(CODE_VISIBLE) !== "0");
 
 codeVisible.subscribe((visible) => store(CODE_VISIBLE, visible ? null : "0"));
 
+const NARROW = typeof matchMedia === "undefined" ? undefined : matchMedia("(max-width: 767px)");
+
+/**
+ * Whether the window is as narrow as a phone held upright. There the part
+ * sits above the editor pane instead of beside it and the sidebar covers both,
+ * which is `max-md:` on the elements; this is for what a class cannot say.
+ */
+export const narrow = signal(NARROW?.matches ?? false);
+
+NARROW?.addEventListener("change", (now) => (narrow.value = now.matches));
+
+/**
+ * How much of the window's height can be seen, while a phone's keyboard
+ * covers the foot of the page without resizing it, as iOS does. Undefined
+ * wherever the whole window is visible, or the page is zoomed with two fingers.
+ */
+export const visibleHeight = signal<number | undefined>(undefined);
+
+/**
+ * Lay the window out in what the keyboard leaves visible, so the part stays
+ * above the field being typed in. Left alone, iOS pans the page up instead:
+ * the titlebar and the part leave the screen, and a page that does not scroll
+ * can be left panned when the keyboard goes.
+ */
+export function watchVisibleHeight(): (() => void) | undefined {
+  const view = typeof window === "undefined" ? undefined : window.visualViewport;
+  if (!view) return undefined;
+  const fit = () => {
+    if (view.scale !== 1) return void (visibleHeight.value = undefined);
+    const covered = window.innerHeight - view.height > 80;
+    visibleHeight.value = covered ? Math.round(view.height) : undefined;
+    // Nothing here scrolls the page itself: wherever the keyboard panned it to, it belongs at the top.
+    if (window.scrollY !== 0 || view.offsetTop !== 0) window.scrollTo(0, 0);
+  };
+  view.addEventListener("resize", fit);
+  view.addEventListener("scroll", fit);
+  return () => {
+    view.removeEventListener("resize", fit);
+    view.removeEventListener("scroll", fit);
+  };
+}
+
 /**
  * Whether the sidebar is shown, remembered per browser. Shown by default
- * in a window wide enough to keep the editor and the view beside it.
+ * in a window wide enough to keep the editor and the view beside it. A narrow
+ * window opens without it and remembers nothing: there it covers the part.
  */
 export const browserOpen = signal(
-  stored(PARTS_VISIBLE) === null
-    ? typeof window !== "undefined" && window.innerWidth >= 1200
-    : stored(PARTS_VISIBLE) === "1",
+  narrow.peek()
+    ? false
+    : stored(PARTS_VISIBLE) === null
+      ? typeof window !== "undefined" && window.innerWidth >= 1200
+      : stored(PARTS_VISIBLE) === "1",
 );
 
-browserOpen.subscribe((visible) => store(PARTS_VISIBLE, visible ? "1" : "0"));
+browserOpen.subscribe((visible) => {
+  if (!narrow.peek()) store(PARTS_VISIBLE, visible ? "1" : "0");
+});
 
 /** Bumped each time the parts are asked for, so the sidebar's search takes the keys again. */
 export const browserAsked = signal(0);
@@ -574,8 +621,46 @@ export const browserAsked = signal(0);
 /** What the sidebar shows: the open part's bodies and features, or every part there is. */
 export const sidebarTab = signal<"part" | "parts">("part");
 
+export type EditorTab = "code" | "problems" | "assistant";
+
 /** What the editor pane shows: the source, what is wrong with the part it builds, or the host's assistant. */
-export const editorTab = signal<"code" | "problems" | "assistant">("code");
+export const editorTab = signal<EditorTab>("code");
+
+const EDITOR_TAB = "parcad.editor.tab";
+const ASSISTANT_MET = "parcad.assistant.met";
+let tabChosen = false;
+
+/** The tab a person pressed. Leaving the assistant for the code is remembered, so the next load opens on the code. */
+export function chooseEditorTab(tab: EditorTab) {
+  tabChosen = true;
+  editorTab.value = tab;
+  store(EDITOR_TAB, tab === "assistant" ? null : "code");
+}
+
+/**
+ * The host has said it has an assistant: a window opens on it, unless the
+ * person chose the code here before or has pressed a tab while the host was
+ * answering. An address ending in `#assistant` opens on it whatever was chosen.
+ */
+export function openOnAssistant() {
+  const asked = typeof location !== "undefined" && location.hash === "#assistant";
+  if (asked || (!tabChosen && stored(EDITOR_TAB) !== "code")) editorTab.value = "assistant";
+}
+
+/** A phone's keyboard is up: what is left of the screen goes to the part and to what is being typed, and the titlebar waits. */
+export const keyboardUp = computed(() => narrow.value && visibleHeight.value !== undefined);
+
+/**
+ * A phone's keyboard is up over the assistant. The editor pane is then only
+ * the field and its button, and the part has what is left above them: the
+ * conversation waits until the keyboard goes.
+ */
+export const askingOnPhone = computed(() => keyboardUp.value && editorTab.value === "assistant");
+
+/** Whether this browser's person has built with the assistant or closed its invitation: either ends the invitation. */
+export const assistantMet = signal(stored(ASSISTANT_MET) === "1");
+
+assistantMet.subscribe((met) => store(ASSISTANT_MET, met ? "1" : null));
 
 /** What the snapshot on screen does not say yet: measured after the part is drawn. */
 export const measuring = signal<readonly Pending[]>([]);
