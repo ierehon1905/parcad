@@ -47,6 +47,7 @@ export function Hero() {
   return (
     <section id="top" className="relative pt-32 md:pt-44">
       <Rail className="text-center">
+        <Announcement />
         <h1 className="mx-auto max-w-4xl text-[44px] leading-[1.02] font-light tracking-tight text-balance md:text-[76px]">
           Parametric CAD you write as code
         </h1>
@@ -54,12 +55,18 @@ export function Hero() {
           For people and their AI agents. Select edges with a description like “hole rims on the top face”, get every
           part measured on an OpenCASCADE B‑rep, and connect Claude, ChatGPT or Cursor with one URL.
         </p>
-        <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
+        <div className="mt-9 flex flex-wrap items-center justify-center gap-3 max-md:hidden">
           <Button variant="primary" copy="brew tap ierehon1905/parcad && brew install parcad" icon={<Prompt />}>
             brew install parcad
           </Button>
           <Button variant="outline" href={WEB}>
             Open ParCAD web
+          </Button>
+        </div>
+        {/* A phone installs nothing with brew: what it can do is ask the assistant. */}
+        <div className="mt-9 flex justify-center md:hidden">
+          <Button variant="primary" href={ASSISTANT} layout="h-11 px-5">
+            Try the assistant
           </Button>
         </div>
         <p className="mt-5 font-mono text-[11px] tracking-wider text-ink-faint uppercase">
@@ -68,6 +75,23 @@ export function Hero() {
       </Rail>
       <Showcase />
     </section>
+  );
+}
+
+/** ParCAD web opened on its assistant, whichever tab the visitor's browser last chose there. */
+const ASSISTANT = `${WEB}#assistant`;
+
+/** What is new, above the headline, in the words ParCAD web's own invitation uses. */
+function Announcement() {
+  return (
+    <a
+      href={ASSISTANT}
+      className="group mb-8 inline-flex max-w-full items-center gap-3 border border-accent/40 bg-accent/10 py-1.5 pr-3.5 pl-1.5 text-left text-[13.5px] leading-snug text-ink transition-colors hover:bg-accent/15"
+    >
+      <span className="shrink-0 bg-accent px-1.5 py-0.5 font-mono text-[10.5px] tracking-wider text-black uppercase">New</span>
+      <span>Describe a part and the assistant builds it. Free.</span>
+      <span className="opacity-60 transition-transform group-hover:translate-x-0.5">›</span>
+    </a>
   );
 }
 
