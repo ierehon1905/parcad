@@ -16,7 +16,7 @@ import { AuthorizationError, CimdFetchError, type AuthRequest } from "@cloudflar
 import { REVIEW_ACCOUNT, checkAccessCode, fingerprint, offered } from "./access";
 import { accountFor, allowed, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
 import { type Env, perBrowser, testSignIn } from "./env";
-import { untouched } from "./forward";
+import { assistantOffer, untouched } from "./forward";
 import { accessCode, enterCode, inviteOnly, privacy, problem, signIn, terms } from "./pages";
 import { type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
 
@@ -192,6 +192,7 @@ export async function pages(request: Request, env: Env): Promise<Response> {
   if (HOST_PATHS.has(path) || (path.startsWith("/api/exports/") && url.searchParams.has("sig"))) {
     return untouched(request, env);
   }
+  if (path === "/assistant" && request.method === "GET") return assistantOffer(env);
   try {
     if (path === "/privacy" && request.method === "GET") return html(privacy(!env.ASSISTANT ? "none" : env.ASSISTANT_ELSEWHERE === "1" ? "anthropic-and-elsewhere" : "anthropic"));
     if (path === "/terms" && request.method === "GET") return html(terms());

@@ -76,6 +76,9 @@ and forwards their requests to `parcad serve --hosted` behind it.
     leaves out what an assistant sends and counts.
   - A static token (no colon) goes through untouched.
   - So do signed export links, the host's front page and `/api/health`.
+  - `GET /assistant` answers anyone, from any origin, with
+    `{ "assistant": true }` or `false`: whether `ASSISTANT` is set. A page
+    nobody is signed in to reads it to know whether to offer the assistant.
   - The icons and fonts are the edge's own static files (`public/`, links into
     `app/public`), served before the Worker runs; a new icon goes live with
     an edge deploy.

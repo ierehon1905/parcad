@@ -54,6 +54,17 @@ export function assistantRoute(path: string): string | null {
   return path.startsWith(`${ASSISTANT}/`) ? path.slice(ASSISTANT.length) : null;
 }
 
+/**
+ * Whether this server has a built-in assistant, for anyone who asks: a page
+ * nobody is signed in to yet reads it to know whether to offer one.
+ */
+export function assistantOffer(env: Env): Response {
+  return Response.json(
+    { assistant: Boolean(env.ASSISTANT) },
+    { headers: { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" } },
+  );
+}
+
 /** What the edge alone may tell the assistant: a request that brings its own is not believed. */
 const SAID_BY_THE_EDGE = ["x-parcad-bearer", "x-parcad-country", "x-parcad-region"];
 

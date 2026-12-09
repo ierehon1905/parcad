@@ -6,7 +6,7 @@
 import { afterAll, expect, test } from "bun:test";
 
 import type { Env } from "../src/env";
-import { assistantRoute, toAssistant, windowRoute } from "../src/forward";
+import { assistantOffer, assistantRoute, toAssistant, windowRoute } from "../src/forward";
 
 const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
 const EDGE_KEY = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
@@ -33,6 +33,13 @@ test("a server with no assistant says so, which is why its window draws none", a
   const reply = await toAssistant(from({ country: "ES" }), env({}), "u-one", "/assistant");
   expect(reply.status).toBe(404);
   expect(await reply.json()).toEqual({ error: "this server has no built-in assistant" });
+});
+
+test("anyone may ask whether the server has an assistant, from any page", async () => {
+  const withOne = assistantOffer(env({ ASSISTANT: "https://assistant.example.test" }));
+  expect(await withOne.json()).toEqual({ assistant: true });
+  expect(withOne.headers.get("access-control-allow-origin")).toBe("*");
+  expect(await assistantOffer(env({})).json()).toEqual({ assistant: false });
 });
 
 test("the country is Cloudflare's, with the region, and a test's only on this machine", async () => {
