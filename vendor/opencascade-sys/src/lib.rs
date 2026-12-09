@@ -844,6 +844,7 @@ pub mod ffi {
             origin: &gp_Pnt,
             surface: &HandleGeomSurface,
         ) -> UniquePtr<GeomAPI_ProjectPointOnSurf>;
+        pub fn NbPoints(self: &GeomAPI_ProjectPointOnSurf) -> i32;
         pub fn LowerDistanceParameters(self: &GeomAPI_ProjectPointOnSurf, u: &mut f64, v: &mut f64);
 
         // Transforms

@@ -3456,3 +3456,24 @@ The default name is the project's, then the body's (`service::export_name`):
 still `part.<format>`; the tool's schema says so beside `filename`.
 `a_link_handed_out_earlier_still_fetches_its_own_part` (`http.rs`) holds the
 link, `an_unnamed_export_is_called_after_its_project_and_its_body` the name.
+
+## A projection that finds no point throws, and Rust cannot catch it *(fixed 2026-12-09)*
+
+`Face::normal_at` projects a point onto the face's surface with
+`GeomAPI_ProjectPointOnSurf` and reads the parameters of the nearest hit. On
+a fitted surface the search can fail to converge. `LowerDistanceParameters`
+then throws `StdFail_NotDone`, nothing between it and `main` catches a C++
+exception, and the worker aborts: the part came back as "the geometry kernel
+crashed while reading the edge finish". A smooth loft through fitted outlines
+with a revolved cap unioned into it was enough, and a model asked for a small
+figure drew exactly that.
+
+`normal_at` now asks `NbPoints` first and answers a zero vector. Every caller
+already read a zero normal as "none here": the finish census skips the strip,
+the overhang and step searches skip the edge, the teardrop search finds no
+bore. `eval/cases/cap-on-a-fitted-loft.json` holds the shape.
+
+The general rule: an OpenCASCADE query object that has an `IsDone` or an
+`NbPoints` must be asked before any accessor, because the accessors throw and
+the wrapper binds them as infallible.
+

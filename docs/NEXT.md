@@ -640,6 +640,26 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
 
+### Found asking a model for small figures (2026-12-09)
+
+- **A cone standing on its base fails the print check.** `cone(10, 2, 10)`
+  reads "material thins to 0 mm … at 51.3°" and is `failed`, so saving and
+  exporting refuse it. Every edge enclosing under 60° of material is a feather
+  at zero (`EDGE_MIN_WEDGE_DEG` in `perceive.rs`), and that includes the
+  outline of the first layer, where a wall that leans in meets the bed face. A
+  loft that flares at its foot is refused the same way. The edge on the bed is
+  where printing starts, not where material runs out.
+- **`rotate` aborts on a cone unioned with a sphere and turned twice**:
+  `Standard_NullObject: BRepAdaptor_Curve::No geometry`. Not reduced yet.
+- **An overhang sentence lists every bridge it found.** On a figure with many
+  small ledges the sentence carried some sixty "other bridges", down to
+  "0.134 mm over a 3 mm drop". It wants a count and the worst few.
+- **What hangs is listed face by face, never by what drew it.** On one figure
+  four discs were 80 % of the area facing down and none of the eight listed
+  faces said so. `made_by` knows the line that made each face.
+- **`form: plain` fires on a figure made of spheres**, counting the seams
+  where they meet as sharp outside edges.
+
 ### Left from the gap beside a contact (2026-12-07)
 
 docs/PERCEPTION.md §36.

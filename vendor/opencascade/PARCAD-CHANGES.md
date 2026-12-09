@@ -772,3 +772,12 @@ the tail the two share is `finish_treatment`. OpenCASCADE skips an edge that
 an earlier `Add` already drew into a contour of tangent edges, and that
 edge then takes the contour's side for its first distance, so parcad measures
 both legs on the result and refuses one that is not what was asked.
+
+## `Face::normal_at` returns zero where the projection finds no point
+
+`normal_at` projected its point onto the face's surface and read
+`LowerDistanceParameters` without asking whether the search had found
+anything. On a fitted loft the search can fail to converge, and that call
+then throws `StdFail_NotDone`, which no Rust caller can catch: the process
+aborted. It now asks `NbPoints` first and returns a zero vector, which every
+caller in parcad already treats as "no normal here".

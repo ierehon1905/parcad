@@ -220,9 +220,15 @@ impl Face {
         dvec3(center.X(), center.Y(), center.Z())
     }
 
+    /// The surface's derivative cross product at the point of it nearest
+    /// `pos`, not a unit vector; zero where no nearest point is found.
     pub fn normal_at(&self, pos: DVec3) -> DVec3 {
         let surface = ffi::BRep_Tool_Surface(&self.inner);
         let projector = ffi::GeomAPI_ProjectPointOnSurf_ctor(&make_point(pos), &surface);
+        // `LowerDistanceParameters` throws when the search did not converge, as on a fitted loft. Changed for parcad.
+        if projector.NbPoints() == 0 {
+            return DVec3::ZERO;
+        }
         let mut u: f64 = 0.0;
         let mut v: f64 = 0.0;
 

@@ -1,0 +1,29 @@
+{
+  "name": "cap-on-a-fitted-loft",
+  "script": "eval/scripts/cap-on-a-fitted-loft.js",
+  "why": "A figure, not a bracket: a smooth loft through fitted outlines with a turned cap unioned into its top. Reading the edge finish asks for the loft's normal at a point of the cap's rim, the projection onto the fitted surface does not converge there, and OpenCASCADE throws from `LowerDistanceParameters`: the worker aborted and the part came back as a kernel crash, three times out of three when a model was asked for a small figure. `Face::normal_at` now answers zero where the projection finds no point, which the census reads as no corner to judge. This case holds that the part builds and is measured at all.",
+  "brep": {
+    "size": [
+      57.02,
+      59.467,
+      78.309
+    ],
+    "volume_mm3": 96602.008,
+    "area_mm2": 14149.326,
+    "triangles": 44252,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2486.769,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 8,
+    "edges": 27,
+    "curves": 6,
+    "tangent_curves": 0,
+    "deviation_mm": 0.0171,
+    "requires": [
+      "section-curves",
+      "fitted-sections"
+    ]
+  }
+}
