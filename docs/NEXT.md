@@ -642,13 +642,11 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
 
 ### Found asking a model for small figures (2026-12-09)
 
-- **A cone standing on its base fails the print check.** `cone(10, 2, 10)`
-  reads "material thins to 0 mm … at 51.3°" and is `failed`, so saving and
-  exporting refuse it. Every edge enclosing under 60° of material is a feather
-  at zero (`EDGE_MIN_WEDGE_DEG` in `perceive.rs`), and that includes the
-  outline of the first layer, where a wall that leans in meets the bed face. A
-  loft that flares at its foot is refused the same way. The edge on the bed is
-  where printing starts, not where material runs out.
+- **The first layer's outline is held by a unit test and a measurement, not
+  by the corpus.** `outlines_first_layer` in `print.rs` is tested on made-up
+  readings; that a real cone on its base passes and the same cone on its side
+  or upside down fails was measured once on a host. A corpus case cannot
+  record a print verdict yet.
 - **`rotate` aborts on a cone unioned with a sphere and turned twice**:
   `Standard_NullObject: BRepAdaptor_Curve::No geometry`. Not reduced yet.
 - **An overhang sentence lists every bridge it found.** On a figure with many

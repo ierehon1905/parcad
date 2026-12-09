@@ -3477,3 +3477,18 @@ The general rule: an OpenCASCADE query object that has an `IsDone` or an
 `NbPoints` must be asked before any accessor, because the accessors throw and
 the wrapper binds them as infallible.
 
+
+## A cone standing on its base failed the print check *(fixed 2026-12-09)*
+
+Every edge whose faces enclose under 60° of material is a feather, read at
+0 mm, and a feather fails the print check. `cone(10, 2, 10)` has one all the
+way round its base: 51° between the face on the bed and the wall leaning in.
+So did a loft that flares at its foot. Neither could be saved or exported.
+
+That edge is the outline of the first layer. The nozzle lays it as a whole
+line and the material widens above it. `outlines_first_layer` in
+`crates/parcad-evaluation/src/print.rs` leaves such a feather unjudged: the
+seam is on the bed where it is sharpest (`Overhang::bed_level_mm`) and the
+material rises from it at half the wedge, which is one face lying on the bed.
+The same cone on its side or upside down still fails, and so does a wedge
+turned thin edge up. `measure_wall_thickness` reports the edge as before.

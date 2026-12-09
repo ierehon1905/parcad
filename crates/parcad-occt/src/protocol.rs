@@ -726,6 +726,9 @@ pub struct Overhang {
     /// footprint the bounds suggest.
     pub bed_mm2: f64,
     pub footprint_fraction: f64,
+    /// The bed's height along `up`, mm: the body's lowest point.
+    #[serde(default)]
+    pub bed_level_mm: f64,
     /// Area facing down under the threshold angle, not on the bed, mm².
     pub unsupported_mm2: f64,
     /// How many faces carry any of it; `faces` lists the largest.

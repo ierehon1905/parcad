@@ -35,6 +35,11 @@ pub const SAMPLES: usize = 2000;
 /// much material is a bevel or a mitre a saw cuts, not a feather.
 pub const SAW_WEDGE_DEG: f64 = 45.0;
 
+/// How near the bed a seam is, and how near half its wedge the material rises
+/// from it, for one of its two faces to be the face the body stands on.
+const ON_BED_MM: f64 = 0.01;
+const ON_BED_DEG: f64 = 1.0;
+
 /// How many findings of each kind the reply lists; the rest are counted.
 const LISTED: usize = 6;
 /// How many of a body's pieces the reply lists, largest first.
@@ -992,6 +997,23 @@ fn not_printed(snapshot: &EvaluationSnapshot) -> Option<String> {
     ))
 }
 
+/// Whether a feather is the outline of the first layer: its seam is on the
+/// bed where it is sharpest and one of its faces lies on the bed there, as
+/// under a cone standing on its base. The nozzle lays that line whole and the
+/// material widens above it.
+fn outlines_first_layer(sample: &ThicknessSample, overhang: &[Overhang]) -> bool {
+    let (ThinKind::Feather, Some(wedge)) = (sample.kind, sample.wedge_deg) else {
+        return false;
+    };
+    let Some(stands) = overhang.iter().find(|o| o.body == sample.body) else {
+        return false;
+    };
+    let up = stands.up;
+    let along = |p: [f64; 3]| p[0] * up[0] + p[1] * up[1] + p[2] * up[2];
+    let rise = along(sample.inward).clamp(-1.0, 1.0).asin().to_degrees();
+    (along(sample.at) - stands.bed_level_mm).abs() <= ON_BED_MM && (rise - wedge / 2.0).abs() <= ON_BED_DEG
+}
+
 /// Judge the part. `pieces` is [`pieces`] of the same build. `sweep` runs the
 /// thickness sweep at the threshold given and is called once; `None` for a
 /// surface, which has no material to be thick and nothing to print.
@@ -1010,7 +1032,7 @@ pub fn judge(
     let mut flagged = Vec::new();
     let mut seen: Vec<[f64; 3]> = Vec::new();
     let judged = |sample: &ThicknessSample| match Holding::of(snapshot, sample.body.as_deref()) {
-        None => true,
+        None => !outlines_first_layer(sample, overhang),
         Some(holding) => holding.fails(sample),
     };
     for sample in result.thin_spots.iter().chain(result.min.iter()) {
@@ -1031,7 +1053,7 @@ pub fn judge(
         result
             .min
             .as_ref()
-            .filter(|m| m.kind != ThinKind::Edge && Holding::of(snapshot, m.body.as_deref()).is_none())
+            .filter(|m| m.kind != ThinKind::Edge && Holding::of(snapshot, m.body.as_deref()).is_none() && !outlines_first_layer(m, overhang))
             .map(|m| PrintFinding::thin(m, snapshot))
     });
     // A part in pieces is read before anything about its walls: first in
@@ -1251,6 +1273,27 @@ mod tests {
         s
     }
 
+    /// A cone standing on its base: the rim of the base encloses 51° of
+    /// material and is the first layer's outline. The same rim a millimetre
+    /// up, or with neither face on the bed, is still a feather.
+    #[test]
+    fn the_outline_of_the_first_layer_is_not_a_feather() {
+        let rim = |z: f64, rise_deg: f64| ThicknessSample {
+            wedge_deg: Some(51.3),
+            inward: [rise_deg.to_radians().cos(), 0.0, rise_deg.to_radians().sin()],
+            at: [10.0, 0.0, z],
+            ..sample(ThinKind::Feather, 0.0, ("base", "wall"), None)
+        };
+        let stands = Overhang { bed_level_mm: -5.0, ..as_drawn() };
+        let failed = |spot: ThicknessSample| {
+            let check = judge(&snapshot(), OverhangAngle::DEFAULT, std::slice::from_ref(&stands), &[], &mut sweep_of(vec![spot])).unwrap().unwrap();
+            (check.failed.len(), check.thinnest.is_some())
+        };
+        assert_eq!(failed(rim(-5.0, 25.65)), (0, false));
+        assert_eq!(failed(rim(-4.0, 25.65)), (1, true));
+        assert_eq!(failed(rim(-5.0, 90.0)), (1, true));
+    }
+
     /// The desk stand's two defects: a feather fails, a collision flags, and
     /// each names its two features and where.
     #[test]
@@ -1303,6 +1346,7 @@ mod tests {
             threshold_deg: 45.0,
             bed_mm2: 1600.0,
             footprint_fraction: 1.0,
+            bed_level_mm: 0.0,
             unsupported_mm2: 214.3,
             face_count: 9,
             faces: vec![OverhangFace {
@@ -1460,6 +1504,7 @@ mod tests {
             threshold_deg: 45.0,
             bed_mm2: 100.0,
             footprint_fraction: 1.0,
+            bed_level_mm: 0.0,
             unsupported_mm2: 0.0,
             face_count: 0,
             faces: Vec::new(),

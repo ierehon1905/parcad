@@ -366,6 +366,7 @@ pub fn overhang(
         threshold_deg,
         bed_mm2: bed_area,
         footprint_fraction: if footprint > 0.0 { bed_area / footprint } else { 0.0 },
+        bed_level_mm: bed,
         unsupported_mm2: unsupported,
         face_count,
         faces: listed,
