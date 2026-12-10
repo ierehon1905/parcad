@@ -230,6 +230,16 @@ One session at a time, because each rewrites the same core files (`graph.rs`,
   gates them, and rotating it still ends them all (`edge/src/access.ts`,
   `edge/src/signin.ts`).
 
+- **The next version carries send_feedback, and the stuck offer is measured
+  in ChatGPT before it goes.** ChatGPT serves the tools snapshotted at
+  submission (2026-11-14), before send_feedback existed, and shows a model
+  every refusal as an exception; in it the offer from the third refused build
+  was dropped, 0/1, and on Codex 0/16 across a request, a fact, a line to
+  quote and a sentence in evaluate_part's description (docs/PERCEPTION.md §37). Before submitting,
+  connect ChatGPT's developer mode to a rig (`eval/field/as-the-edge.ts`
+  behind a tunnel) and find a wording its own model passes on, without losing
+  Claude's 8/8 on `eval/field/who-can-i-tell.md`.
+
 ### Waiting on a decision
 
 - **How ParCAD web is published.** `web.yml` builds the whole site — the corpus
