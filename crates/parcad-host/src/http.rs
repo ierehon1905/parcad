@@ -532,17 +532,6 @@ async fn session_shown(Json(shown): Json<session::Shown>) -> impl IntoResponse {
     Json(json!({}))
 }
 
-/// Forgets a tab's report when its event stream is dropped.
-struct Departure(Option<String>);
-
-impl Drop for Departure {
-    fn drop(&mut self) {
-        if let Some(id) = &self.0 {
-            session::forget_viewer(id);
-        }
-    }
-}
-
 /// Session changes as they happen, for a browser tab to watch.
 ///
 /// SSE rather than a websocket: the traffic is one-way, `EventSource`
@@ -558,7 +547,7 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
             .find_map(|pair| pair.strip_prefix("viewer="))
             .map(str::to_string)
     });
-    let departure = Departure(viewer);
+    let departure = viewer.map(session::watching);
     // The current state first: `EventSource` reconnects on its own, and a tab
     // that was away for an edit would otherwise wait for the next one to see it.
     let current = tokio_stream::once(session::get());

@@ -255,15 +255,29 @@ fn report_shown_at(shown: Shown, at: std::time::Instant) {
     screen.shown.notify_waiters();
 }
 
-/// Forget a window that has gone: a closed tab's SSE stream ending.
-pub fn forget_viewer(id: &str) {
-    let screen = screen();
-    screen
-        .viewers
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|(v, _)| v.id != id);
-    screen.shown.notify_waiters();
+/// A window's event stream: dropped when the tab closes, and the window's
+/// report goes with it.
+///
+/// It keeps the screen it was opened on, because the server drops a stream
+/// after the request that opened it, outside every tenant's scope.
+pub struct Watching {
+    screen: Arc<Screen>,
+    viewer: String,
+}
+
+pub fn watching(viewer: String) -> Watching {
+    Watching { screen: screen(), viewer }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.screen
+            .viewers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(v, _)| v.id != self.viewer);
+        self.screen.shown.notify_waiters();
+    }
 }
 
 /// Every window heard from within [`FORGOTTEN`], newest first; the ones
@@ -473,6 +487,25 @@ pub(crate) mod tests {
             // Forgotten for good, not just left out of one reply.
             assert_eq!(screen.viewers.lock().unwrap().len(), 2);
         })
+    }
+
+    /// A hosted server panicked here: it drops a closed tab's stream outside
+    /// every account's scope, and the stream asked which account it was in.
+    /// Dropped under another account, it still forgets only its own window.
+    #[test]
+    fn a_closed_window_is_forgotten_on_its_own_accounts_screen() {
+        let tenants = tenant::tests::fresh_root("watching");
+        let a = tenant::tests::hosted_at("a", &tenants);
+        let b = tenant::tests::hosted_at("b", &tenants);
+        let stream = tenant::scope(a.clone(), || {
+            report_shown(shown("tab", 1));
+            watching("tab".into())
+        });
+        tenant::scope(b.clone(), || report_shown(shown("tab", 1)));
+        tenant::scope(b.clone(), || drop(stream));
+        assert!(tenant::scope(a, viewers).is_empty(), "the closed tab is still a viewer");
+        assert_eq!(tenant::scope(b, viewers).len(), 1, "another account's window of the same id went too");
+        let _ = std::fs::remove_dir_all(&tenants);
     }
 
     /// Nothing live to wait for returns at once rather than after the budget.
