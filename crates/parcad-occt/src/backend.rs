@@ -5625,10 +5625,20 @@ const EDGE_MATCH_MM: f64 = 1.0e-4;
 /// no history accounts for was made here. Every treatment record's chain
 /// ends here too.
 fn build_node_afresh(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
-    let mut built = lower_node(doc, id, offset)?;
+    let mut built = lower_node(doc, id, offset).map_err(|refusal| named_at(doc, id, refusal))?;
     built.lineage.makers = built.lineage.makers.sealed(id, &built.shape);
     built.features = built.features.extended(&[id]);
     Ok(built)
+}
+
+/// `refusal`, named by `id` when it names no node yet: the host turns a node
+/// into the script line that wrote it, and a refusal without one points nowhere.
+fn named_at(doc: &Doc, id: NodeId, refusal: anyhow::Error) -> anyhow::Error {
+    if format!("{refusal:#}").contains("node ") {
+        return refusal;
+    }
+    let label = doc.node(id).ok().and_then(|node| node.tag.as_deref()).unwrap_or("untagged");
+    refusal.context(format!("node {id} ({label})"))
 }
 
 /// Lower one node onto the kernel, with `offset` accumulated from enclosing
@@ -7400,6 +7410,15 @@ mod tests {
         assert!(error.contains("shortest first"), "{error}");
         assert!(error.contains("10.00 mm line at"), "{error}");
         assert!(error.contains("convex 90°"), "{error}");
+    }
+
+    #[test]
+    fn a_refusal_that_names_no_node_is_named_by_the_node_it_rose_through() {
+        let doc = cube_at(5.0);
+        let named = named_at(&doc, 1, anyhow::anyhow!("the curve could not be fitted"));
+        assert_eq!(format!("{named:#}"), "node 1 (untagged): the curve could not be fitted");
+        let inner = named_at(&doc, 0, anyhow::anyhow!("node 0 (untagged) is a box of 0 x 1 x 1 mm"));
+        assert_eq!(format!("{:#}", named_at(&doc, 1, inner)), "node 0 (untagged) is a box of 0 x 1 x 1 mm", "the innermost node is kept");
     }
 
     fn cube_at(x: f64) -> Doc {

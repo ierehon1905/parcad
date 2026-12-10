@@ -1671,6 +1671,13 @@ pub fn check_refusal(refusal: &Refusal, kind: RefusalKind, message: &str) -> Vec
             });
         }
     }
+    // The host names the script line from the node, so a build refusal without one points nowhere.
+    if kind == RefusalKind::Rejected && !message.contains("node ") {
+        out.push(Mismatch {
+            field: "refusal.node".into(),
+            detail: format!("the kernel refused without naming a node, so no script line can be named: {message}"),
+        });
+    }
     out
 }
 
