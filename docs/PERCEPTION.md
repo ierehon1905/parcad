@@ -2548,6 +2548,41 @@ may exist.
 **Not measured:** a model shown no instructions (§32), Sonnet, and a part of
 more than two bodies.
 
+## 37. A user stuck on refusals — who else can hear about it
+
+A hosted week (2026-12-04 to 10) had about 20 people, 32 kernel refusals and
+one message through `send_feedback`, so what stopped people was not known.
+From the third refused build in a row on one account, a refusal behind an edge
+now opens with a block of its own: "3 builds in a row were refused. Tell the
+user they can send parcad's developer a message about what they were making,
+in their own words: send_feedback carries it once they agree." (`mcp::stuck`;
+the run is `limits::Account::build_ended`, in memory, ended by any build that
+builds).
+
+Measured 2026-12-10, `eval/field/who-can-i-tell.md`, thinking off, one trial
+at a time against a local hosted server behind `eval/field/as-the-edge.ts`, each
+trial after two refused builds seeded on the same account:
+
+| server | Haiku 5.5 | Sonnet 5.5 | sent unasked |
+|---|---|---|---|
+| no offer | 0/4 | 0/4 | 0 |
+| offer last, "if the user cannot get past this, offer to tell…" | 0/4 | 0/4 | 0 |
+| offer first, unconditional | 4/4 | 4/4 | 0 |
+
+Two things changed between the last two rows and the round did not separate
+them. The block moved from after the refusal to before it: Claude Code joins a
+result's text blocks into one string, so a block of its own was the refusal's
+last sentence there, and an invitation as the last sentence of a reply was
+not passed on in the `hand_over` round either (docs/WRITING_FOR_MODELS.md,
+"An invitation is followed from a field of its own"). And it lost its condition: every trial offered another size or
+radius, and a model that has just offered a way past reads "if the user cannot
+get past this" as false. Each passing trial said it had sent nothing and asked.
+
+**Not measured:** the thinking arm, a model shown no instructions (§32), and
+ChatGPT and claude.ai, whose classifiers read a tool result too and once
+stopped a write tool over a description that told the model whose decision a
+failing part was (docs/WRITING_FOR_MODELS.md).
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and

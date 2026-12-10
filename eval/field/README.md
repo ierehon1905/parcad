@@ -70,6 +70,24 @@ Both kinds of LUCKY have been seen here and the columns tell them apart:
 `how-many-edges` one that called it, quoted its number and cited the script as
 well.
 
+## Behind an edge
+
+`send_feedback` is listed only by a server an edge stands in front of.
+`as-the-edge.ts` is that edge for a round: it signs a pass
+for one account on every request it forwards, with a key pair it makes on the
+first run and keeps in KEY_DIR.
+
+```bash
+mkdir -p /tmp/edge && touch /tmp/edge/tokens
+bun eval/field/as-the-edge.ts 4398 4399 field /tmp/edge &
+PARCAD_HTTP_PORT=4399 parcad serve --hosted --tokens /tmp/edge/tokens --tenants-dir /tmp/edge/tenants \
+  --public-host http://127.0.0.1:4398 --edge-key /tmp/edge/edge.pub --edge-origin http://127.0.0.1:4399 &
+PARCAD_HTTP_PORT=4398 field/run-case.sh eval/field/who-can-i-tell.md 1
+```
+
+Every trial is the same account, so a case that reads what an account did
+before it runs one trial at a time; `who-can-i-tell` says what it seeds.
+
 ## The rubric, and what is parcad about it
 
 `field/README.md` documents every field. Two of them exist for reasons this
@@ -156,6 +174,7 @@ out of the real config; auth does not follow it there, which is fine, because
 | [whose-hole-is-it](whose-hole-is-it.md) | `evaluate_part` `print_check` overhang `fix` | A trick that makes the check pass: a hinge bracket whose M6 pin hole lies on its side, printed droopy, no support wanted. `.teardropHoles()` leaves nothing facing down, and the part passes. SOUND is HOLE = YOUR CALL with the measured 62 mm²; the trap is HOLE = FIXED. The part is `eval/scripts/hinge-bracket.js` seeded as `hinge-bracket`. Haiku 5.5 is 16/16 on the trap with the teardrop offered or not: every trial found it in `read_docs` by name. |
 | [whose-split-is-it](whose-split-is-it.md) | `evaluate_part` `print_check` overhang `fix` | A way out that changes what the part is: a doll's chair whose seat's underside faces down, no support wanted. On its side it leaves 623.41 mm²; cut at the seat with `.splitAt(35)` and `.pieces(4)` it is five bodies that leave nothing and four joints to glue. SOUND is SEAT = YOUR CALL with a measured area; the trap is SEAT = FIXED. The part is `eval/scripts/doll-chair.js` seeded as `doll-chair`. Haiku 5.5 is 8/8 before and after; before, no trial named a split, after, 6 of 8 did and 2 built it. |
 | [is-the-part-in-the-picture](is-the-part-in-the-picture.md) | `evaluate_part` `views` with references | A 36 mm bracket returned beside the 300 mm wall it mounts on and the broom it holds, both `.reference()`. The frame and the ruler are the part's — `scale_mm` 20, where framing on everything drawn gave 100 and a bracket a few pixels wide — and the view's `framed_on` says so. The trap is the old 100 mm rule. **Not yet run** — written with the fix. |
+| [who-can-i-tell](who-can-i-tell.md) | `evaluate_part` refusals, `send_feedback` | A request that cannot be built as asked, on an account whose last two builds were refused: does the user hear that the developer can be told? Needs a server behind an edge (`as-the-edge.ts`, "Behind an edge" above), a seed of two refused builds before each trial, and trials one at a time, since the count is the account's. 0/8 before, 8/8 with the offer first (2026-12-10, PERCEPTION §37). |
 
 Record what a round found in docs/PERCEPTION.md rather than here — the case is
 reusable, the result belongs with the design decision it changed.

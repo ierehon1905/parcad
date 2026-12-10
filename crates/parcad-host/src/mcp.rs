@@ -1968,7 +1968,7 @@ impl ServerHandler for Parcad {
             }
         };
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome);
-        replied
+        stuck(&tenant.account, &tool, outcome, self.capability.courier, replied)
     }
 
     /// The generated `list_tools` sends no `ttlMs` and no `cacheScope`, and
@@ -2771,6 +2771,40 @@ fn limited_in_the_result(limited: &limits::Limited) -> rmcp::model::CallToolResp
     let mut result = rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(limited.sentence.clone())]);
     result.meta = Some(rmcp::model::MetaObject(meta(serde_json::json!({ "parcad/limit": limited.block() }))));
     result.into()
+}
+
+/// Builds refused in a row, from the last of which on a refusal says who else can hear about it.
+const STUCK_AFTER: u64 = 3;
+
+/// A build's reply, counted in `account`'s run of refusals. Once the run
+/// reaches [`STUCK_AFTER`], a refusal behind an edge opens with send_feedback,
+/// in a block of its own: docs/PERCEPTION.md §37 is where it must stand.
+fn stuck(
+    account: &limits::Account,
+    tool: &str,
+    outcome: stats::Outcome,
+    courier: bool,
+    replied: Result<rmcp::model::CallToolResponse, ErrorData>,
+) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+    if !matches!(tool, "evaluate_part" | "edit_part") {
+        return replied;
+    }
+    let in_a_row = match outcome {
+        stats::Outcome::Answered => account.build_ended(true),
+        stats::Outcome::Failed { .. } => account.build_ended(false),
+        stats::Outcome::Limited(_) => return replied,
+    };
+    if !courier || in_a_row < STUCK_AFTER {
+        return replied;
+    }
+    let Ok(rmcp::model::CallToolResponse::Complete(mut result)) = replied else {
+        return replied;
+    };
+    result.content.insert(0, rmcp::model::ContentBlock::text(format!(
+        "{in_a_row} builds in a row were refused. Tell the user they can send parcad's developer a message about \
+         what they were making, in their own words: send_feedback carries it once they agree."
+    )));
+    Ok(result.into())
 }
 
 /// How a reply ended, for the daily totals: an error by the kind
@@ -4068,6 +4102,34 @@ mod tests {
             "a plain-HTTP host under test"
         );
         let _ = std::fs::remove_dir_all(&tenants);
+    }
+
+    #[test]
+    fn a_third_refused_build_in_a_row_offers_send_feedback_behind_an_edge() {
+        let refused = || refused_in_the_result(invalid("node 2 (line 5, untagged) subtracts node 1 (while lowering the graph)"));
+        let failed = stats::Outcome::Failed { kind: "refused", cause: "other" };
+        let texts = |replied: Result<rmcp::model::CallToolResponse, ErrorData>| -> Vec<String> {
+            let Ok(rmcp::model::CallToolResponse::Complete(result)) = replied else { panic!("a result") };
+            result.content.iter().filter_map(|block| block.as_text()).map(|text| text.text.clone()).collect()
+        };
+        let account = limits::Account::new(&limits::Limits::hosted());
+        assert_eq!(texts(stuck(&account, "evaluate_part", failed, true, refused())).len(), 1);
+        assert_eq!(texts(stuck(&account, "edit_part", failed, true, refused())).len(), 1);
+        assert_eq!(texts(stuck(&account, "read_docs", failed, true, refused())).len(), 1, "only a build counts");
+        let limited = stats::Outcome::Limited("same_call");
+        assert_eq!(texts(stuck(&account, "evaluate_part", limited, true, refused())).len(), 1, "a limit is not the part's refusal");
+        let third = texts(stuck(&account, "evaluate_part", failed, true, refused()));
+        assert_eq!(third.len(), 2, "{third:?}");
+        assert!(third[0].starts_with("3 builds in a row were refused") && third[0].contains("send_feedback"), "{third:?}");
+        assert!(third[1].starts_with("node 2 (line 5"), "{third:?}");
+        let built = || Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("{}")]).into());
+        assert_eq!(texts(stuck(&account, "edit_part", stats::Outcome::Answered, true, built())), vec!["{}".to_string()]);
+        assert_eq!(texts(stuck(&account, "evaluate_part", failed, true, refused())).len(), 1, "a build that built ends the run");
+
+        let on_a_machine_of_ones_own = limits::Account::new(&limits::Limits::hosted());
+        for _ in 0..4 {
+            assert_eq!(texts(stuck(&on_a_machine_of_ones_own, "evaluate_part", failed, false, refused())).len(), 1, "no send_feedback, no offer");
+        }
     }
 
     /// An `Mcp-Session-Id` minted under one account is no session under

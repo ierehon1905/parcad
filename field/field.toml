@@ -35,6 +35,7 @@ tools = [
   "probe_step_export", "check_fit",
   "get_session", "open_project", "set_script",
   "list_snapshots", "restore_snapshot",
+  "send_feedback",
 ]
 
 # Arguments `score.py --show` elides: a parcad script is a whole part and drowns

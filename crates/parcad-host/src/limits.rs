@@ -671,6 +671,8 @@ pub struct Account {
     /// The UTC day of its last message to the developer, and how many that day.
     feedback_day: AtomicU64,
     feedback_sent: AtomicU64,
+    /// Builds refused one after another since the last that built, in memory only.
+    refused_in_a_row: AtomicU64,
 }
 
 /// Messages one account may send the developer in a UTC day: enough for a
@@ -702,7 +704,18 @@ impl Account {
             last_export_day: AtomicU64::new(0),
             feedback_day: AtomicU64::new(0),
             feedback_sent: AtomicU64::new(0),
+            refused_in_a_row: AtomicU64::new(0),
         }
+    }
+
+    /// A build ended: one that built ends the run of refusals, one refused
+    /// adds to it. The run's length after this one.
+    pub fn build_ended(&self, built: bool) -> u64 {
+        if built {
+            self.refused_in_a_row.store(0, Ordering::Relaxed);
+            return 0;
+        }
+        self.refused_in_a_row.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Takes one of the day's [`FEEDBACK_PER_DAY`] messages, or says there is none left.
