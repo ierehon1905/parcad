@@ -1,0 +1,15 @@
+{
+  "name": "refuse-cut-that-takes-everything",
+  "script": "eval/scripts/refuse-cut-that-takes-everything.js",
+  "why": "A cut whose tool encloses the whole base left no faces, and the refusal came from the last stage with no node, so the host could name no script line. It is refused at the cut now, with both extents.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "removed all of the material",
+        "the material spans x -20.00..20.00, y -15.00..15.00, z -2.00..2.00",
+        "make the cutter smaller"
+      ]
+    }
+  }
+}

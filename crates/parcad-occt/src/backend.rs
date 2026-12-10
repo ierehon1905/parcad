@@ -4885,6 +4885,25 @@ fn cut_node(
         );
     }
 
+    // A cut that takes all of the material: refused at its node, where the
+    // last stage could only say the part has no faces.
+    if cut.shape.faces().count() == 0 {
+        let span = |shape: &Shape| {
+            let (lo, hi) = bbox(shape);
+            format!("x {:.2}..{:.2}, y {:.2}..{:.2}, z {:.2}..{:.2}", lo.x, hi.x, lo.y, hi.y, lo.z, hi.z)
+        };
+        let reach: Vec<String> = cut.tools.iter().map(|tool| span(&tool.shape)).collect();
+        bail!(
+            "node {id} ({label}) subtracts {whom}, and the cut removed all of the material: \
+             the material spans {} and the tool{} {}, so nothing is left. A cutter sized for the \
+             whole part, or a base drawn smaller than meant, does this: make the cutter smaller \
+             than the part, or place it at the feature it is for",
+            span(&material),
+            if reach.len() == 1 { "" } else { "s" },
+            reach.join("; ")
+        );
+    }
+
     // A cut that entombs its tool instead of opening the surface.
     // Topology, not a threshold: an extra closed shell is a cavity
     // whatever its clearance measures, so exact coincidence and a
