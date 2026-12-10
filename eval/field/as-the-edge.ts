@@ -52,8 +52,20 @@ Bun.serve({
     const headers = new Headers(request.headers);
     headers.set("authorization", `Bearer ${await pass()}`);
     headers.set("host", `127.0.0.1:${upstream}`);
+    // fetch hands back a body it has already decompressed, so ask for none and claim none.
+    headers.delete("accept-encoding");
     const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
-    return fetch(`${origin}${url.pathname}${url.search}`, { method: request.method, headers, body, redirect: "manual" });
+    const answer = await fetch(`${origin}${url.pathname}${url.search}`, { method: request.method, headers, body, redirect: "manual" });
+    const out = new Headers(answer.headers);
+    out.delete("content-encoding");
+    out.delete("content-length");
+    if (process.env.EDGE_LOG) {
+      const sent = body ? new TextDecoder().decode(body).slice(0, 300) : "";
+      const text = await answer.text();
+      console.error(`${request.method} ${url.pathname} -> ${answer.status} ${answer.headers.get("content-type")}\n  sent ${sent}\n  got  ${text.slice(0, 400)}`);
+      return new Response(text, { status: answer.status, statusText: answer.statusText, headers: out });
+    }
+    return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers: out });
   },
 });
 console.error(`as the edge: ${issuer} -> ${origin}, every request signed for ${account}`);

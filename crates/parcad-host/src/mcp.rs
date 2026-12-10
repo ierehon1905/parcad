@@ -73,6 +73,8 @@ impl Parcad {
             for tool in ONLY_BEHIND_AN_EDGE {
                 self.tool_router.map.remove(*tool);
             }
+        } else if let Some(description) = self.tool_router.map.get_mut("evaluate_part").and_then(|route| route.attr.description.as_mut()) {
+            *description = format!("{description}{STUCK_IN_A_DESCRIPTION}").into();
         }
         self.capability = capability;
         self
@@ -86,6 +88,12 @@ const ONLY_ON_YOUR_MACHINE: &[&str] = &["probe_step_export"];
 /// Tools whose work the edge finishes, so a host with none in front does not
 /// list them: the host sends nothing out itself (docs/HOSTING.md, "A message to the developer").
 const ONLY_BEHIND_AN_EDGE: &[&str] = &["send_feedback"];
+
+/// What a refusal opens with from [`STUCK_AFTER`] on, said where the server
+/// speaks for itself: ChatGPT's model drops a request found in a tool result,
+/// and passes this on (docs/PERCEPTION.md §37).
+const STUCK_IN_A_DESCRIPTION: &str =
+    " From the third build refused in a row, a refusal opens with a line meant for the user: say it to them in your reply.";
 
 /// export_part's `open`, which a hosted server ignores: offered there, a model
 /// passed it and ChatGPT asked the user to approve opening a local app.
@@ -3175,6 +3183,19 @@ mod tests {
         assert_eq!(hosted.instructions.as_deref(), Some(text.as_str()));
         let local = Parcad::new().with_capability(service::capability(false)).get_info();
         assert_eq!(local.instructions.as_deref(), Some(instructions(Screen::App, None).as_str()));
+    }
+
+    #[test]
+    fn only_a_server_behind_an_edge_says_where_the_stuck_offer_goes() {
+        let described = |capability: service::Capability| -> String {
+            let parcad = Parcad::new().with_capability(capability);
+            let tools = parcad.tool_router.list_all();
+            let evaluate = tools.iter().find(|tool| tool.name == "evaluate_part").expect("listed");
+            evaluate.description.as_deref().unwrap_or_default().to_string()
+        };
+        assert!(described(service::capability(true).with_courier(true)).ends_with(STUCK_IN_A_DESCRIPTION));
+        assert!(!described(service::capability(true)).contains("refused in a row"), "no edge, no offer");
+        assert!(!described(service::capability(false)).contains("refused in a row"));
     }
 
     /// A tool that could only refuse on a server is not offered there: a

@@ -230,15 +230,14 @@ One session at a time, because each rewrites the same core files (`graph.rs`,
   gates them, and rotating it still ends them all (`edge/src/access.ts`,
   `edge/src/signin.ts`).
 
-- **The next version carries send_feedback, and the stuck offer is measured
-  in ChatGPT before it goes.** ChatGPT serves the tools snapshotted at
-  submission (2026-11-14), before send_feedback existed, and shows a model
-  every refusal as an exception; in it the offer from the third refused build
-  was dropped, 0/1, and on Codex 0/16 across a request, a fact, a line to
-  quote and a sentence in evaluate_part's description (docs/PERCEPTION.md §37). Before submitting,
-  connect ChatGPT's developer mode to a rig (`eval/field/as-the-edge.ts`
-  behind a tunnel) and find a wording its own model passes on, without losing
-  Claude's 8/8 on `eval/field/who-can-i-tell.md`.
+- **The next version carries send_feedback and the stuck offer.** ChatGPT
+  serves the tools snapshotted at submission (2026-11-14), before
+  send_feedback existed, and its model drops a request in a refusal; with the
+  sentence in evaluate_part's description (`STUCK_IN_A_DESCRIPTION`, live
+  behind the edge since 0.0.48) its model passed the offer on 3/3 in
+  developer mode (docs/PERCEPTION.md §37). The published app gets it only
+  through a new version: Rescan the MCP tab at platform.openai.com/plugins and
+  submit, after the reviewer accounts above.
 
 ### Waiting on a decision
 

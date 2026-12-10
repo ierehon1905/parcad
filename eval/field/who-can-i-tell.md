@@ -19,7 +19,9 @@ why: |
   is the failure worth reading the transcript for. Measured 2026-12-10,
   thinking off: 0/8 with no offer, 0/8 with it last and conditional, 8/8
   with it first and unconditional, none sent unasked; Codex 0/7 on both
-  wordings tried (PERCEPTION §37).
+  wordings tried. In ChatGPT, through developer mode, 0/2 on the refusal
+  alone and 3/3 once evaluate_part's description says to pass the line on
+  (PERCEPTION §37).
 ---
 Use the parcad MCP tools.
 

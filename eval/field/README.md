@@ -87,6 +87,12 @@ PARCAD_HTTP_PORT=4398 field/run-case.sh eval/field/who-can-i-tell.md 1
 
 Every trial is the same account, so a case that reads what an account did
 before it runs one trial at a time; `who-can-i-tell` says what it seeds.
+`EDGE_LOG=1` prints each request and the start of its reply. Behind
+`cloudflared tunnel --url http://127.0.0.1:4398` it is a server ChatGPT's
+developer mode can add as a custom MCP server with no authentication; that
+reads the tools live, where the published app reads a snapshot. A build
+there needs the frontend (`cd app && bun run build`) or ChatGPT refuses the
+server over the missing viewer resource.
 
 ## The rubric, and what is parcad about it
 
