@@ -28,6 +28,76 @@ pub struct Mesh {
     pub faces: Vec<FaceRun>,
 }
 
+/// What `BRepMesh_IncrementalMesh` is asked for: the `IMeshTools_Parameters`
+/// fields parcad sets, defaulting to what [`Mesher::new`] has always passed.
+/// Added for parcad; see PARCAD-CHANGES.md.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshSettings {
+    /// Linear deflection of edges and, unless `deflection_interior`, faces, mm.
+    pub deflection: f64,
+    /// Angular deflection of edges, rad.
+    pub angle: f64,
+    /// Linear deflection inside faces; 0 for `deflection`.
+    pub deflection_interior: f64,
+    /// Angular deflection inside faces; 0 for twice `angle`.
+    pub angle_interior: f64,
+    /// Shortest mesh edge; 0 for a tenth of the smaller deflection.
+    pub min_size: f64,
+    pub in_parallel: bool,
+    pub relative: bool,
+    pub internal_vertices: bool,
+    pub control_surface_deflection: bool,
+    pub control_surface_deflection_all_surfaces: bool,
+    pub adjust_min_size: bool,
+    pub force_face_deflection: bool,
+    pub allow_quality_decrease: bool,
+    pub delabella: bool,
+}
+
+impl Default for MeshSettings {
+    fn default() -> Self {
+        Self {
+            deflection: 0.01,
+            angle: 0.5,
+            deflection_interior: 0.0,
+            angle_interior: 0.0,
+            min_size: 0.0,
+            in_parallel: true,
+            relative: false,
+            internal_vertices: true,
+            control_surface_deflection: true,
+            control_surface_deflection_all_surfaces: false,
+            adjust_min_size: false,
+            force_face_deflection: false,
+            allow_quality_decrease: false,
+            delabella: false,
+        }
+    }
+}
+
+impl MeshSettings {
+    /// In the order `parcad_mesh` (include/surfacing.hxx) reads them.
+    pub(crate) fn packed(&self) -> [f64; 14] {
+        let flag = |b: bool| if b { 1.0 } else { 0.0 };
+        [
+            self.deflection,
+            self.angle,
+            self.deflection_interior,
+            self.angle_interior,
+            self.min_size,
+            flag(self.in_parallel),
+            flag(self.relative),
+            flag(self.internal_vertices),
+            flag(self.control_surface_deflection),
+            flag(self.control_surface_deflection_all_surfaces),
+            flag(self.adjust_min_size),
+            flag(self.force_face_deflection),
+            flag(self.allow_quality_decrease),
+            flag(self.delabella),
+        ]
+    }
+}
+
 pub struct Mesher {
     inner: UniquePtr<ffi::BRepMesh_IncrementalMesh>,
 }
@@ -45,15 +115,20 @@ impl Mesher {
     }
 
     pub fn mesh(mut self) -> Mesh {
+        let triangulated_shape = ffi::TopoDS_Shape_to_owned(self.inner.pin_mut().Shape());
+        Mesh::read(&Shape { inner: triangulated_shape })
+    }
+}
+
+impl Mesh {
+    /// The triangulation already on `shape`'s faces, as it stands.
+    pub fn read(triangulated_shape: &Shape) -> Mesh {
         let mut vertices = vec![];
         let mut uvs = vec![];
         let mut face_uvs = vec![];
         let mut normals = vec![];
         let mut indices = vec![];
         let mut faces = vec![];
-
-        let triangulated_shape = ffi::TopoDS_Shape_to_owned(self.inner.pin_mut().Shape());
-        let triangulated_shape = Shape { inner: triangulated_shape };
 
         for (face_index, face) in triangulated_shape.faces().enumerate() {
             let mut location = ffi::TopLoc_Location_ctor();

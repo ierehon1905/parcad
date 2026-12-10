@@ -781,3 +781,23 @@ anything. On a fitted loft the search can fail to converge, and that call
 then throws `StdFail_NotDone`, which no Rust caller can catch: the process
 aborted. It now asks `NbPoints` first and returns a zero vector, which every
 caller in parcad already treats as "no normal here".
+
+## `MeshSettings`, `Shape::mesh_with`, `Shape::clear_mesh`, `Mesh::read`
+
+`Mesher::new` hard-codes 0.01 mm, so every caller paid for that mesh whatever
+it was for. `Shape::mesh_with(&MeshSettings)` passes the
+`IMeshTools_Parameters` fields parcad sets — the deflections and angles, the
+minimum size, parallel, relative, internal vertices, the surface-deflection
+check, quality decrease and the Delabella factory — through
+`parcad_mesh` in `include/surfacing.hxx`, packed as fourteen numbers because a
+cxx shared struct would make the header include its own generated binding.
+`MeshSettings::default()` is exactly what `Mesher::new` passes. A face already
+meshed at least as finely keeps its triangulation (`AllowQualityDecrease`
+off, `BRepMesh_Deflection::IsConsistent`), so a coarse request after a fine one
+costs nothing and a fine one after a coarse one re-meshes only what is coarse.
+A mesher that reports not done is an error rather than a panic.
+
+`Mesh::read(shape)` is `Mesher::mesh`'s reading of the triangulation already on
+a shape, now callable without meshing; `Shape::clear_mesh` is
+`BRepTools::Clean`, for measuring a setting from nothing
+(`crates/parcad-occt/examples/mesh_settings.rs`).

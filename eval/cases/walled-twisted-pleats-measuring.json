@@ -1,0 +1,49 @@
+{
+  "name": "walled-twisted-pleats-measuring",
+  "script": "eval/scripts/walled-twisted-pleats.js",
+  "why": "walled-twisted-pleats as a reply nothing draws asks for it: an evaluate_part or edit_part with no view, a STEP export, the door before one. Its faces are free-form, so the mesh is a five-thousandth of the box's diagonal, capped at 0.05 mm, where a shown mesh is 0.01 mm: 420 thousand triangles against 2.7 million, and on an M4 Pro the worker 2.2 s against 6.7 s, its mesh time 1.0 s against 4.9 s. Volume and area are the B-rep's and do not move. What is read off the mesh moves by what the coarser mesh is: the size 0.003 mm shorter (132.611 against 132.614), the bed 679.202 mm\u00b2 against 680.485, and the overhang 0.105 mm\u00b2 over two faces against 0.025 over one, slivers at the bed's rim. The mesh still closes and passes the volume backstop, whose allowance is five times a shown mesh's. A window, a view or an STL of the same build meshes it again at 0.01 mm; see docs/GOTCHAS.md, \"A part nothing draws is meshed for measuring\".",
+  "brep": {
+    "size": [
+      132.611,
+      124.628,
+      180.0
+    ],
+    "volume_mm3": 117781.045,
+    "area_mm2": 197460.553,
+    "triangles": 420210,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 679.202,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 42,
+    "edges": 164,
+    "curves": 4,
+    "tangent_curves": 0,
+    "deviation_mm": 0.0975,
+    "requires": [
+      "fitted-sections",
+      "loft-wall"
+    ],
+    "loft_wall_mm": [
+      1.1673,
+      1.241
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.105,
+        "bed_mm2": 679.202,
+        "faces": 2,
+        "bridges": 0
+      }
+    },
+    "timeout_s": 120.0,
+    "mesh_for": "measuring",
+    "resolution_mm": 0.05
+  }
+}

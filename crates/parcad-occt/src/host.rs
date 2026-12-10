@@ -111,8 +111,10 @@ impl std::error::Error for OcctError {}
 
 #[derive(Clone)]
 pub struct Options {
-    /// Tessellation tolerance in mm.
+    /// See [`Request::deflection`].
     pub deflection: f64,
+    /// See [`Request::mesh_for`].
+    pub mesh_for: crate::protocol::MeshFor,
     pub timeout: Duration,
     pub step_path: Option<PathBuf>,
     pub stl_path: Option<PathBuf>,
@@ -129,7 +131,8 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            deflection: 0.05,
+            deflection: crate::protocol::SHOWN_DEFLECTION_MM,
+            mesh_for: Default::default(),
             timeout: default_timeout(),
             step_path: None,
             stl_path: None,
@@ -339,6 +342,7 @@ pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
             inspect_target: None,
             perceive: None,
             deflection: opts.deflection,
+            mesh_for: opts.mesh_for,
             step_path: opts.step_path.clone(),
             stl_path: opts.stl_path.clone(),
             uncached: opts.uncached,
@@ -372,6 +376,7 @@ pub fn probe_step(path: &std::path::Path, opts: &Options) -> Result<crate::proto
             inspect_target: None,
             perceive: None,
             deflection: opts.deflection,
+            mesh_for: Default::default(),
             step_path: None,
             stl_path: None,
             uncached: false,
@@ -406,6 +411,7 @@ pub fn check_fit(
             inspect_target: None,
             perceive: None,
             deflection: opts.deflection,
+            mesh_for: Default::default(),
             step_path: None,
             stl_path: None,
             uncached: false,
@@ -440,6 +446,7 @@ pub fn perceive(
             inspect_target: None,
             perceive: Some(spec.clone()),
             deflection: opts.deflection,
+            mesh_for: Default::default(),
             step_path: None,
             stl_path: None,
             uncached: false,
@@ -479,6 +486,8 @@ pub fn fit_pairs(
             inspect_target: None,
             perceive: None,
             deflection: opts.deflection,
+            // The pairs reply carries no mesh: a body this worker does not hold is meshed only to be measured.
+            mesh_for: crate::protocol::MeshFor::Measuring,
             step_path: None,
             stl_path: None,
             uncached: opts.uncached,
@@ -515,6 +524,7 @@ pub fn inspect_edge_target(
             inspect_target: Some(node),
             perceive: None,
             deflection: opts.deflection,
+            mesh_for: Default::default(),
             step_path: None,
             stl_path: None,
             uncached: false,

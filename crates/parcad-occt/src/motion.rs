@@ -55,7 +55,7 @@ use crate::protocol::{
     MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionClearance, MotionInterference, MotionMeasure, MotionReading,
     MotionSpec, PairClearance, PairInterference,
 };
-use crate::serve::BINDING_DEFLECTION_MM;
+use crate::protocol::SHOWN_DEFLECTION_MM;
 use anyhow::{bail, Result};
 use glam::{DAffine3, DMat3, DMat4, DQuat, DVec2, DVec3};
 use opencascade::primitives::{Compound, Edge, Face, Shape, Wire};
@@ -595,7 +595,7 @@ impl Frame {
     /// turn's axis the band is three deflections wide, which is the whole of
     /// why a pin in its bore is proven apart without being posed once.
     fn footprint_of_nodes<'a>(&self, nodes: impl Iterator<Item = &'a DVec3>) -> Option<(Rect, f64)> {
-        let d = BINDING_DEFLECTION_MM;
+        let d = SHOWN_DEFLECTION_MM;
         let mut seen = false;
         let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
         let (mut nearest, mut farthest) = (f64::INFINITY, 0.0f64);
@@ -842,7 +842,7 @@ impl Body {
                     let chord = 0.5 * (edge.start_point() + edge.end_point());
                     (edge.middle().0 - chord).length() <= STRAIGHT_MM
                 });
-                let margin = if straight { 0.0 } else { BINDING_DEFLECTION_MM };
+                let margin = if straight { 0.0 } else { SHOWN_DEFLECTION_MM };
                 let mut triangles = Vec::new();
                 for tri in mesh.indices[run.start * 3..(run.start + run.count) * 3].chunks_exact(3) {
                     split([mesh.vertices[tri[0]], mesh.vertices[tri[1]], mesh.vertices[tri[2]]], PIECE_MM, &mut triangles);
@@ -878,7 +878,7 @@ impl Body {
                     let drawn = if nodes.is_empty() {
                         face.bounds_optimal().map(|(lo, hi)| Box3 { lo, hi }).unwrap_or(whole)
                     } else {
-                        Box3::of(nodes.iter().map(|&i| mesh.vertices[i])).grown(BINDING_DEFLECTION_MM)
+                        Box3::of(nodes.iter().map(|&i| mesh.vertices[i])).grown(SHOWN_DEFLECTION_MM)
                     };
                     Extent::of_points(&drawn.corners(), 0.0, relative, side)
                 }

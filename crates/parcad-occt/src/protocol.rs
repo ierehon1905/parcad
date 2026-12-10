@@ -36,10 +36,14 @@ pub struct Request {
     /// sweep. Measured on the finished solid, treatments included.
     #[serde(default)]
     pub perceive: Option<Perceive>,
-    /// Tessellation tolerance in mm. Advisory: `Mesher::new` hard-codes 0.01 mm
-    /// and the worker reports what it used as `deflection_mm`. The field stays
-    /// so the request format need not change when the binding is widened.
+    /// The deflection of a mesh that is drawn or written to a file, in mm,
+    /// [`SHOWN_DEFLECTION_MM`] to 1; the worker refuses any other. What each
+    /// body was meshed at is reported as [`Success::deflection_mm`].
     pub deflection: f64,
+    /// Whether the reply's mesh is drawn or written ([`MeshFor::Showing`], at
+    /// `deflection`) or only read for numbers ([`MeshFor::Measuring`]).
+    #[serde(default, skip_serializing_if = "MeshFor::is_showing")]
+    pub mesh_for: MeshFor,
     pub step_path: Option<PathBuf>,
     pub stl_path: Option<PathBuf>,
     /// Build in a cache of its own, leaving the worker's alone: a background
@@ -64,6 +68,57 @@ pub struct Request {
     /// an evaluate that held its pairs back ([`Pairs::Held`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_pairs: Option<FitPairs>,
+}
+
+/// The finest deflection asked of the mesher, in mm: a shown mesh's.
+pub const SHOWN_DEFLECTION_MM: f64 = 0.01;
+
+/// The coarsest a measuring mesh gets, in mm. Past it the volume backstop's
+/// allowance, `2 · area · deflection`, is a fifth of a thin wall's volume.
+pub const MEASURING_DEFLECTION_MAX_MM: f64 = 0.05;
+
+/// What a reply's mesh is for, which sets how fine it is made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshFor {
+    /// Drawn in a window or a view, or written to STL or 3MF: at the
+    /// request's `deflection`.
+    #[default]
+    Showing,
+    /// Read only for numbers — size, mesh checks, overhang, bed contact — by
+    /// a reply nothing draws: [`MeshFor::deflection`] for a body with a
+    /// free-form face, the shown deflection for one of planes, cylinders,
+    /// cones, spheres and tori. docs/GOTCHAS.md, "A part nothing draws is
+    /// meshed for measuring".
+    Measuring,
+}
+
+impl MeshFor {
+    pub fn is_showing(&self) -> bool {
+        *self == MeshFor::Showing
+    }
+
+    /// The deflection a free-form body of this box diagonal is meshed at, in
+    /// mm, no finer than `shown`. A measuring mesh is a five-thousandth of
+    /// the diagonal, to the micron below, up to [`MEASURING_DEFLECTION_MAX_MM`].
+    pub fn deflection(self, shown: f64, diagonal_mm: Option<f64>) -> f64 {
+        match (self, diagonal_mm) {
+            (MeshFor::Measuring, Some(diagonal)) if diagonal.is_finite() => {
+                ((diagonal / 5.0).floor() / 1000.0).clamp(shown, MEASURING_DEFLECTION_MAX_MM.max(shown))
+            }
+            _ => shown,
+        }
+    }
+}
+
+/// Why `deflection` is not one a worker meshes at, if it is not.
+pub fn deflection_refused(deflection: f64) -> Option<String> {
+    (!(SHOWN_DEFLECTION_MM..=1.0).contains(&deflection)).then(|| {
+        format!(
+            "deflection {deflection} mm is outside what the worker meshes at, {SHOWN_DEFLECTION_MM} to 1 mm; \
+             the host sends {SHOWN_DEFLECTION_MM} unless it names a coarser one"
+        )
+    })
 }
 
 /// Which body pairs an evaluate measures before it replies. Each pair is an
@@ -1199,12 +1254,12 @@ pub struct Success {
     /// What each face is, indexed by the same face number `face_runs` uses.
     #[serde(default)]
     pub faces: Vec<FaceSummary>,
-    /// The deflection the mesher actually used, in mm — the furthest any
-    /// triangle can sit from the true surface.
+    /// The deflection the mesher was held to, in mm — the furthest any
+    /// triangle can sit from the true surface: the coarsest over the bodies.
     ///
     /// Reported rather than echoed back from the request, because the two are
-    /// not the same number: the bindings hard-code theirs. Printing the
-    /// requested value would be a quietly wrong quality claim.
+    /// not the same number: a measuring mesh is set by each body's size, and
+    /// a body meshed finer for an earlier request keeps that mesh.
     pub deflection_mm: f64,
     /// The furthest any point a `{ fit }` section entry was fitted through
     /// sits from the curve the part was built with, in mm, worst over every

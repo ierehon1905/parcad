@@ -49,7 +49,7 @@ pub use host::{
     probe_step, with_kernel, Kernel, OcctError, Options, WorkerLimits,
 };
 pub use protocol::{
-    BodyFit, BodyKind, BodySpan, SurfaceMeasure, CurveProbe, EdgeCurve, ExactMass, Exactly, FaceProbe, FitReport, HoleMeasure, Pairs, PairsFitted, Perceive, Perceived,
+    BodyFit, BodyKind, BodySpan, SurfaceMeasure, CurveProbe, EdgeCurve, ExactMass, Exactly, FaceProbe, FitReport, HoleMeasure, MeshFor, Pairs, PairsFitted, Perceive, Perceived,
     PointResult, RayHitResult, RayLine, RayResult, SolidProbe, StepProbe, Success, SurfaceProbe,
     TagBounds, TargetPreview, TargetVertex, ThicknessResult, ThicknessSample, ThicknessSpec, ThinKind,
     Timings, Topology, WireProbe,

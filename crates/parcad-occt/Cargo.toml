@@ -38,6 +38,10 @@ name = "mesh_deviation"
 required-features = ["kernel"]
 
 [[example]]
+name = "mesh_settings"
+required-features = ["kernel"]
+
+[[example]]
 name = "volume_survey"
 required-features = ["kernel"]
 

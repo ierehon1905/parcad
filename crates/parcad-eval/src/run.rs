@@ -51,8 +51,8 @@ pub fn build_doc(root: &Path, script: &str) -> Result<Doc> {
 }
 
 /// Measure through OpenCASCADE, in the isolated worker.
-pub fn run_brep(doc: &Doc, timeout: std::time::Duration) -> Outcome {
-    let opts = parcad_occt::Options { timeout, ..Default::default() };
+pub fn run_brep(doc: &Doc, timeout: std::time::Duration, mesh_for: parcad_occt::MeshFor) -> Outcome {
+    let opts = parcad_occt::Options { timeout, mesh_for, ..Default::default() };
     let s = match parcad_occt::evaluate(doc, &opts) {
         Ok(s) => s,
         Err(e) => {
@@ -138,6 +138,7 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration) -> Outcome {
         voids: stats.voids,
         stands_on: tess.bed_contact(),
         deviation_mm: s.deviation_mm,
+        resolution_mm: s.deflection_mm,
         requires: doc.requires.iter().map(|r| r.feature.clone()).collect(),
         curve_bound: doc.stated_curve_bound(),
         loft_wall_mm: s.loft_wall_mm.map(|w| [w.min, w.max]),

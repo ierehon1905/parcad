@@ -33,6 +33,8 @@
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepTools.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <IMeshTools_Parameters.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
@@ -1321,3 +1323,33 @@ inline std::unique_ptr<TopoDS_Shape> parcad_offset(const TopoDS_Shape& shape, do
     return parcad_boxed(result);
   });
 }
+
+// PARCAD: BRepMesh with the IMeshTools_Parameters fields parcad sets, packed
+// in the order `MeshSettings::packed` writes them. A face already meshed at
+// least as finely is left as it is (AllowQualityDecrease off). Returns IsDone.
+inline bool parcad_mesh(const TopoDS_Shape &shape, rust::Slice<const double> p) {
+  if (p.size() != 14) {
+    throw Standard_Failure("parcad_mesh: 14 parameters expected");
+  }
+  IMeshTools_Parameters params;
+  params.Deflection = p[0];
+  params.Angle = p[1];
+  params.DeflectionInterior = p[2];
+  params.AngleInterior = p[3];
+  params.MinSize = p[4];
+  params.InParallel = p[5] != 0.0;
+  params.Relative = p[6] != 0.0;
+  params.InternalVerticesMode = p[7] != 0.0;
+  params.ControlSurfaceDeflection = p[8] != 0.0;
+  params.EnableControlSurfaceDeflectionAllSurfaces = p[9] != 0.0;
+  params.AdjustMinSize = p[10] != 0.0;
+  params.ForceFaceDeflection = p[11] != 0.0;
+  params.AllowQualityDecrease = p[12] != 0.0;
+  params.MeshAlgo = p[13] != 0.0 ? IMeshTools_MeshAlgoType_Delabella : IMeshTools_MeshAlgoType_DEFAULT;
+  BRepMesh_IncrementalMesh mesher(shape, params);
+  return mesher.IsDone();
+}
+
+// PARCAD: drop every face's triangulation and every edge's polygons, so the
+// next mesh starts from nothing.
+inline void parcad_clear_mesh(const TopoDS_Shape &shape) { BRepTools::Clean(shape); }

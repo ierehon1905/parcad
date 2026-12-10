@@ -5,6 +5,7 @@
 //! Face histories are `(input face, output face)` pairs numbered as
 //! [`Shape::face_map`] numbers faces.
 
+use crate::mesh::{Mesh, MeshSettings};
 use crate::primitives::{Compound, Edge, Face, Shape, Wire};
 use cxx::UniquePtr;
 use glam::DVec3;
@@ -192,6 +193,21 @@ impl Shape {
         Ok(v.chunks_exact(3).map(|c| (c[0] as usize, c[1], c[2])).collect())
     }
 
+    /// Triangulate every face not already meshed at least this finely, and
+    /// read the mesh back. See [`MeshSettings`].
+    pub fn mesh_with(&self, settings: &MeshSettings) -> Result<Mesh, String> {
+        let done = ffi::parcad_mesh(&self.inner, &settings.packed()).map_err(|e| e.what().to_string())?;
+        if !done {
+            return Err("BRepMesh reported the mesh not done".into());
+        }
+        Ok(Mesh::read(self))
+    }
+
+    /// Drop the triangulation, so the next mesh is made from nothing.
+    pub fn clear_mesh(&self) {
+        ffi::parcad_clear_mesh(&self.inner);
+    }
+
     /// Every free edge, as a compound.
     pub fn free_edges(&self) -> Result<Shape, String> {
         boxed(ffi::parcad_free_edges(&self.inner))
@@ -370,6 +386,8 @@ pub(crate) mod ffi {
         fn parcad_census(shape: &TopoDS_Shape) -> Result<Vec<f64>>;
         fn parcad_volume_by_spans(shape: &TopoDS_Shape, eps: f64) -> Result<Vec<f64>>;
         fn parcad_uncovered_faces(shape: &TopoDS_Shape, rel: f64) -> Result<Vec<f64>>;
+        fn parcad_mesh(shape: &TopoDS_Shape, params: &[f64]) -> Result<bool>;
+        fn parcad_clear_mesh(shape: &TopoDS_Shape);
         fn parcad_polygon_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face) -> Result<Vec<f64>>;
         fn parcad_bend_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face, t: f64) -> Result<Vec<f64>>;
         fn parcad_free_edges(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;

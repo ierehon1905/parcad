@@ -1104,7 +1104,7 @@ impl Parcad {
                 &request.edits,
                 None,
             )?;
-            measure(&source, &look, &checked)
+            measure(&source, &look, &checked, false)
         })
         .await?;
         Ok(pictured(measured, pictures, &focus))
@@ -1155,7 +1155,7 @@ impl Parcad {
                     request.project, on_screen.revision
                 ));
             }
-            let (measured, pictures, door) = measure(&source, &look, &checked)?;
+            let (measured, pictures, door) = measure(&source, &look, &checked, is_screen || open_here)?;
             // Built and measured before anything is written, so a refusal
             // above leaves the file and the screen as they were; and a tab's
             // host may pause at the kernel and run this again, so the write
@@ -1388,7 +1388,11 @@ impl Parcad {
             let mut doc = service::parse_graph(built.graph.clone())?;
             // The whole part's checks stand before the file, whichever body
             // is written: the build is the one the export reuses.
-            let door = service::Door::of(&service::evaluate(&doc, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?);
+            // The same mesh as the file: STEP's surfaces are exact and its mesh is only measured.
+            let mesh_for = if format == "step" { service::MeshFor::Measuring } else { service::MeshFor::Showing };
+            let door = service::Door::of(
+                &service::evaluate_naming(&doc, Some(budget.kernel), &[], mesh_for).map_err(|e| located(&built, &doc, e))?,
+            );
             let allow_failing = door.pass(request.allow_failing.as_deref(), "export_part")?;
             // A file written over a failing verdict says so itself, wherever it is opened later.
             let note = allow_failing.as_deref().map(|reason| service::written_over(&door.failing(), reason));
@@ -2399,15 +2403,21 @@ impl Look {
 /// with the text it was measured on identified by `script_sha256`, and the
 /// views as WebP. A `focus` naming a body or tag the part lacks is refused
 /// once the part is built, before it is drawn or edit_part writes anything.
+/// `to_screen` is a part about to be put on the screen, which a window draws.
 fn measure(
     source: &service::Resolved,
     look: &Look,
     focus: &reply_budget::Focus,
+    to_screen: bool,
 ) -> Result<(serde_json::Value, Vec<Vec<u8>>, service::Door), String> {
     let budget = service::budget(look.timeout_s);
     let built = script::build_within(&source.script, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let mut evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies).map_err(|e| located(&built, &doc, e))?;
+    // Nothing draws a reply's mesh but a view or a window: without either it is only read for numbers.
+    let drawn = !look.views.is_empty() || (to_screen && !session::viewers().is_empty());
+    let mesh_for = if drawn { service::MeshFor::Showing } else { service::MeshFor::Measuring };
+    let mut evaluated =
+        service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies, mesh_for).map_err(|e| located(&built, &doc, e))?;
     evaluated.snapshot.notes = built.notes.clone();
     focus.check_snapshot(&evaluated.snapshot)?;
     let door = service::Door::of(&evaluated);

@@ -159,7 +159,7 @@ fn budget(expect: &Expect) -> std::time::Duration {
 fn judge(expect: &mut Expect, doc: &parcad_core::graph::Doc, update: bool) -> (Verdict, bool, std::time::Duration) {
     let timeout = budget(expect);
     let started = std::time::Instant::now();
-    let outcome = run::run_brep(doc, timeout);
+    let outcome = run::run_brep(doc, timeout, expect.mesh_for.unwrap_or_default());
     let mut waited = started.elapsed();
 
     let (verdict, recorded) = match (&expect.refuses, outcome) {
@@ -354,7 +354,7 @@ fn rebuild_suggestion(
         Ok(doc) => doc,
         Err(e) => return fail(format!("with {} = {value}: {e}", suggestion.field)),
     };
-    match run::run_brep(&doc, timeout) {
+    match run::run_brep(&doc, timeout, Default::default()) {
         Outcome::Measured(o) if o.watertight => Vec::new(),
         Outcome::Measured(_) => fail(format!("{} = {value} builds, but not closed", suggestion.field)),
         Outcome::Refused { kind, message } => {

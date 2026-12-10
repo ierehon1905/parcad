@@ -205,6 +205,7 @@ mod tests {
             inspect_target: None,
             perceive: None,
             deflection: 0.05,
+            mesh_for: Default::default(),
             step_path: Some("/tmp/out.step".into()),
             stl_path: None,
             uncached: false,

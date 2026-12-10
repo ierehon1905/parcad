@@ -9,9 +9,9 @@ use crate::backend::{self, BuildCache};
 use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
-    breadcrumb, edge_curve, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun, FaceSummary,
-    FitReport, Overhang, Pairs, PairsFitted, Request, Response, Success, SurfaceMeasure, TargetPreview, Timings, Topology,
-    WallRange,
+    breadcrumb, deflection_refused, edge_curve, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
+    FaceSummary, FitReport, MeshFor, Overhang, Pairs, PairsFitted, Request, Response, Success, SurfaceMeasure,
+    TargetPreview, Timings, Topology, WallRange,
 };
 use opencascade::primitives::Shape;
 use std::collections::{BTreeMap, HashMap};
@@ -196,13 +196,35 @@ fn probe_step(path: &std::path::Path) -> Response {
     Response::StepProbe(Box::new(probe))
 }
 
-/// What `Mesher::new` passes to `BRepMesh_IncrementalMesh`.
-///
-/// Hard-coded there, and the shape handle it needs is private, so there is no
-/// way to pass the request's value through without dropping to
-/// `opencascade-sys`. Mirrored here so the number we report is the number that
-/// was used.
-pub const BINDING_DEFLECTION_MM: f64 = 0.01;
+/// How fine a request wants each body's mesh: `shown`, or what `mesh_for`
+/// makes of it for that body's size.
+#[derive(Clone, Copy)]
+struct Fineness {
+    shown: f64,
+    mesh_for: MeshFor,
+}
+
+impl Fineness {
+    fn of(request: &Request) -> Self {
+        Self { shown: request.deflection, mesh_for: request.mesh_for }
+    }
+
+    /// The deflection `shape` is meshed at. Planes, cylinders, cones, spheres
+    /// and tori mesh in milliseconds at the shown deflection, and a coarser
+    /// mesh of them only moves the size read off it; the box is read for a
+    /// measuring mesh of a free-form body alone.
+    fn for_shape(self, shape: &Shape) -> f64 {
+        match self.mesh_for {
+            MeshFor::Showing => self.shown,
+            MeshFor::Measuring if shape.is_analytic() => self.shown,
+            MeshFor::Measuring => {
+                // The box from control points: never inside the shape's, and a fraction of the tight box's cost on a spline.
+                let diagonal = shape.bounds_enclosing().map(|(lo, hi)| (hi - lo).length());
+                self.mesh_for.deflection(self.shown, diagonal)
+            }
+        }
+    }
+}
 
 /// How far a face's triangles may cover less or more of its parameter plane
 /// than its mesh boundary encloses, as a share of that: rounding only.
@@ -233,12 +255,16 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         return probe_step(path);
     }
 
-    let Some(doc) = request.doc else {
+    let Some(doc) = request.doc.clone() else {
         return Response::Error {
             stage: "reading the request".into(),
             message: "the request carries no document and no probe; nothing to do".into(),
         };
     };
+    if let Some(message) = deflection_refused(request.deflection) {
+        return Response::Error { stage: "reading the request".into(), message };
+    }
+    let fineness = Fineness::of(&request);
     if let Some(reference) = request.fit_against {
         breadcrumb("checking the fit");
         return match backend::with_reuse(cache, &doc, || backend::check_fit(&doc, &reference)) {
@@ -290,7 +316,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             if cache.measures.kept_as(Some(&body.name), &body.shape, key).is_none() {
                 let who = format!("body `{}`: ", body.name);
                 let body = perceive::Body::new(Some(&body.name), &body.shape, names);
-                if let Err(refusal) = cache.measures.measure(&body, key, &who, false) {
+                if let Err(refusal) = cache.measures.measure(&body, key, &who, false, fineness) {
                     return refusal;
                 }
             }
@@ -367,7 +393,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     for ((body, material), key) in every_body.iter().zip(materials).zip(&part.keys) {
         let who = body.name.map(|name| format!("body `{name}`: ")).unwrap_or_default();
         let reference = body.name.is_some_and(|name| references.contains(&name));
-        match cache.measures.measure(body, key, &who, !request.drawing) {
+        match cache.measures.measure(body, key, &who, !request.drawing, fineness) {
             Ok(measured) => {
                 let mut measured = measured.named(body, &part.treatment_owners);
                 for face in &mut measured.faces {
@@ -461,10 +487,10 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             };
         }
         breadcrumb("writing STL");
-        // At the mesher's tolerance, so this writes the triangulation already on
-        // the shape; the binding's old 0.001 mm re-meshed every face, and spent
-        // the whole 20 s budget on eighteen filleted bosses.
-        match shape.write_stl(path, BINDING_DEFLECTION_MM) {
+        // At a shown mesh's tolerance, so this writes the triangulation already
+        // on a shape drawn for showing; the binding's old 0.001 mm re-meshed every
+        // face, and spent the whole 20 s budget on eighteen filleted bosses.
+        match shape.write_stl(path, request.deflection) {
             Ok(()) => stl_path = Some(path.clone()),
             Err(e) => {
                 return Response::Error {
@@ -491,6 +517,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         kinds,
         surfaces,
         masses,
+        deflection_mm,
     } = whole;
     // One numbering across every body, in the same key order a one-solid
     // part's edges have always had.
@@ -512,7 +539,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         face_runs,
         faces,
         edges,
-        deflection_mm: BINDING_DEFLECTION_MM,
+        deflection_mm: if deflection_mm > 0.0 { deflection_mm } else { request.deflection },
         deviation_mm: measured.deviation_mm,
         loft_wall_mm: measured.loft_wall_mm.map(|[min, max]| WallRange { min, max }),
         facet_sag_mm: measured.facet_sag_mm,
@@ -648,6 +675,9 @@ fn body_pairs(
 #[derive(Clone)]
 struct Measured {
     mesh: opencascade::mesh::Mesh,
+    /// What the mesher was held to, mm: the furthest a triangle may sit from
+    /// the surface. Finer where a face already carried a finer mesh.
+    deflection_mm: f64,
     /// Without tags, makers or a material: all three are the request's to say.
     faces: Vec<FaceSummary>,
     /// Unowned: which treatment made an edge is read from the part built.
@@ -685,8 +715,8 @@ fn mesh_boundary_length(stats_mesh: &parcad_core::mesh::Tessellation) -> f64 {
 /// Mesh a shape and refuse it if the mesh is not the solid. `who` names the
 /// body in a refusal and is empty for a one-solid part, whose refusals read
 /// exactly as they always have.
-/// One body meshed and described, as far as drawing it needs.
-fn draw(body: &perceive::Body, who: &str) -> Result<Measured, Response> {
+/// One body meshed at `deflection` and described, as far as drawing it needs.
+fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, Response> {
     let shape = body.shape;
     breadcrumb("counting topology");
     let topology = Topology {
@@ -720,8 +750,12 @@ fn draw(body: &perceive::Body, who: &str) -> Result<Measured, Response> {
         }
     };
 
-    breadcrumb("tessellating");
-    let mesh = shape.mesh();
+    breadcrumb(&format!("tessellating at {deflection} mm"));
+    let settings = opencascade::mesh::MeshSettings { deflection, ..Default::default() };
+    let mesh = match shape.mesh_with(&settings) {
+        Ok(mesh) => mesh,
+        Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e}") }),
+    };
     let (edges, edge_pieces) = match edge_curves(shape) {
         Ok(edges) => edges.into_iter().unzip(),
         Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e:#}") }),
@@ -743,7 +777,7 @@ fn draw(body: &perceive::Body, who: &str) -> Result<Measured, Response> {
             .chunks_exact(3)
             .map(|c| [c[0], c[1], c[2]])
             .collect(),
-        resolution_mm: BINDING_DEFLECTION_MM,
+        resolution_mm: deflection,
     }
     .weld(1e-3);
     let welded = stats;
@@ -844,6 +878,7 @@ fn draw(body: &perceive::Body, who: &str) -> Result<Measured, Response> {
     let faces = perceive::describe_faces(shape);
     Ok(Measured {
         mesh,
+        deflection_mm: deflection,
         faces,
         edges,
         edge_pieces,
@@ -859,14 +894,14 @@ fn draw(body: &perceive::Body, who: &str) -> Result<Measured, Response> {
 /// against the solid's own volume, and the B-rep's figures. On a one-body
 /// keycap these were 1.1 s of a mesh that took 0.09 s.
 fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(), Response> {
-    let (shape, mesh, kind) = (body.shape, &measured.mesh, measured.kind);
+    let (shape, mesh, kind, deflection) = (body.shape, &measured.mesh, measured.kind, measured.deflection_mm);
     // The second backstop: a closed mesh of the wrong solid. See docs/GOTCHAS.md,
     // "A correct solid can mesh as a closed fragment of itself".
     breadcrumb("comparing the mesh's volume with the solid's");
     let (mesh_volume, mesh_area) = volume_and_area(mesh);
     let (solid_volume, solid_centre) =
         if kind == BodyKind::Solid { shape.volume_properties() } else { (mesh_volume, glam::DVec3::ZERO) };
-    let allowed = 2.0 * mesh_area * BINDING_DEFLECTION_MM + 1e-6 * solid_volume.abs();
+    let allowed = 2.0 * mesh_area * deflection + 1e-6 * solid_volume.abs();
     // The integral misreads B-spline walls, by +257 % on a closed form
     // (docs/GOTCHAS.md, "The volume integral misreads a thickened pleat"), so
     // before refusing, ask whether every face's mesh covers the face; if it
@@ -892,7 +927,7 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
             message: format!(
                 "{who}the kernel built a solid of {solid_volume:.1} mm³ but its mesh encloses \
                  {mesh_volume:.1} mm³ — more than {allowed:.1} mm³ apart, the most a \
-                 {BINDING_DEFLECTION_MM} mm tessellation can differ. The mesh is closed, \
+                 {deflection} mm tessellation can differ. The mesh is closed, \
                  so it is a surface missing from the preview, the STL and every \
                  measurement, and it is refused rather than shown. Seen when two operands \
                  share a curved surface — a sphere unioned with a rotated or mirrored copy \
@@ -1003,17 +1038,27 @@ impl MeasureCache {
         })
     }
 
-    /// The body drawn, and `finish`ed too unless the request only draws:
-    /// what the cache holds of it is finished in place, never drawn again.
-    fn measure(&mut self, body: &perceive::Body, key: &Option<String>, who: &str, finish: bool) -> Result<Measured, Response> {
+    /// The body drawn as finely as `fineness` asks, and `finish`ed too unless
+    /// the request only draws: what the cache holds of it at least that finely
+    /// is finished in place, never drawn again; a coarser kept mesh is refined.
+    fn measure(&mut self, body: &perceive::Body, key: &Option<String>, who: &str, finish: bool, fineness: Fineness) -> Result<Measured, Response> {
+        let mut wanted = None;
         if let Some(kept) = self.kept(body, key) {
-            breadcrumb(&format!("{who}measured in the last build"));
-            if finish && !kept.measured.finished {
-                self::finish(&mut kept.measured, body, who)?;
+            // A mesh at the shown deflection serves every request without reading the body's box.
+            let deflection = *wanted.get_or_insert_with(|| {
+                if kept.measured.deflection_mm <= fineness.shown { fineness.shown } else { fineness.for_shape(body.shape) }
+            });
+            if kept.measured.deflection_mm <= deflection {
+                breadcrumb(&format!("{who}measured in the last build"));
+                if finish && !kept.measured.finished {
+                    self::finish(&mut kept.measured, body, who)?;
+                }
+                return Ok(kept.measured.clone());
             }
-            return Ok(kept.measured.clone());
+            breadcrumb(&format!("{who}meshed at {} mm in the last build; refined to {deflection} mm", kept.measured.deflection_mm));
         }
-        let mut measured = draw(body, who)?;
+        let deflection = wanted.unwrap_or_else(|| fineness.for_shape(body.shape));
+        let mut measured = draw(body, who, deflection)?;
         if finish {
             self::finish(&mut measured, body, who)?;
         }
@@ -1164,12 +1209,15 @@ struct Assembled {
     /// The part's own bodies' exact figures, `None` where the mesh's stand in.
     masses: Vec<Option<ExactMass>>,
     surfaces: Vec<SurfaceMeasure>,
+    /// The coarsest deflection any body was meshed at, mm.
+    deflection_mm: f64,
 }
 
 impl Assembled {
     fn append(&mut self, body: Option<&str>, reference: bool, measured: Measured) {
         let Measured {
             mesh,
+            deflection_mm,
             mut faces,
             mut edges,
             edge_pieces: _,
@@ -1184,6 +1232,7 @@ impl Assembled {
             self.masses.push(mass);
         }
         self.surfaces.extend(surface);
+        self.deflection_mm = self.deflection_mm.max(deflection_mm);
         let vertex_offset = (self.positions.len() / 3) as u32;
         let face_offset = self.numbered_faces as u32;
         let triangle_offset = (self.indices.len() / 3) as u32;
@@ -1243,7 +1292,7 @@ mod tests {
 
     /// A body drawn and finished, as an evaluate that is not only drawing has it.
     fn measure(body: &perceive::Body, who: &str) -> Result<Measured, Response> {
-        let mut measured = draw(body, who)?;
+        let mut measured = draw(body, who, crate::protocol::SHOWN_DEFLECTION_MM)?;
         finish(&mut measured, body, who)?;
         Ok(measured)
     }
@@ -1447,6 +1496,61 @@ mod tests {
         without_pairs["pairs_left"] = serde_json::json!(3);
         assert_eq!(held(&doc, &mut cache), without_pairs);
         assert_eq!(cache.measures.measured.len(), 3, "finished, not meshed again");
+    }
+
+    fn measuring(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null, "mesh_for": "measuring",
+        }))
+        .unwrap();
+        let mut reply = serde_json::to_value(run(request, cache)).unwrap();
+        assert_eq!(reply["status"], "ok", "{reply}");
+        reply.as_object_mut().unwrap().remove("timings");
+        reply
+    }
+
+    /// A mesh nothing draws, of a free-form body, is a five-thousandth of its
+    /// diagonal: the arch 300 mm wide at the 0.05 mm ceiling, one 15 mm wide
+    /// and a ball of any size as finely as a shown mesh. Shown afterwards,
+    /// the kept mesh is refined and the reply is a fresh worker's; measured
+    /// again, the finer mesh is kept.
+    #[test]
+    fn a_mesh_for_measuring_follows_the_size_and_is_refined_when_shown() {
+        let arch = |w: f64| {
+            serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"extrude","height":30,"draft":0,
+                "profile":[[-w / 2.0, 0], [w / 2.0, 0], {"bezier": [[0, w]]}]}]})
+        };
+        let mut cache = BuildCache::default();
+        let measured = measuring(&arch(300.0), &mut cache);
+        let shown = fresh(&arch(300.0));
+        assert_eq!((measured["deflection_mm"].as_f64(), shown["deflection_mm"].as_f64()), (Some(0.05), Some(0.01)));
+        let triangles = |reply: &serde_json::Value| reply["indices"].as_array().unwrap().len() / 3;
+        assert!(triangles(&measured) * 2 < triangles(&shown), "{} against {}", triangles(&measured), triangles(&shown));
+        assert_eq!(reply(&arch(300.0), &mut cache, false), shown, "refined to what a fresh worker shows");
+        assert_eq!(measuring(&arch(300.0), &mut cache), shown, "the finer mesh serves a measuring request");
+        assert_eq!(cache.measures.measured.len(), 2, "meshed for measuring, then for showing, then neither");
+        assert_eq!(measuring(&arch(15.0), &mut BuildCache::default()), fresh(&arch(15.0)), "a small body is meshed as finely either way");
+        let ball = serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"sphere","r":100}]});
+        assert_eq!(measuring(&ball, &mut BuildCache::default()), fresh(&ball), "an analytic body is meshed as finely either way");
+    }
+
+    #[test]
+    fn a_deflection_outside_what_the_worker_meshes_at_is_refused() {
+        let doc = serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"sphere","r":1}]});
+        for deflection in [0.001, 2.0, f64::NAN] {
+            let mut request: Request = serde_json::from_value(serde_json::json!({
+                "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null,
+            }))
+            .unwrap();
+            request.deflection = deflection;
+            match run(request, &mut BuildCache::default()) {
+                Response::Error { stage, message } => {
+                    assert_eq!(stage, "reading the request");
+                    assert!(message.contains("0.01 to 1 mm"), "{message}");
+                }
+                other => panic!("{deflection}: {other:?}"),
+            }
+        }
     }
 
     fn fit_pairs(doc: &serde_json::Value, cache: &mut BuildCache, within_ms: Option<u64>) -> PairsFitted {
@@ -1679,6 +1783,7 @@ mod tests {
             .collect();
         Measured {
             mesh,
+            deflection_mm: crate::protocol::SHOWN_DEFLECTION_MM,
             faces,
             edges: Vec::new(),
             edge_pieces: Vec::new(),
@@ -2047,7 +2152,8 @@ mod tests {
             fit_against: fit_against.cloned(),
             inspect_target: None,
             perceive: None,
-            deflection: BINDING_DEFLECTION_MM,
+            deflection: crate::protocol::SHOWN_DEFLECTION_MM,
+            mesh_for: Default::default(),
             step_path: None,
             stl_path: None,
             uncached: false,

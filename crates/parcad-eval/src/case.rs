@@ -357,6 +357,16 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<f64>,
 
+    /// What the case's mesh is for: `measuring` meshes it as a reply nothing
+    /// draws does (docs/GOTCHAS.md, "A part nothing draws is meshed for
+    /// measuring"); absent, as a window draws it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_for: Option<parcad_occt::MeshFor>,
+    /// For a case with `mesh_for`: the deflection the reply says its mesh was
+    /// held to, mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_mm: Option<f64>,
+
     /// Set when this expectation is known not to hold, with the reason.
     ///
     /// A corpus that is green because the wrong answers were written down as
@@ -986,6 +996,8 @@ pub struct Observed {
     pub stands_on: Option<parcad_core::mesh::BedContact>,
     /// The kernel's worst fit deviation, when the part fitted anything.
     pub deviation_mm: Option<f64>,
+    /// The deflection the reply says its mesh was held to.
+    pub resolution_mm: f64,
     pub requires: Vec<String>,
     /// What the part's curves drawn from a function state about themselves.
     pub curve_bound: Option<parcad_core::section::StatedBound>,
@@ -1035,9 +1047,13 @@ fn abs_check(out: &mut Vec<Mismatch>, field: &str, want: f64, got: f64, tol: f64
     }
 }
 
+/// Half the last digit `--update` keeps of an area or a volume: a value
+/// recorded as 0.105 is held to that, never to 0.05 % of it.
+const RECORDED_ROUNDING: f64 = 0.0005;
+
 pub(crate) fn pct_check(out: &mut Vec<Mismatch>, field: &str, want: f64, got: f64, pct: f64) {
     // A recorded zero has no meaningful percentage; fall back to exact.
-    let allowed = if want == 0.0 { 0.0 } else { want.abs() * pct / 100.0 };
+    let allowed = if want == 0.0 { 0.0 } else { (want.abs() * pct / 100.0).max(RECORDED_ROUNDING) };
     let delta = (got - want).abs();
     if delta > allowed {
         let off_pct = if want == 0.0 { f64::INFINITY } else { delta / want.abs() * 100.0 };
@@ -1232,6 +1248,9 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
                 detail: "expected a stated bound, but the part draws no curve from a function".into(),
             }),
         }
+    }
+    if let Some(want) = expect.resolution_mm {
+        abs_check(&mut out, "resolution_mm", want, observed.resolution_mm, 1e-9);
     }
     if let Some(want) = expect.deviation_mm {
         match observed.deviation_mm {
@@ -1682,6 +1701,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     expect.curves = observed.curves;
     expect.tangent_curves = observed.tangent_curves;
     expect.deviation_mm = observed.deviation_mm.map(|d| (d * 1e4).round() / 1e4);
+    expect.resolution_mm = expect.mesh_for.map(|_| observed.resolution_mm);
     expect.requires = (!observed.requires.is_empty()).then(|| observed.requires.clone());
     expect.curve_bound_mm = observed.curve_bound.map(|b| b.mm);
     expect.curve_bound = observed.curve_bound.map(|b| if b.certified { "certified" } else { "estimated" }.to_string());
