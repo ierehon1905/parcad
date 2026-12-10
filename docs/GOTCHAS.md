@@ -3078,6 +3078,17 @@ unknown tool stays a protocol error.
 `a_refusal_reaches_the_model_as_a_tool_result_naming_the_fix` in `http.rs`
 holds it.
 
+### ChatGPT shows a model a refused tool call as an exception
+
+An `isError` result reaches a model in ChatGPT as `Script error:
+INVALID_ARGUMENT: … RuntimeException: Error calling MCP tool:
+[TextContent(type='text', text="…"), …]`, every content block quoted inside
+a stack trace. The model still reads a refusal's numbers and fixes the script
+from them; a request meant for the user, which Claude passes on from the same
+result, it drops (docs/PERCEPTION.md §37). Nothing on the server changes the
+wrapping: a refusal as a plain result would need `structuredContent` the
+output schema allows, so say to ChatGPT only what a stack trace can carry.
+
 ### A pasted image is a placeholder in the Claude apps
 
 claude.ai and the Claude phone app do not load an image a reply links to from

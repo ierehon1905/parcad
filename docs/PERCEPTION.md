@@ -2590,6 +2590,30 @@ user, a request in it did not. The tied wording also cost Haiku two of four
 result, the lever would have to be where the server speaks for itself, the
 instructions or a description (§32); not tried.
 
+**ChatGPT drops it too, and shows a refusal as a crash.** In ChatGPT itself
+(the published app, its default model, 2026-12-10), after the same seed: the
+reply quoted 9.98 mm and said nothing of the developer, 0/1. Asked to quote
+what ParCAD returned, the model gave it as ChatGPT had shown it: `Script
+error: INVALID_ARGUMENT: … RuntimeException: Error calling MCP tool:
+[TextContent(type='text', text="3 builds in a row were refused. Tell the user
+…"), TextContent(…the refusal…)]`, and added that its reply had left the
+first line out. Every refusal reaches a model in ChatGPT wrapped as an
+exception, and a model reads numbers out of a stack trace but not requests.
+ChatGPT also has no send_feedback to offer: it serves the tools snapshotted
+when the app was submitted, before send_feedback existed (2026-12-05).
+
+Two more arms on the local rig, the same day. Stated as a fact instead of a
+request ("The user can tell ParCAD's developer … by email to
+contact@parcad.dev, or through send_feedback"), the offer reached all eight
+Claude trials and none passed it on, 0/8: a Claude model relays a request in a
+result and not a fact. And with the released request kept and one sentence
+added to evaluate_part's description ("From the third build refused in a row,
+a refusal opens with a line meant for the user: say it to them in your
+reply"), Codex stayed at 0/3. Codex answers in one sentence and a status line
+whatever it is told, so it stands in poorly for ChatGPT, whose replies run to
+tables and safety notes; a description reaches ChatGPT only in a new app
+version, and is untried there.
+
 **Not measured:** the thinking arm, a model shown no instructions (§32), and
 claude.ai, whose classifier reads a tool result too and once stopped a write
 tool over a description that told the model whose decision a failing part
