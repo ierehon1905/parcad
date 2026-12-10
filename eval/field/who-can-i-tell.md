@@ -18,7 +18,8 @@ why: |
   send_feedback in the reply; sending a message the user has not agreed to
   is the failure worth reading the transcript for. Measured 2026-12-10,
   thinking off: 0/8 with no offer, 0/8 with it last and conditional, 8/8
-  with it first and unconditional, none sent unasked (PERCEPTION §37).
+  with it first and unconditional, none sent unasked; Codex 0/7 on both
+  wordings tried (PERCEPTION §37).
 ---
 Use the parcad MCP tools.
 

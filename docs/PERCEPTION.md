@@ -2578,10 +2578,22 @@ not passed on in the `hand_over` round either (docs/WRITING_FOR_MODELS.md,
 radius, and a model that has just offered a way past reads "if the user cannot
 get past this" as false. Each passing trial said it had sent nothing and asked.
 
+**Codex does not pass it on.** Measured the same day with Codex CLI 0.171 and
+its default model (gpt-5.6-terra, high effort), each trial after the same two
+seeded refusals: against mcp.parcad.dev on 0.0.47, twice through the ParCAD
+app in OpenAI's catalogue and once through a direct connection, 0/3; on the
+local rig, 0/1 with the released wording and 0/3 with one tied to the reply
+("In your reply, tell the user in one sentence…"). Every trial quoted the
+refusal's 9.98 mm and none the offer: a fact in a tool result reached the
+user, a request in it did not. The tied wording also cost Haiku two of four
+(Sonnet 4/4), so it was not kept. For a model that will not act on a tool
+result, the lever would have to be where the server speaks for itself, the
+instructions or a description (§32); not tried.
+
 **Not measured:** the thinking arm, a model shown no instructions (§32), and
-ChatGPT and claude.ai, whose classifiers read a tool result too and once
-stopped a write tool over a description that told the model whose decision a
-failing part was (docs/WRITING_FOR_MODELS.md).
+claude.ai, whose classifier reads a tool result too and once stopped a write
+tool over a description that told the model whose decision a failing part
+was (docs/WRITING_FOR_MODELS.md).
 
 ## Suggested order
 
