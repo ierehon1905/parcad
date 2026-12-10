@@ -38,7 +38,7 @@ fn settings() -> Vec<(&'static str, MeshSettings)> {
     ]
 }
 
-/// The rule under test for a mesh nothing draws, on a body with a free-form
+/// The overview rule (`MeshFor::Overview`), on a body with a free-form
 /// face: a five-thousandth of the diagonal, to the micron below, between
 /// 0.01 and 0.05 mm. An analytic body keeps 0.01.
 fn measuring_deflection(diagonal: f64) -> f64 {
@@ -143,7 +143,7 @@ fn main() {
             deflection: if shape.is_analytic() { 0.01 } else { measuring_deflection(diagonal) },
             ..MeshSettings::default()
         };
-        for (name, settings) in settings().into_iter().chain([("measuring", measuring)]) {
+        for (name, settings) in settings().into_iter().chain([("overview", measuring)]) {
             if only.as_ref().is_some_and(|only| !only.iter().any(|o| o == name)) {
                 continue;
             }
@@ -166,7 +166,7 @@ fn main() {
             let r = read(&shape, &mesh, settings.deflection);
             let (lo, hi) = mesh.vertices.iter().fold((glam::DVec3::splat(f64::INFINITY), glam::DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
             let short = (exact_size - (hi - lo)).max_element();
-            let name = if name == "measuring" { format!("measuring@{}", settings.deflection) } else { name.to_string() };
+            let name = if name == "overview" { format!("overview@{}", settings.deflection) } else { name.to_string() };
             println!(
                 "{:<18} {:>9.0} {:>9.0} {:>10} {:>9.4} {:>7.2}% {:>7} {:>+10.4}% {:>5}/{:<3} short {:.4}{}",
                 name,

@@ -1310,87 +1310,119 @@ showed OCCT's thread pool idle while it meshed eighty independent bands. It is
 on now (`Mesher::new`, `Shape::write_stl`); every corpus case other than the
 two skinned ones meshes to the identical triangle count, volume and area, and
 the corpus's summed mesh-and-build wall time fell from 47 s to 29 s.
-### A part nothing draws is meshed for measuring
+### A part seen whole is meshed to its size
 
 Every build used to be meshed at 0.01 mm, whatever read it. On a pleated
 shade that is 2.7 million triangles and 4.9 s of a 6.7 s worker (M4 Pro;
-31.7 s of 38.7 on the hosted server), while the reply a model reads with no
-view draws none of them. Who reads the mesh, and what for:
+31.7 s of 38.7 on the hosted server), for replies that read numbers off it
+or draw it whole at a few hundred pixels. Who reads the mesh, and what for:
 
 | reader | needs |
 |---|---|
-| the window, ParCAD web, the chat viewer, `views`, STL and 3MF | what is drawn or printed: 0.01 mm |
+| the window, ParCAD web, STL and 3MF | zoomed into or printed: 0.01 mm |
+| a reply's `views`, the chat viewer (`view_part`, `open_project`) | the part framed whole: no pixel moved (below) |
 | `size`, `bounds`, `stands_on`, `bodies`, `voids`, `watertight`, pieces, the mass when the B-rep's is not trusted (host, `measure_brep`) | numbers, each moved by at most the deflection |
-| overhang, the edge lines (`edge_curves`), tag extents (worker) | the same |
+| overhang, the edge lines (`edge_curves`), tag extents (worker) | the same; tag extents are exact boxes, pruned by the mesh's |
 | the three backstops: mesh closes, every face triangulated, volume within `2 · area · deflection` | closing and coverage are topological; the volume allowance scales with the deflection |
-| probes, thickness, motions, fits, and the build's own checks (`backend::bbox`, `walls_at`) | `Shape::mesh()`, still 0.01 mm, on the shape itself |
+| probes, the thickness sweep (the print check's too), motions, fits, the build's own checks (`backend::bbox`, `walls_at`) | `Shape::mesh()`, still 0.01 mm, on the shape itself |
 
-So the worker meshes each body at `MeshFor::deflection`: 0.01 mm when the
-mesh is shown (`MeshFor::Showing`), and for a reply nothing draws
-(`MeshFor::Measuring`: `evaluate_part` or `edit_part` with no view, unless the
-edit goes to a screen a window watches; a STEP export and the door before one)
-a five-thousandth of the body's control-point box diagonal, between 0.01 and
-0.05 mm, on a body with a free-form face. A body of planes, cylinders, cones,
-spheres and tori keeps 0.01: it meshes in milliseconds anyway, and coarser it
-only moved its size, by up to 0.029 mm on the corpus's torus. A free-form
-body's size moves too where its extreme lies inside a face: `pipe-tee`, whose
-blend makes it free-form, reads 0.027 mm short on a 0.027 mm mesh and 0.010
-on a shown one. So the reply says what it got in `resolution_mm`, a `size.is`
-check already widens by it, and a `size.max` check can pass a part that a
-shown mesh puts up to that much over.
+So the worker meshes each body at `MeshFor::deflection`. `MeshFor::Showing`,
+0.01 mm, is the window's and the files': the window's routes, STL, 3MF, and an
+`edit_part` whose part goes to a screen a window is watching. Everything else
+an agent asks for is `MeshFor::Overview`: `evaluate_part` and `edit_part` with
+or without views, the chat viewer, a STEP export and the door before one.
+There a body with a free-form face is meshed at a five-thousandth of its
+control-point box diagonal, between 0.01 and 0.05 mm. A body of planes,
+cylinders, cones, spheres and tori keeps 0.01: it meshes in milliseconds
+anyway, and coarser it only moved its size, by up to 0.029 mm on the corpus's
+torus. A free-form body's size moves too where its extreme lies inside a face:
+`pipe-tee`, whose blend makes it free-form, reads 0.027 mm short on a 0.027 mm
+mesh and 0.010 on a shown one. So the reply says what it got in
+`resolution_mm`, a `size.is` check already widens by it, and a `size.max`
+check can pass a part that a shown mesh puts up to that much over.
 
 A kept body meshed coarser than a request asks is meshed again, and `BRepMesh`
 redoes only the faces it finds coarser (`BRepMesh_Deflection::IsConsistent`):
 the result is the mesh a fresh worker shows, triangle for triangle
-(`a_mesh_for_measuring_follows_the_size_and_is_refined_when_shown`). The
-host's build cache serves a shown mesh to every caller and a measuring mesh
-only to a caller that measures
-(`a_build_meshed_for_measuring_is_meshed_again_to_be_shown`).
+(`an_overview_mesh_follows_the_size_and_is_refined_when_shown`). The
+host's build cache serves a shown mesh to every caller and an overview mesh
+only to a caller that wants one
+(`a_build_meshed_for_an_overview_is_meshed_again_to_be_shown`).
+
+**Views.** Every view at 512 and 1024 px, and a z section, rendered from a
+0.01 mm mesh and from coarser ones and compared pixel by pixel (contact sheets
+of all seven views, the share of the sheet's pixels that moved by more than
+32 of 255, and the worst 32-pixel tile looked at):
+
+| part | ÷ 5000 (the rule) | ÷ 2000 | ÷ 1000 |
+|---|---|---|---|
+| walled-twisted-pleats | 0.050 mm: ≤ 0.003 %, tiles alike | 0.128: ≤ 0.014 %, dark specks on a crest at 1024 | 0.256: ≤ 0.036 %, speckle along the folds |
+| twisted-planter | 0.034: ≤ 0.002 % | 0.085: ≤ 0.007 % | 0.171: ≤ 0.019 % |
+| pleated-shade | 0.050: none | 0.165: ≤ 0.001 % | 0.330: ≤ 0.002 % |
+| flange, bracket | identical | identical | identical |
+
+A view rendered from the rule's mesh cannot be told from a 0.01 mm one; the
+next coarser candidate can, where the renderer's crease detection fires on
+facets. The chat viewer frames the part whole as a view does, and is drawn
+from the same mesh; like the window it zooms without limit, and at a close
+enough zoom it shows facets a 0.01 mm mesh would not.
 
 Measured, a median of three on an M4 Pro, worker only:
 
-| part | shown | measuring |
+| part | shown | overview |
 |---|---|---|
 | walled-twisted-pleats | 6.67 s, 2 724 404 triangles | 2.17 s, 420 210 at 0.05 mm |
 | twisted-planter | 2.82 s | 2.83 s (its faces are mostly meshed at 0.01 during the build) |
 | thread-m8-20-turns, bracket | 1.77 s, 0.09 s | the same: 0.01 mm either way |
 
-Over the corpus's 221 buildable scripts, `BRepMesh` alone took 13.9 s at
-0.01 mm and 4.1 s under the rule without the analytic exception, nearly all of
-the difference in the two pleated parts; no solid stopped closing and no face
-went untriangulated. On the pleated shade the measuring reply's size is
-0.003 mm shorter, its bed 0.19 % smaller and its overhang 0.105 mm² over two
-faces against 0.025 over one; volume and area are the B-rep's and do not move
-(`eval/cases/walled-twisted-pleats-measuring.json`).
+`view_part` on a fresh host, before and after: the planter 344 kB of Draco
+against 272 kB; `untitled2-v1` 548 kB against 342 kB and 2.5 s against 1.3 s;
+the walled pleats still over the viewer's 300 000 triangles, refused after
+1.8 s rather than 6.8.
+
+**What the build already meshed stays meshed.** The build meshes many shapes
+at 0.01 mm for its own checks (`backend::bbox` before and after a boolean or
+a fillet, `walls_at` on a thickened wall), and `BRepMesh` keeps a finer mesh
+it finds. The flange and the bracket mesh to the same triangles at every
+deflection asked, and `pleated-shade` drops only from 3 492 160 triangles to
+3 191 288, its 13.7 s barely moved. `crates/parcad-occt/examples/mesh_settings.rs`
+clears the mesh before each setting, so its corpus survey — `BRepMesh` alone
+13.9 s at 0.01 mm against 4.1 s under the rule without the analytic
+exception, 221 scripts — is the most the rule could save, not what a build
+saves. No solid in it stopped closing and no face went untriangulated. On the
+walled pleats the overview reply's size is 0.003 mm shorter, its bed 0.19 %
+smaller and its overhang 0.105 mm² over two faces against 0.025 over one;
+volume and area are the B-rep's and do not move
+(`eval/cases/walled-twisted-pleats-overview.json`).
 
 **Which backstop weakens.** Only the volume check, on a free-form body: its
 allowance is `2 · area · deflection`, five times wider at 0.05 mm — on the
 pleated wall 19 746 mm³ of 117 781 against 3 949 — so a closed mesh of a
-fragment missing less than a sixth of that wall would pass it while measuring.
+fragment missing less than a sixth of that wall would pass it in an overview.
 All five `coincident-*` cases it was written for are planes, cylinders,
-spheres and tori, which keep 0.01 mm, and anything drawn or exported is meshed
-again at 0.01 and checked again.
+spheres and tori, which keep 0.01 mm, and anything the window shows or a file
+holds is meshed again at 0.01 and checked again.
 
 **No faster triangulator at the same quality.** Each `IMeshTools_Parameters`
 field was measured on the pleated wall from no triangulation
-(`crates/parcad-occt/examples/mesh_settings.rs`): Delabella 3.54 s against
-3.55; `MinSize` 0.05 slower, more triangles; `AdjustMinSize` and both interior
-angles unchanged; serial 7× slower (parallel is already on). The two that run
-faster only make a coarser mesh under another name: `ControlSurfaceDeflection`
-off, 0.44 s with 24 % of sampled points past 0.01 mm and the volume 1.8 % short;
-`DeflectionInterior` 0.05, 0.69 s with 33 % past. Time follows the triangle
-count, about one over the deflection on a doubly curved face, so the lever is
-the deflection. A mesh stretched along the pleats, fine across the folds and
-coarse along them, would need far fewer triangles for the same 0.01 mm;
-BRepMesh has no such mode.
+(`mesh_settings.rs`): Delabella 3.54 s against 3.55; `MinSize` 0.05 slower,
+more triangles; `AdjustMinSize` and both interior angles unchanged; serial 7×
+slower (parallel is already on). The two that run faster only make a coarser
+mesh under another name: `ControlSurfaceDeflection` off, 0.44 s with 24 % of
+sampled points past 0.01 mm and the volume 1.8 % short; `DeflectionInterior`
+0.05, 0.69 s with 33 % past. Time follows the triangle count, about one over
+the deflection on a doubly curved face, so the lever is the deflection. A
+mesh stretched along the pleats, fine across the folds and coarse along them,
+would need far fewer triangles for the same 0.01 mm; BRepMesh has no such
+mode.
 
 Other OpenCASCADE tools set their display deflection from the box: OCCT's
 `Prs3d_Drawer` 0.4 % of the largest side, FreeCAD 0.5 % of the mean side,
-ocp-vscode 0.1 % of it — 0.15 to 0.7 mm on this shade. A shown mesh
-here stays at 0.01 until a view at a coarser one is measured against it pixel
-for pixel. `bounds_optimal` cannot replace the mesh's size either: on
-`pleated-shade-box-cut` it reads 3.97 mm past the mesh, since `AddOptimal`
-bounds a trimmed face by its parameter rectangle, not its wires.
+ocp-vscode 0.1 % of it — 0.15 to 0.7 mm on this shade, coarser than the
+÷ 1000 candidate above that already speckles. `bounds_optimal` cannot replace
+the mesh's size either: on `pleated-shade-box-cut` it reads 3.97 mm past the
+mesh, since `AddOptimal` bounds a trimmed face by its parameter rectangle, not
+its wires.
 
 ### A fitted curve is wider than its points
 

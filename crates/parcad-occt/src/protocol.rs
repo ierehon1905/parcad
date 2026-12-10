@@ -40,8 +40,9 @@ pub struct Request {
     /// [`SHOWN_DEFLECTION_MM`] to 1; the worker refuses any other. What each
     /// body was meshed at is reported as [`Success::deflection_mm`].
     pub deflection: f64,
-    /// Whether the reply's mesh is drawn or written ([`MeshFor::Showing`], at
-    /// `deflection`) or only read for numbers ([`MeshFor::Measuring`]).
+    /// Whether the reply's mesh is zoomed into or written to a file
+    /// ([`MeshFor::Showing`], at `deflection`), or seen whole and measured
+    /// ([`MeshFor::Overview`]).
     #[serde(default, skip_serializing_if = "MeshFor::is_showing")]
     pub mesh_for: MeshFor,
     pub step_path: Option<PathBuf>,
@@ -73,7 +74,7 @@ pub struct Request {
 /// The finest deflection asked of the mesher, in mm: a shown mesh's.
 pub const SHOWN_DEFLECTION_MM: f64 = 0.01;
 
-/// The coarsest a measuring mesh gets, in mm. Past it the volume backstop's
+/// The coarsest an overview mesh gets, in mm. Past it the volume backstop's
 /// allowance, `2 · area · deflection`, is a fifth of a thin wall's volume.
 pub const MEASURING_DEFLECTION_MAX_MM: f64 = 0.05;
 
@@ -81,16 +82,16 @@ pub const MEASURING_DEFLECTION_MAX_MM: f64 = 0.05;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeshFor {
-    /// Drawn in a window or a view, or written to STL or 3MF: at the
-    /// request's `deflection`.
+    /// Drawn in a window, where it is zoomed into, or written to STL or 3MF:
+    /// at the request's `deflection`.
     #[default]
     Showing,
-    /// Read only for numbers — size, mesh checks, overhang, bed contact — by
-    /// a reply nothing draws: [`MeshFor::deflection`] for a body with a
-    /// free-form face, the shown deflection for one of planes, cylinders,
-    /// cones, spheres and tori. docs/GOTCHAS.md, "A part nothing draws is
-    /// meshed for measuring".
-    Measuring,
+    /// Seen whole at a known size, or only measured: a reply's numbers and
+    /// views, the chat viewer, a STEP export's figures. [`MeshFor::deflection`]
+    /// for a body with a free-form face, the shown deflection for one of
+    /// planes, cylinders, cones, spheres and tori. docs/GOTCHAS.md, "A part
+    /// seen whole is meshed to its size".
+    Overview,
 }
 
 impl MeshFor {
@@ -99,11 +100,11 @@ impl MeshFor {
     }
 
     /// The deflection a free-form body of this box diagonal is meshed at, in
-    /// mm, no finer than `shown`. A measuring mesh is a five-thousandth of
+    /// mm, no finer than `shown`. An overview mesh is a five-thousandth of
     /// the diagonal, to the micron below, up to [`MEASURING_DEFLECTION_MAX_MM`].
     pub fn deflection(self, shown: f64, diagonal_mm: Option<f64>) -> f64 {
         match (self, diagonal_mm) {
-            (MeshFor::Measuring, Some(diagonal)) if diagonal.is_finite() => {
+            (MeshFor::Overview, Some(diagonal)) if diagonal.is_finite() => {
                 ((diagonal / 5.0).floor() / 1000.0).clamp(shown, MEASURING_DEFLECTION_MAX_MM.max(shown))
             }
             _ => shown,
@@ -1258,7 +1259,7 @@ pub struct Success {
     /// triangle can sit from the true surface: the coarsest over the bodies.
     ///
     /// Reported rather than echoed back from the request, because the two are
-    /// not the same number: a measuring mesh is set by each body's size, and
+    /// not the same number: an overview mesh is set by each body's size, and
     /// a body meshed finer for an earlier request keeps that mesh.
     pub deflection_mm: f64,
     /// The furthest any point a `{ fit }` section entry was fitted through

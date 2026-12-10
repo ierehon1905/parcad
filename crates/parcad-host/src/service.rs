@@ -1247,23 +1247,28 @@ fn judged(doc: &Doc, built: &Built, budget: Option<Duration>) -> Result<Evaluate
 /// has them, and `measuring` names the rest for [`measure_next`] to fill in
 /// while the part is on screen.
 pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, String> {
-    let built = build_exact(doc, budget, false, Needs::Drawing, MeshFor::Showing)?;
+    evaluate_first_for(doc, budget, MeshFor::Showing)
+}
+
+fn evaluate_first_for(doc: &Doc, budget: Option<Duration>, mesh_for: MeshFor) -> Result<Evaluated, String> {
+    let built = build_exact(doc, budget, false, Needs::Drawing, mesh_for)?;
     let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pending_pairs(&built.success));
     Ok(evaluated)
 }
 
-/// What a viewer that draws the part and plays its motions needs: the
-/// drawing, as soon as there is one, and the rest only for a part with a
-/// motion check, whose slider and fail marks read the judged checks.
+/// What the chat viewer, which draws the part and plays its motions, needs:
+/// the drawing, as soon as there is one, and the rest only for a part with a
+/// motion check, whose slider and fail marks read the judged checks. Its mesh
+/// is an overview: the part is framed whole, as a view is.
 pub fn evaluate_to_view(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
     let moving = |check: &parcad_core::checks::Check| {
         check.turns.is_some() || check.slides.is_some() || check.moves.is_some() || check.pushes.is_some()
     };
     if doc.checks.iter().any(moving) {
-        return evaluate(doc, Some(budget));
+        return evaluate_naming(doc, Some(budget), &[], MeshFor::Overview);
     }
-    evaluate_first(doc, Some(budget))
+    evaluate_first_for(doc, Some(budget), MeshFor::Overview)
 }
 
 /// One more of what [`evaluate_first`] left to measure, and the snapshot as
@@ -1741,7 +1746,7 @@ fn build_exact(
     let graph = serde_json::to_string(doc).map_err(|e| format!("encoding the graph: {e}"))?;
     let key = crate::tenant::key(&graph);
     let shown = parcad_occt::Options::default().deflection;
-    let fine_enough = |success: &parcad_occt::Success| mesh_for == MeshFor::Measuring || success.deflection_mm <= shown;
+    let fine_enough = |success: &parcad_occt::Success| mesh_for == MeshFor::Overview || success.deflection_mm <= shown;
     let hit = with_builds(|builds| {
         let i = builds
             .iter()
@@ -1934,7 +1939,7 @@ pub fn export_step(doc: &Doc) -> Result<Export, String> {
 
 /// The file carries exact surfaces; the mesh is read only for `measured`.
 pub fn export_step_within(doc: &Doc, budget: Option<std::time::Duration>) -> Result<Export, String> {
-    let built = build_exact(doc, budget, true, Needs::Everything, MeshFor::Measuring)?;
+    let built = build_exact(doc, budget, true, Needs::Everything, MeshFor::Overview)?;
     let bytes = built.step.as_ref().expect("asked for STEP").as_ref().clone();
     if bytes.is_empty() {
         return Err("the step export produced no bytes; the kernel returned without writing a file".into());
@@ -3464,12 +3469,13 @@ pub(crate) mod tests {
         });
     }
 
-    /// A build meshed for a reply nothing draws is never handed to what draws
-    /// or prints the part: the STL after it is meshed at 0.01 mm, and a reply
-    /// that only measures takes that finer build rather than a coarser one.
+    /// A build meshed for an overview — the chat viewer's, a reply's — is
+    /// never handed to what zooms into or prints the part: the window after
+    /// it is meshed at 0.01 mm, the STL takes the window's build, and a reply
+    /// takes that finer build rather than a coarser one.
     #[test]
     #[ignore = "needs the kernel worker"]
-    fn a_build_meshed_for_measuring_is_meshed_again_to_be_shown() {
+    fn a_build_meshed_for_an_overview_is_meshed_again_to_be_shown() {
         crate::projects::tests::scoped(|_| {
             let arch = doc(serde_json::json!({
                 "units": "mm", "root": 0,
@@ -3477,12 +3483,16 @@ pub(crate) mod tests {
                             "profile": [[-150, 0], [150, 0], { "bezier": [[0, 300]] }] }]
             }));
             let _cache = own_build_cache(&[&tenant::current()]);
-            let measured = evaluate_naming(&arch, None, &[], MeshFor::Measuring).expect("the part should build");
-            assert_eq!(measured.snapshot.resolution_mm, 0.05);
+            let viewed = evaluate_to_view(&arch, Duration::from_secs(60)).expect("the part should build");
+            assert_eq!(viewed.snapshot.resolution_mm, 0.05, "the chat viewer's");
+            let replied = evaluate_naming(&arch, None, &[], MeshFor::Overview).expect("the part should build");
+            assert_eq!((replied.snapshot.resolution_mm, replied.snapshot.reused_build), (0.05, true), "a reply's, the viewer's build");
+            let windowed = evaluate_first(&arch, None).expect("the part should build");
+            assert_eq!((windowed.snapshot.resolution_mm, windowed.snapshot.reused_build), (0.01, false), "the window's, meshed again");
             let stl = export_stl(&arch, None).expect("the part should export");
-            assert_eq!((stl.measured.deflection_mm, stl.measured.reused_build), (Some(0.01), false));
-            let again = evaluate_naming(&arch, None, &[], MeshFor::Measuring).expect("the part should build");
-            assert_eq!((again.snapshot.resolution_mm, again.snapshot.reused_build), (0.01, true));
+            assert_eq!((stl.measured.deflection_mm, stl.measured.reused_build), (Some(0.01), true), "the window's build");
+            let again = evaluate_naming(&arch, None, &[], MeshFor::Overview).expect("the part should build");
+            assert_eq!((again.snapshot.resolution_mm, again.snapshot.reused_build), (0.01, true), "a finer build serves a reply");
         });
     }
 

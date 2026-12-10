@@ -211,13 +211,13 @@ impl Fineness {
 
     /// The deflection `shape` is meshed at. Planes, cylinders, cones, spheres
     /// and tori mesh in milliseconds at the shown deflection, and a coarser
-    /// mesh of them only moves the size read off it; the box is read for a
-    /// measuring mesh of a free-form body alone.
+    /// mesh of them only moves the size read off it; the box is read for an
+    /// overview mesh of a free-form body alone.
     fn for_shape(self, shape: &Shape) -> f64 {
         match self.mesh_for {
             MeshFor::Showing => self.shown,
-            MeshFor::Measuring if shape.is_analytic() => self.shown,
-            MeshFor::Measuring => {
+            MeshFor::Overview if shape.is_analytic() => self.shown,
+            MeshFor::Overview => {
                 // The box from control points: never inside the shape's, and a fraction of the tight box's cost on a spline.
                 let diagonal = shape.bounds_enclosing().map(|(lo, hi)| (hi - lo).length());
                 self.mesh_for.deflection(self.shown, diagonal)
@@ -1498,9 +1498,9 @@ mod tests {
         assert_eq!(cache.measures.measured.len(), 3, "finished, not meshed again");
     }
 
-    fn measuring(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
+    fn overview(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
         let request: Request = serde_json::from_value(serde_json::json!({
-            "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null, "mesh_for": "measuring",
+            "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null, "mesh_for": "overview",
         }))
         .unwrap();
         let mut reply = serde_json::to_value(run(request, cache)).unwrap();
@@ -1509,29 +1509,29 @@ mod tests {
         reply
     }
 
-    /// A mesh nothing draws, of a free-form body, is a five-thousandth of its
+    /// An overview mesh of a free-form body is a five-thousandth of its
     /// diagonal: the arch 300 mm wide at the 0.05 mm ceiling, one 15 mm wide
     /// and a ball of any size as finely as a shown mesh. Shown afterwards,
     /// the kept mesh is refined and the reply is a fresh worker's; measured
     /// again, the finer mesh is kept.
     #[test]
-    fn a_mesh_for_measuring_follows_the_size_and_is_refined_when_shown() {
+    fn an_overview_mesh_follows_the_size_and_is_refined_when_shown() {
         let arch = |w: f64| {
             serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"extrude","height":30,"draft":0,
                 "profile":[[-w / 2.0, 0], [w / 2.0, 0], {"bezier": [[0, w]]}]}]})
         };
         let mut cache = BuildCache::default();
-        let measured = measuring(&arch(300.0), &mut cache);
+        let measured = overview(&arch(300.0), &mut cache);
         let shown = fresh(&arch(300.0));
         assert_eq!((measured["deflection_mm"].as_f64(), shown["deflection_mm"].as_f64()), (Some(0.05), Some(0.01)));
         let triangles = |reply: &serde_json::Value| reply["indices"].as_array().unwrap().len() / 3;
         assert!(triangles(&measured) * 2 < triangles(&shown), "{} against {}", triangles(&measured), triangles(&shown));
         assert_eq!(reply(&arch(300.0), &mut cache, false), shown, "refined to what a fresh worker shows");
-        assert_eq!(measuring(&arch(300.0), &mut cache), shown, "the finer mesh serves a measuring request");
-        assert_eq!(cache.measures.measured.len(), 2, "meshed for measuring, then for showing, then neither");
-        assert_eq!(measuring(&arch(15.0), &mut BuildCache::default()), fresh(&arch(15.0)), "a small body is meshed as finely either way");
+        assert_eq!(overview(&arch(300.0), &mut cache), shown, "the finer mesh serves an overview");
+        assert_eq!(cache.measures.measured.len(), 2, "meshed for an overview, then for showing, then neither");
+        assert_eq!(overview(&arch(15.0), &mut BuildCache::default()), fresh(&arch(15.0)), "a small body is meshed as finely either way");
         let ball = serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"sphere","r":100}]});
-        assert_eq!(measuring(&ball, &mut BuildCache::default()), fresh(&ball), "an analytic body is meshed as finely either way");
+        assert_eq!(overview(&ball, &mut BuildCache::default()), fresh(&ball), "an analytic body is meshed as finely either way");
     }
 
     #[test]

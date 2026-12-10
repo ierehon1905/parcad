@@ -487,7 +487,7 @@ pub fn fit_pairs(
             perceive: None,
             deflection: opts.deflection,
             // The pairs reply carries no mesh: a body this worker does not hold is meshed only to be measured.
-            mesh_for: crate::protocol::MeshFor::Measuring,
+            mesh_for: crate::protocol::MeshFor::Overview,
             step_path: None,
             stl_path: None,
             uncached: opts.uncached,

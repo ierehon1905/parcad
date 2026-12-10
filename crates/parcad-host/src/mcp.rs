@@ -1389,7 +1389,7 @@ impl Parcad {
             // The whole part's checks stand before the file, whichever body
             // is written: the build is the one the export reuses.
             // The same mesh as the file: STEP's surfaces are exact and its mesh is only measured.
-            let mesh_for = if format == "step" { service::MeshFor::Measuring } else { service::MeshFor::Showing };
+            let mesh_for = if format == "step" { service::MeshFor::Overview } else { service::MeshFor::Showing };
             let door = service::Door::of(
                 &service::evaluate_naming(&doc, Some(budget.kernel), &[], mesh_for).map_err(|e| located(&built, &doc, e))?,
             );
@@ -2403,7 +2403,7 @@ impl Look {
 /// with the text it was measured on identified by `script_sha256`, and the
 /// views as WebP. A `focus` naming a body or tag the part lacks is refused
 /// once the part is built, before it is drawn or edit_part writes anything.
-/// `to_screen` is a part about to be put on the screen, which a window draws.
+/// `to_screen` is a part about to be put on the screen, where a window zooms into it.
 fn measure(
     source: &service::Resolved,
     look: &Look,
@@ -2413,9 +2413,9 @@ fn measure(
     let budget = service::budget(look.timeout_s);
     let built = script::build_within(&source.script, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    // Nothing draws a reply's mesh but a view or a window: without either it is only read for numbers.
-    let drawn = !look.views.is_empty() || (to_screen && !session::viewers().is_empty());
-    let mesh_for = if drawn { service::MeshFor::Showing } else { service::MeshFor::Measuring };
+    // A reply's numbers and views read an overview mesh; a window about to show the part would mesh it finer.
+    let windowed = to_screen && !session::viewers().is_empty();
+    let mesh_for = if windowed { service::MeshFor::Showing } else { service::MeshFor::Overview };
     let mut evaluated =
         service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies, mesh_for).map_err(|e| located(&built, &doc, e))?;
     evaluated.snapshot.notes = built.notes.clone();

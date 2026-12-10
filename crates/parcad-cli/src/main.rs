@@ -42,6 +42,8 @@ struct Args {
     /// Seconds the kernel may take before it is stopped; `PARCAD_OCCT_TIMEOUT`
     /// or 20 when absent. A busy machine is the usual reason to raise it.
     timeout: Option<f64>,
+    /// The mesh's deflection in mm, 0.01 (what a window shows) to 1.
+    deflection: Option<f64>,
     /// Write STEP, the exact surfaces.
     step: Option<PathBuf>,
     /// Read a foreign STEP export and print its measured geometry as JSON,
@@ -64,6 +66,7 @@ fn parse_args() -> Result<Args> {
     let mut geometry = None;
 
     let mut timeout = None;
+    let mut deflection = None;
     let mut step = None;
     let mut probe_step = None;
     let mut fit = None;
@@ -114,6 +117,14 @@ fn parse_args() -> Result<Args> {
                         .context("--timeout must be a number of seconds")?,
                 )
             }
+            "--deflection" => {
+                deflection = Some(
+                    it.next()
+                        .context("--deflection needs a distance in mm")?
+                        .parse::<f64>()
+                        .context("--deflection must be a number of mm")?,
+                )
+            }
             "--step" => step = Some(PathBuf::from(it.next().context("--step needs a path")?)),
             "--fit" => {
                 fit = Some(PathBuf::from(
@@ -140,7 +151,7 @@ fn parse_args() -> Result<Args> {
                      \x20      parcad call <tool> [JSON] [--set key=value | key=@file | key:=json]\n\
                      \x20      parcad <graph.json | part.js> [--out DIR] [--size PX]\n\
                      \x20              [--view NAME] [--regions] [--section PLANE]\n\
-                     \x20              [--geometry PATH] [--step PATH] [--timeout SECS]\n\
+                     \x20              [--geometry PATH] [--step PATH] [--timeout SECS] [--deflection MM]\n\
                      \x20              [--fit REFERENCE.json]   # measure the fit instead\n\
                      \x20      parcad --probe-step FILE.step   # measure a foreign export"
                 );
@@ -161,6 +172,7 @@ fn parse_args() -> Result<Args> {
             section,
             geometry,
             timeout,
+            deflection,
             step,
             probe_step: Some(probe),
             fit: None,
@@ -176,6 +188,7 @@ fn parse_args() -> Result<Args> {
         section,
         geometry,
         timeout,
+        deflection,
         step,
         probe_step: None,
         fit,
@@ -829,6 +842,7 @@ fn stands_on_text(c: &parcad_core::mesh::BedContact) -> String {
 fn run_brep(args: &Args, doc: &Doc) -> Result<()> {
     let stl_path = args.out.join("part.stl");
     let opts = parcad_occt::Options {
+        deflection: args.deflection.unwrap_or(parcad_occt::protocol::SHOWN_DEFLECTION_MM),
         step_path: args.step.clone(),
         timeout: args
             .timeout
