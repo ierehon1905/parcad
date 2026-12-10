@@ -99,7 +99,7 @@ impl MeshFor {
         *self == MeshFor::Showing
     }
 
-    /// The deflection a free-form body of this box diagonal is meshed at, in
+    /// The deflection a free-form body of this diagonal is meshed at, in
     /// mm, no finer than `shown`. An overview mesh is a five-thousandth of
     /// the diagonal, to the micron below, up to [`MEASURING_DEFLECTION_MAX_MM`].
     pub fn deflection(self, shown: f64, diagonal_mm: Option<f64>) -> f64 {
@@ -1761,6 +1761,8 @@ pub struct FitReport {
     /// A point on the part, then one on the reference, that gap is between.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_at_mm: Option<[[f64; 3]; 2]>,
+    /// The two boxes, for a [`Request::fit_against`]; zero in a body pair,
+    /// whose reply carries none and which meshing for them would slow.
     pub part_bounds: [[f64; 3]; 2],
     pub reference_bounds: [[f64; 3]; 2],
 }

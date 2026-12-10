@@ -3376,7 +3376,13 @@ pub fn check_fit(doc: &Doc, reference: &Doc) -> Result<crate::protocol::FitRepor
         }
     }
     check_finished(&other, "reference")?;
-    fit_between(&part, &other)
+    // The boxes first, on the 0.01 mm mesh they have always been read off, and the fit measured after as it always was.
+    let (p0, p1) = bbox(&part);
+    let (r0, r1) = bbox(&other);
+    let mut fit = fit_between(&part, &other)?;
+    fit.part_bounds = [p0.to_array(), p1.to_array()];
+    fit.reference_bounds = [r0.to_array(), r1.to_array()];
+    Ok(fit)
 }
 
 /// How two exact solids sit against each other. The measurement behind
@@ -3464,8 +3470,6 @@ pub(crate) fn box_gap((a0, a1): (DVec3, DVec3), (b0, b1): (DVec3, DVec3)) -> f64
 }
 
 fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::protocol::FitReport> {
-    let (p0, p1) = bbox(part);
-    let (r0, r1) = bbox(other);
     let surfaces = [kind_of(part)?, kind_of(other)?];
     if surfaces.contains(&Kind::Surface) {
         // A surface has no volume to share: it is clear of the other body,
@@ -3496,8 +3500,8 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
             contact_center_mm: None,
             gap_mm: None,
             gap_at_mm: None,
-            part_bounds: [p0.to_array(), p1.to_array()],
-            reference_bounds: [r0.to_array(), r1.to_array()],
+            part_bounds: [[0.0; 3]; 2],
+            reference_bounds: [[0.0; 3]; 2],
         });
     }
 
@@ -3566,8 +3570,8 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
         contact_center_mm: contact.map(|(_, _, centre)| centre.to_array()),
         gap_mm: gap.map(|(mm, _, _)| mm),
         gap_at_mm: gap.map(|(_, on_part, on_other)| [on_part.to_array(), on_other.to_array()]),
-        part_bounds: [p0.to_array(), p1.to_array()],
-        reference_bounds: [r0.to_array(), r1.to_array()],
+        part_bounds: [[0.0; 3]; 2],
+        reference_bounds: [[0.0; 3]; 2],
     })
 }
 

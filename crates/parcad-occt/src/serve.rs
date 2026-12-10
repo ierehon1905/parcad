@@ -217,11 +217,7 @@ impl Fineness {
         match self.mesh_for {
             MeshFor::Showing => self.shown,
             MeshFor::Overview if shape.is_analytic() => self.shown,
-            MeshFor::Overview => {
-                // The box from control points: never inside the shape's, and a fraction of the tight box's cost on a spline.
-                let diagonal = shape.bounds_enclosing().map(|(lo, hi)| (hi - lo).length());
-                self.mesh_for.deflection(self.shown, diagonal)
-            }
+            MeshFor::Overview => self.mesh_for.deflection(self.shown, perceive::rough_diagonal(shape)),
         }
     }
 }

@@ -1,19 +1,19 @@
 {
   "name": "walled-twisted-pleats-overview",
   "script": "eval/scripts/walled-twisted-pleats.js",
-  "why": "walled-twisted-pleats meshed as a reply sees it: evaluate_part or edit_part with or without views, the chat viewer, a STEP export and the door before one. Its faces are free-form, so the mesh is a five-thousandth of the box's diagonal, capped at 0.05 mm, where the window's is 0.01 mm: 420 thousand triangles against 2.7 million, and on an M4 Pro the worker 2.2 s against 6.7 s, its mesh time 1.0 s against 4.9 s. Every view at 512 and 1024 px, a section too, differs from the 0.01 mm one by more than 32 of 255 on at most 0.003 % of its pixels. Volume and area are the B-rep's and do not move. What is read off the mesh moves by what the coarser mesh is: the size 0.003 mm shorter (132.611 against 132.614), the bed 679.202 mm² against 680.485, and the overhang 0.105 mm² over two faces against 0.025 over one, slivers at the bed's rim. The mesh still closes and passes the volume backstop, whose allowance is five times the window's. A window or an STL of the same build meshes it again at 0.01 mm; see docs/GOTCHAS.md, \"A part seen whole is meshed to its size\".",
+  "why": "walled-twisted-pleats meshed as a reply sees it: evaluate_part or edit_part with or without views, the chat viewer, a STEP export and the door before one. Its faces are free-form, so the mesh is a five-thousandth of the diagonal of its edges' box (231 mm here), capped at 0.05 mm, where the window's is 0.01 mm: 458 thousand triangles against 2.7 million, and on an M4 Pro an evaluate_part on a fresh host 3.7 s against 12.2. Every view at 512 and 1024 px, a section too, rendered at 0.05 mm differs from the 0.01 mm one by more than 32 of 255 on at most 0.003 % of its pixels. Volume and area are the B-rep's and do not move. What is read off the mesh moves by what the coarser mesh is: the size 0.003 mm shorter (132.611 against 132.614), the bed 679.175 mm² against 680.485, and the overhang 0.267 mm² over three faces against 0.025 over one, slivers at the bed's rim. The mesh still closes and passes the volume backstop, whose allowance is 4.6 times the window's. A window or an STL of the same build meshes it again at 0.01 mm; see docs/GOTCHAS.md, \"A part seen whole is meshed to its size\".",
   "brep": {
     "size": [
       132.611,
-      124.628,
+      124.627,
       180.0
     ],
     "volume_mm3": 117781.045,
     "area_mm2": 197460.553,
-    "triangles": 420210,
+    "triangles": 458478,
     "bodies": 1,
     "voids": 0,
-    "stands_on_mm2": 679.202,
+    "stands_on_mm2": 679.175,
     "stands_on_patches": 1,
     "watertight": true,
     "faces": 42,
@@ -36,14 +36,14 @@
           0.0,
           1.0
         ],
-        "unsupported_mm2": 0.105,
-        "bed_mm2": 679.202,
-        "faces": 2,
+        "unsupported_mm2": 0.267,
+        "bed_mm2": 679.175,
+        "faces": 3,
         "bridges": 0
       }
     },
     "timeout_s": 120.0,
     "mesh_for": "overview",
-    "resolution_mm": 0.05
+    "resolution_mm": 0.046
   }
 }

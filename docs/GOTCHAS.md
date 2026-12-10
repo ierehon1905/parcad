@@ -1332,8 +1332,10 @@ So the worker meshes each body at `MeshFor::deflection`. `MeshFor::Showing`,
 `edit_part` whose part goes to a screen a window is watching. Everything else
 an agent asks for is `MeshFor::Overview`: `evaluate_part` and `edit_part` with
 or without views, the chat viewer, a STEP export and the door before one.
-There a body with a free-form face is meshed at a five-thousandth of its
-control-point box diagonal, between 0.01 and 0.05 mm. A body of planes,
+There a body with a free-form face is meshed at a five-thousandth of the
+diagonal of its edges' box (`perceive::rough_diagonal`: ends and middles of
+every edge; a box of the faces, even from control points, took 4 s on
+`pleated-shade`'s 546 offset faces), between 0.01 and 0.05 mm. A body of planes,
 cylinders, cones, spheres and tori keeps 0.01: it meshes in milliseconds
 anyway, and coarser it only moved its size, by up to 0.029 mm on the corpus's
 torus. A free-form body's size moves too where its extreme lies inside a face:
@@ -1372,7 +1374,7 @@ Measured, a median of three on an M4 Pro, worker only:
 
 | part | shown | overview |
 |---|---|---|
-| walled-twisted-pleats | 6.67 s, 2 724 404 triangles | 2.17 s, 420 210 at 0.05 mm |
+| walled-twisted-pleats | 6.67 s, 2 724 404 triangles | 2.17 s, 420 210 at 0.05 mm (458 478 at 0.046 under the edges' box) |
 | twisted-planter | 2.82 s | 2.83 s (its faces are mostly meshed at 0.01 during the build) |
 | thread-m8-20-turns, bracket | 1.77 s, 0.09 s | the same: 0.01 mm either way |
 
@@ -1392,7 +1394,7 @@ clears the mesh before each setting, so its corpus survey — `BRepMesh` alone
 exception, 221 scripts — is the most the rule could save, not what a build
 saves. No solid in it stopped closing and no face went untriangulated. On the
 walled pleats the overview reply's size is 0.003 mm shorter, its bed 0.19 %
-smaller and its overhang 0.105 mm² over two faces against 0.025 over one;
+smaller and its overhang 0.267 mm² over three faces against 0.025 over one;
 volume and area are the B-rep's and do not move
 (`eval/cases/walled-twisted-pleats-overview.json`).
 
@@ -1423,6 +1425,14 @@ how near an edge a sample lands; the print check does not read them. The
 sweep alone on the walled pleats, interleaved on a loaded machine, 8–19 s
 against 50–67 s (8.25 s before on a quiet one); `evaluate_part` with a view on
 a fresh host, 10.3 s before the sweep moved and 3.6–4.0 s after.
+
+**Two readers undid it until found.** A box of the faces, even from control
+points, took 4 s on `pleated-shade` just to choose its deflection: the rule
+reads the edges now. And a body pair's fit read both bodies' boxes off
+`Shape::mesh()`, which re-meshed an overview body at 0.01 mm for a box the
+pair's reply drops: 1.07 of `untitled2-v1`'s 3.6 s. Only `check_fit`, which
+reports the boxes, reads them now. Any `Shape::mesh()` on a body after an
+overview is a 0.01 mm mesh paid again.
 
 **Which backstop weakens.** Only the volume check, on a free-form body: its
 allowance is `2 · area · deflection`, five times wider at 0.05 mm — on the

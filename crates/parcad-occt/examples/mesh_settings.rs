@@ -138,7 +138,7 @@ fn main() {
             "setting", "mesh_ms", "read_ms", "tris", "worst_mm", "over%", "closed", "vol_err%", "faces"
         );
         println!("{:>110}", "size_short_mm (exact minus mesh vertices, worst axis)");
-        let diagonal = shape.bounds_enclosing().map_or(exact_size.length(), |(lo, hi)| (hi - lo).length());
+        let diagonal = parcad_occt::perceive::rough_diagonal(&shape).unwrap_or(exact_size.length());
         let measuring = MeshSettings {
             deflection: if shape.is_analytic() { 0.01 } else { measuring_deflection(diagonal) },
             ..MeshSettings::default()

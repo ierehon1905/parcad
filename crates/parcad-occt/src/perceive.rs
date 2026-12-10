@@ -781,6 +781,22 @@ fn cast(bodies: &[Body], casters: &mut [RayCaster], line: &RayLine, max: f64) ->
 /// in mm: what a sweep plans on unless [`planning_mesh`] says coarser.
 const DEFLECTION_MM: f64 = crate::protocol::SHOWN_DEFLECTION_MM;
 
+/// The diagonal of the box of `shape`'s edges, read at their ends and
+/// middles: never more than the shape's own, and enough to size a mesh by.
+/// A box of the faces, even from control points, took 4 s on a thickened
+/// shade of 546 offset faces; this reads curves alone.
+pub fn rough_diagonal(shape: &Shape) -> Option<f64> {
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for edge in shape.edges() {
+        for p in [edge.start_point(), edge.middle().0, edge.end_point()] {
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+    }
+    let diagonal = (hi - lo).length();
+    diagonal.is_finite().then_some(diagonal)
+}
+
 /// What a sweep measures a body on, where not on the body's own shape: a
 /// bare copy meshed as finely as an overview (`MeshFor::Overview`), and that
 /// deflection. `None` where an overview mesh would be as fine as the shape's
@@ -793,8 +809,7 @@ fn swept_copy(body: &Body) -> Option<(Shape, f64)> {
     if body.surface || body.shape.is_analytic() {
         return None;
     }
-    let diagonal = body.shape.bounds_enclosing().map(|(lo, hi)| (hi - lo).length());
-    let deflection = crate::protocol::MeshFor::Overview.deflection(DEFLECTION_MM, diagonal);
+    let deflection = crate::protocol::MeshFor::Overview.deflection(DEFLECTION_MM, rough_diagonal(body.shape));
     if deflection <= DEFLECTION_MM {
         return None;
     }
