@@ -2870,10 +2870,39 @@ fn declaration_unreadable(message: &str) -> bool {
 fn located(built: &script::Script, doc: &parcad_core::graph::Doc, refusal: String) -> String {
     let read = error_data(&refusal);
     if read["kind"] == "refused" {
-        let op = read["node"].as_u64().and_then(|node| doc.op_name(node as usize).ok()).filter(|op| !op.is_empty());
-        stats::refused(&tenant::current(), op.as_deref().unwrap_or("no_node"));
+        stats::refused(&tenant::current(), op_named(doc, &read).as_deref().unwrap_or("no_node"));
+    } else if read["kind"] == "timeout" {
+        stats::timed_out(&tenant::current(), &stopped_at(doc, &refusal));
     }
     built.locate(refusal)
+}
+
+fn op_named(doc: &parcad_core::graph::Doc, read: &serde_json::Value) -> Option<String> {
+    read["node"].as_u64().and_then(|node| doc.op_name(node as usize).ok()).filter(|op| !op.is_empty())
+}
+
+/// What a build stopped at the time limit was on, for the totals: the phase
+/// its stage opens with, else the op of the node the stage names. Never the
+/// stage itself, which can carry a body's name or a node's label.
+fn stopped_at(doc: &parcad_core::graph::Doc, timeout: &str) -> String {
+    let stage = timeout.split_once("was still ").map_or("", |(_, rest)| rest);
+    // A step on one body opens with that body's name, which the author chose.
+    let stage = stage.strip_prefix("body `").and_then(|rest| rest.split_once("`: ")).map_or(stage, |(_, step)| step);
+    let phases: [(&str, &[&str]); 6] = [
+        ("building", &["lowering the graph", "building the part", "building the reference"]),
+        ("meshing", &["tessellating", "writing STL", "writing STEP", "comparing the mesh"]),
+        ("overhang", &["measuring overhang"]),
+        ("finish", &["reading the edge finish"]),
+        ("motion", &["moving a body", "driving the mechanism"]),
+        (
+            "measuring",
+            &["measuring", "naming", "describing", "counting", "integrating", "locating", "checking which way", "bounding body", "intersecting the two"],
+        ),
+    ];
+    if let Some((phase, _)) = phases.iter().find(|(_, opens)| opens.iter().any(|open| stage.starts_with(open))) {
+        return phase.to_string();
+    }
+    op_named(doc, &error_data(stage)).unwrap_or_else(|| "other".to_string())
 }
 
 fn invalid(message: impl Into<String>) -> ErrorData {
@@ -2921,6 +2950,29 @@ mod tests {
     /// A failure's cause is read from this host's own wording, so each cause is
     /// held here to the function that writes it: a reworded refusal turns this
     /// red instead of quietly counting as `unclassified` in the totals.
+    /// Two builds stopped at a hosted server's limit, and nothing said what
+    /// they were on. The totals now do, in words from closed sets: a label or
+    /// a body's name that reads like a phase or a node changes nothing.
+    #[test]
+    fn a_timeout_is_counted_under_what_the_kernel_was_on() {
+        let built = script::build("return box(10, 10, 10).fillet(1, '|Z');").unwrap();
+        let doc = service::parse_graph(built.graph).unwrap();
+        let fillet = (0..doc.nodes.len()).find(|&node| doc.op_name(node).unwrap() == "fillet").expect("a fillet node");
+        let stopped = |stage: &str| {
+            let refusal = format!(
+                "the geometry kernel was still {stage} after 60s and was stopped: 60s is the most this server gives one build"
+            );
+            assert_eq!(error_data(&refusal)["kind"], "timeout");
+            stopped_at(&doc, &refusal)
+        };
+        assert_eq!(stopped(&format!("fillet node {fillet} (measuring overhang)")), "fillet");
+        assert_eq!(stopped("lowering the graph"), "building");
+        assert_eq!(stopped(&format!("body `node {fillet}`: measuring overhang as it prints")), "overhang");
+        assert_eq!(stopped("body `tessellating`: reading the edge finish"), "finish");
+        assert_eq!(stopped("tessellating"), "meshing");
+        assert_eq!(stopped("a step added later"), "other");
+    }
+
     #[test]
     fn a_failure_is_counted_under_the_cause_its_refusal_names() {
         let counted = |message: String| outcome_of(&refused_in_the_result(invalid(message)));

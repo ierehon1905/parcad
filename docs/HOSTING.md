@@ -295,6 +295,10 @@ the service works and is used, and nothing that names anyone
 - the kernel's refusals of an MCP call by the op of the node the refusal
   names first (`fillet`, `shell`, …, the graph's own op names, or `no_node`),
   which says what models ask for that the kernel will not build;
+- builds stopped at the time limit by what the kernel was on: a phase
+  (`building`, `meshing`, `measuring`, `overhang`, `finish`, `motion`) or the
+  op of the node its stage names, never the stage's own words
+  (`mcp::stopped_at`);
 - refusals by the limit's name, and the same refusals by what was refused:
   the tool, or the `/api` route as the router spells it
   (`GET /api/built/{*name}`: the pattern, never the path a part's name is in);

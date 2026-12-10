@@ -1,6 +1,7 @@
 //! A hosted server's daily totals, and nothing that names anyone: calls by
 //! tool, builds and the seconds they took, failures by kind and by tool and
-//! cause, the kernel's refusals by the op refused, refusals by limit and by
+//! cause, the kernel's refusals by the op refused, the builds stopped at the
+//! time limit by what they were on, refusals by limit and by
 //! the tool or route refused, and how many accounts were new, active, got a
 //! part built and exported a file. Integers under names from closed sets. No
 //! account id, address, part name or argument reaches this module, which is
@@ -46,6 +47,10 @@ pub struct Day {
     /// MCP calls the kernel refused, by the op of the node the refusal names
     /// first as the graph spells it, or `no_node` when it names none.
     pub refused_by_op: BTreeMap<String, u64>,
+    /// MCP calls whose build reached the kernel's time limit, by what the
+    /// kernel was on: the op of the node its stage names, as the graph spells
+    /// it, else a phase from the closed set in `mcp::stopped_at`.
+    pub timed_out_at: BTreeMap<String, u64>,
     /// Calls a limit refused, by the limit's name (`limits::Limited::name`).
     pub limited: BTreeMap<String, u64>,
     /// The same refusals by what was refused, then by limit: an MCP tool, or
@@ -123,6 +128,14 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
 pub fn refused(tenant: &crate::tenant::Tenant, op: &str) {
     if let Some(stats) = &tenant.stats {
         stats.change(unix_now(), |day| *day.refused_by_op.entry(op.to_string()).or_default() += 1);
+    }
+}
+
+/// Count a build stopped at the time limit under `at`, from
+/// `mcp::stopped_at`'s closed set, when `tenant`'s server keeps totals.
+pub fn timed_out(tenant: &crate::tenant::Tenant, at: &str) {
+    if let Some(stats) = &tenant.stats {
+        stats.change(unix_now(), |day| *day.timed_out_at.entry(at.to_string()).or_default() += 1);
     }
 }
 

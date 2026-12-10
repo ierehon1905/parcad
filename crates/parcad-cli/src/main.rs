@@ -655,6 +655,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut tools = std::collections::BTreeMap::<String, u64>::new();
     let mut failures = std::collections::BTreeMap::<String, u64>::new();
     let mut refused = std::collections::BTreeMap::<String, u64>::new();
+    let mut timed_out = std::collections::BTreeMap::<String, u64>::new();
     let mut limits = std::collections::BTreeMap::<String, u64>::new();
     let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
     let mut limited = causes.clone();
@@ -674,7 +675,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
             sum(&day.limited),
             day.starts
         );
-        for (into, from) in [(&mut tools, &day.calls), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut limits, &day.limited)] {
+        for (into, from) in [(&mut tools, &day.calls), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited)] {
             for (name, count) in from {
                 *into.entry(name.clone()).or_default() += count;
             }
@@ -705,6 +706,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     println!("failed:   {}", ranked(failures));
     by_tool(causes);
     println!("refused:  {}", ranked(refused));
+    println!("timeout:  {}", ranked(timed_out));
     println!("limited:  {}", ranked(limits));
     by_tool(limited);
     if shown.iter().any(|day| day.starts > 1) {
