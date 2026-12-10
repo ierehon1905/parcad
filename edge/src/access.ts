@@ -1,8 +1,10 @@
 /**
  * The access code: a way in for a directory's reviewer, whose fresh Google or
  * GitHub account would stop at a device or phone check. It exists only while
- * the secret REVIEW_CODE is set, and opens one fixed account, `review`.
- * INVITE_ONLY does not apply to it: the code is the invitation.
+ * the secret REVIEW_CODE is set, and every sign-in with it opens an account of
+ * its own, `review-` and ten hex digits, seeded like any new account: reviewers
+ * never see one another's parts. INVITE_ONLY does not apply to it: the code is
+ * the invitation.
  *
  * A sign-in made with the code carries the code's fingerprint, and `/mcp`
  * compares it with the code set now: rotating the secret or deleting it shuts
@@ -11,7 +13,7 @@
 
 import type { Env } from "./env";
 
-export const REVIEW_ACCOUNT = "review";
+export const REVIEWER_PREFIX = "review-";
 /** Wrong codes allowed per code in an hour, everyone's together: the code is long, so this only makes guessing loud. */
 export const WRONG_PER_HOUR = 10;
 
@@ -21,6 +23,9 @@ const digest = async (text: string): Promise<Uint8Array> =>
 const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
 export const offered = (env: Env): boolean => Boolean(env.REVIEW_CODE?.trim());
+
+/** The account one sign-in with the code opens. */
+export const reviewerAccount = (): string => REVIEWER_PREFIX + hex(crypto.getRandomValues(new Uint8Array(5)));
 
 /** The code set now, as a sign-in made with it remembers it; null when there is none. */
 export async function fingerprint(env: Env): Promise<string | null> {

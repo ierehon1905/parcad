@@ -221,15 +221,6 @@ One session at a time, because each rewrites the same core files (`graph.rs`,
 
 ### Found submitting to the ChatGPT directory (2026-11-16)
 
-- **A reviewer gets an account of their own.** The access code signs every
-  reviewer in as one account, `review`, so reviewers share one set of parts
-  (test case 5 makes the knob 5 mm taller on every run). Until e1ab7b8a, each
-  sign-in through ChatGPT's single client also revoked the previous reviewer's
-  grant. Before the next submission, give each code sign-in a freshly seeded
-  tenant of its own that expires like any unused account. `REVIEW_CODE` still
-  gates them, and rotating it still ends them all (`edge/src/access.ts`,
-  `edge/src/signin.ts`).
-
 - **The next version carries send_feedback and the stuck offer.** ChatGPT
   serves the tools snapshotted at submission (2026-11-14), before
   send_feedback existed, and its model drops a request in a refusal; with the
@@ -237,7 +228,8 @@ One session at a time, because each rewrites the same core files (`graph.rs`,
   behind the edge since 0.0.48) its model passed the offer on 3/3 in
   developer mode (docs/PERCEPTION.md §37). The published app gets it only
   through a new version: Rescan the MCP tab at platform.openai.com/plugins and
-  submit, after the reviewer accounts above.
+  submit. Each access-code sign-in now opens an account of its own
+  (`review-…`), so reviewers no longer share parts.
 
 ### Waiting on a decision
 

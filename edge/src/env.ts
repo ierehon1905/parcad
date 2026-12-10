@@ -44,7 +44,7 @@ export interface Env {
   TELEGRAM_CHAT_ID?: string;
   /** Where the test's mock of Telegram's Bot API runs; read on a loopback PUBLIC_HOST only. */
   TEST_TELEGRAM_API?: string;
-  /** The access code a directory's reviewer signs in with, as the account `review`; unset, the way in does not exist. A secret. */
+  /** The access code a directory's reviewer signs in with, each sign-in as an account of its own; unset, the way in does not exist. A secret. */
   REVIEW_CODE?: string;
   /** The token OpenAI's plugin portal asks to find at `/.well-known/openai-apps-challenge`; unset, that path is a 404. A secret. */
   OPENAI_APPS_CHALLENGE?: string;

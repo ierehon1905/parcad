@@ -8,12 +8,13 @@
  * way in; /callback/<way> ends with a verified address, which gets its
  * account and the client its code — unless the edge is invite-only and the
  * address is not listed. The access code, while it is set, is the one way in
- * that needs no callback: a right code signs in as `review` on the spot.
+ * that needs no callback: a right code signs in on the spot, as an account
+ * opened for that sign-in alone.
  */
 
 import { AuthorizationError, CimdFetchError, type AuthRequest } from "@cloudflare/workers-oauth-provider";
 
-import { REVIEW_ACCOUNT, checkAccessCode, fingerprint, offered } from "./access";
+import { checkAccessCode, fingerprint, offered, reviewerAccount } from "./access";
 import { accountFor, allowed, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
@@ -115,7 +116,7 @@ async function startSignIn(request: Request, env: Env): Promise<Response> {
 /** Like the consent page, never framed or cached: it is where the code is typed. */
 const UNFRAMED = { "cache-control": "no-store", "content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY" };
 
-/** The access code's form, then the account `review` for the right code. */
+/** The access code's form, then, for the right code, an account of the sign-in's own. */
 async function withAccessCode(request: Request, env: Env, form: FormData, handle: string, back: string): Promise<Response> {
   const typed = form.get("code");
   if (typed === null) return html(accessCode(handle, back), 200, new Headers(UNFRAMED));
@@ -123,14 +124,13 @@ async function withAccessCode(request: Request, env: Env, form: FormData, handle
   if (verdict === "locked") return html(problem("Too many tries", "Too many wrong codes in the last hour. Try again later."), 429);
   if (verdict === "wrong") return html(accessCode(handle, back, "That code is not right."), 400, new Headers(UNFRAMED));
   const approved = await env.OAUTH_PROVIDER.approveConsent(request, handle);
+  const account = reviewerAccount();
   const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
     request: approved.request,
-    userId: REVIEW_ACCOUNT,
+    userId: account,
     metadata: {},
     scope: approved.request.scope,
-    props: { account: REVIEW_ACCOUNT, access: await fingerprint(env) },
-    // Every reviewer signs in as `review` through one client (ChatGPT's); the default revoke would sign each previous one out. The code's fingerprint still ends them all.
-    revokeExistingGrants: false,
+    props: { account, access: await fingerprint(env) },
   });
   return redirect(redirectTo, approved.headers);
 }

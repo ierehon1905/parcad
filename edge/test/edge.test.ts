@@ -18,7 +18,7 @@ import { mkdtempSync, writeFileSync, readdirSync, existsSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { REVIEW_ACCOUNT, WRONG_PER_HOUR } from "../src/access";
+import { REVIEWER_PREFIX, WRONG_PER_HOUR } from "../src/access";
 import { allowed } from "../src/accounts";
 import type { Env } from "../src/env";
 import { escape } from "../src/pages";
@@ -633,23 +633,26 @@ async function accessSignIn(code: string, as?: string) {
 let reviewToken = "";
 let rotatedToken = "";
 
-test("the access code signs in as the account review, which sees the shipped parts", async () => {
+const accountOf = (token: string): string => token.slice(0, token.indexOf(":"));
+
+test("the access code signs in as an account of its own, which sees the shipped parts", async () => {
   const { client, sent } = await accessSignIn(`  ${ACCESS_CODE}\n`);
   expect(sent.status).toBe(302);
   reviewToken = (await tokenFor(client, sent.headers.get("location")!)).access_token;
-  expect(reviewToken.startsWith(`${REVIEW_ACCOUNT}:`)).toBe(true);
+  expect(accountOf(reviewToken)).toMatch(new RegExp(`^${REVIEWER_PREFIX}[0-9a-f]{10}$`));
   const listed = await callTool(reviewToken, "list_projects");
   expect(listed.isError).toBeFalsy();
   expect(JSON.parse(listed.content[0].text).projects).toContain("bracket");
-  expect(readdirSync(join(dir, "tenants"))).toContain(REVIEW_ACCOUNT);
+  expect(readdirSync(join(dir, "tenants"))).toContain(accountOf(reviewToken));
 });
 
-test("a second reviewer through the same client leaves the first one signed in", async () => {
+test("a second reviewer through the same client gets another account and leaves the first one signed in", async () => {
   const shared = await register();
   const first = await accessSignIn(ACCESS_CODE, shared);
   const firstToken = (await tokenFor(shared, first.sent.headers.get("location")!)).access_token;
   const second = await accessSignIn(ACCESS_CODE, shared);
   const secondToken = (await tokenFor(shared, second.sent.headers.get("location")!)).access_token;
+  expect(accountOf(secondToken)).not.toBe(accountOf(firstToken));
   expect((await callTool(secondToken, "list_projects")).isError).toBeFalsy();
   expect((await initialize(firstToken)).status).toBe(200);
   expect((await callTool(firstToken, "list_projects")).isError).toBeFalsy();
@@ -663,7 +666,7 @@ test("a wrong access code says so and nothing else, and ten in an hour shut out 
     expect(wrong.status).toBe(400);
     const page = await wrong.text();
     expect(page).toContain("That code is not right.");
-    expect(page).not.toContain(REVIEW_ACCOUNT);
+    expect(page).not.toContain(REVIEWER_PREFIX);
   }
   const locked = await go(jar, `${EDGE}/authorize`, form({ handle, back, method: "access-code", code: ACCESS_CODE }));
   expect(locked.status).toBe(429);

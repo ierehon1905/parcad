@@ -27,8 +27,9 @@ and forwards their requests to `parcad serve --hosted` behind it.
   or GitHub account that gets past a new-device check, so the secret
   `REVIEW_CODE` adds one more way in: a quiet "Have an access code?" link
   under the others, leading to a form for the code. The right code, compared
-  in constant time, signs in as the fixed account `review`, which sees the
-  shipped parts like any new account. A wrong one says only that it is wrong,
+  in constant time, signs in as an account opened for that sign-in alone,
+  `review-` and ten hex digits, which sees the shipped parts like any new
+  account, so two reviewers never edit one another's parts. A wrong one says only that it is wrong,
   and ten in an hour refuse even the right one until the hour is up. Set it
   with `bun x wrangler secret put REVIEW_CODE --env production`, and rotate it
   the same way: a sign-in keeps the code's SHA-256 and `/mcp` checks it on
