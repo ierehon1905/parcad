@@ -33,6 +33,7 @@
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepTools.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <IMeshTools_Parameters.hxx>
 #include <BRep_Builder.hxx>
@@ -1348,6 +1349,13 @@ inline bool parcad_mesh(const TopoDS_Shape &shape, rust::Slice<const double> p) 
   params.MeshAlgo = p[13] != 0.0 ? IMeshTools_MeshAlgoType_Delabella : IMeshTools_MeshAlgoType_DEFAULT;
   BRepMesh_IncrementalMesh mesher(shape, params);
   return mesher.IsDone();
+}
+
+// PARCAD: the shape's topology copied, its geometry shared and no mesh: a
+// triangulation made on the copy leaves the shape's own as it was.
+inline std::unique_ptr<TopoDS_Shape> parcad_bare_copy(const TopoDS_Shape &shape) {
+  BRepBuilderAPI_Copy copy(shape, /*copyGeom*/ false, /*copyMesh*/ false);
+  return std::make_unique<TopoDS_Shape>(copy.Shape());
 }
 
 // PARCAD: drop every face's triangulation and every edge's polygons, so the

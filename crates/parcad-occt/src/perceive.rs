@@ -82,6 +82,24 @@ impl<'a> Body<'a> {
     fn tags_of(&self, face: usize) -> Vec<String> {
         self.face_tags.get(face).cloned().unwrap_or_default()
     }
+
+    /// This body on `shape`, a copy of its own with the same faces in the
+    /// same order: the tags and makers carried by face number.
+    fn on<'c>(&self, shape: &'c Shape) -> Body<'c>
+    where
+        'a: 'c,
+    {
+        Body {
+            name: self.name,
+            shape,
+            face_tags: self.face_tags.clone(),
+            made_by: self.made_by,
+            boundary: Compound::from_shapes(shape.faces().map(Shape::from)).into(),
+            surface: self.surface,
+            described: self.described.clone(),
+            extent: self.extent,
+        }
+    }
 }
 
 /// The finished bodies of a part, one for a one-solid part.
@@ -259,7 +277,7 @@ pub fn deepest_inside(shape: &Shape) -> Option<(f64, DVec3)> {
     let spacing = plan_spacing(&meshes, DEEPEST_MAX_SAMPLES, finest);
     let mut nearest = shape.nearest_boundary();
     let mut best: Option<(f64, DVec3)> = None;
-    for Start { face, uv, may_be_outside, .. } in surface_samples(&meshes, spacing) {
+    for Start { face, uv, may_be_outside, .. } in surface_samples(&meshes, &[DEFLECTION_MM], spacing) {
         let Some((p, outward)) = nearest.evaluate(face, uv, may_be_outside) else {
             continue;
         };
@@ -759,9 +777,32 @@ fn cast(bodies: &[Body], casters: &mut [RayCaster], line: &RayLine, max: f64) ->
     })
 }
 
-/// How far the exact surface may lie from the mesh the sweep plans on, in mm:
-/// the mesher's linear deflection.
-const DEFLECTION_MM: f64 = 0.01;
+/// How far the exact surface may lie from a shape's own mesh, `Shape::mesh()`,
+/// in mm: what a sweep plans on unless [`planning_mesh`] says coarser.
+const DEFLECTION_MM: f64 = crate::protocol::SHOWN_DEFLECTION_MM;
+
+/// What a sweep measures a body on, where not on the body's own shape: a
+/// bare copy meshed as finely as an overview (`MeshFor::Overview`), and that
+/// deflection. `None` where an overview mesh would be as fine as the shape's
+/// own 0.01 mm — an analytic body, or a small one. The samples are a
+/// hundredth of the diagonal apart, so a coarser mesh places them as well;
+/// and on a copy what is sampled, and the mesh every search seeds from, do
+/// not depend on what an earlier request meshed the shape at.
+/// docs/GOTCHAS.md, "A part seen whole is meshed to its size".
+fn swept_copy(body: &Body) -> Option<(Shape, f64)> {
+    if body.surface || body.shape.is_analytic() {
+        return None;
+    }
+    let diagonal = body.shape.bounds_enclosing().map(|(lo, hi)| (hi - lo).length());
+    let deflection = crate::protocol::MeshFor::Overview.deflection(DEFLECTION_MM, diagonal);
+    if deflection <= DEFLECTION_MM {
+        return None;
+    }
+    let settings = opencascade::mesh::MeshSettings { deflection, ..Default::default() };
+    let copy = body.shape.bare_copy().ok()?;
+    copy.mesh_with(&settings).ok()?;
+    Some((copy, deflection))
+}
 
 /// Surface samples across the diagonal of the solid two bodies share, for the
 /// deepest ball inside it. The overlap is small and its thickness is the whole
@@ -796,31 +837,43 @@ pub(crate) const EDGE_SAMPLES_PER_DIAGONAL: f64 = 400.0;
 /// surfaces and the ball measured where it is attained. And the thinnest
 /// sampled walls are followed downhill on their faces.
 fn thickness(bodies: &[Body], spec: &ThicknessSpec, diagonal: f64) -> ThicknessResult {
+    let copies: Vec<Option<(Shape, f64)>> = bodies.iter().map(swept_copy).collect();
+    let swept: Vec<Body> = bodies
+        .iter()
+        .zip(&copies)
+        .map(|(body, copy)| copy.as_ref().map_or_else(|| body.on(body.shape), |(shape, _)| body.on(shape)))
+        .collect();
+    let bodies = &swept[..];
     let mut samples: Vec<ThicknessSample> = Vec::new();
     let mut discarded = 0usize;
     // No ball in the part is wider than the part.
     let limit = diagonal * 0.5 + 1.0;
     // A surface body has no material to sample: it gets no triangles, so its
     // index still names its body.
-    let meshes: Vec<Mesh> = bodies
+    let (meshes, sags): (Vec<Mesh>, Vec<f64>) = bodies
         .iter()
-        .map(|b| match b.surface {
-            true => Mesh {
-                vertices: Vec::new(),
-                uvs: Vec::new(),
-                face_uvs: Vec::new(),
-                normals: Vec::new(),
-                indices: Vec::new(),
-                faces: Vec::new(),
-            },
-            false => b.shape.mesh(),
+        .zip(&copies)
+        .map(|(b, copy)| match (b.surface, copy) {
+            (true, _) => (
+                Mesh {
+                    vertices: Vec::new(),
+                    uvs: Vec::new(),
+                    face_uvs: Vec::new(),
+                    normals: Vec::new(),
+                    indices: Vec::new(),
+                    faces: Vec::new(),
+                },
+                DEFLECTION_MM,
+            ),
+            (false, Some((copy, deflection))) => (Mesh::read(copy), *deflection),
+            (false, None) => (b.shape.mesh(), DEFLECTION_MM),
         })
-        .collect();
+        .unzip();
     let max = spec.max_samples.max(1);
     // About a hundred samples across the part's diagonal at the finest.
     let finest = (diagonal / 96.0).max(1e-3);
     let spacing = plan_spacing(&meshes, max, finest);
-    let starts = surface_samples(&meshes, spacing);
+    let starts = surface_samples(&meshes, &sags, spacing);
 
     let faces: Vec<FacesOf> = bodies.iter().map(FacesOf::new).collect();
     // How far into its face a sample on a convex edge is moved. Beside a
@@ -840,7 +893,7 @@ fn thickness(bodies: &[Body], spec: &ThicknessSpec, diagonal: f64) -> ThicknessR
         by_face[at].push((i, start));
     }
     by_face.sort_by_key(|face| std::cmp::Reverse(face.len()));
-    let shared = Finished { bodies, faces: &faces };
+    let shared = Finished { bodies, faces: &faces, sags: &sags };
     let count = bodies.len();
     let swept = parcad_core::par::map_with(
         &by_face,
@@ -983,6 +1036,8 @@ fn thickness(bodies: &[Body], spec: &ThicknessSpec, diagonal: f64) -> ThicknessR
 struct Finished<'a, 'b> {
     bodies: &'a [Body<'b>],
     faces: &'a [FacesOf],
+    /// How far each body's planned samples may sit inside their faces.
+    sags: &'a [f64],
 }
 
 // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
@@ -1024,7 +1079,7 @@ impl Finished<'_, '_> {
         let mut last_radius: Option<f64> = None;
         for (i, Start { body: b, face, uv, into, may_be_outside, .. }) in starts {
             let (b, face, uv, into) = (*b, *face, *uv, *into);
-            let body = &self.bodies[b];
+            let (body, sag) = (&self.bodies[b], self.sags[b]);
             let nearest = nearest[b].get_or_insert_with(|| body.shape.nearest_boundary());
             let Some((p, outward)) = nearest.evaluate(face, uv, *may_be_outside) else {
                 // A lattice point in the sliver between a curved boundary and its
@@ -1043,13 +1098,13 @@ impl Finished<'_, '_> {
             // deflection inside the face, so a ball no wider than that moves too.
             let mut reading = None;
             if into.is_none() || !on_convex_edge(nearest, p, -outward) {
-                reading = measure(body, &self.faces[b], nearest, p, -outward, face, guess, limit);
+                reading = measure_within(body, &self.faces[b], nearest, p, -outward, face, guess, limit, sag);
             }
-            if let Some(into) = into.filter(|_| reading.as_ref().is_none_or(|s| s.thickness_mm < 4.0 * DEFLECTION_MM)) {
+            if let Some(into) = into.filter(|_| reading.as_ref().is_none_or(|s| s.thickness_mm < 4.0 * sag)) {
                 let along = (into - outward * into.dot(outward)).normalize_or_zero();
                 reading = match nearest.project(face, p + along * step) {
                     Some((q, outward)) if along != DVec3::ZERO => {
-                        measure(body, &self.faces[b], nearest, q, -outward, face, guess, limit)
+                        measure_within(body, &self.faces[b], nearest, q, -outward, face, guess, limit, sag)
                     }
                     _ => continue,
                 };
@@ -1131,12 +1186,29 @@ fn measure(
     guess: f64,
     limit: f64,
 ) -> Option<ThicknessSample> {
+    measure_within(body, faces, nearest, p, inward, face, guess, limit, DEFLECTION_MM)
+}
+
+/// [`measure`] at a point that may sit up to `sag` inside its face, as one
+/// planned on a mesh that strays that far from the surface does.
+#[allow(clippy::too_many_arguments)]
+fn measure_within(
+    body: &Body,
+    faces: &FacesOf,
+    nearest: &mut NearestBoundary,
+    p: DVec3,
+    inward: DVec3,
+    face: usize,
+    guess: f64,
+    limit: f64,
+    sag: f64,
+) -> Option<ThicknessSample> {
     let ball = inscribed(nearest, p, inward, guess, limit)?;
     // Smaller than the probe that finds edges, or than the mesh's deflection
     // against a face this one meets: the point is on an edge, and a feather
     // there is the seam search's to report.
     let (mut kind, wedge_deg) = faces.classify(face, ball.face, p, ball.centre, ball.contact);
-    if ball.radius < 2.0 * EDGE_PROBE_MM || (ball.radius < 2.0 * DEFLECTION_MM && faces.meet(face, ball.face)) {
+    if ball.radius < 2.0 * EDGE_PROBE_MM || (ball.radius < 2.0 * sag && faces.meet(face, ball.face)) {
         kind = ThinKind::Edge;
     }
     Some(ThicknessSample {
@@ -1549,10 +1621,10 @@ fn plan_spacing(meshes: &[Mesh], max: usize, finest: f64) -> f64 {
 /// a sample on its own face. The candidates are every triangle's middle and
 /// points over it at `spacing`, then the tessellation's nodes. Each point carries its
 /// surface parameters, so it is evaluated on the face rather than projected.
-fn surface_samples(meshes: &[Mesh], spacing: f64) -> Vec<Start> {
+fn surface_samples(meshes: &[Mesh], sags: &[f64], spacing: f64) -> Vec<Start> {
     let cell = spacing / 3f64.sqrt();
     let mut starts: Vec<Start> = Vec::new();
-    for (b, mesh) in meshes.iter().enumerate() {
+    for ((b, mesh), &sag) in meshes.iter().enumerate().zip(sags) {
         let at = |i: usize| (mesh.vertices[i], mesh.face_uvs[i]);
         for run in &mesh.faces {
             let triangles = &mesh.indices[run.start * 3..(run.start + run.count) * 3];
@@ -1587,7 +1659,7 @@ fn surface_samples(meshes: &[Mesh], spacing: f64) -> Vec<Start> {
                     [(q, r), (p, r), (p, q)]
                         .iter()
                         .zip(rim)
-                        .any(|(&(a, c), on)| on && point_segment_distance(x, a, c) <= 2.0 * DEFLECTION_MM)
+                        .any(|(&(a, c), on)| on && point_segment_distance(x, a, c) <= 2.0 * sag)
                 };
                 inner.push(start(middle, (up + uq + ur) / 3.0, None, off_face(middle)));
                 for (w, on) in triangle_points([p, q, r], spacing) {
@@ -2031,6 +2103,39 @@ mod tests {
         )
         .thickness
         .expect("a thickness sweep was asked for")
+    }
+
+    /// A free-form body is swept on a mesh of its own, as fine as an
+    /// overview's: the reading does not depend on the mesh the shape already
+    /// carries — none, the window's or an overview's — and the 3 mm plate,
+    /// its outline a Bézier arch 300 mm across, reads 3 mm.
+    #[test]
+    fn a_sweep_reads_the_same_whatever_mesh_the_shape_carries() {
+        let part = built(
+            r#"{"units":"mm","root":0,"nodes":[{"op":"extrude","height":3,"draft":0,
+            "profile":[[-150,0],[150,0],{"bezier":[[0,300]]}]}]}"#,
+        );
+        assert_eq!(swept_copy(&bodies_of(&part)[0]).map(|(_, deflection)| deflection), Some(0.05));
+        // To the micron: the exact searches seed from the shape's own mesh and converge within 1e-9 mm either way.
+        fn microns(value: serde_json::Value) -> serde_json::Value {
+            match value {
+                serde_json::Value::Number(n) if n.is_f64() => serde_json::json!((n.as_f64().unwrap() * 1e3).round() / 1e3),
+                serde_json::Value::Array(items) => items.into_iter().map(microns).collect(),
+                serde_json::Value::Object(fields) => fields.into_iter().map(|(k, v)| (k, microns(v))).collect(),
+                other => other,
+            }
+        }
+        let read = |mesh: &dyn Fn(&Shape)| {
+            part.shape.clear_mesh();
+            mesh(&part.shape);
+            microns(serde_json::to_value(thickness_of(&part, Some(1.0))).unwrap())
+        };
+        let bare = read(&|_| {});
+        assert_eq!(read(&|shape| drop(shape.mesh())), bare, "meshed as the window shows it");
+        let overview = opencascade::mesh::MeshSettings { deflection: 0.05, ..Default::default() };
+        assert_eq!(read(&|shape| drop(shape.mesh_with(&overview))), bare, "meshed as a reply sees it");
+        let min = bare["min"]["thickness_mm"].as_f64().expect("the plate has a wall");
+        assert!((min - 3.0).abs() < 1e-3, "{min}");
     }
 
     /// A cut whose floor meets the plate's top face at 15° leaves material

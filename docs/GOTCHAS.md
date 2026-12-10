@@ -1324,7 +1324,8 @@ or draw it whole at a few hundred pixels. Who reads the mesh, and what for:
 | `size`, `bounds`, `stands_on`, `bodies`, `voids`, `watertight`, pieces, the mass when the B-rep's is not trusted (host, `measure_brep`) | numbers, each moved by at most the deflection |
 | overhang, the edge lines (`edge_curves`), tag extents (worker) | the same; tag extents are exact boxes, pruned by the mesh's |
 | the three backstops: mesh closes, every face triangulated, volume within `2 · area · deflection` | closing and coverage are topological; the volume allowance scales with the deflection |
-| probes, the thickness sweep (the print check's too), motions, fits, the build's own checks (`backend::bbox`, `walls_at`) | `Shape::mesh()`, still 0.01 mm, on the shape itself |
+| the thickness sweep — `measure_wall_thickness`, `wall` checks, the print check | where its samples go, a hundredth of the diagonal apart (below) |
+| probes, motions, fits, the build's own checks (`backend::bbox`, `walls_at`) | `Shape::mesh()`, still 0.01 mm, on the shape itself |
 
 So the worker meshes each body at `MeshFor::deflection`. `MeshFor::Showing`,
 0.01 mm, is the window's and the files': the window's routes, STL, 3MF, and an
@@ -1394,6 +1395,34 @@ walled pleats the overview reply's size is 0.003 mm shorter, its bed 0.19 %
 smaller and its overhang 0.105 mm² over two faces against 0.025 over one;
 volume and area are the B-rep's and do not move
 (`eval/cases/walled-twisted-pleats-overview.json`).
+
+**The thickness sweep.** The print check sweeps every part an
+`evaluate_part` builds, and the sweep meshed each body at 0.01 mm to place its
+samples: on the walled pleats it put the 2.7 million triangles back after an
+overview build and took 8.25 s, more than the build. Its samples are a
+hundredth of the diagonal apart and each is evaluated on the exact surface,
+so the mesh only says where they go. A free-form body above the 0.01 mm floor
+is now swept on a bare copy meshed at the overview deflection
+(`perceive::swept_copy`, `Shape::bare_copy`): on a copy, where the samples go
+and the mesh every exact search seeds from do not depend on what the shape was
+meshed at before (`a_sweep_reads_the_same_whatever_mesh_the_shape_carries`).
+The three guards that assumed the planning mesh strays 0.01 mm — a sample
+near a face's rim may be off it, a thin reading beside a convex edge is
+retried a step in, a ball under twice the stray against a neighbouring face
+is an edge — take the copy's deflection. Planned on the shape itself without
+meshing it first, the searches ran unseeded and a fitted star swept ten times
+slower; the copy carries its own mesh. Analytic and small bodies are swept as
+before.
+
+Over seven free-form parts, at the print check's 2000 samples and 0.8 mm:
+the thinnest wall the same on six, the walled pleats 1.1831 against 1.1776
+(the loft's own reading is 1.1673; both are samples), every non-edge thin spot
+the same, walls under 0.8 mm the same except the feathered star's count (190
+against 230; flagged either way). Readings at edges move, since they hang on
+how near an edge a sample lands; the print check does not read them. The
+sweep alone on the walled pleats, interleaved on a loaded machine, 8–19 s
+against 50–67 s (8.25 s before on a quiet one); `evaluate_part` with a view on
+a fresh host, 10.3 s before the sweep moved and 3.6–4.0 s after.
 
 **Which backstop weakens.** Only the volume check, on a free-form body: its
 allowance is `2 · area · deflection`, five times wider at 0.05 mm — on the

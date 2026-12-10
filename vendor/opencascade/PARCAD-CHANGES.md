@@ -800,4 +800,8 @@ A mesher that reports not done is an error rather than a panic.
 `Mesh::read(shape)` is `Mesher::mesh`'s reading of the triangulation already on
 a shape, now callable without meshing; `Shape::clear_mesh` is
 `BRepTools::Clean`, for measuring a setting from nothing
-(`crates/parcad-occt/examples/mesh_settings.rs`).
+(`crates/parcad-occt/examples/mesh_settings.rs`). `Shape::bare_copy` is
+`BRepBuilderAPI_Copy` with the geometry shared and no mesh copied: the same
+faces in the same order, so a mesh made on it at one deflection does not
+depend on, or change, the one the shape already carries — what parcad's
+thickness sweep plans its samples on.
