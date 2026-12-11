@@ -59,6 +59,17 @@ pub struct Day {
     /// Builds charged to an account: the ones a cache did not answer.
     pub builds: u64,
     pub build_ms: u64,
+    /// Accounts active that day, by the AI client of their first call:
+    /// [`client_of`]'s closed set.
+    pub accounts_by_client: BTreeMap<String, u32>,
+    /// Accounts active that day, by how long they have had their account:
+    /// [`crate::limits::Account::age`]'s closed set.
+    pub active_by_age: BTreeMap<String, u32>,
+    /// Accounts an open_project or view_part answered: a part shown in 3D.
+    pub accounts_shown: u32,
+    /// Refused builds that opened with the offer to tell the developer
+    /// (`mcp::stuck`); send_feedback's calls say how many were taken up.
+    pub stuck_offers: u64,
 }
 
 impl Day {
@@ -107,16 +118,48 @@ impl<'a> Asked<'a> {
 
 const TODAY: &str = "today.json";
 
-/// Count a call `tenant` made, when its server keeps totals.
-pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome) {
+/// The AI client a call came through, from the name it gave when it
+/// connected and its User-Agent, as one of a closed set: nothing either
+/// says reaches the totals but this word.
+pub fn client_of(name: Option<&str>, user_agent: Option<&str>) -> &'static str {
+    let name = name.unwrap_or_default().to_ascii_lowercase();
+    let agent = user_agent.unwrap_or_default().to_ascii_lowercase();
+    let says = |word: &str| name.contains(word) || agent.contains(word);
+    // Most particular first: Claude Code's and Codex's names hold "claude" and "openai" too.
+    for (word, client) in [("claude-code", "claude_code"), ("codex", "codex"), ("cursor", "cursor"), ("openai", "chatgpt"), ("claude", "claude")] {
+        if says(word) {
+            return client;
+        }
+    }
+    if agent.starts_with("mozilla/") {
+        "browser"
+    } else if agent.starts_with("node") {
+        "node"
+    } else {
+        "other"
+    }
+}
+
+/// Count a call `tenant` made through `client` ([`client_of`]), when its
+/// server keeps totals.
+pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome, client: &'static str) {
     let Some(stats) = &tenant.stats else { return };
     let now = unix_now();
-    stats.call(asked, outcome, tenant.account.first_call_today(now));
+    let first_today = tenant.account.first_call_today(now);
+    stats.call(asked, outcome, first_today);
+    if first_today {
+        let age = tenant.account.age(now);
+        stats.change(now, |day| {
+            *day.accounts_by_client.entry(client.to_string()).or_default() += 1;
+            *day.active_by_age.entry(age.to_string()).or_default() += 1;
+        });
+    }
     if outcome != Outcome::Answered {
         return;
     }
     let Asked::Tool(tool) = asked else { return };
     match tool {
+        "open_project" | "view_part" if tenant.account.first_show_today(now) => stats.change(now, |day| day.accounts_shown += 1),
         "evaluate_part" | "edit_part" if tenant.account.first_build_today(now) => stats.change(now, |day| day.accounts_built += 1),
         "export_part" if tenant.account.first_export_today(now) => stats.change(now, |day| day.accounts_exported += 1),
         _ => {}
@@ -128,6 +171,14 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
 pub fn refused(tenant: &crate::tenant::Tenant, op: &str) {
     if let Some(stats) = &tenant.stats {
         stats.change(unix_now(), |day| *day.refused_by_op.entry(op.to_string()).or_default() += 1);
+    }
+}
+
+/// Count a refused build that carried the offer to tell the developer, when
+/// `tenant`'s server keeps totals.
+pub fn stuck_offer(tenant: &crate::tenant::Tenant) {
+    if let Some(stats) = &tenant.stats {
+        stats.change(unix_now(), |day| day.stuck_offers += 1);
     }
 }
 
@@ -300,6 +351,42 @@ mod tests {
         assert_eq!((days[1].day.as_str(), days[1].new_accounts, days[1].starts), ("2026-11-11", 1, 0));
         assert!(dir.join("2026-11.jsonl").is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A client is named by a word from a closed set, never by what it said.
+    #[test]
+    fn a_client_is_one_word_of_a_closed_set() {
+        assert_eq!(client_of(None, Some("openai-mcp/1.0.0")), "chatgpt");
+        assert_eq!(client_of(None, Some("Claude-User")), "claude");
+        assert_eq!(client_of(Some("claude-code"), Some("node")), "claude_code");
+        assert_eq!(client_of(Some("codex-mcp-client"), Some("openai-codex/0.171")), "codex");
+        assert_eq!(client_of(Some("Cursor"), None), "cursor");
+        assert_eq!(client_of(None, Some("Mozilla/5.0 (Macintosh) Safari/605.1.15")), "browser");
+        assert_eq!(client_of(None, Some("node")), "node");
+        assert_eq!(client_of(Some("my-agent leon@example.com"), Some("python-httpx/0.27")), "other");
+        assert_eq!(client_of(None, None), "other");
+    }
+
+    /// An account's first call of a day counts it under its client and its
+    /// age, once; a part shown counts the account once too.
+    #[test]
+    fn an_account_is_counted_once_a_day_by_client_and_age() {
+        let dir = fresh("client");
+        let root = fresh("client-tenant");
+        let id = crate::tenant::TenantId::new("stats-test").unwrap();
+        let mut tenant = crate::tenant::Tenant::new(id, root.clone(), root.join(".exports"), crate::tenant::Mode::Local, crate::limits::Limits::local(), None);
+        tenant.stats = Some(std::sync::Arc::new(Stats::open(&dir).unwrap()));
+        let now = unix_now();
+        tenant.account.set_since(now / 86_400 - 3);
+        record(&tenant, Asked::Tool("open_project"), Outcome::Answered, "chatgpt");
+        record(&tenant, Asked::Tool("view_part"), Outcome::Answered, "claude");
+        stuck_offer(&tenant);
+        let day = read_today(&dir).unwrap();
+        assert_eq!(day.accounts_by_client, BTreeMap::from([("chatgpt".to_string(), 1)]), "{day:?}");
+        assert_eq!(day.active_by_age, BTreeMap::from([("days_2_7".to_string(), 1)]));
+        assert_eq!((day.accounts, day.accounts_shown, day.stuck_offers), (1, 1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// What a call records: its tool, how it ended, what a limit refused,

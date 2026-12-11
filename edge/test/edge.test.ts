@@ -326,7 +326,7 @@ test("a listed address signs in, and its token reaches the host as a pass for a 
   const { jar, handle } = await openSignIn(client);
   const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email: ALLOWED }));
   expect(started.status).toBe(302);
-  const finished = await go(jar, new URL(started.headers.get("location")!, EDGE).href);
+  const finished = await pastTheQuestion(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href), "chatgpt_apps");
   expect(finished.status).toBe(302);
   const token = await tokenFor(client, finished.headers.get("location")!);
   expect(token.expires_in).toBe(7 * 86_400);
@@ -398,16 +398,52 @@ test("sign-up is open: an address nobody listed signs in to an account of its ow
   const client = await register();
   const { jar, handle } = await openSignIn(client);
   const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email: "stranger@example.test" }));
-  const finished = await go(jar, new URL(started.headers.get("location")!, EDGE).href);
+  const finished = await pastTheQuestion(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href), "friend");
   expect(finished.status).toBe(302);
   expect((await tokenFor(client, finished.headers.get("location")!)).access_token).toBeTruthy();
 });
+
+test("a new account is asked once where it heard of ParCAD, a returning one goes straight back, and an answer is good once", async () => {
+  const client = await register();
+  const signIn = async () => {
+    const { jar, handle } = await openSignIn(client);
+    const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email: "asked-once@example.test" }));
+    return { jar, finished: await go(jar, new URL(started.headers.get("location")!, EDGE).href) };
+  };
+  const first = await signIn();
+  expect(first.finished.status).toBe(200);
+  expect(first.finished.headers.get("x-frame-options")).toBe("DENY");
+  const page = await first.finished.text();
+  for (const answer of ["chatgpt_apps", "website", "search", "social", "mcp_list", "friend", "other", "skipped"]) {
+    expect(page).toContain(`value="${answer}"`);
+  }
+  const token = /name="t" value="([0-9a-f]+)"/.exec(page)![1];
+  const answered = await go(first.jar, `${EDGE}/heard`, form({ t: token, a: "search" }));
+  expect(answered.status).toBe(302);
+  expect((await tokenFor(client, answered.headers.get("location")!)).access_token).toBeTruthy();
+  const again = await go(first.jar, `${EDGE}/heard`, form({ t: token, a: "search" }));
+  expect(again.status).toBe(400);
+  expect(await again.text()).toContain("Your sign-in went through");
+
+  const second = await signIn();
+  expect(second.finished.status).toBe(302);
+});
+
+/** A new account's sign-in stops at "Where did you hear about ParCAD?": this answers it and gives back where the answer leads. */
+async function pastTheQuestion(jar: Jar, finished: Response, answer = "skipped"): Promise<Response> {
+  if (finished.status !== 200) return finished;
+  const page = await finished.text();
+  expect(page).toContain("Where did you hear about ParCAD?");
+  const token = /name="t" value="([0-9a-f]+)"/.exec(page)?.[1];
+  expect(token).toBeTruthy();
+  return go(jar, `${EDGE}/heard`, form({ t: token!, a: answer }));
+}
 
 /** The test way in, start to finish: this address's tokens through `client`. */
 async function signInAs(client: string, email: string) {
   const { jar, handle } = await openSignIn(client);
   const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email }));
-  const finished = await go(jar, new URL(started.headers.get("location")!, EDGE).href);
+  const finished = await pastTheQuestion(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href));
   expect(finished.status).toBe(302);
   return tokenFor(client, finished.headers.get("location")!);
 }
@@ -582,7 +618,7 @@ async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
   expect(asked.nonce).toBeTruthy();
   const code = crypto.randomUUID();
   openai.codes.set(code, { challenge: asked.code_challenge, claims: { nonce: asked.nonce, ...claims }, key });
-  return { client, finished: await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ code, state: asked.state })}`) };
+  return { client, finished: await pastTheQuestion(jar, await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ code, state: asked.state })}`)) };
 }
 
 test("a sign-in through ChatGPT reads the address from OpenAI's signed ID token and opens an account", async () => {

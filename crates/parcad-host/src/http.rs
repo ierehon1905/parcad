@@ -338,6 +338,7 @@ async fn admitted(request: Request, next: Next) -> Response {
         });
     };
     let tool = format!("{} {route}", parts.method);
+    let client = crate::stats::client_of(None, parts.headers.get(header::USER_AGENT).and_then(|agent| agent.to_str().ok()));
     let ask = crate::limits::Ask {
         tool: &tool,
         arguments: &bytes,
@@ -348,7 +349,7 @@ async fn admitted(request: Request, next: Next) -> Response {
     let call = match crate::limits::admit(&tenant, &ask).await {
         Ok(call) => call,
         Err(refused) => {
-            crate::stats::record(&tenant, counted, Outcome::Limited(refused.name));
+            crate::stats::record(&tenant, counted, Outcome::Limited(refused.name), client);
             return limited(&refused);
         }
     };
@@ -359,7 +360,7 @@ async fn admitted(request: Request, next: Next) -> Response {
         _ if !response.status().is_success() => (Outcome::Failed { kind: "api", cause: "api" }, response),
         _ => (Outcome::Answered, response),
     };
-    crate::stats::record(&tenant, counted, outcome);
+    crate::stats::record(&tenant, counted, outcome, client);
     response
 }
 

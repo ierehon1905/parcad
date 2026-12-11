@@ -673,6 +673,10 @@ pub struct Account {
     feedback_sent: AtomicU64,
     /// Builds refused one after another since the last that built, in memory only.
     refused_in_a_row: AtomicU64,
+    /// The day number of the account's last part shown in 3D, as `last_build_day`.
+    last_show_day: AtomicU64,
+    /// The UTC day number the account began, from its folder; `u64::MAX` until known.
+    since_day: AtomicU64,
 }
 
 /// Messages one account may send the developer in a UTC day: enough for a
@@ -705,6 +709,30 @@ impl Account {
             feedback_day: AtomicU64::new(0),
             feedback_sent: AtomicU64::new(0),
             refused_in_a_row: AtomicU64::new(0),
+            last_show_day: AtomicU64::new(0),
+            since_day: AtomicU64::new(u64::MAX),
+        }
+    }
+
+    /// Whether a part shown at `now` is the account's first shown of its UTC day.
+    pub fn first_show_today(&self, now: u64) -> bool {
+        first_of_its_day(&self.last_show_day, now)
+    }
+
+    /// The UTC day number the account began.
+    pub fn set_since(&self, day: u64) {
+        self.since_day.store(day, Ordering::Relaxed);
+    }
+
+    /// How long the account has been around at `now`, as one of a closed set.
+    pub fn age(&self, now: u64) -> &'static str {
+        let since = self.since_day.load(Ordering::Relaxed);
+        match (now / 86_400).checked_sub(since) {
+            None => "unknown",
+            Some(0) => "first_day",
+            Some(1..=6) => "days_2_7",
+            Some(7..=29) => "days_8_30",
+            Some(_) => "over_30_days",
         }
     }
 
@@ -1254,6 +1282,17 @@ pub(crate) fn build_call(tenant: &Arc<Tenant>) -> Arc<Call> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_account_age_is_a_bucket() {
+        let account = Account::new(&Limits::hosted());
+        let day = 20_000 * 86_400;
+        assert_eq!(account.age(day), "unknown");
+        for (since, bucket) in [(20_000, "first_day"), (19_999, "days_2_7"), (19_994, "days_2_7"), (19_993, "days_8_30"), (19_971, "days_8_30"), (19_970, "over_30_days")] {
+            account.set_since(since);
+            assert_eq!(account.age(day + 3_600), bucket, "since {since}");
+        }
+    }
+
     use super::*;
     use crate::tenant::tests::{fresh_root, hosted_with};
 

@@ -672,7 +672,18 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut limits = std::collections::BTreeMap::<String, u64>::new();
     let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
     let mut limited = causes.clone();
+    let mut clients = std::collections::BTreeMap::<String, u64>::new();
+    let mut ages = std::collections::BTreeMap::<String, u64>::new();
+    let mut accounts_shown = 0u64;
+    let mut stuck_offers = 0u64;
     for day in shown {
+        for (into, from) in [(&mut clients, &day.accounts_by_client), (&mut ages, &day.active_by_age)] {
+            for (name, count) in from {
+                *into.entry(name.clone()).or_default() += u64::from(*count);
+            }
+        }
+        accounts_shown += u64::from(day.accounts_shown);
+        stuck_offers += day.stuck_offers;
         let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
         println!(
             "{:<10} {:>8} {:>4} {:>5} {:>8} {:>6} {:>6} {:>8.0} {:>6} {:>7} {:>6}",
@@ -715,6 +726,11 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
             println!("  {tool}: {}", ranked(by_name));
         }
     };
+    let feedback = tools.get("send_feedback").copied().unwrap_or(0);
+    println!("\nclients:  {}   (accounts a day, by the AI client of their first call)", ranked(clients));
+    println!("age:      {}   (accounts a day, by how long they have had their account)", ranked(ages));
+    println!("shown:    {accounts_shown} account-days with a part shown in 3D");
+    println!("offers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
     println!("\ncalls:    {}", ranked(tools));
     println!("failed:   {}", ranked(failures));
     by_tool(causes);

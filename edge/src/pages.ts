@@ -1,5 +1,7 @@
 /** The few pages a person sees while signing in. Every client-given string is escaped. */
 
+import { HEARD } from "./counts";
+
 export const escape = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -156,6 +158,21 @@ ${startOver(back, "Sign in with another address")}`,
   );
 }
 
+/** One question for a new account on its way back to its app: where it heard of ParCAD. Every button is one press. */
+export function heard(token: string): string {
+  const options = Object.entries(HEARD)
+    .map(([answer, label]) => `<button type="submit" name="a" value="${answer}">${escape(label)}</button>`)
+    .join("\n");
+  return page(
+    "One question",
+    `<h1>Where did you hear about ParCAD?</h1>
+<p>One tap and you are back in your app. We count the answers; yours is not kept with your account.</p>
+<form method="post" action="/heard"><input type="hidden" name="t" value="${escape(token)}">
+${options}
+<button class="quiet" type="submit" name="a" value="skipped">Skip</button></form>`,
+  );
+}
+
 export function problem(title: string, detail: string): string {
   return page(title, `<h1>${escape(title)}</h1><p>${escape(detail)}</p><p class="small">Start again from your app.</p>`);
 }
@@ -195,7 +212,7 @@ ${
     : ""
 }<li><strong>Usage against your limits</strong>: build time and exports per day and month, while your account exists.</li>
 <li><strong>Network data</strong>: our network provider processes your IP address to deliver traffic and stop attacks. Our server does not log it. Its logs record start-up, errors and maintenance, with an account id at most, and are rotated out as they grow.</li>
-<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, calls a limit refused, and new and active accounts${
+<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, calls a limit refused, and new and active accounts: active accounts also by the AI client they used (such as ChatGPT or Claude) and by how long they have had their account, and new accounts by the way they signed in and by their answer to "Where did you hear about ParCAD?", which you may skip${
   assistant !== "none" ? ", and of the built-in assistant's requests: how many accounts made one, how many ended in a saved part, how many accounts used up their week's allowance, how many requests were refused and why, and what the model use cost by provider" : ""
 }. They keep no IP address, account id or per-person record, and read nothing from your device.</li>
 </ul>

@@ -600,9 +600,35 @@ impl Accounts {
         if let Some(stats) = tenant.stats.as_ref().filter(|_| new) {
             stats.new_account();
         }
+        if let Some(day) = since_day(&tenant.root, new, crate::limits::unix_now()) {
+            tenant.account.set_since(day);
+        }
         resolved.insert(id.clone(), tenant.clone());
         Ok(tenant)
     }
+}
+
+/// The UTC day number the account in `root` began: kept in its `.since`,
+/// written on its first request. An account from before that file is dated by
+/// its folder's birth, or its seed record's, where the filesystem keeps one.
+fn since_day(root: &Path, new: bool, now: u64) -> Option<u64> {
+    let kept = root.join(".since");
+    if let Some(day) = std::fs::read_to_string(&kept).ok().and_then(|text| text.trim().parse().ok()) {
+        return Some(day);
+    }
+    let day = if new {
+        now / 86_400
+    } else {
+        [root.to_path_buf(), root.join(".seeded")]
+            .iter()
+            .find_map(|path| std::fs::metadata(path).ok()?.created().ok())?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs()
+            / 86_400
+    };
+    let _ = std::fs::write(&kept, day.to_string());
+    Some(day)
 }
 
 /// The token of a `Bearer` header, whatever the scheme's case.

@@ -35,14 +35,14 @@ export async function allowed(env: Env, email: string): Promise<boolean> {
  * base32 letters, so the id says nothing about the address. An operator maps
  * an address to an existing account by writing `email:<address>` first.
  */
-export async function accountFor(env: Env, email: string): Promise<string> {
+export async function accountFor(env: Env, email: string): Promise<{ account: string; created: boolean }> {
   const key = `email:${email}`;
   const known = await env.ACCOUNTS.get(key);
-  if (known) return known;
+  if (known) return { account: known, created: false };
   const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
   const id = `u-${Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => alphabet[b % 32]).join("")}`;
   await env.ACCOUNTS.put(key, id);
-  return id;
+  return { account: id, created: true };
 }
 
 async function sha256(text: string): Promise<string> {
