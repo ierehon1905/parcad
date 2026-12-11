@@ -219,18 +219,6 @@ One session at a time, because each rewrites the same core files (`graph.rs`,
    artefact: look, point, get back something that survives a dimension
    change.
 
-### Found submitting to the ChatGPT directory (2026-11-16)
-
-- **The next version carries send_feedback and the stuck offer.** ChatGPT
-  serves the tools snapshotted at submission (2026-11-14), before
-  send_feedback existed, and its model drops a request in a refusal; with the
-  sentence in evaluate_part's description (`STUCK_IN_A_DESCRIPTION`, live
-  behind the edge since 0.0.48) its model passed the offer on 3/3 in
-  developer mode (docs/PERCEPTION.md §37). The published app gets it only
-  through a new version: Rescan the MCP tab at platform.openai.com/plugins and
-  submit. Each access-code sign-in now opens an account of its own
-  (`review-…`), so reviewers no longer share parts.
-
 ### Waiting on a decision
 
 - **How ParCAD web is published.** `web.yml` builds the whole site — the corpus

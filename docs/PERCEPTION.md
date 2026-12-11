@@ -2629,8 +2629,8 @@ description and passed nothing on: what a model in ChatGPT does with a
 description is measured in ChatGPT. Claude, with the description and the
 released refusal, 7/8 (Haiku 3/4, Sonnet 4/4; the miss had the offer in its
 result). The sentence is added only behind an edge, the one place a refusal
-carries the offer (`STUCK_IN_A_DESCRIPTION`), and reaches the published
-ChatGPT app only in a version submitted after it.
+carries the offer (`STUCK_IN_A_DESCRIPTION`), and reached the published
+ChatGPT app in its version 1.0.1 (2026-12-11), snapshotted from 0.0.48.
 
 **Not measured:** the thinking arm, a model shown no instructions (§32), and
 claude.ai, whose classifier reads a tool result too and once stopped a write
