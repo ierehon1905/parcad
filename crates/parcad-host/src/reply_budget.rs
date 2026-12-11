@@ -36,6 +36,7 @@ const UNLOCATED_TAGS: usize = 20;
 const TREATMENTS: usize = 16;
 const COLLISIONS: usize = 8;
 const UNEVEN_FINISH: usize = 6;
+const UNMIRRORED: usize = 4;
 const FAILED_CHECKS: usize = 8;
 const MOTIONS: usize = 6;
 const MECHANISM_CHECKS: usize = 6;
@@ -288,6 +289,19 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
         record.insert("ask".into(), json!(format!("inspect_treatment_target {{ node: {node} }} reports any of them")));
         record
     });
+
+    if let Some(symmetry) = top.get_mut("symmetry").and_then(Value::as_object_mut) {
+        // What a window lights and words its own line from; the sentence carries all of it.
+        for pair in symmetry.get_mut("unmirrored").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            for window_only in ["faces", "diameters_mm", "alike", "holes"] {
+                pair.remove(window_only);
+            }
+        }
+        // As the kernel ranked them, the plane most pairs mirror about first; a pair is a question for the user at any size of part.
+        held_list(symmetry, "unmirrored", UNMIRRORED, |_| false, |_| (0, 0.0), |unlisted| {
+            Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))])
+        });
+    }
 
     // A blend that stops, then a sharp sibling; within each, as the kernel found them.
     held_list(top, "uneven_finish", cap(UNEVEN_FINISH, by_body(Tier::Body)), |f| !focus.bodies.is_empty() && !focus.body(name(f, "body")), |f| {

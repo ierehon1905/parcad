@@ -1081,6 +1081,15 @@ describe("importPart", () => {
     expect((own as { brief?: { envelope: number[] } }).brief?.envelope).toEqual([50, 50, 50]);
   });
 
+  test("a brief carries the user's reason a pair stands unmirrored, and only as words", () => {
+    const doc = run('brief({ asymmetric: "the left screw clears the cable" });\nreturn box(1, 1, 1);', {});
+    expect((doc as { brief?: { asymmetric?: string } }).brief?.asymmetric).toBe("the left screw clears the cable");
+    expect((doc as { requires?: { feature: string }[] }).requires?.map((r) => r.feature)).toContain("stated-asymmetry");
+    expect(() => run("brief({ asymmetric: true });\nreturn box(1, 1, 1);", {})).toThrow(
+      "brief() asymmetric is the user's reason an unmirrored pair is meant, in words; got true",
+    );
+  });
+
   test("a treatment inside an import has no line in the importer's source", () => {
     const treatments: everything.TreatmentSource[] = [];
     everything.__parcadReadPartsWith(() => 'return box(10, 10, 10).edges(">Z").fillet(1);', api);

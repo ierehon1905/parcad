@@ -124,6 +124,13 @@ export interface EvaluationSnapshot {
     gesture?: string;
     material?: string;
   };
+  /** Pairs of alike holes that stand unmirrored: flagged until the script's
+   *  brief says they are meant (`stated`). */
+  symmetry?: {
+    verdict: string;
+    stated?: string;
+    unmirrored: { what: string; body?: string; holes: boolean; alike: number; diameters_mm: number[]; at: [number, number, number][]; faces?: number[] }[];
+  };
   /** Whether the part prints, judged on every build: `failed` where nothing
    *  prints (under `floor_mm`), `flagged` for what may not print as drawn. */
   print_check?: {

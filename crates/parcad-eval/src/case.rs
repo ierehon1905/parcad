@@ -276,6 +276,12 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uneven_finish: Option<Vec<UnevenExpect>>,
 
+    /// Each pair of alike holes the reply says stands unmirrored
+    /// (`symmetry.unmirrored`), its sentence word for word, places and all.
+    /// Leaving this out is a claim, as `uneven_finish` is: the part has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unmirrored: Option<Vec<String>>,
+
     /// Each named body of a part that returns several, measured alone.
     /// Recorded whenever the part has bodies, because a body's own
     /// `pieces` is the one number that tells an accidental split from a
@@ -1021,6 +1027,8 @@ pub struct Observed {
     pub treatments: Vec<TreatmentExpect>,
     /// Each place the edge finish is not carried through, as the reply reports it.
     pub uneven_finish: Vec<UnevenExpect>,
+    /// Each unmirrored pair's sentence, as the reply reports it.
+    pub unmirrored: Vec<String>,
     /// Each body's overhang as it prints, keyed by body.
     pub overhang: BTreeMap<String, OverhangExpect>,
     /// Every face's centroid and the chains of ops that made it, by name.
@@ -1505,6 +1513,18 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         });
     }
 
+    let want = expect.unmirrored.as_deref().unwrap_or(&[]);
+    if want != observed.unmirrored {
+        out.push(Mismatch {
+            field: "unmirrored".into(),
+            detail: if want.is_empty() {
+                format!("a pair the case does not list, and a case that lists none says the part has none: {:?}", observed.unmirrored)
+            } else {
+                format!("expected {want:?}, got {:?}", observed.unmirrored)
+            },
+        });
+    }
+
     if let Some(want) = &expect.collisions {
         for (key, w) in want {
             match observed.collisions.get(key) {
@@ -1822,6 +1842,10 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     // See `Expect::uneven_finish`.
     if expect.uneven_finish.is_some() || !observed.uneven_finish.is_empty() {
         expect.uneven_finish = Some(observed.uneven_finish.clone());
+    }
+    // See `Expect::unmirrored`.
+    if expect.unmirrored.is_some() || !observed.unmirrored.is_empty() {
+        expect.unmirrored = Some(observed.unmirrored.clone());
     }
     // Only where the case already asks about tags. See `Expect::tags`.
     if expect.tags.is_some() {

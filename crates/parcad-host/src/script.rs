@@ -816,6 +816,10 @@ mod tests {
                 "const [under, over] = union(box(6, 6, 20).at(-12, 0, 10), box(6, 6, 20).at(12, 0, 10), box(30, 6, 4).at(0, 0, 22)).splitAt(20); const [left, right] = under.pieces(2); return { over, left, right };".to_owned(),
             ),
             ("chamfer-legs", "return box(20, 20, 6).at(0, 0, 3).edges(\"<Z\").chamfer(1.2, { face: \"-z\", other: 0.4 });".to_owned()),
+            (
+                "stated-asymmetry",
+                "brief({ asymmetric: \"the left screw clears the cable\" });\nreturn box(10, 10, 10);".to_owned(),
+            ),
         ];
         let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
         assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

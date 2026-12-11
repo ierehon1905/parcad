@@ -1146,6 +1146,10 @@ pub struct Verdicts {
     /// is not asked how it looks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<crate::FormReport>,
+    /// Alike holes that stand unmirrored: flagged until the brief says they
+    /// are meant. Absent for a part with none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symmetry: Option<crate::SymmetryReport>,
 }
 
 impl Verdicts {
@@ -1156,6 +1160,9 @@ impl Verdicts {
             for finding in print.failed.iter_mut().chain(&mut print.flagged).chain(&mut print.tricks) {
                 finding.faces.clear();
             }
+        }
+        for pair in self.symmetry.iter_mut().flat_map(|symmetry| &mut symmetry.unmirrored) {
+            pair.faces.clear();
         }
         self
     }
@@ -1198,7 +1205,8 @@ impl Serialize for Verdicts {
             ("print_check", self.print_check.is_some(), self.print_failing()),
         ];
         let form = self.form.as_ref().filter(|_| self.failing().is_empty());
-        let mut map = serializer.serialize_map(Some(present.iter().filter(|(_, here, _)| *here).count() + usize::from(form.is_some())))?;
+        let written = present.iter().filter(|(_, here, _)| *here).count() + usize::from(self.symmetry.is_some()) + usize::from(form.is_some());
+        let mut map = serializer.serialize_map(Some(written))?;
         for failing in [true, false] {
             for (key, here, fails) in present.iter().filter(|(_, here, fails)| *here && *fails == failing) {
                 let _ = (here, fails);
@@ -1208,6 +1216,9 @@ impl Serialize for Verdicts {
                     _ => map.serialize_entry(key, self.print_check.as_ref().expect("print_check"))?,
                 }
             }
+        }
+        if let Some(symmetry) = &self.symmetry {
+            map.serialize_entry("symmetry", symmetry)?;
         }
         if let Some(form) = form {
             map.serialize_entry("form", form)?;
@@ -1441,27 +1452,48 @@ mod tests {
             let value = serde_json::to_value(v).unwrap();
             value.as_object().unwrap().keys().cloned().collect()
         };
-        assert_eq!(keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("passed")), form: None }), ["checks", "print_check"]);
-        assert_eq!(keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("failed")), form: None }), ["print_check", "checks"]);
-        assert_eq!(keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("failed")), form: None }), ["checks", "print_check"]);
-        assert_eq!(keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("passed")), form: None }), ["checks", "print_check"]);
-        assert_eq!(keys(&Verdicts { checks: None, brief: None, print_check: Some(print("failed")), form: None }), ["print_check"]);
+        assert_eq!(keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("passed")), form: None, symmetry: None }), ["checks", "print_check"]);
+        assert_eq!(keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("failed")), form: None, symmetry: None }), ["print_check", "checks"]);
+        assert_eq!(keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("failed")), form: None, symmetry: None }), ["checks", "print_check"]);
+        assert_eq!(keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("passed")), form: None, symmetry: None }), ["checks", "print_check"]);
+        assert_eq!(keys(&Verdicts { checks: None, brief: None, print_check: Some(print("failed")), form: None, symmetry: None }), ["print_check"]);
         // The second task is the last of them, and only when nothing above fails.
         let plain = crate::FormReport::of(parcad_occt::protocol::EdgeFinish { sharp_outside: 12, finished: 0 });
         assert_eq!(
-            keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("passed")), form: plain.clone() }),
+            keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("passed")), form: plain.clone(), symmetry: None }),
             ["checks", "print_check", "form"]
         );
         assert_eq!(
-            keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("passed")), form: plain.clone() }),
+            keys(&Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("passed")), form: plain.clone(), symmetry: None }),
             ["checks", "print_check"]
         );
-        assert_eq!(keys(&Verdicts { checks: None, brief: None, print_check: Some(print("failed")), form: plain }), ["print_check"]);
-        let both = Verdicts { checks: Some(failing), brief: None, print_check: Some(print("failed")), form: None };
+        // An unmirrored pair is a question for the user whatever else fails, and stands before the second task.
+        let pair = parcad_occt::protocol::Unmirrored {
+            body: None,
+            diameters_mm: vec![3.4],
+            axis: [0.0, 0.0, 1.0],
+            alike: 4,
+            about: 0,
+            at_mm: 0.0,
+            mirrored_pairs: 2,
+            places: [[-28.8, 18.0, 0.0], [31.0, 2.0, 0.0]],
+            holes: true,
+            faces: vec![7, 9],
+        };
+        let flagged = crate::SymmetryReport::of(&[pair], None);
+        assert_eq!(
+            keys(&Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print("passed")), form: plain.clone(), symmetry: flagged.clone() }),
+            ["checks", "print_check", "symmetry", "form"]
+        );
+        let failed = Verdicts { checks: Some(failing.clone()), brief: None, print_check: Some(print("passed")), form: plain.clone(), symmetry: flagged };
+        assert_eq!(keys(&failed), ["checks", "print_check", "symmetry"]);
+        assert!(failed.unlit().symmetry.unwrap().unmirrored[0].faces.is_empty(), "face numbers are a window's");
+        assert_eq!(keys(&Verdicts { checks: None, brief: None, print_check: Some(print("failed")), form: plain, symmetry: None }), ["print_check"]);
+        let both = Verdicts { checks: Some(failing), brief: None, print_check: Some(print("failed")), form: None, symmetry: None };
         assert_eq!(both.failing().len(), 2, "one reason opens both");
         // Flattened into the snapshot, the verdicts are its first keys.
         let mut with = snapshot();
-        with.verdicts = Verdicts { checks: Some(passed), brief: None, print_check: Some(print("failed")), form: None };
+        with.verdicts = Verdicts { checks: Some(passed), brief: None, print_check: Some(print("failed")), form: None, symmetry: None };
         let text = serde_json::to_string(&with).unwrap();
         assert!(text.starts_with("{\"print_check\":{\"verdict\":\"failed\",\"failed\":[{\"kind\":\"collision\""), "{text}");
     }
@@ -1753,7 +1785,7 @@ mod tests {
              it is 2 x 2 x 2 mm from [4, 4, 15] to [6, 6, 17]"
         );
         assert_eq!(check.thinnest.as_ref().unwrap().kind, "thin", "the thinnest is a wall, never a piece");
-        assert_eq!(Verdicts { checks: None, brief: None, print_check: Some(check), form: None }.failing().len(), 3);
+        assert_eq!(Verdicts { checks: None, brief: None, print_check: Some(check), form: None, symmetry: None }.failing().len(), 3);
     }
 
     /// Two pieces side by side on the bed still fail, with no floating

@@ -647,6 +647,22 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
 - **`form: plain` fires on a figure made of spheres**, counting the seams
   where they meet as sharp outside edges.
 
+### Left from the unmirrored pair (2026-12-11)
+
+docs/PERCEPTION.md §38.
+
+- **Only round faces, and only planes square to an axis.** A slot, a boss
+  with flats, a snap or a rib moved off its mirror place is not seen, and
+  neither is a part whose mirror is turned.
+- **One body at a time.** A screw whose hole in the lid is not over its post
+  in the base is two bodies disagreeing, which no rule here reads.
+- **The model that drew the pair was not measured.** The field case is a
+  review of somebody else's part. Whether a model that has just moved a
+  screw for a reason of its own tells the user, or writes the brief line
+  itself to clear the flag, is the case still to write.
+- **The window says a pair is flagged and not why it might be meant.** The
+  line lights the two holes; the mirror place they left is not drawn.
+
 ### Left from the gap beside a contact (2026-12-07)
 
 docs/PERCEPTION.md §36.

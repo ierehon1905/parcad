@@ -177,6 +177,7 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration, mesh_for: parcad_occt::
             .collect(),
         treatments: parcad_evaluation::treatments(doc, &s.treatment_edges).iter().map(TreatmentExpect::from).collect(),
         uneven_finish: s.uneven_finish.iter().map(|found| UnevenExpect::from(&parcad_evaluation::FinishFinding::of(found))).collect(),
+        unmirrored: parcad_evaluation::SymmetryReport::of(&s.unmirrored, None).map(|report| report.unmirrored.into_iter().map(|pair| pair.what).collect()).unwrap_or_default(),
         overhang: s
             .overhang
             .iter()

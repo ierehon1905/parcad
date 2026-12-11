@@ -255,13 +255,14 @@ export function __parcadTreatmentSource<T>(source: SourceLocation, run: () => T)
  * What this part is for: the requirement every build is judged against. It
  * never refuses a save.
  *
- * - `envelope` is `[x, y, z]` in mm and is judged in the best of the six
- *   axis orientations, so the order does not matter.
+ * - `envelope` is `[x, y, z]` in mm, judged in the best of the six axis
+ *   orientations.
  * - `budgetCm3` is plastic in cm³; `printer` is a bed name from `BEDS`.
  * - `overhangFromBedDeg` is the angle from the bed the user says their
  *   printer prints without support (0 a flat ceiling, 90 a vertical wall);
- *   faces under it are overhang, 45 without it. Only the user's word,
- *   never an angle chosen to clear a flag.
+ *   faces under it are overhang, 45 without it.
+ * - `asymmetric` is the user's reason an unmirrored pair of holes is meant.
+ * - Both are the user's word, never written to clear a flag.
  * - `holds`, `gesture` and `material` are prose, echoed and never judged.
  * - Call it once, anywhere in the script.
  *
@@ -312,6 +313,9 @@ export function brief(declared: Brief): void {
   const angle = declared.overhangFromBedDeg;
   if (angle !== undefined && !(typeof angle === "number" && angle > 0 && angle < 90)) {
     throw new Error(`brief() overhangFromBedDeg is ${OVERHANG_FROM_RULE}; got ${describeArgument(angle)}`);
+  }
+  if (declared.asymmetric !== undefined && !(typeof declared.asymmetric === "string" && declared.asymmetric.trim() !== "")) {
+    throw new Error(`brief() asymmetric is the user's reason an unmirrored pair is meant, in words; got ${describeArgument(declared.asymmetric)}`);
   }
   for (const key of ["gesture", "printer", "material"] as const) {
     if (declared[key] !== undefined && typeof declared[key] !== "string") {
@@ -400,9 +404,14 @@ export interface Brief {
    * overhang. The user's word about their printer; without it, 45.
    */
   overhangFromBedDeg?: number;
+  /**
+   * Why a pair of alike holes stands unmirrored, in the user's words. With
+   * it the `symmetry` verdict is stated instead of flagged.
+   */
+  asymmetric?: string;
 }
 
-const BRIEF_KEYS = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material", "overhangFromBedDeg"];
+const BRIEF_KEYS = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material", "overhangFromBedDeg", "asymmetric"];
 /** What `overhangFromBedDeg` takes; `OVERHANG_FROM_RULE` in `parcad-core`'s brief.rs says the same. */
 const OVERHANG_FROM_RULE =
   "the angle from the bed the user's printer prints without support, above 0 and under 90: 0 is a flat ceiling, 90 a vertical wall, Bambu Studio's default is 30; a slicer that measures from the vertical, as Cura's support overhang angle does, means 90 less its number";
@@ -429,6 +438,10 @@ const BRIEF_SYNONYMS: Record<string, string> = {
   supportangle: "overhangFromBedDeg",
   supportthreshold: "overhangFromBedDeg",
   thresholdangle: "overhangFromBedDeg",
+  asymmetry: "asymmetric",
+  asymmetrical: "asymmetric",
+  unmirrored: "asymmetric",
+  notmirrored: "asymmetric",
 };
 
 let declaredBrief: Brief | undefined;
@@ -5160,6 +5173,13 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     what: "the overhang angle a brief states (brief({ overhangFromBedDeg }))",
     uses: () => false,
     doc: (doc) => doc.brief?.overhangFromBedDeg !== undefined,
+  },
+  {
+    feature: "stated-asymmetry",
+    after: "0.0.48",
+    what: "the user's reason an unmirrored pair is meant (brief({ asymmetric }))",
+    uses: () => false,
+    doc: (doc) => doc.brief?.asymmetric !== undefined,
   },
   {
     feature: "reference-bodies",

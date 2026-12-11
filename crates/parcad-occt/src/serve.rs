@@ -385,6 +385,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     let mut whole = Assembled::default();
     let mut overhangs = Vec::new();
     let mut uneven_finish = Vec::new();
+    let mut unmirrored = Vec::new();
     let mut edge_finish = crate::protocol::EdgeFinish::default();
     for ((body, material), key) in every_body.iter().zip(materials).zip(&part.keys) {
         let who = body.name.map(|name| format!("body `{name}`: ")).unwrap_or_default();
@@ -429,6 +430,19 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                     let census = crate::finish::census(body, &measured.faces, &doc, &others);
                     uneven_finish.extend(census.uneven);
                     edge_finish += census.finish;
+                    let mut pairs = crate::mirror::unmirrored(body.name, &measured.faces, whole.numbered_faces);
+                    // Rims are read only for a body with a pair to name.
+                    if !pairs.is_empty() {
+                        let rims: Vec<_> = crate::backend::hole_rims(body.shape)
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|rim| (rim.centre.to_array(), rim.axis.to_array(), rim.radius))
+                            .collect();
+                        for pair in &mut pairs {
+                            pair.holes = crate::mirror::bored(pair, &rims);
+                        }
+                    }
+                    unmirrored.extend(pairs);
                 }
                 whole.append(body.name, reference, measured)
             }
@@ -554,6 +568,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         unlocated_tags,
         treatment_edges: part.treatment_edges.values().cloned().collect(),
         uneven_finish,
+        unmirrored,
         edge_finish,
         mass: masses.into_iter().collect::<Option<Vec<_>>>().and_then(|all| ExactMass::combined(&all)),
         timings: Timings {

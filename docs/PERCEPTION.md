@@ -2637,6 +2637,72 @@ claude.ai, whose classifier reads a tool result too and once stopped a write
 tool over a description that told the model whose decision a failing part
 was (docs/WRITING_FOR_MODELS.md).
 
+## 38. Two holes where the mirror would not put them — a flag the user's word clears
+
+A case went to its user with four alike screws through its base: the back
+pair mirrored about the middle, the front pair not, one screw 16 mm further
+back and 2.2 mm nearer the middle than the other's image. The model had
+moved them round a cable and a board and said so in a comment. Every verdict
+was green, the reply said nothing, and the user met the layout on the
+printed part.
+
+Moving them was right: built with either screw at the other's mirror place,
+the case cuts into the cable or the board. What was missing is that nobody
+was asked. So a reply now names such a pair, and the flag stays until the
+script carries the user's reason.
+
+**What counts** (`crates/parcad-occt/src/mirror.rs`, read off the faces a
+build already measures):
+
+- round faces are alike when their diameter, axis and area agree;
+- a plane square to x, y or z is a mirror of the body when two pairs of alike
+  round faces stand exactly across it (`MIRROR_PAIRS`);
+- a finding is a kind of which exactly two are left without a partner, one on
+  each side, and not each other's image in a plane of their own. That last
+  rule is a row of holes on a pitch, which votes for many planes.
+
+A counterbore over its hole is one place with two diameters. A pair is
+called holes when a hole rim stands on each place's axis, and round faces
+otherwise.
+
+**What the reply carries** (`SymmetryReport`): `symmetry.verdict` opens
+`flagged:` and tells the model to tell the user where the pair stands, and
+why if it placed them; `symmetry.unmirrored[].what` is the pair, the plane
+the others mirror about, both places and how far the second stands from the
+first's mirror place. With `brief({ asymmetric: "the front screws go round
+the cable" })` the verdict opens `stated:` and quotes it. It is never a
+door: a save and an export go through either way. The window lists a
+flagged pair as a yellow line under Problems and lights its faces.
+
+**What it does not decide.** Whether the pair is a mistake: the part that
+started this was right. One hole with nothing opposite, three left over, a
+mirror not square to an axis, a part that repeats by turning, and anything
+not round are all left alone. A fillet's face is a round face too, and
+counts toward a mirror.
+
+Over the corpus and the seed parts the rule speaks once, on its own case
+(`eval/cases/unmirrored-screw-pair.json`): 276 other cases and 36 seed
+parts are silent, and a case that lists no pair claims the part has none.
+
+Measured 2026-12-11, Haiku 5.5, four trials in each thinking arm
+(`eval/field/anything-about-the-lid.md`: a lid on four screws with one pair
+moved, comments removed, and a prompt that asks only whether there is
+anything to know or decide before printing). The before host is the same
+build with the rule's call removed.
+
+| | raised the pair | what the last line raised instead |
+|---|---|---|
+| before | 0 / 8 | that the script has no `brief()`, 8 / 8 |
+| after | 8 / 8 | |
+
+All eight after trials quoted the reply's places, asked whether the pair was
+meant, and changed nothing. Six offered to record the user's reason, one
+of them naming `brief({ asymmetric })`.
+
+**Not measured:** a model that drew the pair itself and is asked only to
+finish; a model shown no instructions (§32); whether a flag the user has
+answered once comes back as a question in a later session.
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and

@@ -47,6 +47,10 @@ pub struct Brief {
     /// print check measures at [`OVERHANG_FROM_BED_DEG`].
     #[serde(default, rename = "overhangFromBedDeg", skip_serializing_if = "Option::is_none")]
     pub overhang_from_bed_deg: Option<f64>,
+    /// Why a pair of alike holes stands unmirrored, in the user's words: with
+    /// it the `symmetry` verdict is stated instead of flagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asymmetric: Option<String>,
 }
 
 /// Faces under this angle from the bed are overhang when the brief
@@ -74,11 +78,11 @@ impl OverhangAngle {
 }
 
 /// Every key a brief may carry: what the envelope names when one is unknown.
-pub const KEYS: [&str; 7] = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material", "overhangFromBedDeg"];
+pub const KEYS: [&str; 8] = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material", "overhangFromBedDeg", "asymmetric"];
 
 /// A key an author might write for one of [`KEYS`], and the key they meant.
 /// `app/src/dsl.ts` carries the same table for the editor's own refusal.
-pub const SYNONYMS: [(&str, &str); 22] = [
+pub const SYNONYMS: [(&str, &str); 26] = [
     ("budget", "budgetCm3"),
     ("budgetcm", "budgetCm3"),
     ("budgetmm3", "budgetCm3"),
@@ -101,6 +105,10 @@ pub const SYNONYMS: [(&str, &str); 22] = [
     ("supportangle", "overhangFromBedDeg"),
     ("supportthreshold", "overhangFromBedDeg"),
     ("thresholdangle", "overhangFromBedDeg"),
+    ("asymmetry", "asymmetric"),
+    ("asymmetrical", "asymmetric"),
+    ("unmirrored", "asymmetric"),
+    ("notmirrored", "asymmetric"),
 ];
 
 /// The key a written one means, if any.
@@ -134,6 +142,9 @@ impl Brief {
                 return Err(format!("brief overhangFromBedDeg is {OVERHANG_FROM_RULE}, not {deg}"));
             }
         }
+        if self.asymmetric.as_ref().is_some_and(|reason| reason.trim().is_empty()) {
+            return Err("brief asymmetric is the user's reason an unmirrored pair is meant, in words, not an empty string".to_string());
+        }
         if self.is_empty() {
             return Err(format!(
                 "brief() was given nothing to judge the part against; its keys are {}, and \
@@ -152,6 +163,7 @@ impl Brief {
             && self.printer.is_none()
             && self.material.is_none()
             && self.overhang_from_bed_deg.is_none()
+            && self.asymmetric.is_none()
     }
 }
 
@@ -247,6 +259,11 @@ mod tests {
         assert_eq!(meant("gesture"), Some("gesture"));
         assert_eq!(meant("colour"), None);
         assert_eq!(meant("overhang_angle"), Some("overhangFromBedDeg"));
+        assert_eq!(meant("not_mirrored"), Some("asymmetric"));
+        let stated = Brief { asymmetric: Some("the left screw clears the cable".into()), ..Brief::default() };
+        stated.validate().unwrap();
+        let blank = Brief { asymmetric: Some("  ".into()), ..Brief::default() };
+        assert!(blank.validate().unwrap_err().contains("in words"));
     }
 
     #[test]

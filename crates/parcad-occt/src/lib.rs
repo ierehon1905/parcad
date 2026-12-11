@@ -24,6 +24,7 @@ pub mod bodies;
 pub mod finish;
 pub mod drawing;
 pub mod host;
+pub mod mirror;
 #[cfg(feature = "kernel")]
 pub mod motion;
 pub mod packet;

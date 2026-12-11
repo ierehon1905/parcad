@@ -1,0 +1,30 @@
+{
+  "name": "unmirrored-screw-pair",
+  "script": "eval/scripts/unmirrored-screw-pair.js",
+  "why": "A lid on four alike screws, two of them where the lid's own mirror would not put them: the left front screw 16 mm further back and 2.2 mm nearer the middle than the right one's image, as a screw moved round something inside is. Every number a reply carried was green on a part like this, and nothing said a word about it. The reply now names the pair, the plane the other holes mirror about and how far the second stands from the first's mirror place (`symmetry.unmirrored`), flagged until the script's brief says it is meant. This case holds the sentence; every other case in the corpus holds that it has none.",
+  "brep": {
+    "size": [
+      72.0,
+      100.0,
+      3.0
+    ],
+    "volume_mm3": 21108.92,
+    "area_mm2": 15209.069,
+    "triangles": 2668,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 7047.225,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 30,
+    "edges": 140,
+    "curves": 58,
+    "tangent_curves": 16,
+    "requires": [
+      "section-curves"
+    ],
+    "unmirrored": [
+      "2 of the 4 alike holes Ø3.4 along z have no mirror partner about x = 0, where 4 other pairs of round faces mirror: one at [-28.8, 18.0, -0.2] and one at [31.0, 2.0, -0.2], which is 2.2 mm along x and 16 mm along y from the first's mirror place"
+    ]
+  }
+}

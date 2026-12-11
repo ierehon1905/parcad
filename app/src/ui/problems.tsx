@@ -251,8 +251,32 @@ function failures(snapshot: Snapshot): Problem[] {
   return out;
 }
 
-/** What may not print as drawn. */
+/** What may not print as drawn, then what stands unmirrored with no word that it is meant. */
 function findings(snapshot: Snapshot): Problem[] {
+  return [...printFindings(snapshot), ...unmirrored(snapshot)];
+}
+
+/** Alike round faces left without a mirror partner; none once the script's brief says they are meant. */
+function unmirrored(snapshot: Snapshot): Problem[] {
+  const symmetry = snapshot.symmetry;
+  if (!symmetry || symmetry.stated !== undefined) return [];
+  const named = snapshot.named_bodies !== undefined;
+  return symmetry.unmirrored.map((pair, i) => ({
+    key: `unmirrored/${i}`,
+    tone: "note",
+    bodies: named && pair.body ? [pair.body] : [],
+    faces: pair.faces,
+    text: (
+      <>
+        {pair.alike === 2 ? "The two" : `Two of the ${pair.alike}`} {pair.holes ? "holes" : "round faces"}{" "}
+        <Strong>Ø{pair.diameters_mm.map((d) => fmt(d)).join(" and Ø")}</Strong> are not mirrored
+        {named && pair.body ? ` in ${pair.body}` : ""}
+      </>
+    ),
+  }));
+}
+
+function printFindings(snapshot: Snapshot): Problem[] {
   const named = snapshot.named_bodies !== undefined;
   return (snapshot.print_check?.flagged ?? []).map((f, i) => ({
     key: `finding/${f.kind}/${i}`,

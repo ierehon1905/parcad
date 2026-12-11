@@ -955,6 +955,34 @@ pub struct TreatmentEdges {
     pub before_cuts: Vec<usize>,
 }
 
+/// Two alike holes or posts of one body that stand where its own mirror
+/// would not put them, read off its measured faces: what counts is in
+/// `mirror.rs`; whether it was meant is the reader's to say.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Unmirrored {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// The round faces at each of the two places, by diameter, mm, least
+    /// first: a counterbored hole has two.
+    pub diameters_mm: Vec<f64>,
+    /// The axis the round faces turn about.
+    pub axis: [f64; 3],
+    /// How many round faces of the body are like these: one diameter, axis and area.
+    pub alike: usize,
+    /// The mirror the rest stand across: square to x (0), y (1) or z (2), at this coordinate, mm.
+    pub about: usize,
+    pub at_mm: f64,
+    /// How many pairs of the body's alike round faces stand exactly across it.
+    pub mirrored_pairs: usize,
+    /// The two places, the one on the low side of the mirror first.
+    pub places: [[f64; 3]; 2],
+    /// Both places are round holes, by their rims; a post or a notched wall is not.
+    #[serde(default)]
+    pub holes: bool,
+    /// The round faces there, in the part's face numbers.
+    pub faces: Vec<u32>,
+}
+
 /// One place where a body's edge finish is not carried through, measured on
 /// the built solid: like edges that are not finished alike, or a blend that
 /// ends where its outline goes on. What counts is in `finish.rs`; whether it
@@ -1357,6 +1385,10 @@ pub struct Success {
     /// bought bodies and surfaces left out. Empty is the common case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uneven_finish: Vec<UnevenFinish>,
+    /// Pairs of alike holes or posts that stand unmirrored on a body whose
+    /// others mirror; the same bodies as `uneven_finish`. Empty is the common case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmirrored: Vec<Unmirrored>,
     /// The same bodies' corners, counted: all zero from a worker older than
     /// the field and for a part drawn before it is measured.
     #[serde(default)]
