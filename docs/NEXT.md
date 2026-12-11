@@ -656,10 +656,21 @@ docs/PERCEPTION.md §38.
   neither is a part whose mirror is turned.
 - **One body at a time.** A screw whose hole in the lid is not over its post
   in the base is two bodies disagreeing, which no rule here reads.
+- **Two holes on one line across the mirror are passed.** An 80 mm plate
+  with four rounded corners and two countersunk holes on its centre line, at
+  x = -28 and x = 10, gets no verdict; the same two at y = 5 and y = -3 are
+  flagged. A pair level with each other has a mirror of its own (x = -9
+  there), which is how two holes centred on a boss off to one side stay
+  silent. Passing it only where something else mirrors about that plane
+  would catch the plate; how many corpus parts that flags is the measurement
+  to make first.
 - **The model that drew the pair was not measured.** The field case is a
   review of somebody else's part. Whether a model that has just moved a
   screw for a reason of its own tells the user, or writes the brief line
-  itself to clear the flag, is the case still to write.
+  itself to clear the flag, is the case still to write. One run on record:
+  asked for two holes at stated places, a model answered the flag by writing
+  `asymmetric: "… as the request states"`, the request's places in its own
+  words and no reason, since the user gave none.
 - **The window says a pair is flagged and not why it might be meant.** The
   line lights the two holes; the mirror place they left is not drawn.
 
