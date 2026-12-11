@@ -182,7 +182,7 @@ const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
 const EFFECTIVE = "10 November 2026";
-const PRIVACY_EFFECTIVE = "8 December 2026";
+const PRIVACY_EFFECTIVE = "12 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -212,13 +212,13 @@ ${
     : ""
 }<li><strong>Usage against your limits</strong>: build time and exports per day and month, while your account exists.</li>
 <li><strong>Network data</strong>: our network provider processes your IP address to deliver traffic and stop attacks. Our server does not log it. Its logs record start-up, errors and maintenance, with an account id at most, and are rotated out as they grow.</li>
-<li><strong>Statistics</strong>: we count daily totals of tool calls, builds, failures, calls a limit refused, and new and active accounts: active accounts also by the AI client they used (such as ChatGPT or Claude) and by how long they have had their account, and new accounts by the way they signed in and by their answer to "Where did you hear about ParCAD?", which you may skip${
+<li><strong>Statistics</strong>: we count daily totals of how the service is used, such as tool calls, builds and their failures, calls a limit refused, new and active accounts, which AI client accounts used (such as ChatGPT or Claude), how long accounts have existed, how new accounts signed in, and the answers to the optional question "Where did you hear about ParCAD?"${
   assistant !== "none" ? ", and of the built-in assistant's requests: how many accounts made one, how many ended in a saved part, how many accounts used up their week's allowance, how many requests were refused and why, and what the model use cost by provider" : ""
-}. They keep no IP address, account id or per-person record, and read nothing from your device.</li>
+}. Each total is a number for one day under a name from a fixed list. None holds an IP address, email address, account id, anything you wrote or any per-person record, none is combined with data that could identify you, and none reads anything from your device. Totals are added and dropped as the service changes, always within these limits; anything beyond them is a change to this notice (see Changes).</li>
 </ul>
 <p>Your parts hold whatever you or your AI client put in them, so keep other people's personal data and your own secrets out of them. We look inside a part only to run the service, to deal with abuse or a legal demand, or when you ask us to.</p>
 <h2>Why</h2>
-<p>To provide the service you signed up for: your account, your parts and their limits (GDPR Art. 6(1)(b)). And our legitimate interest in keeping it secure and in knowing whether it works: logs, abuse limits and statistics (Art. 6(1)(f)). An account needs an email address.</p>
+<p>To provide the service you signed up for: your account, your parts and their limits (GDPR Art. 6(1)(b)). And our legitimate interest in keeping it secure and in knowing whether it works, how people use it and how they find it: logs, abuse limits and statistics (Art. 6(1)(f)). An account needs an email address.</p>
 <h2>Cookies</h2>
 <p>Signing in sets two short cookies, one after the other, each gone within 10 minutes, that hold one sign-in together. They are strictly necessary, so they need no consent. There are no other cookies, and these pages load nothing from other sites.</p>
 <h2>Who else handles it</h2>
