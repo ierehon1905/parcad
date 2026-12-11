@@ -49,7 +49,8 @@ describe("the language the editor compiles", () => {
     // its types — which is how `strictNullChecks` came to be on: without it a
     // `??` whose left side cannot be null keeps the right side in the type.
     expect(analyzer.languageProblems()).toEqual([]);
-  });
+    // The first call type-checks all of dsl.ts cold: about 1 s alone, past bun's 5 s under the pre-push gate's three lanes.
+  }, 30_000);
 });
 
 describe("the seed parts", () => {
