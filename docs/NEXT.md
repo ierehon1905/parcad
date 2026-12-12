@@ -699,10 +699,19 @@ thickness, and nothing joins them into "this cracks".
     4 %), that this filament's limit is unknown, one question for the user
     (which filament, or has a test print settled it) and the ways out (a
     slit, a looser hole, a three-hole coupon).
-  - The script stating the user's word settles it: `brief({ material })` with
-    a filament in the sourced table turns the sentence into a pass or a
-    measured flag naming its source; the user saying a test print settled it
+  - The script stating the user's word settles it, and no material table is
+    kept: filaments outlive any table (carbon-filled, TPU, whatever ships
+    next). The model states the number with its source, e.g. `brief({
+    material: { name, strainAtYieldPct | strainAtBreakPct, source } })`, and
+    ParCAD applies the plastics makers' rules to it (about 70 % of yield for
+    one assembly, half of break where there is no yield), quoting the number
+    as stated with its source, never as measured. The note asks for that
+    exact number and its datasheet, since a model told to look things up
+    came back with rules of thumb. The user saying a test print settled it
     silences it. A model's own `why` on a check does not.
+  - An elastomer (a stated limit in the hundreds of percent) never trips the
+    stretch; what it loses is grip over time, which nothing here measures,
+    so the note does not judge hold.
   - Nothing joins the server instructions or the tool list; a `gotchas` entry
     in `read_docs` carries the detail.
   - Measured before and after on the dowel and bearing requests: the note
