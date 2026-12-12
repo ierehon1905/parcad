@@ -50,6 +50,10 @@ name = "pose_cost"
 required-features = ["kernel"]
 
 [[example]]
+name = "press_fits"
+required-features = ["kernel"]
+
+[[example]]
 name = "shell_corners"
 required-features = ["kernel"]
 
