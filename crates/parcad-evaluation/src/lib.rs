@@ -782,6 +782,11 @@ pub struct BodyFit {
     /// this much. `bodies: [a, b]` measures it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clearance_at_least_mm: Option<f64>,
+    /// The seat a round body sunk into the other's bore makes, which only
+    /// [`PressFitReport`] reads and says.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub press_fit: Option<parcad_occt::PressFit>,
 }
 
 /// How many of the nearest clear pairs a snapshot measures exactly, of the
@@ -820,6 +825,7 @@ impl From<&parcad_occt::BodyFit> for BodyFit {
             gap_at_mm: f.gap_at_mm.map(|[a, b]| [round_point(a), round_point(b)]),
             // Down, so the figure stays a lower bound.
             clearance_at_least_mm: f.clearance_at_least_mm.map(|mm| (mm * 1e3).floor() / 1e3),
+            press_fit: f.press_fit.clone(),
         }
     }
 }
@@ -1260,6 +1266,7 @@ pub fn describe(
         verdicts: Verdicts {
             form: FormReport::of(s.edge_finish),
             symmetry: SymmetryReport::of(&s.unmirrored, doc.brief.as_ref().and_then(|brief| brief.asymmetric.as_deref())),
+            press_fit: PressFitReport::of_bodies(doc.brief.as_ref(), &named_bodies, &between_bodies),
             ..Verdicts::default()
         },
         units: report.units.clone(),

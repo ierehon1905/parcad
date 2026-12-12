@@ -40,6 +40,30 @@ pub struct PressFitReport {
 }
 
 impl PressFitReport {
+    /// The report for a build's bodies and pairs: a bore counts when its body
+    /// is printed, and the pin is printed too unless it is bought, made from
+    /// a sheet, or a reference.
+    pub fn of_bodies(brief: Option<&Brief>, bodies: &[crate::BodyReport], pairs: &[crate::BodyFit]) -> Option<Self> {
+        let printed = |name: &str| {
+            bodies.iter().find(|b| b.name == name).is_some_and(|b| !b.reference && b.made.is_none() && b.bought.is_none())
+        };
+        let rings: Vec<PressRing> = pairs
+            .iter()
+            .filter_map(|pair| pair.press_fit.as_ref())
+            .filter(|seat| printed(&seat.hole))
+            .map(|seat| PressRing {
+                hole: seat.hole.clone(),
+                pin: seat.pin.clone(),
+                bore_radius_mm: seat.bore_radius_mm,
+                interference_mm: seat.interference_mm,
+                ring_closed: seat.ring_closed,
+                axis_along_print: seat.axis_along_print,
+                pin_printed: printed(&seat.pin),
+            })
+            .collect();
+        Self::of(&rings, brief)
+    }
+
     /// None when no bore is stretched past its limit, or the user has said a
     /// test print settled the fits.
     pub fn of(rings: &[PressRing], brief: Option<&Brief>) -> Option<Self> {
@@ -110,8 +134,9 @@ fn note(ring: &PressRing, brief: Option<&Brief>) -> Option<String> {
         );
     }
     out += &format!(
-        " Or offer a slit from the bore to the edge, a bore of Ø{:.2} or more, or a test coupon; \
+        " {} a slit from the bore to the edge, a bore of Ø{:.2} or more, or a test coupon; \
          fitsTestPrinted: true once a print settles it.",
+        if ask.is_empty() { "Offer" } else { "Or offer" },
         loosest_bore(ring, threshold, smaller.unwrap_or(0.0))
     );
     Some(out)
@@ -188,7 +213,7 @@ mod tests {
         assert!(note.contains("With holes printing 0.15 mm small, as stated, the bore stretches 7.3 %"), "{note}");
         assert!(note.contains("over the 2.0 % limit: 70 % of the 2.9 % strain at yield stated for Prusament PLA"), "{note}");
         assert!(note.contains("(https://prusament.com/tds)"), "{note}");
-        assert!(!note.contains("Ask the user"), "nothing left to ask: {note}");
+        assert!(!note.contains("Ask the user") && note.contains(" Offer a slit"), "nothing left to ask: {note}");
         assert!(note.contains("a bore of Ø5.06 or more"), "{note}");
     }
 

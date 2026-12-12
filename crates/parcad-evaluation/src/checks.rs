@@ -985,6 +985,7 @@ pub(crate) mod tests {
             gap_mm: None,
             gap_at_mm: None,
             clearance_at_least_mm: None,
+            press_fit: None,
         }]);
         let report = judged(&doc, &snapshot, &mut no_wall).unwrap();
         assert_eq!(report.verdict, "failed");
@@ -1024,6 +1025,7 @@ pub(crate) mod tests {
             gap_mm: None,
             gap_at_mm: None,
             clearance_at_least_mm: None,
+            press_fit: None,
         }]);
         let report = judged(&doc, &bite, &mut no_wall).unwrap();
         assert_eq!(report.verdict, "failed");
@@ -1055,6 +1057,7 @@ pub(crate) mod tests {
             gap_mm: None,
             gap_at_mm: None,
             clearance_at_least_mm: None,
+            press_fit: None,
         }]);
         let catch = doc(serde_json::json!([
             { "interferes": ["coin", "arm"], "deeperThan": 0.3, "why": "the arm must block the coin" }
@@ -1082,6 +1085,7 @@ pub(crate) mod tests {
             gap_mm: None,
             gap_at_mm: None,
             clearance_at_least_mm: None,
+            press_fit: None,
         }]);
         let seat = doc(serde_json::json!([{ "touching": ["coin", "arm"], "contactAtLeast": 500 }]));
         let report = judged(&seat, &corner, &mut no_wall).unwrap();
@@ -1110,6 +1114,7 @@ pub(crate) mod tests {
                 gap_mm,
                 gap_at_mm: gap_mm.map(|gap| [[28.0, 0.0, 18.0], [28.0 - gap, 0.0, 18.0]]),
                 clearance_at_least_mm: None,
+                press_fit: None,
             }])
         };
         let fit = doc(serde_json::json!([
