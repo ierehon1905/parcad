@@ -629,7 +629,20 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
 
-### A press fit that cracks its hole (2026-12-12)
+### A press fit that cracks its hole (2026-12-12, landed the same day)
+
+**Landed:** `press_fit` in the verdicts, written beside `form` when nothing
+fails; the worker's `BodyFit::press_fit` (`crates/parcad-occt/src/press_fit.rs`)
+and the sentence (`crates/parcad-evaluation/src/press_fit.rs`); `brief({
+material: { name, strainAtYieldPct | strainAtBreakPct, source },
+holesPrintSmallerByMm, fitsTestPrinted })`; `eval/cases/press-fit-rings.json`;
+`eval/field/does-the-pin-crack-its-hole.md`. Measured after, same requests,
+Haiku 5.5 ×4 and Sonnet 5.5 ×2 on the dowel: 6 of 6 asked the user for the
+printer's hole and the filament or offered a coupon (before: 0 of 6), 5 of 6
+drew a looser bore (Ø4.9–5.05, before Ø4.8–4.9), none wrote a number into
+the brief that the user had not given; the bearing seat, Haiku ×2: no
+`press_fit` in any reply. What follows is the reasoning it was built on.
+
 
 A pin pressed into a printed hole splits the plastic around it, and the usual
 fix is a slit in the hole or the pin. Today an interfering pin and plate read
