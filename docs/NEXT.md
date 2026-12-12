@@ -686,6 +686,28 @@ thickness, and nothing joins them into "this cracks".
     the source named in the reply (a small table of datasheet values, or the
     user's filament); states the printer's shrink as a range until a coupon
     gives the number. The same strain limit serves a snap-fit cantilever.
+- **Shape: a side note, never a door** (decided 2026-12-12). Press fits are
+  niche, so the reply says nothing until the geometry itself is one:
+  - It exists only for a round body sunk coaxially into a *printed* body's
+    hole: a bought or reference pin in a printed plate. Two bought or sheet
+    bodies, a printed pin in a bought hole, a part with no interference: no
+    line, ever. A bought body is still never judged itself.
+  - Below the lowest stretch any datasheet allows (1.65 %), it is silent: a
+    608 seat at Ø21.8 (0.9 %) never hears of it.
+  - Above it, one sentence beside `form`, written like it only when nothing
+    fails: the measured fit (Ø4.8 on Ø5, 0.1 mm a side, the bore stretches
+    4 %), that this filament's limit is unknown, one question for the user
+    (which filament, or has a test print settled it) and the ways out (a
+    slit, a looser hole, a three-hole coupon).
+  - The script stating the user's word settles it: `brief({ material })` with
+    a filament in the sourced table turns the sentence into a pass or a
+    measured flag naming its source; the user saying a test print settled it
+    silences it. A model's own `why` on a check does not.
+  - Nothing joins the server instructions or the tool list; a `gotchas` entry
+    in `read_docs` carries the detail.
+  - Measured before and after on the dowel and bearing requests: the note
+    must move the dowel's hole, slit or question, and leave the bearing's
+    reply byte-identical.
 - **The field runner loads the user's global `CLAUDE.md`.** Running from the
   run's own directory keeps a checkout's file out, not `~/.claude/CLAUDE.md`:
   one trial above answered a rule from it. `--setting-sources project` keeps
