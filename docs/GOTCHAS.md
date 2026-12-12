@@ -1633,6 +1633,23 @@ redefinition of parameter name`, and a coin-holder session read that as a
 mystery — proved by compiling the script without each name
 (`__parcadShadowedBuiltins` in `dsl.ts`, docs/DSL_GAPS.md §7).
 
+### A press fit is drawn 0.1 mm a side whatever its size
+
+Models draw a pin pressed into a printed hole by one absolute rule, 0.05 to
+0.1 mm a side, so a Ø5 dowel in a Ø4.8 bore stretches the bore's edge 4 %
+(δ/r), past what most filaments take once, while a bearing seat at the
+same 0.1 mm stretches under 1 %. A printer also makes holes smaller than
+drawn, by 0.12 to 0.5 mm on desktop machines, which only the user's own
+printer can say. `press_fit` in the verdicts says this for a closed bore
+in a printed body past 1.65 % (the lowest strain any datasheet read
+allows): ask the user how much smaller their holes print and which
+filament it is, with the datasheet's strain and its URL, and write them as
+`brief({ holesPrintSmallerByMm, material: { name, strainAtYieldPct, source
+} })`; or offer a slit from the bore to the edge (no ring, nothing to
+stretch), a looser bore, or a coupon of three bores. `fitsTestPrinted:
+true` is the user's word that a print settled it. Never invent the
+strain: the note quotes it as stated, with its source.
+
 ### `offset_surface` lies
 
 It returns valid-looking wrong answers rather than failing:
