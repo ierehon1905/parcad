@@ -220,8 +220,8 @@ pub fn check_checks(graph: &serde_json::Value) -> Result<(), String> {
                 2.0 * r
             ));
         }
-        if let Err(error) = serde_json::from_value::<Check>(check.clone()) {
-            return Err(format!("{at} could not be read: {error}."));
+        if let Err(why) = read::<Check>(check) {
+            return Err(format!("{at} could not be read: {why}."));
         }
     }
     Ok(())
@@ -255,8 +255,8 @@ pub fn check_mechanism(graph: &serde_json::Value) -> Result<(), String> {
             }
         }
     }
-    if let Err(error) = serde_json::from_value::<Mechanism>(mechanism.clone()) {
-        return Err(format!("the mechanism could not be read: {error}; this host reads {form}."));
+    if let Err(why) = read::<Mechanism>(mechanism) {
+        return Err(format!("the mechanism could not be read: {why}; this host reads {form}."));
     }
     Ok(())
 }
@@ -294,8 +294,8 @@ pub fn check_brief(graph: &serde_json::Value) -> Result<(), String> {
             if_newer()
         ));
     }
-    if let Err(error) = serde_json::from_value::<Brief>(brief.clone()) {
-        return Err(format!("the brief could not be read: {error}."));
+    if let Err(why) = read::<Brief>(brief) {
+        return Err(format!("the brief could not be read: {why}."));
     }
     Ok(())
 }
@@ -456,6 +456,70 @@ fn kind_of(value: &serde_json::Value) -> &'static str {
     }
 }
 
+/// Read `value` as a `T`, or say which field could not be read and why. A
+/// null where a number goes is how a model leaves an axis open, and what a
+/// script's NaN or undefined becomes, so it gets its list back with the
+/// number to write marked.
+fn read<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Result<T, String> {
+    use serde_json::Value::{Array, Null};
+    use serde_path_to_error::Segment;
+    const ARRIVES: &str = "a script's NaN or undefined arrives here as null";
+    serde_path_to_error::deserialize(value.clone()).map_err(|error| {
+        let segments: Vec<&Segment> = error.path().iter().collect();
+        let find = |segments: &[&Segment]| {
+            segments.iter().try_fold(value, |at, segment| match segment {
+                Segment::Seq { index } => at.get(*index),
+                Segment::Map { key } => at.get(key.as_str()),
+                Segment::Enum { .. } | Segment::Unknown => None,
+            })
+        };
+        let field = field_at(&segments);
+        let around = match segments.split_last() {
+            Some((Segment::Seq { .. }, outer)) => find(outer).map(|list| (list, field_at(outer))),
+            _ => None,
+        };
+        let (items, list) = match (find(&segments), around) {
+            (Some(Array(items)), _) if items.contains(&Null) => (items, field),
+            (Some(Null), Some((Array(items), list))) => (items, list),
+            (Some(Null), _) => return format!("{field} is null where a number goes: write the number you mean; {ARRIVES}"),
+            _ if segments.is_empty() => return error.inner().to_string(),
+            _ => return format!("{field}: {}", error.inner()),
+        };
+        let name = |index: usize| match items.len() {
+            3 => ["x", "y", "z"][index].to_string(),
+            _ => format!("n{}", index + 1),
+        };
+        let open: Vec<String> = items.iter().enumerate().filter(|(_, item)| item.is_null()).map(|(i, _)| name(i)).collect();
+        let open = open.join(" and ");
+        let written: Vec<String> =
+            items.iter().enumerate().map(|(i, item)| if item.is_null() { name(i) } else { item.to_string() }).collect();
+        format!(
+            "{list} has null for {open}: write [{}] with the {open} you mean. Each number in it is held, so none can be \
+             left open; {ARRIVES}",
+            written.join(", ")
+        )
+    })
+}
+
+/// A field as a script names it: `size.is`, `holes.at[0]`.
+fn field_at(segments: &[&serde_path_to_error::Segment]) -> String {
+    use serde_path_to_error::Segment;
+    let mut field = String::new();
+    for segment in segments {
+        match segment {
+            Segment::Seq { index } => field.push_str(&format!("[{index}]")),
+            Segment::Map { key } | Segment::Enum { variant: key } => {
+                if !field.is_empty() {
+                    field.push('.');
+                }
+                field.push_str(key);
+            }
+            Segment::Unknown => field.push_str(if field.is_empty() { "?" } else { ".?" }),
+        }
+    }
+    field
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,6 +669,29 @@ mod tests {
         let doc = parse_doc(graph(json!({ "clear": ["top", "stack"] }))).unwrap();
         let err = doc.topo_order().unwrap_err().to_string();
         assert!(err.contains("names a body \"stack\" the part does not return"), "{err}");
+    }
+
+    #[test]
+    fn a_null_where_a_number_goes_is_refused_with_the_list_to_write() {
+        let graph = |check: serde_json::Value| {
+            json!({ "units": "mm", "root": 0, "checks": [check], "nodes": [{ "op": "sphere", "r": 1 }] })
+        };
+        // How a model leaves an axis open; told only "invalid type: null", it dropped its checks instead.
+        assert_eq!(
+            refusal(graph(json!({ "size": { "is": [250, 140, null] } }))),
+            "check 1 could not be read: size.is has null for z: write [250, 140, z] with the z you mean. Each number \
+             in it is held, so none can be left open; a script's NaN or undefined arrives here as null."
+        );
+        let message = refusal(graph(json!({ "holes": { "diameter": 6, "at": [[10, null]] } })));
+        assert!(message.starts_with("check 1 could not be read: holes.at[0] has null for n2: write [10, n2] with"), "{message}");
+        let message = refusal(graph(json!({ "wall": { "min": null } })));
+        assert!(message.starts_with("check 1 could not be read: wall.min is null where a number goes"), "{message}");
+        let brief = json!({ "units": "mm", "root": 0, "brief": { "envelope": [256, null, null] }, "nodes": [{ "op": "sphere", "r": 1 }] });
+        let message = refusal(brief);
+        assert!(message.starts_with("the brief could not be read: envelope has null for y and z: write [256, y, z]"), "{message}");
+        // Any other field that cannot be read is named as well.
+        let message = refusal(graph(json!({ "wall": { "min": "thick" } })));
+        assert!(message.starts_with("check 1 could not be read: wall.min: invalid type: string"), "{message}");
     }
 
     #[test]
