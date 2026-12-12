@@ -38,9 +38,18 @@ pub struct Brief {
     /// The machine it is for, which narrows `prints_on` to one bed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printer: Option<String>,
-    /// The filament it is for.
+    /// The filament it is for: a name, or a name with the strain its
+    /// datasheet states and where that number is from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub material: Option<String>,
+    pub material: Option<Material>,
+    /// How much smaller than drawn the user's printer makes a hole, on the
+    /// diameter, mm: their word, from a test coupon or their slicer. Negative
+    /// when holes print larger.
+    #[serde(default, rename = "holesPrintSmallerByMm", skip_serializing_if = "Option::is_none")]
+    pub holes_print_smaller_by_mm: Option<f64>,
+    /// The user's word that a test print has settled the part's press fits.
+    #[serde(default, rename = "fitsTestPrinted", skip_serializing_if = "Option::is_none")]
+    pub fits_test_printed: Option<bool>,
     /// The angle from the bed the user's printer prints without support,
     /// degrees: 0 a flat ceiling, 90 a vertical wall, and a face under
     /// it is overhang. The user's word about their printer; absent, the
@@ -52,6 +61,81 @@ pub struct Brief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asymmetric: Option<String>,
 }
+
+/// A brief's filament: its name alone, or its name with one strain its
+/// datasheet states and the source of that number.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Material {
+    Named(String),
+    Stated(StatedMaterial),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatedMaterial {
+    pub name: String,
+    #[serde(default, rename = "strainAtYieldPct", skip_serializing_if = "Option::is_none")]
+    pub strain_at_yield_pct: Option<f64>,
+    #[serde(default, rename = "strainAtBreakPct", skip_serializing_if = "Option::is_none")]
+    pub strain_at_break_pct: Option<f64>,
+    /// Where the number is from: a datasheet's URL, or the user's own test.
+    pub source: String,
+}
+
+/// The most a printed hole may be stretched once, from a stated strain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StrainLimit {
+    pub pct: f64,
+    /// The stated number and the rule applied to it, as a reply says them.
+    pub from: String,
+    pub source: String,
+}
+
+/// Covestro, "Snap-Fit Joints for Plastics": an amorphous plastic joined once
+/// may be strained to about 70 % of its yield strain; one with no yield to
+/// about half its elongation at break.
+const SHARE_OF_YIELD: f64 = 0.7;
+const SHARE_OF_BREAK: f64 = 0.5;
+
+impl Material {
+    pub fn name(&self) -> &str {
+        match self {
+            Material::Named(name) => name,
+            Material::Stated(stated) => &stated.name,
+        }
+    }
+
+    pub fn strain_limit(&self) -> Option<StrainLimit> {
+        let Material::Stated(m) = self else { return None };
+        let (pct, from) = match (m.strain_at_yield_pct, m.strain_at_break_pct) {
+            (Some(y), _) => (y * SHARE_OF_YIELD, format!("70 % of the {y} % strain at yield stated for {}", m.name)),
+            (None, Some(b)) => (b * SHARE_OF_BREAK, format!("half the {b} % strain at break stated for {}", m.name)),
+            (None, None) => return None,
+        };
+        Some(StrainLimit { pct, from, source: m.source.clone() })
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let Material::Stated(m) = self else { return Ok(()) };
+        if m.name.trim().is_empty() || m.source.trim().is_empty() {
+            return Err(format!("brief material needs its name and the source of its number: {MATERIAL_RULE}"));
+        }
+        match (m.strain_at_yield_pct, m.strain_at_break_pct) {
+            (Some(_), Some(_)) | (None, None) => {
+                Err(format!("brief material states one strain, at yield or at break: {MATERIAL_RULE}"))
+            }
+            (Some(pct), None) | (None, Some(pct)) if !(pct > 0.0 && pct < 2000.0) => {
+                Err(format!("brief material's strain is a percent above 0, as its datasheet prints it, not {pct}"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// What a stated `material` takes, as a refusal says: `app/src/dsl.ts` says the same.
+pub const MATERIAL_RULE: &str = "{ name, strainAtYieldPct or strainAtBreakPct, source }, the strain in percent \
+    from the filament's datasheet and its URL, or a name alone";
 
 /// Faces under this angle from the bed are overhang when the brief
 /// states no other: the slicers' usual default, which no printer's maker
@@ -78,11 +162,22 @@ impl OverhangAngle {
 }
 
 /// Every key a brief may carry: what the envelope names when one is unknown.
-pub const KEYS: [&str; 8] = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material", "overhangFromBedDeg", "asymmetric"];
+pub const KEYS: [&str; 10] = [
+    "envelope",
+    "budgetCm3",
+    "holds",
+    "gesture",
+    "printer",
+    "material",
+    "overhangFromBedDeg",
+    "asymmetric",
+    "holesPrintSmallerByMm",
+    "fitsTestPrinted",
+];
 
 /// A key an author might write for one of [`KEYS`], and the key they meant.
 /// `app/src/dsl.ts` carries the same table for the editor's own refusal.
-pub const SYNONYMS: [(&str, &str); 26] = [
+pub const SYNONYMS: [(&str, &str); 31] = [
     ("budget", "budgetCm3"),
     ("budgetcm", "budgetCm3"),
     ("budgetmm3", "budgetCm3"),
@@ -109,6 +204,11 @@ pub const SYNONYMS: [(&str, &str); 26] = [
     ("asymmetrical", "asymmetric"),
     ("unmirrored", "asymmetric"),
     ("notmirrored", "asymmetric"),
+    ("holeshrink", "holesPrintSmallerByMm"),
+    ("holeundersize", "holesPrintSmallerByMm"),
+    ("holesundersize", "holesPrintSmallerByMm"),
+    ("fitstested", "fitsTestPrinted"),
+    ("testprinted", "fitsTestPrinted"),
 ];
 
 /// The key a written one means, if any.
@@ -145,6 +245,14 @@ impl Brief {
         if self.asymmetric.as_ref().is_some_and(|reason| reason.trim().is_empty()) {
             return Err("brief asymmetric is the user's reason an unmirrored pair is meant, in words, not an empty string".to_string());
         }
+        if let Some(material) = &self.material {
+            material.validate()?;
+        }
+        if let Some(mm) = self.holes_print_smaller_by_mm {
+            if !(mm > -1.0 && mm < 2.0) {
+                return Err(format!("brief holesPrintSmallerByMm is {HOLES_RULE}, not {mm}"));
+            }
+        }
         if self.is_empty() {
             return Err(format!(
                 "brief() was given nothing to judge the part against; its keys are {}, and \
@@ -164,6 +272,8 @@ impl Brief {
             && self.material.is_none()
             && self.overhang_from_bed_deg.is_none()
             && self.asymmetric.is_none()
+            && self.holes_print_smaller_by_mm.is_none()
+            && self.fits_test_printed.is_none()
     }
 }
 
@@ -171,6 +281,10 @@ impl Brief {
 pub const OVERHANG_FROM_RULE: &str = "the angle from the bed the user's printer prints without support, \
     above 0 and under 90: 0 is a flat ceiling, 90 a vertical wall, Bambu Studio's default is 30; a slicer \
     that measures from the vertical, as Cura's support overhang angle does, means 90 less its number";
+
+/// What `holesPrintSmallerByMm` takes: `app/src/dsl.ts` says the same.
+pub const HOLES_RULE: &str = "how much smaller than drawn the user's printer makes a hole, on the diameter, \
+    in mm, from a test coupon or their slicer's hole compensation: under 2, negative when holes print larger";
 
 /// How a part's measured size sits against an envelope.
 #[derive(Debug, Clone, Copy, PartialEq)]

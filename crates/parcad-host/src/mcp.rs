@@ -3082,7 +3082,7 @@ mod tests {
             mechanism: Vec::new(),
         };
         let door = |measuring| service::Door {
-            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, symmetry: None },
+            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, symmetry: None, press_fit: None },
             measuring,
         };
         assert_eq!(counted(door(Vec::new()).pass(None, "save_project").unwrap_err()), failed("own_checks"));

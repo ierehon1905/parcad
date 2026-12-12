@@ -18,12 +18,14 @@ pub mod brief;
 pub mod checks;
 pub mod form;
 mod symmetry;
+pub mod press_fit;
 pub mod print;
 
 pub use brief::BriefReport;
 pub use checks::{ChecksReport, FailedCheck};
 pub use form::FormReport;
 pub use symmetry::{SymmetryReport, UnmirroredPair};
+pub use press_fit::{PressFitReport, PressRing};
 pub use print::{PrintCheck, PrintFinding, Verdicts};
 
 /// One value a script reported with `note(label, value)`.

@@ -183,7 +183,7 @@ pub fn judge(brief: &Brief, size: [f64; 3], volume_mm3: Option<f64>, prints_on: 
         printer,
         holds: brief.holds.clone(),
         gesture: brief.gesture.clone(),
-        material: brief.material.clone(),
+        material: brief.material.as_ref().map(|m| m.name().to_string()),
     }
 }
 

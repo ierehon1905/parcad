@@ -255,16 +255,15 @@ export function __parcadTreatmentSource<T>(source: SourceLocation, run: () => T)
  * What this part is for: the requirement every build is judged against. It
  * never refuses a save.
  *
- * - `envelope` is `[x, y, z]` in mm, judged in the best of the six axis
- *   orientations.
+ * - `envelope` is `[x, y, z]` in mm, judged in the best of six orientations.
  * - `budgetCm3` is plastic in cm³; `printer` is a bed name from `BEDS`.
- * - `overhangFromBedDeg` is the angle from the bed the user says their
- *   printer prints without support (0 a flat ceiling, 90 a vertical wall);
- *   faces under it are overhang, 45 without it.
- * - `asymmetric` is the user's reason an unmirrored pair of holes is meant.
- * - Both are the user's word, never written to clear a flag.
- * - `holds`, `gesture` and `material` are prose, echoed and never judged.
- * - Call it once, anywhere in the script.
+ * - `overhangFromBedDeg`: the angle from the bed the user's printer prints
+ *   without support, 45 without it.
+ * - `asymmetric`: the user's reason an unmirrored pair of holes is meant.
+ * - `material`: a name, or `{ name, strainAtYieldPct | strainAtBreakPct,
+ *   source }` from its datasheet; press fits are judged against it.
+ * - `holesPrintSmallerByMm` (on the diameter), `fitsTestPrinted: true`.
+ * - All are the user's word, never written to clear a flag.
  *
  * @example
  *     brief({ envelope: [95, 70, 16], budgetCm3: 12, holds: ["3 × 2€"] });
@@ -317,10 +316,18 @@ export function brief(declared: Brief): void {
   if (declared.asymmetric !== undefined && !(typeof declared.asymmetric === "string" && declared.asymmetric.trim() !== "")) {
     throw new Error(`brief() asymmetric is the user's reason an unmirrored pair is meant, in words; got ${describeArgument(declared.asymmetric)}`);
   }
-  for (const key of ["gesture", "printer", "material"] as const) {
+  for (const key of ["gesture", "printer"] as const) {
     if (declared[key] !== undefined && typeof declared[key] !== "string") {
       throw new Error(`brief() ${key} is a string; got ${describeArgument(declared[key])}`);
     }
+  }
+  checkMaterial(declared.material);
+  const holes = declared.holesPrintSmallerByMm;
+  if (holes !== undefined && !(typeof holes === "number" && holes > -1 && holes < 2)) {
+    throw new Error(`brief() holesPrintSmallerByMm is ${HOLES_RULE}; got ${describeArgument(holes)}`);
+  }
+  if (declared.fitsTestPrinted !== undefined && typeof declared.fitsTestPrinted !== "boolean") {
+    throw new Error(`brief() fitsTestPrinted is true or false, the user's word; got ${describeArgument(declared.fitsTestPrinted)}`);
   }
   if (Object.keys(declared).length === 0) {
     throw new Error(
@@ -328,6 +335,22 @@ export function brief(declared: Brief): void {
     );
   }
   declaredBrief = { ...declared };
+}
+
+function checkMaterial(material: unknown): void {
+  if (material === undefined || typeof material === "string") return;
+  if (!isObject(material)) throw new Error(`brief() material is ${MATERIAL_RULE}; got ${describeArgument(material)}`);
+  const named = unknownKeys(material, ["name", "strainAtYieldPct", "strainAtBreakPct", "source"], () => undefined);
+  if (named) throw new Error(`brief() material ${named}. It is ${MATERIAL_RULE}.`);
+  if (typeof material.name !== "string" || !material.name.trim() || typeof material.source !== "string" || !material.source.trim()) {
+    throw new Error(`brief() material needs its name and the source of its number: ${MATERIAL_RULE}`);
+  }
+  const strains = [material.strainAtYieldPct, material.strainAtBreakPct].filter((v) => v !== undefined);
+  if (strains.length !== 1) throw new Error(`brief() material states one strain, at yield or at break: ${MATERIAL_RULE}`);
+  const pct = strains[0];
+  if (!(typeof pct === "number" && pct > 0 && pct < 2000)) {
+    throw new Error(`brief() material's strain is a percent above 0, as its datasheet prints it; got ${describeArgument(pct)}`);
+  }
 }
 
 /**
@@ -396,8 +419,18 @@ export interface Brief {
   gesture?: string;
   /** The machine it is for, a bed name from `BEDS`. */
   printer?: string;
-  /** The filament it is for. Prose. */
-  material?: string;
+  /**
+   * The filament it is for: a name, or the name with one strain its
+   * datasheet states and that datasheet's URL as `source`.
+   */
+  material?: string | { name: string; strainAtYieldPct?: number; strainAtBreakPct?: number; source: string };
+  /**
+   * How much smaller than drawn the user's printer makes a hole, on the
+   * diameter, mm; negative when larger. Their word, from a coupon or slicer.
+   */
+  holesPrintSmallerByMm?: number;
+  /** The user's word that a test print has settled the press fits. */
+  fitsTestPrinted?: boolean;
   /**
    * The angle from the bed the user's printer prints without support,
    * degrees: 0 a flat ceiling, 90 a vertical wall; a face under it is
@@ -411,7 +444,24 @@ export interface Brief {
   asymmetric?: string;
 }
 
-const BRIEF_KEYS = ["envelope", "budgetCm3", "holds", "gesture", "printer", "material", "overhangFromBedDeg", "asymmetric"];
+const BRIEF_KEYS = [
+  "envelope",
+  "budgetCm3",
+  "holds",
+  "gesture",
+  "printer",
+  "material",
+  "overhangFromBedDeg",
+  "asymmetric",
+  "holesPrintSmallerByMm",
+  "fitsTestPrinted",
+];
+/** What a stated `material` takes; `MATERIAL_RULE` in `parcad-core`'s brief.rs says the same. */
+const MATERIAL_RULE =
+  "{ name, strainAtYieldPct or strainAtBreakPct, source }, the strain in percent from the filament's datasheet and its URL, or a name alone";
+/** What `holesPrintSmallerByMm` takes; `HOLES_RULE` in `parcad-core`'s brief.rs says the same. */
+const HOLES_RULE =
+  "how much smaller than drawn the user's printer makes a hole, on the diameter, in mm, from a test coupon or their slicer's hole compensation: under 2, negative when holes print larger";
 /** What `overhangFromBedDeg` takes; `OVERHANG_FROM_RULE` in `parcad-core`'s brief.rs says the same. */
 const OVERHANG_FROM_RULE =
   "the angle from the bed the user's printer prints without support, above 0 and under 90: 0 is a flat ceiling, 90 a vertical wall, Bambu Studio's default is 30; a slicer that measures from the vertical, as Cura's support overhang angle does, means 90 less its number";
@@ -442,6 +492,11 @@ const BRIEF_SYNONYMS: Record<string, string> = {
   asymmetrical: "asymmetric",
   unmirrored: "asymmetric",
   notmirrored: "asymmetric",
+  holeshrink: "holesPrintSmallerByMm",
+  holeundersize: "holesPrintSmallerByMm",
+  holesundersize: "holesPrintSmallerByMm",
+  fitstested: "fitsTestPrinted",
+  testprinted: "fitsTestPrinted",
 };
 
 let declaredBrief: Brief | undefined;
