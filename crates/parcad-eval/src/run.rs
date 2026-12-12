@@ -210,6 +210,7 @@ fn expect_of(f: &parcad_occt::BodyFit) -> BetweenExpect {
         contact_mm2: f.contact_mm2,
         contact_patches: f.contact_patches,
         gap_mm: f.gap_mm,
+        press_fit: f.press_fit.as_ref().map(crate::case::PressFitExpect::of),
     }
 }
 

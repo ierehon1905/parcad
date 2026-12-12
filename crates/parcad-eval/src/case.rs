@@ -684,6 +684,55 @@ pub struct BetweenExpect {
     /// Only where they touch and two of their faces look across a gap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_mm: Option<f64>,
+    /// The round body of one sunk into a smaller round hole of the other;
+    /// only where they interfere so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press_fit: Option<PressFitExpect>,
+}
+
+/// A press fit as the kernel measured it: which body holds the bore, the
+/// two cylinders, how far they overlap along their axis, and whether the
+/// bore's body is whole round it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PressFitExpect {
+    pub hole: String,
+    pub pin: String,
+    pub bore_radius_mm: f64,
+    pub pin_radius_mm: f64,
+    pub interference_mm: f64,
+    pub length_mm: f64,
+    pub ring_closed: bool,
+    /// Absent for a bore in a body that is not printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_along_print: Option<bool>,
+    pub seats: usize,
+}
+
+impl PressFitExpect {
+    pub fn of(fit: &parcad_occt::PressFit) -> Self {
+        Self {
+            hole: fit.hole.clone(),
+            pin: fit.pin.clone(),
+            bore_radius_mm: fit.bore_radius_mm,
+            pin_radius_mm: fit.pin_radius_mm,
+            interference_mm: fit.interference_mm,
+            length_mm: fit.length_mm,
+            ring_closed: fit.ring_closed,
+            axis_along_print: fit.axis_along_print,
+            seats: fit.seats,
+        }
+    }
+
+    /// As a case records it: each length to the micron.
+    fn recorded(&self) -> Self {
+        Self {
+            bore_radius_mm: round3(self.bore_radius_mm),
+            pin_radius_mm: round3(self.pin_radius_mm),
+            interference_mm: round3(self.interference_mm),
+            length_mm: round3(self.length_mm),
+            ..self.clone()
+        }
+    }
 }
 
 /// The makers of the face whose centroid is `at`.
@@ -1130,6 +1179,31 @@ pub fn check_pairs(field: &str, want: &BTreeMap<String, BetweenExpect>, got: &BT
             (None, None) => {}
             (w, g) => out.push(Mismatch {
                 field: format!("{field}.{pair}.gap_mm"),
+                detail: format!("expected {w:?}, measured {g:?}"),
+            }),
+        }
+        match (&want.press_fit, &got.press_fit) {
+            (Some(w), Some(g)) => {
+                let field = format!("{field}.{pair}.press_fit");
+                for (name, w, g) in [
+                    ("bore_radius_mm", w.bore_radius_mm, g.bore_radius_mm),
+                    ("pin_radius_mm", w.pin_radius_mm, g.pin_radius_mm),
+                    ("interference_mm", w.interference_mm, g.interference_mm),
+                    ("length_mm", w.length_mm, g.length_mm),
+                ] {
+                    abs_check(&mut out, &format!("{field}.{name}"), w, g, tol.size_mm);
+                }
+                let stated = |fit: &PressFitExpect| (fit.hole.clone(), fit.pin.clone(), fit.ring_closed, fit.axis_along_print, fit.seats);
+                if stated(w) != stated(g) {
+                    out.push(Mismatch {
+                        field,
+                        detail: format!("expected (hole, pin, ring_closed, axis_along_print, seats) {:?}, measured {:?}", stated(w), stated(g)),
+                    });
+                }
+            }
+            (None, None) => {}
+            (w, g) => out.push(Mismatch {
+                field: format!("{field}.{pair}.press_fit"),
                 detail: format!("expected {w:?}, measured {g:?}"),
             }),
         }
@@ -1830,6 +1904,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                         contact_mm2: f.contact_mm2.map(round3),
                         contact_patches: f.contact_patches,
                         gap_mm: f.gap_mm.map(round3),
+                        press_fit: f.press_fit.as_ref().map(PressFitExpect::recorded),
                     },
                 )
             })

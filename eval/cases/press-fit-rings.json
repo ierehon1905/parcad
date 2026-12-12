@@ -1,0 +1,41 @@
+{
+  "name": "press-fit-rings",
+  "script": "eval/scripts/press-fit-rings.js",
+  "why": "An interfering pin and plate read as a depth, and the depth does not say whether the hole has to stretch. Two Ø5 dowels in Ø4.8 holes through 6 mm plates, one plate slit 0.6 mm from the hole to its edge: both pairs are `interfering` 0.1 mm deep, and press_fit holds what the pair is, read off the two exact cylinders: bore radius 2.4, pin radius 2.5, 0.1 a side over the 6 mm they share, the plate holding the bore whichever body is named first. ring_closed is the difference: the section of the whole plate square to the axis has the bore's circle as an inner wire, and the slit plate's carries it out to the outer boundary. The first tube is π·(2.5² - 2.4²)·6 = 9.236 mm³ in closed form, and the slit takes its 0.6 mm of that wall out of the second, 0.361 mm³. The plates print as drawn, so the axis runs the way they print. docs/NEXT.md, \"A press fit that cracks its hole\".",
+  "brep": {
+    "between_bodies": {
+      "plate/pin": {
+        "verdict": "interfering",
+        "interference_mm3": 9.236,
+        "depth_mm": 0.1,
+        "press_fit": {
+          "hole": "plate",
+          "pin": "pin",
+          "bore_radius_mm": 2.4,
+          "pin_radius_mm": 2.5,
+          "interference_mm": 0.1,
+          "length_mm": 6.0,
+          "ring_closed": true,
+          "axis_along_print": true,
+          "seats": 1
+        }
+      },
+      "slitPlate/slitPin": {
+        "verdict": "interfering",
+        "interference_mm3": 8.875,
+        "depth_mm": 0.1,
+        "press_fit": {
+          "hole": "slitPlate",
+          "pin": "slitPin",
+          "bore_radius_mm": 2.4,
+          "pin_radius_mm": 2.5,
+          "interference_mm": 0.1,
+          "length_mm": 6.0,
+          "ring_closed": false,
+          "axis_along_print": true,
+          "seats": 1
+        }
+      }
+    }
+  }
+}
