@@ -168,6 +168,8 @@ light_lane() {
 
   # Nothing else here compiles the browser host, where a cfg can hide a module another still names.
   emsdk="${EMSDK:-$PWD/../emsdk}"
+  # A worktree's ../ is .claude/worktrees: look beside the checkout it belongs to.
+  [ -f "$emsdk/emsdk_env.sh" ] || emsdk="${EMSDK:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/../emsdk}"
   if [ -f "$emsdk/emsdk_env.sh" ]; then
     lane_step "cargo check: the browser host, wasm32-unknown-emscripten"
     (
