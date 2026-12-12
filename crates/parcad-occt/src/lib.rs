@@ -30,6 +30,8 @@ pub mod motion;
 pub mod packet;
 #[cfg(feature = "kernel")]
 pub mod perceive;
+#[cfg(feature = "kernel")]
+pub mod press_fit;
 pub mod protocol;
 #[cfg(feature = "kernel")]
 pub mod resident;
@@ -51,7 +53,7 @@ pub use host::{
 };
 pub use protocol::{
     BodyFit, BodyKind, BodySpan, SurfaceMeasure, CurveProbe, EdgeCurve, ExactMass, Exactly, FaceProbe, FitReport, HoleMeasure, MeshFor, Pairs, PairsFitted, Perceive, Perceived,
-    PointResult, RayHitResult, RayLine, RayResult, SolidProbe, StepProbe, Success, SurfaceProbe,
+    PointResult, PressFit, RayHitResult, RayLine, RayResult, SolidProbe, StepProbe, Success, SurfaceProbe,
     TagBounds, TargetPreview, TargetVertex, ThicknessResult, ThicknessSample, ThicknessSpec, ThinKind,
     Timings, Topology, WireProbe,
 };

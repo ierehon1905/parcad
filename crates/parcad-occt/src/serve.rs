@@ -318,7 +318,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             }
         }
         let reach = ask.within_ms.map_or(Reach::All, |ms| Reach::Until(arrived + Duration::from_millis(ms)));
-        return match body_pairs(&part, &mut cache.measures, reach, &ask.known, ask.exactly.as_ref()) {
+        return match body_pairs(&part, &doc, &mut cache.measures, reach, &ask.known, ask.exactly.as_ref()) {
             Ok((between, left)) => Response::Pairs(Box::new(PairsFitted { between, left })),
             Err(refusal) => refusal,
         };
@@ -465,7 +465,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     };
     // A drawing is wanted at once, and bounds are for a reply that measures.
     let exactly = if request.drawing { None } else { request.exactly.as_ref() };
-    let (between, pairs_left) = match body_pairs(&part, &mut cache.measures, reach, &[], exactly) {
+    let (between, pairs_left) = match body_pairs(&part, &doc, &mut cache.measures, reach, &[], exactly) {
         Ok(pairs) => pairs,
         Err(refusal) => return refusal,
     };
@@ -613,6 +613,7 @@ impl Reach {
 /// of their bounds measured.
 fn body_pairs(
     part: &backend::BuiltPart,
+    doc: &parcad_core::graph::Doc,
     measures: &mut MeasureCache,
     reach: Reach,
     known: &[BodyFit],
@@ -632,6 +633,10 @@ fn body_pairs(
     }
     let pairs: Vec<(usize, usize)> = (0..bodies.len()).flat_map(|i| (i + 1..bodies.len()).map(move |j| (i, j))).collect();
     let shapes = |i: usize| (&bodies[i].0.shape, bodies[i].1);
+    let measured = |a: &str, b: &str, (fit, seat): Fitted| BodyFit {
+        press_fit: seat.map(|seat| seat.named(a, b)),
+        ..BodyFit::measured(a, b, fit)
+    };
     let mut fits = Vec::with_capacity(pairs.len());
     let mut held = Vec::with_capacity(pairs.len());
     for &(i, j) in &pairs {
@@ -641,7 +646,7 @@ fn body_pairs(
         fits.push(match host_holds {
             Some(fit) => fit.clone(),
             None => match measures.held(shapes(i), shapes(j)) {
-                Some(fit) => BodyFit::measured(a, b, fit),
+                Some(fit) => measured(a, b, fit),
                 None if outlines.is_empty() => BodyFit::bounded(a, b, 0.0),
                 None => BodyFit::bounded(a, b, measures.bound(shapes(i), shapes(j), (&outlines[i], &outlines[j]))),
             },
@@ -666,8 +671,16 @@ fn body_pairs(
             stage: format!("measuring body {a} against body {b}"),
             message: format!("{e:#}"),
         })?;
-        fits[k] = BodyFit::measured(a, b, fit);
+        fits[k] = measured(a, b, fit);
         fresh[k] = true;
+    }
+    // Read from this document each time: a pair the caller holds was measured under another's.
+    for seat in fits.iter_mut().filter_map(|fit| fit.press_fit.as_mut()) {
+        let prints = doc.bodies().and_then(|named| named.iter().find(|n| n.name == seat.hole)).filter(|n| n.printed());
+        seat.axis_along_print = prints.map(|n| {
+            let up = n.up();
+            seat.runs_along([up.x, up.y, up.z])
+        });
     }
 
     let wanted = exactly.wanted(&fits, &reference);
@@ -1028,10 +1041,13 @@ struct OverhangAsk {
     face_tags: Vec<Vec<String>>,
 }
 
+/// A pair's fit, and its press-fit seat where it has one.
+type Fitted = (FitReport, Option<crate::press_fit::Seat>);
+
 /// A pair's bound and its fit, each once something has asked for it.
 struct KeptPair {
     shapes: [Shape; 2],
-    fit: Option<FitReport>,
+    fit: Option<Fitted>,
     bound: Option<f64>,
     used: u64,
 }
@@ -1133,16 +1149,16 @@ impl MeasureCache {
     }
 
     /// The pair's fit as measured on these very shapes, if it was.
-    fn held(&mut self, first: (&Shape, &Option<String>), second: (&Shape, &Option<String>)) -> Option<FitReport> {
+    fn held(&mut self, first: (&Shape, &Option<String>), second: (&Shape, &Option<String>)) -> Option<Fitted> {
         self.kept_pair(first, second)?.fit.clone()
     }
 
     /// The pair measured, `apart` when its bound has put the two apart.
-    fn fit(&mut self, first: (&Shape, &Option<String>), second: (&Shape, &Option<String>), apart: bool) -> anyhow::Result<FitReport> {
+    fn fit(&mut self, first: (&Shape, &Option<String>), second: (&Shape, &Option<String>), apart: bool) -> anyhow::Result<Fitted> {
         if let Some(fit) = self.held(first, second) {
             return Ok(fit);
         }
-        let fit = if apart { backend::fit_apart(first.0, second.0)? } else { backend::fit_between(first.0, second.0)? };
+        let fit = if apart { (backend::fit_apart(first.0, second.0)?, None) } else { backend::fit_seated(first.0, second.0)? };
         #[cfg(test)]
         {
             self.fitted += 1;
@@ -2278,5 +2294,170 @@ mod tests {
         }
         let err = backend::check_finished(&inside_out, "part").unwrap_err().to_string();
         assert!(err.contains("the finished part is inside out"), "{err}");
+    }
+
+    /// A round body `pin` (radius, height, moved by) and a 30 x 20 x 6 plate
+    /// with a hole of `bore` through its middle, cut again by each of `slits`
+    /// (a box's size and where it is moved to), both turned `turned` degrees
+    /// about x. `plate` and `pin` are what each body's entry adds to its name.
+    fn pinned(bore: f64, pin: (f64, f64, [f64; 3]), slits: &[([f64; 3], [f64; 3])], turned: f64, plate: serde_json::Value, pin_is: serde_json::Value) -> serde_json::Value {
+        let v3 = |[x, y, z]: [f64; 3]| serde_json::json!({"x": x, "y": y, "z": z});
+        let mut nodes = vec![
+            serde_json::json!({"op":"cuboid","size":{"x":30,"y":20,"z":6}}),
+            serde_json::json!({"op":"cylinder","r":bore,"h":10}),
+        ];
+        let mut tools = vec![1];
+        for (size, at) in slits {
+            nodes.push(serde_json::json!({"op":"cuboid","size":v3(*size)}));
+            nodes.push(serde_json::json!({"op":"translate","child":nodes.len() - 1,"by":v3(*at)}));
+            tools.push(nodes.len() - 1);
+        }
+        nodes.push(serde_json::json!({"op":"difference","base":0,"tools":tools,"blend":0}));
+        nodes.push(serde_json::json!({"op":"rotate","child":nodes.len() - 1,"axis":{"x":1,"y":0,"z":0},"degrees":turned}));
+        let holed = nodes.len() - 1;
+        nodes.push(serde_json::json!({"op":"cylinder","r":pin.0,"h":pin.1}));
+        nodes.push(serde_json::json!({"op":"translate","child":nodes.len() - 1,"by":v3(pin.2)}));
+        nodes.push(serde_json::json!({"op":"rotate","child":nodes.len() - 1,"axis":{"x":1,"y":0,"z":0},"degrees":turned}));
+        let sunk = nodes.len() - 1;
+        let entry = |name: &str, child: usize, more: serde_json::Value| {
+            let mut entry = serde_json::json!({"name": name, "child": child});
+            entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            entry
+        };
+        nodes.push(serde_json::json!({"op":"bodies","bodies":[entry("plate", holed, plate), entry("pin", sunk, pin_is)]}));
+        serde_json::json!({"units":"mm","root":nodes.len() - 1,"nodes":nodes})
+    }
+
+    fn the_pair(doc: &serde_json::Value) -> serde_json::Value {
+        let between = fresh(doc)["between"].clone();
+        assert_eq!(between.as_array().map(Vec::len), Some(1), "{between}");
+        between[0].clone()
+    }
+
+    fn near(got: &serde_json::Value, want: f64) -> bool {
+        got.as_f64().is_some_and(|got| (got - want).abs() < 1e-9)
+    }
+
+    const DOWEL: (f64, f64, [f64; 3]) = (2.5, 10.0, [0.0, 0.0, 0.0]);
+    /// 0.6 wide from the hole's middle out through the plate's edge at y = 10.
+    const SLIT: ([f64; 3], [f64; 3]) = ([0.6, 12.0, 10.0], [0.0, 6.0, 0.0]);
+
+    /// A Ø5 dowel through a Ø4.8 hole: 0.1 a side, the 6 mm of the plate
+    /// long, the ring closed, and the depth the fit already measured agrees.
+    #[test]
+    fn a_dowel_in_a_smaller_hole_is_a_press_fit_with_both_cylinders_measured() {
+        let bought = serde_json::json!({"bought": "Ø5 dowel pin"});
+        let pair = the_pair(&pinned(2.4, DOWEL, &[], 0.0, serde_json::json!({}), bought.clone()));
+        let fit = &pair["press_fit"];
+        assert_eq!((pair["verdict"].as_str(), fit["hole"].as_str(), fit["pin"].as_str()), (Some("interfering"), Some("plate"), Some("pin")), "{pair}");
+        assert!(near(&fit["bore_radius_mm"], 2.4) && near(&fit["pin_radius_mm"], 2.5) && near(&fit["interference_mm"], 0.1), "{fit}");
+        assert_eq!((&fit["axis"], &fit["from_mm"], &fit["to_mm"]), (&serde_json::json!([0.0, 0.0, 1.0]), &serde_json::json!([0.0, 0.0, -3.0]), &serde_json::json!([0.0, 0.0, 3.0])), "{fit}");
+        assert!(near(&fit["length_mm"], 6.0), "{fit}");
+        assert_eq!((&fit["ring_closed"], &fit["axis_along_print"], &fit["seats"]), (&serde_json::json!(true), &serde_json::json!(true), &serde_json::json!(1)), "{fit}");
+        let depth = pair["depth_mm"].as_f64().unwrap();
+        assert!((depth - fit["interference_mm"].as_f64().unwrap()).abs() < 1e-3, "depth {depth} against {fit}");
+
+        // Which body is listed first does not decide which holds the bore.
+        let mut swapped = pinned(2.4, DOWEL, &[], 0.0, serde_json::json!({}), bought);
+        let root = swapped["root"].as_u64().unwrap() as usize;
+        swapped["nodes"][root]["bodies"].as_array_mut().unwrap().reverse();
+        let fit = the_pair(&swapped)["press_fit"].clone();
+        assert_eq!((fit["hole"].as_str(), fit["pin"].as_str(), &fit["ring_closed"]), (Some("plate"), Some("pin"), &serde_json::json!(true)), "{fit}");
+    }
+
+    /// The same plate slit 0.6 mm from the hole to its edge: the same two
+    /// cylinders, and no ring round the bore.
+    #[test]
+    fn a_slit_from_the_hole_to_the_edge_opens_the_ring() {
+        let pair = the_pair(&pinned(2.4, DOWEL, &[SLIT], 0.0, serde_json::json!({}), serde_json::json!({})));
+        let fit = &pair["press_fit"];
+        assert!(near(&fit["bore_radius_mm"], 2.4) && near(&fit["interference_mm"], 0.1), "{pair}");
+        assert_eq!(fit["ring_closed"], false, "{fit}");
+
+        // A keyway 1 mm into the wall leaves the plate whole round the hole.
+        let keyway = ([0.6, 3.4, 10.0], [0.0, 1.7, 0.0]);
+        let fit = the_pair(&pinned(2.4, DOWEL, &[keyway], 0.0, serde_json::json!({}), serde_json::json!({})))["press_fit"].clone();
+        assert_eq!(fit["ring_closed"], true, "{fit}");
+    }
+
+    /// The hole on its side: layers cross the ring. Printed up along the
+    /// hole they do not, and a body that is not printed has no way up.
+    #[test]
+    fn a_press_fit_says_whether_its_axis_runs_the_way_the_holed_body_prints() {
+        let lying = |plate: serde_json::Value| the_pair(&pinned(2.4, DOWEL, &[], 90.0, plate, serde_json::json!({})))["press_fit"].clone();
+        let as_drawn = lying(serde_json::json!({}));
+        assert!(near(&as_drawn["axis"][1], 1.0) && near(&as_drawn["length_mm"], 6.0), "{as_drawn}");
+        assert_eq!((&as_drawn["axis_along_print"], &as_drawn["ring_closed"]), (&serde_json::json!(false), &serde_json::json!(true)), "{as_drawn}");
+        let stood_up = lying(serde_json::json!({"printed_up": {"x": 0, "y": -1, "z": 0}}));
+        assert_eq!(stood_up["axis_along_print"], true, "{stood_up}");
+        let bought = lying(serde_json::json!({"bought": "a plate"}));
+        assert!(bought.get("axis_along_print").is_none(), "{bought}");
+
+        // 15° is the angle: 14° off the way up is along it, 16° is not.
+        let tilted = |degrees: f64| the_pair(&pinned(2.4, DOWEL, &[], degrees, serde_json::json!({}), serde_json::json!({})))["press_fit"]["axis_along_print"].clone();
+        assert_eq!((tilted(14.0), tilted(16.0)), (serde_json::json!(true), serde_json::json!(false)));
+    }
+
+    /// A 608 bearing, a Ø22 x 7 ring with a Ø8 bore of its own, in a Ø21.8
+    /// seat: its outer wall is the pin.
+    #[test]
+    fn a_bearing_drawn_as_a_ring_is_pressed_in_by_its_outer_wall() {
+        let doc = serde_json::json!({"units":"mm","root":6,"nodes":[
+            {"op":"cuboid","size":{"x":40,"y":40,"z":7}},
+            {"op":"cylinder","r":10.9,"h":10},
+            {"op":"difference","base":0,"tools":[1],"blend":0},
+            {"op":"cylinder","r":11,"h":7},
+            {"op":"cylinder","r":4,"h":10},
+            {"op":"difference","base":3,"tools":[4],"blend":0},
+            {"op":"bodies","bodies":[{"name":"bearing","child":5,"bought":"608 bearing"},{"name":"block","child":2}]}]});
+        let pair = the_pair(&doc);
+        let fit = &pair["press_fit"];
+        assert_eq!((fit["hole"].as_str(), fit["pin"].as_str()), (Some("block"), Some("bearing")), "{pair}");
+        assert!(near(&fit["bore_radius_mm"], 10.9) && near(&fit["pin_radius_mm"], 11.0) && near(&fit["interference_mm"], 0.1) && near(&fit["length_mm"], 7.0), "{fit}");
+        assert_eq!((&fit["ring_closed"], &fit["axis_along_print"]), (&serde_json::json!(true), &serde_json::json!(true)), "{fit}");
+        assert!((pair["depth_mm"].as_f64().unwrap() - 0.1).abs() < 1e-3, "{pair}");
+    }
+
+    /// What is refused: a pin 0.05 off the hole's axis still interferes and
+    /// is no press fit, nor is a square peg, nor a pin that clears its hole.
+    #[test]
+    fn a_pin_off_the_axis_a_square_peg_and_a_loose_pin_are_no_press_fit() {
+        let none = serde_json::json!({});
+        let off_axis = the_pair(&pinned(2.4, (2.5, 10.0, [0.05, 0.0, 0.0]), &[], 0.0, none.clone(), none.clone()));
+        assert_eq!((off_axis["verdict"].as_str(), off_axis.get("press_fit")), (Some("interfering"), None), "{off_axis}");
+
+        let mut square = pinned(2.4, DOWEL, &[], 0.0, none.clone(), none.clone());
+        let peg = square["nodes"].as_array().unwrap().iter().rposition(|node| node["op"] == "cylinder").unwrap();
+        square["nodes"][peg] = serde_json::json!({"op":"cuboid","size":{"x":4,"y":4,"z":10}});
+        let square = the_pair(&square);
+        assert_eq!((square["verdict"].as_str(), square.get("press_fit")), (Some("interfering"), None), "{square}");
+
+        let loose = the_pair(&pinned(2.4, (2.3, 10.0, [0.0, 0.0, 0.0]), &[], 0.0, none.clone(), none));
+        assert_eq!((loose["verdict"].as_str(), loose.get("press_fit")), (Some("clear"), None), "{loose}");
+    }
+
+    /// Two pins of one body in two holes of another, each 0.1 a side: the
+    /// seat reported is the smaller hole's, which that opens more for its size.
+    #[test]
+    fn of_two_seats_in_one_pair_the_bore_opened_most_is_the_one_reported() {
+        let at = |x: f64| serde_json::json!({"x": x, "y": 0, "z": 0});
+        let doc = serde_json::json!({"units":"mm","root":13,"nodes":[
+            {"op":"cuboid","size":{"x":40,"y":20,"z":6}},
+            {"op":"cylinder","r":2.4,"h":10},
+            {"op":"translate","child":1,"by":at(-10.0)},
+            {"op":"cylinder","r":3.9,"h":10},
+            {"op":"translate","child":3,"by":at(10.0)},
+            {"op":"difference","base":0,"tools":[2,4],"blend":0},
+            {"op":"cylinder","r":2.5,"h":10},
+            {"op":"translate","child":6,"by":at(-10.0)},
+            {"op":"cylinder","r":4,"h":10},
+            {"op":"translate","child":8,"by":at(10.0)},
+            {"op":"cuboid","size":{"x":30,"y":4,"z":2}},
+            {"op":"translate","child":10,"by":{"x":0,"y":0,"z":6}},
+            {"op":"union","children":[7,9,11],"blend":0},
+            {"op":"bodies","bodies":[{"name":"plate","child":5},{"name":"pins","child":12}]}]});
+        let fit = the_pair(&doc)["press_fit"].clone();
+        assert!(near(&fit["bore_radius_mm"], 2.4) && near(&fit["pin_radius_mm"], 2.5), "{fit}");
+        assert_eq!((&fit["seats"], &fit["from_mm"]), (&serde_json::json!(2), &serde_json::json!([-10.0, 0.0, -3.0])), "{fit}");
     }
 }

@@ -3388,13 +3388,19 @@ pub fn check_fit(doc: &Doc, reference: &Doc) -> Result<crate::protocol::FitRepor
 /// How two exact solids sit against each other. The measurement behind
 /// [`check_fit`], and behind the pairwise report of a part in several bodies.
 pub fn fit_between(part: &Shape, other: &Shape) -> Result<crate::protocol::FitReport> {
-    fit_measured(part, other, false)
+    Ok(fit_measured(part, other, false, false)?.0)
 }
 
 /// [`fit_between`] for two shapes [`clear_by_at_least`] has put apart: the
 /// same report, without the boolean that would find nothing shared.
 pub fn fit_apart(part: &Shape, other: &Shape) -> Result<crate::protocol::FitReport> {
-    fit_measured(part, other, true)
+    Ok(fit_measured(part, other, true, false)?.0)
+}
+
+/// [`fit_between`], and where the two interfere as a round body sunk into a
+/// round hole, that seat, read off the solid the fit already intersected.
+pub fn fit_seated(part: &Shape, other: &Shape) -> Result<(crate::protocol::FitReport, Option<crate::press_fit::Seat>)> {
+    fit_measured(part, other, false, true)
 }
 
 /// What a bound on a body's distance from another reads of it: a box that
@@ -3469,7 +3475,7 @@ pub(crate) fn box_gap((a0, a1): (DVec3, DVec3), (b0, b1): (DVec3, DVec3)) -> f64
     (b0 - a1).max(a0 - b1).max(DVec3::ZERO).length()
 }
 
-fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::protocol::FitReport> {
+fn fit_measured(part: &Shape, other: &Shape, apart: bool, seated: bool) -> Result<(crate::protocol::FitReport, Option<crate::press_fit::Seat>)> {
     let surfaces = [kind_of(part)?, kind_of(other)?];
     if surfaces.contains(&Kind::Surface) {
         // A surface has no volume to share: it is clear of the other body,
@@ -3488,7 +3494,7 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
                 _ => "touching",
             }
         };
-        return Ok(crate::protocol::FitReport {
+        let report = crate::protocol::FitReport {
             verdict: verdict.to_owned(),
             interference_mm3: 0.0,
             clearance_mm: Some(distance),
@@ -3502,7 +3508,8 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
             gap_at_mm: None,
             part_bounds: [[0.0; 3]; 2],
             reference_bounds: [[0.0; 3]; 2],
-        });
+        };
+        return Ok((report, None));
     }
 
     // Two solids whose boxes are apart share no volume, and the boolean that
@@ -3558,7 +3565,14 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
         }
         _ => (None, None),
     };
-    Ok(crate::protocol::FitReport {
+    let seat = match (&common, verdict) {
+        (Some(common), "interfering") if seated => {
+            breadcrumb("reading a press fit off the overlap");
+            crate::press_fit::seat(part, other, common)
+        }
+        _ => None,
+    };
+    let report = crate::protocol::FitReport {
         verdict: verdict.to_owned(),
         interference_mm3: interference,
         clearance_mm: clearance,
@@ -3572,7 +3586,8 @@ fn fit_measured(part: &Shape, other: &Shape, apart: bool) -> Result<crate::proto
         gap_at_mm: gap.map(|(_, on_part, on_other)| [on_part.to_array(), on_other.to_array()]),
         part_bounds: [[0.0; 3]; 2],
         reference_bounds: [[0.0; 3]; 2],
-    })
+    };
+    Ok((report, seat))
 }
 
 /// A finished part: the shape the worker meshes and exports, and when the

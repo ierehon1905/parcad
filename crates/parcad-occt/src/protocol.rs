@@ -1606,6 +1606,55 @@ pub struct BodyFit {
     /// out: certainly clear, by at least this much.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearance_at_least_mm: Option<f64>,
+    /// Present where the two interfere as a round body sunk into a round hole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press_fit: Option<PressFit>,
+}
+
+/// A round body of one of a pair sunk coaxially into a round hole of the
+/// other that is smaller than it: both walls exact cylinders on one axis,
+/// the pin's the larger, overlapping along it. Geometry only; with several
+/// such seats in one pair, the one whose bore is opened most for its size.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PressFit {
+    /// The body that holds the bore, and the one sunk into it.
+    pub hole: String,
+    pub pin: String,
+    /// Unit, along the shared axis, its largest component positive.
+    pub axis: [f64; 3],
+    /// On the axis, where the bore and the pin begin and end overlapping
+    /// along it, and how far that is. An end a slanted or curved face cuts
+    /// is read from points sampled along that cut.
+    pub from_mm: [f64; 3],
+    pub to_mm: [f64; 3],
+    pub length_mm: f64,
+    pub bore_radius_mm: f64,
+    pub pin_radius_mm: f64,
+    /// The pin's radius less the bore's: what each side of the bore gives.
+    pub interference_mm: f64,
+    /// Whether the bore's circle bounds a hole in the section of its body
+    /// square to the axis, midway along the overlap: false where a slit
+    /// carries the bore out to that section's outer boundary, and the ring
+    /// has no hoop to stretch.
+    pub ring_closed: bool,
+    /// Whether the axis runs within [`PressFit::ALONG_PRINT_DEG`] of the way
+    /// the bore's body prints up, so each layer is a ring round the bore.
+    /// Absent for a body that is not printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_along_print: Option<bool>,
+    /// How many such seats the pair has.
+    pub seats: usize,
+}
+
+impl PressFit {
+    /// The angle from the way a body prints within which an axis runs along it, degrees.
+    pub const ALONG_PRINT_DEG: f64 = 15.0;
+
+    /// Whether the axis runs within that angle of the unit direction `up`, either way along it.
+    pub fn runs_along(&self, up: [f64; 3]) -> bool {
+        let along: f64 = self.axis.iter().zip(up).map(|(a, u)| a * u).sum();
+        along.abs() >= Self::ALONG_PRINT_DEG.to_radians().cos()
+    }
 }
 
 impl BodyFit {
@@ -1626,6 +1675,7 @@ impl BodyFit {
             gap_mm: None,
             gap_at_mm: None,
             clearance_at_least_mm: Some(mm),
+            press_fit: None,
         }
     }
 
@@ -1646,6 +1696,7 @@ impl BodyFit {
             gap_mm: fit.gap_mm,
             gap_at_mm: fit.gap_at_mm,
             clearance_at_least_mm: None,
+            press_fit: None,
         }
     }
 }
