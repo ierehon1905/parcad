@@ -660,10 +660,37 @@ thickness, and nothing joins them into "this cracks".
   hole prints the 0.1–0.2 mm small the models themselves cited). Every reply
   measured the interference exactly (`depth_mm` 0.1, 0.075, 0.05) and passed;
   none slit the hole, and one in twelve said the word "crack".
+- **Opus 5.5 and the web change the number, not the reasoning.** The dowel
+  request on Opus 5.5, ×2 with no web and ×2 told to look things up: Ø4.9
+  twice (2 %), then Ø4.95 and Ø5.0, each trusting the printer to shrink the
+  hole. The web arm came back with rules of thumb and Bambu Studio's hole
+  compensation; no trial of the sixteen computed a stretch or named a
+  material limit.
+- **What has a source, and what does not** (researched 2026-12-12):
+  - *The geometry is closed form.* Bore strain δ/r is exact for a rigid pin
+    and needs no simulation; Lamé gives the pressure from E. The plastics
+    makers' annular snap-fit rule is the same quantity (Covestro, "Snap-Fit
+    Joints for Plastics": ε·d), halved when both parts give.
+  - *A limit has sources, loose ones.* Covestro's single-assembly rule: about
+    70 % of yield strain for an amorphous plastic. Prusament PLA yields at
+    2.9 % (TDS v1.1), PETG 3.5 %, ASA 3.4 %, so roughly 2–2.7 %. Break strain
+    across layers spans 1.65 % (Polymaker ASA) to 7.5 % (Bambu PLA Basic): the
+    vendors disagree fourfold on one polymer. No source measures a printed
+    ring to failure.
+  - *The printer's shrink has no table.* Measured undersize of desktop-printed
+    holes is roughly constant in absolute terms, 0.12–0.5 mm (Popescu et al.,
+    Appl. Sci. 13(1):41, 2023), so it matters most on small holes, and slicers
+    now compensate it (Bambu Studio's auto circle contour compensation). Only
+    the user's own printer, or a coupon, can say.
+  - So: ParCAD computes the stretch always; compares it to a limit only with
+    the source named in the reply (a small table of datasheet values, or the
+    user's filament); states the printer's shrink as a range until a coupon
+    gives the number. The same strain limit serves a snap-fit cantilever.
 - **The field runner loads the user's global `CLAUDE.md`.** Running from the
   run's own directory keeps a checkout's file out, not `~/.claude/CLAUDE.md`:
-  one trial above answered a rule from it. A trial wants
-  `--setting-sources` (or an empty `HOME`) so it reads only the case.
+  one trial above answered a rule from it. `--setting-sources project` keeps
+  it out (checked: asked about that rule, a trial with the flag knows nothing
+  of it), and belongs in `run_one`.
 
 ### Found asking a model for small figures (2026-12-09)
 
