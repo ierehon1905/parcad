@@ -651,9 +651,19 @@ thickness, and nothing joins them into "this cracks".
 - **The ways out are variants, each measured**: less interference, a slit
   (then the beam's bend, which is `check_flex`), crush ribs, the pin printed
   lying down (`.printedUp()` already says which way a body prints).
-- **Run the premise first.** Ask a model for a pin pressed into a plate over
-  MCP and read what interference it draws and what the reply tells it. If it
-  never draws one, this waits.
+- **The premise holds (run 2026-12-12).** Two requests over MCP, neither
+  naming cracks: a 608 bearing pressed into a block, a Ø5 steel dowel pressed
+  into a plate; Haiku 5.5 ×4 and Sonnet 5.5 ×2 each, parcad 0.0.48. All 12
+  drew a press fit, and all 12 drew it by the same absolute rule, 0.05–0.1 mm
+  a side whatever the diameter: Ø21.8 or Ø21.9 for the bearing (0.5–0.9 %
+  stretch), Ø4.8, Ø4.85 or Ø4.9 for the dowel (2–4 %, and 4–8 % once the
+  hole prints the 0.1–0.2 mm small the models themselves cited). Every reply
+  measured the interference exactly (`depth_mm` 0.1, 0.075, 0.05) and passed;
+  none slit the hole, and one in twelve said the word "crack".
+- **The field runner loads the user's global `CLAUDE.md`.** Running from the
+  run's own directory keeps a checkout's file out, not `~/.claude/CLAUDE.md`:
+  one trial above answered a rule from it. A trial wants
+  `--setting-sources` (or an empty `HOME`) so it reads only the case.
 
 ### Found asking a model for small figures (2026-12-09)
 
