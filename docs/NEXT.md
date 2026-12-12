@@ -721,6 +721,16 @@ thickness, and nothing joins them into "this cracks".
     so the note does not judge hold.
   - Nothing joins the server instructions or the tool list; a `gotchas` entry
     in `read_docs` carries the detail.
+  - How it splits. The worker measures, per pair of a printed body and a
+    round body sunk into it (geometry, so a Fable session): the shared axis,
+    the bore's radius, δ (`depth_mm` already is it), whether the printed
+    body's section through the deepest point holds the bore as an inner wire
+    (a closed ring) or opens it to the outside (a slit), and whether the
+    axis runs with the way the body prints. The evaluation crate turns that,
+    `brief`'s stated material and stated hole offset into the sentence, the
+    DSL takes the two stated numbers with their source, `read_docs` gets the
+    gotcha, a corpus case holds a closed and a slit ring, and the field
+    cases are the bearing and dowel requests above.
   - Measured before and after on the dowel and bearing requests: the note
     must move the dowel's hole, slit or question, and leave the bearing's
     reply byte-identical.
