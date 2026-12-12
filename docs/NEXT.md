@@ -686,6 +686,13 @@ thickness, and nothing joins them into "this cracks".
     the source named in the reply (a small table of datasheet values, or the
     user's filament); states the printer's shrink as a range until a coupon
     gives the number. The same strain limit serves a snap-fit cantilever.
+- **How often, measured against real complaints** (2026-12-12; the count
+  and its method are in untracked notes): about 1 in 40 complaints about a
+  printed part is a press fit, 1 in 10 of the fit complaints. Of those, too
+  tight 165, too loose 99, cracked 21. So the note leads with the hole the
+  printer makes (stated by the user, from a coupon or the slicer's hole
+  compensation, the same way as the material) and offers the coupon; the
+  crack limit is its second sentence, for the few that need it.
 - **Shape: a side note, never a door** (decided 2026-12-12). Press fits are
   niche, so the reply says nothing until the geometry itself is one:
   - It exists only for a round body sunk coaxially into a *printed* body's
