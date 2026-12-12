@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -677,6 +677,8 @@ pub struct Account {
     last_show_day: AtomicU64,
     /// The UTC day number the account began, from its folder; `u64::MAX` until known.
     since_day: AtomicU64,
+    /// A write the verdicts refused, not yet followed by one that went through; in memory only.
+    door_shut: AtomicBool,
 }
 
 /// Messages one account may send the developer in a UTC day: enough for a
@@ -711,7 +713,18 @@ impl Account {
             refused_in_a_row: AtomicU64::new(0),
             last_show_day: AtomicU64::new(0),
             since_day: AtomicU64::new(u64::MAX),
+            door_shut: AtomicBool::new(false),
         }
+    }
+
+    /// A save, edit or export was refused over a failing verdict.
+    pub fn door_shut(&self) {
+        self.door_shut.store(true, Ordering::Relaxed);
+    }
+
+    /// A write went through: whether a refused one came before it.
+    pub fn door_opened(&self) -> bool {
+        self.door_shut.swap(false, Ordering::Relaxed)
     }
 
     /// Whether a part shown at `now` is the account's first shown of its UTC day.

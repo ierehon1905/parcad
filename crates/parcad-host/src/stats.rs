@@ -70,6 +70,8 @@ pub struct Day {
     /// Refused builds that opened with the offer to tell the developer
     /// (`mcp::stuck`); send_feedback's calls say how many were taken up.
     pub stuck_offers: u64,
+    /// Saves, edits and exports that went through after the verdicts had refused the account's last one.
+    pub written_after_refusal: u64,
 }
 
 impl Day {
@@ -154,10 +156,19 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
             *day.active_by_age.entry(age.to_string()).or_default() += 1;
         });
     }
+    let Asked::Tool(tool) = asked else { return };
+    let writes = matches!(tool, "save_project" | "edit_part" | "export_part");
+    if let Outcome::Failed { cause, .. } = outcome {
+        if writes && crate::mcp::shut_by_door(cause) {
+            tenant.account.door_shut();
+        }
+    }
     if outcome != Outcome::Answered {
         return;
     }
-    let Asked::Tool(tool) = asked else { return };
+    if writes && tenant.account.door_opened() {
+        stats.change(now, |day| day.written_after_refusal += 1);
+    }
     match tool {
         "open_project" | "view_part" if tenant.account.first_show_today(now) => stats.change(now, |day| day.accounts_shown += 1),
         "evaluate_part" | "edit_part" if tenant.account.first_build_today(now) => stats.change(now, |day| day.accounts_built += 1),
@@ -385,6 +396,28 @@ mod tests {
         assert_eq!(day.accounts_by_client, BTreeMap::from([("chatgpt".to_string(), 1)]), "{day:?}");
         assert_eq!(day.active_by_age, BTreeMap::from([("days_2_7".to_string(), 1)]));
         assert_eq!((day.accounts, day.accounts_shown, day.stuck_offers), (1, 1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A write that goes through after the verdicts refused the account's
+    /// last one is counted once; one with no refusal before it is not.
+    #[test]
+    fn a_write_after_a_refused_one_is_counted_once() {
+        let dir = fresh("door");
+        let root = fresh("door-tenant");
+        let id = crate::tenant::TenantId::new("stats-test").unwrap();
+        let mut tenant = crate::tenant::Tenant::new(id, root.clone(), root.join(".exports"), crate::tenant::Mode::Local, crate::limits::Limits::local(), None);
+        tenant.stats = Some(std::sync::Arc::new(Stats::open(&dir).unwrap()));
+        let shut = Outcome::Failed { kind: "invalid_request", cause: "print_thin" };
+        record(&tenant, Asked::Tool("save_project"), Outcome::Answered, "chatgpt");
+        record(&tenant, Asked::Tool("evaluate_part"), shut, "chatgpt");
+        record(&tenant, Asked::Tool("save_project"), Outcome::Answered, "chatgpt");
+        record(&tenant, Asked::Tool("edit_part"), shut, "chatgpt");
+        record(&tenant, Asked::Tool("edit_part"), shut, "chatgpt");
+        record(&tenant, Asked::Tool("export_part"), Outcome::Answered, "chatgpt");
+        record(&tenant, Asked::Tool("export_part"), Outcome::Answered, "chatgpt");
+        assert_eq!(read_today(&dir).unwrap().written_after_refusal, 1);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&root);
     }

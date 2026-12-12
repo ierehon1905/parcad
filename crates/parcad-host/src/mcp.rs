@@ -2852,6 +2852,24 @@ fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorData>) -> sta
     stats::Outcome::Failed { kind, cause: cause_of(kind, message) }
 }
 
+/// Which verdict shut `service::Door`, read from the refusal it wrote.
+fn door_cause(message: &str) -> &'static str {
+    let own = message.contains(" of the part's own check");
+    let print = message.contains("print_check fails");
+    match (own, print) {
+        (true, true) => "checks_and_print",
+        (true, false) => "own_checks",
+        _ if message.contains("nothing prints under") => "print_thin",
+        _ if message.contains("above the bed") => "print_floating",
+        _ => "print_pieces",
+    }
+}
+
+/// Whether `cause` is one of [`door_cause`]'s.
+pub(crate) fn shut_by_door(cause: &str) -> bool {
+    matches!(cause, "checks_and_print" | "own_checks" | "print_thin" | "print_floating" | "print_pieces")
+}
+
 /// What went wrong, finer than the kind: a word from a closed set, read from
 /// a refusal this host wrote, so nothing a caller wrote reaches the totals.
 /// A script's own error, a timeout and a crash are their kind already; a
@@ -2874,7 +2892,7 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
     } else if message.contains("checks are not judged yet") {
         "not_judged"
     } else if message.contains("pass allow_failing only") {
-        "print_check"
+        door_cause(message)
     } else if message.starts_with("no project at ") || message.starts_with("nothing at ") {
         "not_found"
     } else if message.contains(" is not a project path") {
@@ -3067,7 +3085,12 @@ mod tests {
             verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, symmetry: None },
             measuring,
         };
-        assert_eq!(counted(door(Vec::new()).pass(None, "save_project").unwrap_err()), failed("print_check"));
+        assert_eq!(counted(door(Vec::new()).pass(None, "save_project").unwrap_err()), failed("own_checks"));
+        let shut = |named: &str| format!("save_project refused: {named}. Fix the part and call again. Writing it anyway is the user's decision, not yours: tell them what fails, and pass allow_failing only with the reason they give you.");
+        assert_eq!(counted(shut("print_check fails, nothing prints under 0.3 mm — 0.1 mm of material at [0, 0, 2]")), failed("print_thin"));
+        assert_eq!(counted(shut("print_check fails — 1 of the 2 pieces of base starts 3 mm above the bed")), failed("print_floating"));
+        assert_eq!(counted(shut("print_check fails — base is 2 pieces")), failed("print_pieces"));
+        assert_eq!(counted(shut("1 of the part's own check fails — size; and print_check fails — base is 2 pieces")), failed("checks_and_print"));
         let waiting = vec![parcad_evaluation::Pending { field: "checks", done: None, of: None }];
         assert_eq!(counted(door(waiting).pass(None, "export_part").unwrap_err()), failed("not_judged"));
 
