@@ -32,11 +32,12 @@ pub struct PressRing {
     pub pin_printed: bool,
 }
 
-/// The press fits a build is told about.
+/// The press fits a build is told about: a sentence for each pressed bore
+/// that stretches past its limit, in one string.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(transparent)]
 pub struct PressFitReport {
-    /// One sentence per pressed bore that stretches past its limit.
-    pub notes: Vec<String>,
+    pub note: String,
 }
 
 impl PressFitReport {
@@ -73,7 +74,7 @@ impl PressFitReport {
         let mut rings: Vec<&PressRing> = rings.iter().collect();
         rings.sort_by(|a, b| b.interference_mm.total_cmp(&a.interference_mm));
         let notes: Vec<String> = rings.into_iter().filter_map(|ring| note(ring, brief)).take(MOST).collect();
-        (!notes.is_empty()).then_some(Self { notes })
+        (!notes.is_empty()).then(|| Self { note: notes.join(" ") })
     }
 }
 
@@ -187,7 +188,7 @@ mod tests {
     #[test]
     fn a_dowel_in_a_small_bore_is_told_and_asks_for_both_numbers() {
         let report = PressFitReport::of(&[dowel()], None).expect("4.2 % is past every datasheet");
-        let note = &report.notes[0];
+        let note = &report.note;
         assert!(note.contains("Ø4.80 bore, 0.10 mm a side"), "{note}");
         assert!(note.contains("stretches 4.2 % as drawn, 6.7–14.6 % printed"), "{note}");
         assert!(note.contains("how much smaller their holes print") && note.contains("which filament"), "{note}");
@@ -209,7 +210,7 @@ mod tests {
     #[test]
     fn a_stated_material_and_printer_are_quoted_with_their_source() {
         let stated = brief(Some(prusament()), Some(0.15));
-        let note = &PressFitReport::of(&[dowel()], Some(&stated)).expect("7.3 % over 2.0 %").notes[0];
+        let note = &PressFitReport::of(&[dowel()], Some(&stated)).expect("7.3 % over 2.0 %").note;
         assert!(note.contains("With holes printing 0.15 mm small, as stated, the bore stretches 7.3 %"), "{note}");
         assert!(note.contains("over the 2.0 % limit: 70 % of the 2.9 % strain at yield stated for Prusament PLA"), "{note}");
         assert!(note.contains("(https://prusament.com/tds)"), "{note}");
@@ -231,7 +232,7 @@ mod tests {
     #[test]
     fn a_printed_pin_and_a_bore_across_layers_say_so() {
         let ring = PressRing { pin_printed: true, axis_along_print: Some(false), ..dowel() };
-        let note = &PressFitReport::of(&[ring], None).unwrap().notes[0];
+        let note = &PressFitReport::of(&[ring], None).unwrap().note;
         assert!(note.contains("stretches up to 4.2 %"), "{note}");
         assert!(note.contains("across the layers"), "{note}");
     }
