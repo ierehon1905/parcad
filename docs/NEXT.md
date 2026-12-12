@@ -629,6 +629,32 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
 
+### A press fit that cracks its hole (2026-12-12)
+
+A pin pressed into a printed hole splits the plastic around it, and the usual
+fix is a slit in the hole or the pin. Today an interfering pin and plate read
+as `depth_mm` (the radial interference) and the wall around the hole as a
+thickness, and nothing joins them into "this cracks".
+
+- **The stretch is geometry, and needs no material.** A closed ring pushed
+  open by δ at radius r stretches its bore by δ/r, whatever its wall: 0.1 mm
+  into a Ø5 hole is 4 %, into a Ø20 hole 1 %. That is why a slit works: with
+  the ring open there is no hoop to stretch, and the halves bend as beams.
+  A coaxial interfering pair could report it as a press fit, with δ, r, δ/r
+  and whether the ring is closed.
+- **When it is too much needs a material**, which is the `MATERIALS` item
+  above, still blocked on a sourced number; a filament's own datasheet
+  (elongation at break, with the print direction it was measured in) is the
+  citable first source, a coupon the better one.
+- **The printer adds its own interference.** Printed holes come out small, so
+  a fit drawn at zero is already a press fit; that is `fit(kind, nominal)`.
+- **The ways out are variants, each measured**: less interference, a slit
+  (then the beam's bend, which is `check_flex`), crush ribs, the pin printed
+  lying down (`.printedUp()` already says which way a body prints).
+- **Run the premise first.** Ask a model for a pin pressed into a plate over
+  MCP and read what interference it draws and what the reply tells it. If it
+  never draws one, this waits.
+
 ### Found asking a model for small figures (2026-12-09)
 
 - **The first layer's outline is held by a unit test and a measurement, not
