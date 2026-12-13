@@ -1,0 +1,27 @@
+{
+  "name": "text-own-font",
+  "script": "eval/scripts/text-own-font.js",
+  "why": "A part's own font, read in Rust: cubic-fixture.otf is Overpass with every quadratic raised to the cubic of the same curve, so its \"o\" holds the built-in table's closed form, as text-glyph-with-a-counter does: 552,901.17 font units² at 10 mm capitals (capHeight 1400) × 2 mm = 56.4185 mm³, ink 6.5714 × 7.6429 mm. Area 127.687 mm², the quadratic glyph's to the digit. Each cubic is a bezier entry of its own, so the outer's eleven and the counter's eight are a wall face each (21 faces), against one each for the quadratic B-splines.",
+  "brep": {
+    "size": [
+      6.571,
+      7.643,
+      2.0
+    ],
+    "volume_mm3": 56.418,
+    "area_mm2": 127.687,
+    "triangles": 480,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 28.181,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 21,
+    "edges": 114,
+    "curves": 51,
+    "tangent_curves": 13,
+    "requires": [
+      "section-curves"
+    ]
+  }
+}

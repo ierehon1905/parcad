@@ -278,6 +278,8 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/evaluate", post(evaluate))
         .route("/api/measure", post(measure))
         .route("/api/built/{*name}", get(build_project))
+        // A font beside a part, read into the glyph table its text() lays out.
+        .route("/api/font/{*name}", post(read_font))
         .route("/api/inspect-edge-target", post(inspect_edge_target))
         .route("/api/export/stl", post(export_stl))
         .route("/api/export/3mf", post(export_3mf))
@@ -604,6 +606,11 @@ async fn measure(Json(request): Json<EvaluateRequest>) -> Result<Response, Faile
 async fn build_project(Path(name): Path<String>) -> Result<Response, Failed> {
     let evaluated = blocking(move || routes::build_project(&name)).await?;
     Ok(Json(evaluated).into_response())
+}
+
+async fn read_font(Path(name): Path<String>, Json(request): Json<routes::FontRequest>) -> Result<Response, Failed> {
+    let table = blocking(move || routes::read_font(&name, request)).await?;
+    Ok(Json(table).into_response())
 }
 
 async fn inspect_edge_target(Json(request): Json<InspectRequest>) -> Result<Response, Failed> {

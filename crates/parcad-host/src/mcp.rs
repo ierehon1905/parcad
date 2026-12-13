@@ -1235,7 +1235,7 @@ impl Parcad {
     ) -> Result<rmcp::handler::server::wrapper::Json<Sourced<service::Entities>>, ErrorData> {
         let entities = blocking(move || {
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build(&source.script)?;
+            let built = script::build_in(&source.script, source.part().as_deref())?;
             let doc = service::parse_graph(built.graph.clone())?;
             let evaluated = service::evaluate(&doc, None).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(service::entities(&evaluated, request.from.unwrap_or(0)), &source))
@@ -1257,7 +1257,7 @@ impl Parcad {
     ) -> Result<rmcp::handler::server::wrapper::Json<Sourced<service::TreatmentTarget>>, ErrorData> {
         let target = blocking(move || {
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build(&source.script)?;
+            let built = script::build_in(&source.script, source.part().as_deref())?;
             let doc = service::parse_graph(built.graph.clone())?;
             let preview = service::inspect_edge_target(&doc, request.node).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(service::treatment_target(&preview), &source))
@@ -1284,7 +1284,7 @@ impl Parcad {
         let report = blocking(move || {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_within(&source.script, budget.script)?;
+            let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let report = service::probe(&doc, &request.points, &request.rays, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(report, &source))
@@ -1311,7 +1311,7 @@ impl Parcad {
         let report = blocking(move || {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_within(&source.script, budget.script)?;
+            let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let report = service::wall_thickness(&doc, request.threshold_mm, request.max_samples, Some(budget.kernel))
                 .map_err(|e| located(&built, &doc, e))?;
@@ -1392,7 +1392,7 @@ impl Parcad {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
             let filename = request.filename.clone().unwrap_or_else(|| service::export_name(&source, request.body.as_deref(), &format));
-            let built = script::build_within(&source.script, budget.script)?;
+            let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
             let mut doc = service::parse_graph(built.graph.clone())?;
             // The whole part's checks stand before the file, whichever body
             // is written: the build is the one the export reuses.
@@ -1572,7 +1572,7 @@ impl Parcad {
             // kernel and run this again, and a write must not happen twice.
             // A script that does not build is still saved, as it always was;
             // one that builds and fails its own checks is not, without a reason.
-            let built = built_door(&request.script);
+            let built = built_door(&request.script, Some(&request.name));
             let door = built.as_ref().map(|door| door.clone()).unwrap_or_default();
             let allow_failing = door.pass(request.allow_failing.as_deref(), "save_project")?;
             let snapshot = projects::snapshot(&request.name)?;
@@ -2427,7 +2427,7 @@ fn measure(
     to_screen: bool,
 ) -> Result<(serde_json::Value, Vec<Vec<u8>>, service::Door), String> {
     let budget = service::budget(look.timeout_s);
-    let built = script::build_within(&source.script, budget.script)?;
+    let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     // A reply's numbers and views read an overview mesh; a window about to show the part would mesh it finer.
     let windowed = to_screen && !session::viewers().is_empty();
@@ -2565,9 +2565,9 @@ fn markdown_image(view: &str, path: &str) -> String {
     }
 }
 
-/// The door read off a build of `script`: its verdicts, before it is saved.
-fn built_door(script: &str) -> Result<service::Door, String> {
-    let built = script::build(script)?;
+/// The door read off a build of `script`, the saved part `part` is about to be: its verdicts, before it is saved.
+fn built_door(script: &str, part: Option<&str>) -> Result<service::Door, String> {
+    let built = script::build_in(script, part)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate(&doc, None).map_err(|e| located(&built, &doc, e))?;
     Ok(service::Door::of(&evaluated))
@@ -2635,7 +2635,7 @@ const VIEWER_KERNEL_S: f64 = 60.0;
 fn viewer_mesh(script: Option<&str>, project: Option<&str>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
     let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
     let source = service::resolve_script(script, project, &[], None)?;
-    let built = script::build_within(&source.script, budget.script)?;
+    let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
     let mut viewed = viewed(&evaluated)?;

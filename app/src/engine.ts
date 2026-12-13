@@ -233,11 +233,27 @@ class PartNotLoaded {
 /** The parts the last build imported, read again before the next so an edit to one shows. */
 let importedParts: string[] = [];
 
+/** A font a build asked for: the file, the imported part whose folder it is in (none for the open part's), and every character asked. */
+type FontAsked = { file: string; part: string | undefined; characters: string };
+/** A font as the host last answered for the characters asked. */
+type FontSource = FontAsked & ({ table: dsl.FontTable } | { error: string });
+
+/** Thrown by the font reader for characters not fetched yet, as {@link PartNotLoaded} is for a part. */
+class FontNotLoaded {
+  constructor(readonly asked: FontAsked) {}
+}
+
+/** The fonts the last build read, read again before the next so a replaced file shows. */
+let readFonts: FontAsked[] = [];
+
+const fontKey = (file: string, part: string | undefined) => `${part ?? ""}\n${file}`;
+
 /**
- * {@link buildGraph}, with every part it imports read from the host first. A
- * part's script runs synchronously and the host answers asynchronously, so a
- * part first imported by this build stops it, is fetched, and the build runs
- * again from the top.
+ * {@link buildGraph}, with every part it imports and every font it lays out
+ * read from the host first. A part's script runs synchronously and the host
+ * answers asynchronously, so a part first imported by this build — or a font
+ * asked for characters not fetched yet — stops it, is fetched, and the build
+ * runs again from the top.
  */
 async function buildWithParts(source: string): Promise<BuiltGraph> {
   const read = (name: string): Promise<[string, PartSource]> =>
@@ -245,9 +261,25 @@ async function buildWithParts(source: string): Promise<BuiltGraph> {
       (script) => [name, { source: script }],
       (e) => [name, { error: e instanceof Error ? e.message : String(e) }],
     );
-  const parts = new Map(await Promise.all(importedParts.map(read)));
+  const readFont = (asked: FontAsked): Promise<[string, FontSource]> => {
+    const key = fontKey(asked.file, asked.part);
+    const owner = asked.part ?? S.openPath.value;
+    if (!owner) {
+      const error = `text's font ${JSON.stringify(asked.file)} is read from the part's own folder, and this part is not saved yet: save it, then put the font in its folder`;
+      return Promise.resolve([key, { ...asked, error }]);
+    }
+    return backend.readFont(owner, asked.file, asked.characters).then(
+      (table) => [key, { ...asked, table }],
+      (e) => [key, { ...asked, error: e instanceof Error ? e.message : String(e) }],
+    );
+  };
+  const [parts, fonts] = await Promise.all([
+    Promise.all(importedParts.map(read)).then((read) => new Map(read)),
+    Promise.all(readFonts.map(readFont)).then((read) => new Map(read)),
+  ]);
   for (;;) {
     const used = new Set<string>();
+    const usedFonts = new Map<string, FontAsked>();
     dsl.__parcadReadPartsWith((name) => {
       const part = parts.get(name);
       if (!part) throw new PartNotLoaded(name);
@@ -255,11 +287,27 @@ async function buildWithParts(source: string): Promise<BuiltGraph> {
       if ("error" in part) throw new Error(`importPart(${JSON.stringify(name)}): ${part.error}`);
       return part.source;
     }, { ...dsl });
+    dsl.__parcadReadFontsWith((file, characters, part) => {
+      const key = fontKey(file, part);
+      const font = fonts.get(key);
+      if (!font || [...characters].some((ch) => !font.characters.includes(ch))) {
+        throw new FontNotLoaded({ file, part, characters: [...new Set((font?.characters ?? "") + characters)].join("") });
+      }
+      usedFonts.set(key, { file, part, characters: font.characters });
+      if ("error" in font) throw new Error(font.error);
+      return font.table;
+    });
     try {
       const built = buildGraph(source);
       importedParts = [...used];
+      readFonts = [...usedFonts.values()];
       return built;
     } catch (e) {
+      if (e instanceof FontNotLoaded) {
+        const [key, font] = await readFont(e.asked);
+        fonts.set(key, font);
+        continue;
+      }
       if (!(e instanceof PartNotLoaded)) throw e;
       const [name, part] = await read(e.name);
       parts.set(name, part);
@@ -294,7 +342,7 @@ function buildGraph(source: string): BuiltGraph {
   try {
     result = fn(...names.map((n) => api[n]));
   } catch (e) {
-    if (e instanceof PartNotLoaded) throw e;
+    if (e instanceof PartNotLoaded || e instanceof FontNotLoaded) throw e;
     // A part's own `const clearance` hides parcad's above it too, which the engine's words never say.
     const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
     if (shadowed.length) {

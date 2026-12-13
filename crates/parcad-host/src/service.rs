@@ -2542,6 +2542,17 @@ pub struct Resolved {
 
 /// The first 12 hex digits of the SHA-256 of a script: how every reply
 /// identifies the text it was measured on without carrying it.
+impl Resolved {
+    /// The saved part this script is — the one on screen for [`SESSION`] —
+    /// whose folder its `text(…, { font })` reads from; `None` for a script sent whole.
+    pub fn part(&self) -> Option<String> {
+        match self.project.as_deref() {
+            Some(SESSION) => crate::session::get().name,
+            named => named.map(str::to_string),
+        }
+    }
+}
+
 pub fn script_sha256(script: &str) -> String {
     sha256_12(script.as_bytes())
 }
@@ -2556,10 +2567,7 @@ fn sha256_12(bytes: &[u8]) -> String {
 /// project's, with the body's after it when one body is written alone. A
 /// script sent whole has no name, and is `part`.
 pub fn export_name(source: &Resolved, body: Option<&str>, format: &str) -> String {
-    let project = match source.project.as_deref() {
-        Some(SESSION) => crate::session::get().name,
-        named => named.map(str::to_string),
-    };
+    let project = source.part();
     let project = project.as_deref().map(|path| {
         let leaf = path.rsplit('/').next().unwrap_or(path);
         leaf.strip_suffix(".parcad").or_else(|| leaf.strip_suffix(".js")).unwrap_or(leaf)
