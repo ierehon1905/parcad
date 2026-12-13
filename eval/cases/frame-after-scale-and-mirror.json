@@ -1,0 +1,37 @@
+{
+  "name": "frame-after-scale-and-mirror",
+  "script": "eval/scripts/frame-after-scale-and-mirror.js",
+  "why": "A face read through a scale and a mirror (docs/notes/relative-placement.md): box(20, 10, 4) stretched to 40 × 10 × 4 at x 10..50, mirrored to x −50..−10, and a boss r 1.5 standing 6 mm on the face that now points −x, at its middle (−50, 0, 2). Closed form: 1600 + π·1.5²·6 = 1642.412 mm³; x from −56 to −10.",
+  "brep": {
+    "size": [
+      46.0,
+      10.0,
+      4.0
+    ],
+    "volume_mm3": 1642.412,
+    "area_mm2": 1256.549,
+    "triangles": 168,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 400.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 8,
+    "edges": 30,
+    "curves": 14,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 14.122,
+        "bed_mm2": 400.0,
+        "faces": 1,
+        "bridges": 0
+      }
+    }
+  }
+}
