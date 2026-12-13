@@ -1962,6 +1962,7 @@ impl ServerHandler for Parcad {
             exports: request.name == "export_part",
             loops: true,
         };
+        let started = std::time::Instant::now();
         let admitted = match limits::admit(&tenant, &ask).await {
             Ok(admitted) => admitted,
             Err(limited) => {
@@ -1984,6 +1985,7 @@ impl ServerHandler for Parcad {
             }
         };
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome, client);
+        stats::took(&tenant, &tool, started.elapsed());
         stuck(&tenant.account, &tool, outcome, self.capability.courier, replied, || stats::stuck_offer(&tenant))
     }
 
@@ -2950,7 +2952,7 @@ fn declaration_unreadable(message: &str) -> bool {
 fn located(built: &script::Script, doc: &parcad_core::graph::Doc, refusal: String) -> String {
     let read = error_data(&refusal);
     if read["kind"] == "refused" {
-        stats::refused(&tenant::current(), op_named(doc, &read).as_deref().unwrap_or("no_node"));
+        stats::refused(&tenant::current(), &refused_under(doc, &read));
     } else if read["kind"] == "timeout" {
         stats::timed_out(&tenant::current(), &stopped_at(doc, &refusal));
     }
@@ -2966,9 +2968,17 @@ fn op_named(doc: &parcad_core::graph::Doc, read: &serde_json::Value) -> Option<S
 /// stage itself, which can carry a body's name or a node's label.
 fn stopped_at(doc: &parcad_core::graph::Doc, timeout: &str) -> String {
     let stage = timeout.split_once("was still ").map_or("", |(_, rest)| rest);
+    if let Some(phase) = phase_of(stage) {
+        return phase.to_string();
+    }
+    op_named(doc, &error_data(stage)).unwrap_or_else(|| "other".to_string())
+}
+
+/// The phase of the kernel's work a stage it reports opens, from a closed set.
+fn phase_of(stage: &str) -> Option<&'static str> {
     // A step on one body opens with that body's name, which the author chose.
     let stage = stage.strip_prefix("body `").and_then(|rest| rest.split_once("`: ")).map_or(stage, |(_, step)| step);
-    let phases: [(&str, &[&str]); 6] = [
+    let phases: [(&'static str, &[&str]); 6] = [
         ("building", &["lowering the graph", "building the part", "building the reference"]),
         ("meshing", &["tessellating", "writing STL", "writing STEP", "comparing the mesh"]),
         ("overhang", &["measuring overhang"]),
@@ -2979,10 +2989,16 @@ fn stopped_at(doc: &parcad_core::graph::Doc, timeout: &str) -> String {
             &["measuring", "naming", "describing", "counting", "integrating", "locating", "checking which way", "bounding body", "intersecting the two"],
         ),
     ];
-    if let Some((phase, _)) = phases.iter().find(|(_, opens)| opens.iter().any(|open| stage.starts_with(open))) {
-        return phase.to_string();
-    }
-    op_named(doc, &error_data(stage)).unwrap_or_else(|| "other".to_string())
+    phases.iter().find(|(_, opens)| opens.iter().any(|open| stage.starts_with(open))).map(|(phase, _)| *phase)
+}
+
+/// What a refusal is counted under: the op of the node it names, else the
+/// phase the kernel was in, so a refusal that names no node still says where.
+fn refused_under(doc: &parcad_core::graph::Doc, read: &serde_json::Value) -> String {
+    op_named(doc, read).unwrap_or_else(|| {
+        let phase = read["stage"].as_str().and_then(phase_of).unwrap_or("other");
+        format!("no_node_{phase}")
+    })
 }
 
 fn invalid(message: impl Into<String>) -> ErrorData {
@@ -3051,6 +3067,15 @@ mod tests {
         assert_eq!(stopped("body `tessellating`: reading the edge finish"), "finish");
         assert_eq!(stopped("tessellating"), "meshing");
         assert_eq!(stopped("a step added later"), "other");
+    }
+
+    #[test]
+    fn a_refusal_that_names_no_node_is_counted_under_the_phase_it_stopped_in() {
+        let doc = service::parse_graph(script::build("return box(10, 10, 10);").unwrap().graph).unwrap();
+        let under = |message: &str| refused_under(&doc, &error_data(message));
+        assert_eq!(under("the part has a surface body, and STL describes closed solids (while writing STL)"), "no_node_meshing");
+        assert_eq!(under("cannot place it (while body `lid`: measuring overhang)"), "no_node_overhang");
+        assert_eq!(under("something odd (while juggling)"), "no_node_other");
     }
 
     #[test]

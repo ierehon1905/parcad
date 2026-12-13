@@ -45,7 +45,7 @@ pub struct Day {
     /// model calls wrong, and how.
     pub failed_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
     /// MCP calls the kernel refused, by the op of the node the refusal names
-    /// first as the graph spells it, or `no_node` when it names none.
+    /// first as the graph spells it, or `no_node_<phase>` when it names none.
     pub refused_by_op: BTreeMap<String, u64>,
     /// MCP calls whose build reached the kernel's time limit, by what the
     /// kernel was on: the op of the node its stage names, as the graph spells
@@ -72,6 +72,8 @@ pub struct Day {
     pub stuck_offers: u64,
     /// Saves, edits and exports that went through after the verdicts had refused the account's last one.
     pub written_after_refusal: u64,
+    /// Tool calls by how long each took to answer, admission included, in [`took`]'s bands.
+    pub seconds_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
 impl Day {
@@ -175,6 +177,20 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
         "export_part" if tenant.account.first_export_today(now) => stats.change(now, |day| day.accounts_exported += 1),
         _ => {}
     }
+}
+
+/// Count a tool call's answer time in one of a closed set of bands, when
+/// `tenant`'s server keeps totals.
+pub fn took(tenant: &crate::tenant::Tenant, tool: &str, elapsed: std::time::Duration) {
+    let Some(stats) = &tenant.stats else { return };
+    let band = match elapsed.as_secs_f64() {
+        s if s < 1.0 => "under_1s",
+        s if s < 5.0 => "1_to_5s",
+        s if s < 20.0 => "5_to_20s",
+        s if s < 60.0 => "20_to_60s",
+        _ => "over_60s",
+    };
+    stats.change(unix_now(), |day| *day.seconds_by_tool.entry(tool.to_string()).or_default().entry(band.to_string()).or_default() += 1);
 }
 
 /// Count a refusal of the kernel's under `op`, a name from the graph's own
@@ -396,6 +412,24 @@ mod tests {
         assert_eq!(day.accounts_by_client, BTreeMap::from([("chatgpt".to_string(), 1)]), "{day:?}");
         assert_eq!(day.active_by_age, BTreeMap::from([("days_2_7".to_string(), 1)]));
         assert_eq!((day.accounts, day.accounts_shown, day.stuck_offers), (1, 1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A call's answer time lands in one band of a closed set.
+    #[test]
+    fn a_call_is_counted_in_the_band_of_its_answer_time() {
+        let dir = fresh("took");
+        let root = fresh("took-tenant");
+        let id = crate::tenant::TenantId::new("stats-test").unwrap();
+        let mut tenant = crate::tenant::Tenant::new(id, root.clone(), root.join(".exports"), crate::tenant::Mode::Local, crate::limits::Limits::local(), None);
+        tenant.stats = Some(std::sync::Arc::new(Stats::open(&dir).unwrap()));
+        took(&tenant, "export_part", std::time::Duration::from_millis(300));
+        took(&tenant, "export_part", std::time::Duration::from_secs(25));
+        took(&tenant, "export_part", std::time::Duration::from_secs(25));
+        let day = read_today(&dir).unwrap();
+        let bands = &day.seconds_by_tool["export_part"];
+        assert_eq!((bands["under_1s"], bands["20_to_60s"], bands.len()), (1, 2, 2));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&root);
     }
