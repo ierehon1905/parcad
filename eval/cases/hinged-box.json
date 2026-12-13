@@ -1,7 +1,7 @@
 {
   "name": "hinged-box",
   "script": "eval/scripts/hinged-box.js",
-  "why": "The first motion check (docs/NEXT.md, check_motion): a print-in-place hinged case drawn open and flat, its lid folded about +x through (0, -28, 16.2), certified over the whole swing on the exact solids rather than read at posed copies. Three motion checks: the fold to -170 clear of the base passes at the pin's 0.4 mm in its bore, proven at every angle; the latch over the last ten degrees catches, the bead riding 0.44 mm over the groove wall at -179.3 before it snaps in (clear 0.2 shut); and the same fold clear of the object fails — the lid's rim clips the object's far top edge from -164.9, 0.65 mm deep at -165.7, which hand measurements at the shut pose (clear 1.0) had missed. The static pair checks hold as before. Recorded so a sweep that stops finding the bead, or starts passing the rim, goes red here.",
+  "why": "The first motion check (docs/NEXT.md, check_motion): a print-in-place hinged case drawn open and flat, its lid folded about +x through (0, -28, 16.2), certified over the whole swing on the exact solids rather than read at posed copies. Three motion checks: the fold to -170 clear of the base passes at the pin's 0.4 mm in its bore, proven at every angle, and the same at every angle, so where its least is named is not pinned; the latch over the last ten degrees catches, the bead riding 0.44 mm over the groove wall at -179.3 before it snaps in (clear 0.2 shut); and the same fold clear of the object fails — the lid's rim clips the object's far top edge from -164.9, 0.65 mm deep at -165.7, which hand measurements at the shut pose (clear 1.0) had missed. The static pair checks hold as before. Recorded so a sweep that stops finding the bead, or starts passing the rim, goes red here.",
   "brep": {
     "size": [
       107.0,
@@ -129,6 +129,7 @@
           "least_clearance_mm": 0.4,
           "against": "base",
           "at": -170.0,
+          "anywhere": true,
           "certified_above_mm": 0.312
         },
         {

@@ -956,6 +956,11 @@ pub struct MotionExpect {
     /// own unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<f64>,
+    /// The clearance is the same over the whole range — a pin turning in its
+    /// bore — so which pose the least is named at is the arithmetic's last
+    /// bits, and differs between platforms: `at` is not compared.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub anywhere: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certified_above_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -975,6 +980,7 @@ impl From<&parcad_evaluation::checks::MotionReport> for MotionExpect {
             certified_above_mm: m.certified_above_mm,
             deepest_mm: m.deepest_mm,
             touches_from: m.touches_from_degrees.or(m.touches_from_mm),
+            anywhere: false,
         }
     }
 }
@@ -1576,7 +1582,7 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
                             ("least_clearance_mm", w.least_clearance_mm, g.least_clearance_mm, tol.size_mm),
                             ("certified_above_mm", w.certified_above_mm, g.certified_above_mm, tol.size_mm),
                             ("deepest_mm", w.deepest_mm, g.deepest_mm, tol.size_mm),
-                            ("at", w.at, g.at, tol.pose),
+                            ("at", if w.anywhere { g.at } else { w.at }, g.at, tol.pose),
                             ("touches_from", w.touches_from, g.touches_from, tol.pose),
                         ] {
                             match (w, g) {
@@ -1889,6 +1895,8 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                 .collect()
         });
     expect.brief = observed.brief.clone();
+    // Which motions the case says hold their clearance anywhere is the case's to say, not a measurement's.
+    let anywhere: Vec<String> = expect.checks.iter().flat_map(|c| &c.motions).filter(|m| m.anywhere).map(|m| m.check.clone()).collect();
     expect.checks = observed.checks.as_ref().map(|c| ChecksExpect {
         passed: c.passed,
         failed: c
@@ -1910,6 +1918,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                 deepest_mm: m.deepest_mm.map(round3),
                 at: m.at.map(round3),
                 touches_from: m.touches_from.map(round3),
+                anywhere: anywhere.contains(&m.check),
                 ..m.clone()
             })
             .collect(),
