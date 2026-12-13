@@ -1060,6 +1060,20 @@ small model reads SOUND. What is left, in the order it would pay:
    needs the graph to carry it, which is OP_ROADMAP's construction-plane row
    and the real "place against geometry". A week, and the product call in
    §2 above applies.
+
+   **Measured again 2026-12-12.** A local 35B model asked for a phone stand
+   (back at 65°, a 10 mm lip, a phone 11 mm thick) took 13 minutes, and one
+   6.5-minute thinking block of them (16.5K tokens) was placement arithmetic:
+   440 decimal numbers and about a hundred sin, cos and tan, to put a tilted
+   panel and a reference phone where the base already says they go. Ten lines
+   of it stayed in the script. Two tiers, cheapest first: frames on primitives,
+   which the DSL knows without the kernel (a box's faces and edges as origin,
+   normal and in-plane axes that follow `.at` and `.rotate`, and placement
+   against one: on this face, from that edge, tilted, offset); then frames read
+   off built faces after booleans and treatments, which is this item. The same
+   request as a field case measures the first tier: minutes, thinking tokens,
+   wrong placements.
+
 ## Text on a part — asked for, not started
 
 Wanted for labels, legends and model codes on instrument-like parts: small,
@@ -1088,6 +1102,13 @@ file access. A flat solid on a plane first; wrapping onto a cylinder is
 Fusion's harder half and waits. Eval cases hold it to closed forms: a glyph
 with a counter against its contour areas (shoelace plus the Bézier segment
 areas) times depth, and a word's bounding width against the table's advances.
+
+**Asked again 2026-12-12, wider.** Text from a font or from an SVG file, then
+the moves a section already has (extrude, cut) and projection onto a face
+before either: flat first, then a curved one. An SVG path is the glyph
+pipeline with another source: its lines, arcs and Béziers become section
+entries, and the file is read before the kernel, the way `importPart` reads a
+part.
 
 **Open decisions.**
 - *The name.* Every export is reserved in a script, and `text` is a likely local.
