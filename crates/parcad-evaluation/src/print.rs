@@ -15,7 +15,7 @@ use crate::{round_mm, round_point, ChecksReport, Collision, EvaluationSnapshot};
 use parcad_core::mesh::Tessellation;
 use parcad_core::brief::OverhangAngle;
 use parcad_core::graph::{Doc, Op};
-use parcad_occt::protocol::{FaceSummary, Overhang, ThicknessResult, ThicknessSample, ThinKind};
+use parcad_occt::protocol::{DrawnCorner, FaceSummary, Overhang, ThicknessResult, ThicknessSample, ThinKind};
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
 
@@ -25,6 +25,12 @@ pub const FLOOR_MM: f64 = 0.3;
 /// The process minimum: two lines of a 0.4 mm nozzle. A wall between the
 /// floor and this is `flagged`: a nozzle lays it, and the reply says where it is.
 pub const MINIMUM_MM: f64 = 0.8;
+/// The most of a drawn corner's point a slicer may leave off for the corner
+/// to be flagged rather than failed: past it the point lost is a feature.
+pub const CORNER_MAX_TIP_MM: f64 = 1.0;
+/// How far from the way up a drawn corner's edge may lean and still put the
+/// same point in every layer.
+const CORNER_UP_DEG: f64 = 1.0;
 /// The sweep the check runs at. Every feather and every wall between two
 /// faces that do not meet is found whatever the count; a thin pin across one
 /// curved face is found only where it is wider than the sample spacing, and
@@ -569,7 +575,7 @@ pub struct PrintFinding {
     /// The named body it is in, for a part in several.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
-    /// For `thin`: the wall's thickness, and `feather`, `wall` or `edge`.
+    /// For `thin`: the wall's thickness, and `feather`, `wall`, `edge` or `corner` (a point an outline drew, which a slicer leaves off).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thickness_mm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -874,6 +880,27 @@ impl PrintFinding {
         }
     }
 
+    /// A body's drawn corners in plan, as one line: how many, how much of a
+    /// point the slicer leaves off at most, and the sharpest of them.
+    fn corners(list: &[(&ThicknessSample, DrawnCorner)], snapshot: &EvaluationSnapshot) -> Self {
+        let (sharpest, _) = list.iter().min_by(|a, b| a.0.wedge_deg.unwrap_or(0.0).total_cmp(&b.0.wedge_deg.unwrap_or(0.0))).expect("one corner at least");
+        let most = list.iter().map(|(_, c)| c.tip_mm).fold(0.0, f64::max);
+        let mut finding = Self::thin(sharpest, snapshot);
+        let [a, b] = finding.between.clone().unwrap_or_default();
+        let at = finding.at.unwrap_or_default();
+        let body = sharpest.body.as_deref().map(|b| format!(" of body `{b}`")).unwrap_or_default();
+        let count = if list.len() == 1 { "a corner".to_string() } else { format!("{} corners", list.len()) };
+        finding.what = format!(
+            "{count}{body} drawn sharper than a nozzle lays: in every layer the slicer stops up to {} mm short of the point, the sharpest {}° where {a} meets {b} at [{}, {}, {}]",
+            round_mm(most),
+            sharpest.wedge_deg.map(|d| format!("{d:.1}")).unwrap_or_else(|| "?".into()),
+            at[0], at[1], at[2],
+        );
+        finding.fix = "nothing to change unless a point matters; round it in the outline to print it whole".into();
+        finding.thin_kind = Some("corner");
+        finding
+    }
+
     /// A body that is not printed, in several pieces: one sheet part or one
     /// bought part is one solid, so a split is a cut that ran through it.
     fn split_unprinted(body: &crate::BodyReport) -> Self {
@@ -997,6 +1024,19 @@ fn not_printed(snapshot: &EvaluationSnapshot) -> Option<String> {
     ))
 }
 
+/// A feather, or a sliver at the point of a wedge, that is a corner one
+/// outline drew, standing the way the part prints, whose point a slicer
+/// leaves off by at most [`CORNER_MAX_TIP_MM`]:
+/// every layer has the same point and stops that far short of it, nothing
+/// comes loose and no two spaces join. A cut that grazed a feature joins
+/// faces of two makers and is never one (`DrawnCorner`).
+fn corner_in_plan(sample: &ThicknessSample, overhang: &[Overhang]) -> Option<DrawnCorner> {
+    let corner = sample.corner.filter(|c| sample.kind != ThinKind::Edge && c.tip_mm <= CORNER_MAX_TIP_MM)?;
+    let up = overhang.iter().find(|o| o.body == sample.body)?.up;
+    let along: f64 = (0..3).map(|i| corner.along[i] * up[i]).sum();
+    (along.abs() >= CORNER_UP_DEG.to_radians().cos()).then_some(corner)
+}
+
 /// Whether a feather is the outline of the first layer: its seam is on the
 /// bed where it is sharpest and one of its faces lies on the bed there, as
 /// under a cone standing on its base. The nozzle lays that line whole and the
@@ -1035,11 +1075,16 @@ pub fn judge(
         None => !outlines_first_layer(sample, overhang),
         Some(holding) => holding.fails(sample),
     };
+    let mut corners: Vec<(&ThicknessSample, DrawnCorner)> = Vec::new();
     for sample in result.thin_spots.iter().chain(result.min.iter()) {
         if sample.kind == ThinKind::Edge || sample.thickness_mm >= MINIMUM_MM || seen.contains(&sample.at) || !judged(sample) {
             continue;
         }
         seen.push(sample.at);
+        if let Some(corner) = corner_in_plan(sample, overhang).filter(|_| Holding::of(snapshot, sample.body.as_deref()).is_none()) {
+            corners.push((sample, corner));
+            continue;
+        }
         let finding = PrintFinding::thin(sample, snapshot);
         if sample.thickness_mm < FLOOR_MM {
             failed.push(finding);
@@ -1053,9 +1098,23 @@ pub fn judge(
         result
             .min
             .as_ref()
-            .filter(|m| m.kind != ThinKind::Edge && Holding::of(snapshot, m.body.as_deref()).is_none() && !outlines_first_layer(m, overhang))
+            .filter(|m| {
+                m.kind != ThinKind::Edge && Holding::of(snapshot, m.body.as_deref()).is_none() && !outlines_first_layer(m, overhang) && corner_in_plan(m, overhang).is_none()
+            })
             .map(|m| PrintFinding::thin(m, snapshot))
     });
+    // Every drawn corner of a body as one line, after the walls a nozzle lays thin.
+    let mut by_body: Vec<(Option<&str>, Vec<(&ThicknessSample, DrawnCorner)>)> = Vec::new();
+    for (sample, corner) in corners {
+        match by_body.iter_mut().find(|(b, _)| *b == sample.body.as_deref()) {
+            Some((_, list)) => list.push((sample, corner)),
+            None => by_body.push((sample.body.as_deref(), vec![(sample, corner)])),
+        }
+    }
+    let corner_lines: Vec<PrintFinding> = by_body.iter().map(|(_, list)| PrintFinding::corners(list, snapshot)).collect();
+    // The thinnest is a wall when there is one, and the corners when they are all there is.
+    let thinnest = thinnest.or_else(|| corner_lines.first().cloned());
+    flagged.extend(corner_lines);
     // A part in pieces is read before anything about its walls: first in
     // each list.
     let mut split = Vec::new();
@@ -1260,6 +1319,7 @@ mod tests {
             samples: 1,
             extent_mm: None,
             span: None,
+            corner: None,
         }
     }
 
@@ -1314,6 +1374,33 @@ mod tests {
         assert_eq!(failed(rim(-5.0, 25.65)), (0, false));
         assert_eq!(failed(rim(-4.0, 25.65)), (1, true));
         assert_eq!(failed(rim(-5.0, 90.0)), (1, true));
+    }
+
+    /// A corner one outline drew, standing the way the part prints, whose
+    /// point the slicer leaves off by under a millimetre, is one flagged line
+    /// for all such corners of the body. Lying across the layers, losing more
+    /// than a millimetre, or carrying no drawn corner at all, it still fails.
+    #[test]
+    fn a_drawn_corner_in_plan_is_flagged_and_anything_else_sharp_still_fails() {
+        let point = |x: f64, along: [f64; 3], tip_mm: f64| ThicknessSample {
+            wedge_deg: Some(36.0),
+            at: [x, 0.0, 1.5],
+            corner: Some(DrawnCorner { along, tip_mm }),
+            ..sample(ThinKind::Feather, 0.0, ("star", "star"), None)
+        };
+        let judged = |spots: Vec<ThicknessSample>| judge(&snapshot(), OverhangAngle::DEFAULT, &[as_drawn()], &[], &mut sweep_of(spots)).unwrap().unwrap();
+        let star = judged(vec![point(0.0, [0.0, 0.0, 1.0], 0.46), point(10.0, [0.0, 0.0, -1.0], 0.46), point(20.0, [0.0, 0.0, 1.0], 0.3)]);
+        // The snapshot's own collision flags beside it.
+        let corners: Vec<&PrintFinding> = star.flagged.iter().filter(|f| f.thin_kind == Some("corner")).collect();
+        assert_eq!((star.verdict, star.failed.len(), corners.len()), ("flagged", 0, 1));
+        assert!(corners[0].what.starts_with("3 corners drawn sharper than a nozzle lays"), "{}", corners[0].what);
+        assert!(corners[0].what.contains("up to 0.46 mm short of the point"), "{}", corners[0].what);
+        assert!(star.thinnest.as_ref().is_some_and(|t| t.thin_kind == Some("corner")));
+        for wrong in [point(0.0, [1.0, 0.0, 0.0], 0.46), point(0.0, [0.0, 0.0, 1.0], 1.2), ThicknessSample { corner: None, ..point(0.0, [0.0, 0.0, 1.0], 0.46) }] {
+            let check = judged(vec![wrong]);
+            assert_eq!((check.verdict, check.failed[0].thin_kind), ("failed", Some("feather")));
+        }
+        assert_eq!(parcad_occt::protocol::CORNER_TIP_WIDTH_MM, FLOOR_MM, "a drawn corner's point is measured at the floor");
     }
 
     /// The desk stand's two defects: a feather fails, a collision flags, and

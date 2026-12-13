@@ -3673,3 +3673,41 @@ seam is on the bed where it is sharpest (`Overhang::bed_level_mm`) and the
 material rises from it at half the wedge, which is one face lying on the bed.
 The same cone on its side or upside down still fails, and so does a wedge
 turned thin edge up. `measure_wall_thickness` reports the edge as before.
+
+## A sharp corner drawn in an outline failed the print check as a grazing cut *(fixed 2026-12-13)*
+
+A plain five-pointed star, raised lettering with an M or a 2 in it, and engraved
+lettering with almost any letter all failed the print check, so export and save
+were refused: every point narrower than 60° is a *feather*, material thinning to
+0 mm, and a feather was always read as a cut that grazed a feature. Engraved
+`PUMP 2` failed twice more, on readings inside the sliver of plate the M's
+notch leaves (a 0.145 mm "wall", and a ball under its foot that touched the
+floor at 24°).
+
+A slicer prints such a point as drawn, and stops where it narrows under its
+line: nothing comes loose and no two spaces join. So the worker now tells a
+corner one outline drew from two features that met (`ThicknessSample::corner`):
+- *one outline*: some chain of makers from the face to the root is the same
+  for both faces (`one_outline` in `perceive.rs`). The first maker alone is not
+  enough — two copies of one star cutter share it, and the wedge of plate
+  where their pockets cross is an accident (it still fails).
+- *a straight edge along an axis*, the seam's sharp stretch, or for a sliver
+  whose sides do not meet, the cross product of its two contacts' normals.
+- *a point*: the width across, square to the edge, read by lines
+  (`RayCaster`) — for a feather from its seam to where it reaches
+  `CORNER_TIP_WIDTH_MM` (0.3, the print check's floor), for a sliver walked
+  both ways until it ends in a point one way and widens to the floor the
+  other (`drawn_tips`); a web widens both ways and is not one. Any other
+  reading within 0.3 mm of a tip's narrow stretch, seen along its edge, is
+  that tip.
+
+The print check flags such a corner, all of a body's in one line, when its
+edge runs the way the body prints (within 1°) and the point lost is at most
+`CORNER_MAX_TIP_MM`, 1 mm (`corner_in_plan` in `print.rs`). Measured after: the
+star, raised `PUMP 2` and engraved Latin, Cyrillic and digits all flagged;
+still failed: a hole breaking 0.3 mm through a side (two makers), a drawn 6°
+spike (3 mm of point lost), the star lying on its side (edges across the
+layers), a 0.2 mm fin (a wall), and the crossing pockets of two copies.
+`eval/cases/drawn-corner-tip` holds the point to its closed form, 0.15 / tan 20°
+= 0.4121 mm for a 40° corner; `grazing-cut-is-not-drawn` and
+`engraved-notch-is-drawn` hold the two sides of the rule.

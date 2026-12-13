@@ -714,7 +714,31 @@ pub struct ThicknessSample {
     /// along its edge; worker-side only.
     #[serde(skip)]
     pub span: Option<([f64; 3], [f64; 3])>,
+    /// A feather whose two faces one node drew, along a straight edge: a
+    /// sharp corner of an outline rather than a cut that grazed a feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner: Option<DrawnCorner>,
 }
+
+/// The width at which a drawn corner's point is measured: the print check's
+/// floor, under which a 0.4 mm nozzle lays nothing (`print::FLOOR_MM`).
+pub const CORNER_TIP_WIDTH_MM: f64 = 0.3;
+
+/// A sharp corner one outline drew: both faces made by the same node, meeting
+/// along a straight edge. Whether it is in the plane the part prints in is
+/// the print check's to say, from `along` and the way up.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DrawnCorner {
+    /// The edge's direction, a unit vector.
+    pub along: [f64; 3],
+    /// How far from the point the corner stays narrower than
+    /// [`CORNER_TIP_WIDTH_MM`], measured across it square to its edge: what a
+    /// slicer stops short of. Absent past [`CORNER_TIP_SEARCH_MM`].
+    pub tip_mm: f64,
+}
+
+/// How far from a drawn corner's point its width is looked for.
+pub const CORNER_TIP_SEARCH_MM: f64 = 2.0;
 
 fn one() -> usize {
     1

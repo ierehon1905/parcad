@@ -1366,6 +1366,7 @@ pub(crate) mod tests {
             samples: 1,
             extent_mm: None,
             span: None,
+            corner: None,
         };
         let mut thresholds = Vec::new();
         let mut sweep = |min: f64| {
@@ -1422,6 +1423,7 @@ pub(crate) mod tests {
                 samples: 1,
                 extent_mm: None,
                 span: None,
+                corner: None,
             };
             Ok(ThicknessResult {
                 samples: 1,

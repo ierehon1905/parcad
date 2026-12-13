@@ -468,6 +468,14 @@ pub struct ThicknessExpect {
     /// How many places below `threshold_mm` are not edge readings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub places: Option<usize>,
+    /// Whether the thinnest place is a corner one outline drew
+    /// (`ThicknessSample::corner`) rather than two features that met.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<bool>,
+    /// How far from that corner's point it is narrower than the floor, mm,
+    /// within `tolerance_mm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_mm: Option<f64>,
 }
 
 fn default_thickness_tolerance() -> f64 {
@@ -608,6 +616,23 @@ pub fn check_perception(
                         None => out.push(Mismatch {
                             field: "perception.thickness.wedge_deg".into(),
                             detail: "no angle was measured".into(),
+                        }),
+                    }
+                }
+                if let Some(drawn) = want.drawn {
+                    if min.corner.is_some() != drawn {
+                        out.push(Mismatch {
+                            field: "perception.thickness.drawn".into(),
+                            detail: format!("expected {}a drawn corner at {:?}, measured {:?}", if drawn { "" } else { "no " }, min.at, min.corner),
+                        });
+                    }
+                }
+                if let Some(tip) = want.tip_mm {
+                    match min.corner {
+                        Some(c) => abs_check(&mut out, "perception.thickness.tip_mm", tip, c.tip_mm, want.tolerance_mm),
+                        None => out.push(Mismatch {
+                            field: "perception.thickness.tip_mm".into(),
+                            detail: "the thinnest place is no drawn corner".into(),
                         }),
                     }
                 }

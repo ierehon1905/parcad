@@ -1128,18 +1128,14 @@ plus a sphere.
   annulus for the cylinder), and `eval/field/engrave-a-label.md`.
 
 **Left, in order.**
-1. *The print check fails ordinary lettering.* Found by the field case (4/4
-   SOUND otherwise): `PUMP 2` at 6 mm capitals fails engraved — a 0 mm
-   feather where an acute notch of the plate meets itself at 18.9°, a 0.145 mm
-   wall between two letters — and raised, a 0 mm feather at the 48° vertex of
-   the M; `HOLE 10`, all blunt corners, passes. The geometry is the font's: a
-   tip narrows below a 0.4 mm nozzle's line long before it ends. So a label is
-   refused at save and export unless the user accepts a failure they did not
-   cause. The likely fix keeps `minStroke`'s promise everywhere: blunt every
-   tip and every notch to `minStroke` wide (a flat where the wedge reaches
-   it, ~0.34 mm off a 48° tip at the default), measured, so text as built
-   passes the floor it claims; the alternative, the print check naming
-   lettering tips as flagged, needs the graph to say which faces are letters.
+1. *The print check failed ordinary lettering* — fixed 2026-12-13. The field
+   case found `PUMP 2` failing engraved and raised on its letters' own points;
+   a plain star failed the same way. The worker now tells a corner one outline
+   drew from a cut that grazed a feature, and the print check flags it when it
+   stands the way the part prints and loses at most 1 mm of point; docs/GOTCHAS.md,
+   "A sharp corner drawn in an outline failed the print check". Engraved and
+   raised alphabets now flag; a grazing cut, a 6° spike, a star on its side and
+   a 0.2 mm fin still fail.
 2. *A letter bent onto the surface* (Fusion's wrap) rather than projected per
    letter: the same outline mapped by arc length, so a wide letter on a thin
    cylinder keeps its width. Per-letter projection is exact as a projection

@@ -1,0 +1,35 @@
+{
+  "name": "engraved-notch-is-drawn",
+  "script": "eval/scripts/engraved-notch-is-drawn.js",
+  "why": "Lettering engraved 0.5 mm into a plate leaves the plate's own points inside the letters' notches — where the 2's diagonal meets its base, and the sliver of plate in the notch of the M. They are points of one outline, the letters' cutter, and read as drawn corners, so the print check flags the lettering instead of failing it (it failed every label with an M before).",
+  "brep": {
+    "size": [
+      60.0,
+      20.0,
+      3.0
+    ],
+    "volume_mm3": 3564.399,
+    "area_mm2": 2955.91,
+    "triangles": 996,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1200.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 67,
+    "edges": 348,
+    "curves": 174,
+    "tangent_curves": 17,
+    "requires": [
+      "section-curves",
+      "bspline-knots"
+    ],
+    "perception": {
+      "thickness": {
+        "tolerance_mm": 0.01,
+        "threshold_mm": 0.8,
+        "drawn": true
+      }
+    }
+  }
+}

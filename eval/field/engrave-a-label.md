@@ -22,7 +22,9 @@ why: |
   reach: `input` must allow the `\"` a script's quotes become in the call's
   JSON.) Every trial also reported the print check failing the plate — a
   0 mm feather in an acute notch and a 0.145 mm wall between two letters —
-  and refused to save over it; docs/NEXT.md, "Text on a part", item 1.
+  and refused to save over it; the check flags such points since (docs/GOTCHAS.md,
+  "A sharp corner drawn in an outline failed the print check"), so a rerun
+  should save.
 ---
 Use the parcad MCP tools.
 
