@@ -672,6 +672,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut limits = std::collections::BTreeMap::<String, u64>::new();
     let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
     let mut limited = causes.clone();
+    let mut times = causes.clone();
     let mut clients = std::collections::BTreeMap::<String, u64>::new();
     let mut ages = std::collections::BTreeMap::<String, u64>::new();
     let mut accounts_shown = 0u64;
@@ -706,7 +707,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
                 *into.entry(name.clone()).or_default() += count;
             }
         }
-        for (into, from) in [(&mut causes, &day.failed_by_tool), (&mut limited, &day.limited_by_tool)] {
+        for (into, from) in [(&mut causes, &day.failed_by_tool), (&mut limited, &day.limited_by_tool), (&mut times, &day.seconds_by_tool)] {
             for (tool, by_name) in from {
                 for (name, count) in by_name {
                     *into.entry(tool.clone()).or_default().entry(name.clone()).or_default() += count;
@@ -741,6 +742,16 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     println!("timeout:  {}", ranked(timed_out));
     println!("limited:  {}", ranked(limits));
     by_tool(limited);
+    if !times.is_empty() {
+        println!("\ntime to answer, by tool:");
+        let bands = ["under_1s", "1_to_5s", "5_to_20s", "20_to_60s", "over_60s"];
+        let mut tools: Vec<_> = times.into_iter().map(|(tool, by)| (by.values().sum::<u64>(), tool, by)).collect();
+        tools.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, tool, by) in tools {
+            let line: Vec<String> = bands.iter().filter_map(|band| by.get(*band).map(|n| format!("{band} {n}"))).collect();
+            println!("  {tool}: {}", line.join(", "));
+        }
+    }
     if shown.iter().any(|day| day.starts > 1) {
         println!("\nOn a day with more than one start an account active on both sides of a restart is counted twice.");
     }
