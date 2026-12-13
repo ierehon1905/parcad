@@ -5664,10 +5664,36 @@ const EDGE_MATCH_MM: f64 = 1.0e-4;
 /// no history accounts for was made here. Every treatment record's chain
 /// ends here too.
 fn build_node_afresh(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
-    let mut built = lower_node(doc, id, offset).map_err(|refusal| named_at(doc, id, refusal))?;
+    let mut built = match moved_from_origin(doc, id, offset) {
+        Some(built) => built?,
+        None => lower_node(doc, id, offset).map_err(|refusal| named_at(doc, id, refusal))?,
+    };
     built.lineage.makers = built.lineage.makers.sealed(id, &built.shape);
     built.features = built.features.extended(&[id]);
     Ok(built)
+}
+
+/// A leaf `lower_node` builds at the origin and then moves to `offset`, built
+/// through the cache at the origin and moved: the same solid moved the same
+/// way, so a letter, a patterned boss or a part an edit moved is built once
+/// wherever it stands. `None` where the fresh build is the way: at the origin,
+/// for any other op, with no cache serving `doc`, and for a sweep the origin
+/// refused, whose refusal names points of its path where it stands.
+fn moved_from_origin(doc: &Doc, id: NodeId, offset: DVec3) -> Option<Result<BuiltShape>> {
+    if offset == DVec3::ZERO {
+        return None;
+    }
+    let node = doc.node(id).ok()?;
+    let sweep = matches!(node.op, Op::Sweep { .. });
+    let moved = sweep || matches!(node.op, Op::Revolve { .. } | Op::Torus { .. } | Op::Extrude { .. } | Op::Loft { .. } | Op::Thread { .. });
+    if !moved || build_key(doc, id).is_none() {
+        return None;
+    }
+    match build_node(doc, id, DVec3::ZERO) {
+        Ok(origin) => Some(Ok(BuiltShape::primitive(origin.shape.translated(offset), node.tag.as_deref()))),
+        Err(_) if sweep => None,
+        Err(refusal) => Some(Err(refusal)),
+    }
 }
 
 /// `refusal`, named by `id` when it names no node yet: the host turns a node
@@ -7762,6 +7788,41 @@ mod tests {
     fn served_from(cache: &BuildCache, doc: &Doc, built_in: &Doc) -> bool {
         let key = (subtree_key(doc, doc.root, &mut vec![None; doc.nodes.len()]).unwrap(), offset_key(DVec3::ZERO));
         cache.entries.get(&key).is_some_and(|entry| entry.ids == subtree_ids(built_in, built_in.root).unwrap())
+    }
+
+    /// A curved extrusion placed twice and then moved by an edit is built
+    /// once, at the origin, and moved: each build answers what a fresh worker
+    /// builds, face for face, and its tag still names its own faces.
+    #[test]
+    fn a_leaf_placed_anywhere_is_built_once_at_the_origin() {
+        let placed = |a: f64, b: f64| {
+            graph(serde_json::json!({"units":"mm","root":4,"nodes":[
+                {"op":"cuboid","size":{"x":80,"y":20,"z":4}},
+                {"op":"extrude","profile":[[-3,-4],[3,-4],{"through":[5,0]},[3,4],[-3,4]],"height":2},
+                {"op":"translate","child":1,"by":{"x":a,"y":0,"z":3},"tag":"left"},
+                {"op":"translate","child":1,"by":{"x":b,"y":0,"z":3}},
+                {"op":"union","children":[0,2,3],"blend":0}
+            ]}))
+        };
+        let origin_key = |doc: &Doc| (subtree_key(doc, 1, &mut vec![None; doc.nodes.len()]).unwrap(), offset_key(DVec3::ZERO));
+        let same = |cached: &BuiltPart, fresh: &BuiltPart| {
+            assert_eq!(cached.shape.faces_json(), fresh.shape.faces_json());
+            assert_eq!(cached.shape.signed_volume().to_bits(), fresh.shape.signed_volume().to_bits());
+            let named = |part: &BuiltPart| {
+                let faces = &part.names[0];
+                let left = faces.tags.iter().find(|(tag, _)| tag == "left").map(|(_, faces)| faces.iter().map(|f| f.center_of_mass().to_array()).collect::<Vec<_>>());
+                (left, faces.made_by.clone())
+            };
+            assert_eq!(named(cached), named(fresh));
+        };
+        let mut cache = BuildCache::default();
+        let first = placed(-20.0, 20.0);
+        let built = with_reuse(&mut cache, &first, || build_part(&first).unwrap());
+        assert!(cache.entries.contains_key(&origin_key(&first)), "the letter was built at the origin");
+        same(&built, &build_part(&first).unwrap());
+        let moved = placed(-25.0, 30.0);
+        let built = with_reuse(&mut cache, &moved, || build_part(&moved).unwrap());
+        same(&built, &build_part(&moved).unwrap());
     }
 
     /// One filleted block placed twice, then the same part with a block of

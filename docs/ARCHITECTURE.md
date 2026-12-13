@@ -589,7 +589,13 @@ by the translation pushed down into it. An edit rebuilds the nodes it changed
 and the operations above them; a probe or a thickness sweep of the part just
 built builds nothing; an evaluate of an unchanged part is its mesh alone. A hit
 counts as a use of everything beneath it, and what two builds have not touched
-is dropped. The keys are remembered by node id for one document, so a request
+is dropped. A leaf the backend builds at the origin and then moves into
+place — a revolve, an extrusion, a loft, a sweep, a torus, a thread — is kept
+at the origin as well, and the same leaf anywhere else, or moved by an edit,
+is that build moved (`moved_from_origin`): the same solid moved the same way,
+so a repeated letter or a patterned boss is built once. Anything above a leaf
+stays keyed by where it stands, since a boolean computed at another place is
+not the same numbers. The keys are remembered by node id for one document, so a request
 that builds two — `check_fit` — builds the second under keys of its own, and a
 node of any other document is built without the cache (docs/GOTCHAS.md). Measured on `examples/plate-stand.js`, whose blended union is
 2.7 s of its 3.2 s build: the same part again 475 ms, a ray probe 122 ms,
