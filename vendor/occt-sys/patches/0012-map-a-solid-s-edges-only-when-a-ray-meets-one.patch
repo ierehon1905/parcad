@@ -1,0 +1,46 @@
+Map a solid's edges to their faces only when a classifying ray meets one.
+
+What it changes
+  BRepClass3d_SClassifier::Perform built an edge-to-faces map of the
+  whole solid (TopExp::MapShapesAndAncestors) for every point it
+  classified, and freed it on return. The map is read in one place: for
+  an edge the ray passes through, to find the two faces either side.
+  Most rays meet no edge, so the map is now built the first time one
+  does, within the same Perform, from the same shape. Nothing else
+  changes: the map holds the same entries whenever it is read.
+
+How it was measured
+  See vendor/occt-sys/PARCAD-CHANGES.md: building and freeing the map
+  was 62 % of the classifier's time in a union's kept-input check on a
+  sunk text label, and the corpus replies are unchanged.
+
+Upstream status
+  Not yet reported.
+
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SClassifier.cxx	2026-12-13 02:57:43
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SClassifier.cxx	2026-12-13 02:57:54
+@@ -229,9 +229,11 @@
+     return;
+   }
+ 
++  // Mapped on first use: few rays meet an edge, and mapping every edge of the
++  // solid for each point classified was most of what a classification cost.
+   NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>
+     mapEF;
+-  TopExp::MapShapesAndAncestors(SolidExplorer.GetShape(), TopAbs_EDGE, TopAbs_FACE, mapEF);
++  bool isMappedEF = false;
+ 
+   BRepClass3d_BndBoxTreeSelectorLine aSelectorLine(aMapEV);
+ 
+@@ -332,6 +334,11 @@
+       {
+         // Line and edge.
+         aSelectorLine.GetEdgeParam(i, EE, param, Lpar);
++        if (!isMappedEF)
++        {
++          TopExp::MapShapesAndAncestors(SolidExplorer.GetShape(), TopAbs_EDGE, TopAbs_FACE, mapEF);
++          isMappedEF = true;
++        }
+         const NCollection_List<TopoDS_Shape>& ffs = mapEF.FindFromKey(EE); // ffs size == 2
+         if (ffs.Extent() != 2)
+         {
