@@ -1135,14 +1135,23 @@ measured: the Emscripten SDK on this machine has no `node_modules` in
 until `npm ci` is run there.
 
 **Left, in the order they would pay.**
-1. *Text gains from 3 only when a letter is drawn at its own origin.* `text()`
-   on `claude/text-on-part-403be1` draws each flat letter's outline where it
-   sits, so neither the same letter twice nor an inserted letter hits the
-   cache; drawn at its own origin and moved with `.at()` (turned with
-   `.rotate()` along a curve), the typed-letter row above is the gain. The
-   counters are still a cut per letter at its place (about 4 ms each); a glyph
-   extruded as one face with its counters as inner wires would make the whole
-   letter one leaf and drop the cut, which needs `holes` on `Op::Extrude`.
+1. *Text gains from 3 now that a letter is drawn at its own origin* (landed
+   the same day): `text()` and `svgPath()` draw each piece in its own frame
+   and place it with `.at()`, turned with `.rotate()` along a circle, spiral
+   or path, so the same letter is the same subtree wherever it stands. On a
+   warm worker, interleaved medians of five, build in ms: a 20-character label
+   engraved, a letter inserted at its start 216 to 176 and its last character
+   changed 205 to 175; raised, 183 to 149 and 174 to 144; `OOOOOOOO` built
+   cold 165 to 128 and a ninth `O` typed 185 to 131; a word round a circle,
+   a letter inserted 127 to 104. Built once from nothing it is no slower
+   (engraved 203 to 186, raised 172 to 162, circle 112 to 110), and the text
+   cases' volumes are the same bits, `text-word-width` apart at 3e-14 mm³. A
+   letter turned along a curve hits whole, since a turn builds what it turns
+   at the origin; a flat letter's counters are still cut where it stands
+   (about 4 ms each), and a glyph extruded as one face with its counters as
+   inner wires would make it one leaf and drop the cut, which needs `holes`
+   on `Op::Extrude`. What an edit still pays is the union of the letters and
+   their cut into the plate.
 2. *The same nine parts mesh differently from run to run on one worker*
    (`offset-filleted-cutter`, `shell-filleted-box`, `shell-of-a-union`,
    `shelled-box`, `thickened-tube-sides`, `thickened-pleat-cylinder`, both
@@ -1259,15 +1268,12 @@ plus a sphere.
    models pay for most ("Measured again 2026-12-12" above) and wants its own
    session; a torus, or any surface of revolution, is one more `PLACEMENTS`
    entry before then.
-5. *Kernel speed for repeated shapes, text first.* A curved glyph costs ~6 ms
-   in the kernel (the ruled loft `Op::Extrude` uses for a curved outline, then
-   its counter cut), and `BuildCache` keys a subtree by the translation pushed
-   into it, so the same letter twice is built twice and an inserted letter
-   misses every letter after it. Two kernel changes, both measured before and
-   after on the text cases: cache a translated leaf once at the origin and
-   move the built shape on a hit (which `repeat` and `grid` gain from too,
-   provided lineage moves with it), then a glyph as one prism with its
-   counters as inner wires.
+5. *Kernel speed for repeated shapes, text first.* Landed 2026-12-13 (see
+   "Kernel time — measured 2026-12-13", item 1 of what was left): a leaf is
+   built once at the origin and moved, and each letter is drawn in its own
+   frame, so a repeated letter is built once and an edited label rebuilds
+   only what moved. Left: a glyph as one prism with its counters as inner
+   wires, which drops the counter's cut and makes a flat letter one leaf.
 6. `svgPath`'s thinnest stroke, which is not measured; the print check reads
    raised outlines after the build. (A second weight or an italic is a part's
    own font now.)

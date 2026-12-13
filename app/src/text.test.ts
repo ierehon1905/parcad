@@ -99,19 +99,40 @@ function sectionArea(profile: unknown[]): number {
   return area;
 }
 
-/** Every extrude of a built part, with whether a cut takes it away. */
+/** A point of the plane moved by the turns about Z and moves above it, innermost first. */
+type Place = (p: P) => P;
+type V3 = { x: number; y: number; z: number };
+
+/** Every `[x, y]` inside a profile entry, placed. */
+function placed(entry: unknown, place: Place): unknown {
+  if (Array.isArray(entry)) {
+    if (entry.length === 2 && entry.every((n) => typeof n === "number")) return place(entry as P);
+    return entry.map((e) => placed(e, place));
+  }
+  if (entry && typeof entry === "object") return Object.fromEntries(Object.entries(entry).map(([k, v]) => [k, placed(v, place)]));
+  return entry;
+}
+
+/** Every extrude of a built part, its profile where it stands, with whether a cut takes it away. */
 function extrusions(doc: { nodes: Node[]; root: number }): { profile: unknown[]; height: number; sign: number }[] {
   const out: { profile: unknown[]; height: number; sign: number }[] = [];
-  const walk = (id: number, sign: number) => {
+  const walk = (id: number, sign: number, place: Place) => {
     const node = doc.nodes[id];
-    if (node.op === "extrude") out.push({ profile: node.profile as unknown[], height: node.height as number, sign });
+    if (node.op === "extrude") out.push({ profile: (node.profile as unknown[]).map((e) => placed(e, place)), height: node.height as number, sign });
     else if (node.op === "difference") {
-      walk(node.base as number, sign);
-      (node.tools as number[]).forEach((c) => walk(c, -sign));
-    } else if (Array.isArray(node.children)) (node.children as number[]).forEach((c) => walk(c, sign));
-    else if (typeof node.child === "number") walk(node.child, sign);
+      walk(node.base as number, sign, place);
+      (node.tools as number[]).forEach((c) => walk(c, -sign, place));
+    } else if (node.op === "translate") {
+      const by = node.by as { x: number; y: number };
+      walk(node.child as number, sign, ([x, y]) => place([x + by.x, y + by.y]));
+    } else if (node.op === "rotate" && (node.axis as V3).x === 0 && (node.axis as V3).y === 0) {
+      const turn = (Math.sign((node.axis as V3).z) * (node.degrees as number) * Math.PI) / 180;
+      const [c, s] = [Math.cos(turn), Math.sin(turn)];
+      walk(node.child as number, sign, ([x, y]) => place([x * c - y * s, x * s + y * c]));
+    } else if (Array.isArray(node.children)) (node.children as number[]).forEach((c) => walk(c, sign, place));
+    else if (typeof node.child === "number") walk(node.child, sign, place);
   };
-  walk(doc.root, 1);
+  walk(doc.root, 1, (p) => p);
   return out;
 }
 

@@ -4260,14 +4260,13 @@ function pathCurve(points: [number, number][], smooth: boolean): Curve2 {
 function placePieces(pieces: Piece[], on: TextPlacement | undefined, height: number, call: string, align: "left" | "center" | "right"): Shape {
   const layout: Layout = { pieces, height, call, align };
   const joined = (solids: Shape[]) => (solids.length === 1 ? solids[0] : union(...solids));
-  // In the plane a piece is turned by drawing its outline turned: no node but its extrusions.
+  // Each piece drawn in its own frame and moved there, so the same letter is the same subtree wherever it stands, which the kernel builds once.
   const flat = (spot: (piece: Piece) => Spot) =>
     joined(
       pieces.map((piece) => {
         const { x, y, angle } = spot(piece);
-        const c = Math.cos(angle);
-        const s = Math.sin(angle);
-        return outlineSolid(piece.contours((px, py) => [x + px * c - py * s, y + px * s + py * c]), height, call);
+        const drawn = outlineSolid(piece.contours((px, py) => [px, py]), height, call);
+        return (angle ? drawn.rotate("z", (angle * 180) / Math.PI) : drawn).at(x, y, 0);
       }),
     );
   if (!on) return flat((piece) => ({ x: piece.s, y: piece.v, angle: 0 }));
