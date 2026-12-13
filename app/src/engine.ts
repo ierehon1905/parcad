@@ -15,6 +15,7 @@
  */
 
 import { isolateHistory } from "@codemirror/commands";
+import { Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import * as backend from "./backend";
 import * as dsl from "./dsl";
@@ -22,7 +23,8 @@ import { Shape } from "./dsl";
 import { setTreatmentHover } from "./editor-marks";
 import { verticesFromEdges } from "./entities";
 import { formatSource } from "./format";
-import { stackLines } from "./provenance";
+import { readFile as readModule } from "./modules";
+import * as projectFiles from "./project-files";
 import { describeProjects, label as projectLabel, partAt, sourceOf } from "./projects";
 import { instrumentTreatmentCalls, sourceOffset, treatmentAtCursor, treatmentCallRange } from "./source-link";
 import { shortestUniqueSelector } from "./shortest-selector";
@@ -119,20 +121,21 @@ export async function run() {
   // fail to build below is the point — a broken draft is still what is on
   // screen. Awaited, because the revision it answers with is what the report
   // after the evaluation names.
-  const source = S.editor().state.doc.toString();
+  const source = projectFiles.partText();
+  const files = projectFiles.moduleTexts();
   const name = S.openPath.value ?? null;
   const pushed = await backend
-    .pushSession(name, source, viewerId, sessionRevision)
+    .pushSession(name, source, viewerId, sessionRevision, files)
     .catch(() => undefined);
   let revision: number | undefined;
-  if (pushed && pushed.script === source && (pushed.name ?? null) === name) {
+  if (pushed && pushed.script === source && (pushed.name ?? null) === name && sameFiles(pushed.files ?? {}, files)) {
     revision = pushed.revision;
     sessionRevision = Math.max(sessionRevision ?? 0, pushed.revision);
   }
 
   let drawn: { result: Evaluated; graph: dsl.Doc; notes: BuiltGraph["notes"] } | undefined;
   try {
-    const built = await buildWithParts(source);
+    const built = await buildWithParts(source, files);
     const result = await backend.evaluate<Evaluated>(built.graph, { part: name ?? undefined, source });
     // The host measured the graph; the notes came out of the script here.
     if (built.notes) result.snapshot.notes = built.notes;
@@ -148,6 +151,7 @@ export async function run() {
     if (name !== null && !result.shipped) held = { ...shown, source: built.source, path: name };
     previewTreatmentAtCursor();
     clearError();
+    S.failedFile.value = undefined;
     S.setStatus(reportOf(result), result.shipped || S.measuring.value.length ? "busy" : "");
     if (revision !== undefined) {
       report({ id: viewerId, revision, built: true, volume_mm3: result.snapshot.volume_mm3 });
@@ -222,8 +226,27 @@ export function geometryOf(result: Evaluated): Geometry {
   };
 }
 
-/** A saved part the script imported, as reading it last answered. */
-type PartSource = { source: string } | { error: string };
+/** A saved part the script imported, as reading it last answered: its part.js and the files beside it. */
+type PartSource = { source: string; files: Record<string, string> } | { error: string };
+
+/** Whether two sets of files hold the same paths with the same texts. */
+function sameFiles(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
+/** Each file's rewrite (`modules.ts`), by its path and text, so only the file just typed in is read again. */
+const bodies = new Map<string, string>();
+function moduleBody(file: string, source: string, isModule: boolean): string {
+  const key = `${isModule}\0${file}\0${source}`;
+  let body = bodies.get(key);
+  if (body === undefined) {
+    if (bodies.size > 256) bodies.clear();
+    body = readModule(file, source, isModule).body;
+    bodies.set(key, body);
+  }
+  return body;
+}
 
 /** Thrown by the reader for a part not fetched yet: not an `Error`, so no layer of the DSL wraps it. */
 class PartNotLoaded {
@@ -255,10 +278,10 @@ const fontKey = (file: string, part: string | undefined) => `${part ?? ""}\n${fi
  * asked for characters not fetched yet — stops it, is fetched, and the build
  * runs again from the top.
  */
-async function buildWithParts(source: string): Promise<BuiltGraph> {
+async function buildWithParts(source: string, files: Record<string, string> = {}): Promise<BuiltGraph> {
   const read = (name: string): Promise<[string, PartSource]> =>
-    backend.readProject(name).then(
-      (script) => [name, { source: script }],
+    backend.readProjectFiles(name).then(
+      (project) => [name, { source: project.script, files: project.files }],
       (e) => [name, { error: e instanceof Error ? e.message : String(e) }],
     );
   const readFont = (asked: FontAsked): Promise<[string, FontSource]> => {
@@ -287,6 +310,18 @@ async function buildWithParts(source: string): Promise<BuiltGraph> {
       if ("error" in part) throw new Error(`importPart(${JSON.stringify(name)}): ${part.error}`);
       return part.source;
     }, { ...dsl });
+    dsl.__parcadReadFilesWith({
+      read: (part, file) => {
+        const held = part === undefined ? files : (() => {
+          const imported = parts.get(part);
+          return imported && "files" in imported ? imported.files : {};
+        })();
+        if (file in held) return held[file];
+        const others = Object.keys(held);
+        throw new Error(`there is no ${file} in ${part ?? "this part"}${others.length ? `; its files are ${others.join(", ")}` : ""}`);
+      },
+      body: (_part, file, text, isModule) => moduleBody(file, text, isModule),
+    });
     dsl.__parcadReadFontsWith((file, characters, part) => {
       const key = fontKey(file, part);
       const font = fonts.get(key);
@@ -327,10 +362,8 @@ function buildGraph(source: string): BuiltGraph {
 
   let fn: (...args: unknown[]) => unknown;
   try {
-    const executable = instrumentTreatmentCalls(S.editor().state, source);
-    fn = new Function(...names, `${dsl.__parcadPartBody(executable)}\n//# sourceURL=${SCRIPT_URL}`) as (
-      ...args: unknown[]
-    ) => unknown;
+    const executable = instrumentTreatmentCalls(projectFiles.partState(), source);
+    fn = dsl.__parcadCompile(names, dsl.__parcadPartBody(dsl.__parcadFileBody(undefined, "part.js", executable)), undefined, "part.js");
   } catch (e) {
     throw atLine("the script did not parse", e, source);
   }
@@ -361,8 +394,11 @@ function buildGraph(source: string): BuiltGraph {
   const treatments: dsl.TreatmentSource[] = [];
   const stacks: (string | undefined)[] = [];
   const graph = dsl.build(result as dsl.Part, treatments, stacks);
-  nodeLines = stacks.map(lineOf);
-  const everyLine = stacks.map((stack) => stackLines(stack, SCRIPT_URL, HEADER_LINES));
+  // The made-by marks and the treatment hovers read part.js's lines; a kernel
+  // refusal names a line of whichever file of the project made the node.
+  const frames = stacks.map((stack) => dsl.__parcadFrames(stack).filter((frame) => frame.part === undefined));
+  nodeLines = frames.map((own) => own[0]);
+  const everyLine = frames.map((own) => own.filter((frame) => frame.file === "part.js").map((frame) => frame.line));
   const taken = dsl.__parcadTakeNotes();
   const notes =
     taken.values.length || taken.dropped
@@ -371,47 +407,22 @@ function buildGraph(source: string): BuiltGraph {
   return { graph, source, treatments, nodeLines: everyLine, notes };
 }
 
-const SCRIPT_URL = "parcad-editor.js";
+/** The line of the project that made each node of the last graph built. */
+let nodeLines: (dsl.FileFrame | undefined)[] = [];
 
-/**
- * Lines `new Function` puts above the script, which differs by engine: the
- * webview is JavaScriptCore, a browser tab may be V8. Measured, not assumed.
- */
-const HEADER_LINES = (() => {
-  try {
-    new Function(`${dsl.__parcadPartBody("throw new Error()")}\n//# sourceURL=${SCRIPT_URL}`)();
-  } catch (e) {
-    const line = Number(new RegExp(`${SCRIPT_URL}:(\\d+)`).exec(String((e as Error).stack))?.[1]);
-    return Number.isFinite(line) ? line - 1 : undefined;
-  }
-  return undefined;
-})();
-
-function lineOf(stack: string | undefined): number | undefined {
-  if (HEADER_LINES === undefined || !stack) return undefined;
-  const line = Number(new RegExp(`${SCRIPT_URL}:(\\d+)`).exec(stack)?.[1]) - HEADER_LINES;
-  return line >= 1 ? line : undefined;
-}
-
-/** The script line that made each node of the last graph built. */
-let nodeLines: (number | undefined)[] = [];
-
+/** A failure at a line of part.js or of another file of the project, whose tab is then marked. */
 function atLine(what: string, e: unknown, source: string): Error {
-  const message = e instanceof Error ? e.message : String(e);
-  const line = lineOf(e instanceof Error ? e.stack : undefined);
-  const text = line === undefined ? undefined : source.split("\n")[line - 1];
-  return new Error(
-    text === undefined
-      ? `${what}:\n${message}`
-      : `${what} at line ${line}:\n${message}\n  ${line} | ${text.trim()}`,
-  );
+  const failure = dsl.__parcadFailure(what, e, source);
+  S.failedFile.value = failure.file;
+  return new Error(failure.message);
 }
 
-/** Name the script line beside each `node N (label)` in a kernel refusal. */
+/** Name the line beside each `node N (label)` in a kernel refusal, and its file when it is not part.js. */
 function locateNodes(message: string): string {
   return message.replace(/node (\d+) \(/g, (whole, node: string) => {
-    const line = nodeLines[Number(node)];
-    return line === undefined ? whole : `node ${node} (line ${line}, `;
+    const at = nodeLines[Number(node)];
+    if (!at) return whole;
+    return at.file === "part.js" ? `node ${node} (line ${at.line}, ` : `node ${node} (line ${at.line} of ${at.file}, `;
   });
 }
 
@@ -884,17 +895,25 @@ export async function openProject(path: string) {
     S.savedHereOnly.value = false;
     S.cameAlong.value = 0;
   }
-  const source = await backend.readProject(path);
-  const editor = S.editor();
-  if (path === S.openPath.value && editor.state.doc.toString() === source) {
+  const { script: source, files } = await backend.readProjectFiles(path);
+  if (path === S.openPath.value && projectFiles.partText() === source && sameFiles(projectFiles.moduleTexts(), files)) {
     clearError();
     return;
   }
 
-  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } });
+  // part.js is shown before it is replaced. Loading a part is not an edit of
+  // it: an undo right after would empty the document, and the save on blur
+  // would then write an empty part.js.
+  projectFiles.show(projectFiles.ENTRY);
+  const editor = S.editor();
+  editor.dispatch({
+    changes: { from: 0, to: editor.state.doc.length, insert: source },
+    annotations: Transaction.addToHistory.of(false),
+  });
   S.openPath.value = path;
   S.savedSource.value = source;
   S.docSource.value = source;
+  projectFiles.load(files);
   framed = false;
   clearError();
 }
@@ -910,8 +929,13 @@ export async function openProject(path: string) {
 export async function settleSaved() {
   const path = S.openPath.peek();
   if (!path) return;
-  const source = await backend.readProject(path);
-  if (S.openPath.peek() === path && S.editor().state.doc.toString() === source) S.savedSource.value = source;
+  const { script: source, files } = await backend.readProjectFiles(path);
+  if (S.openPath.peek() !== path) return;
+  if (projectFiles.partText() === source) S.savedSource.value = source;
+  const held = projectFiles.moduleTexts();
+  const settled = { ...S.savedFiles.peek() };
+  for (const [file, text] of Object.entries(files)) if (held[file] === text) settled[file] = text;
+  S.savedFiles.value = settled;
 }
 
 /**
@@ -930,28 +954,40 @@ export async function saveOpenPart() {
   const path = S.openPath.value;
   if (!path) return;
   const editor = S.editor();
+  const shown = S.activeFile.peek();
   const typed = editor.state.doc.toString();
+  const part = projectFiles.partText();
   // Measured against the text as typed: formatting leaves the syntax tree, and so the part, as it was.
   // A description written while body pairs are still being measured would read as having none.
-  const clean = typed === S.lastSource.value && S.snapshot.value !== undefined && S.measuring.value.length === 0;
+  const clean = part === S.lastSource.value && S.snapshot.value !== undefined && S.measuring.value.length === 0;
 
   S.setStatus("saving", "busy");
   saving = true;
   try {
+    // The shown file is formatted, as one undo step; the others are saved as they are.
     const formatted = await formatSource(typed, editor.state.selection.main.head);
-    const source = formatted?.source ?? typed;
+    const text = formatted?.source ?? typed;
     // Only onto the text it was formatted from: a keystroke or another part opened meanwhile wins.
-    if (formatted && source !== typed && S.openPath.value === path && editor.state.doc.toString() === typed) {
+    if (formatted && text !== typed && S.openPath.value === path && S.activeFile.peek() === shown && editor.state.doc.toString() === typed) {
       editor.dispatch({
-        changes: differingSpan(typed, source),
+        changes: differingSpan(typed, text),
         selection: { anchor: formatted.cursor },
         annotations: isolateHistory.of("full"),
       });
     }
+    const source = shown === projectFiles.ENTRY ? text : part;
+    const modules = projectFiles.moduleTexts();
+    if (shown !== projectFiles.ENTRY) modules[shown] = text;
+    const changed = Object.fromEntries(Object.entries(modules).filter(([file, body]) => S.savedFiles.peek()[file] !== body));
     await backend.saveProject(path, source, {
       readme: clean ? readmeFor(path, source) : undefined,
+      files: changed,
+      removed: S.removedFiles.peek(),
     });
-    if (S.openPath.value === path) S.savedSource.value = source;
+    if (S.openPath.value === path) {
+      S.savedSource.value = source;
+      projectFiles.markSaved(modules);
+    }
     await reloadProjects();
     S.setStatus(clean ? "saved" : "saved — description left as it was");
     S.savedHereOnly.value = backend.accountDoor !== null && !backend.accountDoor.signedIn;
@@ -1257,10 +1293,9 @@ export function subscribeSession(): void {
     sessionRevision = Math.max(sessionRevision ?? 0, session.revision);
     if (session.origin === viewerId) return;
 
-    const editor = S.editor();
-    const current = editor.state.doc.toString();
     const opened = (session.name ?? undefined) !== S.openPath.value;
     if (opened) {
+      projectFiles.show(projectFiles.ENTRY);
       S.openPath.value = session.name ?? undefined;
       // A name change means someone opened a project, so the script beside it
       // is what the disk had at that moment — the saved text, not a dirty edit.
@@ -1268,7 +1303,16 @@ export function subscribeSession(): void {
       framed = false;
       clearError();
     }
+    const files = session.files ?? {};
+    if (opened) projectFiles.load(files);
+    else if (!sameFiles(projectFiles.moduleTexts(), files)) projectFiles.applyRemote(files);
 
+    const current = projectFiles.partText();
+    if (current !== session.script && S.activeFile.peek() !== projectFiles.ENTRY) {
+      // part.js is not shown: it takes the edit in its own history, kept for its tab.
+      projectFiles.show(projectFiles.ENTRY);
+    }
+    const editor = S.editor();
     if (current !== session.script) {
       // An ordinary edit, deliberately: dispatched like typing, it lands in the
       // normal undo history and Cmd-Z takes an agent's change back exactly like
@@ -1287,7 +1331,8 @@ export function subscribeSession(): void {
       // this says so instead of relying on them being slow.
       editor.dispatch({
         changes: differingSpan(current, session.script),
-        annotations: isolateHistory.of("full"),
+        // Another part opened is not an edit of this one: nothing to undo back into.
+        annotations: opened ? Transaction.addToHistory.of(false) : isolateHistory.of("full"),
       });
     } else {
       // Same text: a different part of the same source, or a caller asking every
@@ -1320,7 +1365,7 @@ function differingSpan(current: string, next: string) {
 /** The open part as the editor holds it, saved or not: what a sign-in takes along. */
 export function typedPart(): { name: string; script: string } | undefined {
   const name = S.openPath.peek();
-  return name ? { name, script: S.editor().state.doc.toString() } : undefined;
+  return name ? { name, script: projectFiles.partText() } : undefined;
 }
 
 /**
@@ -1399,6 +1444,7 @@ export async function start() {
   if (current && session && session.name === opened) {
     sessionRevision = session.revision;
     type(session.script);
+    if (session.files && !sameFiles(projectFiles.moduleTexts(), session.files)) projectFiles.applyRemote(session.files);
   }
   if (arrived?.typed !== undefined) type(arrived.typed);
   await run();

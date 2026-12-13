@@ -109,8 +109,7 @@ fn list_projects() -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 fn read_project(name: String) -> Result<serde_json::Value, String> {
-    let script = projects::read(&name)?;
-    Ok(serde_json::json!({ "name": name, "script": script }))
+    parcad_host::routes::read_project(&name)
 }
 
 /// Save a part, and the README that goes beside it.
@@ -124,12 +123,18 @@ fn save_project(
     name: String,
     script: String,
     readme: Option<String>,
+    files: Option<std::collections::BTreeMap<String, String>>,
+    removed: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
-    let path = projects::write(&name, &script)?;
-    if let Some(readme) = readme {
-        projects::write_readme(&name, &readme)?;
-    }
-    Ok(serde_json::json!({ "name": name, "path": path }))
+    parcad_host::routes::save_project(
+        &name,
+        parcad_host::routes::SaveRequest {
+            script,
+            readme,
+            files: files.unwrap_or_default(),
+            removed: removed.unwrap_or_default(),
+        },
+    )
 }
 
 #[tauri::command]

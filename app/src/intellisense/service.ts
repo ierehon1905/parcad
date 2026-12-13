@@ -20,8 +20,9 @@ let failed = false;
 let nextId = 1;
 const pending = new Map<number, { resolve: (value: unknown) => void; reject: (e: Error) => void }>();
 
-/** The document as the worker last heard it, so a late start is not a stale one. */
-let latest = "";
+/** The project's files and the shown one as the worker last heard them, so a late start is not a stale one. */
+const latest = new Map<string, string>([["part.js", ""]]);
+let shown = "part.js";
 
 /** Whether the service has anything to say yet, for the editor's own status. */
 export function started(): boolean {
@@ -46,7 +47,8 @@ function ensure(): Worker | undefined {
       worker?.terminate();
       worker = undefined;
     };
-    worker.postMessage({ id: 0, kind: "part", text: latest } satisfies Request);
+    for (const [file, text] of latest) worker.postMessage({ id: 0, kind: "file", file, text } satisfies Request);
+    worker.postMessage({ id: 0, kind: "active", file: shown } satisfies Request);
   } catch {
     failed = true;
   }
@@ -63,10 +65,39 @@ export function prewarm() {
   ensure();
 }
 
-/** Tell the service what the document says now. */
+/** Tell the service what part.js says now. */
 export function setPart(text: string) {
-  latest = text;
-  worker?.postMessage({ id: 0, kind: "part", text } satisfies Request);
+  setFile("part.js", text);
+}
+
+/** Tell the service what one file of the project says now. */
+export function setFile(file: string, text: string) {
+  latest.set(file, text);
+  worker?.postMessage({ id: 0, kind: "file", file, text } satisfies Request);
+}
+
+/** What the shown file says now, on a keystroke. */
+export function setShownText(text: string) {
+  setFile(shown, text);
+}
+
+/** A module left the project. */
+export function dropFile(file: string) {
+  latest.delete(file);
+  worker?.postMessage({ id: 0, kind: "drop", file } satisfies Request);
+}
+
+/** The editor shows `file` now. */
+export function setActive(file: string) {
+  shown = file;
+  worker?.postMessage({ id: 0, kind: "active", file } satisfies Request);
+}
+
+/** A project just opened: every file, and the one shown. */
+export function setProject(active: string, files: Record<string, string>) {
+  for (const file of [...latest.keys()]) if (!(file in files)) dropFile(file);
+  for (const [file, text] of Object.entries(files)) setFile(file, text);
+  setActive(active);
 }
 
 /**
@@ -75,7 +106,7 @@ export function setPart(text: string) {
  * `undefined` whenever the service is not running, which every caller already
  * has to handle for the answer "there is nothing here".
  */
-function ask<K extends Exclude<Kind, "part">>(
+function ask<K extends Exclude<Kind, "part" | "file" | "drop" | "active">>(
   kind: K,
   extra: Omit<Extract<Request, { kind: K }>, "id" | "kind">,
 ): Promise<Replies[K] | undefined> {

@@ -10,6 +10,12 @@ import type { CompletionItem, Info, Problem, SignatureInfo } from "./analyzer";
 export type Request =
   /** The document changed. Answered by nothing; ordered before what follows. */
   | { id: number; kind: "part"; text: string }
+  /** One file of the project changed: part.js or a module. Answered by nothing. */
+  | { id: number; kind: "file"; file: string; text: string }
+  /** A module left the project. Answered by nothing. */
+  | { id: number; kind: "drop"; file: string }
+  /** The editor shows another file; positions are offsets in it from now on. */
+  | { id: number; kind: "active"; file: string }
   | { id: number; kind: "quickInfo"; pos: number }
   | { id: number; kind: "definition"; pos: number }
   | { id: number; kind: "completions"; pos: number }
@@ -19,6 +25,9 @@ export type Request =
 
 export interface Replies {
   part: void;
+  file: void;
+  drop: void;
+  active: void;
   quickInfo: (Info & { from: number; to: number }) | undefined;
   definition: { at: { from: number; to: number }; target: { from: number; to: number } } | undefined;
   completions: CompletionItem[];

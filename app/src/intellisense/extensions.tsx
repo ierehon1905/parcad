@@ -322,7 +322,7 @@ export function intellisense(): Extension {
     signatureField,
     linter(typeDiagnostics, { delay: 400 }),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged) service.setPart(update.state.doc.toString());
+      if (update.docChanged) service.setShownText(update.state.doc.toString());
       if (update.docChanged || update.selectionSet) void updateSignature(update.view);
     }),
   ];

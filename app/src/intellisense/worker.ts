@@ -56,6 +56,12 @@ self.onmessage = (event: MessageEvent<Request>) => {
     switch (request.kind) {
       case "part":
         return analyzer.setPart(request.text);
+      case "file":
+        return analyzer.setFile(request.file, request.text);
+      case "drop":
+        return analyzer.dropFile(request.file);
+      case "active":
+        return analyzer.setActive(request.file);
       case "quickInfo":
         return reply({ id: request.id, value: analyzer.quickInfo(request.pos) });
       case "definition":

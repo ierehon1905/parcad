@@ -728,8 +728,10 @@ pub fn write_file(path: &str, file: &str, text: &str) -> Result<String, String> 
     Ok(tenant::shown(&at))
 }
 
-/// Take a module out of a project. `part.js` stays: it is the project.
-pub fn remove_file(path: &str, file: &str) -> Result<(), String> {
+/// Take a module out of a project, into the trash beside removed projects:
+/// these are the user's files, and a removal is undone from there. `part.js`
+/// stays: it is the project.
+pub fn remove_file(path: &str, file: &str) -> Result<String, String> {
     if file == SOURCE {
         return Err(format!("{SOURCE} is the project itself; remove the project to remove it"));
     }
@@ -739,7 +741,20 @@ pub fn remove_file(path: &str, file: &str) -> Result<(), String> {
     let located = locate(path)?;
     own(path, &located)?;
     let at = confined(folder_for_files(path, &located, file)?.join(file))?;
-    std::fs::remove_file(&at).map_err(|e| format!("removing {}: {e}", tenant::shown(&at)))
+    let trash = dir().join(TRASH);
+    create_dir(&trash)?;
+    // The project and the file in one flat name, as `remove` flattens a project's.
+    let flattened = format!("{path}/{file}").replace('/', "·");
+    let stem = flattened.strip_suffix(".js").unwrap_or(&flattened).to_string();
+    let mut target = trash.join(&flattened);
+    let mut nth = 1;
+    while target.exists() {
+        target = trash.join(format!("{stem}-{nth}.js"));
+        nth += 1;
+    }
+    std::fs::rename(&at, &target).map_err(|e| format!("moving {} to the trash: {e}", tenant::shown(&at)))?;
+    crate::storage::touch(&target);
+    Ok(tenant::shown(&target))
 }
 
 /// Write a project's source, creating it if it is new.
@@ -1955,6 +1970,37 @@ pub(crate) mod tests {
         scoped(|_| {
             assert_eq!(snapshot("new-part").unwrap(), None);
             assert!(snapshots("new-part").unwrap().is_empty());
+        })
+    }
+
+    /// A project's other files are listed beside part.js, kept in its
+    /// snapshots, counted in its digest, and removed into the trash.
+    #[test]
+    fn a_project_in_several_files_is_listed_snapshotted_digested_and_trashed() {
+        scoped(|root| {
+            create("plate", "import { W } from \"./lib.js\";\nreturn box(W, 1, 1);").unwrap();
+            let alone = digest("plate").unwrap();
+            assert_eq!(alone, crate::service::script_sha256(&read("plate").unwrap()), "one file keeps its script's digest");
+            write_file("plate", "lib.js", "export const W = 40;\n").unwrap();
+            write_file("plate", "bodies/key.js", "export const K = 1;\n").unwrap();
+            let listed: Vec<String> = files("plate").unwrap().into_iter().map(|f| f.file).collect();
+            assert_eq!(listed, ["part.js", "bodies/key.js", "lib.js"]);
+            assert_ne!(digest("plate").unwrap(), alone, "a module counts in the digest");
+            assert!(read_file("plate", "lbi.js").unwrap_err().contains("there is no lbi.js in plate; its files are bodies/key.js, lib.js"));
+            assert!(write_file("plate", "../out.js", "x").is_err());
+            assert!(write_file("plate", ".hidden.js", "x").is_err());
+
+            snapshot("plate").unwrap();
+            let kept = snapshots("plate").unwrap();
+            assert_eq!(kept[0].files, ["bodies/key.js", "lib.js"]);
+            write_file("plate", "lib.js", "export const W = 50;\n").unwrap();
+            assert_eq!(read_snapshot_files("plate", &kept[0].id).unwrap()["lib.js"], "export const W = 40;\n");
+
+            let trashed = remove_file("plate", "lib.js").unwrap();
+            assert!(trashed.contains(".trash"), "{trashed}");
+            assert!(!root.join("plate.parcad/lib.js").exists());
+            assert!(remove_file("plate", "part.js").is_err(), "part.js is the project");
+            assert!(write_file("loose", "lib.js", "x").is_err(), "no project, no file beside it");
         })
     }
 }

@@ -242,3 +242,38 @@ describe("definition", () => {
     expect(analyzer.definition(8)).toBeUndefined();
   });
 });
+
+describe("a part in several files", () => {
+  const lib = "/** A plate with a hole through its middle. */\nexport function plate(w, d) {\n  return box(w, d, 3);\n}\nexport const W = 40;\n";
+
+  test("part.js imports a module beside it, and reads its exports' types", () => {
+    const fresh = createAnalyzer(sources);
+    fresh.setFile("lib.js", lib);
+    const part = 'import { plate, W } from "./lib.js";\nreturn plate(W, 30);';
+    fresh.setPart(part);
+    fresh.setActive("part.js");
+    expect(fresh.diagnostics()).toEqual([]);
+    const at = part.indexOf("W, 30");
+    expect(fresh.quickInfo(at)?.signature.map((s) => s.text).join("")).toContain("const W: 40");
+  }, 30_000);
+
+  test("a name the module does not export is marked where the import writes it", () => {
+    const fresh = createAnalyzer(sources);
+    fresh.setFile("lib.js", lib);
+    const part = 'import { plat } from "./lib.js";\nreturn box(1, 1, 1);';
+    fresh.setPart(part);
+    fresh.setActive("part.js");
+    const [problem] = fresh.diagnostics();
+    expect(part.slice(problem.from, problem.to)).toBe("plat");
+    expect(problem.message).toContain("plat");
+  }, 30_000);
+
+  test("a module is checked as the file it is, with the DSL in scope", () => {
+    const fresh = createAnalyzer(sources);
+    fresh.setFile("lib.js", lib.replace("box(w, d, 3)", "box(w, d, nope)"));
+    fresh.setActive("lib.js");
+    const problems = fresh.diagnostics();
+    expect(problems.map((p) => p.message).join("\n")).toContain("nope");
+    expect(problems.every((p) => p.message.includes("nope"))).toBe(true);
+  }, 30_000);
+});

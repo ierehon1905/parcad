@@ -103,11 +103,54 @@ export function createAnalyzer(sources: AnalyzerSources) {
   put(GLOBALS_FILE, globalsFor(sources.names));
   put(PART_FILE, compilerText(""));
 
-  /** The document, which is the only file that ever changes. */
+  /** Each file of the project as typed, by path: part.js and the modules it imports. */
+  const project = new Map<string, string>([["part.js", ""]]);
+  /** Where part.js's wrapper opens, after its leading imports. */
+  let partAt = 0;
+  /** The file the editor shows, which every position below is an offset in. */
+  let active = "part.js";
+  const pathOf = (file: string) => (file === "part.js" ? PART_FILE : `/${file}`);
+  /** The shown file's text, as typed. */
   let document = "";
+  const activePath = () => pathOf(active);
+  const mapIn = (pos: number) => (active === "part.js" ? toCompiler(pos, partAt) : pos);
+  const mapOut = (pos: number) => (active === "part.js" ? toDocument(pos, document.length, partAt) : Math.min(Math.max(pos, 0), document.length));
+
+  /** The end of part.js's leading `import` lines, which stay outside its wrapper. */
+  const importsEnd = (source: string) => {
+    const parsed = ts.createSourceFile(PART_FILE, source, ts.ScriptTarget.ES2022, false, ts.ScriptKind.JS);
+    let end = 0;
+    for (const statement of parsed.statements) {
+      if (!ts.isImportDeclaration(statement)) break;
+      end = statement.end;
+    }
+    return end;
+  };
+
+  const setFile = (name: string, source: string) => {
+    project.set(name, source);
+    let text = source;
+    if (name === "part.js") {
+      partAt = importsEnd(source);
+      text = compilerText(source, partAt);
+    }
+    const path = pathOf(name);
+    const file = files.get(path);
+    if (file) {
+      file.text = text;
+      file.version += 1;
+    } else {
+      files.set(path, { text, version: 1 });
+    }
+    if (name === active) document = source;
+  };
 
   const host: ts.LanguageServiceHost = {
-    getScriptFileNames: () => [PART_FILE, GLOBALS_FILE, ...Object.keys(sources.modules)],
+    getScriptFileNames: () => [
+      GLOBALS_FILE,
+      ...Object.keys(sources.modules),
+      ...[...project.keys()].map(pathOf),
+    ],
     getScriptVersion: (name) => String(files.get(name)?.version ?? 0),
     getScriptSnapshot: (name) => {
       const file = files.get(name);
@@ -139,12 +182,25 @@ export function createAnalyzer(sources: AnalyzerSources) {
   const reserved = new Set(sources.names);
 
   return {
-    /** Replace the document. Every query below reads whatever was set last. */
+    /** Replace part.js. Every query below reads whatever was set last. */
     setPart(source: string) {
-      document = source;
-      const file = files.get(PART_FILE)!;
-      file.text = compilerText(source);
-      file.version += 1;
+      setFile("part.js", source);
+    },
+
+    /** Replace one file of the project, part.js or a module beside it. */
+    setFile,
+
+    /** A module taken out of the project, or renamed away. */
+    dropFile(name: string) {
+      if (name === "part.js") return;
+      project.delete(name);
+      files.delete(pathOf(name));
+    },
+
+    /** The file the editor shows, which positions are offsets in from now on. */
+    setActive(name: string) {
+      active = project.has(name) ? name : "part.js";
+      document = project.get(active) ?? "";
     },
 
     /**
@@ -153,23 +209,20 @@ export function createAnalyzer(sources: AnalyzerSources) {
      * declares, since the part is the only file the window has.
      */
     definition(pos: number): { at: { from: number; to: number }; target: { from: number; to: number } } | undefined {
-      const found = service.getDefinitionAndBoundSpan(PART_FILE, toCompiler(pos));
-      const own = found?.definitions?.find((definition) => definition.fileName === PART_FILE);
+      const found = service.getDefinitionAndBoundSpan(activePath(), mapIn(pos));
+      const own = found?.definitions?.find((definition) => definition.fileName === activePath());
       if (!found || !own) return undefined;
-      const span = (s: ts.TextSpan) => ({
-        from: toDocument(s.start, document.length),
-        to: toDocument(s.start + s.length, document.length),
-      });
+      const span = (s: ts.TextSpan) => ({ from: mapOut(s.start), to: mapOut(s.start + s.length) });
       return { at: span(found.textSpan), target: span(own.textSpan) };
     },
 
     /** The signature, type and doc comment at a position, for a hover. */
     quickInfo(pos: number): (Info & { from: number; to: number }) | undefined {
-      const info = service.getQuickInfoAtPosition(PART_FILE, toCompiler(pos));
+      const info = service.getQuickInfoAtPosition(activePath(), mapIn(pos));
       if (!info) return undefined;
       return {
-        from: toDocument(info.textSpan.start, document.length),
-        to: toDocument(info.textSpan.start + info.textSpan.length, document.length),
+        from: mapOut(info.textSpan.start),
+        to: mapOut(info.textSpan.start + info.textSpan.length),
         signature: spans(info.displayParts),
         documentation: spans(info.documentation),
         tags: tagsOf(info.tags),
@@ -177,7 +230,7 @@ export function createAnalyzer(sources: AnalyzerSources) {
     },
 
     completions(pos: number): CompletionItem[] {
-      const list = service.getCompletionsAtPosition(PART_FILE, toCompiler(pos), {
+      const list = service.getCompletionsAtPosition(activePath(), mapIn(pos), {
         includeCompletionsForModuleExports: false,
         includeCompletionsWithInsertText: true,
       });
@@ -199,8 +252,8 @@ export function createAnalyzer(sources: AnalyzerSources) {
     /** The card for one completion, fetched only when it is highlighted. */
     completionDetail(pos: number, label: string): Info | undefined {
       const details = service.getCompletionEntryDetails(
-        PART_FILE,
-        toCompiler(pos),
+        activePath(),
+        mapIn(pos),
         label,
         undefined,
         undefined,
@@ -225,7 +278,7 @@ export function createAnalyzer(sources: AnalyzerSources) {
 
     /** Which parameter the caret is in, and what the call expects. */
     signatureHelp(pos: number): SignatureInfo | undefined {
-      const help = service.getSignatureHelpItems(PART_FILE, toCompiler(pos), undefined);
+      const help = service.getSignatureHelpItems(activePath(), mapIn(pos), undefined);
       if (!help || help.items.length === 0) return undefined;
       return {
         selected: help.selectedItemIndex,
@@ -260,19 +313,19 @@ export function createAnalyzer(sources: AnalyzerSources) {
     /** Everything wrong with the document, in document offsets. */
     diagnostics(): Problem[] {
       const raw = [
-        ...service.getSyntacticDiagnostics(PART_FILE),
-        ...service.getSemanticDiagnostics(PART_FILE),
+        ...service.getSyntacticDiagnostics(activePath()),
+        ...service.getSemanticDiagnostics(activePath()),
       ];
       const problems = raw.filter(provable).map((diagnostic) => ({
-        from: toDocument(diagnostic.start ?? 0, document.length),
-        to: toDocument((diagnostic.start ?? 0) + (diagnostic.length ?? 0), document.length),
+        from: mapOut(diagnostic.start ?? 0),
+        to: mapOut((diagnostic.start ?? 0) + (diagnostic.length ?? 0)),
         severity:
           diagnostic.category === ts.DiagnosticCategory.Warning
             ? ("warning" as const)
             : ("error" as const),
         message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
       }));
-      return [...problems, ...rebindings()];
+      return active === "part.js" ? [...problems, ...rebindings()] : problems;
     },
   };
 
@@ -316,8 +369,8 @@ export function createAnalyzer(sources: AnalyzerSources) {
       if (ts.isIdentifier(name)) {
         if (!reserved.has(name.text)) return;
         found.push({
-          from: toDocument(name.getStart(file), document.length),
-          to: toDocument(name.getEnd(), document.length),
+          from: toDocument(name.getStart(file), document.length, partAt),
+          to: toDocument(name.getEnd(), document.length, partAt),
           severity: "error",
           message:
             `\`${name.text}\` is part of the DSL, which a part is handed as arguments, ` +

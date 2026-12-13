@@ -130,6 +130,15 @@ describe("running a project's files", () => {
     expect(built.failure?.file).toBe("lib.js");
   });
 
+  test("a module that throws while it runs is called from its import line, not the line its bindings are hoisted to", () => {
+    const built = build({
+      "part.js": "// imports below\nimport { W } from \"./lib.js\";\nreturn box(W, 1, 1);",
+      "lib.js": "export const W = nope.x;\n",
+    });
+    expect(built.failure?.message).toStartWith("the script threw at line 1 of lib.js:");
+    expect(built.failure?.message).toEndWith("called from line 2 of part.js");
+  });
+
   test("a module's const shadows a DSL name inside the module, as a part's does", () => {
     const built = build({
       "part.js": "import { hole } from \"./lib.js\";\nreturn box(10, 10, hole);",

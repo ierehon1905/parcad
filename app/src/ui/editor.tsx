@@ -34,6 +34,7 @@ import * as languageService from "../intellisense/service";
 import { labelLinter } from "../label-lint";
 import { numberDial } from "../number-dial";
 import { selectorLinter } from "../selector-lint";
+import * as projectFiles from "../project-files";
 import * as S from "../state";
 import { onTreatmentChain, treatmentAtCursor } from "../source-link";
 import { treatmentHover, type TreatmentHoverSource } from "../treatment-hover";
@@ -101,89 +102,92 @@ export function Editor() {
   useEffect(() => {
     if (!host.current) return;
 
+    const extensions = [
+      basicSetup,
+      javascript(),
+      oneDark,
+      // After One Dark on purpose: it styles the tooltips too, and the later
+      // theme wins.
+      cardTheme,
+      surfaceTheme,
+      treatmentHoverField,
+      insertFlashField,
+      hiddenBodiesField,
+      // Which line made the face under ⌘, and a pinned face's steps.
+      madeByMarks,
+      // Selector syntax is marked as you type. Everything else — whether the
+      // selector resolves, and to how many edges — waits for the evaluation,
+      // because only the kernel knows.
+      selectorLinter,
+      // A `checks:` written as a statement is a label that drops the
+      // checks; marked on the word, as the build refuses it.
+      labelLinter,
+      // Click a number to dial it with the arrow keys. Above the default
+      // keymap, and engaged by the pointer only, so keyboard navigation
+      // keeps Up and Down.
+      numberDial,
+      // Where a card may go. CodeMirror already flips a tooltip to the other
+      // side when it does not fit and shrinks it to the room that is left —
+      // it just assumes the whole window is the editor, and here the top of
+      // it is the titlebar and the operation palette, which paint over a
+      // card that runs up into them. Measured from the scroller, so the rows
+      // are the bound: the error pane opening takes the space with it.
+      tooltips({
+        // Out of the editor and onto the document, so that nothing between
+        // the two can trim a card: a hover that reaches over the viewport
+        // was being cut at the editor pane's edge. CodeMirror's own remedy
+        // for exactly this, and the reason `style.css` matches `.cm-tooltip`
+        // twice rather than under `.cm-editor` — a tooltip is no longer
+        // inside one.
+        parent: document.body,
+        tooltipSpace: (editor) => {
+          const rows = editor.scrollDOM.getBoundingClientRect();
+          // Wide horizontally on purpose: the editor pane is narrow, and a
+          // signature broken over six lines to stay inside it is worse than
+          // one that reaches over the viewport.
+          return {
+            top: rows.top,
+            bottom: rows.bottom,
+            left: 0,
+            right: document.documentElement.clientWidth,
+          };
+        },
+      }),
+      treatmentHover(hoverSource),
+      // Completion, signature help and type diagnostics, from a language
+      // service that compiles `dsl.ts` itself. After the hover above, whose
+      // tooltip it renders into rather than beside.
+      intellisense(),
+      EditorView.domEventHandlers({
+        blur: () => engine.saveOnBlur(),
+        // What the line under the pointer made, lit on the part.
+        mousemove: (event, view) => {
+          const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+          madeBy.hoverLine(at === null ? undefined : view.state.doc.lineAt(at).number);
+        },
+        mouseleave: () => madeBy.hoverLine(undefined),
+      }),
+      EditorView.updateListener.of((v) => {
+        if (v.docChanged) {
+          // The titlebar's saved/unsaved mark is a fact about this keystroke,
+          // so it cannot wait for the debounced evaluation.
+          projectFiles.edited(v.state.doc.toString());
+          engine.forgetTreatmentPreview();
+          madeBy.edited();
+          engine.schedule();
+        }
+        if (v.selectionSet) void engine.previewTreatmentAtCursor();
+      }),
+    ];
+    // Every file of the project gets a state of its own, made with these.
+    projectFiles.useExtensions(extensions);
     const view = new EditorView({
       // Empty until the project folder answers. The document is loaded from
       // disk rather than compiled in, so there is nothing to show
       // synchronously.
       doc: "",
       parent: host.current,
-      extensions: [
-        basicSetup,
-        javascript(),
-        oneDark,
-        // After One Dark on purpose: it styles the tooltips too, and the later
-        // theme wins.
-        cardTheme,
-        surfaceTheme,
-        treatmentHoverField,
-        insertFlashField,
-        hiddenBodiesField,
-        // Which line made the face under ⌘, and a pinned face's steps.
-        madeByMarks,
-        // Selector syntax is marked as you type. Everything else — whether the
-        // selector resolves, and to how many edges — waits for the evaluation,
-        // because only the kernel knows.
-        selectorLinter,
-        // A `checks:` written as a statement is a label that drops the
-        // checks; marked on the word, as the build refuses it.
-        labelLinter,
-        // Click a number to dial it with the arrow keys. Above the default
-        // keymap, and engaged by the pointer only, so keyboard navigation
-        // keeps Up and Down.
-        numberDial,
-        // Where a card may go. CodeMirror already flips a tooltip to the other
-        // side when it does not fit and shrinks it to the room that is left —
-        // it just assumes the whole window is the editor, and here the top of
-        // it is the titlebar and the operation palette, which paint over a
-        // card that runs up into them. Measured from the scroller, so the rows
-        // are the bound: the error pane opening takes the space with it.
-        tooltips({
-          // Out of the editor and onto the document, so that nothing between
-          // the two can trim a card: a hover that reaches over the viewport
-          // was being cut at the editor pane's edge. CodeMirror's own remedy
-          // for exactly this, and the reason `style.css` matches `.cm-tooltip`
-          // twice rather than under `.cm-editor` — a tooltip is no longer
-          // inside one.
-          parent: document.body,
-          tooltipSpace: (editor) => {
-            const rows = editor.scrollDOM.getBoundingClientRect();
-            // Wide horizontally on purpose: the editor pane is narrow, and a
-            // signature broken over six lines to stay inside it is worse than
-            // one that reaches over the viewport.
-            return {
-              top: rows.top,
-              bottom: rows.bottom,
-              left: 0,
-              right: document.documentElement.clientWidth,
-            };
-          },
-        }),
-        treatmentHover(hoverSource),
-        // Completion, signature help and type diagnostics, from a language
-        // service that compiles `dsl.ts` itself. After the hover above, whose
-        // tooltip it renders into rather than beside.
-        intellisense(),
-        EditorView.domEventHandlers({
-          blur: () => engine.saveOnBlur(),
-          // What the line under the pointer made, lit on the part.
-          mousemove: (event, view) => {
-            const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
-            madeBy.hoverLine(at === null ? undefined : view.state.doc.lineAt(at).number);
-          },
-          mouseleave: () => madeBy.hoverLine(undefined),
-        }),
-        EditorView.updateListener.of((v) => {
-          if (v.docChanged) {
-            // The titlebar's saved/unsaved mark is a fact about this keystroke,
-            // so it cannot wait for the debounced evaluation.
-            S.docSource.value = v.state.doc.toString();
-            engine.forgetTreatmentPreview();
-            madeBy.edited();
-            engine.schedule();
-          }
-          if (v.selectionSet) void engine.previewTreatmentAtCursor();
-        }),
-      ],
+      extensions,
     });
 
     S.editorRef.current = view;

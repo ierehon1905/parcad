@@ -32,14 +32,18 @@ const DSL_MODULE = "./dsl";
 const PREFIX = "function __part() {";
 const SUFFIX = "\n}\n";
 
-/** The document, wrapped in the function body a part actually runs as. */
-export function compilerText(source: string): string {
-  return PREFIX + source + SUFFIX;
+/**
+ * The document, wrapped in the function body a part actually runs as. `at` is
+ * where the wrapper opens: after the part's leading `import` lines, which only
+ * a module's top level may hold, and the compiler then resolves.
+ */
+export function compilerText(source: string, at = 0): string {
+  return source.slice(0, at) + PREFIX + source.slice(at) + SUFFIX;
 }
 
 /** A document offset, as the compiler numbers it. */
-export function toCompiler(pos: number): number {
-  return pos + PREFIX.length;
+export function toCompiler(pos: number, at = 0): number {
+  return pos < at ? pos : pos + PREFIX.length;
 }
 
 /**
@@ -48,8 +52,9 @@ export function toCompiler(pos: number): number {
  * Clamped rather than returned raw: a syntax error can be reported against the
  * wrapper itself, and a negative offset is not a position the editor can mark.
  */
-export function toDocument(pos: number, docLength: number): number {
-  return Math.min(Math.max(pos - PREFIX.length, 0), docLength);
+export function toDocument(pos: number, docLength: number, at = 0): number {
+  if (pos < at) return pos;
+  return Math.min(Math.max(pos - PREFIX.length, at), docLength);
 }
 
 /**

@@ -1000,6 +1000,9 @@ export function __parcadImport(from: string, file: string, names: string[] | nul
       result = fn(...apiNames.map((n) => api[n]));
     } catch (e) {
       loadedFiles.delete(key);
+      // The import runs on its file's first line, where the bindings are hoisted;
+      // the line that names it is where it was called from. Outer imports overwrite inner.
+      if (typeof e === "object" && e !== null) (e as { importedFrom?: FileFrame }).importedFrom = { part, file: from, line };
       throw e;
     } finally {
       filesRunning.pop();
@@ -1050,7 +1053,10 @@ export function __parcadFailure(what: string, error: unknown, entry: string): Fa
   } else {
     const frames = __parcadFrames(located.stack).filter((f) => f.part === undefined);
     at = frames[0];
-    if (at && at.file !== ENTRY_FILE) calledFrom = [...frames].reverse().find((f) => f.file === ENTRY_FILE);
+    const imported = (error as { importedFrom?: FileFrame }).importedFrom;
+    if (at && at.file !== ENTRY_FILE) {
+      calledFrom = imported?.file === ENTRY_FILE && imported.part === undefined ? imported : [...frames].reverse().find((f) => f.file === ENTRY_FILE);
+    }
   }
   if (!at) return { message: `${what}:\n${message}` };
   const source = at.file === ENTRY_FILE ? entry : fileSources.get(fileKey(undefined, at.file));

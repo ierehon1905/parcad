@@ -423,8 +423,30 @@ export const docSource = signal("");
 /** The parts on disk, as of the last read. */
 export const projects = signal<Projects | undefined>(undefined);
 
+/** The open project's files: `part.js` first, then the modules beside it by path. */
+export const fileNames = signal<string[]>(["part.js"]);
+/** The file the editor shows. */
+export const activeFile = signal("part.js");
+/** Each module's text as last read from or written to disk; part.js's is `savedSource`. */
+export const savedFiles = signal<Record<string, string>>({});
+/** Each module's text as the window holds it now, updated on the keystroke. */
+export const fileTexts = signal<Record<string, string>>({});
+/** Files of the project taken out of it since it was last saved. */
+export const removedFiles = signal<string[]>([]);
+/** The file the last failed build points at, other than part.js, for its tab's mark. */
+export const failedFile = signal<string | undefined>(undefined);
+
+/** Whether a module differs from what is saved: new, edited, or renamed onto a new path. */
+export function fileDirty(file: string): boolean {
+  return fileTexts.value[file] !== savedFiles.value[file];
+}
+
 export const isDirty = computed(
-  () => openPath.value !== undefined && docSource.value !== savedSource.value,
+  () =>
+    openPath.value !== undefined &&
+    (docSource.value !== savedSource.value ||
+      removedFiles.value.length > 0 ||
+      fileNames.value.some((file) => file !== "part.js" && fileDirty(file))),
 );
 
 // ------------------------------------------------------------ the evaluation

@@ -4127,6 +4127,44 @@ mod tests {
         assert!(twice.starts_with("edit 1's `old` appears 2 times in `p`"), "{twice}");
     }
 
+    const PLATE_PART: &str = "// the part\nimport { plate, W } from \"./lib.js\";\nreturn plate(W, 30);";
+    const PLATE_LIB: &str = "/** A plate with a hole through its middle. */\nexport function plate(w, d) {\n  return box(w, d, 3);\n}\nexport const W = 40; // the width\n";
+
+    /// A project in several files reads as an outline and its part.js, then
+    /// one file, a range of one, or one export, each numbered.
+    #[test]
+    fn a_project_in_several_files_reads_as_an_outline_then_one_file_at_a_time() {
+        projects::tests::scoped(|_| {
+            projects::create("plate", PLATE_PART).unwrap();
+            projects::write_file("plate", "lib.js", PLATE_LIB).unwrap();
+            let read = |value: serde_json::Value| {
+                run(Parcad::new().read_project(Parameters(serde_json::from_value(value).expect("a request")))).expect("read").0
+            };
+            let whole = read(serde_json::json!({ "name": "plate" }));
+            assert_eq!(whole.script.as_deref(), Some(PLATE_PART));
+            let lib = whole.outline.iter().find(|file| file.file == "lib.js").expect("lib.js outlined");
+            assert_eq!(lib.exports, ["plate(w, d) :2 A plate with a hole through its middle.", "W = 40 :5 the width"]);
+            let part = whole.outline.iter().find(|file| file.file == "part.js").expect("part.js outlined");
+            assert_eq!(part.imports, ["lib.js"]);
+
+            let one = read(serde_json::json!({ "name": "plate", "symbol": "plate" }));
+            assert_eq!(one.file.as_deref(), Some("lib.js"));
+            assert_eq!(one.lines, Some([2, 4]));
+            assert!(one.script.as_deref().unwrap().starts_with("2  export function plate(w, d) {"), "{:?}", one.script);
+
+            let range = read(serde_json::json!({ "name": "plate", "file": "lib.js", "lines": [5, 9] }));
+            assert_eq!(range.script.as_deref(), Some("5  export const W = 40; // the width\n"));
+            assert_eq!(range.lines, Some([5, 5]));
+
+            let missing = run(Parcad::new().read_project(Parameters(
+                serde_json::from_value(serde_json::json!({ "name": "plate", "symbol": "plat" })).unwrap(),
+            )))
+            .err()
+            .expect("refused");
+            assert!(missing.message.contains("no file of `plate` exports or declares plat"), "{}", missing.message);
+        })
+    }
+
     /// An edit that does not build is refused before anything is written:
     /// part.js is as it was, and no snapshot was taken.
     #[test]

@@ -208,10 +208,20 @@ export async function listProjects(): Promise<ProjectList> {
 const route = (name: string) => name.split("/").map(encodeURIComponent).join("/");
 
 export async function readProject(name: string): Promise<string> {
+  return (await readProjectFiles(name)).script;
+}
+
+/** A project's part.js and every other file of it, by path. */
+export interface ProjectFiles {
+  script: string;
+  files: Record<string, string>;
+}
+
+export async function readProjectFiles(name: string): Promise<ProjectFiles> {
   const project = inTauri
-    ? await invoke<{ script: string }>("read_project", { name })
-    : await get<{ script: string }>(`projects/${route(name)}`);
-  return project.script;
+    ? await invoke<Partial<ProjectFiles>>("read_project", { name })
+    : await get<Partial<ProjectFiles>>(`projects/${route(name)}`);
+  return { script: project.script ?? "", files: project.files ?? {} };
 }
 
 /**
@@ -235,6 +245,10 @@ export async function readFont(part: string, file: string, characters: string): 
  */
 export interface Derived {
   readme?: string;
+  /** The project's other files to write, by path. */
+  files?: Record<string, string>;
+  /** Files of the project to take out of it. */
+  removed?: string[];
 }
 
 export async function saveProject(
@@ -242,7 +256,7 @@ export async function saveProject(
   script: string,
   derived: Derived = {},
 ): Promise<string> {
-  const body = { script, readme: derived.readme };
+  const body = { script, readme: derived.readme, files: derived.files ?? {}, removed: derived.removed ?? [] };
   const saved = inTauri
     ? await invoke<{ path: string }>("save_project", { name, ...body })
     : await put<{ path: string }>(`projects/${route(name)}`, body);
@@ -675,6 +689,8 @@ export interface Session {
   name: string | null;
   /** The document being typed — not necessarily the file on disk. */
   script: string;
+  /** The project's other files as the window holds them, by path. */
+  files?: Record<string, string>;
   /** Increases with every real change. */
   revision: number;
   /** The viewer that made the change: a window's id, or "agent" over MCP. */
@@ -693,10 +709,11 @@ export function pushSession(
   script: string,
   origin: string,
   base: number | null,
+  files: Record<string, string> = {},
 ): Promise<Session> {
   return inTauri
-    ? invoke<Session>("push_session", { name, script, origin, base })
-    : post<Session>("session", { name, script, origin, base });
+    ? invoke<Session>("push_session", { name, script, files, origin, base })
+    : post<Session>("session", { name, script, files, origin, base });
 }
 
 /** The session as the host holds it, for a window that has just loaded. */

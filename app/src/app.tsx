@@ -14,6 +14,7 @@ import * as engine from "./engine";
 import { watchThumbnails } from "./thumbnails";
 import * as S from "./state";
 import { Assistant } from "./ui/assistant";
+import { FileTabs } from "./ui/file-tabs";
 import { AssistantInvite } from "./ui/assistant-invite";
 import { Editor } from "./ui/editor";
 import { type Tab, TabCount, Tabs } from "./ui/components/Tabs";
@@ -62,6 +63,8 @@ export function App() {
                 cursor — it does not open a command, and there is nowhere else
                 for a feature to live. See ui/op-palette.tsx. */}
             <OpPalette />
+            {/* The file the code below is: part.js, and the modules it imports. */}
+            <FileTabs />
             <Editor />
           </div>
           {S.editorTab.value === "problems" && <Problems />}

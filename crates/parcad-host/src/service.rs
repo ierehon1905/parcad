@@ -2969,7 +2969,16 @@ fn resolve_entry(
         ),
     };
     check_expected(&before, expect, &what, project.as_deref() == Some(SESSION))?;
-    let (script, matched_loosely) = apply_edits(&before, edits, &what)?;
+    let (script, matched_loosely) = apply_edits(&before, edits, &what).map_err(|refused| {
+        // An edit meant for a module beside part.js: name the file it is in.
+        let saved = project.as_deref().filter(|p| *p != SESSION).map(str::to_string).or_else(|| {
+            (project.as_deref() == Some(SESSION)).then(|| crate::session::get().name).flatten()
+        });
+        match saved.and_then(|name| edits_found_in(&name, edits)) {
+            Some(file) => format!("{refused} It is in {file}: pass `file: \"{file}\"` with these edits."),
+            None => refused,
+        }
+    })?;
     crate::limits::script_fits(&script)?;
     Ok(Resolved {
         script,
@@ -2980,6 +2989,20 @@ fn resolve_entry(
         file: "part.js".to_string(),
         files: std::collections::BTreeMap::new(),
     })
+}
+
+/// The one module of `project` whose text every edit's `old` is found in, when there is one.
+fn edits_found_in(project: &str, edits: &[Edit]) -> Option<String> {
+    let modules = crate::projects::modules(project).ok()?;
+    let holding: Vec<&String> = modules
+        .iter()
+        .filter(|(_, text)| edits.iter().all(|edit| text.contains(&edit.old)))
+        .map(|(file, _)| file)
+        .collect();
+    match holding.as_slice() {
+        [file] => Some((*file).clone()),
+        _ => None,
+    }
 }
 
 /// Every edit applied in order, each to the text as the previous one left it,
@@ -3316,6 +3339,29 @@ pub(crate) mod tests {
     /// An unnamed export is called after the project, then the one body
     /// written alone, in a form that is always one file name; a script sent
     /// whole has no name.
+    /// Edits to a module build the project with it in place of the saved
+    /// one; edits meant for a module but sent to part.js name the module.
+    #[test]
+    fn an_edit_to_a_module_builds_with_it_and_a_misplaced_one_names_its_file() {
+        crate::projects::tests::scoped(|_| {
+            crate::projects::create("plate", "import { W } from \"./lib.js\";\nreturn box(W, 1, 1);").unwrap();
+            crate::projects::write_file("plate", "lib.js", "export const W = 40;\n").unwrap();
+            let edit = Edit { old: "W = 40".into(), new: "W = 50".into() };
+            let resolved = resolve_file(None, Some("plate"), Some("lib.js"), std::slice::from_ref(&edit), None).unwrap();
+            assert_eq!(resolved.file, "lib.js");
+            assert_eq!(resolved.edited(), "export const W = 50;\n");
+            assert!(resolved.script.starts_with("import { W }"), "the part built is part.js, as saved");
+            assert_eq!(resolved.before, "export const W = 40;\n");
+            let built = crate::script::build_with(&resolved.script, resolved.part().as_deref(), &resolved.files, crate::script::BACKSTOP).unwrap();
+            assert_eq!(built.graph["nodes"][0]["size"]["x"], 50.0);
+
+            let misplaced = resolve_file(None, Some("plate"), None, &[edit], None).unwrap_err();
+            assert!(misplaced.contains("It is in lib.js: pass `file: \"lib.js\"` with these edits."), "{misplaced}");
+            let sent = resolve_file(Some("return box(1, 1, 1);"), None, Some("lib.js"), &[], None).unwrap_err();
+            assert!(sent.contains("give `project` with it"), "{sent}");
+        })
+    }
+
     #[test]
     fn an_unnamed_export_is_called_after_its_project_and_its_body() {
         let from = |project: Option<&str>| Resolved {
