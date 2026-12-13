@@ -948,6 +948,7 @@ function axisVector(axis: unknown): Vec3 | undefined {
   if (axis === "x") return { x: 1, y: 0, z: 0 };
   if (axis === "y") return { x: 0, y: 1, z: 0 };
   if (axis === "z") return { x: 0, y: 0, z: 1 };
+  if (Array.isArray(axis) && axis.length === 3) return axisVector({ x: axis[0], y: axis[1], z: axis[2] });
   if (typeof axis !== "object" || axis === null || Array.isArray(axis)) return undefined;
   const { x, y, z } = axis as Record<string, unknown>;
   if (![x, y, z].every((n) => typeof n === "number" && Number.isFinite(n))) return undefined;
@@ -1405,8 +1406,14 @@ type Arc = { centre: V3; u: V3; v: V3; from: number; sweep: number };
 type Outline = { points: V3[]; arcs: Arc[] };
 /** A flat face of a primitive, in the primitive's own coordinates. */
 type LocalFace = { origin: V3; normal: V3; outline?: Outline };
-/** Where a shape's own coordinates have gone (world = m · p + t), and the flat faces it was made with, if the script knows them. */
-type Site = { m: M3; t: V3; faces?: LocalFace[]; made?: string };
+/**
+ * A piece of a shape's convex hull, enough to read its exact size along any
+ * direction: corners, arcs, an ellipsoid (a sphere scaled), or the Minkowski
+ * sum of pieces (a torus is its centre circle summed with its tube's ball).
+ */
+type HullPart = { points: V3[] } | { arc: Arc } | { ball: { centre: V3; axes: M3 } } | { sum: HullPart[] };
+/** Where a shape's own coordinates have gone (world = m · p + t), and the flat faces and hull it was made with, if the script knows them. */
+type Site = { m: M3; t: V3; faces?: LocalFace[]; hull?: HullPart[]; made?: string };
 
 const WORLD_SITE: Site = {
   m: [
@@ -1471,6 +1478,50 @@ function outlineReach(outline: Outline, o: V3, d: V3): number {
   return best;
 }
 
+/** How far a hull piece reaches along the unit direction `d`, from the origin. */
+function hullReach(part: HullPart, d: V3): number {
+  if ("points" in part) return Math.max(...part.points.map((p) => dot3(p, d)));
+  if ("arc" in part) return outlineReach({ points: [], arcs: [part.arc] }, [0, 0, 0], d);
+  if ("ball" in part) {
+    const { centre, axes } = part.ball;
+    return dot3(centre, d) + Math.hypot(dot3(column(axes, 0), d), dot3(column(axes, 1), d), dot3(column(axes, 2), d));
+  }
+  return part.sum.reduce((total, piece) => total + hullReach(piece, d), 0);
+}
+
+/** A hull piece moved on by world = m · p + t; a sum moves its first piece and turns the rest. */
+function moveHull(part: HullPart, m: M3, t: V3): HullPart {
+  const point = (p: V3) => add3(mulMV(m, p), t);
+  if ("points" in part) return { points: part.points.map(point) };
+  if ("arc" in part) return { arc: { ...part.arc, centre: point(part.arc.centre), u: mulMV(m, part.arc.u), v: mulMV(m, part.arc.v) } };
+  if ("ball" in part) return { ball: { centre: point(part.ball.centre), axes: mulMM(m, part.ball.axes) } };
+  return { sum: part.sum.map((piece, i) => moveHull(piece, m, i === 0 ? t : [0, 0, 0])) };
+}
+
+/** An anchor's sides along each axis: -1, +1, 0 for the shape's own origin, or NaN for its bounding box's middle ("center"). */
+const ANCHOR_WORDS: Record<string, [number, number]> = {
+  left: [0, -1], right: [0, 1], front: [1, -1], back: [1, 1], bottom: [2, -1], top: [2, 1],
+  "-x": [0, -1], "+x": [0, 1], "-y": [1, -1], "+y": [1, 1], "-z": [2, -1], "+z": [2, 1],
+};
+
+/** An anchor's side along each axis: "bottom front" is [0, -1, -1], "bottom center" [NaN, NaN, -1]. */
+function anchorSides(anchor: unknown): [number, number, number] | string {
+  if (typeof anchor !== "string" || !anchor.trim()) return "an anchor is a string of sides, such as \"bottom\" or \"bottom front\"";
+  const sides: [number, number, number] = [0, 0, 0];
+  let centred = false;
+  for (const word of anchor.trim().toLowerCase().split(/\s+/)) {
+    if (word === "center" || word === "centre") {
+      centred = true;
+      continue;
+    }
+    const side = ANCHOR_WORDS[word];
+    if (!side) return `"${word}" is not a side: use top, bottom, front, back, left, right, center, or +x, -z and the like`;
+    if (sides[side[0]] !== 0) return `"${anchor}" names two sides along one axis`;
+    sides[side[0]] = side[1];
+  }
+  return centred ? (sides.map((side) => (side === 0 ? Number.NaN : side)) as [number, number, number]) : sides;
+}
+
 /** A face's frame from its middle and outward normal: x level and to the right seen from outside, y up the face (CadQuery's rule). */
 function faceFrame(origin: V3, z: V3, outline?: Outline): Frame {
   const across = cross3([0, 0, 1], z);
@@ -1499,8 +1550,8 @@ function frameAxis(side: unknown, frame: Frame): V3 | undefined {
  *
  * @example
  *     // a hole square to a wall leaning 15° back, 25 up its front face
- *     const base = box(60, 40, 5).at(0, 0, 2.5);
- *     const wall = box(60, 5, 50).at(0, 2.5, 25).in(base.face("+z").at(0, 12).tilt(15, "+y"));
+ *     const base = box(60, 40, 5).in(frame(), "bottom");
+ *     const wall = box(60, 5, 50).in(base.face("+z").at(0, 12).tilt(15, "+y"), "bottom front");
  *     return base.union(wall).cut(cylinder(2.75, 20).in(wall.face("-y")));
  */
 export class Frame {
@@ -1525,7 +1576,8 @@ export class Frame {
   /**
    * Slid along its own x or y to the edge of the face it came from, staying
    * in line with where it was: `top.edge("+y")` is the middle of the top's
-   * back edge, `top.at(10, 0).edge("+y")` the point 10 mm right of it.
+   * back edge, `top.at(10, 0).edge("+y")` the point 10 mm right of it, and
+   * `top.edge("+y").edge("-x")` its back left corner.
    */
   edge(side: FrameAxis): Frame {
     const d = frameAxis(side, this);
@@ -1572,6 +1624,37 @@ export class Frame {
   flip(): Frame {
     return new Frame(this.origin, this.x, times3(this.y, -1), times3(this.z, -1), this.outline);
   }
+
+  /**
+   * Slid in its own plane to over the world point `[x, y, z]`: the point
+   * dropped onto the plane along the frame's own z. World coordinates from a
+   * drawing or a datasheet, on a face whose own x and y run another way.
+   */
+  over(point: [number, number, number]): Frame {
+    if (!(Array.isArray(point) && point.length === 3 && point.every((n) => typeof n === "number" && Number.isFinite(n)))) {
+      throw new Error(`over takes a world point [x, y, z]: face.over([12, -30, 5]). Got .over(${describeArgument(point)}).`);
+    }
+    const above = dot3(sub3(point, this.origin), this.z);
+    return new Frame(sub3(point, times3(this.z, above)), this.x, this.y, this.z, this.outline);
+  }
+
+  /**
+   * Turned to look the way a face pointing `direction` looks, its origin kept:
+   * `frame(0, 20, 30).facing("+x")` has z along +X, y up and x to the right
+   * seen from +X (world +Y), as `box(…).face("+x")` would. A shape placed in
+   * it lies along X: `cylinder(2, 40).in(frame(0, 20, 30).facing("+x"))` is an
+   * axle, and a profile extruded in it is drawn on the YZ plane.
+   */
+  facing(direction: FaceDirection): Frame {
+    const word = typeof direction === "string" ? (FACE_WORDS[direction] ?? direction) : undefined;
+    const axis = word === undefined ? undefined : axisNamed(word);
+    const vector = Array.isArray(direction) && direction.length === 3 && direction.every((n) => typeof n === "number" && Number.isFinite(n)) && direction.some((n) => n !== 0)
+      ? unit3(direction as V3)
+      : undefined;
+    const z = axis ?? vector;
+    if (!z) throw new Error(`facing takes a direction: "+x", "-y", "top" or a vector [x, y, z]. Got .facing(${describeArgument(direction)}).`);
+    return faceFrame(this.origin, z);
+  }
 }
 
 /**
@@ -1581,7 +1664,7 @@ export class Frame {
  * @example
  *     // a deck tilted 12° toward the front, 20 mm up, and a key lying on it
  *     const deck = frame(0, 0, 20).tilt(12, "-y");
- *     return box(22, 28, 3).at(0, 0, 1.5).in(deck);
+ *     return box(22, 28, 3).in(deck, "bottom");
  */
 export function frame(x = 0, y = 0, z = 0): Frame {
   if (![x, y, z].every((n) => typeof n === "number" && Number.isFinite(n))) {
@@ -1620,6 +1703,12 @@ function capFaces(r1: number, r2: number, h: number): LocalFace[] {
   if (r2 > 0) faces.push({ origin: [0, 0, h / 2], normal: [0, 0, 1], outline: outlineOf([], [circleAt(h / 2, r2)]) });
   if (r1 > 0) faces.push({ origin: [0, 0, -h / 2], normal: [0, 0, -1], outline: outlineOf([], [circleAt(-h / 2, r1)]) });
   return faces;
+}
+
+/** The rims of a cylinder or cone, and its point where a radius is zero: its convex hull. */
+function capHull(r1: number, r2: number, h: number): HullPart[] {
+  const rim = (r: number, z: number): HullPart => (r > 0 ? { arc: circleAt(z, r) } : { points: [[0, 0, z]] });
+  return [rim(r1, -h / 2), rim(r2, h / 2)];
 }
 
 /**
@@ -1711,6 +1800,9 @@ export class Shape {
   /** @internal Where the script made this shape: the call stack, as the engine prints it. */
   readonly createdAt = importCallStack ?? new Error().stack;
 
+  /** Where this shape's own coordinates have gone, and the flat faces and hull it was made with. */
+  private site: Site = WORLD_SITE;
+
   /** @internal */
   constructor(
     private readonly emit: Emit,
@@ -1718,14 +1810,21 @@ export class Shape {
     private name?: string,
     private readonly treatment?: TreatmentCall,
     private readonly expectable?: Expectable,
-  ) {}
+  ) {
+    // A fillet or chamfer leaves every flat face on its plane, so its faces stay readable; its size does not.
+    if (treatment && kids[0]) this.site = { ...kids[0].site, hull: undefined };
+  }
 
-  /** Where this shape's own coordinates have gone, and the flat faces it was made with. */
-  private site: Site = WORLD_SITE;
+  /** @internal A primitive's flat faces and hull, in its own coordinates, for `face()` and `in()`'s anchor. */
+  static withFaces(shape: Shape, made: string, faces: LocalFace[], hull?: HullPart[]): Shape {
+    shape.site = { ...WORLD_SITE, faces, hull, made };
+    return shape;
+  }
 
-  /** @internal A primitive's flat faces, in its own coordinates, for `face()`. */
-  static withFaces(shape: Shape, made: string, faces: LocalFace[]): Shape {
-    shape.site = { ...WORLD_SITE, faces, made };
+  /** @internal A union's hull: every part's, where they now stand; none if a part's is unknown. */
+  static joined(shape: Shape, parts: Shape[]): Shape {
+    const hulls = parts.map((part) => part.site.hull && part.site.hull.map((piece) => moveHull(piece, part.site.m, part.site.t)));
+    shape.site = { ...WORLD_SITE, hull: hulls.every((h) => h) ? hulls.flat() as HullPart[] : undefined, made: "union" };
     return shape;
   }
 
@@ -1999,7 +2098,7 @@ export class Shape {
   /**
    * Alias for {@link translate} that reads better when placing a feature.
    * On another shape's face, slanted or not, place it in that face's frame
-   * instead of working out where it lands: `.at(0, 0, 7.5).in(slope.face("+z"))`.
+   * instead of working out where it lands: `.in(slope.face("+z"), "bottom")`.
    */
   at(x: number, y: number, z = 0): Shape {
     return this.translate(x, y, z);
@@ -2009,24 +2108,34 @@ export class Shape {
    * Rotate about an axis through the origin, in degrees. Positive turns
    * anticlockwise seen from the axis's + end: `.rotate("z", 90)` takes +X to
    * +Y, and `.rotate("x", 90)` takes +Z to -Y, so a Z cylinder lies along Y.
+   * `{ at: [x, y, z] }` turns about the parallel axis through that point
+   * instead: a lid about its hinge, `.rotate("x", 110, { at: [0, 30, 20] })`.
    * To lean a shape on another's face, tilt that face's frame and place it
-   * in it, with no sin or cos: `.at(0, 2, 50).in(base.face("+z").tilt(25, "+y"))`.
+   * in it, with no sin or cos: `.in(base.face("+z").tilt(25, "+y"), "bottom")`.
    */
-  rotate(axis: Vec3 | "x" | "y" | "z", degrees: number): Shape {
+  rotate(axis: Vec3 | "x" | "y" | "z" | [number, number, number], degrees: number, options?: { at?: [number, number, number] }): Shape {
     const a = axisVector(axis);
     // `arguments`, not a rest parameter: the signature is what read_docs
     // shows, and a rest parameter would read as more arguments accepted.
     const givenAll = Array.from(arguments as ArrayLike<unknown>);
-    if (givenAll.length > 2 || !a || !Number.isFinite(degrees)) {
+    const pivot = (options as { at?: unknown } | undefined)?.at;
+    const pivotOk =
+      options === undefined ||
+      (isObject(options) && Object.keys(options).every((k) => k === "at") && Array.isArray(pivot) && pivot.length === 3 && pivot.every((n) => typeof n === "number" && Number.isFinite(n)));
+    if (givenAll.length > 3 || !a || !Number.isFinite(degrees) || !pivotOk) {
       const given = givenAll.map(describeArgument).join(", ");
       const openscad =
-        givenAll.length > 2 || typeof axis === "number"
+        typeof options === "number" || typeof axis === "number"
           ? " Three angles is the OpenSCAD form; here it is three calls: .rotate(\"x\", a).rotate(\"y\", b).rotate(\"z\", c)."
           : "";
       throw new Error(
-        `rotate takes one axis and one angle in degrees: .rotate("z", 45), or .rotate({ x: 0, y: 1, z: 1 }, 30) ` +
-          `for a diagonal axis. Got .rotate(${given}).${openscad}`,
+        `rotate takes one axis and one angle in degrees: .rotate("z", 45), .rotate({ x: 0, y: 1, z: 1 }, 30) ` +
+          `for a diagonal axis, or .rotate("x", 110, { at: [0, 30, 20] }) about an axis through a point. Got .rotate(${given}).${openscad}`,
       );
+    }
+    if (pivot) {
+      const [px, py, pz] = pivot as [number, number, number];
+      return this.translate(-px, -py, -pz).rotate(axis, degrees).translate(px, py, pz);
     }
     return Shape.moved(this, ([child]) => ({ op: "rotate", child, axis: a, degrees }), rotationMatrix([a.x, a.y, a.z], degrees), [0, 0, 0]);
   }
@@ -2090,23 +2199,22 @@ export class Shape {
   }
 
   /**
-   * A frame on one of this shape's flat faces, to build another shape on:
-   * `other.at(x, y, z).in(frame)` reads other's coordinates on that face.
+   * A frame on one of this shape's flat faces, to place another shape on
+   * with `in`.
    *
-   * - `direction` is the way the face points now, after `.at`, `.rotate` and
-   *   `.mirror`: `"+z"` (or `"top"`), `"-z"`, `"+y"` (`"back"`), `"-y"`
-   *   (`"front"`), `"+x"`, `"-x"`, or a vector; the face nearest it is taken.
-   * - The origin is the face's middle (an extrude's ends: its outline's 0, 0;
-   *   its walls: the middle of that edge, halfway up). z points out of the
-   *   face, y up it (+Y on a level face, -Y under one), x right seen from
-   *   outside.
-   * - Box, cylinder and cone ends, extrude. Take faces before a union, cut or
-   *   fillet: keep `base` and ask `base.face("+z")`.
+   * - `direction` is the way the face points now: `"+z"` or `"top"`, `"-y"`
+   *   or `"front"`, `"+x"`, … or a vector; the nearest face is taken.
+   * - Origin: the face's middle (an extrude's ends: its outline's 0, 0; its
+   *   walls: that edge's middle, halfway up). z out, y up the face, x right
+   *   seen from outside: a box's top has x +X y +Y, bottom x +X y -Y, back
+   *   x -X, right x +Y, left x -Y, sides y +Z.
+   * - Box, cylinder and cone ends, extrude. After a cut, fillet or chamfer it
+   *   is the face as made; after a union, ask the part: `base.face("+z")`.
    *
    * @example
    *     // a post 12 across and 15 tall, standing square on a 20° slope
-   *     const wedge = extrude([[-30, 0], [30, 0], [30, 31.84], [-30, 10]], 50).rotate("x", 90).rotate("z", 90);
-   *     const post = cylinder(6, 15).at(0, 0, 7.5).in(wedge.face("+z"));
+   *     const wedge = extrude([[-30, 0], [30, 0], [30, 31.84], [-30, 10]], 50).in(frame().facing("+x"));
+   *     const post = cylinder(6, 15).in(wedge.face("+z"), "bottom");
    *     return wedge.union(post);
    */
   face(direction: FaceDirection): Frame {
@@ -2176,27 +2284,67 @@ export class Shape {
 
   /**
    * This shape placed in a frame: its X, Y and Z run along the frame's x, y
-   * and z, and its origin sits on the frame's origin.
+   * and z, and its own origin, or the point `anchor` names, sits on the
+   * frame's origin.
    *
-   * - Primitives are centred, so to stand a shape on a face lift it half its
-   *   height first, `cylinder(3, 10).at(0, 0, 5).in(top)`; a cutter left
-   *   centred cuts half its length deep.
+   * - `anchor` names a point of the shape's bounding box by its sides, as
+   *   the shape now stands: `"bottom"` stands it on the frame (a turned
+   *   shape by its lowest point), `"bottom front"` puts its lower front edge
+   *   there, `"top"` hangs it below. Unnamed axes keep the shape's own origin;
+   *   `"center"` centres them on its box.
+   * - Without one the shape is centred on the frame: a cutter cuts half its
+   *   length deep, which is what a hole through a face wants.
    * - Frames come from `face`, `frame()` and `frame(x, y, z)`.
    *
    * @example
    *     // a back leaning 25° from upright, its front on a line 20 in from the base's back edge
-   *     const base = box(80, 70, 6).at(0, 0, 3);
+   *     const base = box(80, 70, 6).in(frame(), "bottom");
    *     const hinge = base.face("+z").edge("+y").at(0, -20).tilt(25, "+y");
-   *     return base.union(box(80, 4, 100).at(0, 2, 50).in(hinge));
+   *     return base.union(box(80, 4, 100).in(hinge, "bottom front"));
+   *
+   * @remarks
+   * The anchor reads the shape's size from what the script made (a box's
+   * corners, a cylinder's rims, a sphere's ball), exact through moves, turns,
+   * mirrors, scales and unions; after a cut or a treatment it is refused,
+   * because the script no longer knows the size.
    */
-  in(frame: Frame): Shape {
+  in(frame: Frame, anchor?: string): Shape {
     if (!(frame instanceof Frame)) {
       throw new Error(
         `in takes a frame: shape.in(base.face("+z")), shape.in(rod.frame()) or shape.in(frame(0, 0, 10).tilt(15, "+y")). Got .in(${describeArgument(frame)}).`,
       );
     }
-    const [x, y, z] = frame.origin;
+    const a = anchor === undefined ? ([0, 0, 0] as V3) : Shape.anchorPoint(this, anchor);
+    const [x, y, z] = sub3(frame.origin, add3(add3(times3(frame.x, a[0]), times3(frame.y, a[1])), times3(frame.z, a[2])));
     return orient(this, frame.x, frame.y, frame.z).at(x, y, z);
+  }
+
+  /** The point of a shape's bounding box an anchor names, where the shape now stands. */
+  private static anchorPoint(shape: Shape, anchor: unknown): V3 {
+    const sides = anchorSides(anchor);
+    if (typeof sides === "string") throw new Error(`in's anchor: ${sides}. Got .in(frame, ${describeArgument(anchor)}).`);
+    const { m, t, hull } = shape.site;
+    if (!hull) {
+      let op = "shape";
+      try {
+        op = String((shape.emit(shape.kids.map((_, i) => i)) as { op?: unknown }).op ?? op);
+      } catch {
+        // A node that cannot be emitted outside a build is still a shape.
+      }
+      throw new Error(
+        `in's anchor "${anchor}" needs the shape's size, which the script knows for a box, cylinder, cone, sphere, torus, an extrude or revolve of corners and rounds, and unions of them, moved or turned. ` +
+          `This shape is a ${op}: give the anchor first and the ${op} after (shape.in(frame, "bottom"), then the ${op}), or place it by its origin and an .at() offset.`,
+      );
+    }
+    const placed = hull.map((piece) => moveHull(piece, m, t));
+    const reach = (d: V3) => Math.max(...placed.map((piece) => hullReach(piece, d)));
+    return [0, 1, 2].map((i) => {
+      const axis: V3 = [0, 0, 0];
+      axis[i] = 1;
+      const hi = reach(axis);
+      const lo = -reach(times3(axis, -1));
+      return sides[i] > 0 ? hi : sides[i] < 0 ? lo : Number.isNaN(sides[i]) ? (hi + lo) / 2 : 0;
+    }) as V3;
   }
 
   /** Why `face()` cannot read this shape, naming what it is. */
@@ -2208,9 +2356,9 @@ export class Shape {
       // A node that cannot be emitted outside a build is still a shape.
     }
     return (
-      `face() reads the flat faces of a box, a cylinder's or cone's ends and an extrude, moved, turned, mirrored or scaled. ` +
-      `This shape is a ${op}: take the face from a shape it was made of, before the ${op} (keep base and ask base.face("+z")). ` +
-      `Faces of a built part, after a union, cut or fillet, are not read yet.`
+      `face() reads the flat faces of a box, a cylinder's or cone's ends and an extrude, moved, turned, mirrored or scaled, cut or filleted. ` +
+      `This shape is a ${op}: take the face from a shape it was made of (keep base and ask base.face("+z")). ` +
+      `The faces of a union are its parts'; a face read off the built part is not available yet.`
     );
   }
 
@@ -2742,7 +2890,7 @@ export class Shape {
   cut(...rest: (Shape | BoolOptions)[]): Shape {
     const { shapes, opts } = split(rest);
     const kids = [this, ...shapes];
-    return Shape.cutting(new Shape(
+    const cut = Shape.cutting(new Shape(
       ([base, ...tools]) => ({
         op: "difference",
         base,
@@ -2751,6 +2899,9 @@ export class Shape {
       }),
       kids,
     ));
+    // A cut only takes material away: the base's faces keep their planes, though not its size.
+    if (!opts.blend) cut.site = { ...this.site, hull: undefined, made: this.site.made };
+    return cut;
   }
 
   /** Keep only what this shape and the others all occupy. */
@@ -2812,13 +2963,14 @@ function requireSizes(call: string, takes: string, sizes: unknown[], least: "abo
 /** A rectangular block with the given full extents, centred on the origin. */
 export function box(x: number, y: number, z: number): Shape {
   requireSizes("box", "box takes three full sizes in mm: box(x, y, z)", [x, y, z], "not zero");
-  return Shape.withFaces(new Shape(() => ({ op: "cuboid", size: { x, y, z } }), []), "box", boxFaces(x, y, z));
+  const corners: V3[] = [-1, 1].flatMap((i) => [-1, 1].flatMap((j) => [-1, 1].map((k) => [(i * x) / 2, (j * y) / 2, (k * z) / 2] as V3)));
+  return Shape.withFaces(new Shape(() => ({ op: "cuboid", size: { x, y, z } }), []), "box", boxFaces(x, y, z), [{ points: corners }]);
 }
 
 /** A ball of radius `r` — a radius, like every other primitive here. */
 export function sphere(r: number): Shape {
   requireSizes("sphere", "sphere takes one radius in mm, above zero: sphere(r)", [r], "above zero");
-  return Shape.withFaces(new Shape(() => ({ op: "sphere", r }), []), "sphere", []);
+  return Shape.withFaces(new Shape(() => ({ op: "sphere", r }), []), "sphere", [], [{ ball: { centre: [0, 0, 0], axes: [[r, 0, 0], [0, r, 0], [0, 0, r]] } }]);
 }
 
 /**
@@ -2831,7 +2983,7 @@ export function sphere(r: number): Shape {
  */
 export function cylinder(r: number, h: number): Shape {
   requireSizes("cylinder", "cylinder takes a radius and a full height in mm, both above zero: cylinder(r, h)", [r, h], "above zero");
-  return Shape.withFaces(new Shape(() => ({ op: "cylinder", r, h }), []), "cylinder", capFaces(r, r, h));
+  return Shape.withFaces(new Shape(() => ({ op: "cylinder", r, h }), []), "cylinder", capFaces(r, r, h), capHull(r, r, h));
 }
 
 /**
@@ -2864,7 +3016,9 @@ export function torus(
     const c: V3 = [major * Math.cos(at), major * Math.sin(at), 0];
     ends.push({ origin: c, normal: [-Math.sin(at), Math.cos(at), 0], outline: outlineOf([], [rim(c, [minor * Math.cos(at), minor * Math.sin(at), 0])]) });
   }
-  return Shape.withFaces(new Shape(() => ({ op: "torus", major, minor, sweep }), []), "torus", ends);
+  const tube: HullPart = { ball: { centre: [0, 0, 0], axes: [[minor, 0, 0], [0, minor, 0], [0, 0, minor]] } };
+  const centreLine: HullPart = { arc: { centre: [0, 0, 0], u: [major, 0, 0], v: [0, major, 0], from: 0, sweep: sweep * DEG } };
+  return Shape.withFaces(new Shape(() => ({ op: "torus", major, minor, sweep }), []), "torus", ends, [{ sum: [centreLine, tube] }]);
 }
 
 /** A point in a revolved section: `[radius, z]`, with radius measured off +Z. */
@@ -3376,7 +3530,11 @@ export function revolve(profile: SectionEntry[], options: { wall?: WallSpec } = 
   if (drawn.some((entry) => Array.isArray(entry) && entry[0] < 0)) {
     throw new Error("revolve section radii must be >= 0; mirror the section onto +radius");
   }
-  const turned = new Shape(() => ({ op: "revolve", profile: drawn }), []);
+  const corners = profile.every((e) => isPair(e)) ? (profile as [number, number][]) : undefined;
+  const rims: HullPart[] | undefined = corners?.map(([r, z]) =>
+    r > 0 ? { arc: { centre: [0, 0, z] as V3, u: [r, 0, 0] as V3, v: [0, r, 0] as V3, from: 0, sweep: 2 * Math.PI } } : { points: [[0, 0, z] as V3] },
+  );
+  const turned = Shape.withFaces(new Shape(() => ({ op: "revolve", profile: drawn }), []), "revolve", [], rims);
   if (!options || typeof options !== "object") {
     throw new Error(`revolve's options are { wall }; got ${JSON.stringify(options)}`);
   }
@@ -3386,7 +3544,8 @@ export function revolve(profile: SectionEntry[], options: { wall?: WallSpec } = 
   }
   const wall = wallSpec(options.wall, "a turned wall");
   if (!wall) return turned;
-  return turned.cut(revolve(inset(turnedCavity(drawn, wall), wall.thickness)));
+  // The cavity is an inset of the outline, so the outside, and its size, are the turned outline's.
+  return Shape.withFaces(turned.cut(revolve(inset(turnedCavity(drawn, wall), wall.thickness))), "revolve", [], rims);
 }
 
 /**
@@ -3546,7 +3705,7 @@ export function cone(r1: number, r2: number, h: number): Shape {
   if (r1 > 0) section.push([r1, -h / 2]);
   if (r2 > 0) section.push([r2, h / 2]);
   section.push([0, h / 2]);
-  return Shape.withFaces(revolve(section), "cone", capFaces(r1, r2, h));
+  return Shape.withFaces(revolve(section), "cone", capFaces(r1, r2, h), capHull(r1, r2, h));
 }
 
 /**
@@ -4337,7 +4496,10 @@ export function extrude(
   if (!(height > 0)) throw new Error("extrude height must be positive");
   const draft = options.draft ?? 0;
   if (Math.abs(draft) >= 90) throw new Error("draft must be between -90 and 90 degrees");
-  return Shape.withFaces(new Shape(() => ({ op: "extrude", profile: drawn, height, draft }), []), "extrude", extrudeFaces(profile, height, draft));
+  const faces = extrudeFaces(profile, height, draft);
+  const ends = draft === 0 ? faces.slice(0, 2).map((f) => f.outline) : [];
+  const hull = ends.length === 2 && ends.every((o) => o) ? ends.flatMap((o) => [{ points: o!.points }, ...o!.arcs.map((arc) => ({ arc }))]) : undefined;
+  return Shape.withFaces(new Shape(() => ({ op: "extrude", profile: drawn, height, draft }), []), "extrude", faces, hull);
 }
 
 /**
@@ -6428,10 +6590,12 @@ export function stitchSurfaces(...args: (Shape | { tolerance?: number; solid?: b
  */
 export function union(...args: (Shape | BoolOptions)[]): Shape {
   const { shapes, opts } = split(args);
-  return new Shape(
+  const joined = new Shape(
     (children) => ({ op: "union", children, blend: opts.blend ?? 0 }),
     shapes,
   );
+  // A blend pushes the surface out near its seams, so a blended union's size is not its parts'.
+  return opts.blend ? joined : Shape.joined(joined, shapes);
 }
 
 /** Keep only the volume every one of these shapes occupies. */

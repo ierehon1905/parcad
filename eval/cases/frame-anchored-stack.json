@@ -1,0 +1,24 @@
+{
+  "name": "frame-anchored-stack",
+  "script": "eval/scripts/frame-anchored-stack.js",
+  "why": "Anchors in place of half sizes (docs/notes/relative-placement.md): a 60 × 40 × 4 plate stood on the bed by its bottom, a post r 5, 20 tall stood on the plate's top by its bottom, a ball r 5 centred on the post's top (its lower half inside the post), a 10 mm block flush in the plate's front left corner by its bottom left front corner. Closed form 9600 + π·5²·20 + ⅔·π·5³ + 1000 = 12432.595 mm³; 60 × 40 × 29 tall (4 + 20 + 5).",
+  "brep": {
+    "size": [
+      60.0,
+      40.0,
+      29.0
+    ],
+    "volume_mm3": 12432.596,
+    "area_mm2": 6706.858,
+    "triangles": 2742,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2400.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 11,
+    "edges": 51,
+    "curves": 23,
+    "tangent_curves": 1
+  }
+}

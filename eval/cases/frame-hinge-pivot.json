@@ -1,0 +1,38 @@
+{
+  "name": "frame-hinge-pivot",
+  "script": "eval/scripts/frame-hinge-pivot.js",
+  "why": "rotate(axis, degrees, { at }) turns about the axis through a point (docs/notes/relative-placement.md): a 60 × 40 × 4 lid lying from y = −20 to 20 at z = 20..24, swung −100° about X through (0, 20, 20), its back lower edge. Its corners go to y = 20 + 40·cos 80° + 4·sin 80° = 30.885 and z = 20 + 40·sin 80° = 59.392 and 20 − 4·cos 80° = 19.305: 60 × 10.885 × 40.087, volume 9600 mm³.",
+  "brep": {
+    "size": [
+      60.0,
+      10.885,
+      40.087
+    ],
+    "volume_mm3": 9600.0,
+    "area_mm2": 5600.0,
+    "triangles": 12,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 0.0,
+    "stands_on_patches": 0,
+    "watertight": true,
+    "faces": 6,
+    "edges": 24,
+    "curves": 12,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 240.0,
+        "bed_mm2": 0.0,
+        "faces": 1,
+        "bridges": 0,
+        "support_mm3": 82.085
+      }
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { box, cone, cylinder, extrude, Frame, frame, sphere, text, torus, union } from "./dsl";
+import { box, cone, cylinder, extrude, Frame, frame, revolve, sphere, text, torus, union } from "./dsl";
 
 type V = [number, number, number];
 const DEG = Math.PI / 180;
@@ -199,9 +199,13 @@ describe("frames of the script's own", () => {
 });
 
 describe("what it refuses, and how", () => {
-  test("a frame is not read off a built part yet", () => {
-    expect(() => union(box(10, 10, 10), cylinder(3, 20)).face("+z")).toThrow(/This shape is a union: take the face from a shape it was made of/);
-    expect(() => box(10, 10, 10).edges("|Z").fillet(1).face("+z")).toThrow(/This shape is a fillet/);
+  test("a union's faces are its parts', and a fillet or cut keeps the face as made", () => {
+    expect(() => union(box(10, 10, 10), cylinder(3, 20)).face("+z")).toThrow(/This shape is a union: take the face from a shape it was made of .* The faces of a union are its parts'/);
+    const block = box(40, 20, 10).at(0, 0, 5);
+    frameIs(block.edges("|Z").fillet(1).face("+z"), [0, 0, 10], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
+    near(block.cut(cylinder(3, 20)).face("+z").edge("+x").origin, [20, 0, 10]);
+    near(block.edges(">Z").chamfer(1).expect({ count: 4 }).face("-y").origin, [0, -10, 5]);
+    expect(() => block.edges("|Z").fillet(1).in(frame(), "bottom")).toThrow(/This shape is a fillet: give the anchor first and the fillet after/);
   });
 
   test("a misspelt direction names the spellings", () => {
@@ -214,5 +218,104 @@ describe("what it refuses, and how", () => {
   test("text takes a face frame in on", () => {
     const plate = box(60, 20, 3).at(0, 0, 1.5);
     expect(() => text("PUMP 2", 6, 1, { on: plate.face("+z") })).not.toThrow();
+  });
+});
+
+describe("an anchor: which point of the shape lands on the frame", () => {
+  test("a box stands on the bed, and on another's top, by its bottom", () => {
+    const base = box(80, 70, 6).in(frame(), "bottom");
+    near(base.face("-z").origin, [0, 0, 0]);
+    const post = cylinder(5, 20).in(base.face("+z"), "bottom");
+    near(post.face("+z").origin, [0, 0, 26]);
+    const corner = box(10, 10, 10).in(base.face("+z").edge("-x").edge("-y"), "bottom left front");
+    near(corner.face("-x").origin, [-40, -30, 11]);
+  });
+
+  test("the phone stand's back by its lower front edge equals the hand offset", () => {
+    const hinge = box(80, 70, 6).at(0, 0, 3).face("+z").edge("+y").at(0, -20).tilt(25, "+y");
+    const byHand = box(80, 4, 100).at(0, 2, 50).in(hinge);
+    const byAnchor = box(80, 4, 100).in(hinge, "bottom front");
+    for (const side of ["-y", "+z", "-z"] as const) near(byAnchor.face(side).origin, byHand.face(side).origin);
+  });
+
+  test("a turned cylinder, a sphere and a torus give their exact extents", () => {
+    // lying along X, its bottom is its side, r below the axis
+    near(cylinder(5, 20).rotate("y", 90).in(frame(), "bottom").frame().origin, [0, 0, 5]);
+    // a ball hung by its top: only z moves, its x and y stay where they were
+    near(sphere(5).at(1, 2, 3).in(frame(0, 0, 10), "top").frame().origin, [1, 2, 5]);
+    near(sphere(5).scale(1, 1, 2).in(frame(), "bottom").frame().origin, [0, 0, 10]);
+    // a ring flat on the bed, and stood on its edge
+    near(torus(20, 3).in(frame(), "bottom").frame().origin, [0, 0, 3]);
+    near(torus(20, 3).rotate("x", 90).in(frame(), "bottom").frame().origin, [0, 0, 23]);
+    // a quarter ring from +X to +Y spans x and y from -3 to 23: its left side at x = -3; y keeps its origin, or centres on the box
+    near(torus(20, 3, { sweep: 90 }).in(frame(), "left").frame().origin, [3, 0, 0]);
+    near(torus(20, 3, { sweep: 90 }).in(frame(), "left center").frame().origin, [3, -10, 0]);
+  });
+
+  test("a rounded outline and a revolve read to their curves", () => {
+    const r = 4;
+    const diamond = extrude([{ at: [20, 0], round: r }, { at: [0, 20], round: r }, { at: [-20, 0], round: r }, { at: [0, -20], round: r }], 3);
+    near(diamond.in(frame(), "right").frame().origin, [-(20 - r * Math.SQRT2 + r), 0, 0]);
+    const cup = revolve([[0, 0], [15, 0], [12, 30], [0, 30]]);
+    near(cup.in(frame(), "bottom left").frame().origin, [15, 0, 0]);
+  });
+
+  test("a union's size is its parts', where they stand", () => {
+    const peg = union(box(10, 10, 10), cylinder(2, 20).at(0, 0, 15));
+    near(peg.in(frame(), "bottom").frame().origin, [0, 0, 5]);
+    near(peg.in(frame(), "top").frame().origin, [0, 0, -25]);
+  });
+
+  test("a cut, a blend or a misspelt side is refused, naming what to do", () => {
+    const holed = box(10, 10, 10).cut(cylinder(2, 20));
+    expect(() => holed.in(frame(), "bottom")).toThrow(/This shape is a difference: give the anchor first and the difference after/);
+    expect(() => union(box(10, 10, 10), box(5, 5, 20), { blend: 1 }).in(frame(), "bottom")).toThrow(/needs the shape's size/);
+    expect(() => box(1, 1, 1).in(frame(), "upside")).toThrow(/"upside" is not a side/);
+    expect(() => box(1, 1, 1).in(frame(), "top bottom")).toThrow(/names two sides along one axis/);
+  });
+});
+
+describe("a turn about an axis through a point", () => {
+  test("a lid swung about its hinge equals the hand pivot", () => {
+    const lid = box(60, 40, 4).at(0, 20, 22);
+    const swung = lid.rotate("x", 100, { at: [0, 0, 20] });
+    const byHand = lid.at(0, 0, -20).rotate("x", 100).at(0, 0, 20);
+    for (const side of ["+z", "-z", "+y"] as const) near(swung.face(side).origin, byHand.face(side).origin);
+    expect(() => lid.rotate("x", 90, { at: [0, 0] } as never)).toThrow(/about an axis through a point/);
+  });
+
+  test("a frame's axis turns a shape too", () => {
+    const tilted = frame().tilt(30, "+y");
+    near(box(1, 1, 1).rotate(tilted.x, 90).frame().x, tilted.x);
+  });
+});
+
+describe("an outline drawn off centre keeps its place", () => {
+  test("an anchor moves only the axes it names", () => {
+    const tab = extrude([[0, 0], [30, 0], [30, 10], [0, 10]], 4);
+    near(tab.in(frame(), "bottom").frame().origin, [0, 0, 2]);
+    near(tab.in(frame(), "bottom center").frame().origin, [-15, -5, 2]);
+    near(tab.in(frame(), "center").frame().origin, [-15, -5, 0]);
+  });
+});
+
+describe("frames from a drawing's coordinates and a direction", () => {
+  test("over drops a world point onto the frame's plane", () => {
+    const back = box(60, 20, 30).at(0, 10, 15).face("+y");
+    frameIs(back.over([12, 50, 7]), [12, 20, 7], [-1, 0, 0], [0, 0, 1], [0, 1, 0]);
+    near(back.over([12, 50, 7]).edge("+y").origin, [12, 20, 30]);
+    expect(() => back.over([1, 2] as never)).toThrow(/over takes a world point/);
+  });
+
+  test("facing turns a frame to look like a face pointing that way", () => {
+    frameIs(frame(0, 20, 30).facing("+x"), [0, 20, 30], [0, 1, 0], [0, 0, 1], [1, 0, 0]);
+    frameIs(frame().facing("front"), [0, 0, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0]);
+    near(cylinder(2, 40).in(frame(0, 20, 30).facing("+x")).face("+x").origin, [20, 20, 30]);
+    expect(() => frame().facing("up" as never)).toThrow(/facing takes a direction/);
+    // a profile drawn on the YZ plane, as two quarter turns would put it
+    const profile: [number, number][] = [[-30, 0], [30, 0], [30, 20], [-30, 10]];
+    const byTurns = extrude(profile, 50).rotate("x", 90).rotate("z", 90);
+    const byFacing = extrude(profile, 50).in(frame().facing("+x"));
+    for (const side of ["+z", "-y", "+x"] as const) near(byFacing.face(side).origin, byTurns.face(side).origin);
   });
 });

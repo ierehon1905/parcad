@@ -917,7 +917,7 @@ describe("a script that writes checks: as a statement of its own", () => {
 describe("a transform given the wrong arguments", () => {
   test("rotate refuses three angles and names the form", () => {
     expect(() => (box(1, 1, 1).rotate as (...a: unknown[]) => Shape)(0, 0, 45)).toThrow(
-      'rotate takes one axis and one angle in degrees: .rotate("z", 45), or .rotate({ x: 0, y: 1, z: 1 }, 30) for a diagonal axis. Got .rotate(0, 0, 45). Three angles is the OpenSCAD form; here it is three calls: .rotate("x", a).rotate("y", b).rotate("z", c).',
+      'rotate takes one axis and one angle in degrees: .rotate("z", 45), .rotate({ x: 0, y: 1, z: 1 }, 30) for a diagonal axis, or .rotate("x", 110, { at: [0, 30, 20] }) about an axis through a point. Got .rotate(0, 0, 45). Three angles is the OpenSCAD form; here it is three calls: .rotate("x", a).rotate("y", b).rotate("z", c).',
     );
     expect(() => box(1, 1, 1).rotate("z", Number.NaN)).toThrow("Got .rotate(\"z\", NaN).");
     expect(() => box(1, 1, 1).rotate({ x: 0, y: 0, z: 0 }, 10)).toThrow("Got .rotate({\"x\":0,\"y\":0,\"z\":0}, 10).");
