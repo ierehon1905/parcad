@@ -518,3 +518,12 @@ the 7.7.1 this crate originally resolved: `occt-sys` is vendored beside it at
 
 Bound so `Face::normal_at` can tell a projection that found no point from one
 that did, before `LowerDistanceParameters` throws.
+
+## Added: `FaceNormals`
+
+`include/wrapper.hxx`, declared in `src/lib.rs`: a face's surface, one
+`GeomAPI_ProjectPointOnSurf` initialised on it with the bounds and tolerance
+its one-point constructor uses, and one `BRepGProp_Face`. `FaceNormals_at`
+projects a point with `Perform` and returns the normal there, as
+`Face::normal_at` computes it from a fresh projector, without building the
+projector's sample grid for every point.

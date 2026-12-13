@@ -1241,12 +1241,13 @@ fn faces_by_edge(shape: &Shape) -> HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>>
     let mut adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>> = HashMap::new();
     for (index, face) in shape.faces().enumerate() {
         let key = face_key(&face);
+        let mut normals = face.normals();
         for edge in face.edges() {
             // `normal_at_center` is not defined for every curved OCCT face.
             // This point is on both the face and its edge, so it is also the
             // right normal for an edge-to-face relationship.
             let at = edge.start_point();
-            let normal = face.normal_at(at);
+            let normal = normals.at(at);
             if normal.length_squared() < 1e-16 {
                 continue;
             }
@@ -7149,6 +7150,35 @@ mod tests {
         let report = step.measure_inset(&kept, 10.0, SLIP_TOLERANCE_MM).unwrap();
         assert!(report.short_mm < 1e-6 && report.excess_mm < 1e-6, "{report:?}");
         assert!((report.valley_mm - 10.0 * 2f64.sqrt()).abs() < 1e-6, "{report:?}");
+    }
+
+    /// A face's normals from one projector are `Face::normal_at`'s, to the bit,
+    /// on every kind of face a part is made of: planes, a revolved spline, a
+    /// skinned loft and a fillet.
+    #[test]
+    fn a_face_s_normals_from_one_projector_are_each_point_s_own() {
+        let part = graph(serde_json::json!({"units":"mm","root":4,"nodes":[
+            {"op":"revolve","profile":[[0,0],[12,0],{"spline":[[14,6],[9,14]]},[6,20],[0,20]]},
+            {"op":"loft","sections":[
+                {"z":0,"outline":[[-8,-8],[8,-8],{"through":[11,0]},[8,8],[-8,8]]},
+                {"z":8,"outline":[[-6,-7],[7,-6],{"through":[10,1]},[6,7],[-7,6]]},
+                {"z":16,"outline":[[-5,-5],[5,-5],{"through":[7,0]},[5,5],[-5,5]]}]},
+            {"op":"translate","child":1,"by":{"x":0,"y":0,"z":18}},
+            {"op":"union","children":[0,2],"blend":0},
+            {"op":"fillet","child":3,"radius":1,"selector":">Z"}
+        ]}));
+        let shape = build(&part).unwrap();
+        let mut asked = 0;
+        for face in shape.faces() {
+            let mut normals = face.normals();
+            for edge in face.edges() {
+                for at in [edge.start_point(), edge.end_point()] {
+                    assert_eq!(normals.at(at).to_array().map(f64::to_bits), face.normal_at(at).to_array().map(f64::to_bits));
+                    asked += 1;
+                }
+            }
+        }
+        assert!(asked > 40, "{asked} points");
     }
 
     /// A curve meeting an edge at a re-entrant corner offsets, and its corner
