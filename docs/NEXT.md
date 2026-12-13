@@ -1074,9 +1074,6 @@ small model reads SOUND. What is left, in the order it would pay:
    request as a field case measures the first tier: minutes, thinking tokens,
    wrong placements.
 
-   **The first tier landed 2026-12-13** ("Placing one shape against another",
-   below); frames read off built faces are still this item.
-
 ## Kernel time — measured 2026-12-13
 
 Asked for as an open hunt: where building and measuring a part spends its
@@ -1266,10 +1263,11 @@ plus a sphere.
 3. *An SVG file from the project folder*, read before the kernel the way
    `importPart` reads a part: `<path>`, `<rect>`, `<circle>`, `<polygon>` and
    `transform`, refusing what it does not read. Inline `d` already works.
-4. *On a built face*: on a primitive's face it works since 2026-12-13,
-   `text(…, { on: plate.face("+z") })` ("Placing one shape against another",
-   below); on a face after a boolean it waits for frames read off built faces.
-   A torus, or any surface of revolution, is one more `PLACEMENTS` entry.
+4. *On a built face*: place text by a tagged face's frame instead of on a
+   primitive centred on the origin. This is the relative-placement question
+   models pay for most ("Measured again 2026-12-12" above) and wants its own
+   session; a torus, or any surface of revolution, is one more `PLACEMENTS`
+   entry before then.
 5. *Kernel speed for repeated shapes, text first.* Landed 2026-12-13 (see
    "Kernel time — measured 2026-12-13", item 1 of what was left): a leaf is
    built once at the origin and moved, and each letter is drawn in its own
@@ -1303,56 +1301,6 @@ plus a sphere.
    The medallion's raised italic letters also fail the print check where two
    of them meet at 52.6° — item 1 again, from a font that kerns letters into
    each other.
-
-## Placing one shape against another — first tier landed 2026-12-13
-
-The research thread, numbers and transcripts' reading are in
-[notes/relative-placement.md](notes/relative-placement.md).
-
-**Landed, with no kernel change.** `shape.face("+z")` is a frame on a flat face
-of a box, a cylinder's or cone's end, an extrude (ends and straight walls) or a
-part torus's end, followed through `.at`, `.rotate`, `.mirror` and `.scale`;
-`frame(x, y, z)` starts one of the script's own; `Frame.at`, `edge`, `tilt`,
-`turn` and `flip` move it; `shape.in(frame)` places a shape in it. The phone
-stand is `box(80, 4, 100).at(0, 2, 50).in(base.face("+z").edge("+y").at(0,
--20).tilt(25, "+y"))`, no trig. Text's placements build the same `Frame`, and
-`on:` takes one. Held by `app/src/frames.test.ts` and five `eval/cases/frame-*`
-closed forms.
-
-**What it measured.** On Claude models the premise is cost, not failure: before
-the change Haiku, Sonnet and Opus placed every part of four field cases right,
-Haiku spending 5–15K thinking tokens a part and hand-typing decimals that left
-two phones 0.000 mm inside their stand. After, Sonnet used frames in 16 of 24
-trials, Opus in 3 of 12, Haiku in 1 of 24, and neither correctness nor cost
-moved. With a sentence pointing at `in` in `rotate` and `at`, the entries
-Haiku always opens, Opus took frames in 7 of 12 and Haiku in 3 of 24: Haiku
-read the sentence in every phone trial and kept its trig. A user's desk controller, whose
-agent wrote its own local-to-world helpers, rebuilds identically with two
-frames in place of five of them; on an edit to it, Sonnet and Opus were right
-6/6 through the script's own frame and Haiku never got a build, and what every
-model paid for was reading a 143K-character script and building 66 bodies.
-
-**Left, in order.**
-1. *Frames read off built faces* (tier 2): a face after a union, cut, fillet or
-   shell, named by its tag, which the kernel already follows. The script runs
-   before the kernel, so either the script runs twice (like `importPart`) or the
-   graph carries a placement node the kernel resolves; the second composes and
-   is a graph feature. notes/relative-placement.md, "Step 6", has the design.
-2. *Haiku's wrong placements are rounding, and the reply is where it looks.*
-   Every inexact Haiku placement in both rounds was a hand-typed decimal: a
-   phone 0.000 mm inside its stand, a hole a cubic millimetre short. A pair
-   interfering by under a micron could be called rounding in the reply, naming
-   `.in(face)`. The server instructions are the other lever and are at their
-   2048-character limit (a clause naming `.in(face)` puts the hosted text 51
-   over).
-3. *Large parts on the agent surface*, found on that desk controller and not about
-   placement: `read_project` of a 143K-character script is hidden whole by the
-   client, so models read it by making an edit throw slices of it; and a
-   66-body assembly with motion checks outruns the default build time. Reading
-   a line range or a search, and building one body alone, are the asks.
-4. *A point in a frame's coordinates* (that controller's world-to-local helper), and a frame on a
-   cylinder's or sphere's side at a parameter, which text's `PLACEMENTS`
-   already compute for themselves.
 
 ## Integrations before launch — researched 2026-09-16
 
