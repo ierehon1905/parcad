@@ -357,6 +357,7 @@ impl Document {
             ("EdgeSelection methods", "What `.edges(...)` returns.\n", Kind::Method("EdgeSelection")),
             ("VertexSelection methods", "What `.vertices(...)` returns.\n", Kind::Method("VertexSelection")),
             ("Line2d methods", "What `line2d(...)` returns.\n", Kind::Method("Line2d")),
+            ("Frame methods", "What `.face(...)`, `.frame()` and `frame(...)` return: a place to put a shape with `.in(frame)`.\n", Kind::Method("Frame")),
             ("Values", "", Kind::Value),
             ("Types", "", Kind::Type),
         ]
@@ -587,7 +588,7 @@ struct Item {
 
 /// The classes a script calls into. Their methods are half the language, and
 /// they are the half no list of exports mentions.
-const DOCUMENTED_CLASSES: [&str; 4] = ["Shape", "EdgeSelection", "VertexSelection", "Line2d"];
+const DOCUMENTED_CLASSES: [&str; 5] = ["Shape", "EdgeSelection", "VertexSelection", "Line2d", "Frame"];
 
 /// The language reference, built from `dsl.ts` every time it is asked for.
 pub fn reference() -> String {
