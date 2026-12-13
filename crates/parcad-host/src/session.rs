@@ -30,7 +30,7 @@
 use crate::projects;
 use crate::tenant::{self, TenantId};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::broadcast;
 
@@ -45,6 +45,11 @@ pub struct Session {
     /// The script as the originating viewer last showed it. This is the
     /// document being typed, not the file on disk — saving is separate.
     pub script: String,
+    /// The project's other files as the originating viewer holds them, by
+    /// path: a module edited in a tab is on screen before it is saved. Empty
+    /// for a project of one file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, String>,
     /// Bumped on every real change. Two viewers holding the same revision are
     /// showing the same text.
     pub revision: u64,
@@ -78,6 +83,7 @@ impl Screen {
             state: Mutex::new(Session {
                 name: None,
                 script: String::new(),
+                files: BTreeMap::new(),
                 revision: 0,
                 origin: String::new(),
             }),
@@ -124,15 +130,26 @@ pub fn subscribe() -> broadcast::Receiver<Session> {
 /// viewer's own id, which that viewer ignores. A push based on a revision some
 /// other origin has since replaced is refused, and the current state returned.
 pub fn push(name: Option<String>, script: String, origin: String, base: Option<u64>) -> Session {
+    push_project(name, script, BTreeMap::new(), origin, base)
+}
+
+/// [`push`], with the project's other files as the viewer holds them.
+pub fn push_project(
+    name: Option<String>,
+    script: String,
+    files: BTreeMap<String, String>,
+    origin: String,
+    base: Option<u64>,
+) -> Session {
     let screen = screen();
     let mut state = screen.state.lock().unwrap_or_else(|e| e.into_inner());
-    if state.name == name && state.script == script {
+    if state.name == name && state.script == script && state.files == files {
         return state.clone();
     }
     if base.is_some_and(|base| base < state.revision) && state.origin != origin {
         return state.clone();
     }
-    commit(&screen, &mut state, name, script, origin)
+    commit(&screen, &mut state, name, script, files, origin)
 }
 
 fn commit(
@@ -140,10 +157,12 @@ fn commit(
     state: &mut Session,
     name: Option<String>,
     script: String,
+    files: BTreeMap<String, String>,
     origin: String,
 ) -> Session {
     state.name = name;
     state.script = script;
+    state.files = files;
     state.revision += 1;
     state.origin = origin;
     // Nobody listening is fine — the desktop forwarder subscribes at startup,
@@ -158,9 +177,10 @@ fn commit(
 /// for a missing part names the fix.
 pub fn open(name: &str, origin: &str) -> Result<Session, String> {
     let script = projects::read(name)?;
+    let files = projects::modules(name)?;
     let screen = screen();
     let mut state = screen.state.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(commit(&screen, &mut state, Some(name.to_string()), script, origin.to_string()))
+    Ok(commit(&screen, &mut state, Some(name.to_string()), script, files, origin.to_string()))
 }
 
 /// Replace the open document's script — an ordinary edit, from a caller that
@@ -181,7 +201,39 @@ pub fn set_script(script: String, origin: &str) -> Result<Session, String> {
                 .to_string(),
         );
     };
-    Ok(commit(&screen, &mut state, Some(name), script, origin.to_string()))
+    let files = state.files.clone();
+    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string()))
+}
+
+/// Replace the open project's script and every other file on screen at once:
+/// an earlier version put back, all of it.
+pub fn set_project(script: String, files: BTreeMap<String, String>, origin: &str) -> Result<Session, String> {
+    let screen = screen();
+    let mut state = screen.state.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(name) = state.name.clone() else {
+        return Err("no project is open in the session yet. Call open_project first.".to_string());
+    };
+    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string()))
+}
+
+/// Replace one file of the open project on screen: `part.js` through
+/// [`set_script`], a module beside it otherwise, which need not be saved yet.
+pub fn set_file(file: &str, text: String, origin: &str) -> Result<Session, String> {
+    if file == "part.js" {
+        return set_script(text, origin);
+    }
+    let screen = screen();
+    let mut state = screen.state.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(name) = state.name.clone() else {
+        return Err(
+            "no project is open in the session yet. Call open_project with a name from list_projects first."
+                .to_string(),
+        );
+    };
+    let script = state.script.clone();
+    let mut files = state.files.clone();
+    files.insert(file.to_string(), text);
+    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string()))
 }
 
 // ------------------------------------------------------------------ viewers
@@ -348,6 +400,43 @@ pub fn live() -> Live {
     Live {
         session: get(),
         viewers: viewers(),
+    }
+}
+
+/// One of the open project's other files on screen, as a model is told of it.
+#[derive(Serialize, Clone, Debug, schemars::JsonSchema)]
+pub struct FileOnScreen {
+    pub file: String,
+    pub chars: usize,
+}
+
+/// The session as a model reads it: [`Live`], with the project's other files
+/// named and sized rather than sent, since a library beside the part can be
+/// many times the part; `read_project` with `file` returns one.
+#[derive(Serialize, Clone, Debug, schemars::JsonSchema)]
+pub struct Told {
+    pub name: Option<String>,
+    /// The script as the originating viewer last showed it. This is the
+    /// document being typed, not the file on disk — saving is separate.
+    pub script: String,
+    /// The project's other files on screen, which may differ from the saved ones.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileOnScreen>,
+    pub revision: u64,
+    pub origin: String,
+    pub viewers: Vec<Viewer>,
+}
+
+impl Live {
+    pub fn told(self) -> Told {
+        Told {
+            name: self.session.name,
+            script: self.session.script,
+            files: self.session.files.iter().map(|(file, text)| FileOnScreen { file: file.clone(), chars: text.chars().count() }).collect(),
+            revision: self.session.revision,
+            origin: self.session.origin,
+            viewers: self.viewers,
+        }
     }
 }
 

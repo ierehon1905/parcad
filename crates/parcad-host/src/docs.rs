@@ -949,7 +949,7 @@ mod tests {
     // treatment locator, the block a part runs in, the proof of which builtin
     // a script shadowed or which `checks:` it wrote as a label — named so that
     // no part would reach for them.
-    const NOT_IN_THE_LANGUAGE: [&str; 8] = [
+    const NOT_IN_THE_LANGUAGE: [&str; 18] = [
         "__parcadTreatmentSource",
         "__parcadPartBody",
         "__parcadShadowedBuiltins",
@@ -958,6 +958,18 @@ mod tests {
         "__parcadTakeNotes",
         "__parcadReadPartsWith",
         "__parcadReadFontsWith",
+        // A project's files: what the rewritten import and export lines call,
+        // and how a runner compiles them and words their failures.
+        "__parcadReadFilesWith",
+        "__parcadUsesModules",
+        "__parcadFileUrl",
+        "__parcadCompile",
+        "__parcadFileBody",
+        "__parcadFrames",
+        "__parcadModuleExports",
+        "__parcadStarExports",
+        "__parcadImport",
+        "__parcadFailure",
     ];
 
     /// Members the classes carry for the editor rather than for a script.

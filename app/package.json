@@ -24,6 +24,7 @@
     "@modelcontextprotocol/ext-apps": "2.0.0",
     "@preact/signals": "^2.11.0",
     "@tauri-apps/api": "^2",
+    "acorn": "^8.19.2",
     "codemirror": "^6.0.1",
     "fzstd": "0.1.1",
     "preact": "^10.29.8",

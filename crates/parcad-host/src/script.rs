@@ -33,7 +33,7 @@
 use crate::generative;
 use rquickjs::{Context, Ctx, Function, Object, Runtime};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,11 @@ use std::time::{Duration, Instant};
 /// works in one works in all three. It cannot drift: there is no committed copy
 /// to go stale.
 const DSL_BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/dsl.bundle.js"));
+
+/// acorn and the rewrite of a project's files (`app/src/modules.ts`), bundled
+/// apart by `build.rs` and evaluated only when a file must be rewritten and its
+/// rewrite is not already kept ([`BODIES`]).
+const MODULES_BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/modules.bundle.js"));
 
 /// Enough for graphs far larger than anything the DSL produces today, and small
 /// enough that a runaway allocation is the script's problem rather than ours.
@@ -79,44 +84,44 @@ const MAX_BACKSTOP: Duration = Duration::from_secs(600);
 const RUNNER: &str = r#"
 (() => {
   const dsl = globalThis.__parcadDsl;
+  const native = globalThis.__parcadNative;
   const source = globalThis.__parcadSource;
   const names = Object.keys(dsl);
-  const lines = source.split("\n");
 
-  // QuickJS names the script `<input>` in a stack, counting the two lines
-  // `new Function` wraps it in and the one the part's block opens
-  // (`__parcadPartBody`); the first such frame is the script's own call.
-  const HEADER = 3;
-  const lineOf = (stack) => {
-    const m = /<input>:(\d+):(\d+)/.exec(stack || "");
-    const line = m ? Number(m[1]) - HEADER : 0;
-    return line >= 1 && line <= lines.length ? line : undefined;
-  };
+  // Every file compiles with its own name, which QuickJS puts in a stack only
+  // through the filename it is evaluated under: `new Function` names them all
+  // `<input>` and reads no `sourceURL`.
+  dsl.__parcadReadFilesWith({
+    read: (part, file) => native.readFile(part ?? "", file),
+    body: (part, file, text, isModule) => {
+      const kept = native.keptBody(file, isModule, text);
+      if (kept !== null && kept !== undefined) return kept;
+      if (!globalThis.__parcadModules) native.loadModules();
+      const body = globalThis.__parcadModules.readFile(file, text, isModule).body;
+      native.keepBody(file, isModule, text, body);
+      return body;
+    },
+    compile: (params, body, url) => native.compile(params, body, url),
+  });
   const failed = (what, e) => {
-    const message = (e && e.message) || String(e);
-    const line = lineOf(e && e.stack);
-    if (line === undefined) return JSON.stringify({ error: what + ":\n" + message });
-    const text = lines[line - 1].trim();
-    return JSON.stringify({
-      error: what + " at line " + line + ":\n" + message + "\n  " + line + " | " + text,
-      line,
-    });
+    const failure = dsl.__parcadFailure(what, e, source);
+    return JSON.stringify({ error: failure.message, line: failure.line, file: failure.file });
   };
 
+  // Notes from a run that threw before this one must not be read as this one's.
+  dsl.__parcadTakeNotes();
   let fn;
   try {
-    fn = new Function(...names, dsl.__parcadPartBody(source));
+    fn = dsl.__parcadCompile(names, dsl.__parcadPartBody(dsl.__parcadFileBody(undefined, "part.js", source)), undefined, "part.js");
   } catch (e) {
     return failed("the script did not parse", e);
   }
   const [label] = dsl.__parcadLabelledPartKeys(source);
   if (label) return JSON.stringify({ error: label.message });
 
-  // Notes from a run that threw before this one must not be read as this one's.
-  dsl.__parcadTakeNotes();
-  dsl.__parcadReadPartsWith(globalThis.__parcadNative.readPart, dsl);
+  dsl.__parcadReadPartsWith(native.readPart, dsl);
   dsl.__parcadReadFontsWith((file, characters, part) =>
-    JSON.parse(globalThis.__parcadNative.readFont(file, characters, part ?? "")));
+    JSON.parse(native.readFont(file, characters, part ?? "")));
   let result;
   try {
     result = fn(...names.map((n) => dsl[n]));
@@ -145,7 +150,10 @@ const RUNNER: &str = r#"
     const notes = dsl.__parcadTakeNotes();
     return JSON.stringify({
       graph,
-      lines: Array.from(graph.nodes, (_, i) => lineOf(stacks[i]) ?? null),
+      lines: Array.from(graph.nodes, (_, i) => {
+        const at = dsl.__parcadFrames(stacks[i]).find((frame) => frame.part === undefined);
+        return at ? { line: at.line, file: at.file === "part.js" ? undefined : at.file } : null;
+      }),
       notes: notes.values.length || notes.dropped ? notes : undefined,
     });
   } catch (e) {
@@ -158,7 +166,7 @@ const RUNNER: &str = r#"
 struct Outcome {
     graph: Option<serde_json::Value>,
     #[serde(default)]
-    lines: Vec<Option<u32>>,
+    lines: Vec<Option<NodeLine>>,
     #[serde(default)]
     notes: Option<Taken>,
     error: Option<String>,
@@ -173,11 +181,20 @@ struct Taken {
     dropped: usize,
 }
 
+/// The line of the project that made a node: of `part.js`, or of `file`.
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct NodeLine {
+    pub line: u32,
+    /// Another file of the project; absent for `part.js`.
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
 /// A script's graph, and the line of the script that made each node.
 #[derive(Clone)]
 pub struct Script {
     pub graph: serde_json::Value,
-    lines: Vec<Option<u32>>,
+    lines: Vec<Option<NodeLine>>,
     /// What the script reported with `note()`, for the reply to carry as
     /// requested and not measured. Absent when it noted nothing.
     pub notes: Option<parcad_evaluation::Notes>,
@@ -200,11 +217,14 @@ impl Script {
             let line = after[..digits]
                 .parse::<usize>()
                 .ok()
-                .and_then(|node| self.lines.get(node).copied().flatten());
+                .and_then(|node| self.lines.get(node).cloned().flatten());
             match (line, after[digits..].strip_prefix(" (")) {
-                (Some(line), Some(label)) => {
+                (Some(at), Some(label)) => {
                     out.push_str(&after[..digits]);
-                    out.push_str(&format!(" (line {line}, "));
+                    match at.file {
+                        Some(file) => out.push_str(&format!(" (line {} of {file}, ", at.line)),
+                        None => out.push_str(&format!(" (line {}, ", at.line)),
+                    }
                     rest = label;
                 }
                 _ => rest = after,
@@ -265,6 +285,11 @@ struct Meter {
     part: Option<String>,
     /// Every font the script read, by part and file, with its digest.
     fonts: Mutex<Vec<FontRead>>,
+    /// Every file of a project the script imported, with what reading it gave.
+    files: Mutex<Vec<FileRead>>,
+    /// Files of the script's own project as the caller holds them, read in
+    /// place of the folder's: an edit not saved yet, or the window's tabs.
+    overrides: BTreeMap<String, String>,
 }
 
 /// A part's name and what [`crate::projects::read`] gave for it.
@@ -273,12 +298,15 @@ type PartRead = (String, Result<String, String>);
 /// A font's part and file, and what [`crate::fonts::digest`] gave for it.
 type FontRead = ((String, String), Result<String, String>);
 
+/// A project and one of its files, and what [`crate::projects::read_file`] gave for it.
+type FileRead = ((String, String), Result<String, String>);
+
 fn read_part(name: &str) -> Result<String, String> {
     crate::projects::read(name).map_err(|e| format!("importPart({name:?}): {e}"))
 }
 
 impl Meter {
-    fn new(floor: Duration, ceiling: Duration, part: Option<String>) -> Self {
+    fn new(floor: Duration, ceiling: Duration, part: Option<String>, overrides: BTreeMap<String, String>) -> Self {
         let meter = Meter {
             polls: AtomicU64::new(0),
             charged: AtomicU64::new(0),
@@ -293,6 +321,8 @@ impl Meter {
             parts: Mutex::new(Vec::new()),
             part,
             fonts: Mutex::new(Vec::new()),
+            files: Mutex::new(Vec::new()),
+            overrides,
         };
         meter.allow(1);
         meter
@@ -412,22 +442,44 @@ pub fn build_within(source: &str, backstop: Duration) -> Result<Script, String> 
 
 /// [`build_within`] for the saved part `part` ([`build_in`]).
 pub fn build_part(source: &str, part: Option<&str>, backstop: Duration) -> Result<Script, String> {
+    build_with(source, part, &BTreeMap::new(), backstop)
+}
+
+/// [`build_part`], with `files` of the part's project read in place of what
+/// is saved: the module an edit changed, or the window's open tabs.
+pub fn build_with(
+    source: &str,
+    part: Option<&str>,
+    files: &BTreeMap<String, String>,
+    backstop: Duration,
+) -> Result<Script, String> {
     crate::limits::script_fits(source)?;
-    // The same script in two parts can read two different fonts.
-    let key = crate::tenant::key(&part.map_or_else(|| source.to_string(), |part| format!("{part}\0{source}")));
+    // The same script in two parts can read two different fonts, and two
+    // different files beside it.
+    let mut keyed = part.map_or_else(|| source.to_string(), |part| format!("{part}\0{source}"));
+    for (file, text) in files {
+        keyed.push_str(&format!("\0{file}\0{text}"));
+    }
+    let key = crate::tenant::key(&keyed);
     if let Some(known) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         crate::limits::build_reused();
         return known.map(|script| Script { reused: true, ..script });
     }
     crate::limits::script_ran();
     let ceiling = crate::tenant::current().limits.script_backstop_max.min(MAX_BACKSTOP);
-    let meter = Arc::new(Meter::new(backstop.clamp(BACKSTOP, MAX_BACKSTOP), ceiling, part.map(str::to_string)));
+    let meter = Arc::new(Meter::new(
+        backstop.clamp(BACKSTOP, MAX_BACKSTOP),
+        ceiling,
+        part.map(str::to_string),
+        files.clone(),
+    ));
     let outcome = run(source, &meter);
     if meter.cacheable() {
         let weight = source.len() + outcome.as_ref().map_or(0, |(_, json_len)| *json_len);
         let read = Reads {
             parts: std::mem::take(&mut *meter.parts.lock().unwrap_or_else(|e| e.into_inner())),
             fonts: std::mem::take(&mut *meter.fonts.lock().unwrap_or_else(|e| e.into_inner())),
+            files: std::mem::take(&mut *meter.files.lock().unwrap_or_else(|e| e.into_inner())),
         };
         CACHE
             .lock()
@@ -528,13 +580,32 @@ struct Cache {
 struct Reads {
     parts: Vec<PartRead>,
     fonts: Vec<FontRead>,
+    files: Vec<FileRead>,
 }
 
 impl Reads {
     fn still_read_the_same(&self) -> bool {
         self.parts.iter().all(|(name, read)| read_part(name) == *read)
             && self.fonts.iter().all(|((part, file), read)| crate::fonts::digest(part, file) == *read)
+            && self.files.iter().all(|((part, file), read)| crate::projects::read_file(part, file) == *read)
     }
+}
+
+/// Every file's rewrite (`modules.ts`'s `readFile`), by a digest of the file's
+/// path and text, so acorn runs once per version of a file in a process
+/// rather than once per build of every part that imports it.
+static BODIES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
+/// At most this much rewritten source is kept; past it the whole map is dropped.
+const BODIES_BYTES: usize = 16 * 1024 * 1024;
+
+fn body_key(file: &str, is_module: bool, text: &str) -> String {
+    use sha2::Digest;
+    let mut hash = sha2::Sha256::new();
+    hash.update(file.as_bytes());
+    hash.update([0, u8::from(is_module), 0]);
+    hash.update(text.as_bytes());
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Cache {
@@ -572,6 +643,91 @@ impl Cache {
             self.weight -= w;
             self.order.retain(|s| s != key);
         }
+    }
+}
+
+/// What `modules.ts` reads of one file of a project without running it: the
+/// files it imports, what a module exports, and `part.js`'s own declarations.
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct FileSyntax {
+    pub imports: Vec<FileImport>,
+    pub exports: Vec<Declared>,
+    #[serde(default)]
+    pub declarations: Vec<Declared>,
+}
+
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct FileImport {
+    pub file: String,
+    pub line: u32,
+}
+
+/// One exported or declared name: its signature as written and where it is.
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct Declared {
+    pub name: String,
+    pub kind: String,
+    pub line: u32,
+    pub end: u32,
+    pub signature: String,
+    #[serde(default)]
+    pub doc: Option<String>,
+}
+
+/// Every file's syntax read so far, by the same digest as [`BODIES`].
+static SYNTAX: LazyLock<Mutex<HashMap<String, Result<FileSyntax, String>>>> = LazyLock::new(Default::default);
+
+/// How a file of a project reads: its imports and exports, by acorn in a realm
+/// of its own that runs none of the file. Kept by the file's text.
+pub fn file_syntax(file: &str, text: &str, is_module: bool) -> Result<FileSyntax, String> {
+    let key = body_key(file, is_module, text);
+    if let Some(known) = SYNTAX.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return known.clone();
+    }
+    let read = read_syntax(file, text, is_module);
+    let mut kept = SYNTAX.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() > 512 {
+        kept.clear();
+    }
+    kept.insert(key, read.clone());
+    read
+}
+
+fn read_syntax(file: &str, text: &str, is_module: bool) -> Result<FileSyntax, String> {
+    let runtime = Runtime::new().map_err(|e| format!("could not start the script sandbox: {e}"))?;
+    runtime.set_memory_limit(MEMORY_LIMIT_BYTES);
+    let started = Instant::now();
+    runtime.set_interrupt_handler(Some(Box::new(move || started.elapsed() > BACKSTOP)));
+    let context = Context::full(&runtime).map_err(|e| format!("could not start the script sandbox: {e}"))?;
+    let json = context.with(|ctx| -> Result<String, String> {
+        ctx.eval::<(), _>(MODULES_BUNDLE).map_err(|e| format!("the module reader did not load: {}", describe(&ctx, e)))?;
+        let globals = ctx.globals();
+        globals.set("__parcadFile", file).map_err(|e| e.to_string())?;
+        globals.set("__parcadText", text).map_err(|e| e.to_string())?;
+        globals.set("__parcadIsModule", is_module).map_err(|e| e.to_string())?;
+        ctx.eval::<String, _>(
+            r#"(() => {
+              try {
+                const read = globalThis.__parcadModules.readFile(__parcadFile, __parcadText, __parcadIsModule);
+                return JSON.stringify({ imports: read.imports, exports: read.exports, declarations: read.declarations });
+              } catch (e) {
+                return JSON.stringify({ error: (e.line ? `line ${e.line} of ${e.file || __parcadFile}: ` : "") + e.message });
+              }
+            })()"#,
+        )
+        .map_err(|e| describe(&ctx, e))
+    })?;
+    #[derive(serde::Deserialize)]
+    struct Read {
+        error: Option<String>,
+        #[serde(flatten)]
+        syntax: Option<FileSyntax>,
+    }
+    let read: Read = serde_json::from_str(&json).map_err(|e| format!("the module reader returned something unreadable: {e}"))?;
+    match (read.error, read.syntax) {
+        (Some(error), _) => Err(error),
+        (None, Some(syntax)) => Ok(syntax),
+        (None, None) => Err("the module reader returned nothing".to_string()),
     }
 }
 
@@ -628,6 +784,68 @@ fn install_native<'js>(ctx: &Ctx<'js>, meter: Arc<Meter>) -> rquickjs::Result<()
             m.parts.lock().unwrap_or_else(|e| e.into_inner()).push((name, read.clone()));
             read.map_err(|e| throw(&ctx, e))
         })?,
+    )?;
+
+    // `part` is "" for the script's own project, or the imported part importing the file.
+    let m = meter.clone();
+    native.set(
+        "readFile",
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>, part: String, file: String| -> rquickjs::Result<String> {
+            if part.is_empty() {
+                if let Some(text) = m.overrides.get(&file) {
+                    return Ok(text.clone());
+                }
+            }
+            let part = if part.is_empty() { m.part.clone() } else { Some(part) };
+            let Some(part) = part else {
+                return Err(throw(
+                    &ctx,
+                    "this script is not a saved part, so no file is beside it: save it as a project, put the \
+                     file in its folder, and build it by its project name"
+                        .to_string(),
+                ));
+            };
+            let read = crate::projects::read_file(&part, &file);
+            m.files.lock().unwrap_or_else(|e| e.into_inner()).push(((part, file), read.clone()));
+            read.map_err(|e| throw(&ctx, e))
+        })?,
+    )?;
+    native.set(
+        "keptBody",
+        Function::new(ctx.clone(), move |file: String, is_module: bool, text: String| -> Option<String> {
+            BODIES.lock().unwrap_or_else(|e| e.into_inner()).get(&body_key(&file, is_module, &text)).cloned()
+        })?,
+    )?;
+    native.set(
+        "keepBody",
+        Function::new(ctx.clone(), move |file: String, is_module: bool, text: String, body: String| {
+            let mut kept = BODIES.lock().unwrap_or_else(|e| e.into_inner());
+            if kept.values().map(String::len).sum::<usize>() + body.len() > BODIES_BYTES {
+                kept.clear();
+            }
+            kept.insert(body_key(&file, is_module, &text), body);
+        })?,
+    )?;
+    native.set(
+        "loadModules",
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<()> {
+            ctx.eval::<(), _>(MODULES_BUNDLE)
+        })?,
+    )?;
+    // A file compiled under its own name: QuickJS gives every `new Function`
+    // frame the name `<input>`, and a stack is how an error finds its file.
+    native.set(
+        "compile",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, params: Vec<String>, body: String, url: String| -> rquickjs::Result<Function<'js>> {
+                let mut options = rquickjs::context::EvalOptions::default();
+                options.global = true;
+                options.strict = false;
+                options.filename = Some(url);
+                ctx.eval_with_options(format!("(function ({}) {{\n{body}\n}})", params.join(", ")), options)
+            },
+        )?,
     )?;
 
     // `part` is "" for the script itself, or the imported part laying the text out.
@@ -1012,7 +1230,7 @@ mod tests {
     #[test]
     fn work_is_counted_the_same_on_every_run() {
         let script = "let s = 0;\nfor (let i = 0; i < 2000000; i++) s += Math.sqrt(i);\nreturn box(1, 1, 1);";
-        let fresh = || run(script, &Arc::new(Meter::new(BACKSTOP, MAX_BACKSTOP, None))).expect("builds").0.work_steps;
+        let fresh = || run(script, &Arc::new(Meter::new(BACKSTOP, MAX_BACKSTOP, None, BTreeMap::new()))).expect("builds").0.work_steps;
         let first = fresh();
         assert!(first >= 2_000_000, "{first}");
         for _ in 0..3 {
@@ -1035,7 +1253,7 @@ mod tests {
 
         let refused = build_graph("scriptBudget(11);\nreturn box(1, 1, 1);").expect_err("past the most");
         assert!(refused.contains("from 1 to 10") && refused.contains("at line 1"), "{refused}");
-        let meter = Meter::new(BACKSTOP, MAX_BACKSTOP, None);
+        let meter = Meter::new(BACKSTOP, MAX_BACKSTOP, None, BTreeMap::new());
         meter.allow(1000);
         assert_eq!(meter.multiple(), u64::from(MAX_WORK_MULTIPLE));
     }
@@ -1136,7 +1354,7 @@ return box(1, 1, 1);
 
     #[test]
     fn the_clock_backstop_names_itself() {
-        let meter = Meter::new(BACKSTOP, MAX_BACKSTOP, None);
+        let meter = Meter::new(BACKSTOP, MAX_BACKSTOP, None, BTreeMap::new());
         assert!(!meter.poll());
         meter.backstop_ms.store(0, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(2));
@@ -1317,9 +1535,75 @@ return box(1, 1, 1);
                 .iter()
                 .position(|node| node["op"] == "cylinder")
                 .expect("a cylinder");
-            assert_eq!(script.lines[cylinder], Some(2), "made inside the import, reported at its call");
+            assert_eq!(script.lines[cylinder].as_ref().map(|at| at.line), Some(2), "made inside the import, reported at its call");
             let notes = serde_json::to_string(&script.notes).expect("notes");
             assert!(notes.contains("Fasteners/spacer: height"), "{notes}");
+        });
+    }
+
+    const PLATE_LIB: &str = "// shared by the plate's bodies\n\
+        /** A plate with a hole through its middle. */\n\
+        export function plate(w, d, t = 3) {\n\
+          return box(w, d, t).cut(cylinder(2, t + 2));\n\
+        }\n\
+        export const W = 40, D = 30;\n";
+
+    #[test]
+    fn a_project_s_part_imports_a_module_beside_it() {
+        crate::projects::tests::scoped(|_| {
+            crate::projects::write("plate", "import { plate, W, D } from \"./lib.js\";\nreturn plate(W, D);").unwrap();
+            crate::projects::write_file("plate", "lib.js", PLATE_LIB).unwrap();
+            let script = build_in(&crate::projects::read("plate").unwrap(), Some("plate")).expect("builds");
+            let nodes = script.graph["nodes"].as_array().expect("nodes");
+            assert_eq!(nodes[0]["size"]["x"], 40.0);
+            let cylinder = nodes.iter().position(|node| node["op"] == "cylinder").expect("a cylinder");
+            assert_eq!(
+                script.lines[cylinder],
+                Some(NodeLine { line: 4, file: Some("lib.js".into()) }),
+                "made by the module's line, in the module"
+            );
+
+            // An edit to the module the build reads is a different build: the cache re-reads it.
+            crate::projects::write_file("plate", "lib.js", &PLATE_LIB.replace("W = 40", "W = 44")).unwrap();
+            let rebuilt = build_in(&crate::projects::read("plate").unwrap(), Some("plate")).expect("builds");
+            assert!(!rebuilt.reused, "the module changed under the cached build");
+            assert_eq!(rebuilt.graph["nodes"][0]["size"]["x"], 44.0);
+
+            // And a module held in memory stands in for the saved one.
+            let held = BTreeMap::from([("lib.js".to_string(), PLATE_LIB.replace("W = 40", "W = 50"))]);
+            let edited = build_with(&crate::projects::read("plate").unwrap(), Some("plate"), &held, BACKSTOP).expect("builds");
+            assert_eq!(edited.graph["nodes"][0]["size"]["x"], 50.0);
+        });
+    }
+
+    #[test]
+    fn a_failure_in_a_module_names_its_file_line_and_the_line_that_called_it() {
+        crate::projects::tests::scoped(|_| {
+            crate::projects::write("plate", "// two files\nimport { plate } from \"./lib.js\";\nreturn plate(40, null.d);").unwrap();
+            crate::projects::write_file("plate", "lib.js", PLATE_LIB).unwrap();
+            let threw = build_in(&crate::projects::read("plate").unwrap(), Some("plate")).err().expect("refused");
+            assert!(threw.starts_with("the script threw at line 3:"), "{threw}");
+
+            let broken = PLATE_LIB.replace("return box(w, d, t)", "return box(w, d, t).nope()");
+            crate::projects::write_file("plate", "lib.js", &broken).unwrap();
+            crate::projects::write("plate", "// two files\nimport { plate } from \"./lib.js\";\nreturn plate(40, 30);").unwrap();
+            let threw = build_in(&crate::projects::read("plate").unwrap(), Some("plate")).err().expect("refused");
+            assert!(threw.starts_with("the script threw at line 4 of lib.js:"), "{threw}");
+            assert!(threw.contains("called from line 3 of part.js"), "{threw}");
+
+            crate::projects::write("plate", "import { plat } from \"./lib.js\";\nreturn plat(40, 30);").unwrap();
+            let missing = build_in(&crate::projects::read("plate").unwrap(), Some("plate")).err().expect("refused");
+            assert!(missing.contains("at line 1:") && missing.contains("./lib.js has no export plat; did you mean plate?"), "{missing}");
+
+            crate::projects::write("plate", "import { plate } from \"./lbi.js\";\nreturn plate(40, 30);").unwrap();
+            let absent = build_in(&crate::projects::read("plate").unwrap(), Some("plate")).err().expect("refused");
+            assert!(absent.contains("there is no lbi.js in plate; its files are lib.js"), "{absent}");
+
+            crate::projects::write_file("plate", "a.js", "import { B } from \"./b.js\";\nexport const A = 1;\n").unwrap();
+            crate::projects::write_file("plate", "b.js", "import { A } from \"./a.js\";\nexport const B = A + 1;\n").unwrap();
+            crate::projects::write("plate", "import { A } from \"./a.js\";\nreturn box(A, 1, 1);").unwrap();
+            let cycle = build_in(&crate::projects::read("plate").unwrap(), Some("plate")).err().expect("refused");
+            assert!(cycle.contains("at line 1 of b.js") && cycle.contains("b.js and a.js import each other (a.js → b.js → a.js)"), "{cycle}");
         });
     }
 

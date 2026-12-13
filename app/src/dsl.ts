@@ -565,6 +565,9 @@ export function __parcadTakeNotes(): { values: { label: string; value: number | 
   importing = [];
   importCallStack = undefined;
   topLevelDeclared = false;
+  loadedFiles = new Map();
+  filesRunning = [];
+  fileSources = new Map();
   return taken;
 }
 
@@ -628,7 +631,6 @@ let importing: ImportFrame[] = [];
 let importCallStack: string | undefined;
 let topLevelDeclared = false;
 const MAX_IMPORT_DEPTH = 16;
-const PART_URL = "parcad-part:";
 
 /** A refusal about the importer's own call, which the importer reports as its line rather than the imported part's. */
 class ImportRefusal extends Error {}
@@ -740,9 +742,11 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
 
   let fn: (...args: unknown[]) => unknown;
   try {
-    fn = new Function(...names, `${__parcadPartBody(source)}\n//# sourceURL=${PART_URL}${name}.js`) as typeof fn;
+    fn = __parcadCompile(names, __parcadPartBody(__parcadFileBody(name, "part.js", source)), name, "part.js");
   } catch (e) {
-    throw new Error(`${name} did not parse: ${messageOf(e)}`);
+    const at = e as { file?: string; line?: number };
+    const where = typeof at.line === "number" ? ` at line ${at.line}${at.file && at.file !== "part.js" ? ` of ${at.file}` : ""}` : "";
+    throw new Error(`${name} did not parse${where}: ${messageOf(e)}`);
   }
   const [label] = __parcadLabelledPartKeys(source);
   if (label) throw new Error(`${name}: ${label.message}`);
@@ -760,10 +764,12 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
     // already plain, as a line of this part.
     if (e instanceof ImportRefusal) throw new Error(e.message);
     if (!(e instanceof Error)) throw e;
-    const line = partLine(e.stack, name, source);
+    const at: FileFrame | undefined =
+      e instanceof FileError ? (e.part === name ? { part: name, file: e.file, line: e.line } : undefined) : __parcadFrames(e.stack).find((f) => f.part === name);
     const shadowed = e instanceof ReferenceError ? __parcadShadowedBuiltins(source, names) : [];
     const why = shadowed.length ? __parcadShadowedBuiltinMessage(shadowed, e.message) : e.message;
-    throw new Error(`${name} threw${line === undefined ? "" : ` at line ${line}`}: ${why}`);
+    const where = at ? ` at line ${at.line}${at.file === "part.js" ? "" : ` of ${at.file}`}` : "";
+    throw new Error(`${name} threw${where}: ${why}`);
   } finally {
     importing.pop();
     declaredBrief = outerBrief;
@@ -787,34 +793,273 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/**
- * Lines `new Function` puts above a part's own first line. V8 and
- * JavaScriptCore name the frame by its `sourceURL`; QuickJS names every
- * Function `<input>`, innermost first. Measured, not assumed.
- */
-let partHeader: number | undefined | null = null;
+// ---------------------------------------------------------------------------
+// A project in several files. modules.ts rewrites each file as a function
+// body; these run each file once per build, in the project of the part whose
+// code imports it, and say where in which file a failure is.
+// ---------------------------------------------------------------------------
 
-function framedLine(stack: string | undefined, name: string): number | undefined {
-  if (!stack) return undefined;
-  const url = (PART_URL + name + ".js").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const tagged = new RegExp(`${url}:(\\d+)`).exec(stack) ?? /<input>:(\d+)/.exec(stack);
-  return tagged ? Number(tagged[1]) : undefined;
+/** @internal How a runner reads, rewrites and compiles the files of a project. */
+export interface FileHost {
+  /** `file` of the project `part` names, the script's own when undefined; throws why not, naming the files there are. */
+  read(part: string | undefined, file: string): string;
+  /** `source` as the body it runs as (modules.ts's `readFile`), kept by its text where the runner can. */
+  body(part: string | undefined, file: string, source: string, isModule: boolean): string;
+  /** A function of `names` that runs `body`, named `url` in a stack. */
+  compile(names: string[], body: string, url: string): (...args: unknown[]) => unknown;
 }
 
-function partLine(stack: string | undefined, name: string, source: string): number | undefined {
-  if (partHeader === null) {
+const compileWithSourceUrl: FileHost["compile"] = (names, body, url) =>
+  new Function(...names, `${body}\n//# sourceURL=${url}`) as (...args: unknown[]) => unknown;
+
+const NO_FILES: FileHost = {
+  read: (_part, file) => {
+    throw new Error(`./${file} cannot be read here: build the part in parcad, where its project's files are`);
+  },
+  body: (_part, file) => {
+    throw new Error(`${file} imports another file, which this runner cannot read: build the part in parcad`);
+  },
+  compile: compileWithSourceUrl,
+};
+
+let fileHost: FileHost = NO_FILES;
+/** Lines a compiled file's frame counts above its own first line, measured per host; `null` until measured. */
+let fileHeader: number | undefined | null = null;
+
+/** @internal Install how this runner reads, rewrites and compiles a project's files; what is left out keeps the default. */
+export function __parcadReadFilesWith(host: Partial<FileHost> | undefined): void {
+  fileHost = { ...NO_FILES, ...host };
+  fileHeader = null;
+}
+
+/** @internal Whether a script has a word that could be an `import` or `export`, the test before a runner rewrites it. */
+export function __parcadUsesModules(source: string): boolean {
+  return /(?:^|[^.\w$])(?:import|export)(?![\w$])/.test(source);
+}
+
+/** @internal The name a stack gives `file` of the project `part` (the script's own when undefined). */
+export function __parcadFileUrl(part: string | undefined, file: string): string {
+  return `${FILE_URL}${encodeURIComponent(part ?? "")}/${file}`;
+}
+
+/** @internal A function compiled by this runner's host, as every runner compiles a part and its files. */
+export function __parcadCompile(names: string[], body: string, part: string | undefined, file: string) {
+  return fileHost.compile(names, body, __parcadFileUrl(part, file));
+}
+
+/** @internal The text `file` runs as: rewritten by the host when it imports or exports, as written otherwise. */
+export function __parcadFileBody(part: string | undefined, file: string, source: string): string {
+  return __parcadUsesModules(source) ? fileHost.body(part, file, source, false) : source;
+}
+
+const FILE_URL = "parcad-file:";
+
+/** A line of a project's file in a stack: the project (undefined for the script's own), the file, its line. */
+export interface FileFrame {
+  part: string | undefined;
+  file: string;
+  line: number;
+}
+
+/** @internal Every frame of `stack` in a file of a project, innermost first, at the line of the file itself. */
+export function __parcadFrames(stack: string | undefined): FileFrame[] {
+  if (!stack) return [];
+  if (fileHeader === null) {
     try {
-      new Function(`${__parcadPartBody("throw new Error()")}\n//# sourceURL=${PART_URL}probe.js`)();
+      fileHost.compile([], __parcadPartBody("throw new Error()"), __parcadFileUrl(undefined, "probe.js"))();
     } catch (e) {
-      const at = framedLine(e instanceof Error ? e.stack : undefined, "probe");
-      partHeader = at === undefined ? undefined : at - 1;
+      const at = /parcad-file:[^\s()]*?\/probe\.js:(\d+)/.exec(e instanceof Error ? (e.stack ?? "") : "");
+      fileHeader = at ? Number(at[1]) - 1 : undefined;
     }
   }
-  const at = framedLine(stack, name);
-  if (partHeader == null || at === undefined) return undefined;
-  const line = at - partHeader;
-  return line >= 1 && line <= source.split("\n").length ? line : undefined;
+  if (fileHeader == null) return [];
+  const frames: FileFrame[] = [];
+  for (const m of stack.matchAll(/parcad-file:([^/\s()]*)\/([\w./-]+?\.js):(\d+)/g)) {
+    const line = Number(m[3]) - fileHeader;
+    if (line >= 1) frames.push({ part: m[1] ? decodeURIComponent(m[1]) : undefined, file: m[2], line });
+  }
+  return frames;
 }
+
+/** What one file exported, handed back by the last line `modules.ts` writes. */
+class ModuleExports {
+  constructor(readonly values: Record<string, unknown>) {}
+}
+
+/** @internal The last line of a rewritten module. */
+export function __parcadModuleExports(values: Record<string, unknown>): ModuleExports {
+  return new ModuleExports(values);
+}
+
+/** @internal What `export * from` passes on: every export but the default. */
+export function __parcadStarExports(values: Record<string, unknown>): Record<string, unknown> {
+  const { default: _default, ...rest } = values;
+  return rest;
+}
+
+/** A refusal at a line of a file: an import that cannot be met, or a file that does not parse. */
+class FileError extends Error {
+  constructor(
+    message: string,
+    readonly part: string | undefined,
+    readonly file: string,
+    readonly line: number,
+  ) {
+    super(message);
+  }
+}
+
+interface LoadedFile {
+  exports: Record<string, unknown>;
+  done: boolean;
+}
+
+/** Each file run in this build, by project and file: run once, however many files import it. */
+let loadedFiles = new Map<string, LoadedFile>();
+/** The files running now, outermost first, for the chain a cycle names. */
+let filesRunning: string[] = [];
+/** What each file read this build held, so an error can quote its line. */
+let fileSources = new Map<string, string>();
+
+const fileKey = (part: string | undefined, file: string) => `${part ?? ""}\0${file}`;
+
+/** The name nearest `wanted` among `names`, for a "did you mean". */
+function nearestName(wanted: string, names: string[]): string | undefined {
+  const distance = (a: string, b: string) => {
+    const row = Array.from({ length: b.length + 1 }, (_, k) => k);
+    for (let i = 1; i <= a.length; i++) {
+      let previous = row[0];
+      row[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const kept = row[j];
+        row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
+        previous = kept;
+      }
+    }
+    return row[b.length];
+  };
+  let best: string | undefined;
+  let bestDistance = Infinity;
+  for (const name of names) {
+    const d = name.toLowerCase() === wanted.toLowerCase() ? 0 : distance(wanted, name);
+    if (d < bestDistance) {
+      best = name;
+      bestDistance = d;
+    }
+  }
+  return bestDistance <= Math.max(1, Math.floor(wanted.length / 3)) ? best : undefined;
+}
+
+/**
+ * @internal What a rewritten `import` line calls: `file` of the importing
+ * part's project, run the first time it is asked for, and the names `from`
+ * takes from it checked before any of them is used.
+ */
+export function __parcadImport(from: string, file: string, names: string[] | null, line: number): Record<string, unknown> {
+  const part = importing[importing.length - 1]?.name;
+  const key = fileKey(part, file);
+  let loaded = loadedFiles.get(key);
+  if (loaded && !loaded.done) {
+    const chain = [...filesRunning.slice(filesRunning.indexOf(key)), key].map((k) => k.split("\0")[1]);
+    throw new FileError(
+      `${from} and ${file} import each other (${chain.join(" → ")}). The files of a project form layers, each importing only ` +
+        `files below it: move what both need into a file neither imports, such as lib.js`,
+      part,
+      from,
+      line,
+    );
+  }
+  if (!loaded) {
+    let source: string;
+    try {
+      source = fileHost.read(part, file);
+    } catch (e) {
+      throw new FileError(`import "./${file}": ${messageOf(e)}`, part, from, line);
+    }
+    fileSources.set(key, source);
+    let body: string;
+    try {
+      body = fileHost.body(part, file, source, true);
+    } catch (e) {
+      const at = e as { file?: string; line?: number };
+      if (typeof at.line === "number") throw new FileError(messageOf(e), part, at.file ?? file, at.line);
+      throw e;
+    }
+    const api = partApi;
+    if (!api) throw new FileError(`import "./${file}": this runner cannot run another file`, part, from, line);
+    const apiNames = Object.keys(api);
+    const fn = fileHost.compile(apiNames, __parcadPartBody(body), __parcadFileUrl(part, file));
+    loaded = { exports: {}, done: false };
+    loadedFiles.set(key, loaded);
+    filesRunning.push(key);
+    let result: unknown;
+    try {
+      result = fn(...apiNames.map((n) => api[n]));
+    } catch (e) {
+      loadedFiles.delete(key);
+      throw e;
+    } finally {
+      filesRunning.pop();
+    }
+    if (!(result instanceof ModuleExports)) {
+      loadedFiles.delete(key);
+      throw new FileError(`${file} returned before handing over its exports; a module ends with its declarations, not a return`, part, file, 1);
+    }
+    loaded.exports = result.values;
+    loaded.done = true;
+  }
+  for (const name of names ?? []) {
+    if (Object.prototype.hasOwnProperty.call(loaded.exports, name)) continue;
+    const exported = Object.keys(loaded.exports);
+    const near = nearestName(name, exported);
+    const shown = exported.slice(0, 12).join(", ") + (exported.length > 12 ? `, and ${exported.length - 12} more` : "");
+    throw new FileError(
+      `./${file} has no export ${name === "default" ? "default (export default …)" : name}` +
+        `${near ? `; did you mean ${near}?` : ""} ${exported.length ? `It exports ${shown}` : "It exports nothing: write export before what it shares"}`,
+      part,
+      from,
+      line,
+    );
+  }
+  return loaded.exports;
+}
+
+/** @internal An error's place in the script's own project: the file and line, and the line of part.js that led there. */
+export interface Failure {
+  message: string;
+  /** Absent for part.js. */
+  file?: string;
+  line?: number;
+}
+
+/**
+ * @internal How every runner words a failure of the script: `what` failed at
+ * a line of part.js, as it always has, or at a line of another file of the
+ * project with the line of part.js that called into it.
+ */
+export function __parcadFailure(what: string, error: unknown, entry: string): Failure {
+  const located = (typeof error === "object" && error !== null ? error : {}) as { message?: unknown; stack?: string; part?: string; file?: string; line?: number };
+  const message = typeof located.message === "string" ? located.message : String(error);
+  let at: FileFrame | undefined;
+  let calledFrom: FileFrame | undefined;
+  if (error instanceof FileError || (typeof located.line === "number" && typeof located.file === "string")) {
+    if (located.part === undefined) at = { part: undefined, file: located.file!, line: located.line! };
+  } else {
+    const frames = __parcadFrames(located.stack).filter((f) => f.part === undefined);
+    at = frames[0];
+    if (at && at.file !== ENTRY_FILE) calledFrom = [...frames].reverse().find((f) => f.file === ENTRY_FILE);
+  }
+  if (!at) return { message: `${what}:\n${message}` };
+  const source = at.file === ENTRY_FILE ? entry : fileSources.get(fileKey(undefined, at.file));
+  const text = source?.split("\n")[at.line - 1];
+  const where = at.file === ENTRY_FILE ? `at line ${at.line}` : `at line ${at.line} of ${at.file}`;
+  const quoted = text === undefined ? "" : `\n  ${at.line} | ${text.trim()}`;
+  const caller = calledFrom ? `\n  called from line ${calledFrom.line} of ${ENTRY_FILE}` : "";
+  return { message: `${what} ${where}:\n${message}${quoted}${caller}`, file: at.file === ENTRY_FILE ? undefined : at.file, line: at.line };
+}
+
+/** The file a project is entered by. */
+const ENTRY_FILE = "part.js";
 
 /**
  * @internal A part's source as the body `new Function` runs it in: inside a block of its

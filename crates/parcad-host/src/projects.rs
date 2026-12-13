@@ -51,6 +51,7 @@
 //! or a binary format — `ls`, `grep`, an editor and git all work.
 
 use crate::tenant::{self, Mode};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The part, inside a bundle. The name is fixed so a reader never has to guess
@@ -304,7 +305,7 @@ fn describe(stem: &str, path: &str) -> Result<Part, String> {
         path: path.to_string(),
         title: manifest.title.unwrap_or_else(|| readable(stem)),
         bundle: located.bundle.is_some(),
-        source: crate::service::script_sha256(&std::fs::read_to_string(&located.source).unwrap_or_default()),
+        source: digest(path).unwrap_or_else(|_| crate::service::script_sha256("")),
         thumbnail: located.in_bundle(PREVIEW).and_then(|p| drawn(&p)),
         tags: manifest.tags,
         hidden: manifest.hidden,
@@ -464,7 +465,7 @@ fn own(path: &str, located: &Located) -> Result<(), String> {
 fn own_copy(base: &Path) -> Result<PathBuf, String> {
     let bundle = suffixed(base, BUNDLE);
     create_dir(&bundle)?;
-    write_file(&bundle.join(MANIFEST), &manifest_json(base_name(base))?)?;
+    write_file_at(&bundle.join(MANIFEST), &manifest_json(base_name(base))?)?;
     Ok(bundle.join(SOURCE))
 }
 
@@ -573,6 +574,174 @@ pub fn read(path: &str) -> Result<String, String> {
     Ok(script)
 }
 
+/// One `.js` file of a project, as `read_project` lists it.
+#[derive(serde::Serialize, Debug, Clone, PartialEq, schemars::JsonSchema)]
+pub struct ProjectFile {
+    /// Its path inside the project's folder, as an import writes it after `./`.
+    pub file: String,
+    pub bytes: u64,
+    pub lines: usize,
+}
+
+/// The most folders below a project's own that a file of it may sit in.
+const FILE_DEPTH: usize = 4;
+
+/// Why `file` cannot be a file of a project an import names, or `None`.
+fn file_fault(file: &str) -> Option<String> {
+    if !file.ends_with(".js") {
+        return Some(format!("{file:?} is not a .js file; a project's files are part.js and the modules beside it, like lib.js"));
+    }
+    let segments: Vec<&str> = file.split('/').collect();
+    if segments.len() > FILE_DEPTH + 1 {
+        return Some(format!("{file:?} is more than {FILE_DEPTH} folders deep inside the project"));
+    }
+    for segment in segments {
+        let named = segment.chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            && segment.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+        if !named {
+            return Some(format!(
+                "{file:?} is not a file name a project holds: letters, digits, _ . and -, \
+                 not starting with a dot, in folders separated by /"
+            ));
+        }
+    }
+    None
+}
+
+/// The project's `.parcad` folder, or a refusal naming the fix for a loose `.js`.
+fn folder_for_files(path: &str, located: &Located, file: &str) -> Result<PathBuf, String> {
+    located.bundle.clone().ok_or_else(|| {
+        format!(
+            "{path:?} is a loose .js, which has no folder for {file}: convert it to a project \
+             (Convert in the parts list makes it a {path}.{BUNDLE} folder) and put {file} in that folder"
+        )
+    })
+}
+
+/// Every `.js` file of a project: `part.js` first, then the rest by path.
+pub fn files(path: &str) -> Result<Vec<ProjectFile>, String> {
+    let located = locate(path)?;
+    let describe_file = |file: String, at: &Path| -> Option<ProjectFile> {
+        let text = std::fs::read_to_string(at).ok()?;
+        Some(ProjectFile { file, bytes: text.len() as u64, lines: text.lines().count() })
+    };
+    let Some(folder) = located.bundle.clone() else {
+        return Ok(describe_file(SOURCE.to_string(), &located.source).into_iter().collect());
+    };
+    let mut found = Vec::new();
+    collect_files(&folder, "", 0, &mut found);
+    found.sort_by(|a, b| (a != SOURCE, a).cmp(&(b != SOURCE, b)));
+    Ok(found.into_iter().filter_map(|file| describe_file(file.clone(), &folder.join(&file))).collect())
+}
+
+fn collect_files(at: &Path, prefix: &str, depth: usize, into: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(at) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else { continue };
+        let file = format!("{prefix}{name}");
+        if kind.is_dir() && depth < FILE_DEPTH && !name.ends_with(&format!(".{BUNDLE}")) {
+            collect_files(&entry.path(), &format!("{file}/"), depth + 1, into);
+        } else if kind.is_file() && file_fault(&file).is_none() {
+            into.push(file);
+        }
+    }
+}
+
+/// One file of a project by its path inside the project's folder: `part.js`,
+/// or a module an import names, like `lib.js`.
+pub fn read_file(path: &str, file: &str) -> Result<String, String> {
+    if file == SOURCE {
+        return read(path);
+    }
+    if let Some(fault) = file_fault(file) {
+        return Err(fault);
+    }
+    let located = locate(path)?;
+    let folder = folder_for_files(path, &located, file)?;
+    let at = confined(folder.join(file))?;
+    match std::fs::read_to_string(&at) {
+        Ok(text) => {
+            if !located.shipped {
+                crate::storage::touch(located.root());
+            }
+            Ok(text)
+        }
+        Err(_) if !at.is_file() => {
+            let others: Vec<String> = files(path)?.into_iter().map(|f| f.file).filter(|f| f != SOURCE).collect();
+            let near = others
+                .iter()
+                .find(|other| other.eq_ignore_ascii_case(file))
+                .map(|other| format!("; did you mean {other}?"))
+                .unwrap_or_default();
+            Err(if others.is_empty() {
+                format!("there is no {file} in {path}{near}: it holds only {SOURCE}")
+            } else {
+                format!("there is no {file} in {path}{near}; its files are {}", others.join(", "))
+            })
+        }
+        Err(e) => Err(format!("reading {}: {e}", tenant::shown(&at))),
+    }
+}
+
+/// Every file of a project but `part.js`, with its text.
+pub fn modules(path: &str) -> Result<BTreeMap<String, String>, String> {
+    files(path)?
+        .into_iter()
+        .filter(|f| f.file != SOURCE)
+        .map(|f| read_file(path, &f.file).map(|text| (f.file, text)))
+        .collect()
+}
+
+/// The digest a thumbnail and a snapshot are keyed to: every file of the project.
+pub fn digest(path: &str) -> Result<String, String> {
+    Ok(crate::service::project_sha256(&read(path)?, &modules(path)?))
+}
+
+/// Write one file of an existing project: `part.js` through [`write`], a
+/// module beside it otherwise.
+pub fn write_file(path: &str, file: &str, text: &str) -> Result<String, String> {
+    if file == SOURCE {
+        return write(path, text);
+    }
+    if let Some(fault) = file_fault(file) {
+        return Err(fault);
+    }
+    crate::limits::script_fits(text)?;
+    let located = locate(path).map_err(|_| {
+        format!("{path:?} is not a project yet: save its {SOURCE} first (save_project), then {file} beside it")
+    })?;
+    if located.shipped {
+        return Err(format!("{path:?} is one of the parts this server ships: save its {SOURCE} under a name of your own first"));
+    }
+    let folder = folder_for_files(path, &located, file)?;
+    let at = confined(folder.join(file))?;
+    crate::storage::room_for(&at, text.len() as u64)?;
+    if let Some(parent) = at.parent() {
+        create_dir(parent)?;
+    }
+    write_file_at(&at, text)?;
+    crate::storage::touch(located.root());
+    Ok(tenant::shown(&at))
+}
+
+/// Take a module out of a project. `part.js` stays: it is the project.
+pub fn remove_file(path: &str, file: &str) -> Result<(), String> {
+    if file == SOURCE {
+        return Err(format!("{SOURCE} is the project itself; remove the project to remove it"));
+    }
+    if let Some(fault) = file_fault(file) {
+        return Err(fault);
+    }
+    let located = locate(path)?;
+    own(path, &located)?;
+    let at = confined(folder_for_files(path, &located, file)?.join(file))?;
+    std::fs::remove_file(&at).map_err(|e| format!("removing {}: {e}", tenant::shown(&at)))
+}
+
 /// Write a project's source, creating it if it is new.
 ///
 /// A project that already exists keeps the form it is in — saving must not
@@ -592,7 +761,7 @@ pub fn write(path: &str, script: &str) -> Result<String, String> {
     if let Some(parent) = source.parent() {
         create_dir(parent)?;
     }
-    write_file(&source, script)?;
+    write_file_at(&source, script)?;
     crate::storage::touch(located.as_ref().map_or_else(|| suffixed(&base, BUNDLE), |l| l.root().to_path_buf()).as_path());
     Ok(tenant::shown(&source))
 }
@@ -618,7 +787,7 @@ pub fn write_readme(path: &str, text: &str) -> Result<(), String> {
     let Some(file) = locate(path)?.in_bundle(README) else {
         return Ok(());
     };
-    write_file(&file, text)
+    write_file_at(&file, text)
 }
 
 /// A thumbnail of the script as it is now, keyed so the picker can tell when
@@ -633,7 +802,7 @@ pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32) -> Result<
         return Ok(());
     };
     crate::storage::room_for(&file, png.len() as u64)?;
-    let now = crate::service::script_sha256(&std::fs::read_to_string(&located.source).unwrap_or_default());
+    let now = digest(path).unwrap_or_default();
     if now != source {
         return Err(format!(
             "{path:?} has changed since this thumbnail was drawn (script {source}, now {now}); draw it again from the script as it is"
@@ -695,6 +864,9 @@ pub struct Snapshot {
     pub bytes: u64,
     /// The script's first line, to tell versions apart without reading each.
     pub first_line: String,
+    /// The project's other files, kept with it and restored with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 fn history_dir(path: &str) -> Result<PathBuf, String> {
@@ -706,7 +878,7 @@ fn history_dir(path: &str) -> Result<PathBuf, String> {
 /// `None` when there is nothing yet to keep.
 pub fn snapshot(path: &str) -> Result<Option<String>, String> {
     match read(path) {
-        Ok(script) => keep(path, &script).map(Some),
+        Ok(script) => keep(path, &script, &modules(path).unwrap_or_default()).map(Some),
         Err(_) => Ok(None),
     }
 }
@@ -714,11 +886,12 @@ pub fn snapshot(path: &str) -> Result<Option<String>, String> {
 /// Keep a script as a version of `path` — the on-screen text an agent is
 /// about to replace, which may never have been saved. A script identical to
 /// the newest version is not kept twice.
-pub fn keep(path: &str, script: &str) -> Result<String, String> {
+pub fn keep(path: &str, script: &str, modules: &BTreeMap<String, String>) -> Result<String, String> {
     let dir = history_dir(path)?;
     let kept = snapshots(path)?;
     if let Some(newest) = kept.first() {
-        if std::fs::read_to_string(snapshot_file(&dir, newest)).is_ok_and(|text| text == script) {
+        let same_script = std::fs::read_to_string(snapshot_file(&dir, newest)).is_ok_and(|text| text == script);
+        if same_script && read_snapshot_files(path, &newest.id).is_ok_and(|kept| kept == *modules) {
             return Ok(newest.path.clone());
         }
     }
@@ -731,12 +904,36 @@ pub fn keep(path: &str, script: &str) -> Result<String, String> {
         .first()
         .and_then(|s| s.id.parse::<u128>().ok())
         .unwrap_or(0);
-    let file = dir.join(format!("{}.js", now.max(newest + 1)));
-    write_file(&file, script)?;
+    let id = now.max(newest + 1);
+    let file = dir.join(format!("{id}.js"));
+    for (name, text) in modules {
+        let at = dir.join(id.to_string()).join(name);
+        if let Some(parent) = at.parent() {
+            create_dir(parent)?;
+        }
+        write_file_at(&at, text)?;
+    }
+    write_file_at(&file, script)?;
     for old in kept.iter().skip(HISTORY_KEPT - 1) {
         let _ = std::fs::remove_file(snapshot_file(&dir, old));
+        let _ = std::fs::remove_dir_all(dir.join(&old.id));
     }
     Ok(tenant::shown(&file))
+}
+
+/// The other files kept with a version, by path; empty for a project of one file.
+pub fn read_snapshot_files(path: &str, id: &str) -> Result<BTreeMap<String, String>, String> {
+    let folder = history_dir(path)?.join(id);
+    let mut found = Vec::new();
+    collect_files(&folder, "", 0, &mut found);
+    found
+        .into_iter()
+        .map(|file| {
+            std::fs::read_to_string(folder.join(&file))
+                .map(|text| (file.clone(), text))
+                .map_err(|e| format!("reading {file} of snapshot {id}: {e}"))
+        })
+        .collect()
 }
 
 /// Where a kept version is on disk; its `path` is the shown one.
@@ -757,6 +954,9 @@ pub fn snapshots(path: &str) -> Result<Vec<Snapshot>, String> {
             let id = file.file_name()?.to_str()?.strip_suffix(".js")?.to_string();
             let order = id.parse::<u128>().ok()?;
             let text = std::fs::read_to_string(&file).ok()?;
+            let mut files = Vec::new();
+            collect_files(&dir.join(&id), "", 0, &mut files);
+            files.sort();
             Some((
                 order,
                 Snapshot {
@@ -764,6 +964,7 @@ pub fn snapshots(path: &str) -> Result<Vec<Snapshot>, String> {
                     path: tenant::shown(&file),
                     bytes: text.len() as u64,
                     first_line: text.lines().next().unwrap_or("").chars().take(120).collect(),
+                    files,
                 },
             ))
         })
@@ -809,7 +1010,7 @@ pub fn set_title(path: &str, title: &str) -> Result<(), String> {
     let mut manifest = located.manifest();
     let title = title.trim();
     manifest.title = (!title.is_empty()).then(|| title.to_string());
-    write_file(
+    write_file_at(
         &file,
         &serde_json::to_string_pretty(&manifest).map_err(|e| format!("encoding {MANIFEST}: {e}"))?,
     )
@@ -827,7 +1028,7 @@ pub fn set_hidden(path: &str, bodies: &[String]) -> Result<(), String> {
     };
     let mut manifest = located.manifest();
     manifest.hidden = bodies.to_vec();
-    write_file(
+    write_file_at(
         &file,
         &serde_json::to_string_pretty(&manifest).map_err(|e| format!("encoding {MANIFEST}: {e}"))?,
     )
@@ -947,9 +1148,9 @@ pub fn convert(path: &str) -> Result<String, String> {
     let base = safe(path)?;
     let bundle = suffixed(&base, BUNDLE);
     create_dir(&bundle)?;
-    write_file(&bundle.join(SOURCE), &script)?;
-    write_file(&bundle.join(MANIFEST), &manifest_json(base_name(&base))?)?;
-    write_file(&bundle.join(README), &seed_readme(base_name(&base), &script))?;
+    write_file_at(&bundle.join(SOURCE), &script)?;
+    write_file_at(&bundle.join(MANIFEST), &manifest_json(base_name(&base))?)?;
+    write_file_at(&bundle.join(README), &seed_readme(base_name(&base), &script))?;
     // Only now: a failed write above must leave the original where it was.
     std::fs::remove_file(&located.source)
         .map_err(|e| format!("removing {}: {e}", tenant::shown(&located.source)))?;
@@ -997,7 +1198,7 @@ fn create_dir(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| format!("creating {}: {e}", tenant::shown(path)))
 }
 
-fn write_file(path: &Path, contents: &str) -> Result<(), String> {
+fn write_file_at(path: &Path, contents: &str) -> Result<(), String> {
     crate::storage::room_for(path, contents.len() as u64)?;
     std::fs::write(path, contents).map_err(|e| format!("writing {}: {e}", tenant::shown(path)))
 }

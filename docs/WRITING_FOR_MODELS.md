@@ -306,8 +306,10 @@ evidence for parcad.
 
 11. Hold the tool list to what a model reads of it: each description under
     4,000 characters, the most Claude Code shows of one, and each input schema
-    under 4,000; the whole list less its output schemas under 56,000, about 14k
-    tokens, which a client without tool search puts in front of every turn.
+    under 4,000; the whole list less its output schemas under 57,000, about 14k
+    tokens, which a client without tool search puts in front of every turn
+    (raised from 56,000 for a project's files: `file` on four tools and
+    read_project's outline, which spare a model a 143K-character read).
     Output schemas keep their types and no prose, since no client shows one
     to a model.
 

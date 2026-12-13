@@ -193,8 +193,8 @@ fn without_number_formats(schema: &rmcp::model::JsonObject) -> rmcp::model::Json
 pub const TOOL_DESCRIPTION_LIMIT_CHARS: usize = 4_000;
 pub const INPUT_SCHEMA_BUDGET_CHARS: usize = 4_000;
 pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_100;
-pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 56_000;
-pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 90_000;
+pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 57_000;
+pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 92_000;
 
 /// An output schema less its descriptions and titles. No client shows an
 /// output schema to its model — Claude Code, Codex and opencode send the
@@ -262,7 +262,7 @@ fn reply_schema(tool: &str) -> std::sync::Arc<rmcp::model::JsonObject> {
         "list_projects" => of::<ProjectList>(),
         "read_project" => of::<Project>(),
         "save_project" => of::<Saved>(),
-        "get_session" | "restore_snapshot" => of::<session::Live>(),
+        "get_session" | "restore_snapshot" => of::<session::Told>(),
         "open_project" | "set_script" => of::<OnScreen>(),
         "list_snapshots" => of::<SnapshotList>(),
         "send_feedback" => of::<FeedbackReply>(),
@@ -395,8 +395,11 @@ pub struct EvaluateRequest {
     /// appears exactly once. Nothing is written back; edit_part saves.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
+    /// The file `edits` change: `part.js` by default, or a module like `lib.js`.
+    #[serde(default)]
+    pub file: Option<String>,
     /// Also draw the part from these viewpoints: `iso`, `front`, `back`,
-    /// `left`, `right`, `top`, `bottom`, all in one framing. The names are
+    /// `left`, `right`, `top`, `bottom`. The names are
     /// absolute, not part-relative — `front` looks along +Y whatever way the
     /// part is turned — and each view's `axes` says in one sentence what it
     /// looks along and which way is up.
@@ -419,13 +422,12 @@ pub struct EvaluateRequest {
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub image_size: Option<u32>,
     /// Seconds the kernel may take, 1 to 600; defaults to 20. A finished
-    /// build is kept, so asking again does not wait again. A script's own
-    /// work is raised with `scriptBudget(n)` in the script.
+    /// build is kept, so asking again does not wait again.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
     /// For a part in several bodies, after a reply without it: list only
     /// these in `named_bodies` and `print_check.bodies`, and only the pairs
-    /// with one of them in `between_bodies`, pairs of two of them first. A
+    /// with one of them in `between_bodies`. A
     /// reply already lists every interference first; name bodies to see what
     /// `between_bodies_unlisted` counted.
     #[serde(default)]
@@ -686,10 +688,29 @@ pub struct ProjectRequest {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadRequest {
+    /// A project path as `list_projects` gives it, such as `Mounts/bracket`.
+    pub name: String,
+    /// A file the outline lists, like `lib.js`; omit for `part.js`.
+    #[serde(default)]
+    pub file: Option<String>,
+    /// `[first, last]` lines of that file, numbered.
+    #[serde(default)]
+    pub lines: Option<[usize; 2]>,
+    /// An exported name, like `mkSlab`: its declaration's lines.
+    #[serde(default)]
+    pub symbol: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SetScriptRequest {
     /// The DSL source to put on screen, whole — this replaces the open
     /// document, it does not append to it.
     pub script: String,
+    /// The file to replace: `part.js` by default, or a module like `lib.js`.
+    #[serde(default)]
+    pub file: Option<String>,
     /// How long to wait, in seconds, for a window to report that it evaluated
     /// this revision. 0 to 60; defaults to 20. The reply comes as soon as one
     /// does, or when the time is up with `viewers` saying where each window got.
@@ -749,6 +770,9 @@ pub struct EditRequest {
     /// Each { old, new }, applied in order to the text as the previous edit
     /// left it. `old` must appear exactly once.
     pub edits: Vec<service::Edit>,
+    /// The file `edits` change: `part.js` by default, or a module like `lib.js`.
+    #[serde(default)]
+    pub file: Option<String>,
     /// Refuse unless the part's current text still hashes to this — the
     /// `script_sha256` a previous reply reported — so an edit written against
     /// text the user has since changed is refused rather than applied. Leave
@@ -853,6 +877,10 @@ pub struct SaveRequest {
     pub name: String,
     /// The DSL source to save.
     pub script: String,
+    /// The file to write: `part.js` by default, or a module like `lib.js`
+    /// beside a saved part.js, which reads it with `import { f } from "./lib.js"`.
+    #[serde(default)]
+    pub file: Option<String>,
     /// The user's words accepting that the part fails a check or the print
     /// check, such as "save it, I'll fix the clearance later". Fixed
     /// dimensions in a brief, or the request to save, accept no failure.
@@ -1023,7 +1051,25 @@ pub struct StorageUse {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct Project {
     name: String,
-    script: String,
+    /// The text asked for: `part.js` whole, a `file`, or its `lines`. Absent
+    /// when the file is too long to send whole; `outline` and `lines` then say
+    /// what to ask for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script: Option<String>,
+    /// The file `script` is, when it is not `part.js`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    /// `[first, last]` when `script` is part of the file, each line numbered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines: Option<[usize; 2]>,
+    /// For a file longer than one reply, and every reply about a project in
+    /// several files: why `script` is short or absent, and what to ask for next.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    /// A project in several files: each file with its size, and each module's
+    /// exports with the line each starts on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    outline: Vec<service::FileOutline>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -1106,9 +1152,10 @@ impl Parcad {
         let focus = reply_budget::Focus::new(request.bodies, request.tags);
         let checked = focus.clone();
         let (measured, pictures, _) = blocking(move || {
-            let source = service::resolve_script(
+            let source = service::resolve_file(
                 request.script.as_deref(),
                 request.project.as_deref(),
+                request.file.as_deref(),
                 &request.edits,
                 None,
             )?;
@@ -1146,16 +1193,18 @@ impl Parcad {
         let focus = reply_budget::Focus::new(request.bodies, request.tags);
         let checked = focus.clone();
         let (mut measured, pictures, written, changed, edits_applied, allowed) = blocking(move || {
-            let source = service::resolve_script(
+            let source = service::resolve_file(
                 None,
                 Some(&request.project),
+                request.file.as_deref(),
                 &request.edits,
                 request.expect_sha256.as_deref(),
             )?;
             let on_screen = session::get();
             let is_screen = source.project.as_deref() == Some(service::SESSION);
             let open_here = !is_screen && on_screen.name.as_deref() == Some(request.project.as_str());
-            if open_here && on_screen.script != source.before {
+            let screen_text = if source.file == "part.js" { Some(&on_screen.script) } else { on_screen.files.get(&source.file) };
+            if open_here && screen_text.is_some_and(|text| *text != source.before) {
                 return Err(format!(
                     "`{}` is open on the user's screen with changes that are not in its part.js \
                      (revision {}), so an edit to the file would not be what they see. Edit \
@@ -1175,12 +1224,12 @@ impl Parcad {
                 None
             } else {
                 let snapshot = projects::snapshot(&request.project)?;
-                let path = projects::write(&request.project, &source.script)?;
+                let path = projects::write_file(&request.project, &source.file, source.edited())?;
                 Some((path, snapshot))
             };
             let changed = if is_screen || open_here {
-                keep_screen(&source.script);
-                Some(session::set_script(source.script.clone(), session::AGENT_ORIGIN)?)
+                keep_screen(source.edited());
+                Some(session::set_file(&source.file, source.edited().to_string(), session::AGENT_ORIGIN)?)
             } else {
                 None
             };
@@ -1235,7 +1284,7 @@ impl Parcad {
     ) -> Result<rmcp::handler::server::wrapper::Json<Sourced<service::Entities>>, ErrorData> {
         let entities = blocking(move || {
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_in(&source.script, source.part().as_deref())?;
+            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, script::BACKSTOP)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let evaluated = service::evaluate(&doc, None).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(service::entities(&evaluated, request.from.unwrap_or(0)), &source))
@@ -1257,7 +1306,7 @@ impl Parcad {
     ) -> Result<rmcp::handler::server::wrapper::Json<Sourced<service::TreatmentTarget>>, ErrorData> {
         let target = blocking(move || {
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_in(&source.script, source.part().as_deref())?;
+            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, script::BACKSTOP)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let preview = service::inspect_edge_target(&doc, request.node).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(service::treatment_target(&preview), &source))
@@ -1284,7 +1333,7 @@ impl Parcad {
         let report = blocking(move || {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
+            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let report = service::probe(&doc, &request.points, &request.rays, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?;
             Ok(Sourced::of(report, &source))
@@ -1311,7 +1360,7 @@ impl Parcad {
         let report = blocking(move || {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
+            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let report = service::wall_thickness(&doc, request.threshold_mm, request.max_samples, Some(budget.kernel))
                 .map_err(|e| located(&built, &doc, e))?;
@@ -1392,7 +1441,7 @@ impl Parcad {
             let budget = service::budget(request.timeout_s);
             let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
             let filename = request.filename.clone().unwrap_or_else(|| service::export_name(&source, request.body.as_deref(), &format));
-            let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
+            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
             let mut doc = service::parse_graph(built.graph.clone())?;
             // The whole part's checks stand before the file, whichever body
             // is written: the build is the one the export reuses.
@@ -1544,17 +1593,13 @@ impl Parcad {
     #[tool(
         name = "read_project",
         annotations(title = "Read a project", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Return the DSL source of one project. The seeded parts are worth reading before writing your own: they are the same files the eval corpus measures, so they always run. On disk a project is usually a '<name>.parcad' folder whose 'part.js' is the source this returns; a README.md beside it describes the part in prose. A loose '<name>.js' file is also a project. Either way, use the path from list_projects rather than a filename."
+        description = "Return the DSL source of one project, its part.js, by the path list_projects gives. The seeded parts are worth reading before writing your own: the eval corpus measures the same files, so they always run.\n\nA project in several files (part.js doing `import { f } from \"./lib.js\"`) also gets an `outline`: each file, its imports, and each module's exports as `signature :line`. `file`, `lines` and `symbol` read one file, numbered lines of one, or one export; a file too long for one reply returns its first lines and a `note`."
     )]
     async fn read_project(
         &self,
-        Parameters(Args(request)): Parameters<Args<ProjectRequest>>,
+        Parameters(Args(request)): Parameters<Args<ReadRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<Project>, ErrorData> {
-        let script = projects::read(&request.name).map_err(invalid)?;
-        Ok(rmcp::handler::server::wrapper::Json(Project {
-            name: request.name,
-            script,
-        }))
+        blocking(move || read_project_reply(request)).await.map(rmcp::handler::server::wrapper::Json)
     }
 
     /// Save a project where the user can open it.
@@ -1572,11 +1617,22 @@ impl Parcad {
             // kernel and run this again, and a write must not happen twice.
             // A script that does not build is still saved, as it always was;
             // one that builds and fails its own checks is not, without a reason.
-            let built = built_door(&request.script, Some(&request.name));
+            let file = request.file.clone().unwrap_or_else(|| "part.js".to_string());
+            let built = if file == "part.js" {
+                built_door(&request.script, Some(&request.name))
+            } else {
+                let entry = projects::read(&request.name).map_err(|_| {
+                    format!(
+                        "{:?} has no part.js yet: save the part first, with `script` its part.js, then {file} beside it",
+                        request.name
+                    )
+                })?;
+                built_door_with(&entry, Some(&request.name), &[(file.clone(), request.script.clone())].into())
+            };
             let door = built.as_ref().map(|door| door.clone()).unwrap_or_default();
             let allow_failing = door.pass(request.allow_failing.as_deref(), "save_project")?;
             let snapshot = projects::snapshot(&request.name)?;
-            let path = projects::write(&request.name, &request.script)?;
+            let path = projects::write_file(&request.name, &file, &request.script)?;
             let (built, error) = match built {
                 Ok(_) => (true, None),
                 Err(e) => (false, Some(e)),
@@ -1603,8 +1659,8 @@ impl Parcad {
     )]
     async fn get_session(
         &self,
-    ) -> Result<rmcp::handler::server::wrapper::Json<session::Live>, ErrorData> {
-        Ok(rmcp::handler::server::wrapper::Json(session::live()))
+    ) -> Result<rmcp::handler::server::wrapper::Json<session::Told>, ErrorData> {
+        Ok(rmcp::handler::server::wrapper::Json(session::live().told()))
     }
 
     /// Carry the user's words to the developer.
@@ -1730,7 +1786,8 @@ impl Parcad {
         Parameters(Args(request)): Parameters<Args<SetScriptRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<OnScreen>, ErrorData> {
         keep_screen(&request.script);
-        let set = session::set_script(request.script, session::AGENT_ORIGIN).map_err(invalid)?;
+        let file = request.file.as_deref().unwrap_or("part.js");
+        let set = session::set_file(file, request.script, session::AGENT_ORIGIN).map_err(invalid)?;
         Ok(rmcp::handler::server::wrapper::Json(
             on_screen(set, request.wait_s, false).await,
         ))
@@ -1762,15 +1819,16 @@ impl Parcad {
     async fn restore_snapshot(
         &self,
         Parameters(Args(request)): Parameters<Args<RestoreRequest>>,
-    ) -> Result<rmcp::handler::server::wrapper::Json<session::Live>, ErrorData> {
+    ) -> Result<rmcp::handler::server::wrapper::Json<session::Told>, ErrorData> {
         let script = projects::read_snapshot(&request.name, &request.id).map_err(invalid)?;
+        let files = projects::read_snapshot_files(&request.name, &request.id).map_err(invalid)?;
         if session::get().name.as_deref() != Some(request.name.as_str()) {
             session::open(&request.name, session::AGENT_ORIGIN).map_err(invalid)?;
         }
         keep_screen(&script);
-        let set = session::set_script(script, session::AGENT_ORIGIN).map_err(invalid)?;
+        let set = session::set_project(script, files, session::AGENT_ORIGIN).map_err(invalid)?;
         Ok(rmcp::handler::server::wrapper::Json(
-            shown(set, request.wait_s).await,
+            shown(set, request.wait_s).await.told(),
         ))
     }
 }
@@ -2346,7 +2404,7 @@ fn keep_screen(next: &str) {
     let on_screen = session::get();
     if let Some(name) = on_screen.name {
         if !on_screen.script.is_empty() && on_screen.script != next {
-            let _ = projects::keep(&name, &on_screen.script);
+            let _ = projects::keep(&name, &on_screen.script, &on_screen.files);
         }
     }
 }
@@ -2429,7 +2487,7 @@ fn measure(
     to_screen: bool,
 ) -> Result<(serde_json::Value, Vec<Vec<u8>>, service::Door), String> {
     let budget = service::budget(look.timeout_s);
-    let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
+    let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     // A reply's numbers and views read an overview mesh; a window about to show the part would mesh it finer.
     let windowed = to_screen && !session::viewers().is_empty();
@@ -2481,7 +2539,10 @@ fn measure(
     let mut measured = serde_json::to_value(evaluated.snapshot.with_views(summaries))
         .map_err(|e| format!("serialising the snapshot: {e}"))?;
     still_to_measure(&mut measured, &measuring);
-    measured["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
+    measured["script_sha256"] = serde_json::json!(service::script_sha256(source.edited()));
+    if source.file != "part.js" {
+        measured["file"] = serde_json::json!(source.file);
+    }
     if !source.matched_loosely.is_empty() {
         measured["matched_loosely"] = serde_json::json!(source.matched_loosely);
     }
@@ -2578,10 +2639,99 @@ fn markdown_image(view: &str, path: &str) -> String {
 
 /// The door read off a build of `script`, the saved part `part` is about to be: its verdicts, before it is saved.
 fn built_door(script: &str, part: Option<&str>) -> Result<service::Door, String> {
-    let built = script::build_in(script, part)?;
+    built_door_with(script, part, &Default::default())
+}
+
+/// [`built_door`], with files of the project in place of the saved ones.
+fn built_door_with(
+    script: &str,
+    part: Option<&str>,
+    files: &std::collections::BTreeMap<String, String>,
+) -> Result<service::Door, String> {
+    let built = script::build_with(script, part, files, script::BACKSTOP)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate(&doc, None).map_err(|e| located(&built, &doc, e))?;
     Ok(service::Door::of(&evaluated))
+}
+
+/// The most a read_project reply carries of a file's text, and of an outline's names.
+const READ_CHARS: usize = 12_000;
+const OUTLINE_CHARS: usize = 5_000;
+
+/// read_project's reply: the file asked for, whole or the lines that fit, and
+/// for a project in several files the outline that says what else is there.
+fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
+    let name = request.name;
+    let files = projects::files(&name)?;
+    let several = files.len() > 1;
+    let (file, range) = match &request.symbol {
+        Some(symbol) => {
+            if request.file.is_some() || request.lines.is_some() {
+                return Err("`symbol` finds its own file and lines: leave `file` and `lines` out with it".to_string());
+            }
+            let at = service::locate_symbol(&name, symbol)?;
+            (at.file, Some([at.line, at.end]))
+        }
+        None => (request.file.clone().unwrap_or_else(|| "part.js".to_string()), request.lines),
+    };
+    let text = projects::read_file(&name, &file)?;
+    let total = text.lines().count().max(1);
+    let outline = if several && request.file.is_none() && request.symbol.is_none() && request.lines.is_none() {
+        service::outline(&name, OUTLINE_CHARS)?
+    } else {
+        Vec::new()
+    };
+    let room = READ_CHARS.saturating_sub(serde_json::to_string(&outline).map_or(0, |o| o.len())).max(2_000);
+    let shown_file = (file != "part.js").then(|| file.clone());
+    let reply = |script: Option<String>, lines: Option<[usize; 2]>, note: Option<String>, outline: Vec<service::FileOutline>| Project {
+        name: name.clone(),
+        script,
+        file: shown_file.clone(),
+        lines,
+        note,
+        outline,
+    };
+    let several_note = several.then(|| {
+        format!(
+            "{} files; `file` reads one, `symbol` one export, `lines: [first, last]` part of a file.",
+            files.len()
+        )
+    });
+    match range {
+        None if text.len() <= room => Ok(reply(Some(text), None, several_note, outline)),
+        range => {
+            let [first, last] = range.unwrap_or([1, total]);
+            if first < 1 || first > last || first > total {
+                return Err(format!("`lines` takes [first, last] within the file's {total} lines, first no greater than last"));
+            }
+            let last = last.min(total);
+            let all: Vec<&str> = text.lines().collect();
+            let width = last.to_string().len();
+            let mut shown = String::new();
+            let mut reached = first - 1;
+            for (index, line) in all[first - 1..last].iter().enumerate() {
+                let numbered = format!("{:>width$}  {line}\n", first + index);
+                if shown.len() + numbered.len() > room && reached >= first {
+                    break;
+                }
+                shown.push_str(&numbered);
+                reached = first + index;
+            }
+            let rest = if reached < last {
+                format!(" Ask `lines: [{}, {last}]` for the rest.", reached + 1)
+            } else {
+                String::new()
+            };
+            let note = (range.is_none() || reached < last).then(|| {
+                format!(
+                    "{file} is {total} lines, {} characters; these are lines {first}–{reached}, numbered.{rest}{}",
+                    text.chars().count(),
+                    if several { " The outline names each file's exports and their lines; `symbol` reads one." } else { "" }
+                )
+            });
+            Ok(reply(Some(shown), Some([first, reached]), note.or(several_note), outline))
+        }
+    }
 }
 
 /// The session after a change, once a window has shown it or the wait is over.
@@ -2646,7 +2796,7 @@ const VIEWER_KERNEL_S: f64 = 60.0;
 fn viewer_mesh(script: Option<&str>, project: Option<&str>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
     let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
     let source = service::resolve_script(script, project, &[], None)?;
-    let built = script::build_part(&source.script, source.part().as_deref(), budget.script)?;
+    let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
     let mut viewed = viewed(&evaluated)?;
@@ -3756,6 +3906,7 @@ mod tests {
         let session = session::Session {
             name: Some("bracket".into()),
             script: "return box(1,1,1);".into(),
+            files: Default::default(),
             revision: 4,
             origin: session::AGENT_ORIGIN.into(),
         };
@@ -4093,6 +4244,7 @@ mod tests {
                 let _cache = service::tests::own_build_cache(&[&tenant::current()]);
                 let script = "return box(10, 20, 30).tag(\"block\");";
                 let saved = run(Parcad::new().save_project(Parameters(Args(SaveRequest {
+                    file: None,
                     name: "block".into(),
                     script: script.into(),
                     allow_failing: None,
@@ -4331,6 +4483,7 @@ mod tests {
                 let named = "clear plate↔stack atLeast 0.2 measured 0.13 mm (coins must not bind on the plate)";
 
                 let refused = run(Parcad::new().save_project(Parameters(Args(SaveRequest {
+                    file: None,
                     name: "holder".into(),
                     script: script.clone(),
                     allow_failing: None,
@@ -4342,6 +4495,7 @@ mod tests {
                 assert!(projects::read("holder").is_err(), "nothing was written");
 
                 let saved = run(Parcad::new().save_project(Parameters(Args(SaveRequest {
+                    file: None,
                     name: "holder".into(),
                     script: script.clone(),
                     allow_failing: Some("the user accepts coins binding on this plate".into()),

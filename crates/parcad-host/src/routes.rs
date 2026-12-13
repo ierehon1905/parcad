@@ -12,6 +12,12 @@ pub struct SaveRequest {
     pub script: String,
     #[serde(default)]
     pub readme: Option<String>,
+    /// The project's other files to write beside `part.js`, by path.
+    #[serde(default)]
+    pub files: std::collections::BTreeMap<String, String>,
+    /// Files of the project to take out of it.
+    #[serde(default)]
+    pub removed: Vec<String>,
 }
 
 /// A thumbnail the window drew, and what it drew it from.
@@ -47,6 +53,9 @@ pub struct SessionPush {
     /// The revision the script was edited from; see `session::push`.
     #[serde(default)]
     pub base: Option<u64>,
+    /// The project's other files as the viewer holds them, by path.
+    #[serde(default)]
+    pub files: std::collections::BTreeMap<String, String>,
 }
 
 pub fn list_projects() -> Result<Value, String> {
@@ -67,11 +76,18 @@ pub fn editor() -> Value {
 
 pub fn read_project(name: &str) -> Result<Value, String> {
     let script = projects::read(name)?;
-    Ok(json!({ "name": name, "script": script }))
+    let files = projects::modules(name)?;
+    Ok(json!({ "name": name, "script": script, "files": files }))
 }
 
 pub fn save_project(name: &str, request: SaveRequest) -> Result<Value, String> {
     let path = projects::write(name, &request.script)?;
+    for (file, text) in &request.files {
+        projects::write_file(name, file, text)?;
+    }
+    for file in &request.removed {
+        projects::remove_file(name, file)?;
+    }
     if let Some(readme) = request.readme {
         projects::write_readme(name, &readme)?;
     }
@@ -146,5 +162,5 @@ pub fn read_font(name: &str, request: FontRequest) -> Result<Value, String> {
 }
 
 pub fn push_session(request: SessionPush) -> session::Session {
-    session::push(request.name, request.script, request.origin, request.base)
+    session::push_project(request.name, request.script, request.files, request.origin, request.base)
 }

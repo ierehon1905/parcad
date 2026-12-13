@@ -231,10 +231,11 @@ fn get_session() -> session::Live {
 fn push_session(
     name: Option<String>,
     script: String,
+    files: Option<std::collections::BTreeMap<String, String>>,
     origin: String,
     base: Option<u64>,
 ) -> session::Session {
-    session::push(name, script, origin, base)
+    session::push_project(name, script, files.unwrap_or_default(), origin, base)
 }
 
 #[tauri::command]

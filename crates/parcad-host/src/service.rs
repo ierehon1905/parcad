@@ -2622,11 +2622,27 @@ pub struct Resolved {
     /// The edits, numbered from 1, whose `old` matched only once its spacing
     /// and quotes were read loosely.
     pub matched_loosely: Vec<usize>,
+    /// The file of the project the edits were made to: `part.js`, or a module
+    /// beside it, whose edited text is then in `files`.
+    pub file: String,
+    /// Files of the project to build with in place of the saved ones: the
+    /// module edited, and for [`SESSION`] the modules as the screen holds them.
+    pub files: std::collections::BTreeMap<String, String>,
 }
 
 /// The first 12 hex digits of the SHA-256 of a script: how every reply
 /// identifies the text it was measured on without carrying it.
 impl Resolved {
+    /// The text the edits were made to: the script, or the module named by `file`.
+    pub fn edited(&self) -> &str {
+        if self.file == "part.js" {
+            &self.script
+        } else {
+            self.files.get(&self.file).map_or(&self.script, String::as_str)
+        }
+    }
+
+
     /// The saved part this script is — the one on screen for [`SESSION`] —
     /// whose folder its `text(…, { font })` reads from; `None` for a script sent whole.
     pub fn part(&self) -> Option<String> {
@@ -2639,6 +2655,132 @@ impl Resolved {
 
 pub fn script_sha256(script: &str) -> String {
     sha256_12(script.as_bytes())
+}
+
+/// One file of a project in several, as `read_project` outlines it.
+#[derive(serde::Serialize, Debug, Clone, schemars::JsonSchema)]
+pub struct FileOutline {
+    pub file: String,
+    pub lines: usize,
+    pub chars: usize,
+    /// The project's files this one imports.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<String>,
+    /// What a module exports, each `signature :line` and the first sentence
+    /// of its comment: `mkSlab(i, place) :52 One key's slab.`
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exports: Vec<String>,
+    /// `part.js`'s own top-level functions and constants, the same way.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub declares: Vec<String>,
+    /// Names left out of `exports` or `declares` to keep the reply short;
+    /// `symbol` reads any of them, and `file` the whole file.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unlisted: usize,
+    /// Why the file's names could not be read: a syntax error, with its line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A name in an outline, and where its declaration is.
+pub struct Located {
+    pub file: String,
+    pub line: usize,
+    pub end: usize,
+}
+
+/// Every file of the project `name`, its imports, and the names it shares,
+/// cut to about `budget` characters of names: functions before constants,
+/// each file's in its own order.
+pub fn outline(name: &str, budget: usize) -> Result<Vec<FileOutline>, String> {
+    let mut outlines = Vec::new();
+    let mut entries: Vec<(u8, usize, u32, String)> = Vec::new();
+    for (index, listed) in crate::projects::files(name)?.into_iter().enumerate() {
+        let text = crate::projects::read_file(name, &listed.file)?;
+        let is_module = listed.file != "part.js";
+        let mut outline = FileOutline {
+            file: listed.file.clone(),
+            lines: listed.lines,
+            chars: text.chars().count(),
+            imports: Vec::new(),
+            exports: Vec::new(),
+            declares: Vec::new(),
+            unlisted: 0,
+            error: None,
+        };
+        match crate::script::file_syntax(&listed.file, &text, is_module) {
+            Ok(syntax) => {
+                let mut imported: Vec<String> = syntax.imports.into_iter().map(|i| i.file).collect();
+                imported.dedup();
+                outline.imports = imported;
+                let names = if is_module { syntax.exports } else { syntax.declarations };
+                outline.unlisted = names.len();
+                for declared in names {
+                    let rank = u8::from(declared.kind != "function" && declared.kind != "class");
+                    let doc = declared.doc.map(|doc| format!(" {doc}")).unwrap_or_default();
+                    entries.push((rank, index, declared.line, format!("{} :{}{doc}", declared.signature, declared.line)));
+                }
+            }
+            Err(error) => outline.error = Some(error),
+        }
+        outlines.push(outline);
+    }
+    entries.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+    let mut spent = 0;
+    let mut kept: Vec<(usize, u32, String)> = Vec::new();
+    for (_, index, line, entry) in entries {
+        if spent + entry.len() > budget {
+            continue;
+        }
+        spent += entry.len() + 4;
+        kept.push((index, line, entry));
+    }
+    kept.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    for (index, _, entry) in kept {
+        let outline = &mut outlines[index];
+        outline.unlisted -= 1;
+        if outline.file == "part.js" {
+            outline.declares.push(entry);
+        } else {
+            outline.exports.push(entry);
+        }
+    }
+    Ok(outlines)
+}
+
+/// Where the project's module exports `symbol`, or `part.js` declares it.
+pub fn locate_symbol(name: &str, symbol: &str) -> Result<Located, String> {
+    let mut known = Vec::new();
+    for listed in crate::projects::files(name)? {
+        let text = crate::projects::read_file(name, &listed.file)?;
+        let is_module = listed.file != "part.js";
+        let Ok(syntax) = crate::script::file_syntax(&listed.file, &text, is_module) else { continue };
+        let names = if is_module { syntax.exports } else { syntax.declarations };
+        for declared in names {
+            if declared.name == symbol && declared.kind != "from" {
+                return Ok(Located { file: listed.file, line: declared.line as usize, end: declared.end as usize });
+            }
+            known.push(declared.name);
+        }
+    }
+    let near = known.iter().find(|k| k.eq_ignore_ascii_case(symbol)).map(|k| format!("; did you mean {k}?")).unwrap_or_default();
+    Err(format!(
+        "no file of `{name}` exports or declares {symbol}{near}. read_project with only `name` outlines what each file has"
+    ))
+}
+
+/// The digest of a project in several files: `part.js` and every module
+/// beside it, so a thumbnail or a snapshot keyed to it goes stale when any of
+/// them changes. A project of one file keeps its script's own digest.
+pub fn project_sha256(script: &str, modules: &std::collections::BTreeMap<String, String>) -> String {
+    if modules.is_empty() {
+        return script_sha256(script);
+    }
+    let mut bytes = format!("part.js\0{script}").into_bytes();
+    for (file, text) in modules {
+        bytes.extend_from_slice(format!("\0{file}\0{text}").as_bytes());
+    }
+    sha256_12(&bytes)
 }
 
 fn sha256_12(bytes: &[u8]) -> String {
@@ -2672,6 +2814,99 @@ fn as_file_name(text: &str) -> String {
 /// when both or neither is given; `expect` refuses a project whose current
 /// text no longer hashes to what the caller last saw.
 pub fn resolve_script(
+    script: Option<&str>,
+    project: Option<&str>,
+    edits: &[Edit],
+    expect: Option<&str>,
+) -> Result<Resolved, String> {
+    resolve_file(script, project, None, edits, expect)
+}
+
+/// [`resolve_script`], with the edits made to `file` of the project: `part.js`
+/// when `None`, or a module beside it, the project built with that module
+/// edited in place of the saved one.
+pub fn resolve_file(
+    script: Option<&str>,
+    project: Option<&str>,
+    file: Option<&str>,
+    edits: &[Edit],
+    expect: Option<&str>,
+) -> Result<Resolved, String> {
+    if let Some(module) = file.filter(|file| *file != "part.js") {
+        return resolve_module(script, project, module, edits, expect);
+    }
+    let mut resolved = resolve_entry(script, project, edits, expect)?;
+    if resolved.project.as_deref() == Some(SESSION) {
+        resolved.files = crate::session::get().files;
+    }
+    Ok(resolved)
+}
+
+/// The edits made to a module of a saved project, or of the one on screen.
+fn resolve_module(
+    script: Option<&str>,
+    project: Option<&str>,
+    module: &str,
+    edits: &[Edit],
+    expect: Option<&str>,
+) -> Result<Resolved, String> {
+    let (entry, mut files, before, what) = match (script, project) {
+        (Some(_), _) | (None, None) => {
+            return Err(format!(
+                "`file` names one file of a saved project, {module:?}: give `project` with it (\"@session\" for the \
+                 screen), not `script`. read_project lists a project's files."
+            ));
+        }
+        (None, Some(SESSION)) => {
+            let on_screen = crate::session::get();
+            let Some(name) = on_screen.name.clone() else {
+                return Err("nothing is on the user's screen yet, so \"@session\" names no project: open_project one first.".to_string());
+            };
+            let before = match on_screen.files.get(module) {
+                Some(text) => text.clone(),
+                None => crate::projects::read_file(&name, module)?,
+            };
+            (on_screen.script, on_screen.files, before, format!("{module} on screen"))
+        }
+        (None, Some(name)) => (
+            crate::projects::read(name)?,
+            std::collections::BTreeMap::new(),
+            crate::projects::read_file(name, module)?,
+            format!("{module} of `{name}`"),
+        ),
+    };
+    check_expected(&before, expect, &what, project == Some(SESSION))?;
+    let (text, matched_loosely) = apply_edits(&before, edits, &what)?;
+    crate::limits::script_fits(&text)?;
+    files.insert(module.to_string(), text);
+    Ok(Resolved {
+        script: entry,
+        project: project.map(str::to_string),
+        before,
+        edits_applied: edits.len(),
+        matched_loosely,
+        file: module.to_string(),
+        files,
+    })
+}
+
+fn check_expected(before: &str, expect: Option<&str>, what: &str, on_screen: bool) -> Result<(), String> {
+    if let Some(expected) = expect {
+        let actual = script_sha256(before);
+        let expected = expected.trim().to_ascii_lowercase();
+        if expected.len() < 12 || !actual.starts_with(&expected[..12]) {
+            return Err(format!(
+                "{what} is now {actual}, not {expected}: it changed since you last read it, so \
+                 these edits may not fit. Read it again ({}) and edit from that text, or leave \
+                 `expect_sha256` out to edit whatever is there now.",
+                if on_screen { "get_session" } else { "read_project" }
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn resolve_entry(
     script: Option<&str>,
     project: Option<&str>,
     edits: &[Edit],
@@ -2714,18 +2949,7 @@ pub fn resolve_script(
             format!("`{name}`"),
         ),
     };
-    if let Some(expected) = expect {
-        let actual = script_sha256(&before);
-        let expected = expected.trim().to_ascii_lowercase();
-        if expected.len() < 12 || !actual.starts_with(&expected[..12]) {
-            return Err(format!(
-                "{what} is now {actual}, not {expected}: it changed since you last read it, so \
-                 these edits may not fit. Read it again ({}) and edit from that text, or leave \
-                 `expect_sha256` out to edit whatever is there now.",
-                if project.as_deref() == Some(SESSION) { "get_session" } else { "read_project" }
-            ));
-        }
-    }
+    check_expected(&before, expect, &what, project.as_deref() == Some(SESSION))?;
     let (script, matched_loosely) = apply_edits(&before, edits, &what)?;
     crate::limits::script_fits(&script)?;
     Ok(Resolved {
@@ -2734,6 +2958,8 @@ pub fn resolve_script(
         before,
         edits_applied: edits.len(),
         matched_loosely,
+        file: "part.js".to_string(),
+        files: std::collections::BTreeMap::new(),
     })
 }
 
@@ -3079,6 +3305,8 @@ pub(crate) mod tests {
             before: String::new(),
             edits_applied: 0,
             matched_loosely: Vec::new(),
+            file: "part.js".to_string(),
+            files: Default::default(),
         };
         for (project, body, format, name) in [
             (Some("lidded-box"), None, "3mf", "lidded-box.3mf"),

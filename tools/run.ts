@@ -7,7 +7,8 @@
  *   bun tools/run.ts part.js --parts ~/Library/Application\ Support/parcad
  *
  * `importPart(name)` reads `name.parcad/part.js` or `name.js` under `--parts`,
- * or beside the script when that is not given. `text(…, { font })` reads the
+ * or beside the script when that is not given. `import … from "./lib.js"`
+ * reads the file beside the script, or beside the imported part's own. `text(…, { font })` reads the
  * font from the folder of the part laying it out, through the Rust reader:
  * `cargo run -p parcad-font`, or the binary `PARCAD_FONT_READER` names.
  *
@@ -17,10 +18,11 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import * as dsl from "../app/src/dsl";
 import { Shape, build } from "../app/src/dsl";
+import { readFile as readModule } from "../app/src/modules";
 
 const args = process.argv.slice(2);
 const partsAt = args.indexOf("--parts");
@@ -71,11 +73,45 @@ function readFont(font: string, characters: string, part: string | undefined): d
 }
 dsl.__parcadReadFontsWith(readFont);
 
+/** The `.js` files of the folder a part's script is in, as an import names them. */
+function filesBeside(folder: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string, prefix: string, depth: number) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      if (entry.isDirectory() && depth < 4) walk(join(dir, entry.name), `${prefix}${entry.name}/`, depth + 1);
+      else if (entry.isFile() && entry.name.endsWith(".js")) found.push(`${prefix}${entry.name}`);
+    }
+  };
+  walk(folder, "", 0);
+  return found.sort();
+}
+const bodies = new Map<string, string>();
+dsl.__parcadReadFilesWith({
+  read(part, name) {
+    const folder = dirname(part === undefined ? file : partPath(part));
+    const path = join(folder, name);
+    if (!existsSync(path)) {
+      const files = filesBeside(folder).filter((f) => f !== "part.js" && f !== basename(file));
+      throw new Error(`there is no ${name} in ${folder}${files.length ? `; its files are ${files.join(", ")}` : ""}`);
+    }
+    return readFileSync(path, "utf8");
+  },
+  body(_part, name, text, isModule) {
+    const key = `${isModule}\0${name}\0${text}`;
+    const known = bodies.get(key);
+    if (known !== undefined) return known;
+    const body = readModule(name, text, isModule).body;
+    bodies.set(key, body);
+    return body;
+  },
+});
+
 let fn: (...args: unknown[]) => unknown;
 try {
-  fn = new Function(...names, dsl.__parcadPartBody(source)) as (...args: unknown[]) => unknown;
+  fn = dsl.__parcadCompile(names, dsl.__parcadPartBody(dsl.__parcadFileBody(undefined, "part.js", source)), undefined, "part.js");
 } catch (e) {
-  console.error(`${file} did not parse: ${(e as Error).message}`);
+  console.error(`${file}: ${dsl.__parcadFailure("the script did not parse", e, source).message}`);
   process.exit(1);
 }
 const [label] = dsl.__parcadLabelledPartKeys(source);
@@ -85,12 +121,13 @@ if (label) {
 }
 
 let result: unknown;
+dsl.__parcadTakeNotes();
 try {
   result = fn(...names.map((n) => (dsl as Record<string, unknown>)[n]));
 } catch (e) {
   const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
-  if (!shadowed.length) throw e;
-  console.error(`${file} threw: ${dsl.__parcadShadowedBuiltinMessage(shadowed, (e as Error).message)}`);
+  const error = shadowed.length ? Object.assign(new Error(dsl.__parcadShadowedBuiltinMessage(shadowed, (e as Error).message)), { stack: (e as Error).stack }) : e;
+  console.error(`${file}: ${dsl.__parcadFailure("the script threw", error, source).message}`);
   process.exit(1);
 }
 if (!(result instanceof Shape) && (typeof result !== "object" || result === null)) {
