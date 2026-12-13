@@ -585,15 +585,39 @@ fn locate_crossing(section: &Section) -> Option<String> {
 fn facet_sag_between(ruled: &Shape, smooth: &Shape) -> f64 {
     let mut worst: f64 = 0.0;
     for (from, to) in [(ruled, smooth), (smooth, ruled)] {
-        let mut nearest = to.nearest_boundary();
-        for p in from.face_grid(FACET_GRID) {
-            if let Some(hit) = nearest.nearest_within(p, f64::INFINITY) {
-                worst = worst.max(hit.distance);
-            }
+        for distance in boundary_distances(&from.face_grid(FACET_GRID), to).into_iter().flatten() {
+            worst = worst.max(distance);
         }
     }
     worst
 }
+
+/// How far each of `points` is from `to`'s boundary, in order. A query reads
+/// only its own point, so the points are asked in runs side by side, each
+/// thread with a lookup of its own.
+fn boundary_distances(points: &[DVec3], to: &Shape) -> Vec<Option<f64>> {
+    // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+    struct Read<'a>(&'a Shape);
+    unsafe impl Sync for Read<'_> {}
+    impl Read<'_> {
+        fn lookup(&self) -> opencascade::primitives::NearestBoundary {
+            self.0.nearest_boundary()
+        }
+    }
+    let to = Read(to);
+    let runs: Vec<&[DVec3]> = points.chunks(FACET_RUN).collect();
+    parcad_core::par::map_with(
+        &runs,
+        || to.lookup(),
+        |nearest, run| run.iter().map(|&p| nearest.nearest_within(p, f64::INFINITY).map(|hit| hit.distance)).collect::<Vec<_>>(),
+    )
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Points of a facet sag measured on one thread before it takes the next run.
+const FACET_RUN: usize = 32;
 
 /// Points a side each face of a loft is sampled at for its facet sag.
 const FACET_GRID: usize = 6;
@@ -8631,6 +8655,40 @@ mod tests {
         );
         assert!(err.contains("runs into itself near ("), "{err}");
         assert!(err.contains("The path passes (20.") && err.contains("further along"), "{err}");
+    }
+
+    /// A ruled loft's facet sag, asked side by side, is what one lookup asked
+    /// point after point reads, to the bit: nothing a query finds is left for
+    /// the next.
+    #[test]
+    fn a_facet_sag_reads_the_same_on_every_thread() {
+        let section = |z: f64, turn: f64| {
+            let points: Vec<DVec3> = (0..6)
+                .map(|k| {
+                    let a = turn + k as f64 * std::f64::consts::TAU / 6.0;
+                    let r = if k % 2 == 0 { 20.0 } else { 14.0 };
+                    DVec3::new(r * a.cos(), r * a.sin(), z)
+                })
+                .collect();
+            let mid = |a: DVec3, b: DVec3| {
+                let half = (a + b) / 2.0;
+                half + DVec3::new(half.x, half.y, 0.0).normalize() * 3.0
+            };
+            let edges: Vec<Edge> = (0..6).map(|k| Edge::arc(points[k], mid(points[k], points[(k + 1) % 6]), points[(k + 1) % 6])).collect();
+            Wire::from_edges(&edges)
+        };
+        let wires = [section(0.0, 0.0), section(15.0, 0.3), section(30.0, 0.7)];
+        let profiles: Vec<LoftProfile> = wires.iter().map(LoftProfile::Wire).collect();
+        let ruled = Shape::loft_through(&profiles, true).unwrap();
+        let smooth = Shape::loft_through(&profiles, false).unwrap();
+        for (from, to) in [(&ruled, &smooth), (&smooth, &ruled)] {
+            let points = from.face_grid(FACET_GRID);
+            let mut one = to.nearest_boundary();
+            let in_turn: Vec<Option<u64>> = points.iter().map(|&p| one.nearest_within(p, f64::INFINITY).map(|hit| hit.distance.to_bits())).collect();
+            let side_by_side: Vec<Option<u64>> = boundary_distances(&points, to).into_iter().map(|d| d.map(f64::to_bits)).collect();
+            assert!(points.len() > 4 * FACET_RUN, "{} points make no runs to compare", points.len());
+            assert_eq!(in_turn, side_by_side);
+        }
     }
 
     #[test]
