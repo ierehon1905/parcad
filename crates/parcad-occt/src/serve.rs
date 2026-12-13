@@ -15,6 +15,7 @@ use crate::protocol::{
 };
 use opencascade::primitives::Shape;
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// The part's edges as polylines to draw: [`backend::logical_edges`], the
@@ -31,7 +32,7 @@ use std::time::{Duration, Instant};
 /// numbers it, and the keys of the kernel edges it is drawn from, which
 /// say whose treatment made it. See docs/GOTCHAS.md, "An edge drawn from
 /// its own samples dashes on a curved face".
-fn edge_curves(shape: &opencascade::primitives::Shape) -> anyhow::Result<Vec<(KeyedEdge, Vec<EdgeKey>)>> {
+fn edge_curves(shape: &opencascade::primitives::Shape, logical: &[backend::LogicalEdge]) -> anyhow::Result<Vec<(KeyedEdge, Vec<EdgeKey>)>> {
     use std::collections::{HashMap, HashSet};
 
     let samples = |edge: &opencascade::primitives::Edge| -> Vec<[f32; 3]> {
@@ -55,14 +56,14 @@ fn edge_curves(shape: &opencascade::primitives::Shape) -> anyhow::Result<Vec<(Ke
     }
 
     let mut edges = Vec::new();
-    for logical in backend::logical_edges(shape)? {
+    for logical in logical {
         let runs: Vec<Vec<[f32; 3]>> = logical.pieces.iter().map(samples).collect();
         let keys: Vec<Vec<[i64; 3]>> = runs.iter().map(|run| edge_key(run)).collect();
         let faces: Vec<usize> = keys.iter().map(|key| faces_bordering.get(key).copied().unwrap_or(0)).collect();
         if faces.contains(&0) {
             continue;
         }
-        let exact: Vec<[f32; 3]> = match logical.points {
+        let exact: Vec<[f32; 3]> = match &logical.points {
             Some(joined) => joined.iter().map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect(),
             None => runs.into_iter().next().unwrap_or_default(),
         };
@@ -427,7 +428,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                     breadcrumb(&format!("{who}reading the edge finish"));
                     let others: Vec<&Shape> =
                         part.bodies.iter().filter(|other| Some(other.name.as_str()) != body.name).map(|other| &other.shape).collect();
-                    let census = crate::finish::census(body, &measured.faces, &doc, &others);
+                    let census = crate::finish::census(body, &measured.faces, &measured.logical, &doc, &others);
                     uneven_finish.extend(census.uneven);
                     edge_finish += census.finish;
                     let mut pairs = crate::mirror::unmirrored(body.name, &measured.faces, whole.numbered_faces);
@@ -708,6 +709,9 @@ struct Measured {
     edges: Vec<KeyedEdge>,
     /// The kernel edges each of `edges` is drawn from, as their owners are keyed.
     edge_pieces: Vec<Vec<EdgeKey>>,
+    /// The shape's edges as a person counts them, which `edges` was drawn
+    /// from and the finish census reads again.
+    logical: Rc<Vec<backend::LogicalEdge>>,
     topology: Topology,
     kind: BodyKind,
     surface: Option<SurfaceMeasure>,
@@ -780,7 +784,11 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
         Ok(mesh) => mesh,
         Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e}") }),
     };
-    let (edges, edge_pieces) = match edge_curves(shape) {
+    let logical = match backend::logical_edges(shape) {
+        Ok(logical) => Rc::new(logical),
+        Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e:#}") }),
+    };
+    let (edges, edge_pieces) = match edge_curves(shape, &logical) {
         Ok(edges) => edges.into_iter().unzip(),
         Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e:#}") }),
     };
@@ -906,6 +914,7 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
         faces,
         edges,
         edge_pieces,
+        logical,
         topology,
         kind,
         surface,
@@ -1248,6 +1257,7 @@ impl Assembled {
             mut faces,
             mut edges,
             edge_pieces: _,
+            logical: _,
             topology,
             kind,
             surface,
@@ -1814,6 +1824,7 @@ mod tests {
             faces,
             edges: Vec::new(),
             edge_pieces: Vec::new(),
+            logical: Rc::new(Vec::new()),
             topology: Topology { faces: count, edges: 0 },
             kind: BodyKind::Solid,
             surface: None,

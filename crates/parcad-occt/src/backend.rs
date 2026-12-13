@@ -1232,7 +1232,16 @@ pub(crate) fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
 /// change of bend, so no one counts an edge there, and whoever reads which
 /// faces a blend joins still has to cross it.
 pub(crate) fn edges_shown_and_split(shape: &Shape, splits: bool) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
-    edges_with_faces(shape, splits, faces_by_edge(shape))
+    edges_shown_and_split_of(shape, splits, &logical_edges(shape)?)
+}
+
+/// [`edges_shown_and_split`] with the shape's [`logical_edges`] already in hand.
+pub(crate) fn edges_shown_and_split_of(
+    shape: &Shape,
+    splits: bool,
+    logical: &[LogicalEdge],
+) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
+    edges_with_faces(shape, splits, faces_by_edge(shape), logical)
 }
 
 /// Every kernel edge's faces, by the edge's key: one record for each face
@@ -1275,13 +1284,14 @@ fn edges_with_faces(
     shape: &Shape,
     splits: bool,
     adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>>,
+    logical: &[LogicalEdge],
 ) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
     let free: HashSet<Vec<[i64; 3]>> = shape
         .free_edges()
         .map(|edges| edges.edges().filter_map(|e| describe_edge(e).map(|d| d.key)).collect())
         .unwrap_or_default();
-    let shown: Vec<SelectableEdge> = logical_edges(shape)?
-        .into_iter()
+    let shown: Vec<SelectableEdge> = logical
+        .iter()
         .filter_map(|logical| {
             let mut pieces: Vec<SelectableEdge> = logical
                 .pieces
@@ -1297,7 +1307,7 @@ fn edges_with_faces(
             if pieces.len() == 1 {
                 return pieces.pop();
             }
-            let mut joined = describe_samples(&logical.points?, logical.pieces)?;
+            let mut joined = describe_samples(logical.points.as_ref()?, logical.pieces.clone())?;
             joined.piece_keys = pieces.iter().map(|piece| piece.key.clone()).collect();
             joined.free = pieces.iter().all(|piece| piece.free);
             for face in pieces.iter().flat_map(|piece| &piece.adjacent_faces) {
