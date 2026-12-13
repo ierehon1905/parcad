@@ -2488,25 +2488,34 @@ fn measure(
     Ok((measured, pictures, door))
 }
 
-/// What a reply whose kernel time ran out before its body pairs did leaves
-/// out, put first, so a model reads that the reply is unfinished before it
-/// reads a part with no `between_bodies` and no `checks`.
+/// What a reply whose kernel time ran out before its body pairs or its
+/// motion pairs did leaves out, put first, so a model reads that the reply is
+/// unfinished before it reads a part with no `between_bodies` and no `checks`.
 fn still_to_measure(measured: &mut serde_json::Value, measuring: &[parcad_evaluation::Pending]) {
-    let Some(pairs) = measuring.iter().find(|pending| pending.field == "between_bodies") else {
+    let left_out: Vec<&str> = measuring.iter().map(|pending| pending.field).collect();
+    let again = "call evaluate_part again on the same part (the same script, or project and edits)";
+    let record = if let Some(pairs) = measuring.iter().find(|pending| pending.field == "between_bodies") {
+        let (done, of) = (pairs.done.unwrap_or(0), pairs.of.unwrap_or(0));
+        let then = if left_out.contains(&"checks") { ", then judges the checks" } else { "" };
+        serde_json::json!({
+            "pairs_left": of - done,
+            "pairs_measured": done,
+            "left_out": left_out,
+            "next": format!("{again}: it measures the pairs left, keeping these{then}"),
+        })
+    } else if let Some(motions) = measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some()) {
+        let (done, of) = (motions.done.unwrap_or(0), motions.of.unwrap_or(0));
+        let next = match motions.needs_more_than_s {
+            Some(seconds) => format!(
+                "{again} with timeout_s above {seconds}: the next motion pair takes longer than that, and is swept \
+                 from its start each call"
+            ),
+            None => format!("{again}: it sweeps the motion pairs left, keeping these, then judges the checks"),
+        };
+        serde_json::json!({ "motion_pairs_left": of - done, "motion_pairs_swept": done, "left_out": left_out, "next": next })
+    } else {
         return;
     };
-    let (done, of) = (pairs.done.unwrap_or(0), pairs.of.unwrap_or(0));
-    let left_out: Vec<&str> = measuring.iter().map(|pending| pending.field).collect();
-    let then = if left_out.contains(&"checks") { ", then judges the checks" } else { "" };
-    let record = serde_json::json!({
-        "pairs_left": of - done,
-        "pairs_measured": done,
-        "left_out": left_out,
-        "next": format!(
-            "call evaluate_part again on the same part (the same script, or project and edits): it measures \
-             the pairs left, keeping these{then}"
-        ),
-    });
     let Some(fields) = measured.as_object_mut() else { return };
     let rest = std::mem::take(fields);
     fields.insert("still_to_measure".into(), record);
@@ -3116,7 +3125,7 @@ mod tests {
         assert_eq!(counted(shut("print_check fails — 1 of the 2 pieces of base starts 3 mm above the bed")), failed("print_floating"));
         assert_eq!(counted(shut("print_check fails — base is 2 pieces")), failed("print_pieces"));
         assert_eq!(counted(shut("1 of the part's own check fails — size; and print_check fails — base is 2 pieces")), failed("checks_and_print"));
-        let waiting = vec![parcad_evaluation::Pending { field: "checks", done: None, of: None }];
+        let waiting = vec![parcad_evaluation::Pending::checks()];
         assert_eq!(counted(door(waiting).pass(None, "export_part").unwrap_err()), failed("not_judged"));
 
         let missing = projects::read("a-folder-nobody-made/no-such-part").unwrap_err();

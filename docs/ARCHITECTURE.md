@@ -628,25 +628,41 @@ docs/GOTCHAS.md, "A warm worker and a fresh one differ in the thirteenth
 digit, and in which of two equal clearances they name", and are the build
 cache's own).
 
-A motion check is kept the same way, one pair at a time. A `turns` or
+A motion check is kept the same way, one unit at a time. A `turns` or
 `slides` check is its moving body against each body it names, and a
-mechanism's check each pair it names: a `motion::Pair`, swept on its own with
-a budget of its own, so what it measures is the two shapes' and the motion's
-alone. The worker keeps each pair's sweep under the two bodies' build keys and
-the motion (`MeasureCache::motions`), on the shapes it swept, and sweeps the
-pairs it does not hold side by side (`par::map_with`), each on
-`Shape::private_copy`s of its two bodies: a depth reading is a boolean, which
-may widen tolerances on its arguments in place, so no thread ever reads a shape
-another thread's boolean writes. The check is folded from its pairs in the
-order it names them, and the first that hits or cannot be held decides it; a
-pair after that one is stopped at its next measurement rather than finished.
-On a 56-body desk controller with 22 motion checks (iterate worker under
-`taskpolicy -c utility`, load 13 to 19), an edit to one key went from 152 s to
-2.5 s and the part opened cold from 180 s to 110 s, every reply the old one
-byte for byte, as for every corpus part with a motion or mechanism check. Cold
-waits on the slowest pair, the rotor's full turn inside the shell, 55 s alone
-after a 27 s build; the bezel's 42 s pair against the holder is stopped,
-because the pair before it, against the case caps, fails in 1.3 s.
+mechanism's check each pair it names; a clearance pair whose moving body
+travels more than `SPAN_MM` (60 mm, read off the body's box) is cut into
+equal spans of its range. Each unit (`motion::Pair`) is swept on its own
+with a budget of its own, so what it measures is its two shapes' and its
+span's alone. The worker keeps each unit's sweep under the two bodies' build
+keys and the motion (`MeasureCache::motions`), on the shapes it swept, and
+sweeps the units it does not hold side by side (`par::map_with`), longest
+first by what each took last time. Every body a sweep reads is meshed afresh
+on a copy of its own (`Shape::bare_copy`, kept with the rest), so its pieces
+never depend on the mesh a window or an export left on it; each unit then
+works on `Shape::private_copy`s of those, because a depth reading is a boolean,
+which may widen tolerances on its arguments in place. The check is folded from
+its units in the order it names them, and the first that hits or cannot be
+held decides it; a unit after that one is stopped at its next measurement.
+
+A request of motion units has a soft deadline and a hard one
+(`MotionsWithin`): units not in by the soft one are left for the next request,
+except the first one not yet in, which goes on to the hard one, nine tenths of
+the request's time, so the worker answers before its host stops it and keeps
+what it swept. Until every unit is in, no check that moves a body is judged:
+the snapshot says so in `measuring`, the MCP reply opens with
+`still_to_measure` (`motion_pairs_left`, and to call again, or to raise
+`timeout_s` when a request finished no unit), and the door refuses as it does
+for body pairs. A tool call starts its units in three quarters of its kernel
+time; the window steps two seconds at a time, giving the one unit it always
+finishes the most this host allows. On a 56-body desk controller with 22
+motion checks (iterate worker under `taskpolicy -c utility`, load 13 to 19),
+before spans and deadlines, an edit to one key went from 152 s to 2.5 s and
+the part opened cold from 180 s to 110 s, every reply the old one byte for
+byte, as for every corpus part with a motion or mechanism check. Spans and a
+mesh of the sweep's own moved two corpus readings in their last digits, within
+the 0.005 mm (`LOCATE_MM`) a sweep locates a pose to, and made the window, a tool call
+and the corpus agree on them, which a body's earlier mesh had kept apart.
 
 The process floor — spawn, request, reply file — was never the cost: 11 ms
 warm on the smallest part. The tag extents and face report added to every

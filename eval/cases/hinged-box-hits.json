@@ -64,7 +64,7 @@
         {
           "check": "turns lid about x at (0, -28, 16.2) 0° to -170° clearOf base atLeast 0.3",
           "measured_mm": 1.096,
-          "mismatch": "interferes with base from -164.21°, 1.096 mm deep at -170°"
+          "mismatch": "interferes with base from -164.203°, 1.096 mm deep at -170°"
         }
       ],
       "motions": [
@@ -74,7 +74,7 @@
           "against": "base",
           "at": -170.0,
           "deepest_mm": 1.096,
-          "touches_from": -164.21
+          "touches_from": -164.203
         }
       ]
     },

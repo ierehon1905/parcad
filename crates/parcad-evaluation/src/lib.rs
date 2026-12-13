@@ -240,30 +240,40 @@ pub struct Evaluated {
 pub struct Pending {
     /// `volume_mm3`, `between_bodies`, `checks` or `print_check`.
     pub field: &'static str,
-    /// For `between_bodies`: the pairs measured so far, of `of`.
+    /// For `between_bodies`, the body pairs measured so far, of `of`; for
+    /// `checks`, the motion pairs swept so far, when motions are what they wait on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub of: Option<usize>,
+    /// For `checks`: the seconds of a request that finished no motion pair,
+    /// so the next one finishes a pair only with more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_more_than_s: Option<u64>,
 }
 
 impl Pending {
     pub fn pairs(done: usize, of: usize) -> Self {
-        Self { field: "between_bodies", done: Some(done), of: Some(of) }
+        Self { field: "between_bodies", done: Some(done), of: Some(of), needs_more_than_s: None }
     }
 
     /// The bodies' exact volume, area and centroid, with what is judged on
     /// them: the brief and the tag extents.
     pub fn volume() -> Self {
-        Self { field: "volume_mm3", done: None, of: None }
+        Self { field: "volume_mm3", done: None, of: None, needs_more_than_s: None }
     }
 
     pub fn checks() -> Self {
-        Self { field: "checks", done: None, of: None }
+        Self { field: "checks", done: None, of: None, needs_more_than_s: None }
+    }
+
+    /// The checks, waiting on the motion pairs a request of `seconds` left.
+    pub fn motion_pairs(left: parcad_occt::protocol::MotionsLeft, seconds: u64) -> Self {
+        Self { field: "checks", done: Some(left.swept), of: Some(left.of), needs_more_than_s: left.stalled.then_some(seconds) }
     }
 
     pub fn print_check() -> Self {
-        Self { field: "print_check", done: None, of: None }
+        Self { field: "print_check", done: None, of: None, needs_more_than_s: None }
     }
 }
 

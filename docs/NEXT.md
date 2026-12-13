@@ -1391,21 +1391,42 @@ evaluate_part` with `timeout_s: 600`:
   assembly is hidden whole by the client; Sonnet made up to 32 `evaluate_part`
   calls in a trial, most of them to read the script by making it throw.
 
-**Landed:** a motion check is its pairs, each kept under its two bodies'
-build keys and swept side by side on copies of its own (docs/ARCHITECTURE.md,
-"One worker serves many requests"). The 120
-checks that are not motions were 0.9 s and already read kept pairs; the 22
-motions were 151 s. The key edit went from 152 s to 2.5 s, cold from 180 s to
-110 s, every reply byte for byte the old one.
+**Landed:** a motion check is its units — each pair, and a long clearance
+pair in spans of its range — each kept under its two bodies' build keys,
+swept side by side on copies of its own, longest first, and carried into the
+next request when a request's time runs out (docs/ARCHITECTURE.md, "One
+worker serves many requests"). The 120 checks that are not motions were 0.9 s
+and already read kept pairs; the 22 motions were 151 s. Before spans and
+deadlines the key edit went from 152 s to 2.5 s and cold from 180 s to 110 s,
+every reply byte for byte the old one.
 
-**Left, in the order they would pay.**
-1. *One pair's sweep is the floor now.* Cold, the controller waits on the
-   rotor's full turn inside the shell, 55 s alone, after a 27 s build that
-   is itself past the 20 s default. A pair is certified over its whole range
-   on one thread; its range split into spans certified side by side, or
-   pieces proven by footprint before any is posed, is `motion.rs`'s own
-   algorithm and wants the same before-and-after proof.
-2. *Modules in a project.* A `lib.js` beside `part.js`, read with plain
+**Left, in the order they would pay.** Prior art for each: incremental
+builds keyed by content (Bazel, Buck2's DICE, Salsa, Shake, "Build Systems à
+la Carte"), longest-processing-time-first scheduling, and conservative
+advancement for continuous collision (FCL; Tang, Kim and Manocha).
+1. *What one unit costs.* Cold, the controller's slowest pair was the rotor's
+   full turn inside the shell, 55 s whole, after a 27 s build that is itself
+   past the 20 s default. Profile that unit first: if its time is exact
+   distances near a tight margin, a certified lower bound from the two
+   meshes (the distance between them less both deflections) settles most
+   steps without the kernel; if it is the number of steps, that is the margin.
+2. *A unit stopped at a deadline loses its work.* Spans bound a unit by its
+   travel, not its time; on a busy machine a span can still outlast a
+   request. Keeping a stopped sweep's frontier — the intervals not yet held,
+   with what is proven on the rest — in the worker resumes it instead.
+3. *Sweeps kept across a worker's life.* A restart pays the cold cost again;
+   a unit's answer on disk under a digest of its two bodies' keys, its
+   context and the worker's build makes it near nothing, at the price of a
+   mesh made by another process, which the fresh-mesh rule above already
+   makes the shapes' own.
+4. *The unit that failed last time first.* Only the order changes; a
+   failing check, the usual state while editing, decides sooner.
+5. *Mesh reading can abort.* `Mesh::read` computes normals with
+   `BRepLib_ToolTriangulatedShape::ComputeNormals`, which threw
+   `gp_Dir() - input vector has zero norm` uncaught on a mesh made with the
+   wrapper's raw `Mesher` settings (`hinged-box`); `MeshSettings` meshes do
+   not, but the call is unguarded.
+6. *Modules in a project.* A `lib.js` beside `part.js`, read with plain
    `import { mkSlab } from "./lib.js"`, which every other code-CAD has in
    some form (OpenSCAD's `use`, JSCAD's `require`, KCL's `import`, Python's in
    CadQuery and build123d). `part.js` stays the entry; a snapshot and the
@@ -1414,12 +1435,12 @@ motions were 151 s. The key edit went from 152 s to 2.5 s, cold from 180 s to
    and `tools/run.ts`, the editor (a file per tab), the MCP tools
    (`read_project`, `edit_part`, `set_script` take a file), and the rule in
    CLAUDE.md that `part.js` is the only authoritative file.
-3. *Read one file, and what a module exports.* `read_project` lists each file
+7. *Read one file, and what a module exports.* `read_project` lists each file
    with its size and a module's exported names and signatures, and returns
    the one asked for, so the light-pipe edit reads one line and 1.6K instead
    of 143K.
 
-Before 2 and 3 are built: the controller split into a library and body
+Before 6 and 7 are built: the controller split into a library and body
 files, as a field case, the light-pipe edit on Haiku and Sonnet against the
 18 trials above.
 

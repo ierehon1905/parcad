@@ -14,7 +14,7 @@ use parcad_core::mechanism::{JointKind, Linkage};
 use parcad_core::view::Axis;
 use parcad_occt::protocol::{
     HoleMeasure, MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionMeasure, MotionReading, MotionSpec,
-    ThicknessResult, ThicknessSample, ThinKind,
+    MotionsLeft, ThicknessResult, ThicknessSample, ThinKind,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -303,34 +303,60 @@ pub struct Measures<'a> {
     pub wall: &'a mut dyn FnMut(f64) -> Result<ThicknessResult, String>,
     /// Every round hole: once, for any number of `holes` checks.
     pub holes: &'a mut dyn FnMut() -> Result<Vec<HoleMeasure>, String>,
-    /// Every motion swept: once, for any number of `turns` and `slides`
-    /// checks, one answer per spec in order.
-    pub motions: &'a mut dyn FnMut(&[MotionSpec]) -> Result<Vec<MotionMeasure>, String>,
-    /// The mechanism driven through its range: once, for any number of
-    /// `moves` and `pushes` checks, one answer per check in order.
-    pub mechanism: &'a mut dyn FnMut(&MechanismSpec) -> Result<Vec<MechanismMeasure>, String>,
+    /// Every motion swept and the mechanism driven through its range, in one
+    /// request: once, for any number of `turns`, `slides`, `moves` and
+    /// `pushes` checks, one answer per spec and per mechanism check in order.
+    pub moving: &'a mut dyn FnMut(&[MotionSpec], Option<&MechanismSpec>) -> Result<Moved, String>,
+}
+
+/// What the worker answers for the checks that move a body.
+pub enum Moved {
+    Measured { motions: Vec<MotionMeasure>, mechanism: Vec<MechanismMeasure> },
+    /// Its time ran out first: no check that moves a body is judged yet.
+    Waiting(MotionsLeft),
+}
+
+/// Every check judged, or what the checks that move a body are still waiting on.
+pub enum Judged {
+    Done(ChecksReport),
+    Waiting(MotionsLeft),
+}
+
+impl Judged {
+    /// The report, for a caller that gave the worker all the time it needed.
+    pub fn done(self) -> Result<ChecksReport, String> {
+        match self {
+            Judged::Done(report) => Ok(report),
+            Judged::Waiting(left) => Err(format!("{} of {} motion pairs are still to sweep, with no time limit given", left.of - left.swept, left.of)),
+        }
+    }
 }
 
 /// Judge every check in `doc` against `snapshot`, asking `measure` for what
 /// the snapshot does not carry.
-pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Result<ChecksReport, String> {
-    let Measures { wall, holes, motions, mechanism } = measure;
-    let found_holes = if doc.checks.iter().any(|check| check.holes.is_some()) { holes()? } else { Vec::new() };
+pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Result<Judged, String> {
+    let Measures { wall, holes, moving } = measure;
     let body_names: Vec<&str> = doc.bodies().map(|bodies| bodies.iter().map(|b| b.name.as_str()).collect()).unwrap_or_default();
     let specs: Vec<MotionSpec> = doc.checks.iter().filter_map(|check| motion_spec(check, &body_names)).collect();
-    let mut measured_motions = if specs.is_empty() { Vec::new() } else { motions(&specs)? }.into_iter();
     let linkage = match (&doc.mechanism, doc.checks.iter().any(|c| c.moves.is_some() || c.pushes.is_some())) {
         (Some(declared), true) => Some(declared.resolve()?),
         _ => None,
     };
-    let mut measured_mechanism = match &linkage {
-        Some(linkage) => {
-            let checks = doc.checks.iter().filter_map(|check| mechanism_check(check, linkage, &body_names, &doc.checks)).collect();
-            mechanism(&MechanismSpec { linkage: linkage.clone(), checks })?
+    let mechanism_spec = linkage.as_ref().map(|linkage| {
+        let checks = doc.checks.iter().filter_map(|check| mechanism_check(check, linkage, &body_names, &doc.checks)).collect();
+        MechanismSpec { linkage: linkage.clone(), checks }
+    });
+    let (motions, mechanism) = if specs.is_empty() && mechanism_spec.is_none() {
+        (Vec::new(), Vec::new())
+    } else {
+        match moving(&specs, mechanism_spec.as_ref())? {
+            Moved::Measured { motions, mechanism } => (motions, mechanism),
+            Moved::Waiting(left) => return Ok(Judged::Waiting(left)),
         }
-        None => Vec::new(),
-    }
-    .into_iter();
+    };
+    let mut measured_motions = motions.into_iter();
+    let mut measured_mechanism = mechanism.into_iter();
+    let found_holes = if doc.checks.iter().any(|check| check.holes.is_some()) { holes()? } else { Vec::new() };
     let mut reports = Vec::new();
     let mut mechanism_reports = Vec::new();
     let mut failed = Vec::new();
@@ -390,13 +416,13 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
         };
         failed.extend(failure);
     }
-    Ok(ChecksReport {
+    Ok(Judged::Done(ChecksReport {
         verdict: if failed.is_empty() { "passed" } else { "failed" },
         passed: doc.checks.len() - failed.len(),
         failed,
         motions: reports,
         mechanism: mechanism_reports,
-    })
+    }))
 }
 
 /// What the kernel is asked to sweep for a mechanism check: the pairs a
@@ -955,7 +981,8 @@ pub(crate) mod tests {
         snapshot: &EvaluationSnapshot,
         wall: &mut dyn FnMut(f64) -> Result<ThicknessResult, String>,
     ) -> Result<ChecksReport, String> {
-        judge(doc, snapshot, Measures { wall, holes: &mut || panic!("no holes check here"), motions: &mut |_| panic!("no motion check here"), mechanism: &mut |_| panic!("no mechanism check here") })
+        judge(doc, snapshot, Measures { wall, holes: &mut || panic!("no holes check here"), moving: &mut |_, _| panic!("no motion check here") })
+            .and_then(Judged::done)
     }
 
     /// The B2 failure: a clearance of 0.13 against an atLeast of 0.2 is named
@@ -1175,7 +1202,7 @@ pub(crate) mod tests {
             asked += 1;
             Ok(vec![twelve.clone()])
         };
-        let report = judge(&doc, &snap, Measures { wall: &mut no_wall, holes: &mut holes, motions: &mut |_| panic!("no motion check here"), mechanism: &mut |_| panic!("no mechanism check here") }).unwrap();
+        let report = judge(&doc, &snap, Measures { wall: &mut no_wall, holes: &mut holes, moving: &mut |_, _| panic!("no motion check here") }).and_then(Judged::done).unwrap();
         assert_eq!(asked, 1, "two holes checks, one measurement");
         let failed: Vec<(&str, Option<&str>)> =
             report.failed.iter().map(|f| (f.check.as_str(), f.mismatch.as_deref())).collect();
@@ -1222,7 +1249,7 @@ pub(crate) mod tests {
             body: None,
         };
         let mut holes = || Ok(vec![hole([0.0, 0.0, 1.0], false), hole([1.0, 0.0, 0.0], true)]);
-        let report = judge(&doc, &snapshot(Vec::new()), Measures { wall: &mut no_wall, holes: &mut holes, motions: &mut |_| panic!("no motion check here"), mechanism: &mut |_| panic!("no mechanism check here") }).unwrap();
+        let report = judge(&doc, &snapshot(Vec::new()), Measures { wall: &mut no_wall, holes: &mut holes, moving: &mut |_, _| panic!("no motion check here") }).and_then(Judged::done).unwrap();
         let mismatches: Vec<Option<&str>> = report.failed.iter().map(|f| f.mismatch.as_deref()).collect();
         assert_eq!(mismatches, [Some("the one at (10, 5) is blind"), Some("none at (0, 0)")]);
     }
@@ -1258,9 +1285,9 @@ pub(crate) mod tests {
             closest_mm: [[1.0, 2.0, 3.0], [1.0, 2.0, 3.5]],
         };
         let mut asked = Vec::new();
-        let mut mechanism = |spec: &MechanismSpec| {
-            asked = spec.checks.clone();
-            Ok(vec![
+        let mut moving = |_: &[MotionSpec], spec: Option<&MechanismSpec>| {
+            asked = spec.expect("the part declares a mechanism").checks.clone();
+            let mechanism = vec![
                 MechanismMeasure { least: Some(pair("box", "lever", 0.5214, 1.0)), certified_above_mm: Some(0.48), measurements: 812, ..Default::default() },
                 MechanismMeasure { widest_gap: Some(pair("lever", "pusher", 0.4, 0.62)), measurements: 40, ..Default::default() },
                 MechanismMeasure { least: Some(pair("box", "lever", 0.5214, 1.0)), certified_above_mm: Some(0.48), measurements: 812, ..Default::default() },
@@ -1275,14 +1302,12 @@ pub(crate) mod tests {
                     measurements: 90,
                     ..Default::default()
                 },
-            ])
+            ];
+            Ok(Moved::Measured { motions: Vec::new(), mechanism })
         };
-        let report = judge(
-            &doc,
-            &snapshot(Vec::new()),
-            Measures { wall: &mut no_wall, holes: &mut || panic!("no holes check here"), motions: &mut |_| panic!("no motion check here"), mechanism: &mut mechanism },
-        )
-        .unwrap();
+        let report = judge(&doc, &snapshot(Vec::new()), Measures { wall: &mut no_wall, holes: &mut || panic!("no holes check here"), moving: &mut moving })
+            .and_then(Judged::done)
+            .unwrap();
         assert_eq!(asked.len(), 5);
         assert_eq!(asked[0], MechanismCheck::Moves { pairs: vec![["box".into(), "lever".into()], ["box".into(), "pusher".into()]], at_least_mm: 0.3 });
         assert_eq!(asked[1], MechanismCheck::Pushes { pair: ["lever".into(), "pusher".into()], within_mm: 0.15 });

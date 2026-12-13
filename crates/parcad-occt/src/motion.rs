@@ -60,7 +60,7 @@ use crate::backend::surfaces::{kind_of, Kind};
 use crate::backend::{self, BuiltPart};
 use crate::protocol::{
     MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionClearance, MotionInterference, MotionMeasure, MotionReading,
-    MotionSpec, PairClearance, PairInterference,
+    MotionSpec, MotionsWithin, PairClearance, PairInterference,
 };
 use crate::protocol::SHOWN_DEFLECTION_MM;
 use anyhow::{bail, Result};
@@ -70,8 +70,9 @@ use parcad_core::mechanism::{JointKind, Linkage, Pose};
 use std::cell::OnceCell;
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 
 /// Distances one pair's sweep may measure before it refuses. Two triangles are
 /// measured here in closed form at a few hundred nanoseconds; a pair with a
@@ -113,18 +114,47 @@ const PIECE_MM: f64 = 8.0;
 const STRAIGHT_MM: f64 = 1e-7;
 /// How far off one plane a planar face's triangulation nodes may sit.
 const COPLANAR_MM: f64 = 1e-7;
+/// The farthest a clearance pair's moving body travels in one unit, mm: a
+/// longer motion is swept in spans of its range side by side, each its own
+/// unit, kept and resumed alone, so no pair takes longer than its slowest span.
+const SPAN_MM: f64 = 60.0;
+/// The most spans one pair's range is cut into.
+const MOST_SPANS: usize = 16;
 
-/// One pair of bodies under one motion: the unit every motion check is folded
-/// from. Each is swept on its own, with a budget of its own and on copies of
-/// its two bodies, so what it measures is the two shapes' and the motion's
-/// alone — which is what lets a worker keep it, and sweep several side by side.
+/// One pair of bodies under one motion, or one span of a long pair's range:
+/// the unit every motion check is folded from. Each is swept on its own, with
+/// a budget of its own and on copies of its two bodies, so what it measures is
+/// the two shapes' and its span's alone — which is what lets a worker keep it,
+/// and sweep several side by side.
 #[derive(Clone, Copy)]
 pub struct Pair<'a> {
     /// Which check it is folded into: the motion checks in order, then the mechanism's.
     check: usize,
-    /// Where it stands among that check's pairs.
+    /// Where it stands among that check's units, its spans in order.
     index: usize,
     of: Of<'a>,
+    span: Span,
+}
+
+/// The part of its motion's range a unit sweeps: the `at`th of `of` equal spans.
+#[derive(Clone, Copy, PartialEq)]
+struct Span {
+    at: usize,
+    of: usize,
+}
+
+impl Span {
+    const WHOLE: Span = Span { at: 0, of: 1 };
+
+    /// This span of `[from, to]`, its ends exactly theirs.
+    fn of_range(self, [from, to]: [f64; 2]) -> [f64; 2] {
+        let end = |i: usize| match i {
+            0 => from,
+            i if i == self.of => to,
+            i => from + (to - from) * i as f64 / self.of as f64,
+        };
+        [end(self.at), end(self.at + 1)]
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -148,25 +178,33 @@ impl Pair<'_> {
     /// would measure the same on the same two shapes.
     pub fn context(&self) -> String {
         let text = match self.of {
-            Of::Motion { spec, against } => serde_json::to_string(&(&spec.body, against, &spec.motion, &spec.reading)),
+            Of::Motion { spec, against } => serde_json::to_string(&(&spec.body, against, &spec.motion, &spec.reading, self.span.at, self.span.of)),
             Of::Mechanism { linkage, check, pair } => match check {
-                MechanismCheck::Moves { at_least_mm, .. } => serde_json::to_string(&(linkage, "moves", at_least_mm, pair)),
-                MechanismCheck::Pushes { within_mm, .. } => serde_json::to_string(&(linkage, "pushes", within_mm, pair)),
+                MechanismCheck::Moves { at_least_mm, .. } => serde_json::to_string(&(linkage, "moves", at_least_mm, pair, self.span.at, self.span.of)),
+                MechanismCheck::Pushes { within_mm, .. } => serde_json::to_string(&(linkage, "pushes", within_mm, pair, self.span.at, self.span.of)),
             },
         };
         text.expect("a motion and a linkage serialise")
     }
 }
 
-/// What one [`Pair`]'s sweep found, kept as it is folded.
+/// What one [`Pair`]'s sweep found, kept as it is folded, and how long it took.
 #[derive(Clone)]
-pub struct Swept(Found);
+pub struct Swept {
+    found: Found,
+    ms: u64,
+}
 
 impl Swept {
+    /// The sweep's wall time on its thread: what orders the next request's units.
+    pub fn ms(&self) -> u64 {
+        self.ms
+    }
+
     /// Whether this pair decides its check whatever the pairs after it find:
     /// it hit, or its range could not be held.
     fn decides(&self) -> bool {
-        match &self.0 {
+        match &self.found {
             Found::Clear(clear, _) => clear.deepest.is_some() || clear.uncertified.is_some(),
             Found::Moves { deepest, uncertified, .. } => deepest.is_some() || uncertified.is_some(),
             Found::Caught(..) | Found::Pushes(_) => false,
@@ -174,18 +212,55 @@ impl Swept {
     }
 }
 
-/// Where a sweep stands against its check: once a pair before it has decided
-/// the check, nothing it could find is read, and it stops at its next measurement.
+/// When a request's pairs stop, as instants: see [`MotionsWithin`].
+#[derive(Clone, Copy)]
+pub struct Within {
+    soft: Instant,
+    hard: Instant,
+}
+
+impl Within {
+    /// `within` counted from `arrived`, when the request reached the worker.
+    pub fn of(arrived: Instant, within: MotionsWithin) -> Self {
+        Self { soft: arrived + Duration::from_millis(within.soft_ms), hard: arrived + Duration::from_millis(within.hard_ms) }
+    }
+}
+
+/// What a pair the request's time stopped answers: nothing, until the next
+/// request sweeps it.
+#[derive(Debug)]
+struct OutOfTime;
+
+impl std::fmt::Display for OutOfTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the request's time ran out before this pair was in")
+    }
+}
+
+impl std::error::Error for OutOfTime {}
+
+/// Where a sweep stands against its check and its request: once a pair
+/// before it has decided the check, nothing it could find is read, and past
+/// its deadline it is left for the next request; either way it stops at its
+/// next measurement.
 struct Stop {
     decided: Arc<[AtomicUsize]>,
     check: usize,
     index: usize,
+    within: Option<Within>,
+    /// The request's first pair not yet in, which goes on to the hard deadline.
+    first: bool,
 }
 
 impl Stop {
     fn reached(&self) -> Result<()> {
         if self.decided[self.check].load(std::sync::atomic::Ordering::Relaxed) < self.index {
             bail!("stopped: a pair before this one decided its check");
+        }
+        if let Some(within) = self.within {
+            if Instant::now() >= if self.first { within.hard } else { within.soft } {
+                return Err(OutOfTime.into());
+            }
         }
         Ok(())
     }
@@ -203,17 +278,20 @@ enum Found {
     Pushes(MechanismMeasure),
 }
 
-/// Every pair the motion checks in `specs` and the mechanism's checks are
-/// folded from, in the order [`fold`] reads them.
-pub fn pairs<'a>(specs: &'a [MotionSpec], mechanism: Option<&'a MechanismSpec>) -> Vec<Pair<'a>> {
+/// Every unit the motion checks in `specs` and the mechanism's checks are
+/// folded from, in the order [`fold`] reads them: each pair, and a long
+/// clearance pair in [`spans`].
+pub fn pairs<'a>(part: &BuiltPart, specs: &'a [MotionSpec], mechanism: Option<&'a MechanismSpec>) -> Vec<Pair<'a>> {
     let mut out = Vec::new();
     for (check, spec) in specs.iter().enumerate() {
         // A catches reading names exactly one body; `fold` refuses any other, so none is swept.
         if matches!(spec.reading, MotionReading::Catches { .. }) && spec.against.len() != 1 {
             continue;
         }
-        for (index, against) in spec.against.iter().enumerate() {
-            out.push(Pair { check, index, of: Of::Motion { spec, against } });
+        let of = spans(part, spec);
+        let units = spec.against.iter().flat_map(|against| (0..of).map(move |at| (against, Span { at, of })));
+        for (index, (against, span)) in units.enumerate() {
+            out.push(Pair { check, index, of: Of::Motion { spec, against }, span });
         }
     }
     let mechanism_checks = mechanism.into_iter().flat_map(|spec| spec.checks.iter().map(|check| (&spec.linkage, check)));
@@ -222,66 +300,203 @@ pub fn pairs<'a>(specs: &'a [MotionSpec], mechanism: Option<&'a MechanismSpec>) 
             MechanismCheck::Moves { pairs, .. } => pairs,
             MechanismCheck::Pushes { pair, .. } => std::slice::from_ref(pair),
         };
-        for (index, pair) in pairs.iter().enumerate() {
-            out.push(Pair { check: specs.len() + offset, index, of: Of::Mechanism { linkage, check, pair } });
+        let units = pairs.iter().flat_map(|pair| {
+            let of = match check {
+                MechanismCheck::Moves { .. } => joint_spans(part, linkage, pair),
+                MechanismCheck::Pushes { .. } => 1,
+            };
+            (0..of).map(move |at| (pair, Span { at, of }))
+        });
+        for (index, (pair, span)) in units.enumerate() {
+            out.push(Pair { check: specs.len() + offset, index, of: Of::Mechanism { linkage, check, pair }, span });
         }
     }
     out
 }
 
+/// How many spans each pair of a motion check is swept in: enough that its
+/// moving body's farthest point travels at most [`SPAN_MM`] in each, read off
+/// the body's box — the reach a turn's bound already rests on. A mechanism's
+/// pairs, and a check that reads how deep a body catches, are swept whole.
+fn spans(part: &BuiltPart, spec: &MotionSpec) -> usize {
+    match spec.reading {
+        MotionReading::Clear { .. } => spans_of(part, &spec.body, &spec.motion),
+        MotionReading::Catches { .. } => 1,
+    }
+}
+
+/// [`spans`] for a `moves` pair with one joint between its two bodies, cut
+/// as the same turn or slide written as a `turns` or `slides` check is, so the
+/// two measure alike; a pair moving on chains of its own is swept whole.
+fn joint_spans(part: &BuiltPart, linkage: &Linkage, [a, b]: &[String; 2]) -> usize {
+    match joint_between(linkage, a, b) {
+        Some(joint) => spans_of(part, joint.moving, &joint.motion),
+        None => 1,
+    }
+}
+
+/// Enough spans that `body`'s farthest point travels at most [`SPAN_MM`] in each.
+fn spans_of(part: &BuiltPart, body: &str, motion: &Motion) -> usize {
+    let travel = match motion {
+        Motion::Slide { mm: [from, to], .. } => (to - from).abs(),
+        Motion::Turn { axis, at, degrees: [from, to] } => {
+            let Some((lo, hi)) = body_of(part, body).ok().and_then(Shape::bounds_optimal) else {
+                return 1;
+            };
+            let (axis, at) = (DVec3::from_array(*axis).normalize(), DVec3::from_array(*at));
+            let off_axis = |corner: DVec3| {
+                let r = corner - at;
+                (r - axis * r.dot(axis)).length()
+            };
+            let reach = Box3 { lo, hi }.corners().into_iter().map(off_axis).fold(0.0, f64::max);
+            reach * (to - from).abs().to_radians()
+        }
+    };
+    ((travel / SPAN_MM).ceil() as usize).clamp(1, MOST_SPANS)
+}
+
+/// The one joint between two bodies of a mechanism, as the body hanging from
+/// it moves against the other over the joint's range.
+struct JointBetween<'a> {
+    joint: usize,
+    moving: &'a str,
+    fixed: &'a str,
+    motion: Motion,
+}
+
+fn joint_between<'a>(linkage: &Linkage, a: &'a str, b: &'a str) -> Option<JointBetween<'a>> {
+    let (joint, a_hangs) = linkage.single_joint_between(a, b)?;
+    let j = &linkage.joints[joint];
+    let axis = j.axis.expect("a turn or slide has an axis");
+    let range = if linkage.monotone(joint) {
+        let [from, to] = linkage.drive;
+        [linkage.value(joint, from), linkage.value(joint, to)]
+    } else {
+        linkage.span(joint)
+    };
+    let motion = match j.kind {
+        JointKind::Turn => Motion::Turn { axis, at: j.at.unwrap_or([0.0; 3]), degrees: range },
+        JointKind::Slide => Motion::Slide { direction: axis, mm: range },
+        JointKind::Rides => unreachable!("a ride is never the joint between two bodies"),
+    };
+    let (moving, fixed) = if a_hangs { (a, b) } else { (b, a) };
+    Some(JointBetween { joint, moving, fixed, motion })
+}
+
 /// Each pair's sweep: `kept[i]` where a caller holds one for `pairs[i]`, and
 /// the others swept on the part's finished bodies, side by side.
 ///
-/// Every body a pair reads is meshed here first, on this thread, as one sweep
-/// at a time would have meshed it; each pair then reads copies of its two
-/// bodies made for it alone (see [`Shape::private_copy`]), so nothing one
-/// sweep writes on a shape is read by another, and a pair measures the same
-/// whichever thread takes it and whatever was swept before it. A pair after
+/// Every body a pair reads is copied and meshed afresh here first, on this
+/// thread ([`Shape::bare_copy`]), so what a pair measures is its shapes'
+/// alone, never the mesh a window or an export left on a body; each pair then
+/// reads copies of those made for it alone ([`Shape::private_copy`]), so
+/// nothing one sweep writes on a shape is read by another, and a pair
+/// measures the same whichever thread takes it and whatever was swept before it. A pair after
 /// one that has decided its check is never read, and is stopped rather than
-/// finished.
-pub fn sweep(part: &BuiltPart, pairs: &[Pair], kept: Vec<Option<Swept>>) -> Vec<Result<Swept>> {
+/// finished; so is one still sweeping past `within`, which [`fold`] reads as
+/// not in yet.
+///
+/// The units are started longest first, by `took`, what each took the last
+/// time it was swept, and those never swept before any: the slowest unit
+/// then starts at once rather than after the quick ones, and the order
+/// changes when an answer arrives, never what it is.
+pub fn sweep(
+    part: &BuiltPart,
+    pairs: &[Pair],
+    kept: Vec<Option<Swept>>,
+    took: &[Option<u64>],
+    within: Option<Within>,
+    drawn: &mut HashMap<String, Shape>,
+) -> Vec<Result<Swept>> {
     let checks = pairs.iter().map(|pair| pair.check + 1).max().unwrap_or(0);
     let decided: Arc<[AtomicUsize]> = (0..checks).map(|_| AtomicUsize::new(usize::MAX)).collect();
-    let todo: Vec<&Pair> = pairs.iter().zip(&kept).filter(|(_, kept)| kept.is_none()).map(|(pair, _)| pair).collect();
+    let mut todo: Vec<(usize, &Pair)> = pairs.iter().enumerate().zip(&kept).filter(|(_, kept)| kept.is_none()).map(|(unit, _)| unit).collect();
     for (pair, kept) in pairs.iter().zip(&kept) {
         if kept.as_ref().is_some_and(Swept::decides) {
             decided[pair.check].fetch_min(pair.index, std::sync::atomic::Ordering::Relaxed);
         }
     }
-    let mut meshed: Vec<&str> = Vec::new();
-    for name in todo.iter().flat_map(|pair| pair.bodies()) {
-        if !meshed.contains(&name) {
-            meshed.push(name);
-            if let Ok(shape) = body_of(part, name) {
-                opencascade::mesh::Mesher::new(shape);
-            }
+    // Each body meshed afresh on a copy of its own, so its pieces are its
+    // shape's alone, whatever mesh it carries for the window or an export;
+    // the caller keeps the copies, and the ones it lacks are meshed side by side.
+    let mut missing: Vec<&str> = Vec::new();
+    for name in todo.iter().flat_map(|(_, pair)| pair.bodies()) {
+        if !drawn.contains_key(name) && !missing.contains(&name) && body_of(part, name).is_ok() {
+            missing.push(name);
         }
     }
+    let settings = opencascade::mesh::MeshSettings { deflection: SHOWN_DEFLECTION_MM, ..Default::default() };
     // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
     struct Read<'a>(&'a BuiltPart);
     unsafe impl Sync for Read<'_> {}
     impl Read<'_> {
+        fn drawn(&self, name: &str, settings: &opencascade::mesh::MeshSettings) -> std::result::Result<Shape, String> {
+            let copy = body_of(self.0, name).map_err(|e| e.to_string())?.bare_copy()?;
+            copy.mesh_with(settings)?;
+            Ok(copy)
+        }
+    }
+    // Each thread meshes a copy of its own, and a copy shares no topology with any other.
+    struct Sent(std::result::Result<Shape, String>);
+    unsafe impl Send for Sent {}
+    let reading = Read(part);
+    let meshed = parcad_core::par::map_with(&missing, || (), |_, name| Sent(reading.drawn(name, &settings)));
+    let mut unmeshed: HashMap<&str, String> = HashMap::new();
+    for (name, Sent(copy)) in missing.iter().zip(meshed) {
+        match copy {
+            Ok(copy) => {
+                drawn.insert((*name).to_owned(), copy);
+            }
+            Err(why) => {
+                unmeshed.insert(name, why);
+            }
+        }
+    }
+    let drawn: &HashMap<String, Shape> = drawn;
+    struct Sweeping<'a>(&'a BuiltPart, &'a HashMap<String, Shape>, &'a HashMap<&'a str, String>);
+    unsafe impl Sync for Sweeping<'_> {}
+    impl Sweeping<'_> {
         fn sweep(&self, pair: &Pair, stop: Stop) -> Result<Swept> {
-            let swept = sweep_pair(self.0, pair, &stop);
+            let copy_of = |name: &str| -> Result<Shape> {
+                body_of(self.0, name)?;
+                if let Some(why) = self.2.get(name) {
+                    bail!("the kernel could not mesh body \"{name}\" afresh to sweep it: {why}");
+                }
+                self.1[name].private_copy().map_err(|why| anyhow::anyhow!("the kernel could not copy body \"{name}\" to sweep it: {why}"))
+            };
+            let swept = sweep_pair(&copy_of, pair, &stop);
             if swept.as_ref().map_or(true, Swept::decides) {
                 stop.decide();
             }
             swept
         }
     }
-    let part = Read(part);
-    let mut fresh = parcad_core::par::map_with(&todo, || (), |_, pair| {
-        part.sweep(pair, Stop { decided: decided.clone(), check: pair.check, index: pair.index })
-    })
-    .into_iter();
-    kept.into_iter().map(|kept| kept.map_or_else(|| fresh.next().expect("a sweep for every pair not kept"), Ok)).collect()
+    let part = Sweeping(part, drawn, &unmeshed);
+    let first = todo
+        .iter()
+        .find(|(_, pair)| decided[pair.check].load(std::sync::atomic::Ordering::Relaxed) >= pair.index)
+        .map(|(unit, _)| *unit);
+    todo.sort_by_key(|(unit, _)| took[*unit].map(std::cmp::Reverse));
+    let swept = parcad_core::par::map_with(&todo, || (), |_, (unit, pair)| {
+        let first = first == Some(*unit);
+        // A unit that took longer last time than the request has left would be stopped anyway.
+        let late = |within: Within| took[*unit].is_some_and(|ms| Instant::now() + Duration::from_millis(ms) > within.soft);
+        if !first && within.is_some_and(late) {
+            return Err(OutOfTime.into());
+        }
+        part.sweep(pair, Stop { decided: decided.clone(), check: pair.check, index: pair.index, within, first })
+    });
+    let mut fresh: Vec<Option<Result<Swept>>> = (0..pairs.len()).map(|_| None).collect();
+    for ((unit, _), swept) in todo.iter().zip(swept) {
+        fresh[*unit] = Some(swept);
+    }
+    kept.into_iter().zip(fresh).map(|(kept, fresh)| kept.map_or_else(|| fresh.expect("a sweep for every unit not kept"), Ok)).collect()
 }
 
-fn sweep_pair(part: &BuiltPart, pair: &Pair, stop: &Stop) -> Result<Swept> {
+/// One unit swept on copies `copy_of` makes of its two bodies.
+fn sweep_pair(copy_of: &dyn Fn(&str) -> Result<Shape>, pair: &Pair, stop: &Stop) -> Result<Swept> {
     stop.reached()?;
-    let copy_of = |name: &str| -> Result<Shape> {
-        body_of(part, name)?.private_copy().map_err(|why| anyhow::anyhow!("the kernel could not copy body \"{name}\" to sweep it: {why}"))
-    };
+    let started = Instant::now();
     match pair.of {
         Of::Motion { spec, against } => {
             let relative = Relative::Single(Frame::new(&spec.motion));
@@ -292,7 +507,7 @@ fn sweep_pair(part: &BuiltPart, pair: &Pair, stop: &Stop) -> Result<Swept> {
             let mut sweep = Sweep {
                 moving: Body::new(&spec.body, &copy_of(&spec.body)?, &relative, Side::Moving)?,
                 relative,
-                range: spec.motion.range(),
+                range: pair.span.of_range(spec.motion.range()),
                 unit,
                 measurements: 0,
                 spent: 0,
@@ -303,10 +518,10 @@ fn sweep_pair(part: &BuiltPart, pair: &Pair, stop: &Stop) -> Result<Swept> {
                 MotionReading::Clear { at_least_mm } => Found::Clear(sweep.clear(&fixed, at_least_mm)?, sweep.measurements),
                 MotionReading::Catches { deeper_than_mm } => Found::Caught(sweep.catches(&fixed, deeper_than_mm)?, sweep.measurements),
             };
-            Ok(Swept(found))
+            Ok(Swept { found, ms: started.elapsed().as_millis() as u64 })
         }
         Of::Mechanism { linkage, check, pair: [a, b] } => {
-            let (mut sweep, fixed) = pair_sweep(&copy_of, linkage, a, b, stop)?;
+            let (mut sweep, fixed) = pair_sweep(copy_of, linkage, [a, b], pair.span, stop)?;
             let found = match check {
                 MechanismCheck::Moves { at_least_mm, .. } => {
                     let clear = sweep.clear(&fixed, *at_least_mm)?;
@@ -331,20 +546,73 @@ fn sweep_pair(part: &BuiltPart, pair: &Pair, stop: &Stop) -> Result<Swept> {
                     })
                 }
             };
-            Ok(Swept(found))
+            Ok(Swept { found, ms: started.elapsed().as_millis() as u64 })
         }
+    }
+}
+
+/// What [`fold`] makes of the pairs' sweeps.
+pub enum Folded {
+    /// Every check's measure, motion checks first, in the order asked.
+    Measured(Vec<MotionMeasure>, Vec<MechanismMeasure>),
+    /// A pair some check reads was not in: of the pairs the checks read, as
+    /// far as the fold could tell, `swept` were.
+    Waiting { swept: usize, of: usize },
+}
+
+/// How far a fold got through the pairs the checks read.
+#[derive(Default)]
+struct Tally {
+    swept: usize,
+    of: usize,
+    waiting: bool,
+}
+
+impl Tally {
+    /// One check's pairs in order, each handed to `read` until one decides
+    /// the check (`read` says so); false when a pair it reads was not in.
+    fn read(&mut self, found: Vec<(Span, Result<Swept>)>, mut read: impl FnMut(Found, Span) -> bool) -> Result<bool> {
+        let count = found.len();
+        let mut units = found.into_iter().enumerate();
+        while let Some((at, (span, found))) = units.next() {
+            match found {
+                Ok(Swept { found, .. }) => {
+                    self.of += 1;
+                    self.swept += 1;
+                    if read(found, span) {
+                        return Ok(true);
+                    }
+                }
+                Err(e) if e.is::<OutOfTime>() => {
+                    // What follows may yet be read, unless this unit decides the check: count it all.
+                    self.of += count - at;
+                    self.swept += units.by_ref().filter(|(_, (_, found))| found.is_ok()).count();
+                    self.waiting = true;
+                    return Ok(false);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(true)
     }
 }
 
 /// Each motion check's and mechanism check's measure, from its pairs' sweeps
 /// in the order [`pairs`] gave them: a check's pairs are read in the order it
 /// names its bodies, and the first that hits or cannot be held decides it —
-/// the pairs after it are not read, nor anything they failed with.
-pub fn fold(specs: &[MotionSpec], mechanism: Option<&MechanismSpec>, swept: Vec<Result<Swept>>) -> Result<(Vec<MotionMeasure>, Vec<MechanismMeasure>)> {
-    let mut swept = swept.into_iter();
-    let mut take = |count: usize| -> Vec<Result<Swept>> { swept.by_ref().take(count).collect() };
+/// the pairs after it are not read, nor anything they failed with. A check
+/// whose pairs are not all in has no measure yet, and then neither has any.
+pub fn fold(specs: &[MotionSpec], mechanism: Option<&MechanismSpec>, pairs: &[Pair], swept: Vec<Result<Swept>>) -> Result<Folded> {
+    let mechanism_checks = mechanism.map_or(&[][..], |spec| &spec.checks);
+    let mut units = vec![0; specs.len() + mechanism_checks.len()];
+    for pair in pairs {
+        units[pair.check] += 1;
+    }
+    let mut swept = pairs.iter().map(|pair| pair.span).zip(swept);
+    let mut take = |check: usize| -> Vec<(Span, Result<Swept>)> { swept.by_ref().take(units[check]).collect() };
+    let mut tally = Tally::default();
     let mut motions = Vec::new();
-    for spec in specs {
+    for (check, spec) in specs.iter().enumerate() {
         let mut out = MotionMeasure {
             body: spec.body.clone(),
             motion: spec.motion.clone(),
@@ -359,86 +627,126 @@ pub fn fold(specs: &[MotionSpec], mechanism: Option<&MechanismSpec>, swept: Vec<
             bail!("a catches reading names one body to catch, not {}", spec.against.len());
         }
         let mut certified: Option<f64> = None;
-        for found in take(spec.against.len()) {
-            match found?.0 {
-                Found::Clear(clear, measurements) => {
-                    out.measurements += measurements;
-                    if let Some(least) = clear.least {
-                        if out.least.as_ref().is_none_or(|have| least.clearance_mm < have.clearance_mm) {
-                            out.least = Some(least);
-                        }
-                    }
-                    if clear.deepest.is_some() || clear.uncertified.is_some() {
-                        out.deepest = clear.deepest;
-                        out.uncertified = clear.uncertified;
-                        certified = None;
-                        break;
-                    }
-                    certified = Some(certified.map_or(clear.certified_above_mm, |c: f64| c.min(clear.certified_above_mm)));
+        // The least clearance of the pair whose spans are being read, put
+        // with the check's at its last span: a pair that hits reports no
+        // clearance of its own, as one sweep of its whole range does not.
+        let mut pair_least: Option<MotionClearance> = None;
+        let nearer = |least: &mut Option<MotionClearance>, found: Option<MotionClearance>| {
+            if let Some(found) = found {
+                if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
+                    *least = Some(found);
                 }
-                Found::Caught(caught, measurements) => {
-                    out.measurements += measurements;
-                    out.deepest = caught.deepest;
-                    out.certified_below_mm = caught.certified_below_mm;
-                    out.uncertified = caught.uncertified;
-                }
-                Found::Moves { .. } | Found::Pushes(_) => unreachable!("a motion check's pairs are motion sweeps"),
             }
-        }
+        };
+        let complete = tally.read(take(check), |found, span| match found {
+            Found::Clear(clear, measurements) => {
+                out.measurements += measurements;
+                if span.at == 0 {
+                    pair_least = None;
+                }
+                nearer(&mut pair_least, clear.least);
+                if clear.deepest.is_some() || clear.uncertified.is_some() {
+                    if clear.deepest.is_some() {
+                        pair_least = None;
+                    }
+                    nearer(&mut out.least, pair_least.take());
+                    out.deepest = clear.deepest;
+                    out.uncertified = clear.uncertified;
+                    certified = None;
+                    return true;
+                }
+                if span.at + 1 == span.of {
+                    nearer(&mut out.least, pair_least.take());
+                }
+                certified = Some(certified.map_or(clear.certified_above_mm, |c: f64| c.min(clear.certified_above_mm)));
+                false
+            }
+            Found::Caught(caught, measurements) => {
+                out.measurements += measurements;
+                out.deepest = caught.deepest;
+                out.certified_below_mm = caught.certified_below_mm;
+                out.uncertified = caught.uncertified;
+                false
+            }
+            Found::Moves { .. } | Found::Pushes(_) => unreachable!("a motion check's pairs are motion sweeps"),
+        })?;
         out.certified_above_mm = certified;
-        motions.push(out);
+        if complete {
+            motions.push(out);
+        }
     }
     let mut measured = Vec::new();
-    for check in mechanism.map_or(&[][..], |spec| &spec.checks) {
-        let count = match check {
-            MechanismCheck::Moves { pairs, .. } => pairs.len(),
-            MechanismCheck::Pushes { .. } => 1,
-        };
+    for (offset, check) in mechanism_checks.iter().enumerate() {
         let mut out = MechanismMeasure::default();
         let mut certified: Option<f64> = None;
-        for found in take(count) {
-            match found?.0 {
-                Found::Moves { least, certified_above_mm, deepest, uncertified, measurements } => {
-                    out.measurements += measurements;
-                    if let Some(found) = least {
-                        if out.least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
-                            out.least = Some(found);
-                        }
-                    }
-                    if deepest.is_some() || uncertified.is_some() {
-                        out.deepest = deepest;
-                        out.uncertified = uncertified;
-                        certified = None;
-                        break;
-                    }
-                    certified = Some(certified.map_or(certified_above_mm, |c: f64| c.min(certified_above_mm)));
+        // As for a turns check: a pair that hits reports no clearance of its own.
+        let mut pair_least: Option<PairClearance> = None;
+        let nearer = |least: &mut Option<PairClearance>, found: Option<PairClearance>| {
+            if let Some(found) = found {
+                if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
+                    *least = Some(found);
                 }
-                Found::Pushes(pushed) => out = pushed,
-                Found::Clear(..) | Found::Caught(..) => unreachable!("a mechanism check's pairs are mechanism sweeps"),
             }
-        }
+        };
+        let complete = tally.read(take(specs.len() + offset), |found, span| match found {
+            Found::Moves { least, certified_above_mm, deepest, uncertified, measurements } => {
+                out.measurements += measurements;
+                if span.at == 0 {
+                    pair_least = None;
+                }
+                nearer(&mut pair_least, least);
+                if deepest.is_some() || uncertified.is_some() {
+                    if deepest.is_some() {
+                        pair_least = None;
+                    }
+                    nearer(&mut out.least, pair_least.take());
+                    out.deepest = deepest;
+                    out.uncertified = uncertified;
+                    certified = None;
+                    return true;
+                }
+                if span.at + 1 == span.of {
+                    nearer(&mut out.least, pair_least.take());
+                }
+                certified = Some(certified.map_or(certified_above_mm, |c: f64| c.min(certified_above_mm)));
+                false
+            }
+            Found::Pushes(pushed) => {
+                out = pushed;
+                false
+            }
+            Found::Clear(..) | Found::Caught(..) => unreachable!("a mechanism check's pairs are mechanism sweeps"),
+        })?;
         if let MechanismCheck::Moves { .. } = check {
             out.certified_above_mm = certified;
         }
-        measured.push(out);
+        if complete {
+            measured.push(out);
+        }
     }
-    Ok((motions, measured))
+    Ok(if tally.waiting { Folded::Waiting { swept: tally.swept, of: tally.of } } else { Folded::Measured(motions, measured) })
 }
 
 /// Measure every motion in `specs` on the part's finished bodies, keeping
 /// nothing.
 pub fn measure(part: &BuiltPart, specs: &[MotionSpec]) -> Result<Vec<MotionMeasure>> {
-    let pairs = pairs(specs, None);
+    let pairs = pairs(part, specs, None);
     let kept = vec![None; pairs.len()];
-    Ok(fold(specs, None, sweep(part, &pairs, kept))?.0)
+    match fold(specs, None, &pairs, sweep(part, &pairs, kept, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
+        Folded::Measured(motions, _) => Ok(motions),
+        Folded::Waiting { .. } => unreachable!("a sweep with no deadline finishes every pair"),
+    }
 }
 
 /// Measure every check of a mechanism on the part's finished bodies, each
 /// pair swept along the drive, keeping nothing.
 pub fn measure_mechanism(part: &BuiltPart, spec: &MechanismSpec) -> Result<Vec<MechanismMeasure>> {
-    let pairs = pairs(&[], Some(spec));
+    let pairs = pairs(part, &[], Some(spec));
     let kept = vec![None; pairs.len()];
-    Ok(fold(&[], Some(spec), sweep(part, &pairs, kept))?.1)
+    match fold(&[], Some(spec), &pairs, sweep(part, &pairs, kept, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
+        Folded::Measured(_, mechanism) => Ok(mechanism),
+        Folded::Waiting { .. } => unreachable!("a sweep with no deadline finishes every pair"),
+    }
 }
 
 fn body_of<'a>(part: &'a BuiltPart, name: &str) -> Result<&'a Shape> {
@@ -455,27 +763,20 @@ fn body_of<'a>(part: &'a BuiltPart, name: &str) -> Result<&'a Shape> {
 /// exactly one joint lies between the two, where footprints hold, else both
 /// on their chains along the drive. Returns the sweep with `a` or `b` as its
 /// moving body, and the other as the body to sweep against.
-fn pair_sweep<'a>(shape_of: &dyn Fn(&str) -> Result<Shape>, linkage: &Linkage, a: &str, b: &str, stop: &'a Stop) -> Result<(Sweep<'a>, Body)> {
-    let (relative, moving, fixed, range, unit) = match linkage.single_joint_between(a, b) {
-        Some((joint, a_hangs)) => {
-            let j = &linkage.joints[joint];
-            let axis = DVec3::from_array(j.axis.expect("a turn or slide has an axis"));
-            let kinematics = match j.kind {
-                JointKind::Turn => Kinematics::Turn { axis, at: DVec3::from_array(j.at.unwrap_or([0.0; 3])) },
-                JointKind::Slide => Kinematics::Slide { direction: axis },
-                JointKind::Rides => unreachable!("a ride is never the joint between two bodies"),
+fn pair_sweep<'a>(
+    shape_of: &dyn Fn(&str) -> Result<Shape>,
+    linkage: &Linkage,
+    [a, b]: [&str; 2],
+    span: Span,
+    stop: &'a Stop,
+) -> Result<(Sweep<'a>, Body)> {
+    let (relative, moving, fixed, range, unit) = match joint_between(linkage, a, b) {
+        Some(JointBetween { joint, moving, fixed, motion }) => {
+            let (kinematics, unit) = match motion {
+                Motion::Turn { axis, at, .. } => (Kinematics::Turn { axis: DVec3::from_array(axis), at: DVec3::from_array(at) }, Unit::Degrees),
+                Motion::Slide { direction, .. } => (Kinematics::Slide { direction: DVec3::from_array(direction) }, Unit::Mm),
             };
-            let (moving, fixed) = if a_hangs { (a, b) } else { (b, a) };
-            let range = if linkage.monotone(joint) {
-                let [from, to] = linkage.drive;
-                [linkage.value(joint, from), linkage.value(joint, to)]
-            } else {
-                linkage.span(joint)
-            };
-            let unit = match j.kind {
-                JointKind::Turn => Unit::Degrees,
-                _ => Unit::Mm,
-            };
+            let range = span.of_range(motion.range());
             (Relative::Joint { frame: Frame::of(kinematics), linkage: linkage.clone(), joint, fixed: fixed.to_owned() }, moving, fixed, range, unit)
         }
         None => {
@@ -2284,6 +2585,38 @@ mod tests {
         assert_eq!(together.measurements, alone.iter().map(|m| m.measurements).sum::<usize>());
         let proven = alone.iter().map(|m| m.certified_above_mm.unwrap()).fold(f64::INFINITY, f64::min);
         assert_eq!(together.certified_above_mm, Some(proven));
+    }
+
+    /// A long turn is swept in spans side by side, and finds what one sweep
+    /// of the whole range finds: the least clearance to within the
+    /// [`LOCATE_MM`] either locates it to, proven for the range, and a hit
+    /// where one sweep finds a hit.
+    #[test]
+    fn a_long_turn_swept_in_spans_finds_what_one_sweep_finds() {
+        let measured = |stop_top: f64, against: &str| {
+            let part = backend::build_part(&lever_and_pusher(stop_top, serde_json::json!([]))).unwrap();
+            let spec = MotionSpec {
+                motion: Motion::Turn { axis: [0.0, 0.0, 1.0], at: [-30.0, 0.0, 0.0], degrees: [0.0, -90.0] },
+                ..lever_turn(&[against])
+            };
+            let in_spans = pairs(&part, std::slice::from_ref(&spec), None);
+            assert_eq!(in_spans.len(), 2, "60 mm from the axis through 90° is 94 mm, two spans of at most 60");
+            let whole = [Pair { span: Span::WHOLE, ..in_spans[0] }];
+            let fold_of = |units: &[Pair]| {
+                let swept = sweep(&part, units, vec![None; units.len()], &vec![None; units.len()], None, &mut HashMap::new());
+                match fold(std::slice::from_ref(&spec), None, units, swept).unwrap() {
+                    Folded::Measured(mut motions, _) => motions.remove(0),
+                    Folded::Waiting { .. } => unreachable!(),
+                }
+            };
+            (fold_of(&in_spans), fold_of(&whole))
+        };
+        let (in_spans, whole) = measured(-21.0, "base");
+        let (a, b) = (in_spans.least.unwrap(), whole.least.unwrap());
+        assert!((a.clearance_mm - b.clearance_mm).abs() <= LOCATE_MM, "{} against {}", a.clearance_mm, b.clearance_mm);
+        assert!(in_spans.certified_above_mm.unwrap() <= a.clearance_mm && whole.certified_above_mm.unwrap() <= b.clearance_mm);
+        let (in_spans, whole) = measured(-21.0, "stop");
+        assert!(in_spans.deepest.is_some() && whole.deepest.is_some(), "the lever swung past the stop hits it either way");
     }
 
     /// The first pair that hits decides its check: what the check reports is

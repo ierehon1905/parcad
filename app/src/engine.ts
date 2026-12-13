@@ -435,7 +435,7 @@ function measuringLabel(pending: S.Pending): string {
     case "between_bodies":
       return `measuring body pairs, ${pending.done} of ${pending.of}`;
     case "checks":
-      return "running the part's checks";
+      return pending.of === undefined ? "running the part's checks" : `running the part's checks, ${pending.done} of ${pending.of} motion pairs`;
     case "print_check":
       return "running the print check";
   }

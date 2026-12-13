@@ -624,6 +624,7 @@ pub fn probe(
         holes: false,
         motions: Vec::new(),
         mechanism: None,
+        motions_within: None,
     };
     let answer = perceive(doc, &spec, budget)?;
 
@@ -1227,17 +1228,20 @@ pub fn evaluate_naming(doc: &Doc, budget: Option<Duration>, bodies: &[String], m
 fn judged(doc: &Doc, built: &Built, budget: Option<Duration>) -> Result<Evaluated, String> {
     let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
     let pairs = pending_pairs(&built.success);
-    let checks = match pairs {
-        None => judged_checks(doc, built, &evaluated.snapshot, budget)?,
-        Some(_) => None,
+    let (checks, waiting) = match pairs {
+        None => match judged_checks(doc, built, &evaluated.snapshot, budget, MotionTime::of_call(budget))? {
+            Some(ChecksNow::Judged(report)) => (Some(report), None),
+            Some(ChecksNow::Waiting(pending)) => (None, Some(pending)),
+            None => (None, None),
+        },
+        Some(_) => (None, (!doc.checks.is_empty()).then(parcad_evaluation::Pending::checks)),
     };
     let print_check = judged_print_check(doc, built, &evaluated.snapshot, budget)?;
     let snapshot = &mut evaluated.snapshot;
     snapshot.verdicts.checks = checks;
     snapshot.verdicts.brief = brief_of(doc, snapshot);
     snapshot.verdicts.print_check = print_check;
-    let checks_wait = pairs.is_some() && !doc.checks.is_empty();
-    evaluated.measuring = pairs.into_iter().chain(checks_wait.then(parcad_evaluation::Pending::checks)).collect();
+    evaluated.measuring = pairs.into_iter().chain(waiting).collect();
     Ok(evaluated)
 }
 
@@ -1305,14 +1309,29 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
         pairs = pending_pairs(&built.success);
     }
     let mut snapshot = parcad_evaluation::snapshot(doc, &built.success, built.wall_ms, built.reused)?;
+    let mut waiting = None;
     if !stepped {
         if !doc.checks.is_empty() && cached_checks(&built.key).is_none() {
-            judged_checks(doc, &built, &snapshot, None)?;
+            if let Some(ChecksNow::Waiting(pending)) = judged_checks(doc, &built, &snapshot, None, MotionTime::for_window())? {
+                if let Some(seconds) = pending.needs_more_than_s {
+                    return Err(format!(
+                        "the part's checks were not judged: one motion pair takes longer than {seconds} s, the most \
+                         this host gives a request, and is swept from its start each time. Narrow that motion's \
+                         range, or turn or slide a simpler body for the check"
+                    ));
+                }
+                waiting = Some(pending);
+            }
         } else {
             judged_print_check(doc, &built, &snapshot, None)?;
         }
     }
-    let measuring = with_known_verdicts(doc, &built, &mut snapshot, pairs);
+    let mut measuring = with_known_verdicts(doc, &built, &mut snapshot, pairs);
+    if let Some(waiting) = waiting {
+        if let Some(checks) = measuring.iter_mut().find(|pending| pending.field == "checks") {
+            *checks = waiting;
+        }
+    }
     Ok(Measuring { snapshot, measuring, ms: t0.elapsed().as_millis() as u64 })
 }
 
@@ -1367,43 +1386,92 @@ fn thickness_sweep(doc: &Doc, budget: Option<Duration>, min: f64, samples: usize
         .ok_or_else(|| "the kernel measured no thickness for the wall check".to_string())
 }
 
+/// The author's checks on a build: judged, or waiting on motion pairs a
+/// request's time left, which the next request sweeps.
+enum ChecksNow {
+    Judged(parcad_evaluation::checks::ChecksReport),
+    Waiting(parcad_evaluation::Pending),
+}
+
+/// How long a request of motion pairs has: pairs started until `soft`, the
+/// first not yet in until nine tenths of `timeout`, when the host stops the
+/// worker; so the worker answers first, keeping what it swept.
+struct MotionTime {
+    timeout: Duration,
+    soft: Duration,
+}
+
+/// The share of a call's kernel time its motion pairs may start in.
+const MOTIONS_SHARE: f64 = 0.75;
+/// How long a window's step of motion pairs is, between two status lines.
+const MOTIONS_SLICE: Duration = Duration::from_secs(2);
+
+impl MotionTime {
+    /// A tool call's: the time it asked for, or the host's default.
+    fn of_call(budget: Option<Duration>) -> Self {
+        let timeout = budget.unwrap_or_else(|| kernel_options().timeout);
+        Self { timeout, soft: timeout.mul_f64(MOTIONS_SHARE) }
+    }
+
+    /// A window's step: short, so its status moves, and the most this host
+    /// gives a request for the one pair it always finishes.
+    fn for_window() -> Self {
+        Self { timeout: tenant::current().limits.kernel_timeout_max, soft: MOTIONS_SLICE }
+    }
+
+    fn within(&self) -> parcad_occt::protocol::MotionsWithin {
+        parcad_occt::protocol::MotionsWithin {
+            soft_ms: self.soft.as_millis() as u64,
+            hard_ms: self.timeout.mul_f64(0.9).as_millis() as u64,
+        }
+    }
+}
+
 /// The script's own checks on `built`, judged once per build and kept with
 /// it: the graph is the key and carries the checks, and a `wall` check is a
-/// sweep of the whole part. `None` when the script carries none.
+/// sweep of the whole part. Its motion pairs are swept within `time`, and
+/// kept by the worker when that runs out. `None` when the script carries none.
 fn judged_checks(
     doc: &Doc,
     built: &Built,
     snapshot: &EvaluationSnapshot,
     budget: Option<Duration>,
-) -> Result<Option<parcad_evaluation::checks::ChecksReport>, String> {
+    time: MotionTime,
+) -> Result<Option<ChecksNow>, String> {
     if doc.checks.is_empty() {
         return Ok(None);
     }
     if let Some(judged) = cached_checks(&built.key) {
-        return Ok(Some(judged));
+        return Ok(Some(ChecksNow::Judged(judged)));
     }
     let mut at_default = |min: f64| thickness_sweep(doc, budget, min, DEFAULT_THICKNESS_SAMPLES);
     let mut holes = || {
         let spec = parcad_occt::Perceive { holes: true, ..Default::default() };
         Ok(perceive(doc, &spec, budget)?.holes)
     };
-    let mut motions = |specs: &[parcad_occt::protocol::MotionSpec]| {
-        let spec = parcad_occt::Perceive { motions: specs.to_vec(), ..Default::default() };
-        Ok(perceive(doc, &spec, budget)?.motions)
+    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanism: Option<&parcad_occt::protocol::MechanismSpec>| {
+        let spec = parcad_occt::Perceive {
+            motions: specs.to_vec(),
+            mechanism: mechanism.cloned(),
+            motions_within: Some(time.within()),
+            ..Default::default()
+        };
+        let moved = perceive(doc, &spec, Some(time.timeout))?;
+        Ok(match moved.motions_left {
+            Some(left) => parcad_evaluation::checks::Moved::Waiting(left),
+            None => parcad_evaluation::checks::Moved::Measured { motions: moved.motions, mechanism: moved.mechanism },
+        })
     };
-    let mut mechanism = |spec: &parcad_occt::protocol::MechanismSpec| {
-        let spec = parcad_occt::Perceive { mechanism: Some(spec.clone()), ..Default::default() };
-        Ok(perceive(doc, &spec, budget)?.mechanism)
-    };
-    let measures = parcad_evaluation::checks::Measures {
-        wall: &mut at_default,
-        holes: &mut holes,
-        motions: &mut motions,
-        mechanism: &mut mechanism,
-    };
-    let judged = parcad_evaluation::checks::judge(doc, snapshot, measures)?;
-    keep_checks(&built.key, &judged);
-    Ok(Some(judged))
+    let measures = parcad_evaluation::checks::Measures { wall: &mut at_default, holes: &mut holes, moving: &mut moving };
+    match parcad_evaluation::checks::judge(doc, snapshot, measures)? {
+        parcad_evaluation::checks::Judged::Done(judged) => {
+            keep_checks(&built.key, &judged);
+            Ok(Some(ChecksNow::Judged(judged)))
+        }
+        parcad_evaluation::checks::Judged::Waiting(left) => {
+            Ok(Some(ChecksNow::Waiting(parcad_evaluation::Pending::motion_pairs(left, time.timeout.as_secs()))))
+        }
+    }
 }
 
 /// The brief is in every solid reply whether the script carries one or not:
@@ -1592,6 +1660,22 @@ impl Door {
         let waiting = |field: &str| self.measuring.iter().any(|pending| pending.field == field);
         if !waiting("checks") && !waiting("print_check") {
             return None;
+        }
+        let motions = self.measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some());
+        if let Some(motions) = motions {
+            let (done, of) = (motions.done.unwrap_or(0), motions.of.unwrap_or(0));
+            return Some(match motions.needs_more_than_s {
+                Some(seconds) => format!(
+                    "{action} refused: the part's own checks are not judged yet: {done} of the {of} motion pairs they \
+                     sweep are in, and the next takes longer than this call's {seconds} s. Build the part with \
+                     evaluate_part and a larger timeout_s, then call {action} again."
+                ),
+                None => format!(
+                    "{action} refused: the part's own checks are not judged yet: {done} of the {of} motion pairs they \
+                     sweep were in within this call's time. Call {action} again with the same arguments: each call \
+                     sweeps more pairs and keeps them, and the checks are judged once every pair is in."
+                ),
+            });
         }
         let pairs = self.measuring.iter().find(|pending| pending.field == "between_bodies");
         let so_far = match pairs.and_then(|p| p.done.zip(p.of)) {

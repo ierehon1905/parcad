@@ -11,8 +11,8 @@ use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
     breadcrumb, deflection_refused, edge_curve, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
-    FaceSummary, FitReport, MechanismMeasure, MechanismSpec, MeshFor, MotionMeasure, MotionSpec, Overhang, Pairs, PairsFitted,
-    Request, Response, Success, SurfaceMeasure,
+    FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request, Response,
+    Success, SurfaceMeasure,
     TargetPreview, Timings, Topology, WallRange,
 };
 use opencascade::primitives::Shape;
@@ -352,7 +352,13 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         let answer = perceive::perceive(&bodies, spec).and_then(|mut answer| {
             if !spec.motions.is_empty() || spec.mechanism.is_some() {
                 breadcrumb("moving the bodies through their ranges");
-                (answer.motions, answer.mechanism) = cache.measures.motions(&part, &spec.motions, spec.mechanism.as_ref())?;
+                let within = spec.motions_within.map(|within| motion::Within::of(arrived, within));
+                match cache.measures.motions(&part, &spec.motions, spec.mechanism.as_ref(), within)? {
+                    (motion::Folded::Measured(motions, mechanism), _) => (answer.motions, answer.mechanism) = (motions, mechanism),
+                    (motion::Folded::Waiting { swept, of }, finished) => {
+                        answer.motions_left = Some(MotionsLeft { swept, of, stalled: !finished });
+                    }
+                }
             }
             Ok(answer)
         });
@@ -1024,6 +1030,12 @@ pub struct MeasureCache {
     /// Each pair a motion check is folded from, under what else it read and
     /// the two bodies' keys: see [`motion::Pair`].
     sweeps: HashMap<(String, String, String), KeptSweep>,
+    /// What each unit took the last time it was swept, by what it reads
+    /// besides the shapes: the order the next request starts them in.
+    took: HashMap<String, (u64, u64)>,
+    /// Each body as a motion sweep reads it, meshed afresh on a copy: under
+    /// the body's name and build key, for the shape it was copied from.
+    drawn: HashMap<(String, String), KeptDrawn>,
     generation: u64,
     #[cfg(test)]
     measured: Vec<Option<String>>,
@@ -1060,6 +1072,13 @@ type Fitted = (FitReport, Option<crate::press_fit::Seat>);
 struct KeptSweep {
     shapes: [Shape; 2],
     swept: motion::Swept,
+    used: u64,
+}
+
+/// A body meshed afresh for motion sweeps, and the shape it was copied from.
+struct KeptDrawn {
+    shape: Shape,
+    copy: Shape,
     used: u64,
 }
 
@@ -1221,24 +1240,36 @@ impl MeasureCache {
 
     /// Every motion check in `specs` and every check of `mechanism`
     /// measured, each folded from its pairs: a pair swept before on these
-    /// very shapes is read back, and the rest are swept, side by side, and kept.
+    /// very shapes is read back, and the rest are swept, side by side, within
+    /// `within`, and kept. Then whether this request finished any pair.
     fn motions(
         &mut self,
         part: &backend::BuiltPart,
         specs: &[MotionSpec],
         mechanism: Option<&MechanismSpec>,
-    ) -> anyhow::Result<(Vec<MotionMeasure>, Vec<MechanismMeasure>)> {
-        let pairs = motion::pairs(specs, mechanism);
+        within: Option<motion::Within>,
+    ) -> anyhow::Result<(motion::Folded, bool)> {
+        let pairs = motion::pairs(part, specs, mechanism);
+        let contexts: Vec<String> = pairs.iter().map(motion::Pair::context).collect();
         let body = |name: &str| part.bodies.iter().zip(&part.keys).find(|(body, _)| body.name == name).map(|(body, key)| (&body.shape, key));
         let held: Vec<Option<((String, String, String), [&Shape; 2])>> = pairs
             .iter()
-            .map(|pair| {
+            .zip(&contexts)
+            .map(|(pair, context)| {
                 let [first, second] = pair.bodies().map(body);
                 let ((a, Some(a_key)), (b, Some(b_key))) = (first?, second?) else { return None };
-                Some(((pair.context(), a_key.clone(), b_key.clone()), [a, b]))
+                Some(((context.clone(), a_key.clone(), b_key.clone()), [a, b]))
             })
             .collect();
         let generation = self.generation;
+        let took: Vec<Option<u64>> = contexts
+            .iter()
+            .map(|context| {
+                let (ms, used) = self.took.get_mut(context)?;
+                *used = generation;
+                Some(*ms)
+            })
+            .collect();
         let kept: Vec<Option<motion::Swept>> = held
             .iter()
             .map(|held| {
@@ -1255,13 +1286,31 @@ impl MeasureCache {
         {
             self.swept += fresh.iter().filter(|fresh| **fresh).count();
         }
-        let swept = motion::sweep(part, &pairs, kept);
-        for ((swept, held), fresh) in swept.iter().zip(held).zip(fresh) {
-            if let (Ok(swept), Some((key, [a, b])), true) = (swept, held, fresh) {
-                self.sweeps.insert(key, KeptSweep { shapes: [a.clone(), b.clone()], swept: swept.clone(), used: generation });
+        let mut drawn: HashMap<String, Shape> = HashMap::new();
+        for (body, key) in part.bodies.iter().zip(&part.keys) {
+            let Some(kept) = key.as_ref().and_then(|key| self.drawn.get_mut(&(body.name.clone(), key.clone()))) else { continue };
+            if kept.shape.is_same(&body.shape) {
+                kept.used = generation;
+                drawn.insert(body.name.clone(), kept.copy.clone());
             }
         }
-        motion::fold(specs, mechanism, swept)
+        let swept = motion::sweep(part, &pairs, kept, &took, within, &mut drawn);
+        for (body, key) in part.bodies.iter().zip(&part.keys) {
+            if let (Some(key), Some(copy)) = (key, drawn.remove(&body.name)) {
+                self.drawn.insert((body.name.clone(), key.clone()), KeptDrawn { shape: body.shape.clone(), copy, used: generation });
+            }
+        }
+        let mut finished = false;
+        for (((swept, held), fresh), context) in swept.iter().zip(held).zip(fresh).zip(contexts) {
+            if let (Ok(swept), true) = (swept, fresh) {
+                finished = true;
+                self.took.insert(context, (swept.ms(), generation));
+                if let Some((key, [a, b])) = held {
+                    self.sweeps.insert(key, KeptSweep { shapes: [a.clone(), b.clone()], swept: swept.clone(), used: generation });
+                }
+            }
+        }
+        Ok((motion::fold(specs, mechanism, &pairs, swept)?, finished))
     }
 
     /// One evaluate older: what two have not asked for is gone.
@@ -1271,6 +1320,8 @@ impl MeasureCache {
         self.bodies.retain(|_, kept| generation - kept.used <= 2);
         self.pairs.retain(|_, kept| generation - kept.used <= 2);
         self.sweeps.retain(|_, kept| generation - kept.used <= 2);
+        self.took.retain(|_, (_, used)| generation - *used <= 2);
+        self.drawn.retain(|_, kept| generation - kept.used <= 2);
     }
 }
 
@@ -1539,18 +1590,45 @@ mod tests {
 
     /// What a worker holding `cache` answers when asked to turn the flap past the posts.
     fn turned(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
+        turned_within(doc, cache, serde_json::Value::Null)
+    }
+
+    /// [`turned`], the motion pairs swept `within` that much time.
+    fn turned_within(doc: &serde_json::Value, cache: &mut BuildCache, within: serde_json::Value) -> serde_json::Value {
         let request: Request = serde_json::from_value(serde_json::json!({
             "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null,
             "perceive": {"motions": [{
                 "body": "flap", "against": ["a", "b", "c"],
                 "motion": {"kind": "turn", "axis": [0, 0, 1], "at": [0, 0, 0], "degrees": [0, 90]},
                 "reading": {"kind": "clear", "at_least_mm": 0.3},
-            }]},
+            }], "motions_within": within},
         }))
         .unwrap();
         let reply = serde_json::to_value(run(request, cache)).unwrap();
         assert_eq!(reply["status"], "perceived", "{reply}");
         reply
+    }
+
+    /// Out of time, a motion check answers what it is still to sweep and
+    /// keeps what it swept: with no time even for its first pair it says so
+    /// and keeps nothing, and given time for that one alone it finishes one
+    /// pair a request, and the last request's answer is the one a single
+    /// request with no deadline gives.
+    #[test]
+    fn a_motion_check_out_of_time_carries_on_in_the_next_request() {
+        let doc = flap_and_posts(-20.0);
+        let mut cache = BuildCache::default();
+        let none = turned_within(&doc, &mut cache, serde_json::json!({"soft_ms": 0, "hard_ms": 0}));
+        assert_eq!(none["motions_left"], serde_json::json!({"swept": 0, "of": 3, "stalled": true}));
+        let one_each = serde_json::json!({"soft_ms": 0, "hard_ms": 600_000});
+        for swept in 1..=2 {
+            let partly = turned_within(&doc, &mut cache, one_each.clone());
+            assert_eq!(partly["motions_left"], serde_json::json!({"swept": swept, "of": 3, "stalled": false}));
+            assert!(partly.get("motions").is_none(), "no check is answered before every pair is in");
+        }
+        let last = turned_within(&doc, &mut cache, one_each);
+        assert!(last.get("motions_left").is_none(), "{last}");
+        assert_eq!(last, turned(&doc, &mut BuildCache::default()));
     }
 
     /// A motion check is kept pair by pair: asked again, nothing is swept;

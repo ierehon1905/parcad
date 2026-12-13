@@ -2477,12 +2477,14 @@ thread's reply:
   additions of the same numbers.
 - **What the sweep asked for twice.** It described every face and bounded the
   body again; both are now read from the measurement kept for that shape.
-- **A motion check, by pair** (2026-12-13). A `turns` or `slides` check is its
-  moving body against each body it names, each pair with a budget of its own:
-  `CERTIFY_BUDGET` was charged across every body a check named, so whether the
-  last was proven depended on what the ones before it cost. A 56-body
-  controller's edit to one key went from 152 s to 2.5 s, every reply the old
-  one; docs/ARCHITECTURE.md, "One worker serves many requests".
+- **A motion check, by unit** (2026-12-13). A `turns` or `slides` check is its
+  moving body against each body it names, a long pair in spans of its range,
+  each unit with a budget of its own: `CERTIFY_BUDGET` was charged across
+  every body a check named, so whether the last was proven depended on what
+  the ones before it cost. Its pieces come from a mesh made for the sweep on a
+  copy: read off the body's own, they followed whatever a window or export
+  had meshed it at, and a tool call and the corpus located one bite 0.1°
+  apart. docs/ARCHITECTURE.md, "One worker serves many requests".
 
 Two rules follow, and breaking either changes replies in the last digits
 rather than failing: nothing a result depends on may cross the unit that is

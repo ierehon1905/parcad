@@ -385,7 +385,7 @@ export interface Evaluated {
 export interface Pending {
   /** `volume_mm3` also stands for the area, the centroid, the tag extents and the brief. */
   field: "volume_mm3" | "between_bodies" | "checks" | "print_check";
-  /** Body pairs measured so far, of `of`. */
+  /** Body pairs measured so far, of `of`; for `checks`, the motion pairs swept. */
   done?: number;
   of?: number;
 }
