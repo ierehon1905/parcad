@@ -13,6 +13,9 @@
  *   ends. It reports area and free edges instead of a volume; booleans,
  *   fillets, wall thickness and STL refuse it until `.thicken(t)` makes it a
  *   solid. See `surfaceLoft`.
+ * - A large part may keep shared code in files beside `part.js`: `export` it
+ *   from `lib.js`, then `import { slab } from "./lib.js"` in part.js. A file
+ *   imports only files below it, never one that imports it back.
  *
  *     const hole = cylinder(3, 40);
  *     return box(60, 30, 6).cut(hole.at(20, 0, 0), hole.at(-20, 0, 0));

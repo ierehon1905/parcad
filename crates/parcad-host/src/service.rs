@@ -2716,7 +2716,9 @@ pub fn outline(name: &str, budget: usize) -> Result<Vec<FileOutline>, String> {
                 let names = if is_module { syntax.exports } else { syntax.declarations };
                 outline.unlisted = names.len();
                 for declared in names {
-                    let rank = u8::from(declared.kind != "function" && declared.kind != "class");
+                    // A function first, written as one or as an arrow kept in a const.
+                    let callable = declared.kind == "function" || declared.kind == "class" || declared.signature.starts_with(&format!("{}(", declared.name));
+                    let rank = u8::from(!callable);
                     let doc = declared.doc.map(|doc| format!(" {doc}")).unwrap_or_default();
                     entries.push((rank, index, declared.line, format!("{} :{}{doc}", declared.signature, declared.line)));
                 }
@@ -2725,15 +2727,32 @@ pub fn outline(name: &str, budget: usize) -> Result<Vec<FileOutline>, String> {
         }
         outlines.push(outline);
     }
-    entries.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+    // Each file in turn, its functions before its constants, so a short
+    // budget still names something of every file rather than all of the first.
+    entries.sort_by(|a, b| (a.1, a.0, a.2).cmp(&(b.1, b.0, b.2)));
+    let mut queues: Vec<std::collections::VecDeque<(u8, usize, u32, String)>> = vec![Default::default(); outlines.len()];
+    for entry in entries {
+        queues[entry.1].push_back(entry);
+    }
     let mut spent = 0;
     let mut kept: Vec<(usize, u32, String)> = Vec::new();
-    for (_, index, line, entry) in entries {
-        if spent + entry.len() > budget {
-            continue;
+    loop {
+        let mut took = false;
+        for queue in &mut queues {
+            let Some((_, index, line, entry)) = queue.pop_front() else { continue };
+            took = true;
+            // Quoted and separated in the reply, and escaped where it is not ASCII.
+            let cost = serde_json::to_string(&entry).map_or(entry.len(), |quoted| quoted.len()) + 1;
+            if spent + cost > budget {
+                queue.clear();
+                continue;
+            }
+            spent += cost;
+            kept.push((index, line, entry));
         }
-        spent += entry.len() + 4;
-        kept.push((index, line, entry));
+        if !took {
+            break;
+        }
     }
     kept.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     for (index, _, entry) in kept {

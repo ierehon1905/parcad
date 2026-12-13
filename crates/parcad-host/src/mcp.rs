@@ -2656,7 +2656,7 @@ fn built_door_with(
 
 /// The most a read_project reply carries of a file's text, and of an outline's names.
 const READ_CHARS: usize = 12_000;
-const OUTLINE_CHARS: usize = 5_000;
+const OUTLINE_CHARS: usize = 3_500;
 
 /// read_project's reply: the file asked for, whole or the lines that fit, and
 /// for a project in several files the outline that says what else is there.
@@ -2681,7 +2681,8 @@ fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
     } else {
         Vec::new()
     };
-    let room = READ_CHARS.saturating_sub(serde_json::to_string(&outline).map_or(0, |o| o.len())).max(2_000);
+    // The note, the name and the keys around the text take the rest.
+    let room = READ_CHARS.saturating_sub(serde_json::to_string(&outline).map_or(0, |o| o.len()) + 800).max(2_000);
     let shown_file = (file != "part.js").then(|| file.clone());
     let reply = |script: Option<String>, lines: Option<[usize; 2]>, note: Option<String>, outline: Vec<service::FileOutline>| Project {
         name: name.clone(),

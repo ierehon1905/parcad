@@ -364,9 +364,9 @@ function valueSignature(source: string, name: string, value: Node | null | undef
   return text.length <= 40 ? `${name} = ${text}` : name;
 }
 
-/** The first sentence of a comment, without its markers. */
+/** The first sentence of a comment, without its markers or a banner's rule. */
 function sentence(text: string): string | undefined {
-  const plain = squeeze(text.replace(/^\s*\*+/gm, " ").replace(/@\w+[\s\S]*/, ""));
+  const plain = squeeze(text.replace(/^\s*\*+/gm, " ").replace(/[=\-*#~_]{3,}/g, " ").replace(/@\w+[\s\S]*/, ""));
   if (!plain) return undefined;
   const end = plain.search(/[.!?](\s|$)/);
   const first = end >= 0 ? plain.slice(0, end + 1) : plain;
@@ -383,6 +383,9 @@ function docAbove(source: string, comments: Comment[], node: Node): string | und
     const comment = comments[k] as Located;
     if (comment.end > node.start) continue;
     if ((comment.loc?.end.line ?? 0) !== line) break;
+    // A comment after code on its line belongs to that code, not to what follows.
+    const lineStart = source.lastIndexOf("\n", comment.start - 1) + 1;
+    if (/\S/.test(source.slice(lineStart, comment.start))) break;
     // Only space between the comment and what it documents.
     if (/\S/.test(source.slice(comment.end, run.length ? (comments[k + 1] as Located).start : node.start))) break;
     run.unshift(comment.value);
