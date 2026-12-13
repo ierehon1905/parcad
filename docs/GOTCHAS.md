@@ -2477,13 +2477,21 @@ thread's reply:
   additions of the same numbers.
 - **What the sweep asked for twice.** It described every face and bounded the
   body again; both are now read from the measurement kept for that shape.
+- **A motion check, by pair** (2026-12-13). A `turns` or `slides` check is its
+  moving body against each body it names, each pair with a budget of its own:
+  `CERTIFY_BUDGET` was charged across every body a check named, so whether the
+  last was proven depended on what the ones before it cost. A 56-body
+  controller's edit to one key went from 152 s to 2.5 s, every reply the old
+  one; docs/ARCHITECTURE.md, "One worker serves many requests".
 
 Two rules follow, and breaking either changes replies in the last digits
 rather than failing: nothing a result depends on may cross the unit that is
 handed to a thread (a guess shared between faces would depend on which thread
 got there first), and a reduction combines in the order one thread would, never
 in the order threads finish. The shape under all of it is only read, which
-OCCT's own parallel booleans and mesher rely on as well.
+OCCT's own parallel booleans and mesher rely on as well — except by a boolean
+run in a unit, which may widen the tolerances of what it is given in place: a
+motion pair's depth reading works on `Shape::private_copy`s of its own.
 
 Measured through `/api/evaluate` on fourteen cores, medians of three, before
 and after interleaved; "drawn" is the window's first reply (`measure_later`)

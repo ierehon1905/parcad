@@ -6,11 +6,13 @@
 
 use parcad_core::graph::Material;
 use crate::backend::{self, BuildCache};
+use crate::motion;
 use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
     breadcrumb, deflection_refused, edge_curve, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
-    FaceSummary, FitReport, MeshFor, Overhang, Pairs, PairsFitted, Request, Response, Success, SurfaceMeasure,
+    FaceSummary, FitReport, MechanismMeasure, MechanismSpec, MeshFor, MotionMeasure, MotionSpec, Overhang, Pairs, PairsFitted,
+    Request, Response, Success, SurfaceMeasure,
     TargetPreview, Timings, Topology, WallRange,
 };
 use opencascade::primitives::Shape;
@@ -348,13 +350,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             cache.measures.lend(body, key);
         }
         let answer = perceive::perceive(&bodies, spec).and_then(|mut answer| {
-            if !spec.motions.is_empty() {
-                breadcrumb("moving a body through its range");
-                answer.motions = crate::motion::measure(&part, &spec.motions)?;
-            }
-            if let Some(mechanism) = &spec.mechanism {
-                breadcrumb("driving the mechanism through its range");
-                answer.mechanism = crate::motion::measure_mechanism(&part, mechanism)?;
+            if !spec.motions.is_empty() || spec.mechanism.is_some() {
+                breadcrumb("moving the bodies through their ranges");
+                (answer.motions, answer.mechanism) = cache.measures.motions(&part, &spec.motions, spec.mechanism.as_ref())?;
             }
             Ok(answer)
         });
@@ -1023,11 +1021,16 @@ impl Measured {
 pub struct MeasureCache {
     bodies: HashMap<(Option<String>, String), KeptBody>,
     pairs: HashMap<(String, String), KeptPair>,
+    /// Each pair a motion check is folded from, under what else it read and
+    /// the two bodies' keys: see [`motion::Pair`].
+    sweeps: HashMap<(String, String, String), KeptSweep>,
     generation: u64,
     #[cfg(test)]
     measured: Vec<Option<String>>,
     #[cfg(test)]
     fitted: usize,
+    #[cfg(test)]
+    swept: usize,
 }
 
 struct KeptBody {
@@ -1052,6 +1055,13 @@ struct OverhangAsk {
 
 /// A pair's fit, and its press-fit seat where it has one.
 type Fitted = (FitReport, Option<crate::press_fit::Seat>);
+
+/// A motion pair's sweep, on the two shapes it was swept on.
+struct KeptSweep {
+    shapes: [Shape; 2],
+    swept: motion::Swept,
+    used: u64,
+}
 
 /// A pair's bound and its fit, each once something has asked for it.
 struct KeptPair {
@@ -1209,12 +1219,58 @@ impl MeasureCache {
         Ok(outline)
     }
 
+    /// Every motion check in `specs` and every check of `mechanism`
+    /// measured, each folded from its pairs: a pair swept before on these
+    /// very shapes is read back, and the rest are swept, side by side, and kept.
+    fn motions(
+        &mut self,
+        part: &backend::BuiltPart,
+        specs: &[MotionSpec],
+        mechanism: Option<&MechanismSpec>,
+    ) -> anyhow::Result<(Vec<MotionMeasure>, Vec<MechanismMeasure>)> {
+        let pairs = motion::pairs(specs, mechanism);
+        let body = |name: &str| part.bodies.iter().zip(&part.keys).find(|(body, _)| body.name == name).map(|(body, key)| (&body.shape, key));
+        let held: Vec<Option<((String, String, String), [&Shape; 2])>> = pairs
+            .iter()
+            .map(|pair| {
+                let [first, second] = pair.bodies().map(body);
+                let ((a, Some(a_key)), (b, Some(b_key))) = (first?, second?) else { return None };
+                Some(((pair.context(), a_key.clone(), b_key.clone()), [a, b]))
+            })
+            .collect();
+        let generation = self.generation;
+        let kept: Vec<Option<motion::Swept>> = held
+            .iter()
+            .map(|held| {
+                let (key, [a, b]) = held.as_ref()?;
+                let kept = self.sweeps.get_mut(key)?;
+                (kept.shapes[0].is_same(a) && kept.shapes[1].is_same(b)).then(|| {
+                    kept.used = generation;
+                    kept.swept.clone()
+                })
+            })
+            .collect();
+        let fresh: Vec<bool> = kept.iter().map(Option::is_none).collect();
+        #[cfg(test)]
+        {
+            self.swept += fresh.iter().filter(|fresh| **fresh).count();
+        }
+        let swept = motion::sweep(part, &pairs, kept);
+        for ((swept, held), fresh) in swept.iter().zip(held).zip(fresh) {
+            if let (Ok(swept), Some((key, [a, b])), true) = (swept, held, fresh) {
+                self.sweeps.insert(key, KeptSweep { shapes: [a.clone(), b.clone()], swept: swept.clone(), used: generation });
+            }
+        }
+        motion::fold(specs, mechanism, swept)
+    }
+
     /// One evaluate older: what two have not asked for is gone.
     fn age(&mut self) {
         self.generation += 1;
         let generation = self.generation;
         self.bodies.retain(|_, kept| generation - kept.used <= 2);
         self.pairs.retain(|_, kept| generation - kept.used <= 2);
+        self.sweeps.retain(|_, kept| generation - kept.used <= 2);
     }
 }
 
@@ -1459,6 +1515,57 @@ mod tests {
         assert_eq!(cache.measures.measured[3..], [Some("peg".to_owned())]);
         assert_eq!(cache.measures.fitted, 5, "block-peg and peg-plate, not block-plate");
         assert_eq!(warm, fresh(&edited));
+    }
+
+    /// A flap that turns a quarter about z, beside three posts it must clear;
+    /// the third stands `post_x` along x.
+    fn flap_and_posts(post_x: f64) -> serde_json::Value {
+        let mut nodes = Vec::new();
+        let mut bodies = Vec::new();
+        let post = [4.0, 4.0, 10.0];
+        for (name, size, at) in [
+            ("flap", [10.0, 2.0, 10.0], [5.0, 0.0, 5.0]),
+            ("a", post, [20.0, 0.0, 5.0]),
+            ("b", post, [0.0, 20.0, 5.0]),
+            ("c", post, [post_x, 0.0, 5.0]),
+        ] {
+            nodes.push(serde_json::json!({"op":"cuboid","size":{"x":size[0],"y":size[1],"z":size[2]}}));
+            nodes.push(serde_json::json!({"op":"translate","child":nodes.len() - 1,"by":{"x":at[0],"y":at[1],"z":at[2]}}));
+            bodies.push(serde_json::json!({"name":name,"child":nodes.len() - 1}));
+        }
+        nodes.push(serde_json::json!({"op":"bodies","bodies":bodies}));
+        serde_json::json!({"units":"mm","root":nodes.len() - 1,"nodes":nodes})
+    }
+
+    /// What a worker holding `cache` answers when asked to turn the flap past the posts.
+    fn turned(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null,
+            "perceive": {"motions": [{
+                "body": "flap", "against": ["a", "b", "c"],
+                "motion": {"kind": "turn", "axis": [0, 0, 1], "at": [0, 0, 0], "degrees": [0, 90]},
+                "reading": {"kind": "clear", "at_least_mm": 0.3},
+            }]},
+        }))
+        .unwrap();
+        let reply = serde_json::to_value(run(request, cache)).unwrap();
+        assert_eq!(reply["status"], "perceived", "{reply}");
+        reply
+    }
+
+    /// A motion check is kept pair by pair: asked again, nothing is swept;
+    /// after one post moves, only the pair with that post is, and the answer
+    /// is the one a worker that never saw the part gives.
+    #[test]
+    fn a_motion_check_is_swept_again_only_for_the_body_that_changed() {
+        let mut cache = BuildCache::default();
+        let first = turned(&flap_and_posts(-20.0), &mut cache);
+        assert_eq!(cache.measures.swept, 3);
+        assert_eq!(turned(&flap_and_posts(-20.0), &mut cache), first);
+        assert_eq!(cache.measures.swept, 3, "every pair kept");
+        let moved = turned(&flap_and_posts(-22.0), &mut cache);
+        assert_eq!(cache.measures.swept, 4, "the flap against post c, and no other");
+        assert_eq!(moved, turned(&flap_and_posts(-22.0), &mut BuildCache::default()));
     }
 
     /// Nodes inserted ahead of the part renumber it: the kept measurement

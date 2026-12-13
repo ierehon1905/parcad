@@ -1358,6 +1358,14 @@ inline std::unique_ptr<TopoDS_Shape> parcad_bare_copy(const TopoDS_Shape &shape)
   return std::make_unique<TopoDS_Shape>(copy.Shape());
 }
 
+// PARCAD: the shape's topology and mesh copied, its geometry shared: what an
+// algorithm writes on the topology in place, a boolean's widened tolerances
+// among it, lands on the copy, and the shape stays as other threads read it.
+inline std::unique_ptr<TopoDS_Shape> parcad_private_copy(const TopoDS_Shape &shape) {
+  BRepBuilderAPI_Copy copy(shape, /*copyGeom*/ false, /*copyMesh*/ true);
+  return std::make_unique<TopoDS_Shape>(copy.Shape());
+}
+
 // PARCAD: drop every face's triangulation and every edge's polygons, so the
 // next mesh starts from nothing.
 inline void parcad_clear_mesh(const TopoDS_Shape &shape) { BRepTools::Clean(shape); }

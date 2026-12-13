@@ -1391,14 +1391,20 @@ evaluate_part` with `timeout_s: 600`:
   assembly is hidden whole by the client; Sonnet made up to 32 `evaluate_part`
   calls in a trial, most of them to read the script by making it throw.
 
+**Landed:** a motion check is its pairs, each kept under its two bodies'
+build keys and swept side by side on copies of its own (docs/ARCHITECTURE.md,
+"One worker serves many requests"). The 120
+checks that are not motions were 0.9 s and already read kept pairs; the 22
+motions were 151 s. The key edit went from 152 s to 2.5 s, cold from 180 s to
+110 s, every reply byte for byte the old one.
+
 **Left, in the order they would pay.**
-1. *A check judged again only when what it names changed, and the rest side
-   by side.* Each check names its bodies and its motion; its verdict keyed on
-   those bodies' built subtrees and the motion is the same verdict, so the key
-   edit above re-judges the 8 of 142 checks that name that key and keeps the
-   others. What is left is independent: spread over the worker pool
-   instead of one worker in turn. `judged_checks` in `service.rs`, beside
-   `MeasureCache`.
+1. *One pair's sweep is the floor now.* Cold, the controller waits on the
+   rotor's full turn inside the shell, 55 s alone, after a 27 s build that
+   is itself past the 20 s default. A pair is certified over its whole range
+   on one thread; its range split into spans certified side by side, or
+   pieces proven by footprint before any is posed, is `motion.rs`'s own
+   algorithm and wants the same before-and-after proof.
 2. *Modules in a project.* A `lib.js` beside `part.js`, read with plain
    `import { mkSlab } from "./lib.js"`, which every other code-CAD has in
    some form (OpenSCAD's `use`, JSCAD's `require`, KCL's `import`, Python's in

@@ -209,6 +209,14 @@ impl Shape {
         boxed(ffi::parcad_bare_copy(&self.inner))
     }
 
+    /// The same faces in the same order, on the same surfaces, with a copy of
+    /// the mesh: what an algorithm changes in place on the topology — a
+    /// boolean widens tolerances there — stays on the copy, so a thread
+    /// working on one leaves this shape as every other thread reads it.
+    pub fn private_copy(&self) -> Result<Shape, String> {
+        boxed(ffi::parcad_private_copy(&self.inner))
+    }
+
     /// Drop the triangulation, so the next mesh is made from nothing.
     pub fn clear_mesh(&self) {
         ffi::parcad_clear_mesh(&self.inner);
@@ -395,6 +403,7 @@ pub(crate) mod ffi {
         fn parcad_mesh(shape: &TopoDS_Shape, params: &[f64]) -> Result<bool>;
         fn parcad_clear_mesh(shape: &TopoDS_Shape);
         fn parcad_bare_copy(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;
+        fn parcad_private_copy(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;
         fn parcad_polygon_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face) -> Result<Vec<f64>>;
         fn parcad_bend_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face, t: f64) -> Result<Vec<f64>>;
         fn parcad_free_edges(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;

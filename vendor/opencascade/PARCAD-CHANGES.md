@@ -805,6 +805,14 @@ a shape, now callable without meshing; `Shape::clear_mesh` is
 faces in the same order, so a mesh made on it at one deflection does not
 depend on, or change, the one the shape already carries — what parcad's
 thickness sweep plans its samples on.
+`Shape::private_copy` is the same copy with the mesh copied too: the faces in
+the same order, carrying the same triangles, on new topology. A boolean not
+run non-destructively (`BOPAlgo_Options::SetNonDestructive`, off in this
+wrapper) may widen the tolerances of the vertices and edges it is given, in
+place, as a fillet was measured to under "Self-intersection, orientation, and
+a treatment that leaves its input alone" above; so two threads measuring
+against one body each work on a copy of their own, and what one boolean writes
+is never what another thread reads.
 
 ## `Face::normals`, `FaceNormals`
 
