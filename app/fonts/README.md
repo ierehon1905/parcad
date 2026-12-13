@@ -41,3 +41,24 @@ thinnest stroke of the four — 0.49 mm at 4 mm capitals, against 0.35 for Inter
 is what a printed label needs: a stroke a 0.4 mm nozzle lays, and a counter
 that stays open. SemiBold rather than Bold keeps the counters of `e` and `a`
 open at small sizes.
+
+## A part's own font
+
+`text("…", 5, 1, { font: "Label.ttf" })` lays out a .ttf or .otf file in the
+part's own folder instead. `crates/parcad-font` reads it at run time, in Rust,
+into a table of the same shape — the same encoding, the same disk measuring
+each stroke, kerning read as opentype.js reads it — and
+`crates/parcad-font/tests/built_in.rs` holds it to `app/src/glyphs.ts` byte for
+byte on Overpass, so the two can never measure differently. A CFF font's cubics
+are marked `^` in a glyph line (two controls in a row) where TrueType's
+quadratic controls are `~`.
+
+`cubic-fixture.py` writes `eval/scripts/cubic-fixture.otf`: a few of
+Overpass's glyphs with every quadratic raised to the cubic of the same curve,
+for the tests and the `text-own-font` eval case. It is a modified copy under
+the same licence, with the copyright and the OFL in its name table and a name
+of its own, ParCAD Cubic Fixture.
+
+```bash
+python3 app/fonts/cubic-fixture.py
+```

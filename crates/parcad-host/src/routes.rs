@@ -127,9 +127,22 @@ pub fn save_project_preview(name: &str, request: &PreviewRequest) -> Result<Valu
 /// The script runs in `script`'s sandbox, not the webview: a part drawn in the
 /// background is one nobody chose to open, often one an agent wrote.
 pub fn build_project(name: &str) -> Result<service::Evaluated, String> {
-    let built = script::build(&projects::read(name)?)?;
+    let built = script::build_in(&projects::read(name)?, Some(name))?;
     let doc = service::parse_graph(built.graph.clone())?;
     service::evaluate_in_background(&doc).map_err(|e| built.locate(e))
+}
+
+/// A font file a part names, read into the glyph table its `text()` lays out:
+/// the window's and ParCAD web's half of the sandbox's `readFont`.
+#[derive(Deserialize)]
+pub struct FontRequest {
+    pub file: String,
+    pub characters: String,
+}
+
+pub fn read_font(name: &str, request: FontRequest) -> Result<Value, String> {
+    let read = crate::fonts::read(name, &request.file, &request.characters)?;
+    serde_json::to_value(read.table).map_err(|e| format!("encoding a font's table: {e}"))
 }
 
 pub fn push_session(request: SessionPush) -> session::Session {

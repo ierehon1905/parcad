@@ -16,6 +16,7 @@ default-members = [
     "crates/parcad-core",
     "crates/parcad-cli",
     "crates/parcad-eval",
+    "crates/parcad-font",
     "app/src-tauri",
 ]
 

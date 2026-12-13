@@ -21,6 +21,7 @@ pub mod edge;
 /// the page's filesystem is the page's own.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod editor_types;
+pub mod fonts;
 pub mod generative;
 pub mod limits;
 #[cfg(not(target_os = "emscripten"))]

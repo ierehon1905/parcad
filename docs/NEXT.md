@@ -1126,6 +1126,26 @@ plus a sphere.
 - *Held by* `eval/cases/text-*` and `svg-ellipse`, each against a closed form
   (a glyph's area, a word's advances and kerning, a rectangle through an
   annulus for the cylinder), and `eval/field/engrave-a-label.md`.
+- *A part's own font* (2026-12-13): `text("…", 5, 1, { font: "Label.ttf" })`
+  lays out a .ttf or .otf in the folder of the part laying it out — an
+  imported part's own. `crates/parcad-font` reads it in Rust with ttf-parser
+  (MIT/Apache) into the `glyphs.ts` table: on Overpass all 300 lines, metrics
+  and kerning come out byte for byte (`tests/built_in.rs`), the disk measure
+  included; a grid around each sample keeps the result exact and cut
+  Chalkduster's 10,000-point glyphs from 5.4 s to under one (Overpass's whole
+  table 1.1 → 0.33 s; Georgia, Caslon, Luminari 0.04–0.12 s for 19
+  characters). The host caches measured glyphs by the file's bytes; the sandbox
+  (`readFont`), the window and ParCAD web (`/api/font`) and `tools/run.ts`
+  (the `parcad-font` binary) all read through it, and a script's cached build
+  is keyed by its part and dropped when a font it read changes. A medallion in
+  Georgia Bold Italic and DIN Condensed built 20,835.706 mm³ and 391 faces in
+  the window, through `parcad call` and from `tools/run.ts`'s graph alike. CFF
+  cubics are `{ bezier }` entries; outlines that cross (Chalkduster, Bradley
+  Hand, variable fonts) are refused naming `fontTools.ttLib.removeOverlaps`.
+  Held by `text-own-font` (Overpass's `o` as cubics in
+  `eval/scripts/cubic-fixture.otf`: 56.418 mm³ and 127.687 mm², the quadratic
+  glyph's to the digit) and tests in `parcad-font`, `script.rs` and
+  `text.test.ts`.
 
 **Left, in order.**
 1. *The print check failed ordinary lettering* — fixed 2026-12-13. The field
@@ -1158,8 +1178,33 @@ plus a sphere.
    move the built shape on a hit (which `repeat` and `grid` gain from too,
    provided lineage moves with it), then a glyph as one prism with its
    counters as inner wires.
-6. *A second weight or an italic*, and `svgPath`'s thinnest stroke, which is
-   not measured; the print check reads raised outlines after the build.
+6. `svgPath`'s thinnest stroke, which is not measured; the print check reads
+   raised outlines after the build. (A second weight or an italic is a part's
+   own font now.)
+7. *A part's own font, the rest.* Each cubic is a face of its own (the fixture's
+   `o`: 21 faces against 4 as quadratics); a smooth run of cubics is one cubic
+   B-spline with double knots, spans in the ratio of the handles at each join,
+   as `glyphSection` already does for quadratics — measure the kernel time
+   before and after on a CFF word. ParCAD web reads a font in a tab's parts
+   but has no way to put one there yet: dropping a .ttf onto the window, into
+   the open part's folder, is the missing half (through ui-reference first);
+   a hosted account has no way to add one either. And no field case has put
+   "letter this in my font" to a model yet, so whether one finds `font` in
+   `text`'s entry is unmeasured.
+8. *A third kind of file beside part.js* (a STEP or an STL brought in). Fonts
+   are the second after `importPart`, and each kind repeats four pieces: a
+   route, a sandbox native, the window's fetch-and-rerun (`PartNotLoaded`,
+   `FontNotLoaded`) and a read the script cache records (`Reads`). Before a
+   third, fold them into one: `projects::font_path` becomes a file-in-part
+   resolver with the extension rule left to the caller, and `Reads` one list
+   of (kind, part, file, digest). A STEP or an STL does not take the font's
+   path, though: the script never needs its contents, so the DSL writes a
+   graph node naming the file and its digest (both caches then see a changed
+   file) and the worker reads it — OCCT reads STEP exactly; an STL is
+   triangles, a solid only once sewn, which wants refusal rules of its own.
+   The medallion's raised italic letters also fail the print check where two
+   of them meet at 52.6° — item 1 again, from a font that kerns letters into
+   each other.
 
 ## Integrations before launch — researched 2026-09-16
 

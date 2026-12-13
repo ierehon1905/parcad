@@ -9,9 +9,10 @@
 //! The realm here is created empty. QuickJS on its own has no `fetch`, no
 //! `require`, no filesystem, and no console — those come from `quickjs-libc`,
 //! which is not linked. The only host functions this file adds are in
-//! [`install_native`]: arithmetic on the numbers each is handed, and
-//! `readPart`, which returns a saved part's source by name for `importPart` —
-//! read-only, and only what `projects::read` would hand the parts list. So
+//! [`install_native`]: arithmetic on the numbers each is handed, `readPart`,
+//! which returns a saved part's source by name for `importPart` — read-only,
+//! and only what `projects::read` would hand the parts list — and `readFont`,
+//! the glyph table of a font file in a part's own folder. So
 //! the sandbox is not a list of things that are blocked, which would need to be
 //! complete to be worth anything; it is a runtime that never had them. The only
 //! values a script can see are the DSL's own and its fellow parts' sources.
@@ -114,6 +115,8 @@ const RUNNER: &str = r#"
   // Notes from a run that threw before this one must not be read as this one's.
   dsl.__parcadTakeNotes();
   dsl.__parcadReadPartsWith(globalThis.__parcadNative.readPart, dsl);
+  dsl.__parcadReadFontsWith((file, characters, part) =>
+    JSON.parse(globalThis.__parcadNative.readFont(file, characters, part ?? "")));
   let result;
   try {
     result = fn(...names.map((n) => dsl[n]));
@@ -226,6 +229,11 @@ pub fn build(source: &str) -> Result<Script, String> {
     build_within(source, BACKSTOP)
 }
 
+/// [`build`] for the saved part `part`, whose folder a `text(…, { font })` reads its font from.
+pub fn build_in(source: &str, part: Option<&str>) -> Result<Script, String> {
+    build_part(source, part, BACKSTOP)
+}
+
 /// Why the interrupt handler stopped a script.
 const RUNNING: u8 = 0;
 const OVER_BUDGET: u8 = 1;
@@ -253,17 +261,24 @@ struct Meter {
     /// Every saved part the script imported, with what reading it gave, so a
     /// cached result is only reused while each still reads the same.
     parts: Mutex<Vec<PartRead>>,
+    /// The saved part this script is, whose folder its own fonts are in.
+    part: Option<String>,
+    /// Every font the script read, by part and file, with its digest.
+    fonts: Mutex<Vec<FontRead>>,
 }
 
 /// A part's name and what [`crate::projects::read`] gave for it.
 type PartRead = (String, Result<String, String>);
+
+/// A font's part and file, and what [`crate::fonts::digest`] gave for it.
+type FontRead = ((String, String), Result<String, String>);
 
 fn read_part(name: &str) -> Result<String, String> {
     crate::projects::read(name).map_err(|e| format!("importPart({name:?}): {e}"))
 }
 
 impl Meter {
-    fn new(floor: Duration, ceiling: Duration) -> Self {
+    fn new(floor: Duration, ceiling: Duration, part: Option<String>) -> Self {
         let meter = Meter {
             polls: AtomicU64::new(0),
             charged: AtomicU64::new(0),
@@ -276,6 +291,8 @@ impl Meter {
             impure: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             parts: Mutex::new(Vec::new()),
+            part,
+            fonts: Mutex::new(Vec::new()),
         };
         meter.allow(1);
         meter
@@ -390,23 +407,32 @@ const HOT_LOOPS: &str = "The loops generative parts spend their work in — a re
 /// the caller's to raise: it belongs to the source (`scriptBudget`), so every
 /// route that builds the part — MCP, the CLI, a thumbnail — agrees on it.
 pub fn build_within(source: &str, backstop: Duration) -> Result<Script, String> {
+    build_part(source, None, backstop)
+}
+
+/// [`build_within`] for the saved part `part` ([`build_in`]).
+pub fn build_part(source: &str, part: Option<&str>, backstop: Duration) -> Result<Script, String> {
     crate::limits::script_fits(source)?;
-    let key = crate::tenant::key(source);
+    // The same script in two parts can read two different fonts.
+    let key = crate::tenant::key(&part.map_or_else(|| source.to_string(), |part| format!("{part}\0{source}")));
     if let Some(known) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         crate::limits::build_reused();
         return known.map(|script| Script { reused: true, ..script });
     }
     crate::limits::script_ran();
     let ceiling = crate::tenant::current().limits.script_backstop_max.min(MAX_BACKSTOP);
-    let meter = Arc::new(Meter::new(backstop.clamp(BACKSTOP, MAX_BACKSTOP), ceiling));
+    let meter = Arc::new(Meter::new(backstop.clamp(BACKSTOP, MAX_BACKSTOP), ceiling, part.map(str::to_string)));
     let outcome = run(source, &meter);
     if meter.cacheable() {
         let weight = source.len() + outcome.as_ref().map_or(0, |(_, json_len)| *json_len);
-        let parts = std::mem::take(&mut *meter.parts.lock().unwrap_or_else(|e| e.into_inner()));
+        let read = Reads {
+            parts: std::mem::take(&mut *meter.parts.lock().unwrap_or_else(|e| e.into_inner())),
+            fonts: std::mem::take(&mut *meter.fonts.lock().unwrap_or_else(|e| e.into_inner())),
+        };
         CACHE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(&key, outcome.clone().map(|(script, _)| script), weight, parts);
+            .insert(&key, outcome.clone().map(|(script, _)| script), weight, read);
     }
     outcome.map(|(script, _)| script)
 }
@@ -493,15 +519,28 @@ const CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Default)]
 struct Cache {
-    entries: HashMap<String, (Result<Script, String>, usize, Vec<PartRead>)>,
+    entries: HashMap<String, (Result<Script, String>, usize, Reads)>,
     order: VecDeque<String>,
     weight: usize,
 }
 
+/// What a run read besides its source, each with what reading it gave.
+struct Reads {
+    parts: Vec<PartRead>,
+    fonts: Vec<FontRead>,
+}
+
+impl Reads {
+    fn still_read_the_same(&self) -> bool {
+        self.parts.iter().all(|(name, read)| read_part(name) == *read)
+            && self.fonts.iter().all(|((part, file), read)| crate::fonts::digest(part, file) == *read)
+    }
+}
+
 impl Cache {
     fn get(&mut self, key: &str) -> Option<Result<Script, String>> {
-        let (result, _, parts) = self.entries.get(key)?;
-        if parts.iter().any(|(name, read)| read_part(name) != *read) {
+        let (result, _, reads) = self.entries.get(key)?;
+        if !reads.still_read_the_same() {
             self.remove(key);
             return None;
         }
@@ -513,7 +552,7 @@ impl Cache {
         Some(result)
     }
 
-    fn insert(&mut self, key: &str, result: Result<Script, String>, weight: usize, parts: Vec<PartRead>) {
+    fn insert(&mut self, key: &str, result: Result<Script, String>, weight: usize, reads: Reads) {
         if weight > CACHE_BYTES || self.entries.contains_key(key) {
             return;
         }
@@ -523,7 +562,7 @@ impl Cache {
                 self.weight -= w;
             }
         }
-        self.entries.insert(key.to_string(), (result, weight, parts));
+        self.entries.insert(key.to_string(), (result, weight, reads));
         self.order.push_back(key.to_string());
         self.weight += weight;
     }
@@ -574,7 +613,8 @@ fn watch_for_impurity<'js>(ctx: &Ctx<'js>, meter: Arc<Meter>) -> rquickjs::Resul
 
 /// The host functions the DSL reaches through `globalThis.__parcadNative`.
 /// Each is arithmetic on the arguments it is handed, except `readPart`, which
-/// reads one saved part's source and nothing else.
+/// reads one saved part's source and nothing else, and `readFont`, which reads
+/// one font file in a part's folder into its glyph table.
 /// The DSL validates arguments before calling, so these only refuse what
 /// would be unsafe to run; its JavaScript twins are what a script's mistakes
 /// are worded by.
@@ -588,6 +628,33 @@ fn install_native<'js>(ctx: &Ctx<'js>, meter: Arc<Meter>) -> rquickjs::Result<()
             m.parts.lock().unwrap_or_else(|e| e.into_inner()).push((name, read.clone()));
             read.map_err(|e| throw(&ctx, e))
         })?,
+    )?;
+
+    // `part` is "" for the script itself, or the imported part laying the text out.
+    let m = meter.clone();
+    native.set(
+        "readFont",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, file: String, characters: String, part: String| -> rquickjs::Result<String> {
+                let part = if part.is_empty() { m.part.clone() } else { Some(part) };
+                let Some(part) = part else {
+                    return Err(throw(
+                        &ctx,
+                        format!(
+                            "text's font {file:?} is read from the part's own folder, and this script is not a saved part: \
+                             save it as a project, put the font in its folder, and build it by its project name"
+                        ),
+                    ));
+                };
+                let read = crate::fonts::read(&part, &file, &characters);
+                let digest = read.as_ref().map(|read| read.digest.clone()).map_err(String::clone);
+                m.fonts.lock().unwrap_or_else(|e| e.into_inner()).push(((part, file), digest));
+                let read = read.map_err(|e| throw(&ctx, e))?;
+                m.charge(read.work).map_err(|e| throw(&ctx, e))?;
+                serde_json::to_string(&read.table).map_err(|e| throw(&ctx, format!("encoding a font's table: {e}")))
+            },
+        )?,
     )?;
 
     let m = meter.clone();
@@ -945,7 +1012,7 @@ mod tests {
     #[test]
     fn work_is_counted_the_same_on_every_run() {
         let script = "let s = 0;\nfor (let i = 0; i < 2000000; i++) s += Math.sqrt(i);\nreturn box(1, 1, 1);";
-        let fresh = || run(script, &Arc::new(Meter::new(BACKSTOP, MAX_BACKSTOP))).expect("builds").0.work_steps;
+        let fresh = || run(script, &Arc::new(Meter::new(BACKSTOP, MAX_BACKSTOP, None))).expect("builds").0.work_steps;
         let first = fresh();
         assert!(first >= 2_000_000, "{first}");
         for _ in 0..3 {
@@ -968,7 +1035,7 @@ mod tests {
 
         let refused = build_graph("scriptBudget(11);\nreturn box(1, 1, 1);").expect_err("past the most");
         assert!(refused.contains("from 1 to 10") && refused.contains("at line 1"), "{refused}");
-        let meter = Meter::new(BACKSTOP, MAX_BACKSTOP);
+        let meter = Meter::new(BACKSTOP, MAX_BACKSTOP, None);
         meter.allow(1000);
         assert_eq!(meter.multiple(), u64::from(MAX_WORK_MULTIPLE));
     }
@@ -1069,7 +1136,7 @@ return box(1, 1, 1);
 
     #[test]
     fn the_clock_backstop_names_itself() {
-        let meter = Meter::new(BACKSTOP, MAX_BACKSTOP);
+        let meter = Meter::new(BACKSTOP, MAX_BACKSTOP, None);
         assert!(!meter.poll());
         meter.backstop_ms.store(0, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(2));
@@ -1165,6 +1232,61 @@ return box(1, 1, 1);
             error.contains("check_selector with selector: \">Z and not |Z\" parses one without building anything."),
             "{error}"
         );
+    }
+
+    /// Overpass's own glyphs with CFF outlines (app/fonts/cubic-fixture.py).
+    const CUBIC_FIXTURE: &[u8] = include_bytes!("../../../eval/scripts/cubic-fixture.otf");
+
+    fn cubic_entries(graph: &serde_json::Value) -> usize {
+        graph["nodes"]
+            .as_array()
+            .expect("nodes")
+            .iter()
+            .filter_map(|node| node["profile"].as_array())
+            .flatten()
+            .filter(|entry| entry["bezier"].as_array().is_some_and(|poles| poles.len() == 2))
+            .count()
+    }
+
+    #[test]
+    fn a_part_lays_out_the_font_in_its_own_folder_and_builds_again_when_the_file_changes() {
+        crate::projects::tests::scoped(|root| {
+            let script = "return text(\"AVo\", 10, 2, { font: \"Fixture.otf\" });";
+            crate::projects::write("Labels/plate", script).expect("a scratch parts folder");
+            let missing = build_in(script, Some("Labels/plate")).err().expect("no font in the folder yet");
+            assert!(missing.contains("text's font \"Fixture.otf\" is not in"), "{missing}");
+            assert!(missing.contains("put the .ttf or .otf file there"), "{missing}");
+
+            std::fs::write(root.join("Labels/plate.parcad/Fixture.otf"), CUBIC_FIXTURE).expect("the font beside part.js");
+            let built = build_in(script, Some("Labels/plate")).expect("builds once the font is there");
+            assert!(!built.reused, "a font that was missing is read again");
+            assert!(cubic_entries(&built.graph) > 0, "a CFF font's curves are cubic beziers");
+            assert!(build_in(script, Some("Labels/plate")).expect("builds").reused, "the same file reuses the build");
+
+            std::fs::write(root.join("Labels/plate.parcad/Fixture.otf"), b"<svg/>").expect("replaced");
+            let broken = build_in(script, Some("Labels/plate")).err().expect("not a font any more");
+            assert!(broken.contains("is not a TrueType or OpenType font"), "{broken}");
+
+            std::fs::write(root.join("Labels/plate.parcad/Fixture.otf"), CUBIC_FIXTURE).expect("restored");
+            let lacking = build_in("return text(\"AVx\", 10, 2, { font: \"Fixture.otf\" });", Some("Labels/plate"))
+                .err()
+                .expect("the fixture draws no x");
+            assert!(lacking.contains("text has no glyph for \"x\" (U+0078) in Fixture.otf"), "{lacking}");
+
+            let unsaved = build(script).err().expect("a script sent whole has no folder");
+            assert!(unsaved.contains("this script is not a saved part"), "{unsaved}");
+        });
+    }
+
+    #[test]
+    fn an_imported_part_reads_the_font_in_its_own_folder() {
+        crate::projects::tests::scoped(|root| {
+            crate::projects::write("Labels/tag", "return text(\"VA\", 6, 1, { font: \"Tag.otf\" });").expect("saved");
+            std::fs::write(root.join("Labels/tag.parcad/Tag.otf"), CUBIC_FIXTURE).expect("the tag's own font");
+            crate::projects::write("plate", "return box(40, 20, 3).union(importPart(\"Labels/tag\").at(0, 0, 2));").expect("saved");
+            let built = build_in(&crate::projects::read("plate").unwrap(), Some("plate")).expect("the tag's font is beside the tag");
+            assert!(cubic_entries(&built.graph) > 0);
+        });
     }
 
     const SPACER: &str = "const p = partParams({ od: 8, height: 10 });\n\

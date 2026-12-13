@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { box, build, svgPath, text } from "./dsl";
+import { afterEach } from "bun:test";
+import * as dsl from "./dsl";
+import { __parcadReadFontsWith, __parcadReadPartsWith, box, build, importPart, svgPath, text, type FontTable } from "./dsl";
 import { FONT, GLYPHS, KERNING } from "./glyphs";
 
 type P = [number, number];
@@ -169,7 +171,7 @@ describe("text", () => {
 
   test("options the function does not take name the one it does", () => {
     expect(() => text("A", 4, 1, { spacing: 1 } as never)).toThrow('"spacing" (write letterSpacing instead)');
-    expect(() => text("A", 4, 1, { font: "Arial" } as never)).toThrow("draws one font for every part");
+    expect(() => text("A", 4, 1, { typeface: "Arial.ttf" } as never)).toThrow('"typeface" (write font instead)');
     expect(() => text("A", { size: 4 } as never, 1)).toThrow("OpenSCAD form");
   });
 
@@ -179,6 +181,112 @@ describe("text", () => {
     // Two lines: the top capital at +h, the last baseline at −h, h = (cap + line pitch) / 2.
     const pitch = Number((((FONT.ascender - FONT.descender + FONT.lineGap) * 5) / FONT.capHeight).toFixed(3));
     expect(Math.max(...ys)).toBeCloseTo((5 + pitch) / 2, 2);
+  });
+});
+
+describe("a part's own font", () => {
+  afterEach(() => {
+    __parcadReadFontsWith(undefined);
+    __parcadReadPartsWith(undefined, {});
+  });
+
+  /** A reader handing out the built-in table for the characters asked, as the Rust reader does for Overpass. */
+  const builtInReader = (asked: [string, string, string | undefined][]) => (file: string, characters: string, part: string | undefined): FontTable => {
+    asked.push([file, characters, part]);
+    const has = new Set(GLYPHS.map((g) => String.fromCodePoint(g.codePointAt(0)!)));
+    return {
+      font: FONT,
+      missing: [...characters].filter((ch) => !has.has(ch)).join(""),
+      glyphs: GLYPHS.filter((g) => characters.includes(String.fromCodePoint(g.codePointAt(0)!))),
+      kerning: KERNING,
+    };
+  };
+
+  test("laid out exactly as the built-in font when its table is the same, layout and placements unchanged", () => {
+    __parcadReadFontsWith(builtInReader([]));
+    expect(build(text("AVo 10", 8, 1, { font: "Same.ttf" }))).toEqual(build(text("AVo 10", 8, 1)));
+    const on = { on: { circle: 20 } } as const;
+    expect(build(text("AVo", 4, 1, { font: "Same.ttf", ...on }))).toEqual(build(text("AVo", 4, 1, on)));
+    expect(build(text("OB", 8, 3, { font: "Same.ttf", stencil: true }))).toEqual(build(text("OB", 8, 3, { stencil: true })));
+  });
+
+  test("the runner is asked once per new character, again with every character so far", () => {
+    const asked: [string, string, string | undefined][] = [];
+    __parcadReadFontsWith(builtInReader(asked));
+    text("AV\nAV", 5, 1, { font: "Label.ttf" });
+    text("VA", 5, 1, { font: "Label.ttf" });
+    text("Ao", 5, 1, { font: "Label.ttf" });
+    expect(asked).toEqual([
+      ["Label.ttf", "AV", undefined],
+      ["Label.ttf", "AVo", undefined],
+    ]);
+  });
+
+  test("an imported part's font is read from that part's folder", () => {
+    const asked: [string, string, string | undefined][] = [];
+    __parcadReadFontsWith(builtInReader(asked));
+    __parcadReadPartsWith(() => 'return text("TAG", 5, 1, { font: "Tag.otf" });', dsl as Record<string, unknown>);
+    importPart("Labels/tag");
+    expect(asked).toEqual([["Tag.otf", "TAG", "Labels/tag"]]);
+  });
+
+  test("a CFF font's cubics are cubic bezier entries, enclosing the area the curves do", () => {
+    // A ring of four cubics, each a quarter circle of radius 500 by the usual 0.5523 handle.
+    const k = 0.5523 * 500;
+    const ring = (r: number, h: number) =>
+      [`${r},0`, `^${r},${h}`, `^${h},${r}`, `0,${r}`, `^${-h},${r}`, `^${-r},${h}`, `${-r},0`, `^${-r},${-h}`, `^${-h},${-r}`, `0,${-r}`, `^${h},${-r}`, `^${r},${-h}`].join(" ");
+    const table: FontTable = {
+      font: { ...FONT },
+      missing: "",
+      glyphs: [`O1100 300|0:${ring(500, k)}|1:${ring(300, 0.5523 * 300)}`],
+      kerning: { left: [], right: [], pairs: "" },
+    };
+    __parcadReadFontsWith(() => table);
+    const [outer, inner] = extrusions(docOf(text("O", 14, 1, { font: "Ring.otf" })));
+    const beziers = outer.profile.filter((e) => !Array.isArray(e)) as { bezier: P[] }[];
+    expect(beziers.length).toBe(4);
+    expect(beziers.every((e) => e.bezier.length === 2)).toBe(true);
+    // Four of one cubic quarter's area, by Green's theorem over 20,000 chords.
+    const cubicArea = (r: number, h: number) => {
+      const poles: P[] = [[r, 0], [r, h], [h, r], [0, r]];
+      let area = 0;
+      let prev = poles[0];
+      for (let i = 1; i <= 20000; i++) {
+        const t = i / 20000;
+        const u = 1 - t;
+        const p: P = [0, 1].map((c) => u * u * u * poles[0][c] + 3 * u * u * t * poles[1][c] + 3 * u * t * t * poles[2][c] + t * t * t * poles[3][c]) as P;
+        area += (prev[0] * p[1] - p[0] * prev[1]) / 2;
+        prev = p;
+      }
+      return 4 * area;
+    };
+    const scale = 14 / FONT.capHeight;
+    const area = sectionArea(outer.profile) * outer.sign + sectionArea(inner.profile) * inner.sign;
+    expect(area).toBeCloseTo((cubicArea(500, k) - cubicArea(300, 0.5523 * 300)) * scale * scale, 6);
+  });
+
+  test("a character the font lacks is refused naming the font", () => {
+    __parcadReadFontsWith(builtInReader([]));
+    expect(() => text("A★", 4, 1, { font: "Label.ttf" })).toThrow('text has no glyph for "★" (U+2605) in Label.ttf');
+  });
+
+  test("outlines that cross are refused, naming how to remove the overlaps", () => {
+    __parcadReadFontsWith((file, characters) => ({ ...builtInReader([])(file, characters, undefined), overlapping: "A" }));
+    expect(() => text("VA", 4, 1, { font: "Variable.ttf" })).toThrow(/draws "A" \(U\+0041\) with outlines that cross.*removeOverlaps/);
+    expect(() => text("V", 4, 1, { font: "Variable.ttf" })).not.toThrow();
+  });
+
+  test("a runner that reads no fonts, and a font that is not a name, are refused", () => {
+    expect(() => text("A", 4, 1, { font: "Label.ttf" })).toThrow("where parts are saved");
+    __parcadReadFontsWith(builtInReader([]));
+    expect(() => text("A", 4, 1, { font: 12 } as never)).toThrow('like font: "Label.ttf"');
+  });
+
+  test("the reader's own refusal reaches the script unchanged", () => {
+    __parcadReadFontsWith((file) => {
+      throw new Error(`text's font ${JSON.stringify(file)} is not in the part's folder`);
+    });
+    expect(() => text("A", 4, 1, { font: "Gone.ttf" })).toThrow(`text's font "Gone.ttf" is not in the part's folder`);
   });
 });
 

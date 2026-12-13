@@ -30,7 +30,7 @@
  * carries one exactly, and named bodies may mix solids and surfaces.
  */
 
-import { FONT, GLYPHS, KERNING } from "./glyphs";
+import { FONT, GLYPHS, KERNING, MISSING } from "./glyphs";
 import { isObject, list, normalize, parseEdgeSelector, parseVertexSelector, queryShapeError, render, spelled, unknownKeys } from "./selectors";
 
 export type Vec3 = { x: number; y: number; z: number };
@@ -586,6 +586,35 @@ let partApi: Record<string, unknown> | undefined;
 export function __parcadReadPartsWith(reader: PartReader | undefined, api: Record<string, unknown>): void {
   partReader = reader;
   partApi = api;
+}
+
+/**
+ * @internal How a runner hands over a font file's glyph table, read in Rust
+ * (crates/parcad-font), or throws why it cannot. `file` is in the folder of
+ * `part`, the imported part laying the text out, or of the script itself when
+ * `part` is undefined.
+ */
+export type FontReader = (file: string, characters: string, part: string | undefined) => FontTable;
+
+/** @internal A font as `glyphs.ts` holds the built-in one: metrics, a line per glyph, kerning classes. */
+export interface FontTable {
+  font: { unitsPerEm: number; capHeight: number; xHeight: number; ascender: number; descender: number; lineGap: number; name?: string };
+  /** Characters asked for that the font has no glyph for. */
+  missing: string;
+  /** Characters whose outlines cross each other or themselves. */
+  overlapping?: string;
+  glyphs: string[];
+  kerning: { left: string[]; right: string[]; pairs: string };
+}
+
+let fontReader: FontReader | undefined;
+/** The fonts this run has read, by part and file: each with every character asked of it so far. */
+const typefaces = new Map<string, Typeface>();
+
+/** @internal Install how this runner reads a part's own fonts; forgets every font read before. */
+export function __parcadReadFontsWith(reader: FontReader | undefined): void {
+  fontReader = reader;
+  typefaces.clear();
 }
 
 interface ImportFrame {
@@ -4292,9 +4321,10 @@ function wrap(surface: Surface, parallel: boolean, { pieces, height, call }: Lay
  *   centred on the letters in X, the capitals in Y.
  * - Engrave `d` deep into a face at `z = t`: height `2 * d`, placed at `t`.
  *   Raise `r` proud: height `r`, placed at `t + r / 2`.
- * - One font; `\n` starts a line; a missing character is refused by name.
+ * - `font`: a .ttf or .otf in the part's folder, or Overpass; `\n` starts a
+ *   line; a missing glyph is refused by name.
  * - Strokes under `minStroke` (0.3 mm) are refused with the size that holds
- *   them; lower it for resin or a laser.
+ *   them; lower it for resin or laser.
  * - `on` lays it along a curve or round a solid (`TextPlacement`); cut right
  *   through, `stencil: true` keeps the middles of O, A and B.
  *
@@ -4311,11 +4341,14 @@ function wrap(surface: Surface, parallel: boolean, { pieces, height, call }: Lay
  * of them is one quadratic B-spline (a run's joins lie exactly in line with
  * their controls), which is what makes a word a few hundred milliseconds
  * rather than seconds. A counter (the hole in `o`) is cut from its letter.
- * The font is read once at build time into `glyphs.ts` (app/fonts/README.md),
- * so every runner lays out the same letters and nothing reads a font file at
- * run time. Spacing is the font's advances and kerning; each glyph's thinnest
- * stroke is measured into the table when it is generated (the smallest disk
- * touching both sides of a stroke, away from corners). Raised letters stand
+ * The built-in font is read once at build time into `glyphs.ts`
+ * (app/fonts/README.md). A part's own font is read by the host, in Rust
+ * (crates/parcad-font), into a table of the same shape, cached by the file's
+ * bytes; a CFF font's cubic outlines are built as cubic Béziers. Spacing is the
+ * font's advances and kerning; each glyph's thinnest stroke is measured into
+ * the table (the smallest disk touching both sides of a stroke, away from
+ * corners). Outlines that cross each other — a variable font's, usually — are
+ * refused: nesting is what tells a counter from a letter. Raised letters stand
  * on the face rather than sink into it: a sunk base is buried faces the
  * union has to check, twice the build.
  */
@@ -4330,13 +4363,14 @@ export function text(content: string, size: number, height: number, options: Tex
   const unknown = unknownKeys(options as Record<string, unknown>, TEXT_KEYS, (key) =>
     (TEXT_SYNONYMS as Record<string, string | undefined>)[key],
   );
-  if (unknown) throw new Error(`text's options ${unknown}; it takes ${list(TEXT_KEYS.map((k) => `\`${k}\``))}${"font" in options ? ", and draws one font for every part" : ""}`);
+  if (unknown) throw new Error(`text's options ${unknown}; it takes ${list(TEXT_KEYS.map((k) => `\`${k}\``))}`);
   const align = options.align ?? "center";
   if (!["left", "center", "right"].includes(align as string)) throw new Error(`text align is "left", "center" or "right"; got ${describeArgument(align)}`);
-  const scale = size / FONT.capHeight;
+  const face = options.font === undefined ? builtInTypeface() : ownTypeface(options.font, content);
+  const scale = size / face.font.capHeight;
   const letterSpacing = options.letterSpacing ?? 0;
   if (typeof letterSpacing !== "number" || !Number.isFinite(letterSpacing)) throw new Error(`text letterSpacing is mm added after each letter; got ${describeArgument(letterSpacing)}`);
-  const naturalLine = (FONT.ascender - FONT.descender + FONT.lineGap) * scale;
+  const naturalLine = (face.font.ascender - face.font.descender + face.font.lineGap) * scale;
   const lineHeight = options.lineHeight ?? Number(naturalLine.toFixed(3));
   if (!(typeof lineHeight === "number" && lineHeight >= size)) {
     throw new Error(`text lineHeight is mm from one baseline to the next, at least the size (${size}); got ${describeArgument(lineHeight)}. The font's own is ${naturalLine.toFixed(2)} mm at size ${size}`);
@@ -4360,12 +4394,12 @@ export function text(content: string, size: number, height: number, options: Tex
     let min = Infinity;
     let max = -Infinity;
     for (const ch of line) {
-      const glyph = glyphFor(ch);
+      const glyph = face.glyph(ch);
       if (!glyph) {
         missing.add(ch);
         continue;
       }
-      if (previous !== undefined) pen += kerning(previous, ch);
+      if (previous !== undefined) pen += face.kerning(previous, ch);
       if (glyph.contours.length) {
         placed.push({ glyph, x: pen, y: -row * (lineHeight / scale), ch });
         min = Math.min(min, pen + glyph.xMin);
@@ -4376,9 +4410,20 @@ export function text(content: string, size: number, height: number, options: Tex
     }
     lines.push({ placed, min, max });
   });
+  const named = (chars: Iterable<string>) => list([...chars].map((ch) => `${JSON.stringify(ch)} (U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")})`));
   if (missing.size) {
-    const named = [...missing].map((ch) => `${JSON.stringify(ch)} (U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")})`);
-    throw new Error(`text has no glyph for ${list(named)}; its one font draws Latin, Cyrillic, digits and ${GLYPH_SIGNS}. Got ${call}.`);
+    throw new Error(
+      face.file === undefined
+        ? `text has no glyph for ${named(missing)}; its built-in font draws Latin, Cyrillic, digits and ${GLYPH_SIGNS}, and font: "MyFont.ttf" lays out a font file in the part's folder. Got ${call}.`
+        : `text has no glyph for ${named(missing)} in ${face.file}; leave them out, or use a font that draws them. Got ${call}.`,
+    );
+  }
+  const crossing = [...new Set(lines.flatMap((line) => line.placed.map((p) => p.ch)))].filter((ch) => face.overlapping.has(ch));
+  if (crossing.length) {
+    throw new Error(
+      `text's font ${face.file} draws ${named(crossing)} with outlines that cross each other, which no solid is built from; ` +
+        `remove the overlaps (python3 -m fontTools.ttLib.removeOverlaps ${face.file} Flat.ttf, which needs skia-pathops) or use a static, non-variable cut of the font. Got ${call}.`,
+    );
   }
   const inked = lines.filter((line) => line.placed.length);
   if (!inked.length) throw new Error(`text needs at least one visible character; got ${call}`);
@@ -4397,8 +4442,8 @@ export function text(content: string, size: number, height: number, options: Tex
   const widest = Math.max(...inked.map((line) => line.max - line.min));
   const anchorX = align === "left" ? 0 : align === "right" ? widest : widest / 2;
   const lastBaseline = -(lines.length - 1) * (lineHeight / scale);
-  const middleY = (FONT.capHeight + lastBaseline) / 2;
-  const capMiddle = FONT.capHeight / 2;
+  const middleY = (face.font.capHeight + lastBaseline) / 2;
+  const capMiddle = face.font.capHeight / 2;
   const pieces: Piece[] = [];
   for (const line of inked) {
     const lineWidth = line.max - line.min;
@@ -4440,7 +4485,7 @@ export interface TextOptions {
   align?: "left" | "center" | "right";
   /** Added after every letter, on top of the font's own spacing; negative closes letters up. */
   letterSpacing?: number;
-  /** From one baseline to the next; the font's own is 1.66 × size. */
+  /** From one baseline to the next; the font's own by default, 1.66 × size for Overpass. */
   lineHeight?: number;
   /** The thinnest stroke allowed, 0.3 by default; lower it for resin or a laser. */
   minStroke?: number;
@@ -4448,86 +4493,159 @@ export interface TextOptions {
   on?: TextPlacement;
   /** Bridges across every counter, so letters cut right through keep the middles of O, A and B: `true` (0.8 mm or 0.12 × size), or a width in mm. */
   stencil?: boolean | number;
+  /** A .ttf or .otf file in the part's own folder, laid out instead of Overpass: `"Label.ttf"`, or `"fonts/Label.otf"` below it. */
+  font?: string;
 }
 
-const TEXT_KEYS = ["align", "letterSpacing", "lineHeight", "minStroke", "on", "stencil"];
-const TEXT_SYNONYMS = { spacing: "letterSpacing", tracking: "letterSpacing", lineSpacing: "lineHeight", leading: "lineHeight", halign: "align", path: "on: { path }", wrap: "on", around: "on" };
+const TEXT_KEYS = ["align", "letterSpacing", "lineHeight", "minStroke", "on", "stencil", "font"];
+const TEXT_SYNONYMS = { typeface: "font", fontFamily: "font", fontFile: "font", spacing: "letterSpacing", tracking: "letterSpacing", lineSpacing: "lineHeight", leading: "lineHeight", halign: "align", path: "on: { path }", wrap: "on", around: "on" };
 /** The thinnest stroke `text` builds unasked: the print check's floor, below which a 0.4 mm nozzle lays nothing. */
 const MIN_STROKE_MM = 0.3;
 const GLYPH_SIGNS = "° ± × ÷ µ Ω ← → ↑ ↓ € № and common punctuation";
 
-type GlyphPoint = { x: number; y: number; on: boolean };
+/** A point of a glyph's contour: on the curve, or a control of a quadratic or of a cubic (two in a row). */
+type GlyphPoint = { x: number; y: number; on: boolean; cubic?: boolean };
 type Glyph = { advance: number; stroke: number; xMin: number; xMax: number; yMin: number; yMax: number; contours: { depth: number; points: GlyphPoint[] }[] };
-const decodedGlyphs = new Map<string, Glyph | undefined>();
-/** Each character's line of the table, split out the first time a script lays out text. */
-let glyphSource: Map<string, string> | undefined;
 
-function glyphFor(ch: string): Glyph | undefined {
-  if (decodedGlyphs.has(ch)) return decodedGlyphs.get(ch);
-  if (!glyphSource) {
-    glyphSource = new Map();
-    for (const line of GLYPHS) {
-      const first = String.fromCodePoint(line.codePointAt(0)!);
-      glyphSource.set(first, line.slice(first.length));
+/** A font's table, decoded a glyph at a time as text asks for it. */
+class Typeface {
+  readonly font: FontTable["font"];
+  readonly overlapping: Set<string>;
+  /** Every character this table was read for, the missing ones included. */
+  readonly asked: Set<string>;
+  private lines: Map<string, string> | undefined;
+  private readonly decoded = new Map<string, Glyph | undefined>();
+  private pairs: Map<string, number> | undefined;
+
+  /** `file` is the part's own font the table was read from; the built-in one has none. */
+  constructor(
+    private readonly table: FontTable,
+    readonly file?: string,
+  ) {
+    this.font = table.font;
+    this.overlapping = new Set(table.overlapping ?? "");
+    this.asked = new Set([...table.glyphs.map((line) => String.fromCodePoint(line.codePointAt(0)!)), ...table.missing]);
+  }
+
+  glyph(ch: string): Glyph | undefined {
+    if (this.decoded.has(ch)) return this.decoded.get(ch);
+    if (!this.lines) {
+      this.lines = new Map();
+      for (const line of this.table.glyphs) {
+        const first = String.fromCodePoint(line.codePointAt(0)!);
+        this.lines.set(first, line.slice(first.length));
+      }
     }
+    const encoded = this.lines.get(ch);
+    const glyph = encoded === undefined ? undefined : decodeGlyph(encoded);
+    this.decoded.set(ch, glyph);
+    return glyph;
   }
-  const encoded = glyphSource.get(ch);
-  let glyph: Glyph | undefined;
-  if (encoded !== undefined) {
-    const [head, ...contourText] = encoded.split("|");
-    const [advance, stroke] = head.split(" ").map(Number);
-    let xMin = Infinity;
-    let xMax = -Infinity;
-    let yMin = Infinity;
-    let yMax = -Infinity;
-    const contours = contourText.map((text) => {
-      const colon = text.indexOf(":");
-      const points = text
-        .slice(colon + 1)
-        .split(" ")
-        .map((token): GlyphPoint => {
-          const on = token[0] !== "~";
-          const [x, y] = (on ? token : token.slice(1)).split(",").map(Number);
-          return { x, y, on };
-        });
-      points.forEach((p, i) => {
-        // Controls bound the curve, which is all the height is used for: how deep to project.
-        yMin = Math.min(yMin, p.y);
-        yMax = Math.max(yMax, p.y);
-        if (p.on) {
-          xMin = Math.min(xMin, p.x);
-          xMax = Math.max(xMax, p.x);
-          return;
-        }
-        // A quadratic's own extreme in x, where it bulges past its ends.
-        const a = points[(i - 1 + points.length) % points.length];
-        const b = points[(i + 1) % points.length];
-        const denominator = a.x - 2 * p.x + b.x;
-        const t = denominator === 0 ? -1 : (a.x - p.x) / denominator;
-        if (t > 0 && t < 1) {
-          const x = (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * p.x + t * t * b.x;
-          xMin = Math.min(xMin, x);
-          xMax = Math.max(xMax, x);
-        }
-      });
-      return { depth: Number(text.slice(0, colon)), points };
-    });
-    glyph = { advance, stroke, xMin, xMax, yMin, yMax, contours };
+
+  kerning(left: string, right: string): number {
+    if (!this.pairs) {
+      this.pairs = new Map();
+      const { left: lefts, right: rights, pairs } = this.table.kerning;
+      for (const pair of pairs ? pairs.split(",") : []) {
+        const [l, r, value] = pair.split(" ").map(Number);
+        for (const a of lefts[l]) for (const b of rights[r]) this.pairs.set(a + b, value);
+      }
+    }
+    return this.pairs.get(left + right) ?? 0;
   }
-  decodedGlyphs.set(ch, glyph);
-  return glyph;
 }
 
-let kerningPairs: Map<string, number> | undefined;
-function kerning(left: string, right: string): number {
-  if (!kerningPairs) {
-    kerningPairs = new Map();
-    for (const pair of KERNING.pairs.split(",")) {
-      const [l, r, value] = pair.split(" ").map(Number);
-      for (const a of KERNING.left[l]) for (const b of KERNING.right[r]) kerningPairs.set(a + b, value);
-    }
+let builtIn: Typeface | undefined;
+function builtInTypeface(): Typeface {
+  return (builtIn ??= new Typeface({ font: FONT, missing: MISSING, glyphs: GLYPHS, kerning: KERNING }));
+}
+
+/** The part's own font `file`, read for every character of `content` and those asked of it before. */
+function ownTypeface(file: unknown, content: string): Typeface {
+  if (typeof file !== "string" || !file.trim()) {
+    throw new Error(`text's font is the name of a .ttf or .otf file in the part's folder, like font: "Label.ttf"; got ${describeArgument(file)}`);
   }
-  return kerningPairs.get(left + right) ?? 0;
+  if (!fontReader) throw new Error("text's font can only be read where parts are saved; build the part in parcad, with the font in its folder");
+  const part = importing.length ? importing[importing.length - 1].name : undefined;
+  const key = `${part ?? ""}\n${file}`;
+  const known = typefaces.get(key);
+  const wanted = [...new Set(content.replace(/\n/g, ""))];
+  if (known && wanted.every((ch) => known.asked.has(ch))) return known;
+  // Asked again with every character so far, so kerning between old and new ones is in the table.
+  const characters = [...new Set([...(known?.asked ?? []), ...wanted])].join("");
+  const face = new Typeface(fontReader(file, characters, part), file);
+  typefaces.set(key, face);
+  return face;
+}
+
+/** One glyph's line of the table, after its character: "advance stroke|depth:contour|…". */
+function decodeGlyph(encoded: string): Glyph {
+  const [head, ...contourText] = encoded.split("|");
+  const [advance, stroke] = head.split(" ").map(Number);
+  let xMin = Infinity;
+  let xMax = -Infinity;
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  const contours = contourText.map((text) => {
+    const colon = text.indexOf(":");
+    const points = text
+      .slice(colon + 1)
+      .split(" ")
+      .map((token): GlyphPoint => {
+        const mark = token[0];
+        const on = mark !== "~" && mark !== "^";
+        const [x, y] = (on ? token : token.slice(1)).split(",").map(Number);
+        return mark === "^" ? { x, y, on, cubic: true } : { x, y, on };
+      });
+    const n = points.length;
+    points.forEach((p, i) => {
+      // Controls bound the curve, which is all the height is used for: how deep to project.
+      yMin = Math.min(yMin, p.y);
+      yMax = Math.max(yMax, p.y);
+      if (p.on) {
+        xMin = Math.min(xMin, p.x);
+        xMax = Math.max(xMax, p.x);
+        return;
+      }
+      // A curve's own extremes in x, where it bulges past its ends: once per segment, at its first control.
+      const a = points[(i - 1 + n) % n];
+      if (!a.on) return;
+      const poles = p.cubic ? [a.x, p.x, points[(i + 1) % n].x, points[(i + 2) % n].x] : [a.x, p.x, points[(i + 1) % n].x];
+      for (const t of bulges(poles)) {
+        const x = bernstein(poles, t);
+        xMin = Math.min(xMin, x);
+        xMax = Math.max(xMax, x);
+      }
+    });
+    return { depth: Number(text.slice(0, colon)), points };
+  });
+  return { advance, stroke, xMin, xMax, yMin, yMax, contours };
+}
+
+/** A Bézier's value at `t`, from its poles along one axis. */
+function bernstein(poles: number[], t: number): number {
+  let row = poles;
+  while (row.length > 1) row = row.slice(1).map((b, i) => row[i] + t * (b - row[i]));
+  return row[0];
+}
+
+/** Where, strictly inside, a quadratic's or cubic's derivative along one axis vanishes. */
+function bulges(poles: number[]): number[] {
+  const inside = (t: number) => t > 0 && t < 1;
+  if (poles.length === 3) {
+    const [a, b, c] = poles;
+    const denominator = a - 2 * b + c;
+    return denominator === 0 ? [] : [(a - b) / denominator].filter(inside);
+  }
+  const [a, b, c, d] = poles;
+  // The derivative over 3, (b − a)(1 − t)² + 2(c − b)(1 − t)t + (d − c)t², as qa t² + qb t + qc.
+  const qa = -a + 3 * b - 3 * c + d;
+  const qb = 2 * (a - 2 * b + c);
+  const qc = b - a;
+  if (Math.abs(qa) < 1e-12) return Math.abs(qb) < 1e-12 ? [] : [-qc / qb].filter(inside);
+  const disc = qb * qb - 4 * qa * qc;
+  if (disc < 0) return [];
+  return [(-qb + Math.sqrt(disc)) / (2 * qa), (-qb - Math.sqrt(disc)) / (2 * qa)].filter(inside);
 }
 
 function glyphSection(points: GlyphPoint[], at: (x: number, y: number) => [number, number]): SectionEntry[] {
@@ -4538,19 +4656,23 @@ function glyphSection(points: GlyphPoint[], at: (x: number, y: number) => [numbe
     area += p.x * q.y - q.x * p.y;
   });
   const ordered = area >= 0 ? points : [points[0], ...points.slice(1).reverse()];
-  // Each stretch from one on-curve point to the next: straight, or a quadratic with its control.
-  type Stretch = { from: GlyphPoint; control?: GlyphPoint };
+  // Each stretch from one on-curve point to the next: straight, a quadratic with its control, or a cubic with its two.
+  type Stretch = { from: GlyphPoint; control?: GlyphPoint; cubic?: [GlyphPoint, GlyphPoint] };
   const stretches: Stretch[] = [];
   const n = ordered.length;
   for (let i = 0; i < n; i++) {
     const p = ordered[i];
     if (!p.on) continue;
     const next = ordered[(i + 1) % n];
-    const end = next.on ? next : ordered[(i + 2) % n];
+    const controls = next.on ? [] : next.cubic ? [next, ordered[(i + 2) % n]] : [next];
+    const end = ordered[(i + 1 + controls.length) % n];
     if (end.x === p.x && end.y === p.y) continue;
     // A control on the chord is a straight edge; the kernel would build a flat B-spline face.
-    const off = next.on ? 0 : Math.abs((end.x - p.x) * (next.y - p.y) - (end.y - p.y) * (next.x - p.x)) / Math.hypot(end.x - p.x, end.y - p.y);
-    stretches.push(off > 0.01 ? { from: p, control: next } : { from: p });
+    const chord = Math.hypot(end.x - p.x, end.y - p.y);
+    const off = Math.max(0, ...controls.map((c) => Math.abs((end.x - p.x) * (c.y - p.y) - (end.y - p.y) * (c.x - p.x)) / chord));
+    if (!(off > 0.01)) stretches.push({ from: p });
+    else if (controls.length === 2) stretches.push({ from: p, cubic: [controls[0], controls[1]] });
+    else stretches.push({ from: p, control: next });
   }
   const m = stretches.length;
   const ahead = (a: GlyphPoint, b: GlyphPoint, c: GlyphPoint) =>
@@ -4559,12 +4681,14 @@ function glyphSection(points: GlyphPoint[], at: (x: number, y: number) => [numbe
   // Two quadratics whose controls lie exactly in line through the point are one
   // curve there, which a single quadratic B-spline draws exactly; two collinear
   // lines are one line.
+  // A cubic is always an entry of its own.
+  const straight = (s: Stretch) => !s.control && !s.cubic;
   const through = (i: number) => {
     const before = stretches[(i - 1 + m) % m];
     const after = stretches[i];
     const p = after.from;
     if (before.control && after.control) return ahead(before.control, p, after.control);
-    if (!before.control && !after.control) return ahead(before.from, p, stretches[(i + 1) % m].from);
+    if (straight(before) && straight(after)) return ahead(before.from, p, stretches[(i + 1) % m].from);
     return false;
   };
   let first = 0;
@@ -4574,9 +4698,15 @@ function glyphSection(points: GlyphPoint[], at: (x: number, y: number) => [numbe
   for (let k = 0; k < m; ) {
     const i = (first + k) % m;
     entries.push(at(stretches[i].from.x, stretches[i].from.y));
+    const cubic = stretches[i].cubic;
+    if (cubic) {
+      entries.push({ bezier: cubic.map((c) => at(c.x, c.y)) });
+      k++;
+      continue;
+    }
     if (!stretches[i].control) {
       k++;
-      while (k < m && !stretches[(first + k) % m].control && through((first + k) % m)) k++;
+      while (k < m && straight(stretches[(first + k) % m]) && through((first + k) % m)) k++;
       continue;
     }
     const run = [stretches[i]];

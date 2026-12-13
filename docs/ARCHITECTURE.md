@@ -1291,7 +1291,8 @@ One project is a `.parcad` folder:
 │  │  ├─ part.js            the source, and the only authoritative file in it
 │  │  ├─ parcad.json        title, tags, and the bodies the window hides
 │  │  ├─ README.md          what the part is, from measured values
-│  │  └─ preview.png        the picker's thumbnail, keyed to the script it shows
+│  │  ├─ preview.png        the picker's thumbnail, keyed to the script it shows
+│  │  └─ Label.ttf          a font its text() names: an input, like part.js
 │  └─ motor-mount.js        a loose script is a project too
 └─ .trash/                  where a removed project goes
 ```
@@ -1314,6 +1315,16 @@ not what it is: written into the script, a glance inside would make a saved
 part unsaved and race an agent editing the same file, and every build,
 measurement and render still has every body. A loose `.js` has no folder, so
 the window keeps its hidden bodies in the browser instead.
+
+A font beside `part.js` is the one other input: `text(…, { font: "Label.ttf" })`
+reads it from the folder of the part laying the text out — an imported part's
+own, not its importer's — so a project folder copied elsewhere carries its
+letters. The host reads it in Rust (`crates/parcad-font`) into a table of the
+shape `app/src/glyphs.ts` has; the sandbox calls that through `readFont`, the
+window and ParCAD web through `/api/font`, `tools/run.ts` through the
+`parcad-font` binary, so the three build the same letters. A script's cached
+build is keyed by its part as well as its source, and kept only while each font
+it read has the same bytes.
 
 The thumbnail is the one derived file that says what it was derived from:
 `preview.png` carries the digest of the `part.js` it shows in a `tEXt` chunk,

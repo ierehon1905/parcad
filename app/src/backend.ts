@@ -23,6 +23,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
+import type { FontTable } from "./dsl";
 import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
 /**
@@ -211,6 +212,18 @@ export async function readProject(name: string): Promise<string> {
     ? await invoke<{ script: string }>("read_project", { name })
     : await get<{ script: string }>(`projects/${route(name)}`);
   return project.script;
+}
+
+/**
+ * The glyph table of a font file in a part's folder, for the characters asked:
+ * read and measured by the host in Rust, the same table the sandbox's
+ * `readFont` hands the DSL. Refused, naming the fix, when the file is not there
+ * or is not a font.
+ */
+export async function readFont(part: string, file: string, characters: string): Promise<FontTable> {
+  return inTauri
+    ? invoke<FontTable>("read_font", { name: part, file, characters })
+    : post<FontTable>(`font/${route(part)}`, { file, characters });
 }
 
 /**

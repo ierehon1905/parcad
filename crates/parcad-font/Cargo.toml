@@ -1,0 +1,13 @@
+[package]
+name = "parcad-font"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A font file read into the glyph table parcad's text() lays out"
+
+[dependencies]
+# MIT OR Apache-2.0: TrueType and CFF outlines, cmap, kern and GPOS, with no allocation and no unsafe.
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout", "variable-fonts"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"

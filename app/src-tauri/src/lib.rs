@@ -34,6 +34,13 @@ fn build_project(name: String) -> Result<Evaluated, String> {
     routes::build_project(&name)
 }
 
+/// A font beside a part, read into the glyph table its `text()` lays out. Off
+/// the main thread: a font's first read measures every glyph it is asked for.
+#[tauri::command(async)]
+fn read_font(name: String, file: String, characters: String) -> Result<serde_json::Value, String> {
+    routes::read_font(&name, routes::FontRequest { file, characters })
+}
+
 #[tauri::command]
 fn inspect_edge_target(
     graph: serde_json::Value,
@@ -467,6 +474,7 @@ pub fn run() {
             editor,
             project_preview,
             build_project,
+            read_font,
             save_project_preview,
             mcp_status,
             get_session,

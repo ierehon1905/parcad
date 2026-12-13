@@ -523,6 +523,41 @@ pub fn source_path(path: &str) -> Result<PathBuf, String> {
     Ok(locate(path)?.source)
 }
 
+/// The font file `text(…, { font })` names: in the folder the part's script is
+/// in — its `.parcad` folder, or the one a loose `.js` sits in — or below it.
+/// An imported part's font is in that part's folder, not its importer's.
+pub fn font_path(part: &str, file: &str) -> Result<PathBuf, String> {
+    let bad = |why: &str| -> Result<PathBuf, String> {
+        Err(format!(
+            "text's font {file:?} {why}; `font` names a .ttf or .otf file in the part's own folder, \
+             like \"Label.ttf\" or \"fonts/Label.otf\""
+        ))
+    };
+    match file.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase()).as_deref() {
+        Some("ttf" | "otf") => {}
+        Some("woff" | "woff2") => return bad("is a web font, which is compressed: use the .ttf or .otf it was made from"),
+        Some("ttc" | "otc") => return bad("is a collection of several fonts: save the one you want as a .ttf or .otf"),
+        _ => return bad("is not a font file"),
+    }
+    let located = locate(part)?;
+    let folder = located.source.parent().map(Path::to_path_buf).unwrap_or_else(dir);
+    let mut path = folder.clone();
+    for segment in file.split('/') {
+        if let Some(why) = not_a_name(segment) {
+            return bad(&format!("is not a path inside the part's folder ({why})"));
+        }
+        path.push(segment);
+    }
+    let path = confined(path)?;
+    if !path.is_file() {
+        return Err(format!(
+            "text's font {file:?} is not in {}, the folder {part}'s script is in: put the .ttf or .otf file there",
+            tenant::shown(&folder)
+        ));
+    }
+    Ok(path)
+}
+
 pub fn read(path: &str) -> Result<String, String> {
     let located = locate(path)?;
     let script = std::fs::read_to_string(&located.source).map_err(|e| {
