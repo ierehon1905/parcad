@@ -1311,13 +1311,18 @@ The research thread, numbers and transcripts' reading are in
 
 **Landed, with no kernel change.** `shape.face("+z")` is a frame on a flat face
 of a box, a cylinder's or cone's end, an extrude (ends and straight walls) or a
-part torus's end, followed through `.at`, `.rotate`, `.mirror` and `.scale`;
-`frame(x, y, z)` starts one of the script's own; `Frame.at`, `edge`, `tilt`,
-`turn` and `flip` move it; `shape.in(frame)` places a shape in it. The phone
-stand is `box(80, 4, 100).at(0, 2, 50).in(base.face("+z").edge("+y").at(0,
--20).tilt(25, "+y"))`, no trig. Text's placements build the same `Frame`, and
-`on:` takes one. Held by `app/src/frames.test.ts` and five `eval/cases/frame-*`
-closed forms.
+part torus's end, followed through `.at`, `.rotate`, `.mirror`, `.scale`, cuts
+and fillets; `frame(x, y, z)` starts one of the script's own; `Frame.at`,
+`edge`, `tilt`, `turn`, `flip`, `over` (a world point) and `facing` (a
+direction) move it; `shape.in(frame, anchor)` places a shape in it, the anchor
+(`"bottom"`, `"bottom front"`, …) naming which point of the shape's exact
+bounding box lands on the frame; `.rotate(axis, deg, { at })` turns about a
+pivot. The phone stand is `box(80, 4, 100).in(base.face("+z").edge("+y").at(0,
+-20).tilt(25, "+y"), "bottom front")`, no trig and no half sizes. Text's
+placements build the same `Frame`, and `on:` takes one. Held by
+`app/src/frames.test.ts` and seven `eval/cases/frame-*` closed forms; twenty
+real parts rewritten with it build identically (notes/relative-placement.md,
+"Step 8").
 
 **What it measured.** On Claude models the premise is cost, not failure: before
 the change Haiku, Sonnet and Opus placed every part of four field cases right,
@@ -1333,8 +1338,9 @@ frames in place of five of them; on an edit to it, Sonnet and Opus were right
 model paid for was reading a 143K-character script and building 66 bodies.
 
 **Left, in order.**
-1. *Frames read off built faces* (tier 2): a face after a union, cut, fillet or
-   shell, named by its tag, which the kernel already follows. The script runs
+1. *Frames read off built faces* (tier 2): a face after a union, a shell or an
+   offset (cuts and fillets keep the face as made since 2026-12-13), named by
+   its tag, which the kernel already follows. The script runs
    before the kernel, so either the script runs twice (like `importPart`) or the
    graph carries a placement node the kernel resolves; the second composes and
    is a graph feature. notes/relative-placement.md, "Step 6", has the design.
@@ -1345,12 +1351,16 @@ model paid for was reading a 143K-character script and building 66 bodies.
    `.in(face)`. The server instructions are the other lever and are at their
    2048-character limit (a clause naming `.in(face)` puts the hosted text 51
    over).
-3. *Large parts on the agent surface*, found on that desk controller and not about
+3. *Smaller gaps the rewrites found*: `repeat` and `grid` in a frame's axes (a
+   grille on a side face still lifts its grid into z by hand); a hole drilled
+   from one face across two walls needs its cutter lengthened by hand, and a
+   flush end changes the part silently.
+4. *Large parts on the agent surface*, found on that desk controller and not about
    placement: `read_project` of a 143K-character script is hidden whole by the
    client, so models read it by making an edit throw slices of it; and a
    66-body assembly with motion checks outruns the default build time. Reading
    a line range or a search, and building one body alone, are the asks.
-4. *A point in a frame's coordinates* (that controller's world-to-local helper), and a frame on a
+5. *A point in a frame's coordinates* (that controller's world-to-local helper), and a frame on a
    cylinder's or sphere's side at a parameter, which text's `PLACEMENTS`
    already compute for themselves.
 

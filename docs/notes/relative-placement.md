@@ -17,6 +17,8 @@ durable rules go to the doc comments in `app/src/dsl.ts`; this is the evidence.
 | 4b | after | Sonnet and Opus use frames when they read of them (exact, no faster); Haiku reads the pointer and keeps its trig |
 | 5 | a user's desk controller | its agent's own frame helpers rewritten with two frames: the same part, 395 measured fields; on an edit, the cost is reading and building the part, not placing |
 | 6 | tier 2 | frames read off built faces: written down, not built |
+| 7 | our own 609 parts | half of them stand one thing on another; tilts are 3 %: anchors and a pivot added |
+| 8 | twenty real parts rewritten | 20/20 identical, twice; half sizes 63 → 14, placement trig 14 → 0; gaps found and closed |
 
 ## Step 1: prior art
 
@@ -241,6 +243,108 @@ cost on a real part is somewhere else entirely, and it is in every transcript:
 Both belong to the agent surface, not to placement, and are left as follow-ups:
 reading a part of a large script (a line range or a search), and building one
 body of an assembly without the rest.
+
+## Step 7: what our own parts place, and what that changed
+
+After the first tier was built, the parts we already have were read for how
+they place things: 609 distinct scripts (the corpus's 237, 36 seed parts, 46
+of the owner's own, 72 from persona runs, 169 from finishing experiments, 49
+from the head-to-head), deduplicated by content. Counted per part:
+
+| idiom | parts | share | times |
+|---|---|---|---|
+| a primitive offset by its own half height, `.at(x, y, h / 2)` (stood on the bed) | 175 | 29 % | 243 |
+| a primitive stood on or hung under another, `.at(x, y, base ± h / 2)` | 153 | 25 % | 434 |
+| a hole or axle turned onto X or Y and placed, `cylinder(…).rotate("y", 90).at(…)` | 83 | 14 % | 233 |
+| a polar layout by hand (`cos` and `sin` of one angle) | 48 | 8 % | 62 |
+| a profile turned into another plane, `extrude(…).rotate("x", 90)` | 49 | 8 % | 75 |
+| a turn about a pivot, `.at(-p).rotate(…).at(p)` (hinges, swung lids) | 36 | 6 % | 49 |
+| trig on a placing line (a tilted part) | 16 | 3 % | 16 |
+| a home-made frame helper, `(s) => s.rotate(…).at(…)` | 9 | 1.5 % | 9 |
+
+The tilt, the case this research started from, is the rarest. What half of all
+parts do is stand one thing on another, and that the first tier still left to
+the model: `cylinder(5, 20).at(0, 0, 7.5).in(top)` carries the same half height
+as `.at(0, 0, base + 10)`. So two additions:
+
+- **An anchor**: `shape.in(frame, "bottom")` puts the named point of the
+  shape's bounding box on the frame's origin (BOSL2's `anchor=BOTTOM`, the
+  vocabulary most code-CAD users already have). Words or axes, combined:
+  `"bottom front"`, `"top left back"`, `"-z"`. The size is read from what the
+  script made, exactly: a box's corners, a cylinder's or cone's rims and point,
+  a sphere's ball (an ellipsoid once scaled), a torus as its centre circle
+  summed with its tube's ball, an extrude's or revolve's outline of corners and
+  rounds, and unions of them, through every move, turn, mirror and scale. After
+  a cut, a blend or a treatment the size is no longer the script's to know, and
+  the anchor is refused with where to put it instead.
+- **A pivot**: `.rotate(axis, degrees, { at: [x, y, z] })` turns about the
+  parallel axis through a point, the way a mechanism's `turns: { about, at }`
+  already spells a hinge. An axis may be a frame's, `rotate(f.x, 30)`.
+
+Round C, with anchors and the pivot in the reference (same four cases; Haiku on
+all four, Sonnet on phone and deck, Opus on the phone; 3 trials per arm):
+Sonnet put `in(…, "bottom")` or `"bottom front"` in 5 of 6 deck trials and 2
+of 6 phone trials, Opus in 1 of 6; Haiku used frames in 4 of 24 and an anchor
+in none. SOUND: Sonnet 12/12, Opus 6/6, Haiku 18/24, where two of Haiku's six
+misses placed every body right and ended without the verdict line, and its one
+wrong part was again a hole typed by hand, a cubic millimetre short. Every
+placement any model made with frames was exact. Seconds and thinking did not
+move for any model.
+
+Held by `frames.test.ts` (anchors on a box, a turned cylinder, a sphere and an
+ellipsoid, a torus flat and on edge, a part torus, a rounded outline, a
+revolve, a union; refusals; the pivot against the hand form) and two corpus
+cases: `frame-anchored-stack` (12432.596 mm³, closed form 12432.5957) and
+`frame-hinge-pivot` (the lid's corners at y 30.885, z 59.392 and 19.305).
+
+## Step 8: twenty real parts rewritten, each the same part
+
+To take the API past cases written for it, twenty real parts were rewritten
+with it by a model that learned it only from the reference, and every rewrite
+was held to the original by building both: volume, area, face count, bounds
+and every named body equal. Six that stack things (a shaft coupler, the seed
+planter, a clevis, a lidded box, a desk tray, a control box), four with
+hinges and side holes (two hinged boxes, two hinge brackets), four with
+pivots (coin cups, a lever and slider, a key hook), five that lean parts (a
+pantry rack, a ramp, three plate and postcard stands), and a shelf with its
+own drawing-plane helper.
+
+First pass: 20 of 20 built the identical part. Half sizes inside `.at()` went
+from 63 to 17 and placement trig from 14 to 8 (what is left is a lever's push
+law, a peg's reach used to size a base, a dovetail: not placement). Lines went
+from 1 122 to 1 280, most of it named intermediates. Clear wins: stacking on a
+face (the lidded box lost all its arithmetic), leaning parts (the ramp and the
+postcard stand lost all their trig; a leaning jar resting on a shelf by its
+lowest rim point is one anchor, because a turned shape's anchor is read off
+its true box), and the pivot. Worse than before: axles and holes lying along X
+or Y, where `.rotate("y", 90).at(x, y, z)` was shorter.
+
+What it found, and what changed because of it:
+
+| gap | parts | change |
+|---|---|---|
+| a face refused after a fillet or cut, so a "blank" variable before every fillet | 8 | a fillet, chamfer or cut keeps the faces as made: their planes are unchanged |
+| an anchor re-centred an outline drawn off centre, silently | 1 | an anchor moves only the axes it names; `"center"` centres the others |
+| world coordinates on a side face, whose own x runs the other way | 3 | `frame.over([x, y, z])` slides a frame over a world point |
+| an axle along X needed a tilted frame whose own axes swapped | 7 | `frame(x, y, z).facing("+x")`: a frame as a +x face would have it |
+| a misleading refusal, an unaccepted `"center"`, no table of a face's axes | — | fixed in the entries |
+
+Second pass, on the revised API, by the same model: 20 of 20 identical again.
+The blank variables went from the five parts that had them (faces now survive
+the fillet or cut), the shelf's recess and cover moved onto anchors (its half
+sizes 4 to 1), its plane helper and wall plane became one `facing` each, and
+the hinge pins `frame(x, y, z).facing("+x")`, in world coordinates again.
+Over all twenty, half sizes in `.at()` 63 → 17 → 14 and placement trig
+14 → 0. Fifteen read better than their originals by the rewriter's own
+verdict; the hinge family (two boxes, two brackets, a lever, a key hook) reads
+about the same and runs longer: for a single axle, `.rotate("y", 90).at(x, y,
+z)` was already as short, and nothing is gained by forcing a frame on it.
+
+Not changed: a hole drilled from one face across two walls needs a cutter long
+enough by hand (a flush end changed the part silently; an `expect` caught it);
+`repeat` and `grid` take world offsets, not a frame's; and a union's faces are
+still its parts', so a face is read before the first union. That last one is
+tier 2.
 
 ## Step 6: tier 2, for later
 
