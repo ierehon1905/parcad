@@ -1077,6 +1077,11 @@ pub mod ffi {
         ) -> f64;
         pub fn NearestBoundary_close_pairs(nearest: Pin<&mut NearestBoundary>, reach: f64, out: &mut Vec<f64>);
 
+        // A face's normals from one projector — added for parcad, see PARCAD-CHANGES.md.
+        type FaceNormals;
+        pub fn FaceNormals_new(face: &TopoDS_Face) -> UniquePtr<FaceNormals>;
+        pub fn FaceNormals_at(normals: Pin<&mut FaceNormals>, x: f64, y: f64, z: f64, normal: Pin<&mut gp_Vec>) -> bool;
+
         // BRepFeat
         type BRepFeat_MakeCylindricalHole;
         pub fn BRepFeat_MakeCylindricalHole_ctor() -> UniquePtr<BRepFeat_MakeCylindricalHole>;

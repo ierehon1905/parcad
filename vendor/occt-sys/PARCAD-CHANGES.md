@@ -100,7 +100,19 @@ of `lib`, `libd`, `libi` holds `TKernel`, for a fresh build and for
 
 ## Changes to OCCT itself
 
-Eleven patches.
+Twelve patches.
+
+`patches/0012-map-a-solid-s-edges-only-when-a-ray-meets-one.patch`:
+`BRepClass3d_SClassifier::Perform` mapped every edge of the solid to its faces
+(`TopExp::MapShapesAndAncestors`) for each point it classified and freed the
+map on return, though it reads the map only for an edge the point's ray passes
+through, to find the faces either side. Most rays meet no edge. The map is now
+built the first time one does, within the same call and from the same shape,
+so it holds the same entries whenever it is read. Building and freeing it was
+62 % of the classifier's time in a union's kept-input check (a text label sunk
+0.2 mm into a plate: 9.3 k of 15.4 k samples), and every point-in-solid test
+goes through it. Measured: that label's build 424 ms against 361 ms, medians
+of five interleaved, and the corpus unchanged. Not yet reported upstream.
 
 `patches/0011-integrate-faces-side-by-side.patch`: `BRepGProp`'s adaptive
 `SurfaceProperties` and `VolumeProperties` integrate a shape face by face

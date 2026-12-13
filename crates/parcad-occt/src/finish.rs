@@ -95,12 +95,12 @@ fn same(a: f64, b: f64) -> bool {
 }
 
 impl<'a> Solid<'a> {
-    fn of(body: &'a Body<'a>, summaries: &'a [FaceSummary], doc: &'a Doc) -> Option<Self> {
+    fn of(body: &'a Body<'a>, summaries: &'a [FaceSummary], logical: &[backend::LogicalEdge], doc: &'a Doc) -> Option<Self> {
         let faces: Vec<Face> = body.shape.faces().collect();
         if summaries.len() != faces.len() || body.made_by.len() != faces.len() {
             return None;
         }
-        let (mut edges, splits) = backend::edges_shown_and_split(body.shape, true).ok()?;
+        let (mut edges, splits) = backend::edges_shown_and_split_of(body.shape, true, logical).ok()?;
         edges.extend(splits);
         let mut of_face = vec![Vec::new(); faces.len()];
         let mut tangent = vec![BTreeSet::new(); faces.len()];
@@ -368,8 +368,8 @@ pub struct Census {
 
 /// One body's corners by finish. `others` are the part's other bodies, which
 /// decide what is a seam.
-pub fn census(body: &Body, summaries: &[FaceSummary], doc: &Doc, others: &[&Shape]) -> Census {
-    let Some(solid) = Solid::of(body, summaries, doc) else { return Census::default() };
+pub fn census(body: &Body, summaries: &[FaceSummary], logical: &[backend::LogicalEdge], doc: &Doc, others: &[&Shape]) -> Census {
+    let Some(solid) = Solid::of(body, summaries, logical, doc) else { return Census::default() };
     let strips: Vec<Strip> = (0..solid.faces.len()).filter_map(|face| solid.strip(face)).collect();
 
     // An edge is a sharp corner unless a treatment owns it: a rail, the end

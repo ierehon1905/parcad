@@ -3625,3 +3625,42 @@ inline rust::String Shape_self_interference_since(const TopoDS_Shape &after, con
   }
   return parcad_self_interference(nearby, fuzzy, located, &fresh);
 }
+
+// A face's normal at the surface point nearest each point asked, from one
+// projector initialised once: what `GeomAPI_ProjectPointOnSurf(P, surface)`
+// followed by `BRepGProp_Face::Normal` computes for every point, without
+// building the projector's sample grid again for each. Added for parcad, see
+// PARCAD-CHANGES.md.
+class FaceNormals {
+  opencascade::handle<Geom_Surface> surface;
+  GeomAPI_ProjectPointOnSurf projector;
+  BRepGProp_Face face;
+
+public:
+  explicit FaceNormals(const TopoDS_Face &f) : surface(BRep_Tool::Surface(f)), face(f) {
+    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+    surface->Bounds(u0, u1, v0, v1);
+    // The bounds and tolerance the one-point constructor uses.
+    projector.Init(surface, u0, u1, v0, v1, Precision::Confusion());
+  }
+
+  bool at(double x, double y, double z, gp_Vec &normal) {
+    projector.Perform(gp_Pnt(x, y, z));
+    if (projector.NbPoints() == 0) {
+      return false;
+    }
+    double u = 0.0, v = 0.0;
+    projector.LowerDistanceParameters(u, v);
+    gp_Pnt p;
+    face.Normal(u, v, p, normal);
+    return true;
+  }
+};
+
+inline std::unique_ptr<FaceNormals> FaceNormals_new(const TopoDS_Face &face) {
+  return std::unique_ptr<FaceNormals>(new FaceNormals(face));
+}
+
+inline bool FaceNormals_at(FaceNormals &normals, double x, double y, double z, gp_Vec &normal) {
+  return normals.at(x, y, z, normal);
+}

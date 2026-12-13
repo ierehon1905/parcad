@@ -805,3 +805,15 @@ a shape, now callable without meshing; `Shape::clear_mesh` is
 faces in the same order, so a mesh made on it at one deflection does not
 depend on, or change, the one the shape already carries — what parcad's
 thickness sweep plans its samples on.
+
+## `Face::normals`, `FaceNormals`
+
+`Face::normal_at` constructs a `GeomAPI_ProjectPointOnSurf` for every point,
+and on a B-spline face the constructor builds the projector's 44 × 44 sample
+grid again each time. `Face::normals()` initialises one projector the way the
+one-point constructor does (the surface's bounds, `Precision::Confusion()`)
+and `FaceNormals::at` asks it for each point with `Perform`, then reads the
+normal from one `BRepGProp_Face`: the same projection and the same normal,
+to the bit, for every point (the grid is built once and nothing else a point
+computes is left for the next). Used for an edge's two faces wherever parcad
+lists a shape's edges with their faces.

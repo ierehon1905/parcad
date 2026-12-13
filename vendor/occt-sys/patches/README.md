@@ -95,3 +95,8 @@ dropping it.
   and volume integrals take a shape's faces with `OSD_Parallel` and add the
   results in the faces' order, which is the sum one thread makes. Header
   inside the patch; not yet offered upstream.
+- `0012-map-a-solid-s-edges-only-when-a-ray-meets-one.patch` —
+  `BRepClass3d_SClassifier::Perform` maps the solid's edges to their faces
+  the first time a ray meets an edge, where it mapped them for every point.
+  The same map whenever it is read. Header inside the patch; not yet offered
+  upstream.

@@ -11,6 +11,22 @@ pub struct Face {
     pub(crate) inner: UniquePtr<ffi::TopoDS_Face>,
 }
 
+/// A face's [`Face::normal_at`], asked again and again. Added for parcad.
+pub struct FaceNormals {
+    inner: UniquePtr<ffi::FaceNormals>,
+}
+
+impl FaceNormals {
+    /// What [`Face::normal_at`] returns for `pos`, to the bit.
+    pub fn at(&mut self, pos: DVec3) -> DVec3 {
+        let mut normal = ffi::new_vec(0.0, 1.0, 0.0);
+        if !ffi::FaceNormals_at(self.inner.pin_mut(), pos.x, pos.y, pos.z, normal.pin_mut()) {
+            return DVec3::ZERO;
+        }
+        dvec3(normal.X(), normal.Y(), normal.Z())
+    }
+}
+
 impl AsRef<Face> for Face {
     fn as_ref(&self) -> &Face {
         self
@@ -241,6 +257,13 @@ impl Face {
         face.Normal(u, v, p.pin_mut(), normal.pin_mut());
 
         dvec3(normal.X(), normal.Y(), normal.Z())
+    }
+
+    /// [`Self::normal_at`] for many points of one face: the same projection
+    /// and normal for each point, from a projector initialised once rather
+    /// than once a point. Added for parcad; see PARCAD-CHANGES.md.
+    pub fn normals(&self) -> FaceNormals {
+        FaceNormals { inner: ffi::FaceNormals_new(&self.inner) }
     }
 
     pub fn normal_at_center(&self) -> DVec3 {

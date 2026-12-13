@@ -585,15 +585,39 @@ fn locate_crossing(section: &Section) -> Option<String> {
 fn facet_sag_between(ruled: &Shape, smooth: &Shape) -> f64 {
     let mut worst: f64 = 0.0;
     for (from, to) in [(ruled, smooth), (smooth, ruled)] {
-        let mut nearest = to.nearest_boundary();
-        for p in from.face_grid(FACET_GRID) {
-            if let Some(hit) = nearest.nearest_within(p, f64::INFINITY) {
-                worst = worst.max(hit.distance);
-            }
+        for distance in boundary_distances(&from.face_grid(FACET_GRID), to).into_iter().flatten() {
+            worst = worst.max(distance);
         }
     }
     worst
 }
+
+/// How far each of `points` is from `to`'s boundary, in order. A query reads
+/// only its own point, so the points are asked in runs side by side, each
+/// thread with a lookup of its own.
+fn boundary_distances(points: &[DVec3], to: &Shape) -> Vec<Option<f64>> {
+    // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+    struct Read<'a>(&'a Shape);
+    unsafe impl Sync for Read<'_> {}
+    impl Read<'_> {
+        fn lookup(&self) -> opencascade::primitives::NearestBoundary {
+            self.0.nearest_boundary()
+        }
+    }
+    let to = Read(to);
+    let runs: Vec<&[DVec3]> = points.chunks(FACET_RUN).collect();
+    parcad_core::par::map_with(
+        &runs,
+        || to.lookup(),
+        |nearest, run| run.iter().map(|&p| nearest.nearest_within(p, f64::INFINITY).map(|hit| hit.distance)).collect::<Vec<_>>(),
+    )
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Points of a facet sag measured on one thread before it takes the next run.
+const FACET_RUN: usize = 32;
 
 /// Points a side each face of a loft is sampled at for its facet sag.
 const FACET_GRID: usize = 6;
@@ -1208,7 +1232,16 @@ pub(crate) fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
 /// change of bend, so no one counts an edge there, and whoever reads which
 /// faces a blend joins still has to cross it.
 pub(crate) fn edges_shown_and_split(shape: &Shape, splits: bool) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
-    edges_with_faces(shape, splits, faces_by_edge(shape))
+    edges_shown_and_split_of(shape, splits, &logical_edges(shape)?)
+}
+
+/// [`edges_shown_and_split`] with the shape's [`logical_edges`] already in hand.
+pub(crate) fn edges_shown_and_split_of(
+    shape: &Shape,
+    splits: bool,
+    logical: &[LogicalEdge],
+) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
+    edges_with_faces(shape, splits, faces_by_edge(shape), logical)
 }
 
 /// Every kernel edge's faces, by the edge's key: one record for each face
@@ -1217,12 +1250,13 @@ fn faces_by_edge(shape: &Shape) -> HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>>
     let mut adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>> = HashMap::new();
     for (index, face) in shape.faces().enumerate() {
         let key = face_key(&face);
+        let mut normals = face.normals();
         for edge in face.edges() {
             // `normal_at_center` is not defined for every curved OCCT face.
             // This point is on both the face and its edge, so it is also the
             // right normal for an edge-to-face relationship.
             let at = edge.start_point();
-            let normal = face.normal_at(at);
+            let normal = normals.at(at);
             if normal.length_squared() < 1e-16 {
                 continue;
             }
@@ -1250,13 +1284,14 @@ fn edges_with_faces(
     shape: &Shape,
     splits: bool,
     adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>>,
+    logical: &[LogicalEdge],
 ) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
     let free: HashSet<Vec<[i64; 3]>> = shape
         .free_edges()
         .map(|edges| edges.edges().filter_map(|e| describe_edge(e).map(|d| d.key)).collect())
         .unwrap_or_default();
-    let shown: Vec<SelectableEdge> = logical_edges(shape)?
-        .into_iter()
+    let shown: Vec<SelectableEdge> = logical
+        .iter()
         .filter_map(|logical| {
             let mut pieces: Vec<SelectableEdge> = logical
                 .pieces
@@ -1272,7 +1307,7 @@ fn edges_with_faces(
             if pieces.len() == 1 {
                 return pieces.pop();
             }
-            let mut joined = describe_samples(&logical.points?, logical.pieces)?;
+            let mut joined = describe_samples(logical.points.as_ref()?, logical.pieces.clone())?;
             joined.piece_keys = pieces.iter().map(|piece| piece.key.clone()).collect();
             joined.free = pieces.iter().all(|piece| piece.free);
             for face in pieces.iter().flat_map(|piece| &piece.adjacent_faces) {
@@ -5640,10 +5675,36 @@ const EDGE_MATCH_MM: f64 = 1.0e-4;
 /// no history accounts for was made here. Every treatment record's chain
 /// ends here too.
 fn build_node_afresh(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
-    let mut built = lower_node(doc, id, offset).map_err(|refusal| named_at(doc, id, refusal))?;
+    let mut built = match moved_from_origin(doc, id, offset) {
+        Some(built) => built?,
+        None => lower_node(doc, id, offset).map_err(|refusal| named_at(doc, id, refusal))?,
+    };
     built.lineage.makers = built.lineage.makers.sealed(id, &built.shape);
     built.features = built.features.extended(&[id]);
     Ok(built)
+}
+
+/// A leaf `lower_node` builds at the origin and then moves to `offset`, built
+/// through the cache at the origin and moved: the same solid moved the same
+/// way, so a letter, a patterned boss or a part an edit moved is built once
+/// wherever it stands. `None` where the fresh build is the way: at the origin,
+/// for any other op, with no cache serving `doc`, and for a sweep the origin
+/// refused, whose refusal names points of its path where it stands.
+fn moved_from_origin(doc: &Doc, id: NodeId, offset: DVec3) -> Option<Result<BuiltShape>> {
+    if offset == DVec3::ZERO {
+        return None;
+    }
+    let node = doc.node(id).ok()?;
+    let sweep = matches!(node.op, Op::Sweep { .. });
+    let moved = sweep || matches!(node.op, Op::Revolve { .. } | Op::Torus { .. } | Op::Extrude { .. } | Op::Loft { .. } | Op::Thread { .. });
+    if !moved || build_key(doc, id).is_none() {
+        return None;
+    }
+    match build_node(doc, id, DVec3::ZERO) {
+        Ok(origin) => Some(Ok(BuiltShape::primitive(origin.shape.translated(offset), node.tag.as_deref()))),
+        Err(_) if sweep => None,
+        Err(refusal) => Some(Err(refusal)),
+    }
 }
 
 /// `refusal`, named by `id` when it names no node yet: the host turns a node
@@ -7101,6 +7162,35 @@ mod tests {
         assert!((report.valley_mm - 10.0 * 2f64.sqrt()).abs() < 1e-6, "{report:?}");
     }
 
+    /// A face's normals from one projector are `Face::normal_at`'s, to the bit,
+    /// on every kind of face a part is made of: planes, a revolved spline, a
+    /// skinned loft and a fillet.
+    #[test]
+    fn a_face_s_normals_from_one_projector_are_each_point_s_own() {
+        let part = graph(serde_json::json!({"units":"mm","root":4,"nodes":[
+            {"op":"revolve","profile":[[0,0],[12,0],{"spline":[[14,6],[9,14]]},[6,20],[0,20]]},
+            {"op":"loft","sections":[
+                {"z":0,"outline":[[-8,-8],[8,-8],{"through":[11,0]},[8,8],[-8,8]]},
+                {"z":8,"outline":[[-6,-7],[7,-6],{"through":[10,1]},[6,7],[-7,6]]},
+                {"z":16,"outline":[[-5,-5],[5,-5],{"through":[7,0]},[5,5],[-5,5]]}]},
+            {"op":"translate","child":1,"by":{"x":0,"y":0,"z":18}},
+            {"op":"union","children":[0,2],"blend":0},
+            {"op":"fillet","child":3,"radius":1,"selector":">Z"}
+        ]}));
+        let shape = build(&part).unwrap();
+        let mut asked = 0;
+        for face in shape.faces() {
+            let mut normals = face.normals();
+            for edge in face.edges() {
+                for at in [edge.start_point(), edge.end_point()] {
+                    assert_eq!(normals.at(at).to_array().map(f64::to_bits), face.normal_at(at).to_array().map(f64::to_bits));
+                    asked += 1;
+                }
+            }
+        }
+        assert!(asked > 40, "{asked} points");
+    }
+
     /// A curve meeting an edge at a re-entrant corner offsets, and its corner
     /// lands where two edges' would: on the bisector of the tangents,
     /// `distance / cos(turn / 2)` from the corner. OCCT's offset builder
@@ -7738,6 +7828,41 @@ mod tests {
     fn served_from(cache: &BuildCache, doc: &Doc, built_in: &Doc) -> bool {
         let key = (subtree_key(doc, doc.root, &mut vec![None; doc.nodes.len()]).unwrap(), offset_key(DVec3::ZERO));
         cache.entries.get(&key).is_some_and(|entry| entry.ids == subtree_ids(built_in, built_in.root).unwrap())
+    }
+
+    /// A curved extrusion placed twice and then moved by an edit is built
+    /// once, at the origin, and moved: each build answers what a fresh worker
+    /// builds, face for face, and its tag still names its own faces.
+    #[test]
+    fn a_leaf_placed_anywhere_is_built_once_at_the_origin() {
+        let placed = |a: f64, b: f64| {
+            graph(serde_json::json!({"units":"mm","root":4,"nodes":[
+                {"op":"cuboid","size":{"x":80,"y":20,"z":4}},
+                {"op":"extrude","profile":[[-3,-4],[3,-4],{"through":[5,0]},[3,4],[-3,4]],"height":2},
+                {"op":"translate","child":1,"by":{"x":a,"y":0,"z":3},"tag":"left"},
+                {"op":"translate","child":1,"by":{"x":b,"y":0,"z":3}},
+                {"op":"union","children":[0,2,3],"blend":0}
+            ]}))
+        };
+        let origin_key = |doc: &Doc| (subtree_key(doc, 1, &mut vec![None; doc.nodes.len()]).unwrap(), offset_key(DVec3::ZERO));
+        let same = |cached: &BuiltPart, fresh: &BuiltPart| {
+            assert_eq!(cached.shape.faces_json(), fresh.shape.faces_json());
+            assert_eq!(cached.shape.signed_volume().to_bits(), fresh.shape.signed_volume().to_bits());
+            let named = |part: &BuiltPart| {
+                let faces = &part.names[0];
+                let left = faces.tags.iter().find(|(tag, _)| tag == "left").map(|(_, faces)| faces.iter().map(|f| f.center_of_mass().to_array()).collect::<Vec<_>>());
+                (left, faces.made_by.clone())
+            };
+            assert_eq!(named(cached), named(fresh));
+        };
+        let mut cache = BuildCache::default();
+        let first = placed(-20.0, 20.0);
+        let built = with_reuse(&mut cache, &first, || build_part(&first).unwrap());
+        assert!(cache.entries.contains_key(&origin_key(&first)), "the letter was built at the origin");
+        same(&built, &build_part(&first).unwrap());
+        let moved = placed(-25.0, 30.0);
+        let built = with_reuse(&mut cache, &moved, || build_part(&moved).unwrap());
+        same(&built, &build_part(&moved).unwrap());
     }
 
     /// One filleted block placed twice, then the same part with a block of
@@ -8631,6 +8756,40 @@ mod tests {
         );
         assert!(err.contains("runs into itself near ("), "{err}");
         assert!(err.contains("The path passes (20.") && err.contains("further along"), "{err}");
+    }
+
+    /// A ruled loft's facet sag, asked side by side, is what one lookup asked
+    /// point after point reads, to the bit: nothing a query finds is left for
+    /// the next.
+    #[test]
+    fn a_facet_sag_reads_the_same_on_every_thread() {
+        let section = |z: f64, turn: f64| {
+            let points: Vec<DVec3> = (0..6)
+                .map(|k| {
+                    let a = turn + k as f64 * std::f64::consts::TAU / 6.0;
+                    let r = if k % 2 == 0 { 20.0 } else { 14.0 };
+                    DVec3::new(r * a.cos(), r * a.sin(), z)
+                })
+                .collect();
+            let mid = |a: DVec3, b: DVec3| {
+                let half = (a + b) / 2.0;
+                half + DVec3::new(half.x, half.y, 0.0).normalize() * 3.0
+            };
+            let edges: Vec<Edge> = (0..6).map(|k| Edge::arc(points[k], mid(points[k], points[(k + 1) % 6]), points[(k + 1) % 6])).collect();
+            Wire::from_edges(&edges)
+        };
+        let wires = [section(0.0, 0.0), section(15.0, 0.3), section(30.0, 0.7)];
+        let profiles: Vec<LoftProfile> = wires.iter().map(LoftProfile::Wire).collect();
+        let ruled = Shape::loft_through(&profiles, true).unwrap();
+        let smooth = Shape::loft_through(&profiles, false).unwrap();
+        for (from, to) in [(&ruled, &smooth), (&smooth, &ruled)] {
+            let points = from.face_grid(FACET_GRID);
+            let mut one = to.nearest_boundary();
+            let in_turn: Vec<Option<u64>> = points.iter().map(|&p| one.nearest_within(p, f64::INFINITY).map(|hit| hit.distance.to_bits())).collect();
+            let side_by_side: Vec<Option<u64>> = boundary_distances(&points, to).into_iter().map(|d| d.map(f64::to_bits)).collect();
+            assert!(points.len() > 4 * FACET_RUN, "{} points make no runs to compare", points.len());
+            assert_eq!(in_turn, side_by_side);
+        }
     }
 
     #[test]

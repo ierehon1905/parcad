@@ -1074,6 +1074,96 @@ small model reads SOUND. What is left, in the order it would pay:
    request as a field case measures the first tier: minutes, thinking tokens,
    wrong placements.
 
+## Kernel time — measured 2026-12-13
+
+Asked for as an open hunt: where building and measuring a part spends its
+time, and the largest costs made smaller, each measured before and after.
+[notes/where-kernel-time-goes.md](notes/where-kernel-time-goes.md) is the
+ranking, made before anything changed: of 134 s of kernel time over 259 parts,
+meshing 23 % (three heavy parts), `thicken`'s wall 20 % (the pleated shades),
+then pairs, overhang, the edge census, lofts and booleans; most parts cost a
+few milliseconds a stage, and the large sums are a few heavy parts with one
+dominant stage each.
+
+**Landed**, each exact: every reply the corpus's 274 scripts, the 29 seed parts
+and the survey's text parts produce is the same parsed JSON before and after
+(timings apart), except nine shelled, offset and thickened parts whose mesh
+differs between two runs of the *old* worker too (below), and the corpus
+passes unchanged.
+
+1. *A point classification no longer maps the whole solid.* occt-sys patch
+   0012: `BRepClass3d_SClassifier::Perform` built an edge-to-faces map of the
+   solid for every point, read only when a ray meets an edge. 62 % of the
+   classifier's time in a union's kept-input check; every point-in-solid test
+   goes through it.
+2. *The facet sag is measured side by side.* `facet_sag_between` asked ten
+   thousand nearest-point queries on one thread; each reads only its point,
+   so the runs go to every core and the largest is taken in order
+   (`a_facet_sag_reads_the_same_on_every_thread`, to the bit).
+3. *A leaf is built once, at the origin.* A revolve, extrusion, loft, sweep,
+   torus or thread is built at the origin and moved anyway, so the build
+   cache keeps it there and moves it on a hit (`moved_from_origin`;
+   docs/ARCHITECTURE.md, "One worker serves many requests").
+4. *One projector per face.* Listing a shape's edges with their faces
+   projected each edge's point with a fresh `GeomAPI_ProjectPointOnSurf`,
+   rebuilding its 44 × 44 sample grid every time; `Face::normals` initialises
+   one per face and asks it per point, to the bit. Every fillet and chamfer
+   selector and every edge census reads that list.
+5. *The census reads the edges drawing found.* Each body's logical edges were
+   grouped twice, for the drawn edge lines and again for the finish census;
+   now once, kept with the body's measurement, so a warm request groups none.
+
+Interleaved medians of five, in-process (`examples/bench_graph.rs`), release
+OpenCASCADE, load 5 to 6, whole evaluate in ms:
+
+| part | before | after | what moved it |
+|---|---|---|---|
+| `twisted-planter` | 2870 | 1780 | 2 |
+| a 22-letter label sunk 0.2 mm into a plate | 585 | 454 | 1 (build 445 to 368), 4, 5 |
+| `spur-gears` | 937 | 672 | 4, 5 |
+| `shifted-gear-pair` | 940 | 727 | 4, 5 |
+| `pipe-tee`, `plate-stand` | 876, 1292 | 840, 1226 | 4 % and 5 %, in runs repeated both ways round |
+| `spur-gears`, evaluated again unchanged | 114 | 58 | 5 |
+| the label, a letter typed near the front, letters drawn at their own origin | 258 | 200 | 3 |
+| twelve revolved pegs, the circle widened | 43 | 37 | 3 |
+| three-line plate, label raised, label engraved, text on a cylinder, bracket, wash bottle, screw-top jar | — | — | within noise, at most 7 % |
+
+ParCAD web runs the same Rust and the same patched kernel on one thread, so
+2 changes nothing there and 1, 3, 4 and 5 apply as they are. It was not
+measured: the Emscripten SDK on this machine has no `node_modules` in
+`upstream/emscripten` (`acorn` is missing), so the wasm worker does not link
+until `npm ci` is run there.
+
+**Left, in the order they would pay.**
+1. *Text gains from 3 only when a letter is drawn at its own origin.* `text()`
+   on `claude/text-on-part-403be1` draws each flat letter's outline where it
+   sits, so neither the same letter twice nor an inserted letter hits the
+   cache; drawn at its own origin and moved with `.at()` (turned with
+   `.rotate()` along a curve), the typed-letter row above is the gain. The
+   counters are still a cut per letter at its place (about 4 ms each); a glyph
+   extruded as one face with its counters as inner wires would make the whole
+   letter one leaf and drop the cut, which needs `holes` on `Op::Extrude`.
+2. *The same nine parts mesh differently from run to run on one worker*
+   (`offset-filleted-cutter`, `shell-filleted-box`, `shell-of-a-union`,
+   `shelled-box`, `thickened-tube-sides`, `thickened-pleat-cylinder`, both
+   pleated shades, `pleated-shade-box-cut`): positions, faces, mass and
+   overhang in the last digits, and `thickened_mm` on the shades, which is read
+   on a mesh `walls_at` makes in parallel. "The same bytes" in
+   docs/ARCHITECTURE.md does not hold for them before any of this; which mesh
+   step depends on thread order is not found yet.
+3. *A ray parallel to a face builds an `Extrema_ExtPS` per face.* After 1,
+   35 % of what the sunk label's classifier still spends is constructing and
+   freeing that object for each face its ray runs alongside; one reused per
+   call is the same projection, if `Initialize` is shown to reset all it reads.
+4. *A bolt in its nut* is 0.3 to 1.25 s for one pair, all of it
+   `BRepExtrema_DistShapeShape` between two helical B-spline surfaces, which
+   already runs on every core.
+5. *Meshing a long boundary.* On `walled-twisted-pleats` 32 % of meshing is
+   `CSLib_Class2d` testing each inserted node against the face's boundary
+   polygon, a linear scan of thousands of points; an index of the polygon's
+   segments by `v` gives the same answers only if it keeps the scan's order of
+   sign changes.
+
 ## Text on a part — landed 2026-12-13
 
 Wanted for labels, legends and model codes on instrument-like parts. Asked

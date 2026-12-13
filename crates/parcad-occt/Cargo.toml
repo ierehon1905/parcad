@@ -22,6 +22,10 @@ name = "try"
 required-features = ["kernel"]
 
 [[example]]
+name = "bench_graph"
+required-features = ["kernel"]
+
+[[example]]
 name = "section_fuzz"
 required-features = ["kernel"]
 
