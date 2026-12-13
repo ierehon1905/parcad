@@ -1195,6 +1195,17 @@ plus a sphere.
    a hosted account has no way to add one either. And no field case has put
    "letter this in my font" to a model yet, so whether one finds `font` in
    `text`'s entry is unmeasured.
+8. *A third kind of file beside part.js* (a STEP or an STL brought in). Fonts
+   are the second after `importPart`, and each kind repeats four pieces: a
+   route, a sandbox native, the window's fetch-and-rerun (`PartNotLoaded`,
+   `FontNotLoaded`) and a read the script cache records (`Reads`). Before a
+   third, fold them into one: `projects::font_path` becomes a file-in-part
+   resolver with the extension rule left to the caller, and `Reads` one list
+   of (kind, part, file, digest). A STEP or an STL does not take the font's
+   path, though: the script never needs its contents, so the DSL writes a
+   graph node naming the file and its digest (both caches then see a changed
+   file) and the worker reads it — OCCT reads STEP exactly; an STL is
+   triangles, a solid only once sewn, which wants refusal rules of its own.
    The medallion's raised italic letters also fail the print check where two
    of them meet at 52.6° — item 1 again, from a font that kerns letters into
    each other.
