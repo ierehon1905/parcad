@@ -2920,7 +2920,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-app"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "base64 0.22.1",
  "parcad-host",
@@ -2935,7 +2935,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-cli"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2948,7 +2948,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-core"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2962,7 +2962,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-eval"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "anyhow",
  "parcad-core",
@@ -2974,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-evaluation"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "parcad-core",
  "parcad-occt",
@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-host"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "anyhow",
  "axum",
@@ -3017,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-occt"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "anyhow",
  "glam 0.23.0",
@@ -3030,14 +3030,14 @@ dependencies = [
 
 [[package]]
 name = "parcad-wasm"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "parcad-occt",
 ]
 
 [[package]]
 name = "parcad-wasm-host"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "parcad-host",
  "serde",
