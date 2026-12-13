@@ -3417,8 +3417,23 @@ pub(crate) mod tests {
     const NEEDS_WORKER: &str = "needs the kernel worker: tools/build-worker.sh, then \
         PARCAD_OCCT_WORKER=$PWD/target/release/parcad-occt-worker cargo test -p parcad-host -- --ignored";
 
+    /// The part evaluated as a model is told to: called again while its
+    /// motion checks wait on units a call's time left, with more time when a
+    /// call finished none, so a busy machine slows a test and fails none.
     fn brep(doc: &Doc) -> Evaluated {
-        evaluate(doc, None).expect("the part should build")
+        let mut budget = None;
+        for _ in 0..20 {
+            let evaluated = evaluate(doc, budget).expect("the part should build");
+            match evaluated.measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some()) {
+                None => return evaluated,
+                Some(waiting) => {
+                    if let Some(seconds) = waiting.needs_more_than_s {
+                        budget = Some(Duration::from_secs(seconds * 2));
+                    }
+                }
+            }
+        }
+        panic!("the motion checks were still waiting after twenty evaluates");
     }
 
     /// A build's checks are judged once and kept with it: the next evaluate
