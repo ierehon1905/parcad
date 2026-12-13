@@ -217,7 +217,16 @@ evidence for parcad.
   (SOUND 10/12 and 11/12, each LUCKY trial quoting the script's comment). A
   model short of a reason now quotes the example back to the user as the
   thing to say. Who decides is said where it was measured, in
-  the refusal.
+  the refusal. A description that says how to *read* a reply is steering to
+  it too: on 2026-12-12 ChatGPT asked a user to approve `open_project` under
+  the same banner, because its text "prescribed how display, the hand-over to
+  the chat and the result are to be read" (`shown_in_chat: true` "says the
+  reply carried the part", "exactly as if they had picked it", "a part just
+  built is shown by saving it"). Rewritten as what the tool does and what each
+  field holds, the first open of a part asked nothing in two tries on a fresh
+  connector, and `show-it-in-the-chat` stayed 4/4 SOUND. The banner sits only
+  inside an approval dialog, which ChatGPT shows for some calls of a tool that
+  is not read-only and not others, so one try in three is what it looked like.
 - **An invitation is followed from a field of its own, by a model large
   enough, and consent holds when it is a field.** `send_feedback`
   (2026-12-05, `claude -p` against a hosted server behind a local edge, not
