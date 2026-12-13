@@ -1356,13 +1356,66 @@ model paid for was reading a 143K-character script and building 66 bodies.
    from one face across two walls needs its cutter lengthened by hand, and a
    flush end changes the part silently.
 4. *Large parts on the agent surface*, found on that desk controller and not about
-   placement: `read_project` of a 143K-character script is hidden whole by the
-   client, so models read it by making an edit throw slices of it; and a
-   66-body assembly with motion checks outruns the default build time. Reading
-   a line range or a search, and building one body alone, are the asks.
+   placement; measured in "A large assembly: its checks and its files" below.
 5. *A point in a frame's coordinates* (that controller's world-to-local helper), and a frame on a
    cylinder's or sphere's side at a parameter, which text's `PLACEMENTS`
    already compute for themselves.
+
+## A large assembly: its checks and its files — measured 2026-12-13
+
+The desk controller above (56 bodies; 142 checks: 106 clearances, 19 turns
+through a travel, 14 contacts, 3 slides) is what a large part costs a model,
+and almost none of it is geometry. Installed 0.0.39 worker, one host, under
+`taskpolicy -c utility` at load 15 to 21; wall time of `parcad call
+evaluate_part` with `timeout_s: 600`:
+
+| what was evaluated | wall | build (`kernel_ms`) |
+|---|---|---|
+| the assembly, cold | 185.5 s | 27.0 s |
+| the same after one key's dowel holes changed | 160.7 s | 0.36 s |
+| that change with its checks removed | 0.87 s | 0.17 s |
+| one key alone, from its own file | 0.14 s | 0.07 s |
+
+- *The checks are the time, and an edit pays for all of them.* The build
+  cache already rebuilds only what changed (27 s to 0.36 s); the 142 checks
+  are judged again in full, one after another, whatever moved. On the
+  light-pipe edit to that part (18 trials, Haiku, Sonnet and Opus), 14 trials
+  hit `evaluate_part`'s 20 s default two or three times each.
+- *Its agent split it into files, and every file carries the whole library.*
+  The project came as 26 scripts: the assembly and one per printed body, each
+  a copy of the same 1261-line, 106K-character library followed by one
+  `return` of one body. A helper changed is a change in 26 places: a part
+  cannot share code, since `importPart` hands back shapes and a project holds
+  one `part.js`. The library's 65 function signatures are 1.6K of its 106K.
+- *Reading it is the other cost.* `read_project` of the 143K-character
+  assembly is hidden whole by the client; Sonnet made up to 32 `evaluate_part`
+  calls in a trial, most of them to read the script by making it throw.
+
+**Left, in the order they would pay.**
+1. *A check judged again only when what it names changed, and the rest side
+   by side.* Each check names its bodies and its motion; its verdict keyed on
+   those bodies' built subtrees and the motion is the same verdict, so the key
+   edit above re-judges the 8 of 142 checks that name that key and keeps the
+   others. What is left is independent: spread over the worker pool
+   instead of one worker in turn. `judged_checks` in `service.rs`, beside
+   `MeasureCache`.
+2. *Modules in a project.* A `lib.js` beside `part.js`, read with plain
+   `import { mkSlab } from "./lib.js"`, which every other code-CAD has in
+   some form (OpenSCAD's `use`, JSCAD's `require`, KCL's `import`, Python's in
+   CadQuery and build123d). `part.js` stays the entry; a snapshot and the
+   thumbnail's key cover every file. Touches `projects.rs` (files,
+   snapshots), `script.rs` (a module reader beside `readPart`), `engine.ts`
+   and `tools/run.ts`, the editor (a file per tab), the MCP tools
+   (`read_project`, `edit_part`, `set_script` take a file), and the rule in
+   CLAUDE.md that `part.js` is the only authoritative file.
+3. *Read one file, and what a module exports.* `read_project` lists each file
+   with its size and a module's exported names and signatures, and returns
+   the one asked for, so the light-pipe edit reads one line and 1.6K instead
+   of 143K.
+
+Before 2 and 3 are built: the controller split into a library and body
+files, as a field case, the light-pipe edit on Haiku and Sonnet against the
+18 trials above.
 
 ## Integrations before launch — researched 2026-09-16
 
