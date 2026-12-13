@@ -1074,60 +1074,86 @@ small model reads SOUND. What is left, in the order it would pay:
    request as a field case measures the first tier: minutes, thinking tokens,
    wrong placements.
 
-## Text on a part — flat text and SVG paths landed 2026-12-13
+## Text on a part — landed 2026-12-13
 
-Wanted for labels, legends and model codes on instrument-like parts: small,
-engraved or raised a fraction of a millimetre. Asked again 2026-12-12, wider:
-text from a font or an SVG, then the moves a section already has, then
-projection onto a face, flat first.
+Wanted for labels, legends and model codes on instrument-like parts. Asked
+again 2026-12-12, wider: text from a font or an SVG, the moves a section
+already has, projection onto a face; and on 2026-12-13, at least what Fusion
+and Inventor do (text on a path, wrap to a cylinder or cone, emboss, engrave)
+plus a sphere.
 
 **Landed, with no kernel change.** `text(content, size, height, options)` and
-`svgPath(d, height, options)` in `dsl.ts`, both a flat solid centred like a
-primitive, to `.cut()` or `.union()`.
+`svgPath(d, height, options)` in `dsl.ts`: a solid centred like a primitive, to
+`.cut()` or `.union()`, flat along X or placed by `on`.
 - *The font* is Overpass SemiBold (OFL), picked from a sheet of four built as
-  parts for the thickest strokes (0.49 mm at 4 mm capitals) and Cyrillic; `app/fonts/README.md` says how it was cut and why.
-  `app/fonts/glyph-table.ts` turns it into `app/src/glyphs.ts` (a string per
-  glyph, parsed only when a script lays out text, so the sandbox pays nothing
-  to load it), and `glyphs.test.ts` fails when the table is stale.
+  parts for the thickest strokes (0.49 mm at 4 mm capitals) and Cyrillic;
+  `app/fonts/README.md` says how it was cut and why. `app/fonts/glyph-table.ts`
+  turns it into `app/src/glyphs.ts` (a string per glyph, parsed only when a
+  script lays out text, so the sandbox pays nothing to load it), and
+  `glyphs.test.ts` fails when the table is stale.
 - *The name* is `text`, the word OpenSCAD, CadQuery and build123d all use; a
   part's own `const text` shadows it, which `__parcadShadowedBuiltinMessage`
   explains. `svgPath` rather than `svg`, which a script would name a string.
-- *Minimum stroke:* each glyph's thinnest stroke is measured into the table
-  when it is generated — the smallest disk touching both sides of a stroke
-  that face each other, away from corners, so the notch where an arch meets a
-  stem is not a stroke. `text` refuses strokes under `minStroke`, 0.3 mm by
-  default (the print check's floor), naming the size that holds it.
-- *Speed:* a TrueType contour is a chain of quadratics; a run of them whose
-  joins lie exactly in line with their controls is one quadratic B-spline, so
-  an `o` is one wall face instead of eight. A 22-letter label went from
-  1.0 s to 0.2 s, a three-line engraved and raised plate from 4.4 s to 1.2 s,
-  the area held to the table's closed form to nine digits
-  (`text.test.ts`). Raised letters stand on the face (height `r` at
-  `t + r / 2`): sunk 0.2 mm, the union's kept-input check classifies every
-  buried face and the build doubles.
-- *SVG:* the `d` of a `<path>` (all commands; arcs exact when circular, a
+- *Minimum stroke:* each glyph's thinnest stroke is measured into the table —
+  the smallest disk touching two sides of a stroke that face each other, away
+  from corners, so the notch where an arch meets a stem is not a stroke. `text`
+  refuses strokes under `minStroke`, 0.3 mm by default (the print check's
+  floor), naming the size that holds it.
+- *Placement* (`on`, the `TextPlacement` type): along a circle (`flip` for
+  the bottom of a coin, `fit` all round), an Archimedean spiral, or a smooth
+  curve through points; wrapped round a cylinder (with `pitch`, a helix), a
+  cone or a sphere, each letter projected along the surface normal at its
+  middle, or every letter along the text's middle normal with
+  `project: "parallel"`. Every kind is one entry in `PLACEMENTS`: a flat kind
+  says where each piece goes in XY (and is drawn there, no extra nodes), a
+  solid kind gives a frame on its surface, its radius and a shell `height`
+  thick about it; prisms deep enough for the sag, clipped to the shell, are
+  shared. `text` and `svgPath` both hand it pieces, so a new source or a new
+  surface changes neither.
+- *Cut through:* `height` thicker than a wall cuts it; `stencil: true` keeps a
+  bridge across every counter so O, A and B stay joined
+  (`text-stencil-through`: one body, four without).
+- *Speed:* a run of quadratics whose joins lie exactly in line with their
+  controls is one quadratic B-spline, so an `o` is one wall face instead of
+  eight: a 22-letter label went from 1.0 s to 0.2 s, a three-line plate from
+  4.4 s to 1.2 s, the area held to the table to nine digits (`text.test.ts`).
+  Raised letters stand on the face (height `r` at `t + r / 2`): sunk, the
+  union's kept-input check classifies every buried face and the build doubles.
+- *SVG:* the `d` of a `<path>` (every command; arcs exact when circular, a
   certified `curve` entry when elliptical), `nonzero` or `evenodd`, scaled by
   `scale` or `width`, flipped so it reads as drawn. Crossing subpaths and a
   whole `<svg>` file are refused with the fix.
+- *Held by* `eval/cases/text-*` and `svg-ellipse`, each against a closed form
+  (a glyph's area, a word's advances and kerning, a rectangle through an
+  annulus for the cylinder), and `eval/field/engrave-a-label.md`.
 
 **Left, in order.**
-1. *Run the field case* `eval/field/engrave-a-label.md` in both arms on a
-   release host of this branch; the case is written, the round is not run.
-2. *An SVG file from the project folder*, read before the kernel the way
+1. *Run the field case* in both arms on a release host of this branch; written,
+   not run.
+2. *A letter bent onto the surface* (Fusion's wrap) rather than projected per
+   letter: the same outline mapped by arc length, so a wide letter on a thin
+   cylinder keeps its width. Per-letter projection is exact as a projection
+   and indistinguishable while a letter is small against the radius; bending
+   needs curves on the surface built in the kernel.
+3. *An SVG file from the project folder*, read before the kernel the way
    `importPart` reads a part: `<path>`, `<rect>`, `<circle>`, `<polygon>` and
    `transform`, refusing what it does not read. Inline `d` already works.
-3. *Projection onto a face*, flat first: place a flat solid by a tagged face's
-   frame. This is the relative-placement question models pay for most
-   ("Measured again 2026-12-12" in the section above), and wants its own
-   session.
-4. *Wrapping onto a cylinder* — Fusion's harder half; developable faces only.
-5. *A glyph as one prism.* What a word still costs is ~6 ms a curved glyph in
-   the kernel, the ruled loft `Op::Extrude` uses for a curved outline. A face
-   with its counters as inner wires, swept once, would drop the per-glyph cut
-   too; it needs a kernel op and its own volume check, so it waits for a part
-   where text is the slow step.
-6. *`svgPath`'s thinnest stroke* is not measured; the print check reads raised
-   outlines after the build, and engraved ones not at all.
+4. *On a built face*: place text by a tagged face's frame instead of on a
+   primitive centred on the origin. This is the relative-placement question
+   models pay for most ("Measured again 2026-12-12" above) and wants its own
+   session; a torus, or any surface of revolution, is one more `PLACEMENTS`
+   entry before then.
+5. *Kernel speed for repeated shapes, text first.* A curved glyph costs ~6 ms
+   in the kernel (the ruled loft `Op::Extrude` uses for a curved outline, then
+   its counter cut), and `BuildCache` keys a subtree by the translation pushed
+   into it, so the same letter twice is built twice and an inserted letter
+   misses every letter after it. Two kernel changes, both measured before and
+   after on the text cases: cache a translated leaf once at the origin and
+   move the built shape on a hit (which `repeat` and `grid` gain from too,
+   provided lineage moves with it), then a glyph as one prism with its
+   counters as inner wires.
+6. *A second weight or an italic*, and `svgPath`'s thinnest stroke, which is
+   not measured; the print check reads raised outlines after the build.
 
 ## Integrations before launch — researched 2026-09-16
 

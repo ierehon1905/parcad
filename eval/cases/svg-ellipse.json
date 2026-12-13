@@ -1,0 +1,32 @@
+{
+  "name": "svg-ellipse",
+  "script": "eval/scripts/svg-ellipse.js",
+  "why": "An SVG path of two elliptical arcs (rx 15, ry 8, ends on the major axis so the radii are not grown): each arc is a curve entry certified within 0.001 mm, so the area is π·15·8 = 376.99 mm² to within the perimeter × 0.001, and the solid 2 mm thick is 753.9822 mm³ within 0.15; read as 753.979.",
+  "brep": {
+    "size": [
+      30.0,
+      16.0,
+      2.0
+    ],
+    "volume_mm3": 753.979,
+    "area_mm2": 901.858,
+    "triangles": 428,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 376.768,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 4,
+    "edges": 12,
+    "curves": 4,
+    "tangent_curves": 0,
+    "deviation_mm": 0.0001,
+    "requires": [
+      "section-curves",
+      "bspline-knots",
+      "held-curves"
+    ],
+    "curve_bound_mm": 8.211072406788007e-05,
+    "curve_bound": "certified"
+  }
+}

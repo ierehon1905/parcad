@@ -8,4 +8,5 @@ test("glyphs.ts is what the generator writes from the font beside it", () => {
   // One message rather than a 150 KB diff: the fix is always the same command.
   if (fresh !== kept) throw new Error("app/src/glyphs.ts is stale: run `bun app/fonts/glyph-table.ts`");
   expect(fresh).toBe(kept);
-});
+  // A second of work alone, several under the gate's three parallel lanes.
+}, 30_000);

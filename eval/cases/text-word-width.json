@@ -1,0 +1,28 @@
+{
+  "name": "text-word-width",
+  "script": "eval/scripts/text-word-width.js",
+  "why": "A word's width against the table: AVATAX at 8 mm capitals spans the advances of A V A T A plus their five kerning pairs, from A's left ink to X's right ink, = 40.3771 mm; every letter is straight strokes, so the ink's ends are section corners. Height is the capitals, 8 mm. Volume: the six glyphs' closed-form areas × 1 mm = 129.5881 mm³. Six bodies: letters that do not touch stay apart.",
+  "brep": {
+    "size": [
+      40.377,
+      8.0,
+      1.0
+    ],
+    "volume_mm3": 129.588,
+    "area_mm2": 469.136,
+    "triangles": 304,
+    "bodies": 6,
+    "voids": 0,
+    "stands_on_mm2": 129.584,
+    "stands_on_patches": 6,
+    "watertight": true,
+    "faces": 80,
+    "edges": 408,
+    "curves": 204,
+    "tangent_curves": 7,
+    "requires": [
+      "section-curves",
+      "bspline-knots"
+    ]
+  }
+}

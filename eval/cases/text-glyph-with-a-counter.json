@@ -1,0 +1,28 @@
+{
+  "name": "text-glyph-with-a-counter",
+  "script": "eval/scripts/text-glyph-with-a-counter.js",
+  "why": "One glyph with a counter, held to the font table's closed form: the contour areas (shoelace over the on-curve points plus 2/3 of each quadratic's control triangle, outer minus counter) = 552,901.17 font units², at 10 mm capitals (capHeight 1400 units) × 2 mm = 56.4185 mm³; ink 6.5714 × 7.6429 mm, which the size reads off the mesh at 6.564, inside its 0.01 mm deflection. Each smooth run of quadratics is built as one quadratic B-spline, so the outer and the counter are one wall face each.",
+  "brep": {
+    "size": [
+      6.564,
+      7.643,
+      2.0
+    ],
+    "volume_mm3": 56.418,
+    "area_mm2": 127.687,
+    "triangles": 440,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 28.179,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 4,
+    "edges": 12,
+    "curves": 4,
+    "tangent_curves": 0,
+    "requires": [
+      "section-curves",
+      "bspline-knots"
+    ]
+  }
+}

@@ -233,3 +233,60 @@ describe("svgPath", () => {
     expect(doc.nodes[doc.root].op).not.toBe("extrude");
   });
 });
+
+describe("text on a path or a solid", () => {
+  // "I" is one rectangle, so its four corners say where the letter went.
+  const corners = (shape: ReturnType<typeof text>) => extrusions(docOf(shape))[0].profile.filter(Array.isArray) as P[];
+  const middle = (pts: P[]) => [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+
+  test("on a circle the letter's middle is on the circle, over the top, and under the bottom flipped", () => {
+    const [x, y] = middle(corners(text("I", 5, 1, { on: { circle: 20 } })));
+    expect(x).toBeCloseTo(0, 9);
+    expect(y).toBeCloseTo(20, 9);
+    const [fx, fy] = middle(corners(text("I", 5, 1, { on: { circle: 20, flip: true } })));
+    expect(fx).toBeCloseTo(0, 9);
+    expect(fy).toBeCloseTo(-20, 9);
+  });
+
+  test("along a straight path, align puts the text at its start or middle", () => {
+    const left = corners(text("I", 5, 1, { align: "left", on: { path: [[0, 0], [50, 0]] } }));
+    expect(Math.min(...left.map((p) => p[0]))).toBeCloseTo(0, 9);
+    const [cx] = middle(corners(text("I", 5, 1, { on: { path: [[0, 0], [50, 0]] } })));
+    expect(cx).toBeCloseTo(25, 9);
+  });
+
+  test("on a solid the letters are kept between two copies of the surface, height apart", () => {
+    const doc = docOf(text("AB", 5, 2, { on: { cylinder: 20 } }));
+    const root = doc.nodes[doc.root];
+    expect(root.op).toBe("difference");
+    const inner = doc.nodes[(root.tools as number[])[0]];
+    const innerCylinder = doc.nodes[inner.child as number];
+    expect(innerCylinder).toMatchObject({ op: "cylinder", r: 19 });
+    const kept = doc.nodes[root.base as number];
+    expect(kept.op).toBe("intersection");
+  });
+
+  test("placements refuse what they do not take, naming the fix", () => {
+    expect(() => text("A", 5, 1, { on: { cylinder: 20, sphere: 20 } as never })).toThrow("on names one of");
+    expect(() => text("A", 5, 1, { on: { cylinder: 20, latitude: 10 } as never })).toThrow('"latitude"');
+    expect(() => text("A", 5, 1, { on: { sphere: 20, latitude: 100 } })).toThrow("latitude is -90 to 90");
+    expect(() => text("A", 5, 1, { on: { spiral: 20 } as never })).toThrow("needs pitch");
+    expect(() => text("LONG WORDS", 5, 1, { on: { path: [[0, 0], [10, 0]] } })).toThrow("more than the path's");
+    expect(() => text("A", 5, 50, { on: { sphere: 20 } })).toThrow("thicker than the sphere's radius");
+    expect(() => text("A", 5, 1, { wrap: { cylinder: 20 } } as never)).toThrow('"wrap" (write on instead)');
+  });
+
+  test("a stencil keeps a strip across each counter", () => {
+    const plain = extrusions(docOf(text("O", 10, 1))).length;
+    const stencilled = extrusions(docOf(text("O", 10, 1, { stencil: true })));
+    expect(stencilled.length).toBe(plain + 1);
+    const strip = stencilled[stencilled.length - 1].profile as P[];
+    expect(Math.max(...strip.map((p) => p[0])) - Math.min(...strip.map((p) => p[0]))).toBeCloseTo(1.2, 9);
+    expect(() => text("O", 10, 1, { stencil: 12 })).toThrow("bridges' width");
+  });
+
+  test("svgPath takes the same placements", () => {
+    const doc = docOf(svgPath("M0 0 h10 v10 h-10 z", 1, { on: { sphere: 30 } }));
+    expect(doc.nodes[doc.root].op).toBe("difference");
+  });
+});

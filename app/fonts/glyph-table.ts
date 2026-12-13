@@ -128,7 +128,7 @@ function depths(polys: P[][]): number[] {
  * the notch where an arch meets a stem — measures a junction, not a stroke.
  */
 function thinnestStroke(polys: P[][], solid: boolean[]): number {
-  type Seg = { a: P; b: P; n: P; cornerA: boolean };
+  type Seg = { a: P; b: P; n: P; cornerA: boolean; minX: number; maxX: number; minY: number; maxY: number };
   const segs: Seg[] = [];
   const CORNER = Math.cos((25 * Math.PI) / 180);
   polys.forEach((poly, k) => {
@@ -152,20 +152,49 @@ function thinnestStroke(polys: P[][], solid: boolean[]): number {
       const b = poly[(i + 1) % m];
       const [dx, dy] = direction(i);
       if (a[0] === b[0] && a[1] === b[1]) continue;
-      segs.push({ a, b, n: left ? [-dy, dx] : [dy, -dx], cornerA: corner(i) });
+      segs.push({ a, b, n: left ? [-dy, dx] : [dy, -dx], cornerA: corner(i), minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]), minY: Math.min(a[1], b[1]), maxY: Math.max(a[1], b[1]) });
     }
   });
   const corners = segs.filter((seg) => seg.cornerA).map((seg) => seg.a);
   const nearCorner = (point: P, within: number) => corners.some((c) => Math.hypot(c[0] - point[0], c[1] - point[1]) < within);
-  const nearest = (c: P): { q: P; seg: Seg; d: number } => {
-    let best = { q: c, seg: segs[0], d: Infinity };
+  /**
+   * The largest disk tangent at `p` on the material side, `n` pointing in,
+   * that holds no point of the outline: over every segment, the least
+   * |q − p|² / (2 n·(q − p)) for points q on it with n·(q − p) > 0, which is a
+   * quadratic over a linear function of where q is along the segment.
+   */
+  const touching = (p: P, n: P): { r: number; q: P; seg: Seg } | undefined => {
+    let best: { r: number; q: P; seg: Seg } | undefined;
     for (const seg of segs) {
-      const dx = seg.b[0] - seg.a[0];
-      const dy = seg.b[1] - seg.a[1];
-      const t = Math.max(0, Math.min(1, ((c[0] - seg.a[0]) * dx + (c[1] - seg.a[1]) * dy) / (dx * dx + dy * dy)));
-      const q: P = [seg.a[0] + t * dx, seg.a[1] + t * dy];
-      const d = Math.hypot(c[0] - q[0], c[1] - q[1]);
-      if (d < best.d) best = { q, seg, d };
+      // r ≥ |q − p| / 2, so a segment whose box is 2r away cannot beat the best so far.
+      if (best) {
+        const gx = Math.max(seg.minX - p[0], 0, p[0] - seg.maxX);
+        const gy = Math.max(seg.minY - p[1], 0, p[1] - seg.maxY);
+        if (gx * gx + gy * gy >= 4 * best.r * best.r) continue;
+      }
+      const d: P = [seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]];
+      const w: P = [seg.a[0] - p[0], seg.a[1] - p[1]];
+      const A = d[0] * d[0] + d[1] * d[1];
+      const B = 2 * (w[0] * d[0] + w[1] * d[1]);
+      const C = w[0] * w[0] + w[1] * w[1];
+      const D = n[0] * d[0] + n[1] * d[1];
+      const E = n[0] * w[0] + n[1] * w[1];
+      const candidates = [0, 1];
+      // Where the derivative of (A t² + B t + C) / (D t + E) vanishes: A D t² + 2 A E t + (B E − D C) = 0.
+      const qa = A * D;
+      const qb = 2 * A * E;
+      const qc = B * E - D * C;
+      if (Math.abs(qa) > 1e-12) {
+        const disc = qb * qb - 4 * qa * qc;
+        if (disc >= 0) candidates.push((-qb + Math.sqrt(disc)) / (2 * qa), (-qb - Math.sqrt(disc)) / (2 * qa));
+      } else if (Math.abs(qb) > 1e-12) candidates.push(-qc / qb);
+      for (const t of candidates) {
+        if (!(t >= 0 && t <= 1)) continue;
+        const along = D * t + E;
+        if (along <= 1e-9) continue;
+        const r = (A * t * t + B * t + C) / (2 * along);
+        if (!best || r < best.r) best = { r, q: [seg.a[0] + t * d[0], seg.a[1] + t * d[1]], seg };
+      }
     }
     return best;
   };
@@ -176,24 +205,11 @@ function thinnestStroke(polys: P[][], solid: boolean[]): number {
     for (let s = 0; s < samples; s++) {
       const f = (s + 0.5) / samples;
       const p: P = [seg.a[0] + f * (seg.b[0] - seg.a[0]), seg.a[1] + f * (seg.b[1] - seg.a[1])];
-      let r = 4000;
-      let contact: ReturnType<typeof nearest> | undefined;
-      for (let iter = 0; iter < 60; iter++) {
-        const c: P = [p[0] + r * seg.n[0], p[1] + r * seg.n[1]];
-        const near = nearest(c);
-        if (near.d >= r * (1 - 1e-9) - 1e-9) break;
-        const v: P = [near.q[0] - p[0], near.q[1] - p[1]];
-        const along = v[0] * seg.n[0] + v[1] * seg.n[1];
-        if (along <= 1e-9) break;
-        const next = (v[0] * v[0] + v[1] * v[1]) / (2 * along);
-        if (next >= r) break;
-        r = next;
-        contact = near;
-      }
-      if (!contact || nearCorner(p, r) || nearCorner(contact.q, r)) continue;
+      const contact = touching(p, seg.n);
+      if (!contact || nearCorner(p, contact.r) || nearCorner(contact.q, contact.r)) continue;
       const facing = contact.seg.n[0] * seg.n[0] + contact.seg.n[1] * seg.n[1];
       // Within 25° of facing each other: two sides of one stroke, not the two sides of a corner.
-      if (facing < -CORNER) thinnest = Math.min(thinnest, 2 * r);
+      if (facing < -CORNER) thinnest = Math.min(thinnest, 2 * contact.r);
     }
   }
   return thinnest;

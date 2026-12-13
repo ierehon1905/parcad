@@ -1,0 +1,42 @@
+{
+  "name": "text-on-a-cylinder",
+  "script": "eval/scripts/text-on-a-cylinder.js",
+  "why": "Radial projection onto a cylinder, held to a closed form: \"I\" is a rectangle 1.65 × 10 mm at 10 mm capitals, projected along the normal at its middle and kept between radii 19.4 and 20.6, so the cut is the slab |x| ≤ 0.825 through the annulus 19.4..20: 10 × [F(20) − F(19.4)], F(r) = (w/2)√(r² − w²/4) + r² asin(w/2r), = 9.90290 mm³; the cylinder π·20²·30 less it = 37689.2089 mm³, read as 37689.209.",
+  "brep": {
+    "size": [
+      39.995,
+      39.998,
+      30.0
+    ],
+    "volume_mm3": 37689.209,
+    "area_mm2": 6297.177,
+    "triangles": 592,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1256.221,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 8,
+    "edges": 30,
+    "curves": 14,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.99,
+        "bed_mm2": 1256.221,
+        "faces": 1,
+        "bridges": 1,
+        "hanging_mm2": 0.014,
+        "split_mm2": 0.0,
+        "split_pieces": 2,
+        "split_joint_mm2": 1255.239,
+        "support_mm3": 9.903
+      }
+    }
+  }
+}
