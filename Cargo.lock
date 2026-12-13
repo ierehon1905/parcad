@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-font"
-version = "0.0.51"
+version = "0.0.52"
 dependencies = [
  "serde",
  "serde_json",
