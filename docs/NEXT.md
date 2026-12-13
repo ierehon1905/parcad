@@ -1074,49 +1074,60 @@ small model reads SOUND. What is left, in the order it would pay:
    request as a field case measures the first tier: minutes, thinking tokens,
    wrong placements.
 
-## Text on a part — asked for, not started
+## Text on a part — flat text and SVG paths landed 2026-12-13
 
 Wanted for labels, legends and model codes on instrument-like parts: small,
-lowercase, engraved or raised a fraction of a millimetre. Nothing in the
-language makes a glyph today. Since item 4 (curves in sections) most of one
-does: a TrueType outline is quadratic Bézier contours, which an `extrude`
-section already builds exactly and re-entrant, and a counter (the hole in `o`)
-is a second extrude cut from the first. What is missing is the font.
+engraved or raised a fraction of a millimetre. Asked again 2026-12-12, wider:
+text from a font or an SVG, then the moves a section already has, then
+projection onto a face, flat first.
 
-**Prior art.** Fusion splits it in two: Sketch › Text makes a profile, and
-Solid › Emboss projects it onto a face as *emboss*, *deboss* or *scribe*, with a
-depth, on developable faces only. CadQuery's `text()` and build123d's `Text` go
-through OCCT's `Font_BRepTextBuilder`; OpenSCAD has `text()` plus
-`linear_extrude`. The OCCT route needs FreeType and system fonts, and
-`vendor/occt-sys/build.rs` builds with `USE_FREETYPE` off — a C dependency and a
-part that measures differently on another machine.
+**Landed, with no kernel change.** `text(content, size, height, options)` and
+`svgPath(d, height, options)` in `dsl.ts`, both a flat solid centred like a
+primitive, to `.cut()` or `.union()`.
+- *The font* is Overpass SemiBold (OFL), picked from a sheet of four built as
+  parts for the thickest strokes (0.49 mm at 4 mm capitals) and Cyrillic; `app/fonts/README.md` says how it was cut and why.
+  `app/fonts/glyph-table.ts` turns it into `app/src/glyphs.ts` (a string per
+  glyph, parsed only when a script lays out text, so the sandbox pays nothing
+  to load it), and `glyphs.test.ts` fails when the table is stale.
+- *The name* is `text`, the word OpenSCAD, CadQuery and build123d all use; a
+  part's own `const text` shadows it, which `__parcadShadowedBuiltinMessage`
+  explains. `svgPath` rather than `svg`, which a script would name a string.
+- *Minimum stroke:* each glyph's thinnest stroke is measured into the table
+  when it is generated — the smallest disk touching both sides of a stroke
+  that face each other, away from corners, so the notch where an arch meets a
+  stem is not a stroke. `text` refuses strokes under `minStroke`, 0.3 mm by
+  default (the print check's floor), naming the size that holds it.
+- *Speed:* a TrueType contour is a chain of quadratics; a run of them whose
+  joins lie exactly in line with their controls is one quadratic B-spline, so
+  an `o` is one wall face instead of eight. A 22-letter label went from
+  1.0 s to 0.2 s, a three-line engraved and raised plate from 4.4 s to 1.2 s,
+  the area held to the table's closed form to nine digits
+  (`text.test.ts`). Raised letters stand on the face (height `r` at
+  `t + r / 2`): sunk 0.2 mm, the union's kept-input check classifies every
+  buried face and the build doubles.
+- *SVG:* the `d` of a `<path>` (all commands; arcs exact when circular, a
+  certified `curve` entry when elliptical), `nonzero` or `evenodd`, scaled by
+  `scale` or `width`, flipped so it reads as drawn. Crossing subpaths and a
+  whole `<svg>` file are refused with the fix.
 
-**The likely shape: no kernel change.** One OFL font, so every machine — and
-ParCAD web — builds the same outline. A build step reads it
-(`ttf-parser`, MIT/Apache, or a script) into a generated glyph table of contours
-and advance widths, the way `docs.rs` is generated from `dsl.ts` and never
-written beside it; the DSL function lays out a string from that table into
-`extrude` sections with `{ bezier }` entries, unions the outer contours and cuts
-the counters. Nothing reads a font at run time, so the QuickJS sandbox needs no
-file access. A flat solid on a plane first; wrapping onto a cylinder is
-Fusion's harder half and waits. Eval cases hold it to closed forms: a glyph
-with a counter against its contour areas (shoelace plus the Bézier segment
-areas) times depth, and a word's bounding width against the table's advances.
-
-**Asked again 2026-12-12, wider.** Text from a font or from an SVG file, then
-the moves a section already has (extrude, cut) and projection onto a face
-before either: flat first, then a curved one. An SVG path is the glyph
-pipeline with another source: its lines, arcs and Béziers become section
-entries, and the file is read before the kernel, the way `importPart` reads a
-part.
-
-**Open decisions.**
-- *The name.* Every export is reserved in a script, and `text` is a likely local.
-  Fusion's word for the solid-making half is `emboss`.
-- *The font.* One typeface for every part; a comparison sheet is the input.
-- *Minimum stroke.* A light weight at 2 mm cap height is under a 0.4 mm nozzle;
-  the op should refuse or report the thinnest stroke, measured, like
-  `measure_wall_thickness`.
+**Left, in order.**
+1. *Run the field case* `eval/field/engrave-a-label.md` in both arms on a
+   release host of this branch; the case is written, the round is not run.
+2. *An SVG file from the project folder*, read before the kernel the way
+   `importPart` reads a part: `<path>`, `<rect>`, `<circle>`, `<polygon>` and
+   `transform`, refusing what it does not read. Inline `d` already works.
+3. *Projection onto a face*, flat first: place a flat solid by a tagged face's
+   frame. This is the relative-placement question models pay for most
+   ("Measured again 2026-12-12" in the section above), and wants its own
+   session.
+4. *Wrapping onto a cylinder* — Fusion's harder half; developable faces only.
+5. *A glyph as one prism.* What a word still costs is ~6 ms a curved glyph in
+   the kernel, the ruled loft `Op::Extrude` uses for a curved outline. A face
+   with its counters as inner wires, swept once, would drop the per-glyph cut
+   too; it needs a kernel op and its own volume check, so it waits for a part
+   where text is the slow step.
+6. *`svgPath`'s thinnest stroke* is not measured; the print check reads raised
+   outlines after the build, and engraved ones not at all.
 
 ## Integrations before launch — researched 2026-09-16
 

@@ -17,6 +17,7 @@
 import * as dsl from "../dsl";
 import dslSource from "../dsl.ts?raw";
 import selectorsSource from "../selectors.ts?raw";
+import glyphsSource from "../glyphs.ts?raw";
 import { createAnalyzer } from "./analyzer";
 import type { Reply, Request } from "./protocol";
 
@@ -42,7 +43,7 @@ for (const [path, text] of Object.entries(raw)) {
 
 const analyzer = createAnalyzer({
   libs,
-  modules: { "/dsl.ts": dslSource, "/selectors.ts": selectorsSource },
+  modules: { "/dsl.ts": dslSource, "/selectors.ts": selectorsSource, "/glyphs.ts": glyphsSource },
   // The same list `engine.ts` binds as parameters, read from the same module,
   // so a name cannot be offered here and missing there.
   names: Object.keys(dsl),

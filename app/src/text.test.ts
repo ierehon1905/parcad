@@ -1,0 +1,235 @@
+import { describe, expect, test } from "bun:test";
+import { box, build, svgPath, text } from "./dsl";
+import { FONT, GLYPHS, KERNING } from "./glyphs";
+
+type P = [number, number];
+type Node = Record<string, unknown> & { op: string };
+
+/** A glyph's line of the table. */
+const line = (ch: string) => GLYPHS.find((g) => String.fromCodePoint(g.codePointAt(0)!) === ch)!.slice(ch.length);
+
+/** A glyph's filled area in font units², closed form: each contour's polygon of on-curve points plus 2/3 of each quadratic's control triangle. */
+function tableArea(ch: string): number {
+  const [, ...contours] = line(ch).split("|");
+  let total = 0;
+  for (const contour of contours) {
+    const depth = Number(contour.slice(0, contour.indexOf(":")));
+    const points = contour
+      .slice(contour.indexOf(":") + 1)
+      .split(" ")
+      .map((t) => ({ on: t[0] !== "~", p: (t[0] === "~" ? t.slice(1) : t).split(",").map(Number) as P }));
+    let area = 0;
+    const on = points.filter((q) => q.on).map((q) => q.p);
+    on.forEach((p, i) => {
+      const q = on[(i + 1) % on.length];
+      area += (p[0] * q[1] - q[0] * p[1]) / 2;
+    });
+    points.forEach((q, i) => {
+      if (q.on) return;
+      const a = points[(i - 1 + points.length) % points.length].p;
+      const b = points[(i + 1) % points.length].p;
+      area += ((2 / 3) * ((q.p[0] - a[0]) * (b[1] - a[1]) - (q.p[1] - a[1]) * (b[0] - a[0]))) / 2;
+    });
+    total += (depth % 2 === 0 ? 1 : -1) * Math.abs(area);
+  }
+  return total;
+}
+
+/** A section's signed area in mm², by Green's theorem: exact on lines, and Gauss–Legendre on each polynomial span (exact for these degrees). */
+function sectionArea(profile: unknown[]): number {
+  const corners: { at: P; then?: Record<string, unknown> }[] = [];
+  for (const entry of profile) {
+    if (Array.isArray(entry)) corners.push({ at: entry as P });
+    else corners[corners.length - 1].then = entry as Record<string, unknown>;
+  }
+  const gauss = [-Math.sqrt(3 / 5), 0, Math.sqrt(3 / 5)].map((x, i) => ({ x, w: [5 / 9, 8 / 9, 5 / 9][i] }));
+  let area = 0;
+  corners.forEach(({ at: a, then }, i) => {
+    const b = corners[(i + 1) % corners.length].at;
+    if (!then) {
+      area += (a[0] * b[1] - b[0] * a[1]) / 2;
+      return;
+    }
+    if (then.through) {
+      // The circle through three points, and the signed angle swept from a past m to b.
+      const m = then.through as P;
+      const d = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
+      const sq = (p: P) => p[0] * p[0] + p[1] * p[1];
+      const cx = (sq(a) * (m[1] - b[1]) + sq(m) * (b[1] - a[1]) + sq(b) * (a[1] - m[1])) / d;
+      const cy = (sq(a) * (b[0] - m[0]) + sq(m) * (a[0] - b[0]) + sq(b) * (m[0] - a[0])) / d;
+      const r2 = (a[0] - cx) ** 2 + (a[1] - cy) ** 2;
+      const angle = (p: P) => Math.atan2(p[1] - cy, p[0] - cx);
+      const turn = (x: number) => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      const ccw = turn(angle(m) - angle(a)) < turn(angle(b) - angle(a));
+      const sweep = ccw ? turn(angle(b) - angle(a)) : -turn(angle(a) - angle(b));
+      area += (cx * (b[1] - a[1]) - cy * (b[0] - a[0])) / 2 + (r2 / 2) * sweep;
+      return;
+    }
+    const poles: P[] = [a, ...((then.bezier ?? then.bspline) as P[]), b];
+    const degree = then.bezier ? poles.length - 1 : (then.degree as number);
+    const knots = (then.knots as number[] | undefined) ?? [...Array(degree + 1).fill(0), ...Array(degree + 1).fill(1)];
+    // de Boor at u, with the derivative from the last two points of the pyramid.
+    const at = (u: number): { p: P; d: P } => {
+      let k = degree;
+      while (k < knots.length - degree - 2 && u >= knots[k + 1]) k++;
+      const d = poles.slice(k - degree, k + 1).map((p) => [...p]) as P[];
+      let derivative: P = [0, 0];
+      for (let r = 1; r <= degree; r++) {
+        for (let j = degree; j >= r; j--) {
+          const left = knots[j + k - degree];
+          const right = knots[j + 1 + k - r];
+          const alpha = (u - left) / (right - left);
+          if (r === degree) derivative = [(degree * (d[j][0] - d[j - 1][0])) / (right - left), (degree * (d[j][1] - d[j - 1][1])) / (right - left)];
+          d[j] = [(1 - alpha) * d[j - 1][0] + alpha * d[j][0], (1 - alpha) * d[j - 1][1] + alpha * d[j][1]];
+        }
+      }
+      return { p: d[degree], d: derivative };
+    };
+    for (let k = degree; k < knots.length - degree - 1; k++) {
+      const [u0, u1] = [knots[k], knots[k + 1]];
+      if (u1 <= u0) continue;
+      for (const { x, w } of gauss) {
+        const { p, d } = at(u0 + ((x + 1) / 2) * (u1 - u0));
+        area += ((w * (u1 - u0)) / 2) * ((p[0] * d[1] - p[1] * d[0]) / 2);
+      }
+    }
+  });
+  return area;
+}
+
+/** Every extrude of a built part, with whether a cut takes it away. */
+function extrusions(doc: { nodes: Node[]; root: number }): { profile: unknown[]; height: number; sign: number }[] {
+  const out: { profile: unknown[]; height: number; sign: number }[] = [];
+  const walk = (id: number, sign: number) => {
+    const node = doc.nodes[id];
+    if (node.op === "extrude") out.push({ profile: node.profile as unknown[], height: node.height as number, sign });
+    else if (node.op === "difference") {
+      walk(node.base as number, sign);
+      (node.tools as number[]).forEach((c) => walk(c, -sign));
+    } else if (Array.isArray(node.children)) (node.children as number[]).forEach((c) => walk(c, sign));
+    else if (typeof node.child === "number") walk(node.child, sign);
+  };
+  walk(doc.root, 1);
+  return out;
+}
+
+const docOf = (shape: ReturnType<typeof text>) => build(shape) as unknown as { nodes: Node[]; root: number };
+
+describe("text", () => {
+  test("a glyph's sections enclose the table's own area: smooth runs merged into B-splines lose nothing", () => {
+    const size = 10;
+    const scale = size / FONT.capHeight;
+    for (const ch of ["o", "e", "a", "g", "S", "8", "@", "Ж", "ф", "&"]) {
+      const area = extrusions(docOf(text(ch, size, 1, { minStroke: 0 }))).reduce((sum, e) => sum + e.sign * sectionArea(e.profile), 0);
+      expect(area).toBeCloseTo(tableArea(ch) * scale * scale, 9);
+    }
+  });
+
+  test("merging smooth runs makes fewer section entries than the table has curves", () => {
+    const [outer] = extrusions(docOf(text("o", 10, 1)));
+    expect(outer.profile.length).toBeLessThan(4);
+  });
+
+  test("a word spans its advances and kerning, first glyph's ink to last glyph's ink", () => {
+    // Letters of straight strokes only, so the ink's ends are corners of the sections.
+    const word = "AVATAX";
+    const glyph = (ch: string) => {
+      const [head, ...contours] = line(ch).split("|");
+      const xs = contours.flatMap((c) =>
+        c
+          .slice(c.indexOf(":") + 1)
+          .split(" ")
+          .filter((t) => t[0] !== "~")
+          .map((t) => Number(t.split(",")[0])),
+      );
+      return { advance: Number(head.split(" ")[0]), xMin: Math.min(...xs), xMax: Math.max(...xs) };
+    };
+    const kern = (a: string, b: string) => {
+      const l = KERNING.left.findIndex((c) => c.includes(a));
+      const r = KERNING.right.findIndex((c) => c.includes(b));
+      const hit = KERNING.pairs.split(",").find((p) => p.startsWith(`${l} ${r} `));
+      return hit ? Number(hit.split(" ")[2]) : 0;
+    };
+    let pen = 0;
+    for (let i = 0; i < word.length - 1; i++) pen += glyph(word[i]).advance + kern(word[i], word[i + 1]);
+    const width = (pen + glyph(word[word.length - 1]).xMax - glyph(word[0]).xMin) * (8 / FONT.capHeight);
+    const xs = extrusions(docOf(text(word, 8, 1))).flatMap((e) => e.profile.filter(Array.isArray).map((p) => (p as P)[0]));
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(width, 9);
+    expect(Math.max(...xs) + Math.min(...xs)).toBeCloseTo(0, 9);
+  });
+
+  test("a character the font lacks is refused by name", () => {
+    expect(() => text("PWR ★", 4, 1)).toThrow('text has no glyph for "★" (U+2605)');
+  });
+
+  test("a stroke under the floor is refused with the size that holds it", () => {
+    expect(() => text("mama", 2, 1)).toThrow(/text strokes are 0\.\d+ mm at size 2 \(thinnest in "[ma]"\), under minStroke 0\.3 mm.*Size \d+(\.\d)? holds it/);
+    expect(() => text("mama", 2, 1, { minStroke: 0.1 })).not.toThrow();
+  });
+
+  test("options the function does not take name the one it does", () => {
+    expect(() => text("A", 4, 1, { spacing: 1 } as never)).toThrow('"spacing" (write letterSpacing instead)');
+    expect(() => text("A", 4, 1, { font: "Arial" } as never)).toThrow("draws one font for every part");
+    expect(() => text("A", { size: 4 } as never, 1)).toThrow("OpenSCAD form");
+  });
+
+  test("lines are centred together on the capitals", () => {
+    const xs = extrusions(docOf(text("AB\nCDEF", 5, 1))).flatMap((e) => e.profile.filter(Array.isArray).map((p) => p as P));
+    const ys = xs.map((p) => p[1]);
+    // Two lines: the top capital at +h, the last baseline at −h, h = (cap + line pitch) / 2.
+    const pitch = Number((((FONT.ascender - FONT.descender + FONT.lineGap) * 5) / FONT.capHeight).toFixed(3));
+    expect(Math.max(...ys)).toBeCloseTo((5 + pitch) / 2, 2);
+  });
+});
+
+describe("svgPath", () => {
+  const areaOf = (shape: ReturnType<typeof svgPath>) => extrusions(docOf(shape)).reduce((sum, e) => sum + e.sign * sectionArea(e.profile), 0);
+
+  test("a square with a hole drawn the other way is a frame, and drawn the same way is filled unless evenodd", () => {
+    expect(areaOf(svgPath("M0 0 h20 v20 h-20 z M5 5 v10 h10 v-10 z", 1))).toBeCloseTo(300, 9);
+    expect(areaOf(svgPath("M0 0 h20 v20 h-20 z M5 5 h10 v10 h-10 z", 1))).toBeCloseTo(400, 9);
+    expect(areaOf(svgPath("M0 0 h20 v20 h-20 z M5 5 h10 v10 h-10 z", 1, { fillRule: "evenodd" }))).toBeCloseTo(300, 9);
+  });
+
+  test("a circle of two arcs, written with flags run together, is an exact circle", () => {
+    const shape = svgPath("M0 10a10 10 0 1020 0a10 10 0 10-20 0z", 1);
+    const [only] = extrusions(docOf(shape));
+    expect(only.profile.filter((e) => !Array.isArray(e))).toEqual([{ through: expect.any(Array) }, { through: expect.any(Array) }]);
+    expect(areaOf(shape)).toBeCloseTo(100 * Math.PI, 9);
+  });
+
+  test("cubic and quadratic shorthands reflect the previous control", () => {
+    // A smooth S-curve band and its reflected twin enclose the same area as written out in full.
+    const short = svgPath("M0 0 C 5 10, 15 10, 20 0 S 35 -10, 40 0 L 40 5 L 0 5 Z", 1);
+    const full = svgPath("M0 0 C 5 10, 15 10, 20 0 C 25 -10, 35 -10, 40 0 L 40 5 L 0 5 Z", 1);
+    expect(areaOf(short)).toBeCloseTo(areaOf(full), 9);
+    const q = svgPath("M0 0 Q 10 10 20 0 T 40 0 L 40 -5 L 0 -5 Z", 1);
+    const qFull = svgPath("M0 0 Q 10 10 20 0 Q 30 -10 40 0 L 40 -5 L 0 -5 Z", 1);
+    expect(areaOf(q)).toBeCloseTo(areaOf(qFull), 9);
+  });
+
+  test("width scales the outline, and y is flipped so it reads as drawn", () => {
+    const shape = svgPath("M0 0 L 10 0 L 10 2 L 0 20 Z", 1, { width: 5 });
+    const pts = extrusions(docOf(shape))[0].profile.filter(Array.isArray) as P[];
+    expect(Math.max(...pts.map((p) => p[0])) - Math.min(...pts.map((p) => p[0]))).toBeCloseTo(5, 9);
+    // The point at SVG y = 20 (bottom of the page) ends lowest.
+    expect(Math.min(...pts.map((p) => p[1]))).toBeCloseTo(-5, 9);
+  });
+
+  test("an SVG file is refused, naming what to copy", () => {
+    expect(() => svgPath('<svg><path d="M0 0 L1 0 L0 1 Z"/></svg>', 1)).toThrow('copy what is inside d="…"');
+  });
+
+  test("subpaths that cross are refused", () => {
+    expect(() => svgPath("M0 0 h10 v10 h-10 z M5 5 h10 v10 h-10 z", 1)).toThrow("cross each other");
+  });
+
+  test("a bad path names where it stopped reading", () => {
+    expect(() => svgPath("M0 0 L 10 Q", 1)).toThrow(/at character \d+/);
+  });
+
+  test("an engraving builds a cut of the plate", () => {
+    const doc = docOf(box(30, 30, 3).cut(svgPath("M0 0 h10 v10 h-10 z", 2)));
+    expect(doc.nodes[doc.root].op).not.toBe("extrude");
+  });
+});
