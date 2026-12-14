@@ -303,6 +303,8 @@ export class Viewport {
   private readonly observers: { disconnect(): void }[] = [];
   private readonly edgeRaycaster = new THREE.Raycaster();
   private readonly edgeLines: THREE.LineSegments[] = [];
+  /** What draws the edges: each body's creases and tangents, one set each. */
+  private readonly hairlines: THREE.LineSegments[] = [];
   private readonly vertexRaycaster = new THREE.Raycaster();
   private readonly vertexMarkers: THREE.Points[] = [];
   /** Gold source-selected entities, separate from the pickable final topology. */
@@ -845,12 +847,10 @@ export class Viewport {
     this.edgeCallbacks.onSelect?.(next?.userData.edge as EdgeCurve | undefined);
   }
 
-  /** Gold when pinned. Hover is drawn by the highlight instead, so the edge keeps looking like an edge. */
+  /** Gold over the body's set when pinned. Hover is drawn by the highlight instead, so the edge keeps looking like an edge. */
   private paintEdge(line?: THREE.LineSegments) {
     if (!line) return;
-    const material = line.material as THREE.LineBasicMaterial;
-    material.color.set(line === this.selectedEdge ? goldHex() : this.sceneLook.edges.color);
-    material.opacity = line === this.selectedEdge ? 1 : hairlineOpacity(line.userData.edge, this.sceneLook.edges);
+    (line.material as THREE.LineBasicMaterial).visible = line === this.selectedEdge;
   }
 
   /** Lay the three layers over the hovered edge. Rebuilt per hover, not kept per edge. */
@@ -1034,8 +1034,12 @@ export class Viewport {
         own.setAttribute("position", g.getAttribute("position"));
         own.setAttribute("normal", g.getAttribute("normal"));
         own.setIndex(g.getIndex());
-        for (const group of g.groups) own.addGroup(group.start, group.count, group.materialIndex);
-        own.setDrawRange(span.start * 3, span.count * 3);
+        const from = span.start * 3;
+        const to = from + span.count * 3;
+        for (const group of g.groups) {
+          if (group.start < to && group.start + group.count > from) own.addGroup(group.start, group.count, group.materialIndex);
+        }
+        own.setDrawRange(from, to - from);
         own.boundingBox = spanBox(geo, span);
         own.boundingSphere = own.boundingBox.getBoundingSphere(new THREE.Sphere());
       }
@@ -1062,6 +1066,7 @@ export class Viewport {
       const renderedEdges = edgeLines(edges, this.sceneLook.edges);
       group.add(renderedEdges.group);
       this.edgeLines.push(...renderedEdges.lines);
+      this.hairlines.push(...renderedEdges.hairlines);
       for (const wide of renderedEdges.wide) {
         this.fitFatLine(wide.line.material, wide.width);
         this.wideEdges.push(wide);
@@ -1647,6 +1652,7 @@ export class Viewport {
     this.hoveredVertex = undefined;
     this.selectedVertex = undefined;
     this.edgeLines.length = 0;
+    this.hairlines.length = 0;
     this.wideEdges.length = 0;
     this.vertexMarkers.length = 0;
     this.faceRuns = [];
@@ -1901,15 +1907,16 @@ function shown(object: THREE.Object3D): boolean {
 }
 
 /**
- * Turn logical edges into independently pickable drawables — one primitive
- * each, at these counts. A look that gives edges a width draws them as one set
- * of screen-space lines instead, the thin ones kept unseen for picking: a GL
- * line is one device pixel, half a CSS pixel on a phone.
+ * Turn logical edges into a body's drawn sets — creases and tangents, one draw
+ * each — and a line per edge that is not drawn but picked, and drawn gold once
+ * pinned. A draw per edge was 4222 calls a frame on a 66-body part. A look that
+ * gives edges a width draws its sets as screen-space lines: a GL line is one
+ * device pixel, half a CSS pixel on a phone.
  */
 function edgeLines(
   edges: EdgeCurve[],
   look: SceneLook["edges"],
-): { group: THREE.Group; lines: THREE.LineSegments[]; wide: WideEdges[] } {
+): { group: THREE.Group; lines: THREE.LineSegments[]; hairlines: THREE.LineSegments[]; wide: WideEdges[] } {
   const group = new THREE.Group();
   const lines: THREE.LineSegments[] = [];
   const creases: number[] = [];
@@ -1919,45 +1926,59 @@ function edgeLines(
     for (let i = 0; i + 1 < edge.points.length; i++) {
       pts.push(...edge.points[i], ...edge.points[i + 1]);
     }
-    (edge.tangent ? tangents : creases).push(...pts);
+    const drawnWith = edge.tangent ? tangents : creases;
+    for (const value of pts) drawnWith.push(value);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
     const line = new THREE.LineSegments(
       geometry,
-      new THREE.LineBasicMaterial({
-        color: look.color,
-        transparent: true,
-        opacity: hairlineOpacity(edge, look),
-        visible: look.width === undefined,
-      }),
+      // Not drawn until pinned (`paintEdge`), and still raycast: a raycaster does not read `material.visible`.
+      new THREE.LineBasicMaterial({ color: goldHex(), visible: false }),
     );
     line.userData.edge = edge;
     line.castShadow = false;
     line.receiveShadow = false;
-    line.renderOrder = 1;
+    line.renderOrder = 2;
     group.add(line);
     lines.push(line);
   }
+  const hairlines: THREE.LineSegments[] = [];
   const wide: WideEdges[] = [];
-  if (look.width === undefined) return { group, lines, wide };
-  for (const [positions, width] of [
-    [creases, look.width],
-    [tangents, look.width * look.tangent],
+  for (const [positions, tangent] of [
+    [creases, false],
+    [tangents, true],
   ] as const) {
     if (positions.length === 0) continue;
+    if (look.width === undefined) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      const line = new THREE.LineSegments(
+        geometry,
+        new THREE.LineBasicMaterial({ color: look.color, transparent: true, opacity: hairlineOpacity(tangent, look) }),
+      );
+      line.userData.tangent = tangent;
+      hairlines.push(line);
+      group.add(finishEdgeSet(line));
+      continue;
+    }
     const geometry = new LineSegmentsGeometry();
     geometry.setPositions(positions);
     const line = new LineSegments2(
       geometry,
       new LineMaterial({ color: look.color, transparent: look.opacity < 1, opacity: look.opacity }),
     );
-    line.raycast = () => {};
-    line.castShadow = false;
-    line.renderOrder = 1;
-    group.add(line);
-    wide.push({ line, width });
+    group.add(finishEdgeSet(line));
+    wide.push({ line, width: tangent ? look.width * look.tangent : look.width });
   }
-  return { group, lines, wide };
+  return { group, lines, hairlines, wide };
+}
+
+/** A drawn set of edges is scenery to the pointer: each edge's own line is what is picked. */
+function finishEdgeSet<T extends THREE.Object3D>(line: T): T {
+  line.raycast = () => {};
+  line.castShadow = false;
+  line.renderOrder = 1;
+  return line;
 }
 
 /** One weight of a body's wide edges, and its width in CSS px. */
@@ -1967,8 +1988,8 @@ interface WideEdges {
 }
 
 /** A hairline is one device pixel whatever it is, so a tangent edge is drawn fainter, not thinner. */
-function hairlineOpacity(edge: EdgeCurve, look: SceneLook["edges"]): number {
-  return edge.tangent ? look.opacity * look.tangent : look.opacity;
+function hairlineOpacity(tangent: boolean, look: SceneLook["edges"]): number {
+  return tangent ? look.opacity * look.tangent : look.opacity;
 }
 
 /** The corner sprite: white disc, ink ring, white glow — a shape a plain `PointsMaterial` cannot be. */
@@ -2157,13 +2178,19 @@ function dressFaces(
     return index;
   };
   const triangles = geo.indices.length / 3;
+  // three draws a group a call: neighbouring faces in one look are one group, or a 1860-face part is 1860 calls a pass.
+  const add = (start: number, count: number, materialIndex: number) => {
+    const last = g.groups[g.groups.length - 1];
+    if (last && last.materialIndex === materialIndex && last.start + last.count === start) last.count += count;
+    else g.addGroup(start, count, materialIndex);
+  };
   let covered = 0;
   for (const run of runs) {
-    if (run.start > covered) g.addGroup(covered * 3, (run.start - covered) * 3, 0);
-    g.addGroup(run.start * 3, run.count * 3, slot(looks[run.face]));
+    if (run.start > covered) add(covered * 3, (run.start - covered) * 3, 0);
+    add(run.start * 3, run.count * 3, slot(looks[run.face]));
     covered = Math.max(covered, run.start + run.count);
   }
-  if (covered < triangles) g.addGroup(covered * 3, (triangles - covered) * 3, 0);
+  if (covered < triangles) add(covered * 3, (triangles - covered) * 3, 0);
   return materials;
 }
 

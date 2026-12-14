@@ -81,7 +81,8 @@ async function tangentEdgeWeight() {
       return sum;
     };
 
-    const tangent = viewport.edgeLines.filter((line) => line.userData.edge.tangent);
+    // Each body draws its tangent edges as one set; each edge's own line is only picked.
+    const tangent = viewport.hairlines.filter((line) => line.userData.tangent);
     const dressed = tangent.map((line) => line.material.opacity);
     const asDressed = frame();
     for (const line of tangent) line.visible = false;
@@ -92,7 +93,8 @@ async function tangentEdgeWeight() {
     }
     const asCreases = frame();
     tangent.forEach((line, i) => (line.material.opacity = dressed[i]));
-    return { edges: viewport.edgeLines.length, tangent: tangent.length, dressed: change(without, asDressed), asCreases: change(without, asCreases) };
+    const tangentEdges = viewport.edgeLines.filter((line) => line.userData.edge.tangent).length;
+    return { edges: viewport.edgeLines.length, tangent: tangentEdges, dressed: change(without, asDressed), asCreases: change(without, asCreases) };
   });
 }
 
