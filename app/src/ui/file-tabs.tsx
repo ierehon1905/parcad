@@ -60,9 +60,9 @@ export function FileTabs() {
       role="tablist"
       aria-label="Files"
       ref={strip}
-      class="flex flex-none items-stretch h-9 bg-well border-b border-line overflow-x-auto overflow-y-hidden [scrollbar-width:none] hover:[scrollbar-width:thin]"
+      class="flex flex-none items-stretch h-9 bg-well border-b border-line overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       onWheel={(event) => {
-        // A wheel that turns vertically moves a row of tabs sideways, as in an editor.
+        // No scrollbar: WebKit lays one out under the row and the tabs jump. A vertical wheel moves them sideways, as in an editor.
         if (event.deltaX === 0 && strip.current) strip.current.scrollLeft += event.deltaY;
       }}
     >
