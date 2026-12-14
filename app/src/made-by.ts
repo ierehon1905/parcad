@@ -20,6 +20,7 @@ import { EditorView } from "@codemirror/view";
 import { flashInsert } from "./editor-marks";
 import { showCode } from "./engine";
 import { setMadeBy, type MadeByMarks } from "./made-by-marks";
+import * as projectFiles from "./project-files";
 import { Provenance } from "./provenance";
 import * as S from "./state";
 
@@ -30,10 +31,18 @@ const provenance = computed(() => {
   return new Provenance(S.lastNodeLines.value, faces.map((face) => face.made_by ?? []));
 });
 
-/** Whether the editor still holds the source that was built: lines name lines of that build. */
+/** Whether the file shown still holds the text that was built: lines name lines of that build. */
 function fresh(): boolean {
   const view = S.editorRef.current;
-  return !!view && view.state.doc.length === S.lastSource.value.length && view.state.doc.toString() === S.lastSource.value;
+  const built = S.lastFiles.value.texts[S.activeFile.value];
+  return !!view && built !== undefined && view.state.doc.length === built.length && view.state.doc.toString() === built;
+}
+
+/** A line of the last build, as a line of the file shown, or undefined when it is in another file. */
+function shownLine(key: number | undefined): number | undefined {
+  if (key === undefined) return undefined;
+  const at = S.madeByLine(key);
+  return at.file === S.activeFile.peek() ? at.line : undefined;
 }
 
 let command = false;
@@ -83,10 +92,11 @@ export function commandClick(face: number | undefined): boolean {
   return true;
 }
 
-/** The pointer over a line of the source, or off it. */
+/** The pointer over a line of the file shown, or off it. */
 export function hoverLine(line: number | undefined) {
-  if (line === hoveredLine) return;
-  hoveredLine = line;
+  const key = line === undefined ? undefined : S.madeByKey(S.activeFile.peek(), line);
+  if (key === hoveredLine) return;
+  hoveredLine = key;
   refresh();
 }
 
@@ -103,8 +113,10 @@ export function release() {
   refresh();
 }
 
-/** The caret to a line, the line in the middle of the editor, flashed so the eye finds it. */
-function goTo(line: number) {
+/** The caret to a line of the build, its file shown, the line in the middle of the editor, flashed so the eye finds it. */
+function goTo(key: number) {
+  const { file, line } = S.madeByLine(key);
+  projectFiles.show(file);
   const view = S.editorRef.current;
   if (!view || line > view.state.doc.lines) return;
   const { from, to } = view.state.doc.line(line);
@@ -117,10 +129,11 @@ function goTo(line: number) {
   view.focus();
 }
 
-/** Scroll the editor so a line sits in the middle, without moving the caret. */
-function follow(line: number) {
+/** Scroll the editor so a line of the file shown sits in the middle, without moving the caret. */
+function follow(key: number) {
+  const line = shownLine(key);
   const view = S.editorRef.current;
-  if (!view || line > view.state.doc.lines) return;
+  if (!view || line === undefined || line > view.state.doc.lines) return;
   const block = view.lineBlockAt(view.state.doc.line(line).from);
   const top = block.top + view.documentTop - view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.scrollTop;
   view.scrollDOM.scrollTo({ top: top + block.height / 2 - view.scrollDOM.clientHeight / 2, behavior: "smooth" });
@@ -141,7 +154,7 @@ function refresh() {
       const first = p.rowsOf(pointed)[0];
       if (first) {
         made = p.featureFaces(pointed);
-        marks.lit = first.line;
+        marks.lit = shownLine(first.line);
         if (first.line !== followed) {
           followed = first.line;
           follow(first.line);
@@ -149,15 +162,16 @@ function refresh() {
       }
     } else if (hoveredLine !== undefined) {
       ({ made, shaped } = p.facesOfLine(hoveredLine));
-      if (made.size || shaped.size) marks.lit = hoveredLine;
+      if (made.size || shaped.size) marks.lit = shownLine(hoveredLine);
     } else if (pinned) {
       const rows = p.rowsOf(pinned.face);
       const level = Math.min(pinned.level, rows.length - 1);
       made = level === 0 ? p.featureFaces(pinned.face) : p.facesOfRow(rows[level]);
-      marks.lit = rows[level]?.line;
+      marks.lit = shownLine(rows[level]?.line);
     }
     if (pinned) {
-      marks.steps = p.rowsOf(pinned.face).map((row) => row.line);
+      // A step in another file keeps its number, with no line here to mark.
+      marks.steps = p.rowsOf(pinned.face).map((row) => shownLine(row.line) ?? 0);
       marks.current = Math.min(pinned.level, marks.steps.length - 1);
     }
   }
@@ -198,10 +212,18 @@ export function watch(): () => void {
     shown = undefined;
     refresh();
   });
+  // Another file shown: its own lines are marked, from the same build.
+  const switched = effect(() => {
+    void S.activeFile.value;
+    hoveredLine = undefined;
+    shown = undefined;
+    refresh();
+  });
   return () => {
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", key);
     window.removeEventListener("blur", blur);
     rebuilt();
+    switched();
   };
 }

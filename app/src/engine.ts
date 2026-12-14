@@ -55,6 +55,8 @@ let pinnedTreatment: dsl.TreatmentSource | undefined;
 interface BuiltGraph {
   graph: dsl.Doc;
   source: string;
+  /** The modules it was built with, by path. */
+  files: Record<string, string>;
   treatments: dsl.TreatmentSource[];
   /** For each graph node, the script lines on its creation stack, innermost first. */
   nodeLines: number[][];
@@ -143,6 +145,7 @@ export async function run() {
     S.lastGraph.value = built.graph;
     S.lastSource.value = built.source;
     S.lastTreatments.value = built.treatments;
+    S.lastFiles.value = { order: ["part.js", ...Object.keys(built.files).sort()], texts: { ...built.files, "part.js": built.source } };
     S.lastNodeLines.value = built.nodeLines;
     // Resolved targets belong to one graph. A cached count that outlived the
     // edit that changed it would be a confident wrong answer.
@@ -333,7 +336,7 @@ async function buildWithParts(source: string, files: Record<string, string> = {}
       return font.table;
     });
     try {
-      const built = buildGraph(source);
+      const built = buildGraph(source, files);
       importedParts = [...used];
       readFonts = [...usedFonts.values()];
       return built;
@@ -356,7 +359,7 @@ async function buildWithParts(source: string, files: Record<string, string> = {}
  * The DSL is injected as named parameters rather than as globals, so a script
  * cannot accidentally depend on anything the page happens to have lying around.
  */
-function buildGraph(source: string): BuiltGraph {
+function buildGraph(source: string, files: Record<string, string> = {}): BuiltGraph {
   const api = { ...dsl } as Record<string, unknown>;
   const names = Object.keys(api);
 
@@ -394,17 +397,22 @@ function buildGraph(source: string): BuiltGraph {
   const treatments: dsl.TreatmentSource[] = [];
   const stacks: (string | undefined)[] = [];
   const graph = dsl.build(result as dsl.Part, treatments, stacks);
-  // The made-by marks and the treatment hovers read part.js's lines; a kernel
-  // refusal names a line of whichever file of the project made the node.
+  // The made-by marks read every file's lines, as keys of this build's files;
+  // a kernel refusal names a line of whichever file made the node.
   const frames = stacks.map((stack) => dsl.__parcadFrames(stack).filter((frame) => frame.part === undefined));
   nodeLines = frames.map((own) => own[0]);
-  const everyLine = frames.map((own) => own.filter((frame) => frame.file === "part.js").map((frame) => frame.line));
+  const order = ["part.js", ...Object.keys(files).sort()];
+  const keyOf = (frame: dsl.FileFrame) => {
+    const index = order.indexOf(frame.file);
+    return index < 0 ? undefined : index * 1_000_000 + frame.line;
+  };
+  const everyLine = frames.map((own) => own.map(keyOf).filter((key): key is number => key !== undefined));
   const taken = dsl.__parcadTakeNotes();
   const notes =
     taken.values.length || taken.dropped
       ? { source: "from the script, not measured" as const, values: taken.values, ...(taken.dropped && { dropped: taken.dropped }) }
       : undefined;
-  return { graph, source, treatments, nodeLines: everyLine, notes };
+  return { graph, source, files, treatments, nodeLines: everyLine, notes };
 }
 
 /** The line of the project that made each node of the last graph built. */

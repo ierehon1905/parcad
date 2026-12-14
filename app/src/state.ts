@@ -457,8 +457,28 @@ export const snapshot = signal<EvaluationSnapshot | undefined>(undefined);
 export const lastGraph = signal<dsl.Doc | null>(null);
 export const lastSource = signal("");
 export const lastTreatments = signal<dsl.TreatmentSource[]>([]);
-/** For each node of `lastGraph`, the lines of `lastSource` on its creation stack, innermost first. */
+/**
+ * For each node of `lastGraph`, the lines of the part's files on its creation
+ * stack, innermost first, each as `madeByKey`: part.js's lines are their own
+ * numbers, and a module's carry its place in `lastFiles`.
+ */
 export const lastNodeLines = signal<number[][]>([]);
+/** The files of the last build, part.js first, and the text each was built from. */
+export const lastFiles = signal<{ order: string[]; texts: Record<string, string> }>({ order: ["part.js"], texts: {} });
+
+/** Lines a file may hold before its keys would reach the next file's. */
+const MADE_BY_SPAN = 1_000_000;
+
+/** A line of a file of the last build as one number: part.js's line itself, a module's offset past it. */
+export function madeByKey(file: string, line: number): number | undefined {
+  const index = lastFiles.peek().order.indexOf(file);
+  return index < 0 || line >= MADE_BY_SPAN ? undefined : index * MADE_BY_SPAN + line;
+}
+
+/** The file and line a `madeByKey` names. */
+export function madeByLine(key: number): { file: string; line: number } {
+  return { file: lastFiles.peek().order[Math.floor(key / MADE_BY_SPAN)] ?? "part.js", line: key % MADE_BY_SPAN };
+}
 export const visibleEdges = signal<EdgeCurve[]>([]);
 export const visibleVertices = signal<VertexPoint[]>([]);
 /** How many final curves this evaluation traced back to an authored call. */
