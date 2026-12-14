@@ -41,6 +41,9 @@ why: |
   each in a median 10 calls, 36 s against 89, no refusal. Of the 2 LUCKY
   Haiku trials after, one typed the mouth from the board's source and one
   from the reply's measured `anchors`, read off a build of the board alone.
+  The after arms re-run once the seeded board gained rounded corners, header
+  rows and a chip, its mouth where it was: Haiku 6/8 SOUND (3/4 in each
+  arm), Sonnet 8/8, all 16 right.
 ---
 Use the parcad MCP tools.
 

@@ -1,6 +1,6 @@
 # Examples
 
-Thirty parts and two templates, each a `.js` script that returns a shape — or, for six
+Thirty parts and two templates, each a `.js` script that returns a shape — or, for five
 of them, named shapes. Most are measured in
 `eval/cases/`, so an example that stops building fails a case rather than
 surprising someone.
@@ -60,8 +60,8 @@ cargo run -p parcad-eval -- --case flange                # against recorded valu
 | file | part | why it is here |
 |---|---|---|
 | `templates/standoff.js` | round standoff, Ø8 with a Ø3.4 bore | a template: `partParams({ od, bore, height })` declares what it takes, and it builds on its own with those defaults |
-| `templates/dev-board.js` | 21 × 51 mm microcontroller board, USB-C socket, four M2 holes | a template that names its frames: `board.anchor("usb", …)` on the socket's mouth and one per mounting hole, so an importer places against them by name |
-| `board-case.js` | open-top case for that board at 60 mm long, socket facing +X | `importPart("templates/dev-board", { length: 60 })` turned and lifted, and every standoff, pilot and the plug's opening placed on `board.anchor(...)`: nothing in it repeats a dimension of the board's, and the reply measures each anchor on the board |
+| `templates/dev-board.js` | 21 × 51 mm microcontroller board: USB-C socket, header rows, chip, four M2 holes | a template that names its frames: `board.anchor("usb", …)` on the socket's mouth and one per mounting hole, so an importer places against them by name |
+| `board-case.js` | rounded enclosure for that board at 60 mm long, with a lid seated in a rebate | `importPart("templates/dev-board", { length: 60 })` turned and lifted; every standoff, pilot and the port placed on `board.anchor(...)`, and the lid on the rim both halves name, `lid.mate(tray, "rim")`: nothing in it repeats a dimension of the board's, and the reply measures every anchor and the lid's 204.274 mm² on the rim |
 | `plate-on-standoffs.js` | 60 x 40 plate on two standoffs | `importPart("templates/standoff", { height: 6 })` and the default beside it: two copies of one saved part at two heights |
 
 ## Conventions every one of them follows
