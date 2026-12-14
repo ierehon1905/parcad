@@ -127,9 +127,12 @@ describe("the carry table", () => {
     frameIs(standoffs.anchor("top", frame(20, 15, 6)).anchor("top"), [20, 15, 6], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
   });
 
-  test("repeat puts the copies of one anchor in a union, and so is refused on read", () => {
+  test("repeat numbers each copy's anchors in the order of its points", () => {
     const post = cylinder(2.5, 6).at(0, 0, 3).anchor("top", frame(0, 0, 6));
-    expect(() => repeat(post, [[0, 0], [10, 0]]).anchor("top")).toThrow("Read it from one of them before they are joined");
+    const posts = repeat(post, [[0, 0], [10, 0], [10, 20, 4]]);
+    frameIs(posts.anchor("top1"), [10, 0, 6], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
+    frameIs(posts.anchor("top2"), [10, 20, 10], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
+    expect(() => posts.anchor("top")).toThrow('this shape has no anchor "top"; its anchors are "top0", "top1" and "top2".');
     // The same shape twice in a union is one anchor.
     frameIs(union(post, post).anchor("top"), [0, 0, 6], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
   });
@@ -211,10 +214,23 @@ describe("mate", () => {
     near(quarter.frame().x, [0, 1, 0]);
   });
 
+  test("a name both shapes declare mates them by it, an import's object too", () => {
+    const board = devBoard().rotate("z", 30).at(5, 5, 8);
+    const plug = box(8, 20, 2.4).at(0, 10, 1.2).anchor("usb", frame(0, 0, 1.2).facing("-y"));
+    const byName = plug.mate(board, "usb");
+    const byFrames = plug.mate(plug.anchor("usb"), board.anchor("usb"));
+    frameIs(byName.anchor("usb"), byFrames.anchor("usb").origin, byFrames.anchor("usb").x, byFrames.anchor("usb").y, byFrames.anchor("usb").z);
+    expect(() => box(1, 1, 1).mate(board, "usb")).toThrow('this shape has no anchors, so none is called "usb"');
+    expect(() => plug.mate(box(1, 1, 1), "usb")).toThrow('this shape has no anchors, so none is called "usb"');
+    const kit = Object.assign({ pcb: devBoard() }, {}) as Record<string, unknown>;
+    Object.defineProperty(kit, "anchor", { value: (n: string) => (kit.pcb as dsl.Shape).anchor(n), enumerable: false });
+    near(plug.mate(kit as unknown as dsl.Shape, "usb").anchor("usb").origin, MOUTH);
+  });
+
   test("refuses a name, a local frame or one frame, naming the call", () => {
     const plug = box(8, 20, 2.4).anchor("tip", frame());
     const mouth = devBoard().anchor("usb");
-    expect(() => plug.mate("tip" as unknown as Frame, mouth)).toThrow('"tip" is a name; read the frame it names: plug.anchor("tip")');
+    expect(() => plug.mate("tip" as unknown as Frame, mouth)).toThrow('"tip" is a name: mate(board, "tip") mates the anchors both shapes name that');
     expect(() => plug.mate(frame().toLocal(mouth) as unknown as Frame, mouth)).toThrow("deck.toWorld(local)");
     expect(() => (plug.mate as (...a: unknown[]) => unknown)(mouth)).toThrow("mate takes two frames");
   });
@@ -281,5 +297,28 @@ describe("anchors in the graph", () => {
     const doc = dsl.build(box(10, 10, 10));
     expect(doc.anchors).toBeUndefined();
     expect(doc.requires).toBeUndefined();
+  });
+});
+
+describe("a frame as a motion's axis", () => {
+  const hinge = frame(0, 30, 20).facing("+x");
+  const base = box(40, 60, 20).at(0, 0, 10);
+  const lid = box(40, 60, 3).at(0, 0, 21.5);
+
+  test("a turns check and a joint take a hinge an anchor names: its z through its origin", () => {
+    const doc = dsl.build({ base, lid, checks: [{ turns: { body: "lid", about: hinge, degrees: [0, 110] }, clearOf: ["base"], atLeast: 0.2 }] });
+    const turns = (doc.checks?.[0] as { turns: { about: number[]; at: number[] } }).turns;
+    near(turns.about as V, [1, 0, 0]);
+    near(turns.at as V, [0, 30, 20]);
+    const mech = dsl.build({ base, lid, mechanism: { lid: { turns: { about: hinge, degrees: [0, 110] } } } });
+    near(mech.mechanism?.joints[0].turns?.at as V, [0, 30, 20]);
+  });
+
+  test("a slide takes a rail's z, and a frame with an at besides is refused", () => {
+    const doc = dsl.build({ base, lid, checks: [{ slides: { body: "lid", along: frame().facing("+y"), mm: [0, 40] }, clearOf: ["base"], atLeast: 0.2 }] });
+    near((doc.checks?.[0] as { slides: { along: number[] } }).slides.along as V, [0, 1, 0]);
+    expect(() => dsl.build({ base, lid, checks: [{ turns: { body: "lid", about: hinge, at: [0, 0, 0], degrees: [0, 9] }, clearOf: ["base"] }] })).toThrow(
+      "check 1: turns.about is a frame, which is its own axis and point",
+    );
   });
 });

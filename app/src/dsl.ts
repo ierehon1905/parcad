@@ -1811,6 +1811,12 @@ function anchorsOwnTo(site: Site, world: Anchors | undefined): Anchors | undefin
 /** What an anchor may be called: a word, so the reply and a refusal can quote it plainly. */
 const ANCHOR_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
+/** The graph ops that carry their base's anchors, or every operand's: the allow-list {@link Shape.anchor} names. */
+const CARRYING_OPS = [
+  "translate", "rotate", "mirror", "scale", "union", "intersection", "difference", "fillet", "chamfer",
+  "shell", "offset", "thicken", "trim", "bridge_holes", "teardrop_holes",
+];
+
 /** The script's word for a graph op that makes a new shape from others and so carries no anchors. */
 const DROPPING_OPS: Record<string, string> = {
   split_at: "splitAt",
@@ -2954,10 +2960,11 @@ export class Shape {
    * An anchor is the script's statement of a place, kept in the shape's own
    * coordinates, so it is exact through moves and through ops that leave
    * every position where it was; an op that makes a new shape from others
-   * (`splitAt`, `pieces`, a patch) carries none, and a read names it. The
-   * reply measures each anchor on the built part: `anchors` gives its origin,
-   * its z and `off_surface_mm`, 0 on the surface. BOSL2, build123d and
-   * Onshape name frames on a part too; none measures one.
+   * (`splitAt`, `pieces`, a patch) carries none, and a read names it;
+   * `repeat` numbers its copies' anchors. The reply measures each anchor on
+   * the built part: `anchors` gives its origin, its z and `off_surface_mm`, 0
+   * on the surface. BOSL2, build123d, Onshape and SolidWorks name frames on a
+   * part too; none measures one.
    */
   anchor(name: string): Frame;
   anchor(name: string, frame: Frame): Shape;
@@ -3020,6 +3027,13 @@ export class Shape {
       }
     }
     return all;
+  }
+
+  /** @internal `copy`'s anchors renamed with `index` after each name, for the copies of a pattern. */
+  static numberingAnchors(copy: Shape, index: number): Shape {
+    const anchors = copy.site.anchors;
+    if (anchors) copy.site = { ...copy.site, anchors: Object.fromEntries(Object.entries(anchors).map(([name, copies]) => [`${name}${index}`, copies])) };
+    return copy;
   }
 
   /** @internal Every copy of every anchor of `shape`, where it stands, for the kernel to measure. */
@@ -3095,6 +3109,8 @@ export class Shape {
     } catch {
       // A node that cannot be emitted outside a build is still a shape.
     }
+    // An op that carries anchors lost none: the name was renamed there, as repeat numbers its copies'.
+    if (CARRYING_OPS.includes(op)) return undefined;
     const method = DROPPING_OPS[op] ?? op;
     return (
       `"${name}" is an anchor of a shape that ${method} made this one from, and ${method} carries no anchors: what it makes is a new shape, and where the anchor ` +
@@ -3108,9 +3124,10 @@ export class Shape {
    *
    * - Frames come from `anchor(name)`, `face()` or `frame()`; `mine` is
    *   read off this shape where it stands now.
+   * - `plug.mate(board, "usb")` mates the anchors both name "usb": one name
+   *   on both sides is their interface.
    * - Nothing is left free: `mine.turn(90)` for another quarter turn,
    *   `target.at(0, 0, 0.2)` for a gap.
-   * - It moves the shape and keeps its anchors; nothing else changes.
    *
    * @example
    *     // a lid seated on a box: its underside onto the box's top
@@ -3120,23 +3137,33 @@ export class Shape {
    *
    * @remarks
    * BOSL2's attach turns the child's anchor to point at the parent's the
-   * same way. A frame there stays `in`'s "my axes are the frame's"; `mate`
-   * is the one verb that opposes them.
+   * same way, and CadQuery's Axis constraint defaults to anti-parallel;
+   * build123d and Assembly4 make the two frames coincide and leave the flip
+   * to whoever wrote one of them. Opposing is what lets both sides keep z
+   * out of the part. The named form is SolidWorks' mate references, which
+   * pair by name. The moved shape keeps its anchors.
    */
-  mate(mine: Frame, target: Frame): Shape {
+  mate(mine: Frame, target: Frame): Shape;
+  mate(target: Shape | ImportedPart, name: string): Shape;
+  mate(mine: Frame | Shape | ImportedPart, target: Frame | string): Shape {
     const given = Array.from(arguments as ArrayLike<unknown>);
+    const readsAnchors = (part: unknown): part is { anchor(name: string): Frame } =>
+      part instanceof Shape || (isObject(part) && typeof (part as { anchor?: unknown }).anchor === "function");
+    if (given.length === 2 && typeof target === "string" && readsAnchors(mine)) {
+      return this.mate(this.anchor(target), mine.anchor(target));
+    }
     const wrong = given.find((f) => !(f instanceof Frame));
-    if (given.length !== 2 || wrong !== undefined) {
+    if (given.length !== 2 || wrong !== undefined || !(mine instanceof Frame) || !(target instanceof Frame)) {
       const why =
         given.length !== 2
-          ? `mate takes two frames, this shape's and the one it lands on`
+          ? `mate takes two frames, this shape's and the one it lands on, or another shape and the anchor name the two share`
           : typeof wrong === "string"
-            ? `"${wrong}" is a name; read the frame it names: plug.anchor(${JSON.stringify(wrong)})`
+            ? `"${wrong}" is a name: mate(board, ${JSON.stringify(wrong)}) mates the anchors both shapes name that, and two frames go this shape's first, plug.anchor(${JSON.stringify(wrong)})`
             : isLocalFrame(wrong)
               ? `one is a frame read in another's coordinates, what toLocal returns; make it a frame again with deck.toWorld(local)`
               : `frames come from anchor(name), face() and frame()`;
       const call = `.mate(${given.map((v) => (v instanceof Frame ? "a frame" : describeArgument(v))).join(", ")})`;
-      throw new Error(`${why}: plug.mate(plug.anchor("tip"), board.anchor("usb")) or lid.mate(lid.face("-z"), base.face("+z")). Got ${call}.`);
+      throw new Error(`${why}: plug.mate(board, "usb"), plug.mate(plug.anchor("tip"), board.anchor("usb")) or lid.mate(lid.face("-z"), base.face("+z")). Got ${call}.`);
     }
     // The turn taking mine's x, y, z to the target's x, -y, -z: the target turned over about its x.
     const R: M3 = [0, 1, 2].map((i) => [0, 1, 2].map((j) => target.x[i] * mine.x[j] - target.y[i] * mine.y[j] - target.z[i] * mine.z[j])) as M3;
@@ -7472,9 +7499,12 @@ export function intersect(...args: (Shape | BoolOptions)[]): Shape {
 // Helpers that exist because everyone writes them anyway
 // ---------------------------------------------------------------------------
 
-/** Copies of `shape` at every point, unioned together. */
+/**
+ * Copies of `shape` at every point, unioned together. Each copy's anchors
+ * are numbered in the order of `points`: `"top"` is `"top0"`, `"top1"`, ….
+ */
 export function repeat(shape: Shape, points: [number, number, number?][]): Shape {
-  return union(...points.map(([x, y, z]) => shape.at(x, y, z ?? 0)));
+  return union(...points.map(([x, y, z], index) => Shape.numberingAnchors(shape.at(x, y, z ?? 0), index)));
 }
 
 /**
@@ -8410,10 +8440,10 @@ export interface Check {
 export interface TurnCheck {
   /** The named body that turns. */
   body: string;
-  /** The axis: `"x"`, `"-y"`, `"+z"` or a direction `[x, y, z]`. */
-  about: PrintAxis | [number, number, number];
-  /** A point the axis passes through, mm. */
-  at: [number, number, number];
+  /** The axis: `"x"`, `"-y"`, `"+z"`, a direction `[x, y, z]`, or a frame, a hinge an anchor names: its z through its origin. */
+  about: PrintAxis | [number, number, number] | Frame;
+  /** A point the axis passes through, mm; left out when `about` is a frame. */
+  at?: [number, number, number];
   /** From and to, degrees, in the order the motion runs; 0 is as drawn. */
   degrees: [number, number];
 }
@@ -8438,8 +8468,8 @@ export interface TurnCheck {
 export interface SlideCheck {
   /** The named body that slides. */
   body: string;
-  /** The direction: `"x"`, `"-y"`, `"+z"` or `[x, y, z]`. */
-  along: PrintAxis | [number, number, number];
+  /** The direction: `"x"`, `"-y"`, `"+z"`, `[x, y, z]`, or a frame, a rail an anchor names: along its z. */
+  along: PrintAxis | [number, number, number] | Frame;
   /** From and to, mm along `along`, in the order the motion runs; 0 is as drawn. */
   mm: [number, number];
 }
@@ -8493,9 +8523,9 @@ export interface Mechanism {
 /** How one body of a {@link Mechanism} moves with the drive. */
 export interface Joint {
   /** A turn about an axis through `at`, `degrees` from as drawn. */
-  turns?: { about: PrintAxis | [number, number, number]; at: [number, number, number]; degrees: Law };
-  /** A slide along a direction, `mm` from as drawn. */
-  slides?: { along: PrintAxis | [number, number, number]; mm: Law };
+  turns?: { about: PrintAxis | [number, number, number] | Frame; at?: [number, number, number]; degrees: Law };
+  /** A slide along a direction, `mm` from as drawn; a frame slides along its z. */
+  slides?: { along: PrintAxis | [number, number, number] | Frame; mm: Law };
   /** The body this one is carried by: its joint moves with that body's. */
   on?: string;
 }
@@ -8553,6 +8583,7 @@ function mechanismOf(root: Record<string, unknown>, bodies: string[]): GraphMech
   if (!isObject(declared)) throw new Error(`mechanism is ${describe(declared)}, not an object naming each moving body: ${form}`);
   let drive: [number, number] = [0, 1];
   const joints: GraphJoint[] = [];
+  const read: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(declared)) {
     if (key === "drive") {
       if (!Array.isArray(value) || value.length !== 2 || !value.every((v) => typeof v === "number" && Number.isFinite(v)) || !(value[0] < value[1])) {
@@ -8565,10 +8596,12 @@ function mechanismOf(root: Record<string, unknown>, bodies: string[]): GraphMech
     if (!bodies.includes(key)) {
       throw new Error(`mechanism names a body "${key}" the returned object does not have; its bodies are ${list(bodies.map((n) => `"${n}"`))}`);
     }
-    joints.push(jointOf(key, value, bodies));
+    const joint = motionsThroughFrames(value, `mechanism.${key}`);
+    read[key] = joint;
+    joints.push(jointOf(key, joint, bodies));
   }
   if (joints.length === 0) throw new Error(`mechanism moves no body; name each one that moves and how: ${form}`);
-  return { drive, joints: joints.map((joint) => sampled(joint, declared[joint.body] as Record<string, unknown>, drive)) };
+  return { drive, joints: joints.map((joint) => sampled(joint, read[joint.body] as Record<string, unknown>, drive)) };
 }
 
 /** One body's joint, its keys and shape checked; laws still as written until {@link sampled}. */
@@ -9023,11 +9056,32 @@ function checksOf(root: Record<string, unknown>): Check[] | undefined {
       `checks is ${describe(checks)}, not a list of checks such as [{ clear: ["top", "stacks"], atLeast: 0.2 }] (read_docs dsl, Check)`,
     );
   }
-  checks.forEach((check, index) => {
+  const read = checks.map((check, index) => motionsThroughFrames(check, `check ${index + 1}`));
+  read.forEach((check, index) => {
     const error = checkShapeError(check, index);
     if (error !== undefined) throw new Error(error);
   });
-  return checks as Check[];
+  return read as Check[];
+}
+
+/**
+ * `turns` and `slides` given a frame for their axis, a hinge or a rail an
+ * anchor names, as the graph takes them: a turn about the frame's z through
+ * its origin, a slide along its z.
+ */
+function motionsThroughFrames(holder: unknown, where: string): unknown {
+  if (!isObject(holder) || holder instanceof Shape) return holder;
+  const read: Record<string, unknown> = { ...holder };
+  const turns = holder.turns;
+  if (isObject(turns) && turns.about instanceof Frame) {
+    if (turns.at !== undefined) {
+      throw new Error(`${where}: turns.about is a frame, which is its own axis and point, its z through its origin; leave at out, or give about as a direction.`);
+    }
+    read.turns = { ...turns, about: [...turns.about.z], at: [...turns.about.origin] };
+  }
+  const slides = holder.slides;
+  if (isObject(slides) && slides.along instanceof Frame) read.slides = { ...slides, along: [...slides.along.z] };
+  return read;
 }
 
 function describe(value: unknown): string {
