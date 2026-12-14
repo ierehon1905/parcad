@@ -2954,8 +2954,10 @@ export class Shape {
    * An anchor is the script's statement of a place, kept in the shape's own
    * coordinates, so it is exact through moves and through ops that leave
    * every position where it was; an op that makes a new shape from others
-   * (`splitAt`, `pieces`, a patch) carries none, and a read names it. BOSL2,
-   * build123d and Onshape name frames on a part too.
+   * (`splitAt`, `pieces`, a patch) carries none, and a read names it. The
+   * reply measures each anchor on the built part: `anchors` gives its origin,
+   * its z and `off_surface_mm`, 0 on the surface. BOSL2, build123d and
+   * Onshape name frames on a part too; none measures one.
    */
   anchor(name: string): Frame;
   anchor(name: string, frame: Frame): Shape;
@@ -3018,6 +3020,14 @@ export class Shape {
       }
     }
     return all;
+  }
+
+  /** @internal Every copy of every anchor of `shape`, where it stands, for the kernel to measure. */
+  static graphAnchors(shape: Shape, body?: string): GraphAnchor[] {
+    const vec = (v: V3): Vec3 => ({ x: v[0], y: v[1], z: v[2] });
+    return Object.entries(anchorsInWorld(shape.site) ?? {}).flatMap(([name, copies]) =>
+      copies.map((a) => ({ name, ...(body !== undefined && { body }), origin: vec(a.origin), z: vec(unit3(a.z)) })),
+    );
   }
 
   /** @internal The anchor names `shape` holds, for a refusal that lists them; static, so a script never sees it on a shape. */
@@ -7948,6 +7958,17 @@ export interface Doc {
   mechanism?: GraphMechanism;
   /** What the part is for, judged on every build; see {@link brief}. */
   brief?: Brief;
+  /** The frames the bodies name, where each body is returned, for the kernel to measure; see {@link Shape.anchor}. */
+  anchors?: GraphAnchor[];
+}
+
+/** @internal An anchor as the graph carries it: inert, measured against its body and nothing more. */
+export interface GraphAnchor {
+  name: string;
+  /** The named body it is on; absent for a part in one shape. */
+  body?: string;
+  origin: Vec3;
+  z: Vec3;
 }
 
 /** @internal A feature a graph needs, in words a host that has never heard of it can print. */
@@ -8099,6 +8120,13 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.37",
     what: "a shape split for the printer (.splitAt(), .pieces())",
     uses: (n) => n.op === "split_at" || n.op === "piece",
+  },
+  {
+    feature: "anchors",
+    after: "0.0.55",
+    what: "frames the bodies name (.anchor(name, frame)), measured on the built part",
+    uses: () => false,
+    doc: (doc) => (doc.anchors?.length ?? 0) > 0,
   },
   {
     feature: "chamfer-legs",
@@ -8896,7 +8924,8 @@ export function build(
     refuseSteppedAnotherWay(root, "the part", "a part in one shape prints as drawn");
     refuseMarkedMaterial(root);
     const rootId = visit(root);
-    return stamped({ units: "mm", root: rootId, nodes });
+    const anchors = Shape.graphAnchors(root);
+    return stamped({ units: "mm", root: rootId, nodes, ...(anchors.length && { anchors }) });
   }
 
   if (Array.isArray(root)) {
@@ -8976,7 +9005,8 @@ export function build(
         'mechanism: { lever: { turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] } } } (read_docs dsl, Mechanism)',
     );
   }
-  return stamped({ units: "mm", root: rootId, nodes, ...(checks && { checks }), ...(mechanism && { mechanism }) });
+  const anchors = bodies.flatMap((body, index) => Shape.graphAnchors(entries[index][1] as Shape, body.name));
+  return stamped({ units: "mm", root: rootId, nodes, ...(checks && { checks }), ...(mechanism && { mechanism }), ...(anchors.length && { anchors }) });
 }
 
 /** The `checks` list of a returned object, validated, or `undefined` when there is none. */

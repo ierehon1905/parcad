@@ -178,6 +178,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
+            anchors: Vec::new(),
             edge_finish: Default::default(),
             mass: None,
             timings: Timings::default(),

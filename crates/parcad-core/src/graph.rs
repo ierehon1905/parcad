@@ -2820,6 +2820,25 @@ pub struct Doc {
     /// part is over its envelope for most of the time it is designed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<crate::brief::Brief>,
+    /// Frames the script named on its bodies (`shape.anchor(name, frame)`),
+    /// each where its body stands. Data, not a body: the kernel only measures
+    /// how far each origin lies from the body it names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<Anchor>,
+}
+
+/// A frame the script named on a body, written by `shape.anchor(name, frame)`
+/// in `app/src/dsl.ts`, at the place the body is returned.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    pub name: String,
+    /// The named body it is on; absent for a part in one shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    pub origin: V3,
+    /// Its z, a unit vector: out of the part, the way a neighbour comes from.
+    pub z: V3,
 }
 
 fn default_units() -> String {

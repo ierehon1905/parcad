@@ -606,6 +606,13 @@ pub struct EvaluationSnapshot {
     /// usually not what was meant.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unlocated_tags: Vec<String>,
+    /// Each frame the script names on its shapes (`shape.anchor(name, frame)`),
+    /// measured on the built part: where its origin is, which way its z
+    /// points, and `off_surface_mm`, its origin's distance from the body's
+    /// surface. A frame declared on a face reads 0; one a mouth or a hole
+    /// was meant to be on and is not reads the miss.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<AnchorReport>,
     /// Every cut that took material from a named feature besides the one
     /// it was for — "grille cuts boss" — measured on the exact solids as the
     /// cut was made, with the volume it took and where. Empty is the common
@@ -654,6 +661,37 @@ pub struct EvaluationSnapshot {
 
 fn one_body() -> usize {
     1
+}
+
+/// A frame the script named on a shape, where the built part has it.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+pub struct AnchorReport {
+    pub name: String,
+    /// The named body it is on and was measured against; absent for a part in one shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    pub origin: [f64; 3],
+    pub z: [f64; 3],
+    /// How far the origin is from the body's surface, never negative: 0 on it.
+    pub off_surface_mm: f64,
+    /// Which side of the surface the origin is on when it is off it: `air`,
+    /// or `material` for one buried inside the body.
+    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+    pub side: Option<&'static str>,
+}
+
+impl AnchorReport {
+    pub fn of(a: &parcad_occt::AnchorMeasured) -> Self {
+        let off = round_mm(a.signed_mm.abs());
+        Self {
+            name: a.name.clone(),
+            body: a.body.clone(),
+            origin: round_point(a.origin),
+            z: round_point(a.z),
+            off_surface_mm: off,
+            side: (off > 0.0).then_some(if a.signed_mm < 0.0 { "material" } else { "air" }),
+        }
+    }
 }
 
 /// One named body of a part that returns several, measured alone.
@@ -1333,6 +1371,7 @@ pub fn describe(
         tags: report.tags.clone(),
         tag_extents: extents,
         unlocated_tags: unlocated,
+        anchors: s.anchors.iter().map(AnchorReport::of).collect(),
         collisions: s.collisions.iter().map(Collision::from).collect(),
         materials: authored_materials(doc),
         treatments: treatments(doc, &s.treatment_edges),
@@ -1750,6 +1789,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
+            anchors: Vec::new(),
             edge_finish: Default::default(),
             mass: None,
             timings: Timings::default(),
@@ -1823,6 +1863,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
+            anchors: Vec::new(),
             edge_finish: Default::default(),
             mass: None,
             timings: Timings::default(),
@@ -1895,6 +1936,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
+            anchors: Vec::new(),
             edge_finish: Default::default(),
             mass,
             timings: Timings::default(),

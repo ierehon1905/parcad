@@ -62,6 +62,7 @@ pub const FEATURES: &[&str] = &[
     "stated-asymmetry",
     "teardrop-holes-on",
     "bridge-holes-on",
+    "anchors",
 ];
 
 /// The version of parcad reading the graph.
@@ -324,10 +325,10 @@ pub fn parse_doc(graph: serde_json::Value) -> Result<Doc, String> {
         }
     }
     for key in object.keys() {
-        if !["units", "root", "nodes", "requires", "checks", "mechanism", "brief"].contains(&key.as_str()) {
+        if !["units", "root", "nodes", "requires", "checks", "mechanism", "brief", "anchors"].contains(&key.as_str()) {
             return Err(format!(
                 "the graph has a top-level field \"{key}\" this host does not read, alongside \
-                 units, root, nodes, requires, checks, mechanism and brief. {}",
+                 units, root, nodes, requires, checks, mechanism, brief and anchors. {}",
                 if_newer()
             ));
         }
@@ -346,7 +347,39 @@ pub fn parse_doc(graph: serde_json::Value) -> Result<Doc, String> {
     for (id, node) in nodes.iter().enumerate() {
         check_node(id, node)?;
     }
-    serde_json::from_value(graph).map_err(|e| format!("the graph is not valid: {e}. {}", if_newer()))
+    let doc: Doc = serde_json::from_value(graph).map_err(|e| format!("the graph is not valid: {e}. {}", if_newer()))?;
+    check_anchors(&doc)?;
+    Ok(doc)
+}
+
+/// Each anchor names a body the part returns, or none for a part in one
+/// shape, and points somewhere: what the DSL writes, held for a graph from
+/// anywhere.
+fn check_anchors(doc: &Doc) -> Result<(), String> {
+    let bodies: Option<Vec<&str>> = doc.bodies().map(|named| named.iter().map(|b| b.name.as_str()).collect());
+    for anchor in &doc.anchors {
+        let finite = [anchor.origin, anchor.z].iter().all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
+        if anchor.name.is_empty() || !finite || anchor.z.length() < 1e-9 {
+            return Err(format!(
+                "anchor \"{}\" needs a name, a finite origin and a z that points somewhere; got origin {:?}, z {:?}",
+                anchor.name, anchor.origin, anchor.z
+            ));
+        }
+        match (&bodies, anchor.body.as_deref()) {
+            (Some(names), Some(body)) if names.contains(&body) => {}
+            (Some(names), Some(body)) => {
+                return Err(format!("anchor \"{}\" is on a body \"{body}\" the part does not return; its bodies are {}", anchor.name, names.join(", ")))
+            }
+            (Some(names), None) => {
+                return Err(format!("anchor \"{}\" names no body, and this part returns several ({}): say which it is on", anchor.name, names.join(", ")))
+            }
+            (None, Some(body)) => {
+                return Err(format!("anchor \"{}\" is on a body \"{body}\", and this part is one shape with no named bodies", anchor.name))
+            }
+            (None, None) => {}
+        }
+    }
+    Ok(())
 }
 
 fn check_node(id: usize, value: &serde_json::Value) -> Result<(), String> {
@@ -801,5 +834,34 @@ mod tests {
             ),
             "{message}"
         );
+    }
+
+    /// An anchor is measured against the body it names, so it names one the
+    /// part returns, or none for a part in one shape, and points somewhere.
+    #[test]
+    fn an_anchor_names_a_body_the_part_returns() {
+        let anchored = |body: serde_json::Value, root_is_bodies: bool, z: serde_json::Value| {
+            let mut anchor = json!({ "name": "usb", "origin": { "x": 0, "y": 0, "z": 0 }, "z": z });
+            if !body.is_null() {
+                anchor["body"] = body;
+            }
+            let (nodes, root) = if root_is_bodies {
+                (json!([{ "op": "sphere", "r": 1 }, { "op": "bodies", "bodies": [{ "name": "board", "child": 0 }] }]), 1)
+            } else {
+                (json!([{ "op": "sphere", "r": 1 }]), 0)
+            };
+            json!({ "units": "mm", "root": root, "nodes": nodes, "anchors": [anchor] })
+        };
+        let up = json!({ "x": 0, "y": 0, "z": 1 });
+        assert_eq!(parse_doc(anchored(json!("board"), true, up.clone())).unwrap().anchors[0].body.as_deref(), Some("board"));
+        assert!(parse_doc(anchored(serde_json::Value::Null, false, up.clone())).is_ok());
+        let message = refusal(anchored(json!("lid"), true, up.clone()));
+        assert!(message.contains("anchor \"usb\" is on a body \"lid\" the part does not return; its bodies are board"), "{message}");
+        let message = refusal(anchored(serde_json::Value::Null, true, up.clone()));
+        assert!(message.contains("names no body, and this part returns several (board): say which it is on"), "{message}");
+        let message = refusal(anchored(json!("board"), false, up));
+        assert!(message.contains("this part is one shape with no named bodies"), "{message}");
+        let message = refusal(anchored(serde_json::Value::Null, false, json!({ "x": 0, "y": 0, "z": 0 })));
+        assert!(message.contains("a z that points somewhere"), "{message}");
     }
 }

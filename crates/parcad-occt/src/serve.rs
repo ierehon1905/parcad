@@ -10,7 +10,7 @@ use crate::motion;
 use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
-    breadcrumb, deflection_refused, edge_curve, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
+    breadcrumb, deflection_refused, edge_curve, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
     FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request, Response,
     Success, SurfaceMeasure,
     TargetPreview, Timings, Topology, WallRange,
@@ -455,6 +455,25 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         }
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
+    let anchors: Vec<AnchorMeasured> = if request.drawing {
+        Vec::new()
+    } else {
+        breadcrumb("measuring the anchors");
+        doc.anchors
+            .iter()
+            .filter_map(|anchor| {
+                let body = every_body.iter().find(|b| b.name == anchor.body.as_deref())?;
+                let origin = glam::DVec3::new(anchor.origin.x, anchor.origin.y, anchor.origin.z);
+                Some(AnchorMeasured {
+                    name: anchor.name.clone(),
+                    body: anchor.body.clone(),
+                    origin: origin.to_array(),
+                    z: [anchor.z.x, anchor.z.y, anchor.z.z],
+                    signed_mm: perceive::off_surface(body, origin),
+                })
+            })
+            .collect()
+    };
     let (tag_extents, unlocated_tags) = if request.drawing {
         Default::default()
     } else {
@@ -574,6 +593,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         treatment_edges: part.treatment_edges.values().cloned().collect(),
         uneven_finish,
         unmirrored,
+        anchors,
         edge_finish,
         mass: masses.into_iter().collect::<Option<Vec<_>>>().and_then(|all| ExactMass::combined(&all)),
         timings: Timings {

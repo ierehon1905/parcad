@@ -33,6 +33,8 @@ const PIECES: usize = 12;
 const TAG_EXTENTS: usize = 16;
 const TAGS: usize = 60;
 const UNLOCATED_TAGS: usize = 20;
+/// A board names a few anchors; a part that names one per screw in a loop, dozens.
+const ANCHORS: usize = 12;
 const TREATMENTS: usize = 16;
 const COLLISIONS: usize = 8;
 const UNEVEN_FINISH: usize = 6;
@@ -273,6 +275,22 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
     });
     held_list(top, "unlocated_tags", cap(UNLOCATED_TAGS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
         Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))])
+    });
+
+    // An anchor off its body first, the furthest first: one a mouth was meant to be on is the defect.
+    let tier = by_body(Tier::Feature);
+    held_list(top, "anchors", cap(ANCHORS, tier), |a| !focus.bodies.is_empty() && !focus.body(name(a, "body")), |a| {
+        let off = a["off_surface_mm"].as_f64().unwrap_or(0.0);
+        ((off == 0.0) as u8, -off)
+    }, |unlisted| {
+        let names: Vec<&str> = unlisted.iter().map(|a| name(a, "name")).collect();
+        let mut record = counted(&names, cap(NAMES, tier));
+        let off = unlisted.iter().filter(|a| a["off_surface_mm"].as_f64().is_some_and(|d| d > 0.0)).count();
+        record.insert("off_surface".into(), json!(off));
+        if let Some(body) = unlisted.iter().find_map(|a| a["body"].as_str()) {
+            record.insert("ask".into(), json!(format!("evaluate_part with bodies: [\"{body}\"] lists the anchors on {body}")));
+        }
+        record
     });
 
     // A treatment that found no edge, or caught inside and outside corners
@@ -685,12 +703,26 @@ mod tests {
             &["between_bodies", "a"], &["between_bodies", "verdict"], &["between_bodies", "depth_mm"], &["between_bodies", "clearance_mm"],
             &["print_check", "bodies", "body"], &["print_check", "bodies", "unsupported_mm2"], &["print_check", "bodies", "overhangs"],
             &["print_check", "bodies", "bridges"], &["print_check", "failed", "pieces"], &["print_check", "flagged", "kind"],
-            &["tag_extents", "tag"], &["tags"], &["unlocated_tags"], &["treatments", "node"], &["treatments", "mixed_corners"], &["uneven_finish", "kind"], &["uneven_finish", "what"],
+            &["tag_extents", "tag"], &["tags"], &["unlocated_tags"], &["anchors", "name"], &["anchors", "body"], &["anchors", "off_surface_mm"], &["treatments", "node"], &["treatments", "mixed_corners"], &["uneven_finish", "kind"], &["uneven_finish", "what"],
             &["collisions", "feature"], &["collisions", "removed_mm3"], &["checks", "failed", "check"], &["checks", "motions", "verdict"],
             &["checks", "mechanism", "check"], &["mechanism", "joints", "knots"], &["views", "regions", "tag"], &["views", "regions", "pixels"],
         ] {
             assert!(!field(&schema, path).is_null(), "EvaluationSnapshot has no {}", path.join("."));
         }
+    }
+
+    /// A part that names an anchor per screw lists the ones off their body
+    /// first and counts the rest, how many of those are off too.
+    #[test]
+    fn anchors_off_their_body_are_listed_first() {
+        let anchor = |i: usize, off: f64| json!({ "name": format!("screw{i}"), "body": "plate", "origin": [i as f64, 0.0, 0.0], "z": [0.0, 0.0, 1.0], "off_surface_mm": off });
+        let mut reply = json!({ "anchors": (0..30).map(|i| anchor(i, if i % 10 == 7 { 2.5 + i as f64 } else { 0.0 })).collect::<Vec<_>>() });
+        hold(&mut reply, &Focus::default());
+        let names: Vec<&str> = reply["anchors"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
+        assert_eq!(names.len(), ANCHORS);
+        assert_eq!(&names[..3], ["screw27", "screw17", "screw7"]);
+        assert_eq!(reply["anchors_unlisted"]["unlisted"], json!(30 - ANCHORS));
+        assert_eq!(reply["anchors_unlisted"]["off_surface"], json!(0));
     }
 
     /// The body pairs a build measures exactly, and the bounds it settles

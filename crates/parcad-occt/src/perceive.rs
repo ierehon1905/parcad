@@ -594,6 +594,12 @@ impl Hole {
     }
 }
 
+/// How far `point` lies from `body`'s surface: 0 on it, positive outside,
+/// negative inside the material; a surface body has no inside.
+pub fn off_surface(body: &Body, point: DVec3) -> f64 {
+    classify(std::slice::from_ref(body), point).distance_mm
+}
+
 /// Which side of the boundary a point is on, and how far from it.
 fn classify(bodies: &[Body], point: DVec3) -> PointResult {
     let mut nearest: Option<(f64, DVec3, Option<&str>)> = None;

@@ -1030,6 +1030,20 @@ pub struct TreatmentEdges {
 }
 
 /// Two alike holes or posts of one body that stand where its own mirror
+/// A frame the script named on a body (`Doc::anchors`), and how far its
+/// origin is from that body as built.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnchorMeasured {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    pub origin: [f64; 3],
+    pub z: [f64; 3],
+    /// From the origin to the body's surface: 0 on it, positive in air,
+    /// negative inside the material; unsigned for a surface body.
+    pub signed_mm: f64,
+}
+
 /// would not put them, read off its measured faces: what counts is in
 /// `mirror.rs`; whether it was meant is the reader's to say.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1463,6 +1477,10 @@ pub struct Success {
     /// others mirror; the same bodies as `uneven_finish`. Empty is the common case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmirrored: Vec<Unmirrored>,
+    /// Each anchor the graph names, measured against its body; empty from a
+    /// worker older than the field and for a part drawn before it is measured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchors: Vec<AnchorMeasured>,
     /// The same bodies' corners, counted: all zero from a worker older than
     /// the field and for a part drawn before it is measured.
     #[serde(default)]

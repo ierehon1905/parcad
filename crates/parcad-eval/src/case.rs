@@ -282,6 +282,12 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unmirrored: Option<Vec<String>>,
 
+    /// Each frame the part names (`anchors` in the reply): where it is, its
+    /// z, and its origin's distance from its body's surface. Leaving this
+    /// out is a claim, as `unmirrored` is: the part names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchors: Option<Vec<AnchorExpect>>,
+
     /// Each named body of a part that returns several, measured alone.
     /// Recorded whenever the part has bodies, because a body's own
     /// `pieces` is the one number that tells an accidental split from a
@@ -892,6 +898,37 @@ impl From<&parcad_evaluation::Treatment> for TreatmentExpect {
     }
 }
 
+/// One anchor as the reply reports it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnchorExpect {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Held to a micron, as the script states it.
+    pub origin: [f64; 3],
+    pub z: [f64; 3],
+    /// Held to a micron: 0 is the claim a frame declared on a face makes.
+    pub off_surface_mm: f64,
+    #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
+}
+
+impl From<&parcad_evaluation::AnchorReport> for AnchorExpect {
+    fn from(a: &parcad_evaluation::AnchorReport) -> Self {
+        Self { name: a.name.clone(), body: a.body.clone(), origin: a.origin, z: a.z, off_surface_mm: a.off_surface_mm, side: a.side.map(str::to_string) }
+    }
+}
+
+impl AnchorExpect {
+    fn agrees_with(&self, other: &Self) -> bool {
+        let near = |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 2e-3);
+        (&self.name, &self.body, &self.side) == (&other.name, &other.body, &other.side)
+            && near(&self.origin, &other.origin)
+            && near(&self.z, &other.z)
+            && (self.off_surface_mm - other.off_surface_mm).abs() <= 2e-3
+    }
+}
+
 /// One uneven-finish finding as the reply reports it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UnevenExpect {
@@ -1114,6 +1151,8 @@ pub struct Observed {
     pub uneven_finish: Vec<UnevenExpect>,
     /// Each unmirrored pair's sentence, as the reply reports it.
     pub unmirrored: Vec<String>,
+    /// Each anchor, measured, as the reply reports it.
+    pub anchors: Vec<AnchorExpect>,
     /// Each body's overhang as it prints, keyed by body.
     pub overhang: BTreeMap<String, OverhangExpect>,
     /// Every face's centroid and the chains of ops that made it, by name.
@@ -1623,6 +1662,18 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         });
     }
 
+    let want = expect.anchors.as_deref().unwrap_or(&[]);
+    if want.len() != observed.anchors.len() || want.iter().zip(&observed.anchors).any(|(w, g)| !w.agrees_with(g)) {
+        out.push(Mismatch {
+            field: "anchors".into(),
+            detail: if want.is_empty() {
+                format!("an anchor the case does not list, and a case that lists none says the part names none: {:?}", observed.anchors)
+            } else {
+                format!("expected {want:?}, got {:?}", observed.anchors)
+            },
+        });
+    }
+
     let want = expect.unmirrored.as_deref().unwrap_or(&[]);
     if want != observed.unmirrored {
         out.push(Mismatch {
@@ -1978,6 +2029,10 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     // See `Expect::unmirrored`.
     if expect.unmirrored.is_some() || !observed.unmirrored.is_empty() {
         expect.unmirrored = Some(observed.unmirrored.clone());
+    }
+    // See `Expect::anchors`.
+    if expect.anchors.is_some() || !observed.anchors.is_empty() {
+        expect.anchors = Some(observed.anchors.clone());
     }
     // Only where the case already asks about tags. See `Expect::tags`.
     if expect.tags.is_some() {

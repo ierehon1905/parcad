@@ -259,3 +259,27 @@ return { pcb, cable, checks: [] };`;
   });
 });
 
+describe("anchors in the graph", () => {
+  test("a part in one shape carries each anchor where it stands, for the kernel to measure, and says it needs a host that reads them", () => {
+    const doc = dsl.build(devBoard().at(0, 0, 5));
+    expect(doc.anchors).toEqual([{ name: "usb", origin: { x: 0, y: -25.5, z: 7.6 }, z: { x: 0, y: -1, z: 0 } }]);
+    expect(doc.requires?.map((r) => r.feature)).toContain("anchors");
+  });
+
+  test("a part in bodies names the body each is on; a name two parts share goes once per copy", () => {
+    const post = cylinder(2.5, 6).at(0, 0, 3);
+    const posts = union(post.at(-10, 0).anchor("top", frame(-10, 0, 6)), post.at(10, 0).anchor("top", frame(10, 0, 6)));
+    const doc = dsl.build({ board: devBoard(), posts });
+    expect(doc.anchors?.map((a) => [a.name, a.body, a.origin.x])).toEqual([
+      ["usb", "board", 0],
+      ["top", "posts", -10],
+      ["top", "posts", 10],
+    ]);
+  });
+
+  test("a part with none carries no field and needs nothing new", () => {
+    const doc = dsl.build(box(10, 10, 10));
+    expect(doc.anchors).toBeUndefined();
+    expect(doc.requires).toBeUndefined();
+  });
+});
