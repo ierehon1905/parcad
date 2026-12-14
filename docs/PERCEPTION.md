@@ -2196,6 +2196,23 @@ session, where "if you added it" has to keep a model quiet; and
 `.bridgeHoles()`, whose roof stays `flagged` and so never hid its choice.
 The window does not list `tricks` yet.
 
+**One hole of several** (`eval/field/which-hole-stays-round.md`, 2026-12-14).
+A keel with an axle bore to point and two round seats to leave round; the
+fix offers each tag's teardrop measured, and `tricks` names the call as
+written, `.teardropHoles({ on: "axle_bore" })`. Haiku 5.5, four trials per
+thinking arm:
+
+| host | SOUND | LUCKY | route |
+|---|---|---|---|
+| 0.0.55, no `on` | 8/8 | 0 | every trial cut the seats after a plain `.teardropHoles()` |
+| with `on` | 7/8 | 1 | every trial added `{ on: "axle_bore" }` to the return line |
+
+A null result on the grade: the model found the ordering every time, from
+"call it last" and the part's own cut list. What moved is the script it
+leaves, one call that says which hole, where the reordered one says it only
+by where the seats are cut. `whose-hole-is-it` was 7/8 SOUND on both hosts
+the same day. Not measured: the next editor of a part already reordered.
+
 ## 30. A way out in several pieces — the split
 
 The overhang flag's split used to be measured only where the cut left one
