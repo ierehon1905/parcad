@@ -22,7 +22,7 @@ use opencascade::{
 use parcad_core::{
     graph::{
         loft_extent, ChamferCorner, ChamferFace, ChamferLegs, Doc, EdgeTarget, FilletContinuity, FilletCorner, Hand, NodeId, Op, ShellCorners,
-        tightest_bend, SpinePiece, SweepSection, SweepSpine, ThreadForm, V3,
+        js_string, tightest_bend, SpinePiece, SweepSection, SweepSpine, ThreadForm, V3,
     },
     section::{Section, Segment},
     spine_contact::{spine_approach, Approach},
@@ -3894,11 +3894,13 @@ fn refuse_unknown_trick_tags(id: NodeId, label: &str, call: &str, on: &[String],
         if !solid.lineage.faces_by_source.contains_key(tag) {
             let known: Vec<&str> = solid.lineage.faces_by_source.keys().map(String::as_str).collect();
             bail!(
-                "node {id} ({label}) {call} names {tag:?}, and no face here carries that tag. A tag names the faces of \
+                "node {id} ({label}) {call} names {}, and no face here carries that tag. A tag names the faces of \
                  the node it is on; they survive booleans, fillets, chamfers and rigid motions, not an offset, a shell \
                  or an intersection. Tags with faces at this point: {}. Tag the hole's cutter where it is made: \
-                 holeFor(\"M4\", 14, {{ through: true }}).tag({tag:?})",
-                if known.is_empty() { "none".to_owned() } else { known.join(", ") }
+                 holeFor(\"M4\", 14, {{ through: true }}).tag({})",
+                js_string(tag),
+                if known.is_empty() { "none".to_owned() } else { known.join(", ") },
+                js_string(tag)
             );
         }
     }
@@ -6870,15 +6872,19 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             let tags = face_tags_in_order(doc, &solid);
             let steps = crate::stepped::steps(&solid.shape, up, *layer, &tags, on);
             let two = 2.0 * layer;
-            let place = |p: DVec3| format!("({:.2}, {:.2}, {:.2})", p.x + 0.0, p.y + 0.0, p.z + 0.0);
-            let quoted = |tags: &[String]| tags.iter().map(|t| format!("{t:?}")).collect::<Vec<_>>().join(", ");
+            let place = |p: DVec3| {
+                let p = (p * 100.0).round() / 100.0 + DVec3::ZERO;
+                format!("({:.2}, {:.2}, {:.2})", p.x, p.y, p.z)
+            };
+            let quoted = |tags: &[String]| tags.iter().map(|t| js_string(t)).collect::<Vec<_>>().join(", ");
             if let Some(tag) = on.iter().find(|tag| !steps.named.contains(tag)) {
                 let faces = tags.iter().filter(|carried| carried.contains(tag)).count();
                 bail!(
-                    "node {id} ({label}) {call} cannot step what on names: {tag:?} names {faces} face{} and no hole \
+                    "node {id} ({label}) {call} cannot step what on names: {} names {faces} face{} and no hole \
                      opening up out of a flat ceiling that faces down printed up {}. Tag the cutter of the hole, or of \
                      the pocket whose ceiling it opens out of, or name the way the body prints: .printedUp() on the \
                      body, or {{ up }} here",
+                    js_string(tag),
                     if faces == 1 { "" } else { "s" },
                     crate::perceive::axis_name(up.to_array())
                 );
@@ -6894,11 +6900,16 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
                     layer / 2.0
                 );
             }
-            if let Some((naming, at, other)) = steps.crossed.first() {
+            if let Some((naming, at, other, others_tags)) = steps.crossed.first() {
+                let name_it = match others_tags.as_slice() {
+                    [] => "tag its cutter and name it too".to_string(),
+                    [one] => format!("name it too, by its tag {}", js_string(one)),
+                    many => format!("name it too, by one of its tags {}", quoted(many)),
+                };
                 bail!(
                     "node {id} ({label}) {call} cannot step what on names: the slot over the hole {} names at {} runs \
                      through the hole at {}, which on does not name. Holes side by side along the strands share one \
-                     slot; name that hole's tag too, or step neither",
+                     slot; {name_it}, or step neither",
                     quoted(naming),
                     place(*at),
                     place(*other)
@@ -6925,7 +6936,8 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             }
             breadcrumb(&format!("cut the steps of node {id} ({label}) over {} hole(s)", steps.stepped));
             let before = solid.shape.signed_volume();
-            let tools: Vec<BuiltShape> = steps.tools.into_iter().map(|(tool, tags)| BuiltShape::tool(tool, &tags)).collect();
+            // Only under `on`: a plain call keeps the lineage it always had, so a saved check on a tag reads the same.
+            let tools: Vec<BuiltShape> = steps.tools.into_iter().map(|(tool, tags)| BuiltShape::tool(tool, if on.is_empty() { &[] } else { &tags })).collect();
             let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
             let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
             // A step is cut in material: less taken than the steps hold is a
@@ -6994,7 +7006,8 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             }
             breadcrumb(&format!("cut the teardrops of node {id} ({label}) over {} hole(s)", drops.tools.len()));
             let before = solid.shape.signed_volume();
-            let tools: Vec<BuiltShape> = drops.tools.into_iter().map(|(tool, tags)| BuiltShape::tool(tool, &tags)).collect();
+            // Only under `on`: a plain call keeps the lineage it always had, so a saved check on a tag reads the same.
+            let tools: Vec<BuiltShape> = drops.tools.into_iter().map(|(tool, tags)| BuiltShape::tool(tool, if on.is_empty() { &[] } else { &tags })).collect();
             let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
             let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
             // A teardrop only takes material over its hole, and never more than its point holds.

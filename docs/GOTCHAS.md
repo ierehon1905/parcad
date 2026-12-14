@@ -634,10 +634,12 @@ tangency, side to circle, is inside one extruded wire. What it cost:
   keeps those a face of which carries the tag, the cutter's tag followed
   through the cuts. So the seats beside the bore stay round wherever they
   are cut, and the order of cut and call stops being a rule the next editor
-  has to know. A hole the tag names is never skipped quietly: one too near
-  the surface for the point is refused, offering `flat`. The tool is cut
-  carrying the hole's tags, where it had none, so the pointed sides are the
-  hole's too, for `print_check`, `tag_extents` and an edge query's `on`.
+  has to know. A hole on its side the tag names is never skipped quietly:
+  one too near the surface for the point is refused, offering `flat`, and
+  so is one with no whole roof. Under `on` the tool is cut carrying the
+  hole's tags, so the pointed sides are the hole's too, for `print_check`,
+  `tag_extents` and an edge query's `on`. A plain call tags nothing new: a
+  check or a selector saved on the cutter's tag reads what it always did.
   `Op` takes unknown fields without a word, so an older host would have
   read `on` as nothing and pointed every hole: the graph requires
   `teardrop-holes-on`, which an older host refuses by name.
@@ -646,9 +648,11 @@ tangency, side to circle, is inside one extruded wire. What it cost:
   refused, the slot running through both.
 - **The offer is measured per tag, at most four.** Each tag nearest a hole
   is its own cut and mesh, on the solid `{ on }` would build, so the figure
-  a model quotes for "the seats stay round" is the seats' own roofs. A tag
-  whose hole is too thin for the point is not offered, since that call is
-  refused; one tag on every hole is that tag's call alone, one measurement.
+  a model quotes for "the seats stay round" is the seats' own roofs. The
+  four are the tags whose holes have the most roof facing down. A tag whose
+  hole is too thin for the point, or has no whole roof, is not offered,
+  since that call is refused; one tag on every hole is that tag's call
+  alone, one measurement.
   A cold `evaluate_part` on manifold-block, two tags, went from 244 to 304
   ms (median of five, under a load of 15), the keel from 28 to 38, and
   shaft-coupler, one tag on all eight holes, did not move. Subtracting each

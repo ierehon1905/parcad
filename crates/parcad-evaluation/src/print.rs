@@ -14,7 +14,7 @@
 use crate::{round_mm, round_point, ChecksReport, Collision, EvaluationSnapshot};
 use parcad_core::mesh::Tessellation;
 use parcad_core::brief::OverhangAngle;
-use parcad_core::graph::{Doc, Op};
+use parcad_core::graph::{js_string, Doc, Op};
 use parcad_occt::protocol::{DrawnCorner, FaceSummary, Overhang, ThicknessResult, ThicknessSample, ThinKind};
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
@@ -112,12 +112,13 @@ fn is_zero(n: &usize) -> bool {
 /// The call a print trick is written as, and what it does to the shape.
 fn trick_of(op: &Op) -> Option<(String, String)> {
     let (deed, on) = match op {
-        Op::TeardropHoles { flat: true, on, .. } => ("ending the roof of each round hole lying on its side{on} on two 45° sides and a flat", on),
+        Op::TeardropHoles { flat: true, on, .. } if on.is_empty() => ("ending the roof of each round hole lying on its side on two 45° sides and a flat", on),
+        Op::TeardropHoles { flat: true, on, .. } => ("ending on two 45° sides and a flat the roof of each round hole lying on its side{on}", on),
         Op::TeardropHoles { on, .. } => ("pointing the roof of each round hole lying on its side{on}", on),
         Op::BridgeHoles { on, .. } => ("stepping the roof over each hole in a ceiling{on}", on),
         _ => return None,
     };
-    let quoted: Vec<String> = on.iter().map(|tag| format!("{tag:?}")).collect();
+    let quoted: Vec<String> = on.iter().map(|tag| js_string(tag)).collect();
     let named = if quoted.is_empty() { String::new() } else { format!(" that {} names", quoted.join(" or ")) };
     Some((op.print_trick_call()?, deed.replace("{on}", &named)))
 }
@@ -307,7 +308,7 @@ impl TeardropReport {
                 return None;
             }
             let call = match self.on.first().filter(|_| one_tag) {
-                Some((tag, _, _)) => format!(".teardropHoles({{ on: {tag:?} }})"),
+                Some((tag, _, _)) => format!(".teardropHoles({{ on: {} }})", js_string(tag)),
                 None => ".teardropHoles()".to_string(),
             };
             let untagged = if self.untagged > 1 { " (they have no tag: tag a hole's cutter to point that hole alone)" } else { "" };
@@ -323,7 +324,7 @@ impl TeardropReport {
             .on
             .iter()
             .filter(|(_, _, left)| *left < now)
-            .map(|(tag, holes, left)| format!(".teardropHoles({{ on: {tag:?} }}) points {holes} and leaves {}", leaves(*left)))
+            .map(|(tag, holes, left)| format!(".teardropHoles({{ on: {} }}) points {holes} and leaves {}", js_string(tag), leaves(*left)))
             .collect();
         if self.unsupported_mm2 < now {
             variants.push(format!(".teardropHoles() points all {} and leaves {}", self.holes, leaves(self.unsupported_mm2)));
@@ -1867,24 +1868,32 @@ mod tests {
         assert!(some_bare.fix.contains(r#"points 1 and leaves 92.3 mm², and .teardropHoles() points all 3 and leaves nothing facing down; 2 have no tag: tag a hole's cutter to point that hole alone; or"#), "{}", some_bare.fix);
     }
 
-    /// A trick with `on` is named as it is written, and so is what it does.
+    /// A trick with `on` is named as it is written, and so is what it does;
+    /// two steps by different layers are two calls.
     #[test]
     fn a_print_trick_with_on_is_named_as_written() {
         let doc: Doc = serde_json::from_str(
-            r#"{"units":"mm","root":1,"nodes":[
+            r#"{"units":"mm","root":4,"nodes":[
                 {"op":"cuboid","size":{"x":20,"y":12,"z":16}},
-                {"op":"teardrop_holes","child":0,"on":["axle_bore"]}]}"#,
+                {"op":"teardrop_holes","child":0,"on":["axle_bore"]},
+                {"op":"teardrop_holes","child":1,"flat":true,"on":["pin"]},
+                {"op":"bridge_holes","child":2,"layer":0.2},
+                {"op":"bridge_holes","child":3,"layer":0.1}]}"#,
         )
         .unwrap();
-        let face: FaceSummary = serde_json::from_value(serde_json::json!({
-            "area_mm2": 31.5, "centroid": [0.0, 0.0, 0.0], "adjacent": [], "surface": { "kind": "plane" }, "made_by": [[1]],
-        }))
-        .unwrap();
-        let found = tricks(&doc, &[face.clone(), face]);
-        assert_eq!(
-            found[0].what,
-            r#"the part carries a print trick: .teardropHoles({ on: "axle_bore" }) made 2 faces, 63 mm² of surface, that the part as drawn does not have, pointing the roof of each round hole lying on its side that "axle_bore" names"#
+        let face = |made_by: u32| -> FaceSummary {
+            serde_json::from_value(serde_json::json!({
+                "area_mm2": 31.5, "centroid": [0.0, 0.0, 0.0], "adjacent": [], "surface": { "kind": "plane" }, "made_by": [[made_by]],
+            }))
+            .unwrap()
+        };
+        let found: Vec<String> = tricks(&doc, &[face(1), face(1), face(2), face(3), face(4)]).into_iter().map(|trick| trick.what).collect();
+        assert!(
+            found.contains(&r#"the part carries a print trick: .teardropHoles({ on: "axle_bore" }) made 2 faces, 63 mm² of surface, that the part as drawn does not have, pointing the roof of each round hole lying on its side that "axle_bore" names"#.to_string()),
+            "{found:?}"
         );
+        assert!(found.iter().any(|what| what.ends_with(r#"ending on two 45° sides and a flat the roof of each round hole lying on its side that "pin" names"#)), "{found:?}");
+        assert!(found.iter().any(|what| what.contains(".bridgeHoles() made 1 face")) && found.iter().any(|what| what.contains(".bridgeHoles({ layer: 0.1 }) made 1 face")), "{found:?}");
     }
 
     /// Plywood is not a print. A board cut from a sheet keeps its 45° bevel

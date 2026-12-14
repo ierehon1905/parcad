@@ -358,7 +358,8 @@ pub fn overhang(
 
     let lying = |face: &FaceSummary| face.surface.kind == "cylinder" && face.surface.direction.is_some_and(|d| DVec3::from(d).dot(up).abs() <= 1e-9);
     let roofs = hits.iter().any(|hit| faces.get(hit.face).is_some_and(lying));
-    let teardrop = roofs.then(|| teardropped(body.shape, &body.face_tags, up, threshold_deg)).flatten();
+    let down: Vec<(usize, f64)> = hits.iter().map(|hit| (hit.face, hit.area)).collect();
+    let teardrop = roofs.then(|| teardropped(body.shape, &body.face_tags, &down, up, threshold_deg)).flatten();
 
     Overhang {
         body: body.name.map(str::to_owned),
@@ -386,9 +387,10 @@ const TEARDROP_TAGS: usize = 4;
 
 /// The body with `.teardropHoles()` applied, pointed: what would face down,
 /// read off the solid that op builds, and the same for `{ on }` naming each
-/// tag nearest a hole. None where it finds no hole to point. `tags` are each
-/// face's, nearest first.
-fn teardropped(shape: &Shape, tags: &[Vec<String>], up: DVec3, threshold_deg: f64) -> Option<Teardrop> {
+/// tag nearest a hole, most roof facing down first. None where it finds no
+/// hole to point. `tags` are each face's, nearest first; `down` is each face
+/// facing down, by its place, with the area it has so.
+fn teardropped(shape: &Shape, tags: &[Vec<String>], down: &[(usize, f64)], up: DVec3, threshold_deg: f64) -> Option<Teardrop> {
     let holes = crate::teardrop::holes(shape, up, false, tags);
     let pointed: Vec<&Hole> = holes.iter().filter(|hole| matches!(hole.fate, Fate::Pointed { .. })).collect();
     if pointed.is_empty() {
@@ -412,13 +414,20 @@ fn teardropped(shape: &Shape, tags: &[Vec<String>], up: DVec3, threshold_deg: f6
             nearest.push(tag);
         }
     }
-    let on = nearest
+    let roof_of = |tag: &str| -> f64 {
+        let faces: Vec<usize> = pointed.iter().filter(|hole| hole.tags.iter().any(|t| t == tag)).flat_map(|hole| hole.faces.iter().copied()).collect();
+        down.iter().filter(|(face, _)| faces.contains(face)).map(|(_, area)| area).sum()
+    };
+    let mut ranked: Vec<(&str, f64)> = nearest.iter().map(|tag| (*tag, roof_of(tag))).collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let on = ranked
         .iter()
+        .map(|(tag, _)| *tag)
         .take(TEARDROP_TAGS)
         .filter_map(|tag| {
             let named: Vec<&Hole> = holes.iter().filter(|hole| hole.tags.iter().any(|t| t == tag)).collect();
             // `{ on }` refuses a named hole it cannot point, so no figure is offered for it.
-            if named.iter().any(|hole| matches!(hole.fate, Fate::Thin { .. })) {
+            if named.iter().any(|hole| matches!(hole.fate, Fate::Thin { .. } | Fate::Open)) {
                 return None;
             }
             let named: Vec<&Hole> = named.into_iter().filter(|hole| matches!(hole.fate, Fate::Pointed { .. })).collect();

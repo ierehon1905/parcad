@@ -493,6 +493,8 @@ mod tests {
             (r#"{"op":"teardrop_holes","child":0}"#, ".teardropHoles()"),
             (r#"{"op":"teardrop_holes","child":0,"flat":true,"on":["axle_bore"]}"#, r#".teardropHoles({ on: "axle_bore", flat: true })"#),
             (r#"{"op":"bridge_holes","child":0,"layer":0.2,"on":["head","bolt"]}"#, r#".bridgeHoles({ on: ["head", "bolt"] })"#),
+            (r#"{"op":"bridge_holes","child":0,"layer":0.15}"#, ".bridgeHoles({ layer: 0.15 })"),
+            (r#"{"op":"teardrop_holes","child":0,"on":["øse \"a\""]}"#, r#".teardropHoles({ on: "øse \"a\"" })"#),
         ] {
             let op: Op = serde_json::from_str(json).unwrap();
             assert_eq!(serde_json::to_string(&op).unwrap(), json);
@@ -1826,17 +1828,26 @@ impl SectionKind {
 
 }
 
+/// `text` as a script writes it in quotes, a tag in a call or a message:
+/// JSON's escapes, which JavaScript reads the same.
+pub fn js_string(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_default()
+}
+
+/// The layer `.bridgeHoles()` steps by when the script names none, mm.
+pub const BRIDGE_LAYER_MM: f64 = 0.2;
+
 impl Op {
     /// A print trick as a script calls it, `.teardropHoles({ on: "bore" })`;
     /// `None` for any other op. `up` is left out: the graph cannot tell an
     /// `up` written in the call from one `.printedUp()` gave it.
     pub fn print_trick_call(&self) -> Option<String> {
-        let (method, on, flat) = match self {
-            Op::TeardropHoles { on, flat, .. } => ("teardropHoles", on, *flat),
-            Op::BridgeHoles { on, .. } => ("bridgeHoles", on, false),
+        let (method, on, flat, layer) = match self {
+            Op::TeardropHoles { on, flat, .. } => ("teardropHoles", on, *flat, None),
+            Op::BridgeHoles { on, layer, .. } => ("bridgeHoles", on, false, Some(*layer).filter(|layer| *layer != BRIDGE_LAYER_MM)),
             _ => return None,
         };
-        let quoted: Vec<String> = on.iter().map(|tag| serde_json::to_string(tag).unwrap_or_default()).collect();
+        let quoted: Vec<String> = on.iter().map(|tag| js_string(tag)).collect();
         let mut options = Vec::new();
         match quoted.as_slice() {
             [] => {}
@@ -1845,6 +1856,9 @@ impl Op {
         }
         if flat {
             options.push("flat: true".to_string());
+        }
+        if let Some(layer) = layer {
+            options.push(format!("layer: {layer}"));
         }
         Some(if options.is_empty() { format!(".{method}()") } else { format!(".{method}({{ {} }})", options.join(", ")) })
     }

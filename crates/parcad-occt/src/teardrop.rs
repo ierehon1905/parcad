@@ -7,6 +7,7 @@
 
 use crate::perceive::describe_faces;
 use crate::stepped::outward;
+use parcad_core::graph::js_string;
 use glam::DVec3;
 use opencascade::primitives::{Edge, Face, PointState, Shape, SolidProbe, Wire};
 
@@ -28,6 +29,8 @@ const STATIONS: usize = 5;
 pub(crate) struct Hole {
     /// Every tag a face of it carries, nearest first.
     pub tags: Vec<String>,
+    /// Its faces, by their place in the shape's own order.
+    pub faces: Vec<usize>,
     /// Its axis, a unit vector, and its radius.
     pub axis: DVec3,
     pub radius: f64,
@@ -95,12 +98,13 @@ impl Teardrops {
     }
 }
 
-/// A round hole: the point of its axis nearest the origin, the axis, its radius, how far it runs along that axis and its faces' tags.
+/// A round hole: the point of its axis nearest the origin, the axis, its radius, how far it runs along that axis, its faces and their tags.
 struct Bore {
     centre: DVec3,
     axis: DVec3,
     radius: f64,
     along: [f64; 2],
+    faces: Vec<usize>,
     tags: Vec<String>,
 }
 
@@ -118,6 +122,7 @@ pub(crate) fn holes(shape: &Shape, up: DVec3, flat: bool, tags: &[Vec<String>]) 
         }
         let axis = if axis.max_element() + axis.min_element() < 0.0 { -axis } else { axis };
         let Some(mut bore) = hollow(&face, axis, radius) else { continue };
+        bore.faces = vec![at];
         bore.tags = tags.get(at).cloned().unwrap_or_default();
         let joins = |other: &&mut Bore| {
             other.axis.dot(bore.axis) > 1.0 - LYING
@@ -129,6 +134,7 @@ pub(crate) fn holes(shape: &Shape, up: DVec3, flat: bool, tags: &[Vec<String>]) 
         match bores.iter_mut().find(joins) {
             Some(other) => {
                 other.along = [other.along[0].min(bore.along[0]), other.along[1].max(bore.along[1])];
+                other.faces.extend(bore.faces);
                 for tag in bore.tags {
                     if !other.tags.contains(&tag) {
                         other.tags.push(tag);
@@ -144,7 +150,7 @@ pub(crate) fn holes(shape: &Shape, up: DVec3, flat: bool, tags: &[Vec<String>]) 
         .into_iter()
         .map(|bore| {
             let middle = bore.centre + bore.axis * 0.5 * (bore.along[0] + bore.along[1]);
-            let hole = |roof: DVec3, fate: Fate| Hole { tags: bore.tags.clone(), axis: bore.axis, radius: bore.radius, roof, fate };
+            let hole = |roof: DVec3, fate: Fate| Hole { tags: bore.tags.clone(), faces: bore.faces.clone(), axis: bore.axis, radius: bore.radius, roof, fate };
             if bore.axis.dot(up).abs() > LYING {
                 return hole(middle, Fate::Upright);
             }
@@ -169,27 +175,33 @@ pub(crate) fn holes(shape: &Shape, up: DVec3, flat: bool, tags: &[Vec<String>]) 
 /// How much higher the point is than the hole's top, over its radius: √2 - 1.
 const POINT_OVER_TOP: f64 = std::f64::consts::SQRT_2 - 1.0;
 
-/// Why `tag`, one of the tags `on` names, cannot be pointed: the hole it names
-/// is too near the surface, or it names none on its side with a roof.
-/// Nothing when it names one and every one it names can be. `kinds` gives
-/// the surfaces of the faces carrying it; `up` is the unit way up.
+/// Why `tag`, one of the tags `on` names, cannot be pointed: a hole on its
+/// side it names is too near the surface or has no whole roof, or it names
+/// none. Nothing when every hole on its side it names can be pointed, and
+/// there is one. `kinds` gives the surfaces of the faces carrying it; `up`
+/// is the unit way up.
 pub(crate) fn why_not(tag: &str, holes: &[Hole], kinds: &dyn Fn() -> Vec<String>, up: DVec3, flat: bool) -> Option<String> {
     let named: Vec<&Hole> = holes.iter().filter(|hole| hole.tags.iter().any(|t| t == tag)).collect();
-    let place = |p: DVec3| format!("({:.2}, {:.2}, {:.2})", p.x + 0.0, p.y + 0.0, p.z + 0.0);
+    // Rounded first, so a coordinate a hair under zero reads 0.00 and never -0.00.
+    let place = |p: DVec3| {
+        let p = (p * 100.0).round() / 100.0 + DVec3::ZERO;
+        format!("({:.2}, {:.2}, {:.2})", p.x, p.y, p.z)
+    };
+    let quoted = js_string(tag);
     if let Some((hole, breaks_at)) = named.iter().find_map(|hole| match hole.fate {
         Fate::Thin { breaks_at } => Some((hole, breaks_at)),
         _ => None,
     }) {
         return Some(if flat {
             format!(
-                "the flat teardrop over \"{tag}\" would break through the surface at {}: the roof over the hole is thinner \
+                "the flat teardrop over {quoted} would break through the surface at {}: the roof over the hole is thinner \
                  than its sides need. Thicken the roof over it",
                 place(breaks_at)
             )
         } else {
             format!(
-                "the point over \"{tag}\" would break through the surface at {}: it needs {:.2} mm of material over the \
-                 hole's top, {POINT_OVER_TOP:.2} of its {:.2} mm radius. Give {{ on: \"{tag}\", flat: true }}, which ends at \
+                "the point over {quoted} would break through the surface at {}: it needs {:.2} mm of material over the \
+                 hole's top, {POINT_OVER_TOP:.2} of its {:.2} mm radius. Give {{ on: {quoted}, flat: true }}, which ends at \
                  the top of the hole, or thicken the roof over it",
                 place(breaks_at),
                 hole.radius * POINT_OVER_TOP,
@@ -197,23 +209,23 @@ pub(crate) fn why_not(tag: &str, holes: &[Hole], kinds: &dyn Fn() -> Vec<String>
             )
         });
     }
+    if let Some(open) = named.iter().find(|hole| matches!(hole.fate, Fate::Open)) {
+        return Some(format!(
+            "{quoted} names a round hole lying on its side, its top at {}, whose roof is not whole anywhere along it, 45° \
+             each side of its top: another cut opens it, or it runs out of the surface, and there is no roof to point. Name \
+             only holes with material over their roofs, by the tags on their own cutters, or close the roof over this one",
+            place(open.roof)
+        ));
+    }
     if named.iter().any(|hole| matches!(hole.fate, Fate::Pointed { .. })) {
         return None;
     }
     let up_name = crate::perceive::axis_name(up.to_array());
-    if let Some(open) = named.iter().find(|hole| matches!(hole.fate, Fate::Open)) {
-        return Some(format!(
-            "\"{tag}\" names a round hole lying on its side, its top at {}, whose roof is not whole anywhere along it, 45° \
-             each side of its top: another cut opens it, or it runs out of the surface, and there is no roof to point. Take \
-             \"{tag}\" out of on",
-            place(open.roof)
-        ));
-    }
     if let Some(upright) = named.first() {
         let along = crate::perceive::axis_name(upright.axis.to_array()).trim_start_matches('+').to_string();
         let lies = if upright.axis.dot(up).abs() > 1.0 - 1e-6 { "it prints round, with no roof to point" } else { "a teardrop points only a hole lying square to the way up" };
         return Some(format!(
-            "\"{tag}\" is a round hole along {along}, and up is {up_name}: {lies}. Name the way the body prints, square to \
+            "{quoted} is a round hole along {along}, and up is {up_name}: {lies}. Name the way the body prints, square to \
              the hole: .printedUp() on the body, or {{ up }} here"
         ));
     }
@@ -227,8 +239,8 @@ pub(crate) fn why_not(tag: &str, holes: &[Hole], kinds: &dyn Fn() -> Vec<String>
     }
     let what: Vec<String> = counted.iter().map(|(kind, n)| if *n == 1 { format!("1 {kind}") } else { format!("{n} {kind}s") }).collect();
     Some(format!(
-        "\"{tag}\" names {} face{} and none is the inside of a round hole: {}. Tag the hole's cutter, not the body it is \
-         cut from: holeFor(\"M4\", 14, {{ through: true }}).tag(\"{tag}\")",
+        "{quoted} names {} face{} and none is the inside of a round hole: {}. Tag the hole's cutter, not the body it is \
+         cut from: holeFor(\"M4\", 14, {{ through: true }}).tag({quoted})",
         kinds.len(),
         if kinds.len() == 1 { "" } else { "s" },
         what.join(", ")
@@ -254,7 +266,7 @@ fn hollow(face: &Face, axis: DVec3, radius: f64) -> Option<Bore> {
     // The axis's nearest point to the origin, so stretches along one hole compare.
     let centre = centre - axis * centre.dot(axis);
     let (low, high) = points.iter().map(|p| (*p - centre).dot(axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)));
-    (high - low > SAME_MM).then_some(Bore { centre, axis, radius, along: [low, high], tags: Vec::new() })
+    (high - low > SAME_MM).then_some(Bore { centre, axis, radius, along: [low, high], faces: Vec::new(), tags: Vec::new() })
 }
 
 /// The stations where the hole has its whole roof, 45° each side of its
@@ -366,7 +378,7 @@ mod tests {
     use crate::protocol::Overhang;
     use glam::DVec3;
     use parcad_core::graph::Doc;
-    use std::f64::consts::{FRAC_PI_4, SQRT_2};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, SQRT_2};
 
     /// What two volume integrals of a part this size may differ by: over the merged 270° bore, area and edges exact, it reads 1.6e-5 off.
     const VOLUME_NOISE_MM3: f64 = 1e-4;
@@ -523,6 +535,21 @@ mod tests {
         let left = |tag: &str| offered.on.iter().find(|on| on.tag == tag).map(|on| (on.holes, on.unsupported_mm2));
         assert!(left("bore").is_some_and(|(holes, mm2)| holes == 1 && (mm2 - after.unsupported_mm2).abs() < 1e-6), "{offered:?} against {after:?}");
         assert!(left("seat").is_some_and(|(holes, _)| holes == 2), "{offered:?}");
+        // Most roof facing down first: the two seats' before the one bore's.
+        assert_eq!(offered.on.iter().map(|on| on.tag.as_str()).collect::<Vec<_>>(), ["seat", "bore"], "{offered:?}");
+    }
+
+    /// With no `on` the tool carries no tag, as before `on` existed: the
+    /// bore's tag names only what is left of its cylinder, 270° of it, up to
+    /// the tangent points r/√2 over the axis, so a check or a selector saved
+    /// on it reads the same.
+    #[test]
+    fn a_plain_call_leaves_the_tags_as_they_were() {
+        let part = built(&keel("", false));
+        let body = Body::new(None, &part.shape, &part.names[0]);
+        let (extents, _) = crate::perceive::tag_extents(&part, std::slice::from_ref(&body));
+        let bore = extents.iter().find(|t| t.tag == "bore").expect("the bore keeps its tag");
+        assert!((bore.max[2] - (12.0 + 2.25 * FRAC_1_SQRT_2)).abs() < 1e-6 && bore.faces == 1, "{bore:?}");
     }
 
     /// With `on` naming the bore, the seats are round whether they are cut
@@ -554,6 +581,27 @@ mod tests {
         assert!(said.contains("0.93 mm of material over the hole's top, 0.41 of its 2.25 mm radius"), "{said}");
         let (_, after) = measured(&thin.replace(r#""on":["pin"]"#, r#""on":["pin"],"flat":true"#), DVec3::Z);
         assert_eq!(after.face_count, 1, "{after:?}");
+    }
+
+    /// A channel run along the top, its roof open, carries the pin's tag too:
+    /// the pin could be pointed, but a hole `on` names is never left as
+    /// drawn, so the call is refused, saying where the open one is.
+    #[test]
+    fn a_hole_on_names_with_no_roof_is_refused_beside_one_it_could_point() {
+        let doc = r#"{"units":"mm","root":9,"nodes":[
+            {"op":"cuboid","size":{"x":20,"y":12,"z":16}},
+            {"op":"translate","child":0,"by":{"x":0,"y":0,"z":8}},
+            {"op":"cylinder","r":2.25,"h":22},
+            {"op":"rotate","child":2,"axis":{"x":0,"y":1,"z":0},"degrees":90},
+            {"op":"translate","child":3,"by":{"x":0,"y":0,"z":8},"tag":"pin"},
+            {"op":"cylinder","r":2,"h":22},
+            {"op":"rotate","child":5,"axis":{"x":0,"y":1,"z":0},"degrees":90},
+            {"op":"translate","child":6,"by":{"x":0,"y":0,"z":15.5},"tag":"pin"},
+            {"op":"difference","base":1,"tools":[4,7],"blend":0},
+            {"op":"teardrop_holes","child":8,"on":["pin"]}]}"#;
+        let said = refusal(doc);
+        assert!(said.contains(r#""pin" names a round hole lying on its side, its top at (0.00, 0.00, 17.50), whose roof is not whole"#), "{said}");
+        assert!(said.contains("close the roof over this one"), "{said}");
     }
 
     /// A bore standing straight up is no hole on its side.

@@ -47,8 +47,9 @@ pub(crate) struct Steps {
     /// With `on`: the named holes left as drawn, by the tags naming each and where it is.
     pub named_left: Vec<(Vec<String>, DVec3)>,
     /// With `on`: a named hole, by its tags and where it is, whose slot runs
-    /// through the hole at the second place, which `on` does not name.
-    pub crossed: Vec<(Vec<String>, DVec3, DVec3)>,
+    /// through the hole at the second place, which `on` does not name, and
+    /// that hole's wall tags.
+    pub crossed: Vec<(Vec<String>, DVec3, DVec3, Vec<String>)>,
 }
 
 struct Hole {
@@ -194,7 +195,7 @@ pub(crate) fn steps(shape: &Shape, up: DVec3, layer: f64, tags: &[Vec<String>], 
                             naming.push(tag.clone());
                         }
                     }
-                    found.crossed.push((naming, together[0].centre, other.centre));
+                    found.crossed.push((naming, together[0].centre, other.centre, other.tags.clone()));
                 }
             }
             let squares = merged(together.iter().map(|hole| hole.along));
@@ -533,6 +534,7 @@ mod tests {
         };
         let said = refusal(&twin(r#","on":["a"]"#));
         assert!(said.contains(r#"the slot over the hole "a" names at (0.00, -2.50, 3.00) runs through the hole at (0.00, 2.50, 3.00)"#), "{said}");
+        assert!(said.contains(r#"name it too, by its tag "b", or step neither"#), "{said}");
         let (both, _) = built(&twin(r#","on":["a","b"]"#));
         let (every, _) = built(&twin(""));
         assert!((both - every).abs() < VOLUME_NOISE_MM3, "{both} and {every}");

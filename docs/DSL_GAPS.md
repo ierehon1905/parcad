@@ -180,10 +180,11 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   `bridgeHoles({ on })` with it. The holes are still found on the built
   solid; `on` keeps those a face of which carries a named tag, the tag on
   the hole's cutter, so the round seats beside a pointed axle bore stay
-  round whether they are cut before the call or after it. A hole `on`
-  names is pointed or refused, never left as drawn: an unknown tag, a tag
-  on no round hole, a hole standing up and a roof too thin for the point
-  each name the fix. The pointed faces carry the hole's tag, `print_check`
+  round whether they are cut before the call or after it. A hole on its
+  side `on` names is pointed or refused, never left as drawn: an unknown
+  tag, a tag on no round hole, a hole standing up, a roof too thin for the
+  point and a roof that is not whole each name the fix. Under `on` the
+  pointed faces carry the hole's tag, `print_check`
   names the call as written and offers the teardrop one tag at a time,
   each measured, and an older host refuses `on` by name rather than
   pointing every hole. `keel-one-bore-teardrop` and `keel-seats-cut-after`

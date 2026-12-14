@@ -2706,8 +2706,8 @@ export class Shape {
    * `on` is read on the solid, like `teardropHoles`'s: a hole is named when
    * its wall or the ceiling round it carries the tag. A named hole that
    * shares a slot with one `on` does not name is refused, since the slot
-   * runs through both. The steps carry the hole's tags. An older host
-   * refuses `on` by name rather than stepping every hole.
+   * runs through both. Under `on` the steps carry the hole's tags. An older
+   * host refuses `on` by name rather than stepping every hole.
    */
   bridgeHoles(options: { on?: string | string[]; layer?: number; up?: PrintAxis | [number, number, number] } = {}): Shape {
     const on = printTrickTags("bridgeHoles", options, ["on", "layer", "up"], "step");
@@ -2771,11 +2771,12 @@ export class Shape {
    * before the call or after it. A tag follows a face through booleans,
    * fillets and moves, not offset, shell or intersect. A tag on a whole body,
    * `.cut(bore).tag("keel")`, names every hole in it, and a hole merged from
-   * two cutters on one axis is named by either one's tag. The pointed faces
-   * carry the hole's tags, so `print_check` and an edge query's `on` still
-   * name the hole. A named hole is never left as drawn: one too near the
-   * surface for the point is refused, offering `flat`. An older host refuses
-   * `on` by name rather than pointing every hole.
+   * two cutters on one axis is named by either one's tag. Under `on` the
+   * pointed faces carry the hole's tags, so `print_check` and an edge
+   * query's `on` still name the hole; a plain call tags nothing new. A named
+   * hole on its side is never left as drawn: one too near the surface for
+   * the point, or with no whole roof, is refused. An older host refuses `on`
+   * by name rather than pointing every hole.
    */
   teardropHoles(options: { on?: string | string[]; flat?: boolean; up?: PrintAxis | [number, number, number] } = {}): Shape {
     const on = printTrickTags("teardropHoles", options, ["on", "flat", "up"], "point");
@@ -7658,8 +7659,13 @@ function printTrickTags(trick: string, options: unknown, keys: string[], verb: s
     ["tag", "tags", "only", "hole", "holes", "names", "features"].includes(key) ? spelled("on", value) : undefined,
   );
   if (unknown) throw new Error(`${trick}'s options ${unknown}; it takes ${list(keys.map((k) => `\`${k}\``))}`);
+  if (!("on" in options)) return undefined;
   const on = (options as { on?: unknown }).on;
-  if (on === undefined) return undefined;
+  if (on === undefined) {
+    throw new Error(
+      `${trick}'s on is undefined, which would ${verb} every hole: a tag read from a key that is not there? Name the tags on the cutters of the holes to ${verb}, ${example}, or leave on out to ${verb} every hole`,
+    );
+  }
   const tags = Array.isArray(on) ? on : [on];
   if (tags.length === 0 || !tags.every((tag) => typeof tag === "string" && tag.length > 0)) {
     throw new Error(
