@@ -1357,9 +1357,10 @@ model paid for was reading a 143K-character script and building 66 bodies.
    flush end changes the part silently.
 4. *Large parts on the agent surface*, found on that desk controller and not about
    placement; measured in "A large assembly: its checks and its files" below.
-5. *A point in a frame's coordinates* (that controller's world-to-local helper), and a frame on a
-   cylinder's or sphere's side at a parameter, which text's `PLACEMENTS`
-   already compute for themselves.
+5. *A frame on a cylinder's or sphere's side* at a parameter, which text's
+   `PLACEMENTS` already compute for themselves. (A point in a frame's
+   coordinates, that controller's world-to-local helper, is built:
+   `toLocal`, `toWorld` and `reach`, docs/notes/relative-placement.md Step 9.)
 
 ## A large assembly: its checks and its files — measured 2026-12-13
 

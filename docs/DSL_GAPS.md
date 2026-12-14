@@ -206,9 +206,11 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   from the original by 7×10⁻¹⁵ mm in 19 numbers, every one of its 66
   bodies measuring the same. `frame-to-local` holds a `toLocal` standoff
   and a `reach` pilot hole to their closed forms. In
-  `eval/field/where-the-screw-meets-the-boss.md` Sonnet places the hole
-  with `reach` in 12 of 12 trials after (0 of 8 before, by `Math.tan`);
-  Haiku stays right by typed decimals and never takes it. Left: `toLocal(shape)`, the inverse of `shape.in(frame)`,
+  `eval/field/where-the-screw-meets-the-boss.md` Sonnet grades 8/12 SOUND
+  after, against 0/8 before (by `Math.tan`): all 12 placed the hole with
+  `reach`, and the 4 not SOUND stopped before their verdict line. Haiku
+  grades 0/16 SOUND before and after, right every time by typed decimals,
+  and never takes it. Left: `toLocal(shape)`, the inverse of `shape.in(frame)`,
   waits for a part that needs it; a point turned about an axle in the plane
   is still `Math.cos`.
 
