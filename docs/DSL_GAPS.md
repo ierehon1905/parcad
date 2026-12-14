@@ -176,6 +176,22 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   12-tooth flank away from the base circle up to r = 11.33 mm, which is what
   the refusal is for.
 
+- **one hole's teardrop** — `teardropHoles({ on: "axle_bore" })`, and
+  `bridgeHoles({ on })` with it. The holes are still found on the built
+  solid; `on` keeps those a face of which carries a named tag, the tag on
+  the hole's cutter, so the round seats beside a pointed axle bore stay
+  round whether they are cut before the call or after it. A hole `on`
+  names is pointed or refused, never left as drawn: an unknown tag, a tag
+  on no round hole, a hole standing up and a roof too thin for the point
+  each name the fix. The pointed faces carry the hole's tag, `print_check`
+  names the call as written and offers the teardrop one tag at a time,
+  each measured, and an older host refuses `on` by name rather than
+  pointing every hole. `keel-one-bore-teardrop` and `keel-seats-cut-after`
+  hold one solid both ways. Left: the graph cannot tell an `up` written in
+  the call from one `.printedUp()` gave it, so `print_check` names the call
+  without it; and a transform after the call moves the point with the
+  hole, which `print_check` measures but nothing refuses.
+
 ### Still missing
 
 | wanted | needed for | what it takes |
@@ -188,7 +204,6 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
 | **a world point in a frame's own coordinates** | a part drawn in a tilted deck that asks where a world height falls on it: "the deck's w at world z", a desk-level cut expressed on the deck | `frame.at(x, y, z).origin` goes from a frame to the world, and a 66-body assembly took it at once: its deck, sensor and switch frames became `frame(…).tilt(…)` and `.in()` with every body measured unchanged. The way back is still hand trigonometry beside the frame; a `frame.local(point)` is the inverse of a rigid transform the frame already holds |
 | **variants as data** | one part in several configurations (keys rocking or flat, a compact body, a sensor on or off the axis), each built and checked | today a variant is a flag in a module, and only the flags as saved are built: proving a rewrite meant copying the project once per variant with the flag rewritten. Named parameter sets the build, the checks and `evaluate_part` run through, one at a time, would make every variant a checked part |
 | **anchors a part declares** | a board's USB mouth, a motor's screw circle, a module's mounting hole, placed against by name | `face()` reads a primitive's faces and `.in()` anchors a box's sides; a part cannot publish its own named frames, so a neighbour recomputes them from the same parameters. `body.anchor("usbMouth")` beside `face()`, carried through `importPart`, is the shape of it |
-| **one hole's teardrop** | the axle bore through a keel pointed, the round seats beside it left round | `teardropHoles` points every hole on its side, so the seats are cut after it, an order the next editor has to know. A selector or a tag (`teardropHoles({ on: "axle_bore" })`) says which |
 | **assembly: joints, mates, constraints** | a pillow block *and* its bearing, placed by a fit rather than by coordinates | the bodies exist (above) and the fit between them is measured; nothing yet *places* one against another — a solver, which is the wide reading of NEXT.md §2 |
 
 Deliberately absent and staying absent: anything that lets a part be

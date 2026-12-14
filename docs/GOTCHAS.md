@@ -629,6 +629,31 @@ tangency, side to circle, is inside one extruded wire. What it cost:
   `BRepClass3d` classifying points near the bores, 2 to 20 ms a hole, and the
   one boolean. Only a body with a hole's roof among its overhangs pays it, once
   per shape: the worker keeps the reading.
+- **`on` filters what the solid says; it does not say where the holes are.**
+  `.teardropHoles({ on: "axle_bore" })` finds every hole the same way and
+  keeps those a face of which carries the tag, the cutter's tag followed
+  through the cuts. So the seats beside the bore stay round wherever they
+  are cut, and the order of cut and call stops being a rule the next editor
+  has to know. A hole the tag names is never skipped quietly: one too near
+  the surface for the point is refused, offering `flat`. The tool is cut
+  carrying the hole's tags, where it had none, so the pointed sides are the
+  hole's too, for `print_check`, `tag_extents` and an edge query's `on`.
+  `Op` takes unknown fields without a word, so an older host would have
+  read `on` as nothing and pointed every hole: the graph requires
+  `teardrop-holes-on`, which an older host refuses by name.
+  `bridgeHoles({ on })` is the same, naming a hole by its wall or the
+  ceiling round it; a named hole sharing a slot with one `on` leaves out is
+  refused, the slot running through both.
+- **The offer is measured per tag, at most four.** Each tag nearest a hole
+  is its own cut and mesh, on the solid `{ on }` would build, so the figure
+  a model quotes for "the seats stay round" is the seats' own roofs. A tag
+  whose hole is too thin for the point is not offered, since that call is
+  refused; one tag on every hole is that tag's call alone, one measurement.
+  A cold `evaluate_part` on manifold-block, two tags, went from 244 to 304
+  ms (median of five, under a load of 15), the keel from 28 to 38, and
+  shaft-coupler, one tag on all eight holes, did not move. Subtracting each
+  hole's roof from the figure for every hole would cost nothing and be
+  wrong wherever teardrops cross, as manifold-block's do.
 
 **A plane at 45° is not an overhang.**
 The check counted a face "at or under" 45°, so a pointed hole measured 2r of
