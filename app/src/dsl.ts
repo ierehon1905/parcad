@@ -2673,16 +2673,17 @@ export class Shape {
 
   /**
    * Step the roof over every hole that opens up out of a flat ceiling, so it
-   * prints without support: counterbore bridging, for a bolt hole in the roof
-   * of a pocket printed open side down.
+   * prints without support: counterbore bridging, for a bolt hole in a pocket
+   * printed open side down.
    *
    * - Call it last, on the body as it prints: it follows `.printedUp()`.
    *   `up` names that axis where more operations follow.
    * - `layer` is the layer height in mm, 0.2 by default.
-   * - `on` names tags: only a hole whose cutter, or whose pocket, carries
-   *   one is stepped.
+   * - `on` names tags: only holes whose cutter or pocket carries one are
+   *   stepped.
    * - Steps only a hole inside a flat ceiling, open straight up for two
-   *   layers.
+   *   layers. A slot out through its edge, or a missing wall, still hangs;
+   *   `print_check` says so.
    * - Refused when there is no such hole, or one `on` names cannot be stepped.
    *
    * @example
@@ -2692,9 +2693,8 @@ export class Shape {
    *
    * @remarks
    * Also called hanging holes. A slot from wall to wall one layer up, a
-   * square the next, then the hole as drawn. A slot out through the
-   * ceiling's edge or a missing wall still hangs, and `print_check` says so.
-   * The steps are found on the built solid: each
+   * square the next, then the hole as drawn. The steps are found on the
+   * built solid: each
    * ceiling's strands are laid the way that leaves least of it hanging with
    * its holes filled in, along one of its own straight edges, the shorter
    * bridge winning a tie, and holes side by side along that way share a slot.

@@ -1,0 +1,46 @@
+{
+  "name": "bridged-one-counterbore",
+  "script": "eval/scripts/bridged-one-counterbore.js",
+  "why": "bridgeHoles with on: two of bridged-counterbore's M3 pockets in a 40 x 20 x 8 plate, each cutter one tagged union of head pocket and shank, and on names one. Its roof is stepped exactly as bridged-counterbore's, 2.890 mm³, and the other is left as drawn: 6400 - 2 x (116.141 + 40.856) - 2.890 = 6083.116 mm³. The tag on the cutter names the pocket's ceiling as well as the hole's wall, which is how a hole is named here. The left-alone roof still faces down with its band hanging, and the stepped one faces down in eight bridges. Facing down: both rings, 2 x 24.07 = 48.142 mm², on nine faces, each a bridge: the round roof's band, 11.946 mm² as bridged-counterbore has it unstepped, and the stepped one's corners, 0.51, hang.",
+  "brep": {
+    "size": [
+      40.0,
+      20.0,
+      8.0
+    ],
+    "volume_mm3": 6083.116,
+    "area_mm2": 2764.853,
+    "triangles": 836,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 733.768,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 23,
+    "edges": 110,
+    "curves": 50,
+    "tangent_curves": 0,
+    "requires": [
+      "bridge-holes",
+      "bridge-holes-on"
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 48.142,
+        "bed_mm2": 733.768,
+        "faces": 9,
+        "bridges": 9,
+        "hanging_mm2": 12.456,
+        "split_mm2": 11.974,
+        "split_pieces": 2,
+        "split_joint_mm2": 733.766,
+        "support_mm3": 171.617
+      }
+    }
+  }
+}
