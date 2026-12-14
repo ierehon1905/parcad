@@ -1,0 +1,216 @@
+{
+  "name": "anchor-mate",
+  "script": "eval/scripts/anchor-mate.js",
+  "why": "mate: a body moved so a frame of its own lands on another, z axes opposed and x kept. A 8.4 x 2.6 plug tip is mated onto a board's named USB mouth after the board is tilted 20° about x, turned 30° about z and moved; the tip lies flat on the 9 x 3.2 mouth, so the pair is touching over exactly 8.4·2.6 = 21.84 mm², and the plug stands 20 mm out along the mouth's z. A lid's underside mated onto a box's top by their faces touches over 40·30 = 1200 mm² and spans z 20..23. Both anchors read 0 off their bodies, at the same point. A z not opposed, or an x not kept, turns the plug off the mouth: the contact falls to an edge or the pair interferes.",
+  "brep": {
+    "size": [
+      55.682,
+      110.283,
+      25.34
+    ],
+    "volume_mm3": 29323.8,
+    "area_mm2": 10895.28,
+    "triangles": 64,
+    "bodies": 3,
+    "voids": 0,
+    "stands_on_mm2": 0.0,
+    "stands_on_patches": 0,
+    "watertight": false,
+    "faces": 28,
+    "edges": 120,
+    "curves": 60,
+    "tangent_curves": 0,
+    "requires": [
+      "anchors"
+    ],
+    "tags": {
+      "lid": [
+        -20.0,
+        45.0,
+        20.0,
+        20.0,
+        75.0,
+        23.0
+      ],
+      "plug": [
+        18.566,
+        -35.283,
+        -2.34,
+        35.682,
+        -14.037,
+        6.943
+      ]
+    },
+    "anchors": [
+      {
+        "name": "usb",
+        "body": "board",
+        "origin": [
+          22.426,
+          -16.522,
+          5.722
+        ],
+        "z": [
+          0.47,
+          -0.814,
+          -0.342
+        ],
+        "off_surface_mm": 0.0
+      },
+      {
+        "name": "tip",
+        "body": "plug",
+        "origin": [
+          22.426,
+          -16.522,
+          5.722
+        ],
+        "z": [
+          -0.47,
+          0.814,
+          0.342
+        ],
+        "off_surface_mm": 0.0
+      }
+    ],
+    "named_bodies": {
+      "base": {
+        "size": [
+          40.0,
+          30.0,
+          20.0
+        ],
+        "volume_mm3": 24000.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "board": {
+        "size": [
+          42.32,
+          52.3,
+          18.383
+        ],
+        "volume_mm3": 1287.0,
+        "faces": 10,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lid": {
+        "size": [
+          40.0,
+          30.0,
+          3.0
+        ],
+        "volume_mm3": 3600.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plug": {
+        "size": [
+          17.116,
+          21.246,
+          9.284
+        ],
+        "volume_mm3": 436.8,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "base/lid": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 1200.0,
+        "contact_patches": 1
+      },
+      "board/base": {
+        "verdict": "clear",
+        "clearance_mm": 14.017,
+        "interference_mm3": 0.0
+      },
+      "board/lid": {
+        "verdict": "clear",
+        "clearance_mm": 13.998,
+        "interference_mm3": 0.0
+      },
+      "board/plug": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 21.84,
+        "contact_patches": 1,
+        "gap_mm": 0.424
+      },
+      "plug/base": {
+        "verdict": "clear",
+        "clearance_mm": 59.325,
+        "interference_mm3": 0.0
+      },
+      "plug/lid": {
+        "verdict": "clear",
+        "clearance_mm": 61.317,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "base": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 1200.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "board": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 1071.0,
+        "bed_mm2": 0.0,
+        "faces": 1,
+        "bridges": 0,
+        "support_mm3": 8777.426
+      },
+      "lid": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 1200.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "plug": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 168.0,
+        "bed_mm2": 0.0,
+        "faces": 1,
+        "bridges": 0,
+        "support_mm3": 539.942
+      }
+    }
+  }
+}
