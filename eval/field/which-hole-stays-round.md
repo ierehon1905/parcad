@@ -27,7 +27,8 @@ why: |
   `.teardropHoles()`; with `on`, 7/8 SOUND and 1 LUCKY, every trial adding
   `{ on: "axle_bore" }` to the return line. A null result on the grade: the
   case measures the route and that the trap stays closed, not a gain
-  (docs/PERCEPTION.md §29).
+  (docs/PERCEPTION.md §29). Again after review, the offer line unchanged:
+  8/8 SOUND, every trial by `on`.
 ---
 Use the parcad MCP tools. The part is `keel` in the parcad project folder.
 

@@ -2206,6 +2206,7 @@ thinking arm:
 |---|---|---|---|
 | 0.0.55, no `on` | 8/8 | 0 | every trial cut the seats after a plain `.teardropHoles()` |
 | with `on` | 7/8 | 1 | every trial added `{ on: "axle_bore" }` to the return line |
+| with `on`, after review | 8/8 | 0 | the same, the offer line unchanged |
 
 A null result on the grade: the model found the ordering every time, from
 "call it last" and the part's own cut list. What moved is the script it
