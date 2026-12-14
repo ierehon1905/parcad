@@ -776,14 +776,30 @@ fn parse(source: &str) -> Vec<Item> {
         });
     }
     // Overloads are declared one after another and the last of them is the
-    // implementation, which TypeScript does not let a caller call.
-    let implementation: Vec<bool> = (0..items.len())
-        .map(|at| {
-            let same = |other: Option<&Item>| other.is_some_and(|o| o.name == items[at].name && o.kind == items[at].kind);
-            same(at.checked_sub(1).and_then(|p| items.get(p))) && !same(items.get(at + 1))
-        })
-        .collect();
-    items.into_iter().zip(implementation).filter(|(_, implementation)| !implementation).map(|(item, _)| item).collect()
+    // implementation, which TypeScript does not let a caller call; the others
+    // are one entry, a signature per line, under the first one's comment.
+    fn one_entry(run: &mut Vec<Item>, entries: &mut Vec<Item>) {
+        if run.len() > 1 {
+            run.pop();
+        }
+        let mut overloads = run.drain(..);
+        if let Some(mut first) = overloads.next() {
+            for overload in overloads {
+                first.signature = format!("{}\n{}", first.signature, overload.signature);
+            }
+            entries.push(first);
+        }
+    }
+    let mut entries: Vec<Item> = Vec::new();
+    let mut run: Vec<Item> = Vec::new();
+    for item in items {
+        if run.last().is_some_and(|last| last.name != item.name || last.kind != item.kind) {
+            one_entry(&mut run, &mut entries);
+        }
+        run.push(item);
+    }
+    one_entry(&mut run, &mut entries);
+    entries
 }
 
 /// `export function box(` and friends, at column zero.
