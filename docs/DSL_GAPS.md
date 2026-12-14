@@ -192,6 +192,7 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   the call from one `.printedUp()` gave it, so `print_check` names the call
   without it; and a transform after the call moves the point with the
   hole, which `print_check` measures but nothing refuses.
+
 ### Since fixed: placing one shape against another
 
 - **a world point in a frame's own coordinates** — `frame.toLocal([x, y, z])`
@@ -218,22 +219,31 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
 - **anchors a part declares** — `shape.anchor(name, frame)` names a frame on
   a shape in place, `shape.anchor(name)` reads it where the shape stands
   now, `anchors()` lists them, and `mate(mine, target)` moves a shape so a
-  frame of its own lands on another, z axes opposed and x kept. Held in the
-  shape's own coordinates, an anchor follows every move, `in` and `mate`,
-  and comes through `importPart` with nothing in its path; a multi-body
-  import's object reads one off whichever body has it. A cut, a treatment,
-  `shell`, `offset`, `thicken` and the print tricks keep the base's, never a
+  frame of its own lands on another, z axes opposed and x kept;
+  `plug.mate(board, "usb")` mates the anchors both name. Held in the shape's
+  own coordinates, an anchor follows every move, `in` and `mate`, and comes
+  through `importPart` with nothing in its path; a multi-body import's
+  object reads one off whichever body has it. A cut, a treatment, `shell`,
+  `offset`, `thicken` and the print tricks keep the base's, never a
   cutter's; a union merges them by name and refuses a name two parts share
-  only when it is read, naming each copy; any other op drops them and a read
-  names it. The graph carries each where its body is returned, and the reply
-  measures it: `off_surface_mm`, 0 on its body's surface, with `in: "air"`
-  or `"material"` off it, which nothing before it measured. `read_project`
-  lists the names a part writes out. `templates/dev-board` names its USB
-  mouth and mounting holes, and `examples/board-case.js` places a case's
-  standoffs, pilots and port on them alone: `anchor-imported-board` holds it
-  to its closed form (11157.989 mm³, the port at y −3..8, z 5.6..11.6, each
-  mount 1.1 mm in air, the hole's radius), and `anchor-mate` a plug on a
-  tilted board's mouth touching over exactly 21.84 mm². In
+  only when it is read, naming each copy; `repeat` numbers its copies'
+  (`top0`, `top1`); any other op drops them and a read names it. A `turns`
+  or `slides` check, and a mechanism's joint, take a frame for its axis:
+  `about: hinge`. The graph carries each anchor where its body is returned,
+  and the reply measures it: `off_surface_mm`, 0 on its body's surface, with
+  `in: "air"` or `"material"` off it, and on the surface `z_points`, out of
+  the body or into it, which no tool measures. `read_project` lists the
+  names a part writes out. Read against BOSL2, build123d, CadQuery, Onshape,
+  Fusion, SolidWorks, FreeCAD Assembly4 and KCL at their sources; the name
+  match (SolidWorks), numbered pattern names (build123d) and motion about a
+  joint frame (Fusion, build123d) were taken from them, and opposed z
+  (BOSL2, CadQuery's Axis default) kept over coinciding frames (build123d,
+  Assembly4). `templates/dev-board` names its USB mouth and mounting holes,
+  and `examples/board-case.js` places a case's standoffs, pilots and port on
+  them alone: `anchor-imported-board` holds it to its closed form (11157.989
+  mm³, the port at y −3..8, z 5.6..11.6, each mount 1.1 mm in air, the
+  hole's radius), and `anchor-mate` a plug on a tilted board's mouth
+  touching over exactly 21.84 mm². In
   `eval/field/cut-the-port-for-the-board.md`, a port cut for a board the
   model did not write, Haiku grades 6/8 SOUND after against 0/8 before and
   Sonnet 8/8 against 0/8, all 32 trials right either way: what moved is the
@@ -243,6 +253,24 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   a multi-body import placed as one unit, carrying its bodies' anchors,
   waits for that assembly value; `read_project` lists only names written
   out.
+
+**Found moving a large assembly onto anchors** (its four configurations measuring the same, field for field):
+
+- An anchor is read off a shape, so a module that reads another body's frame
+  needs that body's one built instance in scope; the assembly now exports it
+  where it had built each body twice to read a frame. A frame read in a
+  module the body's own module imports stays a function: two files importing
+  each other are refused, so the body needs a file of its own first.
+- A print trick's `up` and the body's `.printedUp()` say one thing twice
+  when one shape is both a printed body and a turned reference: the refusal
+  makes the printed body declare how it prints (it had been judged as drawn,
+  with nine times the unsupported area), and the turned reference keeps the
+  trick's `up`, having no print orientation of its own.
+- A point turned about an axis is still `Math.cos`: a shape rotates about
+  any axis and a frame turns about its own z, but a point does not.
+- A note the script computes can mix frames silently, a distance in a tilted
+  frame added to a world height; a built extent is the reply's to measure,
+  and the note stays wrong until it reads one.
 
 ### Still missing
 
