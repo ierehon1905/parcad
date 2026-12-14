@@ -295,6 +295,48 @@ export function readFile(file: string, source: string, isModule: boolean): ReadF
   return read;
 }
 
+/** An anchor a file declares with a name written out: `.anchor("usb", frame)`, and its line. */
+export interface AnchorDeclared {
+  name: string;
+  line: number;
+}
+
+/**
+ * The anchors `source` declares by a literal name, `.anchor("usb", frame)`, each
+ * name once at its first line, for the outline: read without running the file,
+ * so a name built in a loop is not among them. Empty for a file acorn refuses.
+ */
+export function readAnchors(source: string): AnchorDeclared[] {
+  let program: Node;
+  try {
+    program = parse(source, { ecmaVersion: "latest", sourceType: "module", allowReturnOutsideFunction: true, allowHashBang: true, locations: true }) as unknown as Node;
+  } catch {
+    return [];
+  }
+  const found = new Map<string, number>();
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== "object" || typeof (node as Node).type !== "string") return;
+    const n = node as Node;
+    const [name, frame] = n.type === "CallExpression" ? (n.arguments as Node[]) : [];
+    if (
+      n.callee?.type === "MemberExpression" &&
+      !n.callee.computed &&
+      n.callee.property?.name === "anchor" &&
+      n.arguments.length === 2 &&
+      name.type === "Literal" &&
+      typeof name.value === "string" &&
+      frame.type !== "SpreadElement" &&
+      !found.has(name.value)
+    ) {
+      found.set(name.value, n.callee.property.loc?.start.line ?? 1);
+    }
+    for (const key of Object.keys(n)) if (key !== "loc") visit(n[key]);
+  };
+  visit(program);
+  return [...found].map(([name, line]) => ({ name, line }));
+}
+
 /** The entry's own top-level function or constant, listed the way a module's exports are. */
 function listDeclared(
   into: FileExport[],

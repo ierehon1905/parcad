@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import * as dsl from "./dsl";
-import { FileSyntaxError, readFile, resolveSpecifier } from "./modules";
+import { FileSyntaxError, readAnchors, readFile, resolveSpecifier } from "./modules";
 
 /** Build `files["part.js"]` with the rest of `files` beside it, as a runner does. */
 function build(files: Record<string, string>) {
@@ -150,5 +150,29 @@ describe("running a project's files", () => {
       "lib.js": "export const hole = 4;\n",
     });
     expect(built.failure).toBeUndefined();
+  });
+});
+
+describe("readAnchors", () => {
+  test("lists each name written out in .anchor(name, frame) once, at its first line, and not a read or a computed name", () => {
+    const source = [
+      'const board = box(21, 51, 1).anchor("usb", frame(0, -25.5, 1));',
+      'board.anchor("hole1", frame(-8, 23, 0));',
+      'board.anchor("usb");',
+      'for (const i of [2, 3]) board.anchor(`hole${i}`, frame());',
+      "const read = (b) => b",
+      '  .anchor("led", frame(0, 10, 1));',
+      'board.anchor("hole1", frame());',
+      "return board;",
+    ].join("\n");
+    expect(readAnchors(source)).toEqual([
+      { name: "usb", line: 1 },
+      { name: "hole1", line: 2 },
+      { name: "led", line: 6 },
+    ]);
+  });
+
+  test("a file that does not parse names none", () => {
+    expect(readAnchors("const = ;")).toEqual([]);
   });
 });

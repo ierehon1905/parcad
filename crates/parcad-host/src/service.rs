@@ -2689,6 +2689,28 @@ pub struct Located {
     pub end: usize,
 }
 
+/// How many anchors `read_project` lists: a board names a few, and a part
+/// that names hundreds in a loop has none written out to list.
+const LISTED_ANCHORS: usize = 24;
+
+/// The frames project `name` names on its shapes by a name written out,
+/// `.anchor("usb", frame)`, as `usb :14`, or `usb :3 of lib.js` outside
+/// `part.js`; a file that does not parse names none.
+pub fn declared_anchors(name: &str) -> Result<Vec<String>, String> {
+    let mut listed = Vec::new();
+    for file in crate::projects::files(name)? {
+        let text = crate::projects::read_file(name, &file.file)?;
+        if !text.contains(".anchor(") {
+            continue;
+        }
+        let Ok(syntax) = crate::script::file_syntax(&file.file, &text, file.file != "part.js") else { continue };
+        let of = if file.file == "part.js" { String::new() } else { format!(" of {}", file.file) };
+        listed.extend(syntax.anchors.iter().map(|a| format!("{} :{}{of}", a.name, a.line)));
+    }
+    listed.truncate(LISTED_ANCHORS);
+    Ok(listed)
+}
+
 /// Every file of the project `name`, its imports, and the names it shares,
 /// cut to about `budget` characters of names: functions before constants,
 /// each file's in its own order.

@@ -654,6 +654,16 @@ pub struct FileSyntax {
     pub exports: Vec<Declared>,
     #[serde(default)]
     pub declarations: Vec<Declared>,
+    /// The anchors the file declares by a name written out, `.anchor("usb", frame)`.
+    #[serde(default)]
+    pub anchors: Vec<AnchorDeclared>,
+}
+
+/// An anchor a file declares by a literal name, and the line it is on.
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct AnchorDeclared {
+    pub name: String,
+    pub line: u32,
 }
 
 #[derive(serde::Deserialize, Clone, Debug)]
@@ -709,7 +719,8 @@ fn read_syntax(file: &str, text: &str, is_module: bool) -> Result<FileSyntax, St
             r#"(() => {
               try {
                 const read = globalThis.__parcadModules.readFile(__parcadFile, __parcadText, __parcadIsModule);
-                return JSON.stringify({ imports: read.imports, exports: read.exports, declarations: read.declarations });
+                const anchors = globalThis.__parcadModules.readAnchors(__parcadText);
+                return JSON.stringify({ imports: read.imports, exports: read.exports, declarations: read.declarations, anchors });
               } catch (e) {
                 return JSON.stringify({ error: (e.line ? `line ${e.line} of ${e.file || __parcadFile}: ` : "") + e.message });
               }

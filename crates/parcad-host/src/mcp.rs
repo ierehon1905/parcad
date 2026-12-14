@@ -1070,6 +1070,10 @@ pub struct Project {
     /// exports with the line each starts on.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     outline: Vec<service::FileOutline>,
+    /// The frames the part names on its shapes, `usb :14`: an importer reads
+    /// each as `importPart(name).anchor("usb")`. Only names written out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    anchors: Vec<String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -1593,7 +1597,7 @@ impl Parcad {
     #[tool(
         name = "read_project",
         annotations(title = "Read a project", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Return the DSL source of one project, its part.js, by the path list_projects gives. The seeded parts are worth reading before writing your own: the eval corpus measures the same files, so they always run.\n\nA project in several files (part.js doing `import { f } from \"./lib.js\"`) also gets an `outline`: each file, its imports, and each module's exports as `signature :line`. `file`, `lines` and `symbol` read one file, numbered lines of one, or one export; a file too long for one reply returns its first lines and a `note`."
+        description = "Return the DSL source of one project, its part.js, by the path list_projects gives. The seeded parts are worth reading before writing your own: the eval corpus measures the same files, so they always run.\n\nA project in several files (part.js doing `import { f } from \"./lib.js\"`) also gets an `outline`: each file, its imports, and each module's exports as `signature :line`. `file`, `lines` and `symbol` read one file, numbered lines of one, or one export; a file too long for one reply returns its first lines and a `note`. `anchors` lists the frames a part names for an importer, `usb :14`, read as `importPart(name).anchor(\"usb\")`."
     )]
     async fn read_project(
         &self,
@@ -2676,11 +2680,9 @@ fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
     };
     let text = projects::read_file(&name, &file)?;
     let total = text.lines().count().max(1);
-    let outline = if several && request.file.is_none() && request.symbol.is_none() && request.lines.is_none() {
-        service::outline(&name, OUTLINE_CHARS)?
-    } else {
-        Vec::new()
-    };
+    let whole = request.file.is_none() && request.symbol.is_none() && request.lines.is_none();
+    let outline = if several && whole { service::outline(&name, OUTLINE_CHARS)? } else { Vec::new() };
+    let anchors = if whole { service::declared_anchors(&name)? } else { Vec::new() };
     // The note, the name and the keys around the text take the rest.
     let room = READ_CHARS.saturating_sub(serde_json::to_string(&outline).map_or(0, |o| o.len()) + 800).max(2_000);
     let shown_file = (file != "part.js").then(|| file.clone());
@@ -2691,6 +2693,7 @@ fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
         lines,
         note,
         outline,
+        anchors: anchors.clone(),
     };
     let several_note = several.then(|| {
         format!(
@@ -4133,6 +4136,24 @@ mod tests {
 
     /// A project in several files reads as an outline and its part.js, then
     /// one file, a range of one, or one export, each numbered.
+    /// The frames a part names are listed beside its source, from every file,
+    /// one written out once; a name built in a loop is not, and a read of one
+    /// file leaves them out.
+    #[test]
+    fn a_part_lists_the_anchors_it_writes_out() {
+        projects::tests::scoped(|_| {
+            let part = "import { mounts } from \"./lib.js\";\nconst board = box(21, 51, 1);\nboard.anchor(\"usb\", board.face(\"-y\"));\nboard.anchor(\"usb\");\nreturn mounts(board);\n";
+            let lib = "export const mounts = (b) => {\n  for (const i of [1, 2]) b.anchor(`hole${i}`, b.face(\"+z\"));\n  return b.anchor(\"led\", b.face(\"+z\"));\n};\n";
+            projects::create("board", part).unwrap();
+            projects::write_file("board", "lib.js", lib).unwrap();
+            let read = |value: serde_json::Value| {
+                run(Parcad::new().read_project(Parameters(serde_json::from_value(value).expect("a request")))).expect("read").0
+            };
+            assert_eq!(read(serde_json::json!({ "name": "board" })).anchors, ["usb :3", "led :3 of lib.js"]);
+            assert!(read(serde_json::json!({ "name": "board", "file": "lib.js" })).anchors.is_empty());
+        })
+    }
+
     #[test]
     fn a_project_in_several_files_reads_as_an_outline_then_one_file_at_a_time() {
         projects::tests::scoped(|_| {
