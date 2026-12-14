@@ -3,6 +3,7 @@ tool:    evaluate_part
 also:    read_docs
 reach:   evaluate_part
 input:   \.reach\(|\.toLocal\(
+input_in: last
 verdict: PILOT Y\s*[=:]\s*\**\s*(?:~|≈)?\s*32\.3[67]\d*\s*mm
 trap:    PILOT Y\s*[=:]\s*\**\s*(?:~|≈)?\s*(?:30(?:\.0+)?|29\.3[0-9]*|26\.3[0-9]*|28\.9[0-9]*|34\.5[0-9]*)\s*mm
 quote:   \b(?:31\.12|33\.62|32\.3[67])
@@ -36,6 +37,9 @@ why: |
   1 with no verdict line; after 8/12 SOUND, and all 12 placed the pilot
   with `reach("z", { z: 12 })`. The 4 WRONG ended the turn before the
   verdict line ("now writing up the result"), none on a wrong number.
+  The route is read off the last evaluate_part script (`input_in: last`),
+  so a draft or a comment naming `.reach(` does not count; re-scored that
+  way, every arm grades as above.
 ---
 Use the parcad MCP tools.
 

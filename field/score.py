@@ -110,7 +110,25 @@ def routed(row, rub):
         return False
     if not all(row["args"].get(a) for a in listed(rub, "arg")):
         return False
-    return not rub.get("input") or bool(re.search(rub["input"], row["inputs"]))
+    return not rub.get("input") or bool(re.search(rub["input"], sent_for_input(row, rub)))
+
+
+def sent_for_input(row, rub):
+    """What `input` is matched against: every call's arguments, or with
+    `input_in: last` only the last call to a `reach` tool — the artefact the
+    answer stands on, not a draft or a comment the trial wrote and dropped."""
+    where = rub.get("input_in", "any")
+    if where not in ("any", "last"):
+        raise SystemExit(
+            f"the rubric's input_in is {where!r}; it is `any` (the default, every "
+            f"call's arguments) or `last` (the last call to a `reach` tool) — "
+            f"field/README.md, \"Writing a case\"."
+        )
+    if where == "any":
+        return row["inputs"]
+    tools = {a for t in listed(rub, "reach") for a in t.split("|")}
+    sent = [arguments for name, arguments in row["sent_to"] if name in tools]
+    return sent[-1] if sent else ""
 
 
 def reads_of(rules, blob, final):
@@ -143,6 +161,7 @@ def summarise(path, cfg):
     finished = False
     args = collections.Counter()
     inputs = []
+    sent_to = []    # (tool, its arguments as JSON), in call order
     named = {}      # tool_use id -> tool name
     hidden = []     # calls whose result the client kept from the model
     for m in load(path):
@@ -152,6 +171,7 @@ def summarise(path, cfg):
                     calls.append(c["name"].replace(cfg["prefix"], ""))
                     named[c.get("id")] = calls[-1]
                     inputs.append(json.dumps(c.get("input") or {}))
+                    sent_to.append((calls[-1], inputs[-1]))
                     for k, v in (c.get("input") or {}).items():
                         if v not in (None, False, "", [], {}):
                             args[k] += 1
@@ -184,6 +204,7 @@ def summarise(path, cfg):
         "hidden": hidden,
         "args": args,
         "inputs": " ".join(inputs),
+        "sent_to": sent_to,
         "sent": sent,
         "n": len(calls),
         "reads": ",".join(reads_of(cfg["reads"], " ".join(results), final)) or "-",

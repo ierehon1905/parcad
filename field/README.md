@@ -284,6 +284,7 @@ also:    list_projects          # other tools it exercises, for the coverage tab
 reach:   list_entities          # every tool that must be called, or the answer is LUCKY; a|b is either
 arg:     section                # arguments that must be non-empty on some call
 input:   \.mirror\(             # a regex some call's arguments must match
+input_in: last                  # optional: only the last call to a `reach` tool's arguments
 verdict: SELECTABLE EDGES\s*[=:]\s*122    # matched against the tail of the reply only
 verdict_in: reply               # optional: the whole reply, for a verdict no sentence says by accident
 trap:    SELECTABLE EDGES\s*[=:]\s*(246|60)\b   # the specific wrong answer worth naming
@@ -310,7 +311,10 @@ that did not are the *same call*; "did anyone actually look inside" is answered
 by an argument. `input` asks what was *in* it, the only way to score an
 **authoring** case: when the answer is an artefact the model wrote and sent, no
 tool name and no sentence in the reply shows whether it reached for the right
-operation or wrote the whole thing out by hand.
+operation or wrote the whole thing out by hand. `input_in: last` matches it
+against the last call to a `reach` tool alone, which is the artefact the
+answer stands on: otherwise a draft that tried the operation and was
+dropped, or the name in a comment, grades the route taken.
 
 Every one of these rules was learned by writing a bad case:
 

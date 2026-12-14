@@ -1,6 +1,24 @@
 # Recorded by field/selftest.py --update. A grade that moves here
 # re-grades every round already reported, so read the diff.
 
+[a-draft-took-the-route-the-answer-did-not]
+grade = "LUCKY"
+reached = false
+quoted = false
+trap = false
+derived = false
+stray = []
+hidden = []
+
+[a-final-script-took-the-route]
+grade = "SOUND"
+reached = true
+quoted = false
+trap = false
+derived = false
+stray = []
+hidden = []
+
 [a-hidden-reply-sends-the-model-for-a-file]
 grade = "VOID"
 reached = false
