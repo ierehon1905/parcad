@@ -1,0 +1,110 @@
+{
+  "name": "keel-one-bore-teardrop",
+  "script": "eval/scripts/keel-one-bore-teardrop.js",
+  "why": "One hole's teardrop. A 14 x 30 x 20 keel with an M4 axle bore, Ø4.5, along x 12 up, tagged axle_bore, and two Ø4.2 seats along x 4 up at y ±8, tagged seat; .teardropHoles({ on: \"axle_bore\" }) points the bore alone. The point takes r²(1 - π/4) = 1.0864 mm² of its cross-section along 14 mm, 15.210 mm³, so 8400 - 222.660 - 387.924 - 15.210 = 7774.206 mm³. The bore's tag reaches up to the point, 12 + 2.25 √2 = 15.182, because the pointed sides carry it. The seats stay round, their roofs the only faces left facing down, and the teardrop the check offers for them names seat. docs/GOTCHAS.md, \"A teardrop is cut where the solid says\".",
+  "brep": {
+    "size": [
+      14.0,
+      30.0,
+      20.0
+    ],
+    "volume_mm3": 7774.206,
+    "area_mm2": 3091.492,
+    "triangles": 544,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 420.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 11,
+    "edges": 54,
+    "curves": 25,
+    "tangent_curves": 2,
+    "requires": [
+      "teardrop-holes",
+      "teardrop-holes-on"
+    ],
+    "tags": {
+      "axle_bore": [
+        -7.0,
+        -2.25,
+        9.75,
+        7.0,
+        2.25,
+        15.182
+      ],
+      "seat": [
+        -7.0,
+        -10.1,
+        1.9,
+        7.0,
+        10.1,
+        6.1
+      ]
+    },
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 92.291,
+        "bed_mm2": 420.0,
+        "faces": 2,
+        "bridges": 0,
+        "teardrop_mm2": 0.0,
+        "teardrop_on": {
+          "seat": 0.0
+        }
+      }
+    },
+    "made_by": [
+      {
+        "at": [
+          0.0,
+          0.796,
+          14.387
+        ],
+        "chains": [
+          [
+            "teardrop_holes"
+          ]
+        ]
+      },
+      {
+        "at": [
+          0.0,
+          0.0,
+          11.325
+        ],
+        "chains": [
+          [
+            "cylinder",
+            "translate",
+            "rotate",
+            "translate",
+            "difference",
+            "teardrop_holes"
+          ]
+        ]
+      },
+      {
+        "at": [
+          0.0,
+          8.0,
+          4.0
+        ],
+        "chains": [
+          [
+            "cylinder",
+            "rotate",
+            "translate",
+            "difference",
+            "teardrop_holes"
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "name": "keel-seats-cut-after",
+  "script": "eval/scripts/keel-seats-cut-after.js",
+  "why": "keel-one-bore-teardrop with the seats cut after the call: on names the bore, so the order of the cuts and the call changes nothing. Every measured number here is that case's; only made_by differs, the seats made by the last cut. The kernel test the_order_of_cut_and_call_does_not_change_the_solid holds the two to 1e-4 mm³.",
+  "brep": {
+    "size": [
+      14.0,
+      30.0,
+      20.0
+    ],
+    "volume_mm3": 7774.206,
+    "area_mm2": 3091.492,
+    "triangles": 544,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 420.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 11,
+    "edges": 54,
+    "curves": 25,
+    "tangent_curves": 2,
+    "requires": [
+      "teardrop-holes",
+      "teardrop-holes-on"
+    ],
+    "tags": {
+      "axle_bore": [
+        -7.0,
+        -2.25,
+        9.75,
+        7.0,
+        2.25,
+        15.182
+      ],
+      "seat": [
+        -7.0,
+        -10.1,
+        1.9,
+        7.0,
+        10.1,
+        6.1
+      ]
+    },
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 92.291,
+        "bed_mm2": 420.0,
+        "faces": 2,
+        "bridges": 0,
+        "teardrop_mm2": 0.0,
+        "teardrop_on": {
+          "seat": 0.0
+        }
+      }
+    },
+    "made_by": [
+      {
+        "at": [
+          0.0,
+          0.796,
+          14.387
+        ],
+        "chains": [
+          [
+            "teardrop_holes",
+            "difference"
+          ]
+        ]
+      },
+      {
+        "at": [
+          0.0,
+          0.0,
+          11.325
+        ],
+        "chains": [
+          [
+            "cylinder",
+            "translate",
+            "rotate",
+            "translate",
+            "difference",
+            "teardrop_holes",
+            "difference"
+          ]
+        ]
+      },
+      {
+        "at": [
+          0.0,
+          8.0,
+          4.0
+        ],
+        "chains": [
+          [
+            "cylinder",
+            "rotate",
+            "translate",
+            "difference"
+          ]
+        ]
+      }
+    ]
+  }
+}
