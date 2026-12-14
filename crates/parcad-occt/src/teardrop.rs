@@ -23,11 +23,47 @@ const BEYOND_MM: f64 = 1.0;
 /// Stations along a hole where its roof and the material over it are probed.
 const STATIONS: usize = 5;
 
-/// What to cut, and what was looked at to decide it.
+/// A round hole seen from inside, found on the solid, and what its
+/// teardrop would be.
+pub(crate) struct Hole {
+    /// Every tag a face of it carries, nearest first.
+    pub tags: Vec<String>,
+    /// Its axis, a unit vector, and its radius.
+    pub axis: DVec3,
+    pub radius: f64,
+    /// The top of its roof, halfway along it; its middle for one that does
+    /// not lie square to up.
+    pub roof: DVec3,
+    pub fate: Fate,
+}
+
+pub(crate) enum Fate {
+    /// Its teardrop: the whole outline, the hole's circle included, and the
+    /// most it can take from the solid, its point over the circle along the
+    /// hole's whole length.
+    Pointed { tool: Shape, takes_at_most_mm3: f64 },
+    /// Too little material over its roof for the point: where it would break out.
+    Thin { breaks_at: DVec3 },
+    /// Lying square to up with no whole roof anywhere along it: another cut
+    /// opens it, or it runs out of the surface.
+    Open,
+    /// Not square to up: standing up, or slanted.
+    Upright,
+}
+
+impl Hole {
+    /// Whether one of its faces carries one of `on`.
+    pub fn named_by(&self, on: &[String]) -> bool {
+        self.tags.iter().any(|tag| on.contains(tag))
+    }
+}
+
+/// What to cut for some holes, and what was looked at to decide it.
 #[derive(Default)]
 pub(crate) struct Teardrops {
-    /// One prism per hole: the teardrop's whole outline, the hole's circle included.
-    pub tools: Vec<Shape>,
+    /// One prism per hole: the teardrop's whole outline, the hole's circle
+    /// included, with the hole's tags.
+    pub tools: Vec<(Shape, Vec<String>)>,
     /// The most those can take from the solid: each one's point over its
     /// circle, along its whole length.
     pub takes_at_most_mm3: f64,
@@ -38,27 +74,51 @@ pub(crate) struct Teardrops {
     pub left: Vec<DVec3>,
 }
 
-/// A round hole on its side: the point of its axis nearest the origin, the axis, its radius and how far it runs along that axis.
+impl Teardrops {
+    pub fn of<'a>(holes: impl IntoIterator<Item = &'a Hole>) -> Self {
+        let mut found = Self::default();
+        for hole in holes {
+            match &hole.fate {
+                Fate::Pointed { tool, takes_at_most_mm3 } => {
+                    found.holes += 1;
+                    found.takes_at_most_mm3 += takes_at_most_mm3;
+                    found.tools.push((tool.clone(), hole.tags.clone()));
+                }
+                Fate::Thin { .. } => {
+                    found.holes += 1;
+                    found.left.push(hole.roof);
+                }
+                Fate::Open | Fate::Upright => {}
+            }
+        }
+        found
+    }
+}
+
+/// A round hole: the point of its axis nearest the origin, the axis, its radius, how far it runs along that axis and its faces' tags.
 struct Bore {
     centre: DVec3,
     axis: DVec3,
     radius: f64,
     along: [f64; 2],
+    tags: Vec<String>,
 }
 
-/// The teardrop over every round hole of `shape` whose axis lies square to
-/// `up`, a unit vector: pointed, or `flat` at the top of the hole.
-pub(crate) fn teardrops(shape: &Shape, up: DVec3, flat: bool) -> Teardrops {
+/// Every round hole of `shape`, `tags` per face in its own order (empty for
+/// none), and what pointing it up `up`, a unit vector, would do: pointed, or
+/// `flat` at the top of the hole.
+pub(crate) fn holes(shape: &Shape, up: DVec3, flat: bool, tags: &[Vec<String>]) -> Vec<Hole> {
     let described = describe_faces(shape);
     let mut bores: Vec<Bore> = Vec::new();
-    for (face, summary) in shape.faces().zip(&described) {
+    for (at, (face, summary)) in shape.faces().zip(&described).enumerate() {
         let (Some(direction), Some(radius)) = (summary.surface.direction, summary.surface.radius) else { continue };
         let axis = DVec3::from(direction);
-        if summary.surface.kind != "cylinder" || axis.dot(up).abs() > LYING || !(radius > 0.0) {
+        if summary.surface.kind != "cylinder" || !(radius > 0.0) {
             continue;
         }
         let axis = if axis.max_element() + axis.min_element() < 0.0 { -axis } else { axis };
-        let Some(bore) = hollow(&face, axis, radius) else { continue };
+        let Some(mut bore) = hollow(&face, axis, radius) else { continue };
+        bore.tags = tags.get(at).cloned().unwrap_or_default();
         let joins = |other: &&mut Bore| {
             other.axis.dot(bore.axis) > 1.0 - LYING
                 && (other.radius - bore.radius).abs() <= SAME_MM
@@ -67,31 +127,112 @@ pub(crate) fn teardrops(shape: &Shape, up: DVec3, flat: bool) -> Teardrops {
                 && bore.along[0] <= other.along[1] + SAME_MM
         };
         match bores.iter_mut().find(joins) {
-            Some(other) => other.along = [other.along[0].min(bore.along[0]), other.along[1].max(bore.along[1])],
+            Some(other) => {
+                other.along = [other.along[0].min(bore.along[0]), other.along[1].max(bore.along[1])];
+                for tag in bore.tags {
+                    if !other.tags.contains(&tag) {
+                        other.tags.push(tag);
+                    }
+                }
+            }
             None => bores.push(bore),
         }
     }
 
     let mut probe = shape.solid_probe();
-    let mut found = Teardrops::default();
-    for bore in &bores {
-        let outline = Outline::of(bore, up, flat);
-        let stations: Vec<f64> = (1..=STATIONS).map(|k| bore.along[0] + (bore.along[1] - bore.along[0]) * k as f64 / (STATIONS + 1) as f64).collect();
-        let Some(roofed) = roofed(&mut probe, bore, up, &stations) else { continue };
-        found.holes += 1;
-        let over: Vec<DVec3> = roofed.iter().flat_map(|t| outline.inside_point(bore.axis * *t)).collect();
-        if probe.classify_points(&over, 1e-4).iter().any(|state| *state != PointState::Inside) {
-            found.left.push(bore.centre + bore.axis * 0.5 * (bore.along[0] + bore.along[1]) + up * bore.radius);
-            continue;
-        }
-        // An end with air past it is open: the tool runs on through it.
-        let mut open = |t: f64, out: f64| probe.classify_points(&[bore.centre + bore.axis * (t + out * NUDGE_MM)], 1e-4) == [PointState::Outside];
-        let from = if open(bore.along[0], -1.0) { bore.along[0] - BEYOND_MM } else { bore.along[0] };
-        let to = if open(bore.along[1], 1.0) { bore.along[1] + BEYOND_MM } else { bore.along[1] };
-        found.takes_at_most_mm3 += outline.point_area() * (to - from);
-        found.tools.push(outline.prism(bore.axis * from, bore.axis * (to - from)));
+    bores
+        .into_iter()
+        .map(|bore| {
+            let middle = bore.centre + bore.axis * 0.5 * (bore.along[0] + bore.along[1]);
+            let hole = |roof: DVec3, fate: Fate| Hole { tags: bore.tags.clone(), axis: bore.axis, radius: bore.radius, roof, fate };
+            if bore.axis.dot(up).abs() > LYING {
+                return hole(middle, Fate::Upright);
+            }
+            let roof = middle + up * bore.radius;
+            let outline = Outline::of(&bore, up, flat);
+            let stations: Vec<f64> = (1..=STATIONS).map(|k| bore.along[0] + (bore.along[1] - bore.along[0]) * k as f64 / (STATIONS + 1) as f64).collect();
+            let Some(roofed) = roofed(&mut probe, &bore, up, &stations) else { return hole(roof, Fate::Open) };
+            let over: Vec<DVec3> = roofed.iter().flat_map(|t| outline.inside_point(bore.axis * *t)).collect();
+            if let Some(at) = probe.classify_points(&over, 1e-4).iter().position(|state| *state != PointState::Inside) {
+                return hole(roof, Fate::Thin { breaks_at: over[at] });
+            }
+            // An end with air past it is open: the tool runs on through it.
+            let mut open = |t: f64, out: f64| probe.classify_points(&[bore.centre + bore.axis * (t + out * NUDGE_MM)], 1e-4) == [PointState::Outside];
+            let from = if open(bore.along[0], -1.0) { bore.along[0] - BEYOND_MM } else { bore.along[0] };
+            let to = if open(bore.along[1], 1.0) { bore.along[1] + BEYOND_MM } else { bore.along[1] };
+            let tool = outline.prism(bore.axis * from, bore.axis * (to - from));
+            hole(roof, Fate::Pointed { tool, takes_at_most_mm3: outline.point_area() * (to - from) })
+        })
+        .collect()
+}
+
+/// How much higher the point is than the hole's top, over its radius: √2 - 1.
+const POINT_OVER_TOP: f64 = std::f64::consts::SQRT_2 - 1.0;
+
+/// Why `tag`, one of the tags `on` names, cannot be pointed: the hole it names
+/// is too near the surface, or it names none on its side with a roof.
+/// Nothing when it names one and every one it names can be. `kinds` gives
+/// the surfaces of the faces carrying it; `up` is the unit way up.
+pub(crate) fn why_not(tag: &str, holes: &[Hole], kinds: &dyn Fn() -> Vec<String>, up: DVec3, flat: bool) -> Option<String> {
+    let named: Vec<&Hole> = holes.iter().filter(|hole| hole.tags.iter().any(|t| t == tag)).collect();
+    let place = |p: DVec3| format!("({:.2}, {:.2}, {:.2})", p.x + 0.0, p.y + 0.0, p.z + 0.0);
+    if let Some((hole, breaks_at)) = named.iter().find_map(|hole| match hole.fate {
+        Fate::Thin { breaks_at } => Some((hole, breaks_at)),
+        _ => None,
+    }) {
+        return Some(if flat {
+            format!(
+                "the flat teardrop over \"{tag}\" would break through the surface at {}: the roof over the hole is thinner \
+                 than its sides need. Thicken the roof over it",
+                place(breaks_at)
+            )
+        } else {
+            format!(
+                "the point over \"{tag}\" would break through the surface at {}: it needs {:.2} mm of material over the \
+                 hole's top, {POINT_OVER_TOP:.2} of its {:.2} mm radius. Give {{ on: \"{tag}\", flat: true }}, which ends at \
+                 the top of the hole, or thicken the roof over it",
+                place(breaks_at),
+                hole.radius * POINT_OVER_TOP,
+                hole.radius
+            )
+        });
     }
-    found
+    if named.iter().any(|hole| matches!(hole.fate, Fate::Pointed { .. })) {
+        return None;
+    }
+    let up_name = crate::perceive::axis_name(up.to_array());
+    if let Some(open) = named.iter().find(|hole| matches!(hole.fate, Fate::Open)) {
+        return Some(format!(
+            "\"{tag}\" names a round hole lying on its side, its top at {}, whose roof is not whole anywhere along it, 45° \
+             each side of its top: another cut opens it, or it runs out of the surface, and there is no roof to point. Take \
+             \"{tag}\" out of on",
+            place(open.roof)
+        ));
+    }
+    if let Some(upright) = named.first() {
+        let along = crate::perceive::axis_name(upright.axis.to_array()).trim_start_matches('+').to_string();
+        let lies = if upright.axis.dot(up).abs() > 1.0 - 1e-6 { "it prints round, with no roof to point" } else { "a teardrop points only a hole lying square to the way up" };
+        return Some(format!(
+            "\"{tag}\" is a round hole along {along}, and up is {up_name}: {lies}. Name the way the body prints, square to \
+             the hole: .printedUp() on the body, or {{ up }} here"
+        ));
+    }
+    let kinds = kinds();
+    let mut counted: Vec<(&str, usize)> = Vec::new();
+    for kind in &kinds {
+        match counted.iter_mut().find(|(k, _)| k == kind) {
+            Some((_, n)) => *n += 1,
+            None => counted.push((kind, 1)),
+        }
+    }
+    let what: Vec<String> = counted.iter().map(|(kind, n)| if *n == 1 { format!("1 {kind}") } else { format!("{n} {kind}s") }).collect();
+    Some(format!(
+        "\"{tag}\" names {} face{} and none is the inside of a round hole: {}. Tag the hole's cutter, not the body it is \
+         cut from: holeFor(\"M4\", 14, {{ through: true }}).tag(\"{tag}\")",
+        kinds.len(),
+        if kinds.len() == 1 { "" } else { "s" },
+        what.join(", ")
+    ))
 }
 
 /// The distance of `point` from the line through `centre` along `axis`.
@@ -113,7 +254,7 @@ fn hollow(face: &Face, axis: DVec3, radius: f64) -> Option<Bore> {
     // The axis's nearest point to the origin, so stretches along one hole compare.
     let centre = centre - axis * centre.dot(axis);
     let (low, high) = points.iter().map(|p| (*p - centre).dot(axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)));
-    (high - low > SAME_MM).then_some(Bore { centre, axis, radius, along: [low, high] })
+    (high - low > SAME_MM).then_some(Bore { centre, axis, radius, along: [low, high], tags: Vec::new() })
 }
 
 /// The stations where the hole has its whole roof, 45° each side of its
@@ -321,6 +462,91 @@ mod tests {
         let (pointed, after) = measured(&bored(2.25, 16.0, r#"{"op":"teardrop_holes","child":4,"up":{"x":0,"y":-1,"z":0}}"#), -DVec3::Y);
         assert!((plain - pointed - 2.25 * 2.25 * (1.0 - FRAC_PI_4) * 20.0).abs() < VOLUME_NOISE_MM3, "took {}", plain - pointed);
         assert_eq!((after.unsupported_mm2, after.face_count), (0.0, 0), "{after:?}");
+    }
+
+    /// A 14 x 30 x 20 keel on the bed with an Ø4.5 bore along x 12 up,
+    /// tagged `bore`, and two Ø4.2 seats along x 4 up at y ±8, tagged
+    /// `seat`; `on` is the teardrop's, and the seats are cut after it when
+    /// `seats_after`. Node 8 is the keel with every hole as drawn.
+    fn keel(on: &str, seats_after: bool) -> String {
+        let (first, last) = if seats_after {
+            (r#"{"op":"difference","base":1,"tools":[3],"blend":0}"#, format!(r#"{{"op":"difference","base":9,"tools":[5,7],"blend":0}}"#))
+        } else {
+            (r#"{"op":"difference","base":1,"tools":[3,5,7],"blend":0}"#, r#"{"op":"translate","child":9,"by":{"x":0,"y":0,"z":0}}"#.to_string())
+        };
+        format!(
+            r#"{{"units":"mm","root":10,"nodes":[
+            {{"op":"cuboid","size":{{"x":14,"y":30,"z":20}},"tag":"keel"}},
+            {{"op":"translate","child":0,"by":{{"x":0,"y":0,"z":10}}}},
+            {{"op":"rotate","child":11,"axis":{{"x":0,"y":1,"z":0}},"degrees":90}},
+            {{"op":"translate","child":2,"by":{{"x":0,"y":0,"z":12}},"tag":"bore"}},
+            {{"op":"rotate","child":12,"axis":{{"x":0,"y":1,"z":0}},"degrees":90}},
+            {{"op":"translate","child":4,"by":{{"x":0,"y":-8,"z":4}},"tag":"seat"}},
+            {{"op":"rotate","child":12,"axis":{{"x":0,"y":1,"z":0}},"degrees":90}},
+            {{"op":"translate","child":6,"by":{{"x":0,"y":8,"z":4}},"tag":"seat"}},
+            {first},
+            {{"op":"teardrop_holes","child":8{on}}},
+            {last},
+            {{"op":"cylinder","r":2.25,"h":16}},
+            {{"op":"cylinder","r":2.1,"h":16}}]}}"#
+        )
+    }
+
+    fn built(json: &str) -> crate::backend::BuiltPart {
+        let doc: Doc = serde_json::from_str(json).unwrap();
+        let part = build_part(&doc).unwrap();
+        part.shape.check_validity(true).unwrap();
+        part
+    }
+
+    /// `on` points the bore alone: its point takes r²(1 - π/4) along its
+    /// 14 mm and the seats keep their roofs, the only faces left facing
+    /// down. The pointed sides carry the bore's tag, so it reaches up to the
+    /// point, r√2 over the axis.
+    #[test]
+    fn on_points_only_the_hole_its_tag_names_and_the_point_keeps_the_tag() {
+        let (plain, _) = measured(&keel("", false).replace(r#"{"op":"teardrop_holes","child":8}"#, r#"{"op":"translate","child":8,"by":{"x":0,"y":0,"z":0}}"#), DVec3::Z);
+        let (pointed, after) = measured(&keel(r#","on":["bore"]"#, false), DVec3::Z);
+        let takes = 2.25 * 2.25 * (1.0 - FRAC_PI_4) * 14.0;
+        assert!((plain - pointed - takes).abs() < VOLUME_NOISE_MM3, "took {} for {takes}", plain - pointed);
+        assert_eq!(after.face_count, 2, "{after:?}");
+        assert!(after.faces.iter().all(|face| face.tag.as_deref() == Some("seat")), "{:?}", after.faces);
+        let part = built(&keel(r#","on":["bore"]"#, false));
+        let body = Body::new(None, &part.shape, &part.names[0]);
+        let (extents, _) = crate::perceive::tag_extents(&part, std::slice::from_ref(&body));
+        let bore = extents.iter().find(|t| t.tag == "bore").expect("the bore keeps its tag");
+        assert!((bore.max[2] - (12.0 + 2.25 * SQRT_2)).abs() < 1e-6 && bore.faces == 3, "{bore:?}");
+    }
+
+    /// With `on` naming the bore, the seats are round whether they are cut
+    /// before the call or after it: one solid, to the volume integral's noise.
+    #[test]
+    fn the_order_of_cut_and_call_does_not_change_the_solid() {
+        let before = built(&keel(r#","on":["bore"]"#, false));
+        let after = built(&keel(r#","on":["bore"]"#, true));
+        assert!((before.shape.signed_volume() - after.shape.signed_volume()).abs() < VOLUME_NOISE_MM3);
+        let (a, b) = (before.shape.surface_properties().0, after.shape.surface_properties().0);
+        assert!((a - b).abs() < 1e-6, "{a} and {b}");
+        assert_eq!(before.shape.faces().count(), after.shape.faces().count());
+    }
+
+    /// A hole `on` names is pointed or refused, never left as drawn: each
+    /// refusal says what the tag names and the fix.
+    #[test]
+    fn a_hole_on_names_that_cannot_be_pointed_is_refused_naming_why() {
+        let said = refusal(&keel(r#","on":["bor"]"#, false));
+        assert!(said.contains(r#"names "bor", and no face here carries that tag"#) && said.contains("bore, keel, seat"), "{said}");
+        let said = refusal(&keel(r#","on":["keel"]"#, false));
+        assert!(said.contains(r#""keel" names"#) && said.contains("none is the inside of a round hole") && said.contains("planes"), "{said}");
+        let said = refusal(&keel(r#","on":["bore"],"up":{"x":1,"y":0,"z":0}"#, false));
+        assert!(said.contains(r#""bore" is a round hole along x, and up is +x: it prints round"#), "{said}");
+        // Under a roof 0.5 over the hole the point needs 0.93; the flat fits.
+        let thin = bored(2.25, 8.0 + 2.25 + 0.5, r#"{"op":"teardrop_holes","child":4,"on":["pin"]}"#);
+        let said = refusal(&thin);
+        assert!(said.contains(r#"the point over "pin" would break through the surface at ("#) && said.contains(r#"{ on: "pin", flat: true }"#), "{said}");
+        assert!(said.contains("0.93 mm of material over the hole's top, 0.41 of its 2.25 mm radius"), "{said}");
+        let (_, after) = measured(&thin.replace(r#""on":["pin"]"#, r#""on":["pin"],"flat":true"#), DVec3::Z);
+        assert_eq!(after.face_count, 1, "{after:?}");
     }
 
     /// A bore standing straight up is no hole on its side.

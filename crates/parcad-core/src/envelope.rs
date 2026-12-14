@@ -60,6 +60,8 @@ pub const FEATURES: &[&str] = &[
     "split-at",
     "chamfer-legs",
     "stated-asymmetry",
+    "teardrop-holes-on",
+    "bridge-holes-on",
 ];
 
 /// The version of parcad reading the graph.

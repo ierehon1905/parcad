@@ -485,6 +485,21 @@ mod tests {
         .is_err());
     }
 
+    /// A trick saved before `on` reads and writes as it did; `on` round-trips,
+    /// and the call is written back the way a script writes it.
+    #[test]
+    fn a_print_trick_keeps_its_json_and_on_round_trips() {
+        for (json, call) in [
+            (r#"{"op":"teardrop_holes","child":0}"#, ".teardropHoles()"),
+            (r#"{"op":"teardrop_holes","child":0,"flat":true,"on":["axle_bore"]}"#, r#".teardropHoles({ on: "axle_bore", flat: true })"#),
+            (r#"{"op":"bridge_holes","child":0,"layer":0.2,"on":["head","bolt"]}"#, r#".bridgeHoles({ on: ["head", "bolt"] })"#),
+        ] {
+            let op: Op = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&op).unwrap(), json);
+            assert_eq!(op.print_trick_call().as_deref(), Some(call));
+        }
+    }
+
     #[test]
     fn a_sweep_written_before_helices_round_trips_unchanged() {
         let json = r#"{"op":"sweep","profile":[[-1.0,-1.0],[1.0,-1.0],[1.0,1.0],[-1.0,1.0]],"path":[{"x":0.0,"y":0.0,"z":0.0},{"x":9.0,"y":0.0,"z":0.0}]}"#;
@@ -951,6 +966,10 @@ pub enum Op {
         /// Which way is up on the printer; +z when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         up: Option<V3>,
+        /// Only the holes whose wall, or the ceiling they open out of, carries
+        /// one of these tags; every hole when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        on: Vec<String>,
     },
     /// Point the roof of every round hole whose axis lies square to the way
     /// up as printed: two sides at 45° tangent to the circle, meeting over it
@@ -963,6 +982,10 @@ pub enum Op {
         /// Which way is up on the printer; +z when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         up: Option<V3>,
+        /// Only the holes a face of which carries one of these tags; every
+        /// hole when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        on: Vec<String>,
     },
     /// The part of the child on one side of a plane square to the way up as
     /// printed. Two of them, one each side, are a part split for the printer.
@@ -1804,6 +1827,28 @@ impl SectionKind {
 }
 
 impl Op {
+    /// A print trick as a script calls it, `.teardropHoles({ on: "bore" })`;
+    /// `None` for any other op. `up` is left out: the graph cannot tell an
+    /// `up` written in the call from one `.printedUp()` gave it.
+    pub fn print_trick_call(&self) -> Option<String> {
+        let (method, on, flat) = match self {
+            Op::TeardropHoles { on, flat, .. } => ("teardropHoles", on, *flat),
+            Op::BridgeHoles { on, .. } => ("bridgeHoles", on, false),
+            _ => return None,
+        };
+        let quoted: Vec<String> = on.iter().map(|tag| serde_json::to_string(tag).unwrap_or_default()).collect();
+        let mut options = Vec::new();
+        match quoted.as_slice() {
+            [] => {}
+            [one] => options.push(format!("on: {one}")),
+            many => options.push(format!("on: [{}]", many.join(", "))),
+        }
+        if flat {
+            options.push("flat: true".to_string());
+        }
+        Some(if options.is_empty() { format!(".{method}()") } else { format!(".{method}({{ {} }})", options.join(", ")) })
+    }
+
     /// Check a [`Op::Revolve`] profile and resolve it; `area` is signed,
     /// positive anticlockwise in the (radius, z) plane.
     ///

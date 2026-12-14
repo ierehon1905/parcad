@@ -32,28 +32,44 @@ const BEYOND_MM: f64 = 1.0;
 /// What to cut, and what was looked at to decide it.
 #[derive(Default)]
 pub(crate) struct Steps {
-    /// One per ceiling: its slots and squares, clipped to over the ceiling.
-    pub tools: Vec<Shape>,
+    /// One per ceiling: its slots and squares, clipped to over the ceiling,
+    /// with the tags of the holes' walls.
+    pub tools: Vec<(Shape, Vec<String>)>,
     /// What those take from a solid whose holes run straight up.
     pub takes_mm3: f64,
     /// Holes stepped over.
     pub stepped: usize,
     /// Holes left as drawn, each where it is: not open straight up for two layers.
     pub left: Vec<DVec3>,
+    /// With `on`: each tag of it that names a hole in a ceiling, by its wall
+    /// or the ceiling round it, stepped or not.
+    pub named: Vec<String>,
+    /// With `on`: the named holes left as drawn, by the tags naming each and where it is.
+    pub named_left: Vec<(Vec<String>, DVec3)>,
+    /// With `on`: a named hole, by its tags and where it is, whose slot runs
+    /// through the hole at the second place, which `on` does not name.
+    pub crossed: Vec<(Vec<String>, DVec3, DVec3)>,
 }
 
 struct Hole {
     face: Face,
     area: f64,
+    centre: DVec3,
     outline: Vec<P2>,
+    /// The tags of its wall.
+    tags: Vec<String>,
+    /// The tags of `on` that name it, by its wall or its ceiling.
+    naming: Vec<String>,
     /// Along and across the strands, exact: `[low, high]` each.
     along: [f64; 2],
     across: [f64; 2],
 }
 
 /// The steps over every hole in a ceiling of `shape` as it prints, `up` a unit
-/// vector and `layer` the height of each.
-pub(crate) fn steps(shape: &Shape, up: DVec3, layer: f64) -> Steps {
+/// vector and `layer` the height of each: only the holes whose wall, or the
+/// ceiling round them, carries one of `on`, every hole when `on` is empty.
+/// `tags` are each face's, in `shape`'s own order.
+pub(crate) fn steps(shape: &Shape, up: DVec3, layer: f64, tags: &[Vec<String>], on: &[String]) -> Steps {
     let seed = if up.x.abs() < 0.9 { DVec3::X } else { DVec3::Y };
     let e1 = up.cross(seed).normalize();
     let e2 = up.cross(e1);
@@ -64,8 +80,17 @@ pub(crate) fn steps(shape: &Shape, up: DVec3, layer: f64) -> Steps {
     let described = describe_faces(shape);
     let mut probe = shape.solid_probe();
     let mut found = Steps::default();
+    let no_tags: Vec<String> = Vec::new();
+    let tags_of = |at: usize| tags.get(at).unwrap_or(&no_tags);
+    // Which faces share each edge, so a hole's ring finds its wall; only `on` needs it.
+    let edges_of_faces: Vec<(Edge, usize)> =
+        if on.is_empty() { Vec::new() } else { shape.faces().enumerate().flat_map(|(at, face)| face.edges().map(move |edge| (edge, at))).collect() };
+    let mut faces_of_edge: std::collections::HashMap<_, Vec<usize>> = std::collections::HashMap::new();
+    for (edge, at) in &edges_of_faces {
+        faces_of_edge.entry(edge.identity()).or_default().push(*at);
+    }
 
-    for (face, summary) in shape.faces().zip(&described) {
+    for (at_face, (face, summary)) in shape.faces().zip(&described).enumerate() {
         let faces_down = summary.surface.kind == "plane" && summary.surface.direction.is_some_and(|d| (DVec3::from(d) + up).length() <= FLAT);
         let height = DVec3::from(summary.centroid).dot(up);
         if !faces_down || height - bed <= BED_TOLERANCE_MM {
@@ -81,14 +106,40 @@ pub(crate) fn steps(shape: &Shape, up: DVec3, layer: f64) -> Steps {
 
         let sampled = |edge: &Edge| -> Vec<P2> { edge.approximation_within(OUTLINE_DEFLECTION_MM).map(flat).collect() };
         let mut holes: Vec<Hole> = Vec::new();
+        let mut bystanders: Vec<Hole> = Vec::new();
         for ring in rings(inner) {
             let outline: Vec<P2> = ring.iter().flat_map(&sampled).collect();
             let hole = Face::from_wire(&Wire::from_edges(ring.iter()));
             let (area, centre) = Shape::from(hole.clone()).surface_properties();
-            if runs_straight_up(&mut probe, &face, &ring, up, layer) {
-                holes.push(Hole { face: hole, area, outline, along: [0.0; 2], across: [0.0; 2] });
-            } else {
-                found.left.push(centre);
+            let mut wall: Vec<String> = Vec::new();
+            for edge in &ring {
+                for &at in faces_of_edge.get(&edge.identity()).into_iter().flatten().filter(|&&at| at != at_face) {
+                    for tag in tags_of(at) {
+                        if !wall.contains(tag) {
+                            wall.push(tag.clone());
+                        }
+                    }
+                }
+            }
+            let naming: Vec<String> = on.iter().filter(|tag| wall.contains(tag) || tags_of(at_face).contains(tag)).cloned().collect();
+            for tag in &naming {
+                if !found.named.contains(tag) {
+                    found.named.push(tag.clone());
+                }
+            }
+            let chosen = on.is_empty() || !naming.is_empty();
+            let open = runs_straight_up(&mut probe, &face, &ring, up, layer);
+            let hole = Hole { face: hole, area, centre, outline, tags: wall, naming, along: [0.0; 2], across: [0.0; 2] };
+            match (chosen, open) {
+                (true, true) => holes.push(hole),
+                (true, false) => {
+                    if !on.is_empty() {
+                        found.named_left.push((hole.naming.clone(), centre));
+                    }
+                    found.left.push(centre);
+                }
+                (false, true) => bystanders.push(hole),
+                (false, false) => {}
             }
         }
         if holes.is_empty() {
@@ -111,7 +162,7 @@ pub(crate) fn steps(shape: &Shape, up: DVec3, layer: f64) -> Steps {
         let way = strand_way(&walls, &edges.iter().map(&sampled).collect::<Vec<_>>(), &holes);
         let u = e1 * way[0] + e2 * way[1];
         let v = e1 * -way[1] + e2 * way[0];
-        for hole in &mut holes {
+        for hole in holes.iter_mut().chain(bystanders.iter_mut()) {
             let Some((low, high)) = in_frame(&Shape::from(hole.face.clone()), u, v, up).bounds_optimal() else { continue };
             hole.along = [low.x, high.x];
             hole.across = [low.y, high.y];
@@ -133,6 +184,19 @@ pub(crate) fn steps(shape: &Shape, up: DVec3, layer: f64) -> Steps {
                 let (from, to) = planar_supports::band_run(&outline, way, (band[0], band[1]), (hole.along[0], hole.along[1]), BEYOND_MM);
                 [from, to]
             }));
+            // A hole `on` leaves out that lies in the band is cut through by its slot.
+            for other in &bystanders {
+                let in_band = other.across[0] < band[1] - JOIN_MM && band[0] + JOIN_MM < other.across[1];
+                if in_band && slots.iter().any(|run| other.along[0] < run[1] - JOIN_MM && run[0] + JOIN_MM < other.along[1]) {
+                    let mut naming: Vec<String> = Vec::new();
+                    for tag in together.iter().flat_map(|hole| &hole.naming) {
+                        if !naming.contains(tag) {
+                            naming.push(tag.clone());
+                        }
+                    }
+                    found.crossed.push((naming, together[0].centre, other.centre));
+                }
+            }
             let squares = merged(together.iter().map(|hole| hole.along));
             let place = |along: f64, across: f64, rise: f64| u * along + v * across + up * (height + rise);
             let slab = |[from, to]: [f64; 2], rise: f64| {
@@ -151,7 +215,13 @@ pub(crate) fn steps(shape: &Shape, up: DVec3, layer: f64) -> Steps {
         let tool = BooleanShape::common(&over, &cut).shape;
         found.takes_mm3 += tool.signed_volume().abs() - holes.iter().map(|hole| hole.area * 2.0 * layer).sum::<f64>();
         found.stepped += holes.len();
-        found.tools.push(tool);
+        let mut carried: Vec<String> = Vec::new();
+        for tag in holes.iter().flat_map(|hole| &hole.tags) {
+            if !carried.contains(tag) {
+                carried.push(tag.clone());
+            }
+        }
+        found.tools.push((tool, carried));
     }
     found
 }
@@ -424,6 +494,48 @@ mod tests {
         assert!(held.bridges.iter().all(|b| b.hanging_mm2 < 1e-6) && held.bridges.len() == held.face_count, "{:?}", held.bridges);
         // The pocket's tag stays on what is left of its ceiling.
         assert!(held.bridges.iter().any(|b| b.tags.iter().any(|t| t == "pocket")), "{:?}", held.bridges);
+    }
+
+    /// `on` names a hole by its wall's tag or its ceiling's, and steps it as
+    /// the call with no `on` does; a tag on neither is refused, naming the fix.
+    #[test]
+    fn on_steps_a_hole_its_wall_or_its_ceiling_names() {
+        let (plain, _) = built(&counterbored(r#"{"op":"bridge_holes","child":6,"layer":0.2}"#));
+        for on in ["hole", "counterbore"] {
+            let (stepped, held) = built(&counterbored(&format!(r#"{{"op":"bridge_holes","child":6,"layer":0.2,"on":["{on}"]}}"#)));
+            assert!((plain - stepped).abs() < VOLUME_NOISE_MM3 && held.bridges.len() == 8, "{on}: {} and {plain}", stepped);
+        }
+        let said = refusal(&counterbored(r#"{"op":"bridge_holes","child":6,"layer":0.2,"on":["block"]}"#));
+        assert!(said.contains(r#""block" names 6 faces and no hole opening up out of a flat ceiling that faces down printed up +z"#), "{said}");
+        let said = refusal(&counterbored(r#"{"op":"bridge_holes","child":6,"layer":0.2,"on":["hol"]}"#));
+        assert!(said.contains(r#"names "hol", and no face here carries that tag"#) && said.contains("block, counterbore, hole"), "{said}");
+    }
+
+    /// Two holes side by side along the strands share one slot, so stepping
+    /// one alone would cut through the other: refused, naming both.
+    #[test]
+    fn a_hole_whose_slot_runs_through_one_on_leaves_out_is_refused() {
+        let twin = |on: &str| {
+            format!(
+                r#"{{"units":"mm","root":10,"nodes":[
+                {{"op":"cuboid","size":{{"x":40,"y":20,"z":8}}}},
+                {{"op":"translate","child":0,"by":{{"x":0,"y":0,"z":4}}}},
+                {{"op":"cuboid","size":{{"x":30,"y":10,"z":4}},"tag":"pocket"}},
+                {{"op":"translate","child":2,"by":{{"x":0,"y":0,"z":1}}}},
+                {{"op":"cylinder","r":1,"h":10}},
+                {{"op":"translate","child":4,"by":{{"x":0,"y":-2.5,"z":6}},"tag":"a"}},
+                {{"op":"cylinder","r":1,"h":10}},
+                {{"op":"translate","child":6,"by":{{"x":0,"y":2.5,"z":6}},"tag":"b"}},
+                {{"op":"difference","base":1,"tools":[3,5,7],"blend":0}},
+                {{"op":"bridge_holes","child":8,"layer":0.2{on}}},
+                {{"op":"translate","child":9,"by":{{"x":0,"y":0,"z":0}}}}]}}"#
+            )
+        };
+        let said = refusal(&twin(r#","on":["a"]"#));
+        assert!(said.contains(r#"the slot over the hole "a" names at (0.00, -2.50, 3.00) runs through the hole at (0.00, 2.50, 3.00)"#), "{said}");
+        let (both, _) = built(&twin(r#","on":["a","b"]"#));
+        let (every, _) = built(&twin(""));
+        assert!((both - every).abs() < VOLUME_NOISE_MM3, "{both} and {every}");
     }
 
     /// A hole in the face the part stands on is no ceiling; a dimple 0.3 deep

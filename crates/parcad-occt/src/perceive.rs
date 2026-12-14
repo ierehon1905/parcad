@@ -2040,7 +2040,7 @@ impl FacesOf {
 }
 
 /// `+z` for a direction on an axis, the rounded vector otherwise.
-fn axis_name(d: [f64; 3]) -> String {
+pub(crate) fn axis_name(d: [f64; 3]) -> String {
     for (i, name) in ["x", "y", "z"].iter().enumerate() {
         if (d[i].abs() - 1.0).abs() < 1e-6 {
             return format!("{}{name}", if d[i] > 0.0 { "+" } else { "-" });

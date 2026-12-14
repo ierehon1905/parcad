@@ -383,13 +383,14 @@ pub fn overhang(
 /// The body with `.teardropHoles()` applied, pointed: what would face down,
 /// read off the solid that op builds. None where it finds no hole to point.
 fn teardropped(shape: &Shape, up: DVec3, threshold_deg: f64) -> Option<Teardrop> {
-    let drops = crate::teardrop::teardrops(shape, up, false);
-    if drops.tools.is_empty() {
+    let drops = crate::teardrop::Teardrops::of(&crate::teardrop::holes(shape, up, false, &[]));
+    let tools: Vec<Shape> = drops.tools.into_iter().map(|(tool, _)| tool).collect();
+    if tools.is_empty() {
         return None;
     }
-    let holes = drops.tools.len();
+    let holes = tools.len();
     // Fused, then one cut: a compound of tools that cross, as two galleries' do, cuts two solids.
-    let (first, rest) = drops.tools.split_first()?;
+    let (first, rest) = tools.split_first()?;
     let tools = if rest.is_empty() { first.clone() } else { BooleanShape::fuse_all(first, rest).shape };
     let pointed = shape.subtract(&tools).shape;
     if !pointed.census().is_ok_and(|census| census.solids == 1) {

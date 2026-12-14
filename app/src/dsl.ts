@@ -2678,12 +2678,12 @@ export class Shape {
    *
    * - Call it last, on the body as it prints: it follows `.printedUp()`.
    *   `up` names that axis where more operations follow.
-   * - `layer` is the layer height in mm, 0.2 by default: a slot from wall to
-   *   wall one layer up, a square the next, then the hole as drawn.
+   * - `layer` is the layer height in mm, 0.2 by default.
+   * - `on` names tags: only a hole whose cutter, or whose pocket, carries
+   *   one is stepped.
    * - Steps only a hole inside a flat ceiling, open straight up for two
-   *   layers. A slot out through the ceiling's edge or a missing wall still
-   *   hangs, and `print_check` says so.
-   * - Refused when there is no such hole.
+   *   layers.
+   * - Refused when there is no such hole, or one `on` names cannot be stepped.
    *
    * @example
    *     // an M3 cap screw from below: the Ø6.5 head pocket's roof has the Ø3.4 hole in it
@@ -2691,7 +2691,10 @@ export class Shape {
    *     return plate.cut(cylinder(3.25, 3.5).at(0, 0, 1.75), cylinder(1.7, 10).at(0, 0, 4)).bridgeHoles();
    *
    * @remarks
-   * Also called hanging holes. The steps are found on the built solid: each
+   * Also called hanging holes. A slot from wall to wall one layer up, a
+   * square the next, then the hole as drawn. A slot out through the
+   * ceiling's edge or a missing wall still hangs, and `print_check` says so.
+   * The steps are found on the built solid: each
    * ceiling's strands are laid the way that leaves least of it hanging with
    * its holes filled in, along one of its own straight edges, the shorter
    * bridge winning a tie, and holes side by side along that way share a slot.
@@ -2699,8 +2702,15 @@ export class Shape {
    * left as drawn. A slicer's counterbore bridging (OrcaSlicer, Bambu Studio)
    * bridges part of one layer or closes the hole with a skin to drill out;
    * this is the geometry, and prints the same in any slicer.
+   *
+   * `on` is read on the solid, like `teardropHoles`'s: a hole is named when
+   * its wall or the ceiling round it carries the tag. A named hole that
+   * shares a slot with one `on` does not name is refused, since the slot
+   * runs through both. The steps carry the hole's tags. An older host
+   * refuses `on` by name rather than stepping every hole.
    */
-  bridgeHoles(options: { layer?: number; up?: PrintAxis | [number, number, number] } = {}): Shape {
+  bridgeHoles(options: { on?: string | string[]; layer?: number; up?: PrintAxis | [number, number, number] } = {}): Shape {
+    const on = printTrickTags("bridgeHoles", options, ["on", "layer", "up"], "step");
     const layer = options.layer ?? 0.2;
     requireSizes(".bridgeHoles", "bridgeHoles takes the printer's layer height in mm, above zero: .bridgeHoles({ layer: 0.2 })", [layer], "above zero");
     const named = options.up === undefined ? undefined : Shape.upOnThePrinter("bridgeHoles's up", options.up);
@@ -2708,7 +2718,13 @@ export class Shape {
       ([child]) => {
         const up = named ?? stepped.printUp;
         const asDrawn = up === undefined || (up[0] === 0 && up[1] === 0 && up[2] === 1);
-        return asDrawn ? { op: "bridge_holes", child, layer } : { op: "bridge_holes", child, layer, up: { x: up[0], y: up[1], z: up[2] } };
+        return {
+          op: "bridge_holes",
+          child,
+          layer,
+          ...(!asDrawn && { up: { x: up[0], y: up[1], z: up[2] } }),
+          ...(on && { on }),
+        };
       },
       [this],
     );
@@ -2726,15 +2742,19 @@ export class Shape {
    * - Call it last, on the body as it prints: the point is up `.printedUp()`,
    *   +z as drawn. `up` names that axis where more operations follow.
    * - Cut the holes first, with `holeFor()`: the circle keeps its size.
-   * - `flat: true` ends the sides on a short flat at the hole's top, where
-   *   the point would not fit.
-   * - The sides lie at 45° to the bed, which `print_check` passes.
-   * - Refused when no hole lies square to the way up, or none has room over it.
+   * - `on` names tags: only holes whose cutters carry one are pointed; the
+   *   rest stay round.
+   * - `flat: true` ends the sides on a flat at the hole's top, where the
+   *   point would not fit.
+   * - Refused when no hole lies square to the way up or has room over it,
+   *   and when a hole `on` names cannot be pointed.
    *
    * @example
-   *     // a clevis block printed as drawn, an M4 pin hole along x through it
+   *     // a clevis printed as drawn: its M4 pin hole is pointed, the dowel hole under it stays round
    *     const block = box(20, 12, 16).at(0, 0, 8);
-   *     return block.cut(holeFor("M4", 20, { through: true }).rotate("y", 90).at(10, 0, 8)).teardropHoles();
+   *     const pin = holeFor("M4", 20, { through: true }).rotate("y", 90).at(10, 0, 11).tag("pin");
+   *     const dowel = cylinder(1.5, 22).rotate("y", 90).at(0, 0, 4).tag("dowel");
+   *     return block.cut(pin, dowel).teardropHoles({ on: "pin" });
    *
    * @remarks
    * The RepRap teardrop; `flat` is the truncated one (BOSL2 `teardrop2d`
@@ -2743,9 +2763,22 @@ export class Shape {
    * air under its whole roof and material over it. A roof too thin for the
    * point, r·0.41 over the hole, is left as drawn, and `flat` fits under any
    * roof. The flat is 0.83 of the radius wide, a bridge the sides hold. The
-   * sides are exact planes tangent to the exact circle.
+   * sides are exact planes tangent to the exact circle, at 45° to the bed,
+   * which `print_check` passes.
+   *
+   * `on` is read on the solid too: a hole is named when one of its faces
+   * carries the tag, so it does not matter whether the other holes are cut
+   * before the call or after it. A tag follows a face through booleans,
+   * fillets and moves, not offset, shell or intersect. A tag on a whole body,
+   * `.cut(bore).tag("keel")`, names every hole in it, and a hole merged from
+   * two cutters on one axis is named by either one's tag. The pointed faces
+   * carry the hole's tags, so `print_check` and an edge query's `on` still
+   * name the hole. A named hole is never left as drawn: one too near the
+   * surface for the point is refused, offering `flat`. An older host refuses
+   * `on` by name rather than pointing every hole.
    */
-  teardropHoles(options: { flat?: boolean; up?: PrintAxis | [number, number, number] } = {}): Shape {
+  teardropHoles(options: { on?: string | string[]; flat?: boolean; up?: PrintAxis | [number, number, number] } = {}): Shape {
+    const on = printTrickTags("teardropHoles", options, ["on", "flat", "up"], "point");
     const flat = options.flat ?? false;
     if (typeof flat !== "boolean") {
       throw new Error(`teardropHoles's flat is true or false: .teardropHoles({ flat: true }); got ${describeArgument(flat)}`);
@@ -2760,6 +2793,7 @@ export class Shape {
           child,
           ...(flat && { flat }),
           ...(!asDrawn && { up: { x: up[0], y: up[1], z: up[2] } }),
+          ...(on && { on }),
         };
       },
       [this],
@@ -7494,6 +7528,18 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     uses: (n) => n.op === "teardrop_holes",
   },
   {
+    feature: "teardrop-holes-on",
+    after: "0.0.55",
+    what: "pointed roofs over only the holes a tag names (.teardropHoles({ on }))",
+    uses: (n) => n.op === "teardrop_holes" && n.on !== undefined,
+  },
+  {
+    feature: "bridge-holes-on",
+    after: "0.0.55",
+    what: "steps over only the holes a tag names (.bridgeHoles({ on }))",
+    uses: (n) => n.op === "bridge_holes" && n.on !== undefined,
+  },
+  {
     feature: "split-at",
     after: "0.0.37",
     what: "a shape split for the printer (.splitAt(), .pieces())",
@@ -7592,6 +7638,35 @@ function stamped(doc: Doc): Doc {
     what,
   }));
   return requires.length ? { ...withBrief, requires } : withBrief;
+}
+
+/**
+ * The tags a print trick's `on` names, as a list, or undefined for every
+ * hole; refuses an option the trick does not take, an empty `on` and a tag
+ * that is not a name.
+ */
+function printTrickTags(trick: string, options: unknown, keys: string[], verb: string): string[] | undefined {
+  const example = `.${trick}({ on: "axle_bore" })`;
+  if (!isObject(options)) throw new Error(`${trick} takes an options object, { ${keys.join(", ")} }: ${example}`);
+  const negated = ["except", "not", "skip", "exclude", "keep"].find((key) => key in options);
+  if (negated) {
+    throw new Error(
+      `${trick} has no ${negated}: name the holes to ${verb} instead, by the tags on their cutters, ${example}; every hole on does not name is left as drawn`,
+    );
+  }
+  const unknown = unknownKeys(options as Record<string, unknown>, keys, (key, value) =>
+    ["tag", "tags", "only", "hole", "holes", "names", "features"].includes(key) ? spelled("on", value) : undefined,
+  );
+  if (unknown) throw new Error(`${trick}'s options ${unknown}; it takes ${list(keys.map((k) => `\`${k}\``))}`);
+  const on = (options as { on?: unknown }).on;
+  if (on === undefined) return undefined;
+  const tags = Array.isArray(on) ? on : [on];
+  if (tags.length === 0 || !tags.every((tag) => typeof tag === "string" && tag.length > 0)) {
+    throw new Error(
+      `${trick}'s on names the tags on the cutters of the holes to ${verb}: ${example}, or a list of them; leave it off to ${verb} every hole. Got ${describeArgument(on)}`,
+    );
+  }
+  return [...new Set(tags as string[])];
 }
 
 /** Steps cut for one way up are overhangs printed another. */

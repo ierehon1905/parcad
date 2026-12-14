@@ -3864,6 +3864,47 @@ impl BuiltShape {
     }
 }
 
+impl BuiltShape {
+    /// A cutter a print trick made for a hole, named by the hole's tags, so
+    /// what it cuts is still that hole's.
+    fn tool(shape: Shape, tags: &[String]) -> Self {
+        let mut built = Self::primitive(shape, None);
+        for tag in tags {
+            built = built.named(Some(tag));
+        }
+        built
+    }
+}
+
+/// Every face's tags, in the shape's own face order and nearest first;
+/// empty when nothing is tagged.
+fn face_tags_in_order(doc: &Doc, built: &BuiltShape) -> Vec<Vec<String>> {
+    if built.lineage.faces_by_source.is_empty() {
+        return Vec::new();
+    }
+    crate::perceive::face_tags(&built.shape, &NamedFaces::of(doc, &built.lineage))
+}
+
+/// Refuses a print trick's `on` naming a tag no face carries, listing those that do.
+fn refuse_unknown_trick_tags(id: NodeId, label: &str, call: &str, on: &[String], solid: &BuiltShape) -> Result<()> {
+    for tag in on {
+        if tag.is_empty() {
+            bail!("node {id} ({label}) {call} names a tag with no name; on names the tags on the holes' cutters");
+        }
+        if !solid.lineage.faces_by_source.contains_key(tag) {
+            let known: Vec<&str> = solid.lineage.faces_by_source.keys().map(String::as_str).collect();
+            bail!(
+                "node {id} ({label}) {call} names {tag:?}, and no face here carries that tag. A tag names the faces of \
+                 the node it is on; they survive booleans, fillets, chamfers and rigid motions, not an offset, a shell \
+                 or an intersection. Tags with faces at this point: {}. Tag the hole's cutter where it is made: \
+                 holeFor(\"M4\", 14, {{ through: true }}).tag({tag:?})",
+                if known.is_empty() { "none".to_owned() } else { known.join(", ") }
+            );
+        }
+    }
+    Ok(())
+}
+
 /// A collision's places moved with the shape they are in.
 fn moved_collisions(collisions: Vec<Collision>, transform: &dyn Fn(DVec3) -> DVec3) -> Vec<Collision> {
     collisions
@@ -6809,7 +6850,7 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             .named(node.tag.as_deref())
         }
 
-        Op::BridgeHoles { child, layer, up } => {
+        Op::BridgeHoles { child, layer, up, on } => {
             if !(layer.is_finite() && *layer > 0.0 && *layer <= 1.0) {
                 bail!(
                     "node {id} ({label}) steps by {layer} mm a layer, and a layer is the printer's \
@@ -6821,11 +6862,48 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
                 bail!("node {id} ({label}) prints up ({}, {}, {}), which points nowhere", up.x, up.y, up.z);
             }
             let up = up.normalize();
+            let call = node.op.print_trick_call().unwrap_or_default();
             let solid = build_node(doc, *child, offset)?;
             surfaces::require_solid(doc, id, label, "bridges the holes of", *child, &solid)?;
+            refuse_unknown_trick_tags(id, label, &call, on, &solid)?;
             breadcrumb(&format!("find the ceilings node {id} ({label}) steps over"));
-            let steps = crate::stepped::steps(&solid.shape, up, *layer);
+            let tags = face_tags_in_order(doc, &solid);
+            let steps = crate::stepped::steps(&solid.shape, up, *layer, &tags, on);
             let two = 2.0 * layer;
+            let place = |p: DVec3| format!("({:.2}, {:.2}, {:.2})", p.x + 0.0, p.y + 0.0, p.z + 0.0);
+            let quoted = |tags: &[String]| tags.iter().map(|t| format!("{t:?}")).collect::<Vec<_>>().join(", ");
+            if let Some(tag) = on.iter().find(|tag| !steps.named.contains(tag)) {
+                let faces = tags.iter().filter(|carried| carried.contains(tag)).count();
+                bail!(
+                    "node {id} ({label}) {call} cannot step what on names: {tag:?} names {faces} face{} and no hole \
+                     opening up out of a flat ceiling that faces down printed up {}. Tag the cutter of the hole, or of \
+                     the pocket whose ceiling it opens out of, or name the way the body prints: .printedUp() on the \
+                     body, or {{ up }} here",
+                    if faces == 1 { "" } else { "s" },
+                    crate::perceive::axis_name(up.to_array())
+                );
+            }
+            if let Some((naming, at)) = steps.named_left.first() {
+                bail!(
+                    "node {id} ({label}) {call} cannot step what on names: the hole {} names{} at {} is not open \
+                     straight up out of its ceiling for {two} mm, two layers: its roof is thinner than that, or it \
+                     narrows. Thicken the roof, or step by a thinner layer: {{ layer: {} }}",
+                    quoted(naming),
+                    if steps.named_left.len() > 1 { format!(", the first of {}", steps.named_left.len()) } else { String::new() },
+                    place(*at),
+                    layer / 2.0
+                );
+            }
+            if let Some((naming, at, other)) = steps.crossed.first() {
+                bail!(
+                    "node {id} ({label}) {call} cannot step what on names: the slot over the hole {} names at {} runs \
+                     through the hole at {}, which on does not name. Holes side by side along the strands share one \
+                     slot; name that hole's tag too, or step neither",
+                    quoted(naming),
+                    place(*at),
+                    place(*other)
+                );
+            }
             if steps.tools.is_empty() {
                 let left = match steps.left.first() {
                     Some(at) => format!(
@@ -6847,7 +6925,7 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             }
             breadcrumb(&format!("cut the steps of node {id} ({label}) over {} hole(s)", steps.stepped));
             let before = solid.shape.signed_volume();
-            let tools: Vec<BuiltShape> = steps.tools.into_iter().map(|tool| BuiltShape::primitive(tool, None)).collect();
+            let tools: Vec<BuiltShape> = steps.tools.into_iter().map(|(tool, tags)| BuiltShape::tool(tool, &tags)).collect();
             let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
             let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
             // A step is cut in material: less taken than the steps hold is a
@@ -6866,16 +6944,31 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions }
         }
 
-        Op::TeardropHoles { child, flat, up } => {
+        Op::TeardropHoles { child, flat, up, on } => {
             let up = up.map_or(DVec3::Z, v);
             if !(up.is_finite() && up.length() > 1e-9) {
                 bail!("node {id} ({label}) prints up ({}, {}, {}), which points nowhere", up.x, up.y, up.z);
             }
             let up = up.normalize();
+            let call = node.op.print_trick_call().unwrap_or_default();
             let solid = build_node(doc, *child, offset)?;
             surfaces::require_solid(doc, id, label, "points the holes of", *child, &solid)?;
+            refuse_unknown_trick_tags(id, label, &call, on, &solid)?;
             breadcrumb(&format!("find the holes node {id} ({label}) points the roofs of"));
-            let drops = crate::teardrop::teardrops(&solid.shape, up, *flat);
+            let tags = face_tags_in_order(doc, &solid);
+            let holes = crate::teardrop::holes(&solid.shape, up, *flat, &tags);
+            if !on.is_empty() {
+                for tag in on {
+                    let kinds = || -> Vec<String> {
+                        let described = crate::perceive::describe_faces(&solid.shape);
+                        described.into_iter().zip(&tags).filter(|(_, carried)| carried.contains(tag)).map(|(face, _)| face.surface.kind).collect()
+                    };
+                    if let Some(why) = crate::teardrop::why_not(tag, &holes, &kinds, up, *flat) {
+                        bail!("node {id} ({label}) {call} cannot point what on names: {why}");
+                    }
+                }
+            }
+            let drops = crate::teardrop::Teardrops::of(holes.iter().filter(|hole| on.is_empty() || hole.named_by(on)));
             if drops.tools.is_empty() {
                 match drops.left.first() {
                     Some(at) => bail!(
@@ -6901,7 +6994,7 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
             }
             breadcrumb(&format!("cut the teardrops of node {id} ({label}) over {} hole(s)", drops.tools.len()));
             let before = solid.shape.signed_volume();
-            let tools: Vec<BuiltShape> = drops.tools.into_iter().map(|tool| BuiltShape::primitive(tool, None)).collect();
+            let tools: Vec<BuiltShape> = drops.tools.into_iter().map(|(tool, tags)| BuiltShape::tool(tool, &tags)).collect();
             let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
             let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
             // A teardrop only takes material over its hole, and never more than its point holds.
@@ -6911,7 +7004,7 @@ fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
                 bail!(
                     "node {id} ({label}) pointed the roofs of {} hole(s) and took {took:.4} mm³ where the \
                      points hold at most {:.4} mm³: the kernel cut something other than the teardrops. \
-                     Take .teardropHoles() off and report the part",
+                     Take {call} off and report the part",
                     drops.holes - drops.left.len(),
                     drops.takes_at_most_mm3
                 );
