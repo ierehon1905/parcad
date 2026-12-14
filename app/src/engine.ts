@@ -25,7 +25,7 @@ import { verticesFromEdges } from "./entities";
 import { formatSource } from "./format";
 import { readFile as readModule } from "./modules";
 import * as projectFiles from "./project-files";
-import { describeProjects, label as projectLabel, partAt, sourceOf } from "./projects";
+import { describeProjects, label as projectLabel, partAt, projectSourceOf } from "./projects";
 import { instrumentTreatmentCalls, sourceOffset, treatmentAtCursor, treatmentCallRange } from "./source-link";
 import { shortestUniqueSelector } from "./shortest-selector";
 import * as S from "./state";
@@ -148,7 +148,7 @@ export async function run() {
     // edit that changed it would be a confident wrong answer.
     resolvedTargets.clear();
     const shown = show(result);
-    if (name !== null && !result.shipped) held = { ...shown, source: built.source, path: name };
+    if (name !== null && !result.shipped) held = { ...shown, source: built.source, files, path: name };
     previewTreatmentAtCursor();
     clearError();
     S.failedFile.value = undefined;
@@ -456,7 +456,7 @@ function measuringLabel(pending: S.Pending): string {
 let drawings = 0;
 
 /** The build the viewport is drawing of a saved part, and the script it came from. */
-let held: { geometry: Geometry; bounds: S.Bounds; source: string; path: string } | undefined;
+let held: { geometry: Geometry; bounds: S.Bounds; source: string; files: Record<string, string>; path: string } | undefined;
 
 /**
  * The viewport's own build of `path`, when it is of exactly the script whose
@@ -467,7 +467,7 @@ let held: { geometry: Geometry; bounds: S.Bounds; source: string; path: string }
 export async function heldBuild(path: string, source: string): Promise<{ geometry: Geometry; bounds: S.Bounds } | undefined> {
   const build = held;
   if (!build || build.path !== path) return undefined;
-  const digest = await sourceOf(build.source).catch(() => undefined);
+  const digest = await projectSourceOf(build.source, build.files).catch(() => undefined);
   return digest === source ? build : undefined;
 }
 

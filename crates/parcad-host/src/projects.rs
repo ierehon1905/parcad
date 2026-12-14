@@ -1986,6 +1986,9 @@ pub(crate) mod tests {
             let listed: Vec<String> = files("plate").unwrap().into_iter().map(|f| f.file).collect();
             assert_eq!(listed, ["part.js", "bodies/key.js", "lib.js"]);
             assert_ne!(digest("plate").unwrap(), alone, "a module counts in the digest");
+            // The window computes the same digest (`projectSourceOf`), held to this value in projects-digest.test.ts.
+            let files = BTreeMap::from([("lib.js".to_string(), "export const W = 40;\n".to_string())]);
+            assert_eq!(crate::service::project_sha256("import { W } from \"./lib.js\";\nreturn box(W, 1, 1);", &files), "fb88cc94a0ab");
             assert!(read_file("plate", "lbi.js").unwrap_err().contains("there is no lbi.js in plate; its files are bodies/key.js, lib.js"));
             assert!(write_file("plate", "../out.js", "x").is_err());
             assert!(write_file("plate", ".hidden.js", "x").is_err());

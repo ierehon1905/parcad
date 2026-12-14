@@ -139,6 +139,11 @@ describe("running a project's files", () => {
     expect(built.failure?.message).toEndWith("called from line 2 of part.js");
   });
 
+  test("a part that only mentions export in a comment builds as it always did, sloppy syntax and all", () => {
+    const built = build({ "part.js": "// export the STL once it builds\nvar package = 4;\nreturn box(package, 1, 1);" });
+    expect(built.failure).toBeUndefined();
+  });
+
   test("a module's const shadows a DSL name inside the module, as a part's does", () => {
     const built = build({
       "part.js": "import { hole } from \"./lib.js\";\nreturn box(10, 10, hole);",

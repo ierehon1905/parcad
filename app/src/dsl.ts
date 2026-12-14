@@ -852,7 +852,15 @@ export function __parcadCompile(names: string[], body: string, part: string | un
 
 /** @internal The text `file` runs as: rewritten by the host when it imports or exports, as written otherwise. */
 export function __parcadFileBody(part: string | undefined, file: string, source: string): string {
-  return __parcadUsesModules(source) ? fileHost.body(part, file, source, false) : source;
+  if (!__parcadUsesModules(source)) return source;
+  try {
+    return fileHost.body(part, file, source, false);
+  } catch (e) {
+    // A part whose comment says "export" is not a module: read as one, a
+    // sloppy-mode construct would fail here, and the engine has its own words for it.
+    if (/^\s*(?:import|export)\b/m.test(source)) throw e;
+    return source;
+  }
 }
 
 const FILE_URL = "parcad-file:";

@@ -98,8 +98,15 @@ export function markSaved(files: Record<string, string>): void {
  * showing is changed as an ordinary edit, which lands in its undo history.
  */
 export function applyRemote(files: Record<string, string>): void {
-  const names = new Set([...S.fileNames.peek().filter((f) => f !== ENTRY), ...Object.keys(files)]);
+  const names = new Set(Object.keys(files));
   const active = S.activeFile.peek();
+  // A module the session no longer holds was removed or renamed elsewhere.
+  for (const file of S.fileNames.peek()) {
+    if (file === ENTRY || names.has(file)) continue;
+    if (file === active) show(ENTRY);
+    kept.delete(file);
+    languageService.dropFile(file);
+  }
   for (const [file, text] of Object.entries(files)) {
     if (textOf(file) === text) continue;
     if (file === active) {
@@ -110,7 +117,7 @@ export function applyRemote(files: Record<string, string>): void {
     }
     languageService.setFile(file, text);
   }
-  S.fileTexts.value = { ...S.fileTexts.peek(), ...files };
+  S.fileTexts.value = { ...files };
   S.fileNames.value = [ENTRY, ...[...names].sort()];
 }
 

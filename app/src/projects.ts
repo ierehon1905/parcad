@@ -149,6 +149,17 @@ export async function sourceOf(script: string): Promise<string> {
 }
 
 /**
+ * The digest of a project in several files, as `service::project_sha256`
+ * computes it: part.js and every module beside it by path; a project of one
+ * file keeps its script's own.
+ */
+export async function projectSourceOf(script: string, files: Record<string, string>): Promise<string> {
+  const names = Object.keys(files).sort();
+  if (!names.length) return sourceOf(script);
+  return sourceOf(`part.js\0${script}` + names.map((name) => `\0${name}\0${files[name]}`).join(""));
+}
+
+/**
  * The parts of a browser that are its visitor's own and not yet in the
  * account, by script digest: no example as it shipped, nothing the account
  * holds, nothing brought before (which its owner may since have deleted
