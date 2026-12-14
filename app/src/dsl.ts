@@ -712,6 +712,9 @@ function article(kind: string): string {
  * - Returns what that part returns: a shape, placed like any other with
  *   `.at()`, or a multi-body part's object of bodies.
  * - Its tags come along; tag the import itself to tell two copies apart.
+ * - So do the frames it names: `part.anchor("usb")` is one where the import
+ *   now stands, to place against with `.in()` or `mate`; `part.anchors()`
+ *   lists them, on whichever body has each.
  *
  * @example
  *     const spacer = importPart("spacer", { height: 12 });
@@ -789,7 +792,53 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
   if (!(result instanceof Shape) && !isObject(result)) {
     throw new Error(`${name} returned ${describeArgument(result)}; importPart needs a part that returns a shape, or an object of named shapes`);
   }
+  if (!(result instanceof Shape) && Object.isExtensible(result)) withBodyAnchors(name, result as Record<string, unknown>);
   return result as ImportedPart;
+}
+
+/**
+ * A multi-body part's object given `anchor(name)` and `anchors()`, which find
+ * an anchor on whichever body has it; not enumerable, so they are never bodies.
+ */
+function withBodyAnchors(part: string, object: Record<string, unknown>): void {
+  const bodies = () => Object.entries(object).filter((entry): entry is [string, Shape] => !PART_KEYS.includes(entry[0]) && entry[1] instanceof Shape);
+  const holding = (anchor: string) => bodies().filter(([, body]) => Shape.anchorNamesOf(body).includes(anchor));
+  const anchor = (anchorName: string, ...rest: unknown[]): Frame => {
+    if (rest.length > 0) {
+      throw new Error(
+        `${part}'s anchor(name) reads an anchor off whichever of its bodies has it; to declare one, declare it on the body: ${part}.body.anchor(name, frame). Got .anchor(${[anchorName, ...rest].map(describeArgument).join(", ")}).`,
+      );
+    }
+    const found = holding(anchorName);
+    if (found.length === 1) return found[0][1].anchor(anchorName);
+    if (found.length > 1) {
+      const names = found.map(([body]) => body);
+      throw new Error(`"${anchorName}" is an anchor of ${list(names)}, bodies of ${part}: read it from the one you mean, part.${names[0]}.anchor(${JSON.stringify(anchorName)}).`);
+    }
+    const every = bodies().flatMap(([body, shape]) => Shape.anchorNamesOf(shape).map((n) => ({ n, body })));
+    if (!every.length) throw new Error(`no body of ${part} has an anchor, so none is called "${anchorName}"; ${part} declares them with body.anchor(name, frame).`);
+    const where = byNearness(anchorName, [...new Set(every.map((e) => e.n))]).map((n) => `"${n}" (${list(every.filter((e) => e.n === n).map((e) => e.body))})`);
+    throw new Error(`no body of ${part} has an anchor "${anchorName}"; its anchors are ${list(where)}.`);
+  };
+  const anchors = (): Record<string, Frame> => {
+    const all: Record<string, Frame> = {};
+    for (const [, body] of bodies()) {
+      for (const n of Shape.anchorNamesOf(body)) {
+        if (n in all) continue;
+        try {
+          all[n] = anchor(n);
+        } catch (e) {
+          Object.defineProperty(all, n, { enumerable: true, get: () => { throw e; } });
+        }
+      }
+    }
+    return all;
+  };
+  for (const [key, value] of [["anchor", anchor], ["anchors", anchors]] as const) {
+    if (!Object.prototype.hasOwnProperty.call(object, key) || (object[key] as { bodyAnchors?: true })?.bodyAnchors) {
+      Object.defineProperty(object, key, { value: Object.assign(value, { bodyAnchors: true }), enumerable: false, configurable: true });
+    }
+  }
 }
 
 function messageOf(e: unknown): string {
@@ -934,25 +983,27 @@ let fileSources = new Map<string, string>();
 
 const fileKey = (part: string | undefined, file: string) => `${part ?? ""}\0${file}`;
 
+/** How many single-letter edits turn `a` into `b`. */
+function editDistance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, k) => k);
+  for (let i = 1; i <= a.length; i++) {
+    let previous = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const kept = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
+      previous = kept;
+    }
+  }
+  return row[b.length];
+}
+
 /** The name nearest `wanted` among `names`, for a "did you mean". */
 function nearestName(wanted: string, names: string[]): string | undefined {
-  const distance = (a: string, b: string) => {
-    const row = Array.from({ length: b.length + 1 }, (_, k) => k);
-    for (let i = 1; i <= a.length; i++) {
-      let previous = row[0];
-      row[0] = i;
-      for (let j = 1; j <= b.length; j++) {
-        const kept = row[j];
-        row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
-        previous = kept;
-      }
-    }
-    return row[b.length];
-  };
   let best: string | undefined;
   let bestDistance = Infinity;
   for (const name of names) {
-    const d = name.toLowerCase() === wanted.toLowerCase() ? 0 : distance(wanted, name);
+    const d = name.toLowerCase() === wanted.toLowerCase() ? 0 : editDistance(wanted, name);
     if (d < bestDistance) {
       best = name;
       bestDistance = d;
@@ -1689,8 +1740,16 @@ type LocalFace = { origin: V3; normal: V3; outline?: Outline };
  * sum of pieces (a torus is its centre circle summed with its tube's ball).
  */
 type HullPart = { points: V3[] } | { arc: Arc } | { ball: { centre: V3; axes: M3 } } | { sum: HullPart[] };
-/** Where a shape's own coordinates have gone (world = m · p + t), and the flat faces and hull it was made with, if the script knows them. */
-type Site = { m: M3; t: V3; faces?: LocalFace[]; hull?: HullPart[]; made?: string };
+/** A frame a script named on a shape ({@link Shape.anchor}), in the shape's own coordinates; its axes are a stretch's images, made unit when read. */
+type LocalAnchor = { origin: V3; x: V3; y: V3; z: V3 };
+/** A shape's anchors by name, each with every copy a union met: one copy reads, several are refused when read. */
+type Anchors = Record<string, LocalAnchor[]>;
+/**
+ * Where a shape's own coordinates have gone (world = m · p + t), the flat
+ * faces and hull it was made with, if the script knows them, and the anchors
+ * declared on it or carried to it.
+ */
+type Site = { m: M3; t: V3; faces?: LocalFace[]; hull?: HullPart[]; made?: string; anchors?: Anchors };
 
 const WORLD_SITE: Site = {
   m: [
@@ -1716,6 +1775,64 @@ const column = (m: M3, j: number): V3 => [m[0][j], m[1][j], m[2][j]];
 /** `site` moved on by world = m · p + t. */
 function moveSite(site: Site, m: M3, t: V3): Site {
   return { ...site, m: mulMM(m, site.m), t: add3(mulMV(m, site.t), t) };
+}
+
+/** A site's anchors where they stand in the world: what a shape whose own coordinates are the world's carries. */
+function anchorsInWorld(site: Site): Anchors | undefined {
+  if (!site.anchors) return undefined;
+  const { m, t } = site;
+  const placed = (a: LocalAnchor): LocalAnchor => ({ origin: add3(mulMV(m, a.origin), t), x: mulMV(m, a.x), y: mulMV(m, a.y), z: mulMV(m, a.z) });
+  return Object.fromEntries(Object.entries(site.anchors).map(([name, copies]) => [name, copies.map(placed)]));
+}
+
+/** Anchors merged by name, every copy kept; one frame met twice (a shape in a union twice) is one copy. */
+function mergedAnchors(sets: (Anchors | undefined)[]): Anchors | undefined {
+  const same = (a: V3, b: V3) => Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9 && Math.abs(a[2] - b[2]) < 1e-9;
+  const merged: Anchors = {};
+  for (const set of sets) {
+    for (const [name, copies] of Object.entries(set ?? {})) {
+      const kept = (merged[name] ??= []);
+      for (const copy of copies) {
+        if (!kept.some((k) => same(k.origin, copy.origin) && same(k.x, copy.x) && same(k.z, copy.z))) kept.push(copy);
+      }
+    }
+  }
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+/** Anchors standing in the world, in `site`'s own coordinates: the inverse of {@link anchorsInWorld}. */
+function anchorsOwnTo(site: Site, world: Anchors | undefined): Anchors | undefined {
+  if (!world) return undefined;
+  const back = inverse3(site.m);
+  const own = (a: LocalAnchor): LocalAnchor => ({ origin: mulMV(back, sub3(a.origin, site.t)), x: mulMV(back, a.x), y: mulMV(back, a.y), z: mulMV(back, a.z) });
+  return Object.fromEntries(Object.entries(world).map(([name, copies]) => [name, copies.map(own)]));
+}
+
+/** What an anchor may be called: a word, so the reply and a refusal can quote it plainly. */
+const ANCHOR_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+/** The script's word for a graph op that makes a new shape from others and so carries no anchors. */
+const DROPPING_OPS: Record<string, string> = {
+  split_at: "splitAt",
+  piece: "pieces",
+  patch: "patch",
+  stitch: "stitchSurfaces",
+  offset_surface: "offsetSurface",
+};
+
+/** `names`, the nearest to `wanted` first. */
+function byNearness(wanted: string, names: string[]): string[] {
+  return names
+    .map((name) => ({ name, d: editDistance(wanted.toLowerCase(), name.toLowerCase()) }))
+    .sort((a, b) => a.d - b.d || a.name.localeCompare(b.name))
+    .map(({ name }) => name);
+}
+
+/** `m` inverted, for the own coordinates of a world point: p = m⁻¹ · (world − t). */
+function inverse3(m: M3): M3 {
+  const rows: M3 = [cross3(m[1], m[2]), cross3(m[2], m[0]), cross3(m[0], m[1])];
+  const det = dot3(m[0], rows[0]);
+  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => rows[j][i] / det)) as M3;
 }
 
 /** Rotation about a unit axis through the origin, right-handed (Rodrigues). */
@@ -1863,7 +1980,7 @@ export class Frame {
     if (!d) throw new Error(`edge takes one of the frame's own sides: "+x", "-x", "+y" or "-y". Got .edge(${describeArgument(side)}).`);
     if (!this.outline) {
       throw new Error(
-        `edge slides along the face a frame came from, and this frame has none to slide on: it was tilted, made by frame() or shape.frame(), or comes from a curved outline's extrude. ` +
+        `edge slides along the face a frame came from, and this frame has none to slide on: it was tilted, made by frame() or shape.frame(), read from an anchor, or comes from a curved outline's extrude. ` +
           `Take the edge first and tilt after: face("+z").edge("+y").tilt(25, "+y").`,
       );
     }
@@ -2284,11 +2401,23 @@ export class Shape {
     return shape;
   }
 
-  /** @internal A union's hull: every part's, where they now stand; none if a part's is unknown. */
+  /** @internal A union's hull: every part's, where they now stand; none if a part's is unknown. Its anchors are every part's. */
   static joined(shape: Shape, parts: Shape[]): Shape {
     const hulls = parts.map((part) => part.site.hull && part.site.hull.map((piece) => moveHull(piece, part.site.m, part.site.t)));
     shape.site = { ...WORLD_SITE, hull: hulls.every((h) => h) ? hulls.flat() as HullPart[] : undefined, made: "union" };
+    return Shape.mergingAnchors(shape, parts);
+  }
+
+  /** @internal Every anchor of `parts`, merged by name onto `shape`, whose own coordinates are the world's. */
+  static mergingAnchors(shape: Shape, parts: Shape[]): Shape {
+    const anchors = mergedAnchors(parts.map((part) => anchorsInWorld(part.site)));
+    if (anchors) shape.site = { ...shape.site, anchors };
     return shape;
+  }
+
+  /** @internal `base`'s anchors carried onto `shape`, an op on it that leaves every position where it was. */
+  static keepingAnchors(shape: Shape, base: Shape): Shape {
+    return Shape.mergingAnchors(shape, [base]);
   }
 
   /** `from`'s node moved on by world = m · p + t, its faces carried along. Static, so a script never sees it on a shape. */
@@ -2512,7 +2641,7 @@ export class Shape {
     return this.name;
   }
 
-  /** What `tag`, `reference`, `printedUp`, `made`, `bought` and `material` set in place, carried to a shape that replaces this one. */
+  /** What `tag`, `reference`, `printedUp`, `made`, `bought`, `material` and `anchor` set in place, carried to a shape that replaces this one. */
   private static carryMarks(from: Shape, to: Shape): Shape {
     to.name = from.name;
     to.isReference = from.isReference;
@@ -2520,6 +2649,8 @@ export class Shape {
     to.process = from.process;
     to.purchase = from.purchase;
     to.look = from.look;
+    to.declared = new Set(from.declared);
+    to.site = { ...to.site, anchors: anchorsOwnTo(to.site, anchorsInWorld(from.site)) };
     return to;
   }
 
@@ -2759,8 +2890,8 @@ export class Shape {
    *   there, `"top"` hangs it below. Unnamed axes keep the shape's own origin;
    *   `"center"` centres them on its box.
    * - Without one the shape is centred on the frame: a cutter cuts half its
-   *   length deep, which is what a hole through a face wants.
-   * - Frames come from `face`, `frame()` and `frame(x, y, z)`.
+   *   length deep, as a hole through a face wants.
+   * - Frames come from `face`, `frame()`, `frame(x, y, z)` and `anchor(name)`.
    *
    * @example
    *     // a back leaning 25° from upright, its front on a line 20 in from the base's back edge
@@ -2786,9 +2917,221 @@ export class Shape {
         `in takes a frame: shape.in(base.face("+z")), shape.in(rod.frame()) or shape.in(frame(0, 0, 10).tilt(15, "+y")). Got .in(${describeArgument(frame)}).`,
       );
     }
+    const named = typeof anchor === "string" && typeof anchorSides(anchor) === "string" && Shape.anchorNamesOf(this).includes(anchor);
+    if (named) {
+      throw new Error(
+        `in's anchor names sides of the shape's box, and "${anchor}" is a frame this shape names: to put that frame on this one, facing it, ` +
+          `write shape.mate(shape.anchor(${JSON.stringify(anchor)}), frame).`,
+      );
+    }
     const a = anchor === undefined ? ([0, 0, 0] as V3) : Shape.anchorPoint(this, anchor);
     const [x, y, z] = sub3(frame.origin, add3(add3(times3(frame.x, a[0]), times3(frame.y, a[1])), times3(frame.z, a[2])));
     return orient(this, frame.x, frame.y, frame.z).at(x, y, z);
+  }
+
+  /**
+   * Name a frame on this shape, so a part that imports it places against it
+   * by name: `board.anchor("usb", face)` declares, `board.anchor("usb")` reads.
+   *
+   * - Declaring changes the shape in place and returns it; reading returns a
+   *   `Frame` in world mm, moved by every `at`, `rotate`, `mirror`, `in` and
+   *   `mate` since, and through `importPart`.
+   * - z points out of the part, the way a neighbour comes from: out of a mouth.
+   * - Kept by cut, fillet, shell and the like, never taken from a cutter; a
+   *   union keeps every part's, and a name two parts share is refused on read.
+   * - Place with `.in(board.anchor("usb"))`, or face it:
+   *   `plug.mate(plug.anchor("tip"), board.anchor("usb"))`.
+   *
+   * @example
+   *     // a board naming its USB mouth, and the wall in front of it with a port where the mouth is
+   *     const pcb = box(21, 51, 1).in(frame(), "bottom");
+   *     const usb = box(9, 7, 3.2).in(pcb.face("+z").edge("-y"), "bottom front");
+   *     const board = union(pcb, usb).anchor("usb", usb.face("-y"));
+   *     const wall = box(30, 12, 2).in(board.anchor("usb").at(0, 0, 1), "bottom");
+   *     return { board, wall: wall.cut(box(11, 5, 8).in(board.anchor("usb"))) };
+   *
+   * @remarks
+   * An anchor is the script's statement of a place, kept in the shape's own
+   * coordinates, so it is exact through moves and through ops that leave
+   * every position where it was; an op that makes a new shape from others
+   * (`splitAt`, `pieces`, a patch) carries none, and a read names it. BOSL2,
+   * build123d and Onshape name frames on a part too.
+   */
+  anchor(name: string): Frame;
+  anchor(name: string, frame: Frame): Shape;
+  anchor(name: string, frame?: Frame, ...rest: unknown[]): Frame | Shape {
+    const call = `.anchor(${[name, frame, ...rest].filter((v, i) => i === 0 || v !== undefined).map((v) => (v instanceof Frame ? "a frame" : describeArgument(v))).join(", ")})`;
+    if (typeof name !== "string" || !ANCHOR_NAME.test(name)) {
+      throw new Error(
+        `anchor's name is a word of letters, digits, - and _, starting with a letter: board.anchor("usb", face) declares one, board.anchor("usb") reads it. Got ${call}.`,
+      );
+    }
+    if (rest.length > 0) {
+      throw new Error(`anchor takes a name and, to declare it, one frame: board.anchor("usb", usb.face("-y")). Got ${call}.`);
+    }
+    if (frame === undefined) return Shape.readAnchor(this, name);
+    if (!(frame instanceof Frame)) {
+      const given: unknown = frame;
+      const why = isLocalFrame(given)
+        ? `this is one frame read in another's coordinates, what toLocal returns; make it a frame again with deck.toWorld(local)`
+        : given instanceof Shape
+          ? `a shape's own frame is shape.frame(), a face's shape.face("+z")`
+          : isPoint(given)
+            ? `a point becomes a frame with frame(x, y, z), or face.at(x, y) on a face`
+            : `frames come from face(), frame() and frame(x, y, z)`;
+      throw new Error(`anchor declares a name for a frame in world mm: board.anchor("usb", usb.face("-y")); ${why}. Got ${call}.`);
+    }
+    if (this.declared.has(name)) {
+      throw new Error(`this shape already declares "${name}"; a name is declared once on a shape. Give the second its own name, "${name}2". Got ${call}.`);
+    }
+    this.declared.add(name);
+    const back = inverse3(this.site.m);
+    const own = (v: V3) => mulMV(back, v);
+    const declared: LocalAnchor = { origin: own(sub3(frame.origin, this.site.t)), x: own(frame.x), y: own(frame.y), z: own(frame.z) };
+    this.site = { ...this.site, anchors: { ...this.site.anchors, [name]: [declared] } };
+    return this;
+  }
+
+  /** Names this shape declared itself; one carried from a part it was made of may be declared again, to settle which copy is meant. */
+  private declared = new Set<string>();
+
+  /**
+   * Every anchor of this shape by name, each a `Frame` where the shape stands
+   * now, as `anchor(name)` reads it.
+   *
+   * - A name two parts of a union share is refused when its value is read.
+   *
+   * @example
+   *     // a plate drilled at every screw a motor's face names, wherever the motor stands
+   *     const motor = box(42, 42, 4).in(frame(), "bottom");
+   *     grid(2, 2, 31, 31).forEach(([x, y], i) => motor.anchor(`screw${i}`, motor.face("+z").at(x, y)));
+   *     const holes = Object.values(motor.at(0, 0, 10).anchors()).map((f) => cylinder(1.7, 20).in(f));
+   *     return box(60, 60, 5).at(0, 0, 16.5).cut(...holes);
+   */
+  anchors(): Record<string, Frame> {
+    const all: Record<string, Frame> = {};
+    for (const name of Object.keys(this.site.anchors ?? {})) {
+      try {
+        all[name] = Shape.readAnchor(this, name);
+      } catch (e) {
+        Object.defineProperty(all, name, { enumerable: true, get: () => { throw e; } });
+      }
+    }
+    return all;
+  }
+
+  /** @internal The anchor names `shape` holds, for a refusal that lists them; static, so a script never sees it on a shape. */
+  static anchorNamesOf(shape: Shape): string[] {
+    return Object.keys(shape.site.anchors ?? {});
+  }
+
+  /** The anchor `name` of `shape` where it stands now, or the refusal naming why it cannot be read. */
+  private static readAnchor(shape: Shape, name: string): Frame {
+    const { m, t, anchors } = shape.site;
+    const copies = anchors && Object.prototype.hasOwnProperty.call(anchors, name) ? anchors[name] : undefined;
+    if (!copies) throw new Error(Shape.noAnchor(shape, name));
+    const shown = (v: V3) => `[${v.map((k) => Number(k.toFixed(3)) + 0).join(", ")}]`;
+    if (copies.length > 1) {
+      throw new Error(
+        `"${name}" is an anchor of ${copies.length} of the shapes this one is made of, at ${copies.map((c) => shown(add3(mulMV(m, c.origin), t))).join(", ")}, ` +
+          `so which one is meant is not known. Read it from one of them before they are joined (post.anchor("${name}")), or declare it on each copy under a name of its own.`,
+      );
+    }
+    const [a] = copies;
+    const [x, y, z] = [a.x, a.y, a.z].map((v) => unit3(mulMV(m, v)));
+    if (Math.abs(dot3(x, y)) > 1e-6 || Math.abs(dot3(y, z)) > 1e-6 || Math.abs(dot3(z, x)) > 1e-6) {
+      throw new Error(
+        `anchor "${name}" was stretched by a scale with unequal factors, and its axes are no longer square to each other. ` +
+          `Read it before the scale, or scale by one factor: .scale(2).`,
+      );
+    }
+    return new Frame(add3(mulMV(m, a.origin), t), x, cross3(z, x), z);
+  }
+
+  /** Why `shape` has no anchor `name`: the op that let it go, or the names it has, nearest first. */
+  private static noAnchor(shape: Shape, name: string): string {
+    const lost = Shape.droppedAnchor(shape, name);
+    if (lost) return lost;
+    const names = Shape.anchorNamesOf(shape);
+    if (!names.length) {
+      return `this shape has no anchors, so none is called "${name}". Declare one where the shape is made, board.anchor("${name}", usb.face("-y")), then read it.`;
+    }
+    return `this shape has no anchor "${name}"; its anchors are ${list(byNearness(name, names).map((n) => `"${n}"`))}.`;
+  }
+
+  /** The refusal for an anchor declared on a shape below `shape` that an op on the way did not carry, or undefined. */
+  private static droppedAnchor(shape: Shape, name: string): string | undefined {
+    const holds = (s: Shape) => !!s.site.anchors && Object.prototype.hasOwnProperty.call(s.site.anchors, name);
+    const seen = new Set<Shape>();
+    // Depth first, through shapes that lack it: the first one with a child that holds it let it go.
+    const find = (s: Shape): { at: Shape; kid: number } | undefined => {
+      for (const [kid, child] of s.kids.entries()) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        if (holds(child)) return { at: s, kid };
+        const deeper = find(child);
+        if (deeper) return deeper;
+      }
+      return undefined;
+    };
+    const found = find(shape);
+    if (!found) return undefined;
+    if (found.kid >= found.at.firstCutter) {
+      return `"${name}" is an anchor of a shape this one cuts away, and a cut keeps its base's anchors, never a cutter's. Read it from that shape: cutter.anchor("${name}").`;
+    }
+    let op = "shape";
+    try {
+      op = String((found.at.emit(found.at.kids.map((_, i) => i)) as { op?: unknown }).op ?? op);
+    } catch {
+      // A node that cannot be emitted outside a build is still a shape.
+    }
+    const method = DROPPING_OPS[op] ?? op;
+    return (
+      `"${name}" is an anchor of a shape that ${method} made this one from, and ${method} carries no anchors: what it makes is a new shape, and where the anchor ` +
+      `should be on it is not known. Read it before the ${method}, or declare it again on what ${method} returns.`
+    );
+  }
+
+  /**
+   * This shape moved so its frame `mine` lands on `target`, facing it: the
+   * origins meet, the z axes point at each other, and the x axes agree.
+   *
+   * - Frames come from `anchor(name)`, `face()` or `frame()`; `mine` is
+   *   read off this shape where it stands now.
+   * - Nothing is left free: `mine.turn(90)` for another quarter turn,
+   *   `target.at(0, 0, 0.2)` for a gap.
+   * - It moves the shape and keeps its anchors; nothing else changes.
+   *
+   * @example
+   *     // a lid seated on a box: its underside onto the box's top
+   *     const base = box(40, 30, 20).in(frame(), "bottom");
+   *     const lid = box(40, 30, 3).at(100, 0, 0);
+   *     return { base, lid: lid.mate(lid.face("-z"), base.face("+z")) };
+   *
+   * @remarks
+   * BOSL2's attach turns the child's anchor to point at the parent's the
+   * same way. A frame there stays `in`'s "my axes are the frame's"; `mate`
+   * is the one verb that opposes them.
+   */
+  mate(mine: Frame, target: Frame): Shape {
+    const given = Array.from(arguments as ArrayLike<unknown>);
+    const wrong = given.find((f) => !(f instanceof Frame));
+    if (given.length !== 2 || wrong !== undefined) {
+      const why =
+        given.length !== 2
+          ? `mate takes two frames, this shape's and the one it lands on`
+          : typeof wrong === "string"
+            ? `"${wrong}" is a name; read the frame it names: plug.anchor(${JSON.stringify(wrong)})`
+            : isLocalFrame(wrong)
+              ? `one is a frame read in another's coordinates, what toLocal returns; make it a frame again with deck.toWorld(local)`
+              : `frames come from anchor(name), face() and frame()`;
+      const call = `.mate(${given.map((v) => (v instanceof Frame ? "a frame" : describeArgument(v))).join(", ")})`;
+      throw new Error(`${why}: plug.mate(plug.anchor("tip"), board.anchor("usb")) or lid.mate(lid.face("-z"), base.face("+z")). Got ${call}.`);
+    }
+    // The turn taking mine's x, y, z to the target's x, -y, -z: the target turned over about its x.
+    const R: M3 = [0, 1, 2].map((i) => [0, 1, 2].map((j) => target.x[i] * mine.x[j] - target.y[i] * mine.y[j] - target.z[i] * mine.z[j])) as M3;
+    const [dx, dy, dz] = sub3(target.origin, mulMV(R, mine.origin));
+    return orient(this, column(R, 0), column(R, 1), column(R, 2)).at(dx, dy, dz);
   }
 
   /** The point of a shape's bounding box an anchor names, where the shape now stands. */
@@ -2842,7 +3185,7 @@ export class Shape {
    */
   offset(distance: number): Shape {
     requireSizes(".offset", "offset takes one distance in mm, positive to grow and negative to shrink: .offset(0.5)", [distance], "any");
-    return new Shape(([child]) => ({ op: "offset", child, distance }), [this]);
+    return Shape.keepingAnchors(new Shape(([child]) => ({ op: "offset", child, distance }), [this]), this);
   }
 
   /**
@@ -2875,9 +3218,9 @@ export class Shape {
       throw new Error(`shell's corners is "round" or "sharp", got ${JSON.stringify(options.corners)}`);
     }
     requireSizes(".shell", "shell takes the wall thickness in mm, above zero: .shell(1.2)", [thickness], "above zero");
-    return new Shape(
-      ([child]) => (corners === "round" ? { op: "shell", child, thickness } : { op: "shell", child, thickness, corners }),
-      [this],
+    return Shape.keepingAnchors(
+      new Shape(([child]) => (corners === "round" ? { op: "shell", child, thickness } : { op: "shell", child, thickness, corners }), [this]),
+      this,
     );
   }
 
@@ -2941,7 +3284,7 @@ export class Shape {
     stepped.printUp = this.printUp;
     stepped.steppedUp = named ?? this.steppedUp;
     stepped.steppedBy = named ? "bridgeHoles" : this.steppedBy;
-    return stepped;
+    return Shape.keepingAnchors(stepped, this);
   }
 
   /**
@@ -3012,7 +3355,7 @@ export class Shape {
     pointed.printUp = this.printUp;
     pointed.steppedUp = named ?? this.steppedUp;
     pointed.steppedBy = named ? "teardropHoles" : this.steppedBy;
-    return pointed;
+    return Shape.keepingAnchors(pointed, this);
   }
 
   /**
@@ -3138,9 +3481,9 @@ export class Shape {
     if (!["both", "out", "in"].includes(side)) {
       throw new Error(`thicken's side is "both", "out" or "in"; got ${JSON.stringify(side)}`);
     }
-    return new Shape(
-      ([child]) => ({ op: "thicken", child, thickness, ...(side !== "both" ? { side } : {}) }),
-      [this],
+    return Shape.keepingAnchors(
+      new Shape(([child]) => ({ op: "thicken", child, thickness, ...(side !== "both" ? { side } : {}) }), [this]),
+      this,
     );
   }
 
@@ -3408,6 +3751,7 @@ export class Shape {
     ));
     // A cut only takes material away: the base's faces keep their planes, though not its size.
     if (!opts.blend) cut.site = { ...this.site, hull: undefined, made: this.site.made };
+    else Shape.keepingAnchors(cut, this);
     return cut;
   }
 
@@ -6843,7 +7187,7 @@ function trimBy(
   keep: TrimKeep | "both",
 ): Shape {
   if (tool instanceof Shape) {
-    return new Shape(([child, cutter]) => ({ op: "trim", child, tool: cutter, keep }), [shape, tool]);
+    return Shape.keepingAnchors(new Shape(([child, cutter]) => ({ op: "trim", child, tool: cutter, keep }), [shape, tool]), shape);
   }
   const plane = (tool as { plane?: { point?: unknown; normal?: unknown } })?.plane;
   const triple = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === "number" && Number.isFinite(c));
@@ -6855,9 +7199,9 @@ function trimBy(
   }
   const [px, py, pz] = plane.point as number[];
   const [nx, ny, nz] = plane.normal as number[];
-  return new Shape(
-    ([child]) => ({ op: "trim", child, plane: { point: { x: px, y: py, z: pz }, normal: { x: nx, y: ny, z: nz } }, keep }),
-    [shape],
+  return Shape.keepingAnchors(
+    new Shape(([child]) => ({ op: "trim", child, plane: { point: { x: px, y: py, z: pz }, normal: { x: nx, y: ny, z: nz } }, keep }), [shape]),
+    shape,
   );
 }
 
@@ -7102,14 +7446,14 @@ export function union(...args: (Shape | BoolOptions)[]): Shape {
     shapes,
   );
   // A blend pushes the surface out near its seams, so a blended union's size is not its parts'.
-  return opts.blend ? joined : Shape.joined(joined, shapes);
+  return opts.blend ? Shape.mergingAnchors(joined, shapes) : Shape.joined(joined, shapes);
 }
 
 /** Keep only the volume every one of these shapes occupies. */
 export function intersect(...args: (Shape | BoolOptions)[]): Shape {
   const { shapes, opts } = split(args);
-  return new Shape(
-    (children) => ({ op: "intersection", children, blend: opts.blend ?? 0 }),
+  return Shape.mergingAnchors(
+    new Shape((children) => ({ op: "intersection", children, blend: opts.blend ?? 0 }), shapes),
     shapes,
   );
 }

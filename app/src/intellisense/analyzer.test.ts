@@ -332,3 +332,31 @@ describe("a frame's way back, in the editor", () => {
     expect(world.map((problem) => problem.message).join("\n")).toContain("No overload matches");
   });
 });
+
+describe("anchors, in the editor", () => {
+  test("anchor, anchors and mate are offered on a shape", () => {
+    const source = "const board = box(21, 51, 1);\nboard.";
+    analyzer.setPart(source);
+    const labels = analyzer.completions(source.length).map((entry) => entry.label);
+    for (const name of ["anchor", "anchors", "mate"]) expect(labels).toContain(name);
+  });
+
+  test("declaring returns the shape, reading returns a frame, and an import's anchor is a frame", () => {
+    const source = [
+      "const pcb = box(21, 51, 1);",
+      'const board = pcb.anchor("usb", pcb.face("-y")).at(0, 0, 3);',
+      'const mouth = board.anchor("usb");',
+      'const plug = box(8, 20, 2).anchor("tip", frame()).mate(frame(), mouth.at(0, 0, 0.2));',
+      'const fromPart = importPart("boards/pico").anchor("usb");',
+      "return union(board, plug, box(1, 1, 1).in(fromPart), box(1, 1, 1).in(Object.values(board.anchors())[0]));",
+    ].join("\n");
+    expect(problemsFor(source).map((problem) => problem.message)).toEqual([]);
+  });
+
+  test("a frame read off a shape is not a shape, and a name is not a frame to mate", () => {
+    const read = problemsFor('const b = box(1, 1, 1).anchor("a", frame());\nreturn b.anchor("a").fillet(1, ">Z");');
+    expect(read.map((problem) => problem.message).join("\n")).toContain("does not exist on type 'Frame'");
+    const named = problemsFor('const b = box(1, 1, 1).anchor("a", frame());\nreturn b.mate("a", frame());');
+    expect(named.map((problem) => problem.message).join("\n")).toContain("not assignable");
+  });
+});
