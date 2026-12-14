@@ -320,6 +320,7 @@ export function readAnchors(source: string): AnchorDeclared[] {
     const n = node as Node;
     const [name, frame] = n.type === "CallExpression" ? (n.arguments as Node[]) : [];
     if (
+      n.type === "CallExpression" &&
       n.callee?.type === "MemberExpression" &&
       !n.callee.computed &&
       n.callee.property?.name === "anchor" &&

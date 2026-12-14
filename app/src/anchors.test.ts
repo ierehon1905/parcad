@@ -97,7 +97,6 @@ describe("the carry table", () => {
       b.fillet(0.2, "|Z").expect({ count: 8 }),
       b.edges(">Z").chamfer(0.2),
       b.shell(0.4),
-      b.offset(0.1),
       b.teardropHoles(),
       b.bridgeHoles(),
     ];
@@ -130,9 +129,14 @@ describe("the carry table", () => {
   test("repeat numbers each copy's anchors in the order of its points", () => {
     const post = cylinder(2.5, 6).at(0, 0, 3).anchor("top", frame(0, 0, 6));
     const posts = repeat(post, [[0, 0], [10, 0], [10, 20, 4]]);
-    frameIs(posts.anchor("top1"), [10, 0, 6], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
-    frameIs(posts.anchor("top2"), [10, 20, 10], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
-    expect(() => posts.anchor("top")).toThrow('this shape has no anchor "top"; its anchors are "top0", "top1" and "top2".');
+    frameIs(posts.anchor("top-1"), [10, 0, 6], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
+    frameIs(posts.anchor("top-2"), [10, 20, 10], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
+    expect(() => posts.anchor("top")).toThrow('this shape has no anchor "top"; its anchors are "top-0", "top-1" and "top-2".');
+    // A dash between name and number: "a" and "a1" over twelve copies are twenty-four names, none twice.
+    const pair = box(1, 1, 1).anchor("a", frame()).anchor("a1", frame(0, 0, 1));
+    const twelve = repeat(pair, Array.from({ length: 12 }, (_, i) => [3 * i, 0, 0] as [number, number, number]));
+    expect(Object.keys(twelve.anchors()).length).toBe(24);
+    frameIs(twelve.anchor("a1-10"), [30, 0, 1], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
     // The same shape twice in a union is one anchor.
     frameIs(union(post, post).anchor("top"), [0, 0, 6], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
   });
@@ -141,11 +145,30 @@ describe("the carry table", () => {
     expect(() => extrude([[0, 0], [10, 0], [0, 10]], 5).anchor("usb")).toThrow('this shape has no anchors, so none is called "usb"');
   });
 
+  test("offset and thicken move the surfaces a frame was declared on, so they drop it and say so", () => {
+    expect(() => devBoard().offset(0.1).anchor("usb")).toThrow(
+      "offset carries no anchors: it moves every surface by its distance, so a frame on a face would be left that far off it",
+    );
+  });
+
   test("an op that makes a new shape from this one drops them, and the read names it", () => {
     const [under] = devBoard().splitAt(0.5);
     expect(() => under.anchor("usb")).toThrow('"usb" is an anchor of a shape that splitAt made this one from, and splitAt carries no anchors');
     const [left] = union(box(5, 5, 5).at(-10, 0, 0), box(5, 5, 5).at(10, 0, 0)).anchor("a", frame()).pieces(2);
     expect(() => left.anchor("a")).toThrow("Read it before the pieces, or declare it again on what pieces returns");
+  });
+});
+
+describe("names an object already has", () => {
+  test("constructor, toString and valueOf are names like any other, through a union and anchors()", () => {
+    const left = box(4, 4, 4).anchor("constructor", frame(0, 0, 2)).anchor("toString", frame(1, 0, 2));
+    const both = union(left, box(4, 4, 4).at(10, 0, 0).anchor("valueOf", frame(10, 0, 2)));
+    frameIs(both.anchor("constructor"), [0, 0, 2], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
+    expect(Object.keys(both.anchors()).sort()).toEqual(["constructor", "toString", "valueOf"]);
+    const api = dsl as unknown as Record<string, unknown>;
+    dsl.__parcadReadPartsWith(() => 'return { left: box(4, 4, 4).anchor("toString", frame()), right: box(4, 4, 4).at(9, 0, 0).anchor("valueOf", frame(9, 0, 0)) };', api);
+    const imported = dsl.importPart("kit") as unknown as { anchors(): Record<string, Frame> };
+    expect(Object.keys(imported.anchors()).sort()).toEqual(["toString", "valueOf"]);
   });
 });
 
@@ -308,8 +331,12 @@ describe("a frame as a motion's axis", () => {
   test("a turns check and a joint take a hinge an anchor names: its z through its origin", () => {
     const doc = dsl.build({ base, lid, checks: [{ turns: { body: "lid", about: hinge, degrees: [0, 110] }, clearOf: ["base"], atLeast: 0.2 }] });
     const turns = (doc.checks?.[0] as { turns: { about: unknown; at: number[] } }).turns;
-    // An axis that is exactly one keeps its word, so the check reads "about x".
+    // An axis that is one, within rounding, keeps its word, so the check reads "about x".
     expect(turns.about).toBe("x");
+    const turned = frame().facing("+z").turn(90).tilt(90, "+y");
+    expect(turned.z[1]).not.toBe(0);
+    const round = dsl.build({ base, lid, checks: [{ turns: { body: "lid", about: turned, degrees: [0, 9] }, clearOf: ["base"] }] });
+    expect((round.checks?.[0] as { turns: { about: unknown } }).turns.about).toBe("-x");
     near(turns.at as V, [0, 30, 20]);
     const tilted = dsl.build({ base, lid, checks: [{ turns: { body: "lid", about: hinge.tilt(30, "+y"), degrees: [0, 9] }, clearOf: ["base"] }] });
     expect(Array.isArray((tilted.checks?.[0] as { turns: { about: unknown } }).turns.about)).toBe(true);

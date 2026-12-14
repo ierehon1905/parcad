@@ -172,6 +172,10 @@ describe("readAnchors", () => {
     ]);
   });
 
+  test("a new expression with the same shape is no declaration, and no error", () => {
+    expect(readAnchors('const s = new a.anchor("n", f);\nboard.anchor("usb", f);')).toEqual([{ name: "usb", line: 2 }]);
+  });
+
   test("a file that does not parse names none", () => {
     expect(readAnchors("const = ;")).toEqual([]);
   });

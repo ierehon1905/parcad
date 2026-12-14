@@ -223,21 +223,22 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   `plug.mate(board, "usb")` mates the anchors both name. Held in the shape's
   own coordinates, an anchor follows every move, `in` and `mate`, and comes
   through `importPart` with nothing in its path; a multi-body import's
-  object reads one off whichever body has it. A cut, a treatment, `shell`,
-  `offset`, `thicken` and the print tricks keep the base's, never a
-  cutter's; a union merges them by name and refuses a name two parts share
-  only when it is read, naming each copy; `repeat` numbers its copies'
-  (`top0`, `top1`); any other op drops them and a read names it. A `turns`
-  or `slides` check, and a mechanism's joint, take a frame for its axis:
-  `about: hinge`. The graph carries each anchor where its body is returned,
-  and the reply measures it: `off_surface_mm`, 0 on its body's surface, with
-  `in: "air"` or `"material"` off it, and on the surface `z_points`, out of
-  the body or into it, which no tool measures. `read_project` lists the
-  names a part writes out. Read against BOSL2, build123d, CadQuery, Onshape,
-  Fusion, SolidWorks, FreeCAD Assembly4 and KCL at their sources; the name
-  match (SolidWorks), numbered pattern names (build123d) and motion about a
-  joint frame (Fusion, build123d) were taken from them, and opposed z
-  (BOSL2, CadQuery's Axis default) kept over coinciding frames (build123d,
+  object reads one off whichever body has it. A cut, a treatment, `shell`
+  and the print tricks keep the base's, never a cutter's; a union merges
+  them by name and refuses a name two parts share only when it is read,
+  naming each copy; `repeat` numbers its copies' (`top-0`, `top-1`); any
+  other op drops them, `offset` and `thicken` because they move the surfaces
+  a frame was declared on, and a read names it. A `turns` or `slides` check,
+  and a mechanism's joint, take a frame for its axis: `about: hinge`. The
+  graph carries each anchor where its body is returned, and the reply
+  measures it: `off_surface_mm`, 0 on its body's surface, with `in: "air"`
+  or `"material"` off it, and on the surface `z_points`, out of the body or
+  into it, which no tool measures. `read_project` lists the names a part
+  writes out. Read against BOSL2, build123d, CadQuery, Onshape, Fusion,
+  SolidWorks, FreeCAD Assembly4 and KCL at their sources; the name match
+  (SolidWorks), numbered pattern names (build123d) and motion about a joint
+  frame (Fusion, build123d) were taken from them, and opposed z (BOSL2,
+  CadQuery's Axis default) kept over coinciding frames (build123d,
   Assembly4). `templates/dev-board` names its USB mouth and mounting holes,
   and `examples/board-case.js` places a case's standoffs, pilots and port on
   them alone: `anchor-imported-board` holds it to its closed form (11157.989

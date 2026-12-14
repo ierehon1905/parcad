@@ -824,7 +824,7 @@ function withBodyAnchors(part: string, object: Record<string, unknown>): void {
     const all: Record<string, Frame> = {};
     for (const [, body] of bodies()) {
       for (const n of Shape.anchorNamesOf(body)) {
-        if (n in all) continue;
+        if (Object.prototype.hasOwnProperty.call(all, n)) continue;
         try {
           all[n] = anchor(n);
         } catch (e) {
@@ -1791,7 +1791,7 @@ function mergedAnchors(sets: (Anchors | undefined)[]): Anchors | undefined {
   const merged: Anchors = {};
   for (const set of sets) {
     for (const [name, copies] of Object.entries(set ?? {})) {
-      const kept = (merged[name] ??= []);
+      const kept = Object.prototype.hasOwnProperty.call(merged, name) ? merged[name] : (merged[name] = []);
       for (const copy of copies) {
         if (!kept.some((k) => same(k.origin, copy.origin) && same(k.x, copy.x) && same(k.z, copy.z))) kept.push(copy);
       }
@@ -1814,7 +1814,7 @@ const ANCHOR_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 /** The graph ops that carry their base's anchors, or every operand's: the allow-list {@link Shape.anchor} names. */
 const CARRYING_OPS = [
   "translate", "rotate", "mirror", "scale", "union", "intersection", "difference", "fillet", "chamfer",
-  "shell", "offset", "thicken", "trim", "bridge_holes", "teardrop_holes",
+  "shell", "trim", "bridge_holes", "teardrop_holes",
 ];
 
 /** The script's word for a graph op that makes a new shape from others and so carries no anchors. */
@@ -1824,6 +1824,14 @@ const DROPPING_OPS: Record<string, string> = {
   patch: "patch",
   stitch: "stitchSurfaces",
   offset_surface: "offsetSurface",
+  offset: "offset",
+  thicken: "thicken",
+};
+
+/** Why an op that moves the surfaces themselves carries no anchors: a frame on a face would be left off it. */
+const MOVES_SURFACES: Record<string, string> = {
+  offset: "it moves every surface by its distance, so a frame on a face would be left that far off it",
+  thicken: "it grows the surface into a solid, so a frame on the surface would be left inside it",
 };
 
 /** `names`, the nearest to `wanted` first. */
@@ -2960,7 +2968,8 @@ export class Shape {
    * An anchor is the script's statement of a place, kept in the shape's own
    * coordinates, so it is exact through moves and through ops that leave
    * every position where it was; an op that makes a new shape from others
-   * (`splitAt`, `pieces`, a patch) carries none, and a read names it;
+   * (`splitAt`, `pieces`, a patch) or moves its surfaces (`offset`,
+   * `thicken`) carries none, and a read names it;
    * `repeat` numbers its copies' anchors. The reply measures each anchor on
    * the built part: `anchors` gives its origin, its z, `off_surface_mm`, 0 on
    * the surface, and there `z_points`, out of the body or into it. BOSL2,
@@ -3030,10 +3039,10 @@ export class Shape {
     return all;
   }
 
-  /** @internal `copy`'s anchors renamed with `index` after each name, for the copies of a pattern. */
+  /** @internal `copy`'s anchors renamed `name-index`, for the copies of a pattern: the dash keeps "a" and "a1" from numbering into one name. */
   static numberingAnchors(copy: Shape, index: number): Shape {
     const anchors = copy.site.anchors;
-    if (anchors) copy.site = { ...copy.site, anchors: Object.fromEntries(Object.entries(anchors).map(([name, copies]) => [`${name}${index}`, copies])) };
+    if (anchors) copy.site = { ...copy.site, anchors: Object.fromEntries(Object.entries(anchors).map(([name, copies]) => [`${name}-${index}`, copies])) };
     return copy;
   }
 
@@ -3113,9 +3122,10 @@ export class Shape {
     // An op that carries anchors lost none: the name was renamed there, as repeat numbers its copies'.
     if (CARRYING_OPS.includes(op)) return undefined;
     const method = DROPPING_OPS[op] ?? op;
+    const why = MOVES_SURFACES[op] ?? "what it makes is a new shape, and where the anchor should be on it is not known";
     return (
-      `"${name}" is an anchor of a shape that ${method} made this one from, and ${method} carries no anchors: what it makes is a new shape, and where the anchor ` +
-      `should be on it is not known. Read it before the ${method}, or declare it again on what ${method} returns.`
+      `"${name}" is an anchor of a shape that ${method} made this one from, and ${method} carries no anchors: ${why}. ` +
+      `Read it before the ${method}, or declare it again on what ${method} returns.`
     );
   }
 
@@ -3223,7 +3233,7 @@ export class Shape {
    */
   offset(distance: number): Shape {
     requireSizes(".offset", "offset takes one distance in mm, positive to grow and negative to shrink: .offset(0.5)", [distance], "any");
-    return Shape.keepingAnchors(new Shape(([child]) => ({ op: "offset", child, distance }), [this]), this);
+    return new Shape(([child]) => ({ op: "offset", child, distance }), [this]);
   }
 
   /**
@@ -3519,10 +3529,7 @@ export class Shape {
     if (!["both", "out", "in"].includes(side)) {
       throw new Error(`thicken's side is "both", "out" or "in"; got ${JSON.stringify(side)}`);
     }
-    return Shape.keepingAnchors(
-      new Shape(([child]) => ({ op: "thicken", child, thickness, ...(side !== "both" ? { side } : {}) }), [this]),
-      this,
-    );
+    return new Shape(([child]) => ({ op: "thicken", child, thickness, ...(side !== "both" ? { side } : {}) }), [this]);
   }
 
   /**
@@ -7502,7 +7509,7 @@ export function intersect(...args: (Shape | BoolOptions)[]): Shape {
 
 /**
  * Copies of `shape` at every point, unioned together. Each copy's anchors
- * are numbered in the order of `points`: `"top"` is `"top0"`, `"top1"`, ….
+ * are numbered in the order of `points`: `"top"` is `"top-0"`, `"top-1"`, ….
  */
 export function repeat(shape: Shape, points: [number, number, number?][]): Shape {
   return union(...points.map(([x, y, z], index) => Shape.numberingAnchors(shape.at(x, y, z ?? 0), index)));
@@ -9085,10 +9092,10 @@ function motionsThroughFrames(holder: unknown, where: string): unknown {
   return read;
 }
 
-/** A direction as the axis word it is exactly, so a check reads "about x", or else its numbers. */
+/** A direction as the axis word it is, within rounding, so a check reads "about x", or else its numbers. */
 function directionWord(v: V3): PrintAxis | [number, number, number] {
   const words: [PrintAxis, V3][] = [["x", [1, 0, 0]], ["-x", [-1, 0, 0]], ["y", [0, 1, 0]], ["-y", [0, -1, 0]], ["z", [0, 0, 1]], ["-z", [0, 0, -1]]];
-  return words.find(([, axis]) => axis.every((c, i) => c === v[i]))?.[0] ?? [v[0], v[1], v[2]];
+  return words.find(([, axis]) => axis.every((c, i) => Math.abs(c - v[i]) < 1e-9))?.[0] ?? [v[0], v[1], v[2]];
 }
 
 function describe(value: unknown): string {
