@@ -192,6 +192,8 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   the call from one `.printedUp()` gave it, so `print_check` names the call
   without it; and a transform after the call moves the point with the
   hole, which `print_check` measures but nothing refuses.
+### Since fixed: placing one shape against another
+
 - **a world point in a frame's own coordinates** — `frame.toLocal([x, y, z])`
   and its sibling `frame.toWorld([x, y, z])`, and `frame.reach(axis, { z })`
   for where a frame's own axis meets a world height: arithmetic in the
@@ -213,6 +215,34 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   and never takes it. Left: `toLocal(shape)`, the inverse of `shape.in(frame)`,
   waits for a part that needs it; a point turned about an axle in the plane
   is still `Math.cos`.
+- **anchors a part declares** — `shape.anchor(name, frame)` names a frame on
+  a shape in place, `shape.anchor(name)` reads it where the shape stands
+  now, `anchors()` lists them, and `mate(mine, target)` moves a shape so a
+  frame of its own lands on another, z axes opposed and x kept. Held in the
+  shape's own coordinates, an anchor follows every move, `in` and `mate`,
+  and comes through `importPart` with nothing in its path; a multi-body
+  import's object reads one off whichever body has it. A cut, a treatment,
+  `shell`, `offset`, `thicken` and the print tricks keep the base's, never a
+  cutter's; a union merges them by name and refuses a name two parts share
+  only when it is read, naming each copy; any other op drops them and a read
+  names it. The graph carries each where its body is returned, and the reply
+  measures it: `off_surface_mm`, 0 on its body's surface, with `in: "air"`
+  or `"material"` off it, which nothing before it measured. `read_project`
+  lists the names a part writes out. `templates/dev-board` names its USB
+  mouth and mounting holes, and `examples/board-case.js` places a case's
+  standoffs, pilots and port on them alone: `anchor-imported-board` holds it
+  to its closed form (11157.989 mm³, the port at y −3..8, z 5.6..11.6, each
+  mount 1.1 mm in air, the hole's radius), and `anchor-mate` a plug on a
+  tilted board's mouth touching over exactly 21.84 mm². In
+  `eval/field/cut-the-port-for-the-board.md`, a port cut for a board the
+  model did not write, Haiku grades 6/8 SOUND after against 0/8 before and
+  Sonnet 8/8 against 0/8, all 32 trials right either way: what moved is the
+  route, and Sonnet's 15 refused builds before (`face()` asked of the
+  imported union) became one build a trial. Left: an anchor on a face that
+  exists only after a union waits for frames read off built faces (tier 2);
+  a multi-body import placed as one unit, carrying its bodies' anchors,
+  waits for that assembly value; `read_project` lists only names written
+  out.
 
 ### Still missing
 
@@ -224,7 +254,6 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
 | **draft on a curved or re-entrant outline** | a moulded boss with rounded corners in one op | the drafted top is a half-plane inset, which only a convex polygon has; draft the polygon and fillet its vertical edges |
 | **variable-radius treatments** | a casting fillet that tapers | `Fillet` takes one scalar. A chamfer's legs may differ since 2026-12-05: `.chamfer(1.2, { face: "-z", other: 0.4 })`, or `angle` in place of `other`, with the face the distance lies on named by its outward normal or `{ on: tag }` and refused where an edge has no such face, or two |
 | **variants as data** | one part in several configurations (keys rocking or flat, a compact body, a sensor on or off the axis), each built and checked | today a variant is a flag in a module, and only the flags as saved are built: proving a rewrite meant copying the project once per variant with the flag rewritten. Named parameter sets the build, the checks and `evaluate_part` run through, one at a time, would make every variant a checked part |
-| **anchors a part declares** | a board's USB mouth, a motor's screw circle, a module's mounting hole, placed against by name | `face()` reads a primitive's faces and `.in()` anchors a box's sides; a part cannot publish its own named frames, so a neighbour recomputes them from the same parameters. `body.anchor("usbMouth")` beside `face()`, carried through `importPart`, is the shape of it |
 | **assembly: joints, mates, constraints** | a pillow block *and* its bearing, placed by a fit rather than by coordinates | the bodies exist (above) and the fit between them is measured; nothing yet *places* one against another — a solver, which is the wide reading of NEXT.md §2 |
 
 Deliberately absent and staying absent: anything that lets a part be
