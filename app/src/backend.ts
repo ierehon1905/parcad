@@ -695,6 +695,8 @@ export interface Session {
   revision: number;
   /** The viewer that made the change: a window's id, or "agent" over MCP. */
   origin: string;
+  /** Set when this is the project as the disk holds it, right after an open. */
+  from_disk?: boolean;
 }
 
 /**

@@ -3910,6 +3910,7 @@ mod tests {
             files: Default::default(),
             revision: 4,
             origin: session::AGENT_ORIGIN.into(),
+            from_disk: false,
         };
         let reply = serde_json::to_value(identified(session.clone(), Vec::new(), false)).unwrap();
         assert!(reply.get("script").is_none(), "{reply}");

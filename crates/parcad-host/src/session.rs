@@ -57,6 +57,11 @@ pub struct Session {
     /// [`AGENT_ORIGIN`] for an edit that arrived over MCP. A viewer ignores
     /// events carrying its own id.
     pub origin: String,
+    /// True when this revision is the project as the disk holds it, right after
+    /// an open; false after any edit. A window marks its tabs saved on it, even
+    /// when the project opened is the one it already shows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_disk: bool,
 }
 
 /// The origin an MCP edit carries. No window ever uses this id, so an agent's
@@ -86,6 +91,7 @@ impl Screen {
                 files: BTreeMap::new(),
                 revision: 0,
                 origin: String::new(),
+                from_disk: false,
             }),
             channel: broadcast::channel(64).0,
             viewers: Mutex::new(Vec::new()),
@@ -149,7 +155,7 @@ pub fn push_project(
     if base.is_some_and(|base| base < state.revision) && state.origin != origin {
         return state.clone();
     }
-    commit(&screen, &mut state, name, script, files, origin)
+    commit(&screen, &mut state, name, script, files, origin, false)
 }
 
 fn commit(
@@ -159,12 +165,14 @@ fn commit(
     script: String,
     files: BTreeMap<String, String>,
     origin: String,
+    from_disk: bool,
 ) -> Session {
     state.name = name;
     state.script = script;
     state.files = files;
     state.revision += 1;
     state.origin = origin;
+    state.from_disk = from_disk;
     // Nobody listening is fine — the desktop forwarder subscribes at startup,
     // but a headless test has no viewers and a push is still a push.
     let _ = screen.channel.send(state.clone());
@@ -180,7 +188,7 @@ pub fn open(name: &str, origin: &str) -> Result<Session, String> {
     let files = projects::modules(name)?;
     let screen = screen();
     let mut state = screen.state.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(commit(&screen, &mut state, Some(name.to_string()), script, files, origin.to_string()))
+    Ok(commit(&screen, &mut state, Some(name.to_string()), script, files, origin.to_string(), true))
 }
 
 /// Replace the open document's script — an ordinary edit, from a caller that
@@ -202,7 +210,7 @@ pub fn set_script(script: String, origin: &str) -> Result<Session, String> {
         );
     };
     let files = state.files.clone();
-    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string()))
+    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string(), false))
 }
 
 /// Replace the open project's script and every other file on screen at once:
@@ -213,7 +221,7 @@ pub fn set_project(script: String, files: BTreeMap<String, String>, origin: &str
     let Some(name) = state.name.clone() else {
         return Err("no project is open in the session yet. Call open_project first.".to_string());
     };
-    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string()))
+    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string(), false))
 }
 
 /// Replace one file of the open project on screen: `part.js` through
@@ -233,7 +241,7 @@ pub fn set_file(file: &str, text: String, origin: &str) -> Result<Session, Strin
     let script = state.script.clone();
     let mut files = state.files.clone();
     files.insert(file.to_string(), text);
-    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string()))
+    Ok(commit(&screen, &mut state, Some(name), script, files, origin.to_string(), false))
 }
 
 // ------------------------------------------------------------------ viewers
@@ -521,6 +529,24 @@ pub(crate) mod tests {
             assert_eq!(edited.name.as_deref(), Some("bracket"));
             assert_eq!(edited.origin, AGENT_ORIGIN);
             assert_eq!(edited.script, "return box(2,2,2);");
+        })
+    }
+
+    /// An agent opening the part a window already shows, after its files changed
+    /// on disk, left every tab marked unsaved: the window could not tell the
+    /// disk's text from an edit. An open says so; an edit after it does not.
+    #[test]
+    fn an_open_is_the_disk_s_text_and_an_edit_after_it_is_not() {
+        scoped(|| {
+            let name = format!("from-disk-{}", std::process::id());
+            projects::write(&name, "return box(1,1,1);").expect("a part to open");
+            let opened = open(&name, AGENT_ORIGIN).expect("it opens");
+            assert!(opened.from_disk, "{opened:?}");
+            assert_eq!(serde_json::to_value(&opened).unwrap()["from_disk"], true);
+            let edited = set_script("return box(2,2,2);".into(), AGENT_ORIGIN).unwrap();
+            assert!(!edited.from_disk, "an edit is not what the disk holds");
+            assert!(serde_json::to_value(&edited).unwrap().get("from_disk").is_none(), "false is left off the wire");
+            assert!(open(&name, AGENT_ORIGIN).unwrap().from_disk, "opening the same part again is from disk too");
         })
     }
 

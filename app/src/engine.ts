@@ -1314,6 +1314,11 @@ export function subscribeSession(): void {
     const files = session.files ?? {};
     if (opened) projectFiles.load(files);
     else if (!sameFiles(projectFiles.moduleTexts(), files)) projectFiles.applyRemote(files);
+    if (session.from_disk && !opened) {
+      // The part on screen opened again, from a disk that changed under it: what arrives is saved.
+      S.savedSource.value = session.script;
+      projectFiles.markSaved(files);
+    }
 
     const current = projectFiles.partText();
     if (current !== session.script && S.activeFile.peek() !== projectFiles.ENTRY) {
