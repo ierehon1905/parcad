@@ -12,7 +12,8 @@
 //! about a printer.
 
 use crate::perceive::Body;
-use crate::protocol::{Bridge, CutThin, FaceSummary, Overhang, OverhangFace, Split, Teardrop, Turned};
+use crate::protocol::{Bridge, CutThin, FaceSummary, Overhang, OverhangFace, Split, Teardrop, TeardropOn, Turned};
+use crate::teardrop::{Fate, Hole};
 use crate::stepped::outward;
 use glam::DVec3;
 use opencascade::mesh::Mesh;
@@ -357,7 +358,7 @@ pub fn overhang(
 
     let lying = |face: &FaceSummary| face.surface.kind == "cylinder" && face.surface.direction.is_some_and(|d| DVec3::from(d).dot(up).abs() <= 1e-9);
     let roofs = hits.iter().any(|hit| faces.get(hit.face).is_some_and(lying));
-    let teardrop = roofs.then(|| teardropped(body.shape, up, threshold_deg)).flatten();
+    let teardrop = roofs.then(|| teardropped(body.shape, &body.face_tags, up, threshold_deg)).flatten();
 
     Overhang {
         body: body.name.map(str::to_owned),
@@ -380,24 +381,58 @@ pub fn overhang(
     }
 }
 
+/// How many tags the teardrop offer measures one at a time: a cut and a mesh each.
+const TEARDROP_TAGS: usize = 4;
+
 /// The body with `.teardropHoles()` applied, pointed: what would face down,
-/// read off the solid that op builds. None where it finds no hole to point.
-fn teardropped(shape: &Shape, up: DVec3, threshold_deg: f64) -> Option<Teardrop> {
-    let drops = crate::teardrop::Teardrops::of(&crate::teardrop::holes(shape, up, false, &[]));
-    let tools: Vec<Shape> = drops.tools.into_iter().map(|(tool, _)| tool).collect();
-    if tools.is_empty() {
+/// read off the solid that op builds, and the same for `{ on }` naming each
+/// tag nearest a hole. None where it finds no hole to point. `tags` are each
+/// face's, nearest first.
+fn teardropped(shape: &Shape, tags: &[Vec<String>], up: DVec3, threshold_deg: f64) -> Option<Teardrop> {
+    let holes = crate::teardrop::holes(shape, up, false, tags);
+    let pointed: Vec<&Hole> = holes.iter().filter(|hole| matches!(hole.fate, Fate::Pointed { .. })).collect();
+    if pointed.is_empty() {
         return None;
     }
-    let holes = tools.len();
-    // Fused, then one cut: a compound of tools that cross, as two galleries' do, cuts two solids.
-    let (first, rest) = tools.split_first()?;
-    let tools = if rest.is_empty() { first.clone() } else { BooleanShape::fuse_all(first, rest).shape };
-    let pointed = shape.subtract(&tools).shape;
-    if !pointed.census().is_ok_and(|census| census.solids == 1) {
-        return None;
+    let leaves = |chosen: &[&Hole]| -> Option<f64> {
+        let tools: Vec<Shape> = crate::teardrop::Teardrops::of(chosen.iter().copied()).tools.into_iter().map(|(tool, _)| tool).collect();
+        // Fused, then one cut: a compound of tools that cross, as two galleries' do, cuts two solids.
+        let (first, rest) = tools.split_first()?;
+        let tools = if rest.is_empty() { first.clone() } else { BooleanShape::fuse_all(first, rest).shape };
+        let pointed = shape.subtract(&tools).shape;
+        if !pointed.census().is_ok_and(|census| census.solids == 1) {
+            return None;
+        }
+        Some(facing_down(&pointed.mesh(), up, threshold_deg).0)
+    };
+    let unsupported_mm2 = leaves(&pointed)?;
+    let mut nearest: Vec<&str> = Vec::new();
+    for hole in &pointed {
+        if let Some(tag) = hole.tags.first().filter(|tag| !nearest.contains(&tag.as_str())) {
+            nearest.push(tag);
+        }
     }
-    let (unsupported_mm2, _, _) = facing_down(&pointed.mesh(), up, threshold_deg);
-    Some(Teardrop { holes, unsupported_mm2 })
+    let on = nearest
+        .iter()
+        .take(TEARDROP_TAGS)
+        .filter_map(|tag| {
+            let named: Vec<&Hole> = holes.iter().filter(|hole| hole.tags.iter().any(|t| t == tag)).collect();
+            // `{ on }` refuses a named hole it cannot point, so no figure is offered for it.
+            if named.iter().any(|hole| matches!(hole.fate, Fate::Thin { .. })) {
+                return None;
+            }
+            let named: Vec<&Hole> = named.into_iter().filter(|hole| matches!(hole.fate, Fate::Pointed { .. })).collect();
+            let left = if named.len() == pointed.len() { Some(unsupported_mm2) } else { leaves(&named) }?;
+            Some(TeardropOn { tag: tag.to_string(), holes: named.len(), unsupported_mm2: left })
+        })
+        .collect();
+    Some(Teardrop {
+        holes: pointed.len(),
+        unsupported_mm2,
+        on,
+        more_tags: nearest.len().saturating_sub(TEARDROP_TAGS),
+        untagged: pointed.iter().filter(|hole| hole.tags.is_empty()).count(),
+    })
 }
 
 /// A body cut at `level`: every solid on each side as it would print on its own bed, and the volume the cut lost.

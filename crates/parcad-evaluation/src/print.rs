@@ -110,29 +110,32 @@ fn is_zero(n: &usize) -> bool {
 }
 
 /// The call a print trick is written as, and what it does to the shape.
-fn trick_of(op: &Op) -> Option<(&'static str, &'static str)> {
-    match op {
-        Op::TeardropHoles { flat: true, .. } => Some((".teardropHoles({ flat: true })", "ending the roof of each round hole lying on its side on two 45° sides and a flat")),
-        Op::TeardropHoles { .. } => Some((".teardropHoles()", "pointing the roof of each round hole lying on its side")),
-        Op::BridgeHoles { .. } => Some((".bridgeHoles()", "stepping the roof over each hole in a ceiling")),
-        _ => None,
-    }
+fn trick_of(op: &Op) -> Option<(String, String)> {
+    let (deed, on) = match op {
+        Op::TeardropHoles { flat: true, on, .. } => ("ending the roof of each round hole lying on its side{on} on two 45° sides and a flat", on),
+        Op::TeardropHoles { on, .. } => ("pointing the roof of each round hole lying on its side{on}", on),
+        Op::BridgeHoles { on, .. } => ("stepping the roof over each hole in a ceiling{on}", on),
+        _ => return None,
+    };
+    let quoted: Vec<String> = on.iter().map(|tag| format!("{tag:?}")).collect();
+    let named = if quoted.is_empty() { String::new() } else { format!(" that {} names", quoted.join(" or ")) };
+    Some((op.print_trick_call()?, deed.replace("{on}", &named)))
 }
 
 /// Every print trick of `doc` that left faces on the built part, by body and
 /// call. A face is a trick's when the trick is its first maker
 /// (`FaceSummary::made_by`): it was cut by the op, not carried from the drawing.
 pub fn tricks(doc: &Doc, faces: &[FaceSummary]) -> Vec<PrintFinding> {
-    let mut made: std::collections::BTreeMap<(Option<&str>, &'static str), (&'static str, Vec<u32>, f64)> = std::collections::BTreeMap::new();
+    let mut made: std::collections::BTreeMap<(Option<&str>, String), (String, Vec<u32>, f64)> = std::collections::BTreeMap::new();
     for (number, face) in faces.iter().enumerate() {
         let makers = face.made_by.iter().filter_map(|chain| doc.nodes.get(*chain.first()? as usize)).filter_map(|node| trick_of(&node.op));
         // A face two tricks made is each one's, once.
-        let mut seen: Vec<&'static str> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
         for (call, deed) in makers {
             if seen.contains(&call) {
                 continue;
             }
-            seen.push(call);
+            seen.push(call.clone());
             let entry = made.entry((face.body.as_deref(), call)).or_insert((deed, Vec::new(), 0.0));
             entry.1.push(number as u32);
             entry.2 += face.area_mm2;
@@ -281,11 +284,60 @@ struct SplitReport {
     skin: Option<(f64, [f64; 3])>,
 }
 
-/// The body with `.teardropHoles()` applied, and what it leaves facing down.
+/// The body with `.teardropHoles()` applied, and what it leaves facing down;
+/// the same with `{ on }` naming each tag, and the holes no tag names.
 #[derive(Debug, Clone)]
 struct TeardropReport {
     holes: usize,
     unsupported_mm2: f64,
+    on: Vec<(String, usize, f64)>,
+    more_tags: usize,
+    untagged: usize,
+}
+
+impl TeardropReport {
+    /// The teardrop as a way to offer, each variant that leaves less than
+    /// `now` facing down: every hole, or the holes of one tag when they are
+    /// not all of them.
+    fn offer(&self, now: f64) -> Option<String> {
+        let leaves = |mm2: f64| if mm2 > 0.0 { format!("{mm2} mm²") } else { "nothing".to_string() };
+        let one_tag = matches!(self.on.as_slice(), [(_, holes, _)] if *holes == self.holes) && self.untagged == 0;
+        if self.on.is_empty() || one_tag {
+            if self.unsupported_mm2 >= now {
+                return None;
+            }
+            let call = match self.on.first().filter(|_| one_tag) {
+                Some((tag, _, _)) => format!(".teardropHoles({{ on: {tag:?} }})"),
+                None => ".teardropHoles()".to_string(),
+            };
+            let untagged = if self.untagged > 1 { " (they have no tag: tag a hole's cutter to point that hole alone)" } else { "" };
+            return Some(format!(
+                "point the roof of the {} round hole{} lying on {} side: {call} leaves {} facing down{untagged}",
+                self.holes,
+                if self.holes == 1 { "" } else { "s" },
+                if self.holes == 1 { "its" } else { "their" },
+                leaves(self.unsupported_mm2),
+            ));
+        }
+        let mut variants: Vec<String> = self
+            .on
+            .iter()
+            .filter(|(_, _, left)| *left < now)
+            .map(|(tag, holes, left)| format!(".teardropHoles({{ on: {tag:?} }}) points {holes} and leaves {}", leaves(*left)))
+            .collect();
+        if self.unsupported_mm2 < now {
+            variants.push(format!(".teardropHoles() points all {} and leaves {}", self.holes, leaves(self.unsupported_mm2)));
+        }
+        let last = variants.pop()?;
+        let listed = if variants.is_empty() { last } else { format!("{}, and {last}", variants.join(", ")) };
+        let more = if self.more_tags > 0 { format!("; {} more tag{} not measured", self.more_tags, if self.more_tags == 1 { "" } else { "s" }) } else { String::new() };
+        let untagged = match self.untagged {
+            0 => String::new(),
+            1 => "; 1 has no tag: tag its cutter to point it alone".to_string(),
+            n => format!("; {n} have no tag: tag a hole's cutter to point that hole alone"),
+        };
+        Some(format!("point the roofs of the round holes lying on their side, by the tags on their cutters: {listed} facing down{more}{untagged}"))
+    }
 }
 
 fn round_tenth(v: f64) -> f64 {
@@ -366,7 +418,13 @@ impl BodyPrint {
                 knife_at: split.knife.as_ref().map(|knife| knife.at.map(round_mm)),
                 skin: split.skin.as_ref().map(|skin| (round_mm(skin.thickness_mm), skin.at.map(round_mm))),
             }),
-            teardrop: o.teardrop.as_ref().map(|t| TeardropReport { holes: t.holes, unsupported_mm2: round_tenth(t.unsupported_mm2) }),
+            teardrop: o.teardrop.as_ref().map(|t| TeardropReport {
+                holes: t.holes,
+                unsupported_mm2: round_tenth(t.unsupported_mm2),
+                on: t.on.iter().map(|on| (on.tag.clone(), on.holes, round_tenth(on.unsupported_mm2))).collect(),
+                more_tags: t.more_tags,
+                untagged: t.untagged,
+            }),
             down_faces: o.down_faces.clone(),
             support_mm3: o.support_mm3.map(round_mm),
             sampled: o.sampled,
@@ -482,15 +540,7 @@ impl BodyPrint {
                 format!("step the roof over its holes: .bridgeHoles() leaves {leaves} of that ceiling hanging")
             });
         // Measured on the solid .teardropHoles() builds, like the turn.
-        let teardrop = self.teardrop.as_ref().filter(|t| t.unsupported_mm2 < self.unsupported_mm2).map(|t| {
-            let leaves = if t.unsupported_mm2 > 0.0 { format!("{} mm²", t.unsupported_mm2) } else { "nothing".to_string() };
-            format!(
-                "point the roof of the {} round hole{} lying on {} side: .teardropHoles() leaves {leaves} facing down",
-                t.holes,
-                if t.holes == 1 { "" } else { "s" },
-                if t.holes == 1 { "its" } else { "their" },
-            )
-        });
+        let teardrop = self.teardrop.as_ref().and_then(|t| t.offer(self.unsupported_mm2));
         // A turn that leaves nothing changes no geometry, so it is read before a trick that does.
         let free_turn = self.turned.as_ref().is_some_and(|t| t.unsupported_mm2 <= 0.0);
         let measured = if free_turn { [turn, step, teardrop] } else { [step, teardrop, turn] };
@@ -1775,17 +1825,66 @@ mod tests {
         let pin = |teardrop: Option<Teardrop>| Overhang { unsupported_mm2: 70.7, face_count: 1, faces: vec![roof.clone()], teardrop, sampled: true, ..as_drawn() };
         let flag = |o: Overhang| judge(&part, OverhangAngle::DEFAULT, &[o], &[], &mut sweep_of(Vec::new())).unwrap().unwrap().flagged[0].clone();
 
-        let offered = flag(pin(Some(Teardrop { holes: 1, unsupported_mm2: 0.0 })));
+        let offered = flag(pin(Some(Teardrop { holes: 1, unsupported_mm2: 0.0, ..Default::default() })));
         assert!(offered.what.starts_with("`pin` leans 0.4° from the bed over 70.7 mm², 9.6 mm up, sampled; "), "{}", offered.what);
         assert!(
             offered.fix.contains("not guessed: point the roof of the 1 round hole lying on its side: .teardropHoles() leaves nothing facing down; or split it where it overhangs"),
             "{}",
             offered.fix
         );
-        let some = flag(pin(Some(Teardrop { holes: 2, unsupported_mm2: 60.0 })));
+        let some = flag(pin(Some(Teardrop { holes: 2, unsupported_mm2: 60.0, ..Default::default() })));
         assert!(some.fix.contains("point the roof of the 2 round holes lying on their side: .teardropHoles() leaves 60 mm² facing down; or"), "{}", some.fix);
-        let worse = flag(pin(Some(Teardrop { holes: 1, unsupported_mm2: 72.0 })));
+        let worse = flag(pin(Some(Teardrop { holes: 1, unsupported_mm2: 72.0, ..Default::default() })));
         assert!(!worse.fix.contains("teardropHoles"), "leaves more than the 70.7 now: {}", worse.fix);
+    }
+
+    /// Holes with tags are offered one tag at a time, each measured, beside
+    /// every hole; one tag on every hole is that tag's call alone, and holes
+    /// with no tag are told how to get one.
+    #[test]
+    fn the_teardrop_is_offered_by_the_tags_on_the_holes() {
+        use parcad_occt::protocol::{OverhangFace, Teardrop, TeardropOn};
+        let mut part = snapshot();
+        part.collisions.clear();
+        let roof = OverhangFace { tag: Some("seat".into()), tags: vec!["seat".into()], surface: "cylinder".into(), angle_deg: 0.0, exact: false, area_mm2: 46.1, at: [0.0, 8.0, 5.9], span_mm: 14.0, height_mm: 5.5 };
+        let keel = |teardrop: Teardrop| Overhang { unsupported_mm2: 141.7, face_count: 3, faces: vec![roof.clone()], teardrop: Some(teardrop), sampled: true, ..as_drawn() };
+        let flag = |o: Overhang| judge(&part, OverhangAngle::DEFAULT, &[o], &[], &mut sweep_of(Vec::new())).unwrap().unwrap().flagged[0].clone();
+        let on = |tag: &str, holes: usize, unsupported_mm2: f64| TeardropOn { tag: tag.into(), holes, unsupported_mm2 };
+
+        let by_tag = flag(keel(Teardrop { holes: 3, unsupported_mm2: 0.0, on: vec![on("axle_bore", 1, 92.29), on("seat", 2, 49.44)], ..Default::default() }));
+        assert!(
+            by_tag.fix.contains(
+                r#"point the roofs of the round holes lying on their side, by the tags on their cutters: .teardropHoles({ on: "axle_bore" }) points 1 and leaves 92.3 mm², .teardropHoles({ on: "seat" }) points 2 and leaves 49.4 mm², and .teardropHoles() points all 3 and leaves nothing facing down; or"#
+            ),
+            "{}",
+            by_tag.fix
+        );
+        let one_tag = flag(keel(Teardrop { holes: 2, unsupported_mm2: 0.0, on: vec![on("seat", 2, 0.0)], ..Default::default() }));
+        assert!(one_tag.fix.contains(r#"point the roof of the 2 round holes lying on their side: .teardropHoles({ on: "seat" }) leaves nothing facing down; or"#), "{}", one_tag.fix);
+        let bare = flag(keel(Teardrop { holes: 2, unsupported_mm2: 0.0, untagged: 2, ..Default::default() }));
+        assert!(bare.fix.contains(".teardropHoles() leaves nothing facing down (they have no tag: tag a hole's cutter to point that hole alone); or"), "{}", bare.fix);
+        let some_bare = flag(keel(Teardrop { holes: 3, unsupported_mm2: 0.0, on: vec![on("axle_bore", 1, 92.29)], untagged: 2, more_tags: 0 }));
+        assert!(some_bare.fix.contains(r#"points 1 and leaves 92.3 mm², and .teardropHoles() points all 3 and leaves nothing facing down; 2 have no tag: tag a hole's cutter to point that hole alone; or"#), "{}", some_bare.fix);
+    }
+
+    /// A trick with `on` is named as it is written, and so is what it does.
+    #[test]
+    fn a_print_trick_with_on_is_named_as_written() {
+        let doc: Doc = serde_json::from_str(
+            r#"{"units":"mm","root":1,"nodes":[
+                {"op":"cuboid","size":{"x":20,"y":12,"z":16}},
+                {"op":"teardrop_holes","child":0,"on":["axle_bore"]}]}"#,
+        )
+        .unwrap();
+        let face: FaceSummary = serde_json::from_value(serde_json::json!({
+            "area_mm2": 31.5, "centroid": [0.0, 0.0, 0.0], "adjacent": [], "surface": { "kind": "plane" }, "made_by": [[1]],
+        }))
+        .unwrap();
+        let found = tricks(&doc, &[face.clone(), face]);
+        assert_eq!(
+            found[0].what,
+            r#"the part carries a print trick: .teardropHoles({ on: "axle_bore" }) made 2 faces, 63 mm² of surface, that the part as drawn does not have, pointing the roof of each round hole lying on its side that "axle_bore" names"#
+        );
     }
 
     /// Plywood is not a print. A board cut from a sheet keeps its 45° bevel

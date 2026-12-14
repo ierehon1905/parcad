@@ -836,6 +836,10 @@ pub struct OverhangExpect {
     /// (`.teardropHoles()`); absent where none is offered. Held where recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teardrop_mm2: Option<f64>,
+    /// The same with `.teardropHoles({ on })` naming one tag, by tag. Opt-in
+    /// per case like `tags`: `--update` refreshes it only where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teardrop_on: Option<BTreeMap<String, f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_mm3: Option<f64>,
 }
@@ -858,6 +862,7 @@ impl From<&parcad_occt::protocol::Overhang> for OverhangExpect {
             split_pieces: o.split.as_ref().map(|split| split.under + split.over),
             split_joint_mm2: o.split.as_ref().map(|split| split.joint_mm2),
             teardrop_mm2: o.teardrop.as_ref().map(|t| t.unsupported_mm2),
+            teardrop_on: o.teardrop.as_ref().map(|t| t.on.iter().map(|on| (on.tag.clone(), on.unsupported_mm2)).collect()),
             support_mm3: o.support_mm3,
         }
     }
@@ -1701,6 +1706,18 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
                 (Some(want), None) => out.push(Mismatch { field: format!("overhang.{body}.teardrop_mm2"), detail: format!("expected {want}, and no teardrop is offered") }),
                 (None, _) => {}
             }
+            if let Some(want) = &w.teardrop_on {
+                let got = g.teardrop_on.clone().unwrap_or_default();
+                for (tag, want) in want {
+                    match got.get(tag) {
+                        Some(got) => pct_check(&mut out, &format!("overhang.{body}.teardrop_on.{tag}"), *want, *got, tol.volume_pct),
+                        None => out.push(Mismatch { field: format!("overhang.{body}.teardrop_on.{tag}"), detail: format!("expected {want}, and no teardrop is offered on {tag:?}") }),
+                    }
+                }
+                for tag in got.keys().filter(|tag| !want.contains_key(*tag)) {
+                    out.push(Mismatch { field: format!("overhang.{body}.teardrop_on.{tag}"), detail: "a teardrop on this tag is offered and the case records none".into() });
+                }
+            }
             match (w.support_mm3, g.support_mm3) {
                 (Some(want), Some(got)) => pct_check(&mut out, &format!("overhang.{body}.support_mm3"), want, got, tol.volume_pct),
                 (None, None) => {}
@@ -1865,6 +1882,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
             .map(|(key, c)| (key.clone(), CollisionExpect { target: c.target.clone(), removed_mm3: round3(c.removed_mm3) }))
             .collect()
     });
+    let opted_on: Vec<String> = expect.overhang.iter().flatten().filter(|(_, o)| o.teardrop_on.is_some()).map(|(body, _)| body.clone()).collect();
     expect.overhang = observed
         .overhang
         .values()
@@ -1888,6 +1906,11 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                             split_pieces: o.split_pieces,
                             split_joint_mm2: o.split_joint_mm2.map(round3),
                             teardrop_mm2: o.teardrop_mm2.map(round3),
+                            teardrop_on: o
+                                .teardrop_on
+                                .as_ref()
+                                .filter(|_| opted_on.contains(body))
+                                .map(|on| on.iter().map(|(tag, mm2)| (tag.clone(), round3(*mm2))).collect()),
                             support_mm3: o.support_mm3.map(round3),
                         },
                     )

@@ -882,12 +882,31 @@ pub struct Overhang {
 /// A body with the roof of every round hole on its side pointed
 /// (`Op::TeardropHoles`, pointed): what would face down then. Measured on
 /// the solid that op builds, by the same rule as the body as drawn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Teardrop {
     /// Holes pointed.
     pub holes: usize,
     /// What would face down under the threshold angle, mm²: the
     /// teardrops' sides lie on it and are not among it.
+    pub unsupported_mm2: f64,
+    /// The same with `{ on }` naming one tag, for each tag nearest a hole's
+    /// faces, in the order the holes are found: at most four.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<TeardropOn>,
+    /// Tags nearest a hole past the four measured.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more_tags: usize,
+    /// Holes with no tag, which no `on` can point alone.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub untagged: usize,
+}
+
+/// `.teardropHoles({ on: tag })` on a body: what would face down then.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TeardropOn {
+    pub tag: String,
+    /// Holes it points: every hole with a face carrying the tag.
+    pub holes: usize,
     pub unsupported_mm2: f64,
 }
 

@@ -516,6 +516,13 @@ mod tests {
         let (extents, _) = crate::perceive::tag_extents(&part, std::slice::from_ref(&body));
         let bore = extents.iter().find(|t| t.tag == "bore").expect("the bore keeps its tag");
         assert!((bore.max[2] - (12.0 + 2.25 * SQRT_2)).abs() < 1e-6 && bore.faces == 3, "{bore:?}");
+        // The offer names each tag, measured on the solid its own `on` would build.
+        let (_, as_drawn) = measured(&keel("", false).replace(r#"{"op":"teardrop_holes","child":8}"#, r#"{"op":"translate","child":8,"by":{"x":0,"y":0,"z":0}}"#), DVec3::Z);
+        let offered = as_drawn.teardrop.expect("the roofs are offered a teardrop");
+        assert_eq!((offered.holes, offered.untagged, offered.unsupported_mm2), (3, 0, 0.0), "{offered:?}");
+        let left = |tag: &str| offered.on.iter().find(|on| on.tag == tag).map(|on| (on.holes, on.unsupported_mm2));
+        assert!(left("bore").is_some_and(|(holes, mm2)| holes == 1 && (mm2 - after.unsupported_mm2).abs() < 1e-6), "{offered:?} against {after:?}");
+        assert!(left("seat").is_some_and(|(holes, _)| holes == 2), "{offered:?}");
     }
 
     /// With `on` naming the bore, the seats are round whether they are cut
