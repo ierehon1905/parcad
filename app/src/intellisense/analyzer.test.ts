@@ -287,3 +287,30 @@ describe("a module in a folder", () => {
     expect(fresh.diagnostics()).toEqual([]);
   }, 30_000);
 });
+
+describe("a frame's way back, in the editor", () => {
+  test("toLocal, toWorld and reach are offered on a frame", () => {
+    const source = 'const deck = frame(0, 0, 20).tilt(12, "-y");\ndeck.';
+    analyzer.setPart(source);
+    const labels = analyzer.completions(source.length).map((entry) => entry.label);
+    for (const name of ["toLocal", "toWorld", "reach"]) expect(labels).toContain(name);
+  });
+
+  test("a point comes back as a point, and a frame as numbers toWorld turns back", () => {
+    const source = [
+      'const deck = frame(0, 0, 20).tilt(12, "-y");',
+      "const [u, v, w] = deck.toLocal([10, -5, 33]);",
+      "const seat = deck.toLocal(box(1, 2, 3).frame());",
+      'const line = deck.reach("y", { z: 40 });',
+      "return box(1, 1, w).in(deck.toWorld(seat)).in(line).at(u, v, deck.toWorld([0, 0, 1])[2]);",
+    ].join("\n");
+    expect(problemsFor(source).map((problem) => problem.message)).toEqual([]);
+  });
+
+  test("local numbers are not a place, and an axis to reach along has no sign", () => {
+    const local = problemsFor("const deck = frame();\nreturn box(1, 1, 1).in(deck.toLocal(frame(1, 2, 3)));");
+    expect(local.map((problem) => problem.message).join("\n")).toContain("not assignable");
+    const signed = problemsFor('const deck = frame();\nreturn box(1, 1, 1).in(deck.reach("+y", { z: 4 }));');
+    expect(signed.map((problem) => problem.message).join("\n")).toContain("not assignable");
+  });
+});

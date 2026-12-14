@@ -1080,6 +1080,21 @@ mod tests {
         }
     }
 
+    /// An overloaded method is one entry carrying each form a caller may write,
+    /// and never the implementation's signature, which no caller can.
+    #[test]
+    fn an_overloaded_method_is_one_entry_with_each_signature() {
+        let reference = reference();
+        assert_eq!(reference.matches("\n### Frame.toLocal\n").count(), 1, "{reference}");
+        assert!(
+            reference.contains(
+                "toLocal(point: [number, number, number]): [number, number, number]\ntoLocal(frame: Frame): LocalFrame\n"
+            ),
+            "expected both forms of toLocal, one per line"
+        );
+        assert!(!reference.contains("toLocal(target:"), "the implementation's signature leaked into the reference");
+    }
+
     /// A part comment that cites a document is a promise the document can be
     /// read. `pillow-block.js` carried one while nothing on the agent surface
     /// could open it, which is how a crash-avoidance rule became unreachable.

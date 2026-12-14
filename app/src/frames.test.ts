@@ -319,3 +319,105 @@ describe("frames from a drawing's coordinates and a direction", () => {
     for (const side of ["+z", "-y", "+x"] as const) near(byFacing.face(side).origin, byTurns.face(side).origin);
   });
 });
+
+describe("the way back: toLocal, toWorld and reach", () => {
+  const s = Math.sin(12 * DEG);
+  const c = Math.cos(12 * DEG);
+  const deck = frame(0, 0, 20).tilt(12, "-y");
+  const frames: [string, Frame][] = [
+    ["a tilted deck", deck],
+    ["turned and moved", frame(5, -6, 7).tilt(12, "-y").turn(30).at(3, 4, 5)],
+    ["leaning toward +x", frame(1, 2, 3).tilt(40, "+x").turn(-75)],
+    ["a turned box's face", box(10, 20, 30).rotate("x", 37).rotate("z", 21).at(4, 5, 6).face("+y")],
+    ["a mirrored shape's frame", cylinder(3, 10).rotate("y", 25).mirror("x").at(-3, 2, 1).frame()],
+    ["flipped", deck.flip()],
+  ];
+  const points: V[] = [[0, 0, 0], [10, -5, 33], [-120.5, 47.25, -3], [1e-3, 2e3, -7]];
+
+  for (const [what, f] of frames) {
+    test(`${what}: toWorld undoes toLocal, both ways, and toLocal undoes at`, () => {
+      for (const p of points) {
+        near(f.toWorld(f.toLocal(p)), p);
+        near(f.toLocal(f.toWorld(p)), p);
+        near(f.toLocal(f.at(p[0], p[1], p[2]).origin), p);
+        near(f.toWorld(p), f.at(p[0], p[1], p[2]).origin);
+      }
+    });
+  }
+
+  test("a world point on the deck, in closed form", () => {
+    // the hand formula a 66-body assembly carried beside its deck frame
+    for (const [x, y, z] of points) near(deck.toLocal([x, y, z]), [x, y * c + (z - 20) * s, -y * s + (z - 20) * c]);
+  });
+
+  test("the point is never changed, and a new one comes back", () => {
+    const p: V = [10, -5, 33];
+    const local = deck.toLocal(p);
+    const world = deck.toWorld(p);
+    expect(p).toEqual([10, -5, 33]);
+    expect(local).not.toBe(p);
+    expect(world).not.toBe(p);
+  });
+
+  test("a frame comes back as local numbers, and toWorld makes it a frame again", () => {
+    const seat = deck.at(5, 10, 3).turn(30);
+    const key = box(22, 28, 3).in(seat);
+    const local = deck.toLocal(key.frame());
+    expect(local).not.toBeInstanceOf(Frame);
+    near(local.origin, [5, 10, 3]);
+    near(local.x, [Math.cos(30 * DEG), Math.sin(30 * DEG), 0]);
+    near(local.y, [-Math.sin(30 * DEG), Math.cos(30 * DEG), 0]);
+    near(local.z, [0, 0, 1]);
+    const again = deck.toWorld(local);
+    expect(again).toBeInstanceOf(Frame);
+    frameIs(again, seat.origin, seat.x, seat.y, seat.z);
+  });
+
+  test("reach slides along the frame's own axis to one world coordinate", () => {
+    // up the deck's slope to world height 40
+    const up = deck.reach("y", { z: 40 });
+    near(up.origin, [0, (20 / s) * c, 40]);
+    frameIs(up, up.origin, deck.x, deck.y, deck.z);
+    expect(deck.toLocal(up.origin)[1]).toBeCloseTo(20 / s, 9);
+    // square to the deck from 25 up its slope, down to world height 3: the hand formulas it replaces
+    const v = 25;
+    const z = 3;
+    const w = (z - 20 - v * s) / c;
+    const down = deck.at(0, v).reach("z", { z });
+    near(down.origin, [0, v * c - w * s, z]);
+    expect(deck.toLocal(down.origin)[2]).toBeCloseTo(w, 9);
+    // a negative slide, and a world x or y as the target
+    near(frame(0, 0, 0).turn(90).reach("x", { y: -7 }).origin, [0, -7, 0]);
+    near(deck.reach("z", { y: 10 }).origin, [0, 10, 20 - 10 * (c / s)]);
+  });
+
+  test("reach keeps the face a frame came from, so edge still slides on it", () => {
+    const plate = box(80, 60, 3).in(deck, "bottom");
+    const line = plate.face("+z").reach("y", { z: 25 });
+    expect(line.origin[2]).toBeCloseTo(25, 9);
+    near(line.edge("+x").origin, [40, line.origin[1], 25]);
+  });
+
+  test("what it refuses, each time naming the fix", () => {
+    expect(() => deck.toLocal([1, Number.NaN, 2] as V)).toThrow(/toLocal takes a world point \[x, y, z\] or a frame/);
+    expect(() => deck.toLocal([1, 2] as never)).toThrow(/toLocal takes a world point/);
+    expect(() => (deck.toLocal as unknown as (...a: number[]) => unknown).call(deck, 10, -5, 33)).toThrow(/one array in brackets.*Got \.toLocal\(10, -5, 33\)/);
+    expect(() => (deck.toWorld as unknown as (...a: number[]) => unknown).call(deck, 0, 25, 3)).toThrow(/one array in brackets/);
+    expect(() => deck.toLocal(box(1, 2, 3) as never)).toThrow(/shape\.frame\(\): deck\.toLocal\(key\.frame\(\)\)/);
+    expect(() => deck.toWorld([1, 2, Infinity] as V)).toThrow(/toWorld takes a point in this frame's own coordinates/);
+    expect(() => deck.toWorld(deck as never)).toThrow(/a frame is in world mm already, so place in it with shape\.in\(frame\)/);
+    const skewed = { origin: [0, 0, 0], x: [1, 0, 0], y: [1, 1, 0], z: [0, 0, 1] };
+    expect(() => deck.toWorld(skewed as never)).toThrow(/square to each other/);
+    const local = deck.toLocal(frame(1, 2, 3));
+    expect(() => box(1, 1, 1).in(local as never)).toThrow(/what toLocal returns.*shape\.in\(deck\.toWorld\(local\)\)/);
+    expect(() => deck.reach("w" as never, { z: 4 })).toThrow(/reach takes one of the frame's own axes, "x", "y" or "z"/);
+    expect(() => deck.reach("+y" as never, { z: 4 })).toThrow(/the axis has no sign: \.reach\("y", \{ z: 40 \}\)/);
+    expect(() => deck.reach("y", {} as never)).toThrow(/reach needs the one world coordinate to slide to/);
+    expect(() => deck.reach("y", undefined as never)).toThrow(/reach needs the one world coordinate/);
+    expect(() => deck.reach("y", { y: 1, z: 4 } as never)).toThrow(/one world coordinate at a time, not y and z/);
+    expect(() => deck.reach("y", { height: 40 } as never)).toThrow(/named x, y or z, not "height"/);
+    expect(() => deck.reach("y", { z: Number.NaN })).toThrow(/reach slides to a world z in mm/);
+    expect(() => deck.reach("x", { z: 40 })).toThrow(/the frame's x never changes world z.*Its z does: \.reach\("z", \{ z: 40 \}\)/);
+    expect(() => frame().reach("x", { y: 3 })).toThrow(/Its y does: \.reach\("y", \{ y: 3 \}\)/);
+  });
+});

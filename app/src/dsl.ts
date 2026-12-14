@@ -1661,6 +1661,19 @@ export type FrameAxis = "+x" | "-x" | "+y" | "-y";
 /** Which way a face points now: an axis, its word (`"top"` is `"+z"`, `"front"` is `"-y"`), or a vector. */
 export type FaceDirection = AxisDirection | "top" | "bottom" | "front" | "back" | "left" | "right" | [number, number, number];
 
+/** One of a frame's own axes, for `frame.reach`: the whole line, so no sign. */
+export type FrameLine = "x" | "y" | "z";
+
+/** Another frame read in a frame's own coordinates, from `frame.toLocal(other)`: numbers to read, never a place for `.in()`. */
+export interface LocalFrame {
+  /** The other frame's origin along this frame's x, y and z, in mm. */
+  readonly origin: [number, number, number];
+  /** Its x, y and z as unit vectors in this frame's axes. */
+  readonly x: [number, number, number];
+  readonly y: [number, number, number];
+  readonly z: [number, number, number];
+}
+
 type M3 = [V3, V3, V3];
 /** An arc of a face's boundary, `centre + cos a · u + sin a · v` for `a` from `from` over `sweep` radians. */
 type Arc = { centre: V3; u: V3; v: V3; from: number; sweep: number };
@@ -1808,7 +1821,9 @@ function frameAxis(side: unknown, frame: Frame): V3 | undefined {
  * - Each method returns a new frame: `at` moves along the frame's own axes,
  *   `edge` slides to its face's edge, `tilt`, `turn` and `flip` turn it about
  *   its origin.
- * - `frame.at(x, y, z).origin` is that point of the frame in world mm.
+ * - `frame.at(x, y, z).origin` is that point of the frame in world mm;
+ *   `frame.toLocal([x, y, z])` is the way back, a world point in the frame's
+ *   own x, y and z, and `frame.reach("y", { z: 40 })` slides it to a world height.
  *
  * @example
  *     // a hole square to a wall leaning 15° back, 25 up its front face
@@ -1917,11 +1932,170 @@ export class Frame {
     if (!z) throw new Error(`facing takes a direction: "+x", "-y", "top" or a vector [x, y, z]. Got .facing(${describeArgument(direction)}).`);
     return faceFrame(this.origin, z);
   }
+
+  /**
+   * A world point in this frame's own coordinates: how far along its x, y
+   * and z from its origin. Given a frame, that frame's origin and axes read
+   * the same way.
+   *
+   * - The way back from `frame.toWorld(p)` and `frame.at(x, y, z).origin`.
+   * - A frame comes back as a plain `{ origin, x, y, z }` of local numbers,
+   *   to read or print: `.in()` refuses it; `frame.toWorld(local)` is a frame again.
+   * - The argument is never changed.
+   *
+   * @example
+   *     // a standoff square to a 12° deck, from its top up to a sensor at world [10, -5, 33]
+   *     const deck = frame(0, 0, 20).tilt(12, "-y");
+   *     const [u, v, w] = deck.toLocal([10, -5, 33]);
+   *     const plate = box(60, 80, 3).in(deck, "bottom");
+   *     return plate.union(cylinder(3, w - 3).in(deck.at(u, v, 3), "bottom"));
+   */
+  toLocal(point: [number, number, number]): [number, number, number];
+  toLocal(frame: Frame): LocalFrame;
+  toLocal(target: [number, number, number] | Frame, ...rest: unknown[]): [number, number, number] | LocalFrame {
+    const local = (p: V3): V3 => {
+      const d = sub3(p, this.origin);
+      return [dot3(d, this.x), dot3(d, this.y), dot3(d, this.z)];
+    };
+    const turned = (v: V3): V3 => [dot3(v, this.x), dot3(v, this.y), dot3(v, this.z)];
+    if (target instanceof Frame) return { origin: local(target.origin), x: turned(target.x), y: turned(target.y), z: turned(target.z) };
+    if (isPoint(target)) return local(target);
+    const shape = (target as unknown) instanceof Shape ? ` A shape's own frame is shape.frame(): deck.toLocal(key.frame()).` : "";
+    throw new Error(
+      `toLocal takes a world point [x, y, z] or a frame: deck.toLocal([10, -5, 33]) or deck.toLocal(key.frame()).${shape}${oneArray(target, rest)} Got .toLocal(${[target, ...rest].map(describeArgument).join(", ")}).`,
+    );
+  }
+
+  /**
+   * A point given in this frame's own coordinates, in world mm: the same as
+   * `frame.at(x, y, z).origin`. Given what `toLocal` returned for a frame,
+   * that frame again.
+   *
+   * - `frame.toLocal(frame.toWorld(p))` is `p`.
+   *
+   * @example
+   *     // a post from the bed up to the point 25 mm up a 12° deck's slope
+   *     const deck = frame(0, 0, 20).tilt(12, "-y");
+   *     const [x, y, z] = deck.toWorld([0, 25, 0]);
+   *     return box(10, 10, z).at(x, y, z / 2);
+   */
+  toWorld(point: [number, number, number]): [number, number, number];
+  toWorld(local: LocalFrame): Frame;
+  toWorld(target: [number, number, number] | LocalFrame, ...rest: unknown[]): [number, number, number] | Frame {
+    const world = (p: V3): V3 => add3(this.origin, alongAxes(this, p));
+    if (isPoint(target)) return world(target);
+    if (target instanceof Frame) {
+      throw new Error(`toWorld takes a point in this frame's own coordinates, [x, y, z]: a frame is in world mm already, so place in it with shape.in(frame). Got .toWorld(a frame).`);
+    }
+    if (isLocalFrame(target)) {
+      const { origin, x, y, z } = target as LocalFrame;
+      if (!rightHanded(x, y, z)) {
+        throw new Error(
+          `toWorld turns back what toLocal returned for a frame: x, y and z unit vectors square to each other, with y = z × x. These are not: ${describeArgument(target)}.`,
+        );
+      }
+      return new Frame(world(origin), alongAxes(this, x), alongAxes(this, y), alongAxes(this, z));
+    }
+    throw new Error(
+      `toWorld takes a point in this frame's own coordinates, [x, y, z], or what toLocal returned for a frame: deck.toWorld([0, 25, 3]).${oneArray(target, rest)} Got .toWorld(${[target, ...rest].map(describeArgument).join(", ")}).`,
+    );
+  }
+
+  /**
+   * Slid along its own `axis` until its origin is at one world coordinate:
+   * `top.reach("y", { z: 25 })` is the line up a sloped top where it is
+   * 25 mm above the bed.
+   *
+   * - `axis` is `"x"`, `"y"` or `"z"`; the target is one of `{ x }`, `{ y }` or `{ z }`.
+   * - Refused when the axis never changes that coordinate; the refusal names the axis that does.
+   * - How far it slid is `frame.toLocal(frame.reach(axis, target).origin)`.
+   *
+   * @example
+   *     // a rib across a 12° deck, where its top is 25 mm above the bed
+   *     const deck = frame(0, 0, 20).tilt(12, "-y");
+   *     const plate = box(80, 60, 3).in(deck, "bottom");
+   *     const line = plate.face("+z").reach("y", { z: 25 });
+   *     return plate.union(box(80, 2, 4).in(line, "bottom"));
+   */
+  reach(axis: FrameLine, target: { x: number } | { y: number } | { z: number }): Frame {
+    const call = `.reach(${describeArgument(axis)}, ${describeArgument(target)})`;
+    const line = axis === "x" ? this.x : axis === "y" ? this.y : axis === "z" ? this.z : undefined;
+    if (!line) {
+      const signed = typeof axis === "string" && /^[+-][xyz]$/.test(axis);
+      throw new Error(
+        signed
+          ? `reach slides along the whole line of an axis, so the axis has no sign: .reach("${axis[1]}", { z: 40 }). Got ${call}.`
+          : `reach takes one of the frame's own axes, "x", "y" or "z", and the world coordinate to slide to: deck.reach("y", { z: 40 }). Got ${call}.`,
+      );
+    }
+    const given = typeof target === "object" && target !== null && !Array.isArray(target) ? Object.keys(target) : [];
+    const isCoordinate = (key: string): key is FrameLine => key === "x" || key === "y" || key === "z";
+    const coordinates = given.filter(isCoordinate);
+    const stray = given.filter((key) => !isCoordinate(key));
+    if (stray.length > 0 || coordinates.length !== 1) {
+      const why =
+        stray.length > 0
+          ? `reach's target is one world coordinate, named x, y or z, not ${stray.map((key) => JSON.stringify(key)).join(" or ")}`
+          : coordinates.length === 0
+            ? `reach needs the one world coordinate to slide to`
+            : `a line meets one world coordinate at a time, not ${coordinates.join(" and ")}: reach for one, then read the others off .origin`;
+      throw new Error(`${why}: .reach("y", { z: 40 }) slides along y until the origin is at world z = 40. Got ${call}.`);
+    }
+    const coordinate = coordinates[0];
+    const k = { x: 0, y: 1, z: 2 }[coordinate];
+    const value = (target as Record<string, unknown>)[coordinate];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new Error(`reach slides to a world ${coordinate} in mm: .reach(${JSON.stringify(axis)}, { ${coordinate}: 40 }). Got ${call}.`);
+    }
+    if (Math.abs(line[k]) < 1e-9) {
+      const lines: [FrameLine, V3][] = [["x", this.x], ["y", this.y], ["z", this.z]];
+      const best = lines.reduce((a, b) => (Math.abs(b[1][k]) > Math.abs(a[1][k]) ? b : a))[0];
+      throw new Error(
+        `the frame's ${axis} never changes world ${coordinate}: it lies square to it, so no slide along it reaches ${coordinate} = ${value}. ` +
+          `Its ${best} does: .reach("${best}", { ${coordinate}: ${value} }).`,
+      );
+    }
+    const distance = (value - this.origin[k]) / line[k];
+    return this.at(axis === "x" ? distance : 0, axis === "y" ? distance : 0, axis === "z" ? distance : 0);
+  }
+}
+
+/** A vector given along a frame's own axes, in world directions. */
+function alongAxes(frame: Frame, v: V3): V3 {
+  return add3(add3(times3(frame.x, v[0]), times3(frame.y, v[1])), times3(frame.z, v[2]));
+}
+
+/** The hint for a point written as three arguments, the way `at` takes them. */
+function oneArray(first: unknown, rest: unknown[]): string {
+  return typeof first === "number" && rest.length > 0 ? " A point is one array in brackets, not three numbers." : "";
+}
+
+/** Three finite numbers: a point a script wrote, `[x, y, z]`. */
+function isPoint(value: unknown): value is V3 {
+  return Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === "number" && Number.isFinite(n));
+}
+
+/** What `frame.toLocal(other)` returns: an origin and three axes, not a `Frame`. */
+function isLocalFrame(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || value instanceof Frame) return false;
+  const { origin, x, y, z } = value as Record<string, unknown>;
+  return [origin, x, y, z].every(isPoint);
+}
+
+/** Unit axes, square to each other, y = z × x: a frame's, within rounding. */
+function rightHanded(x: V3, y: V3, z: V3): boolean {
+  const unit = (v: V3) => Math.abs(dot3(v, v) - 1) < 1e-9;
+  const square = (a: V3, b: V3) => Math.abs(dot3(a, b)) < 1e-9;
+  const yAgain = cross3(z, x);
+  return unit(x) && unit(y) && unit(z) && square(x, y) && square(y, z) && square(z, x) && dot3(yAgain, y) > 0;
 }
 
 /**
  * A frame at a point, its axes along X, Y and Z: the start of a frame of the
  * script's own, tilted and turned, to place shapes in with `shape.in(frame)`.
+ *
+ * - A world point in it is `deck.toLocal([x, y, z])`, and where it meets a
+ *   world height is `deck.reach("y", { z: 40 })`: no trigonometry by hand.
  *
  * @example
  *     // a deck tilted 12° toward the front, 20 mm up, and a key lying on it
@@ -2361,6 +2535,7 @@ export class Shape {
    * Alias for {@link translate} that reads better when placing a feature.
    * On another shape's face, slanted or not, place it in that face's frame
    * instead of working out where it lands: `.in(slope.face("+z"), "bottom")`.
+   * A world height on a tilted frame is `frame.reach`, a world point in it `frame.toLocal`.
    */
   at(x: number, y: number, z = 0): Shape {
     return this.translate(x, y, z);
@@ -2373,7 +2548,9 @@ export class Shape {
    * `{ at: [x, y, z] }` turns about the parallel axis through that point
    * instead: a lid about its hinge, `.rotate("x", 110, { at: [0, 30, 20] })`.
    * To lean a shape on another's face, tilt that face's frame and place it
-   * in it, with no sin or cos: `.in(base.face("+z").tilt(25, "+y"), "bottom")`.
+   * in it, with no sin or cos: `.in(base.face("+z").tilt(25, "+y"), "bottom")`;
+   * a world point in a tilted frame is `frame.toLocal([x, y, z])`, and where
+   * it meets a world height `frame.reach("y", { z: 40 })`.
    */
   rotate(axis: Vec3 | "x" | "y" | "z" | [number, number, number], degrees: number, options?: { at?: [number, number, number] }): Shape {
     const a = axisVector(axis);
@@ -2571,6 +2748,12 @@ export class Shape {
    * because the script no longer knows the size.
    */
   in(frame: Frame, anchor?: string): Shape {
+    if (isLocalFrame(frame)) {
+      throw new Error(
+        `in takes a frame in world mm, and this is one frame read in another's coordinates, what toLocal returns: placed by local numbers, the shape would land somewhere else. ` +
+          `Place in the frame itself (shape.in(key.frame())), or make it a frame again with the frame it was read in: shape.in(deck.toWorld(local)).`,
+      );
+    }
     if (!(frame instanceof Frame)) {
       throw new Error(
         `in takes a frame: shape.in(base.face("+z")), shape.in(rod.frame()) or shape.in(frame(0, 0, 10).tilt(15, "+y")). Got .in(${describeArgument(frame)}).`,
