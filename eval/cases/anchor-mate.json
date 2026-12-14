@@ -1,7 +1,7 @@
 {
   "name": "anchor-mate",
   "script": "eval/scripts/anchor-mate.js",
-  "why": "mate: a body moved so a frame of its own lands on another, z axes opposed and x kept. A 8.4 x 2.6 plug tip is mated onto a board's named USB mouth after the board is tilted 20° about x, turned 30° about z and moved; the tip lies flat on the 9 x 3.2 mouth, so the pair is touching over exactly 8.4·2.6 = 21.84 mm², and the plug stands 20 mm out along the mouth's z. A lid's underside mated onto a box's top by their faces touches over 40·30 = 1200 mm² and spans z 20..23. Both anchors read 0 off their bodies, at the same point. A z not opposed, or an x not kept, turns the plug off the mouth: the contact falls to an edge or the pair interferes.",
+  "why": "mate: a body moved so a frame of its own lands on another, z axes opposed and x kept. A 8.4 x 2.6 plug tip is mated onto a board's named USB mouth after the board is tilted 20° about x, turned 30° about z and moved; the tip lies flat on the 9 x 3.2 mouth, so the pair is touching over exactly 8.4·2.6 = 21.84 mm², and the plug stands 20 mm out along the mouth's z. A lid's underside mated onto a box's top by their faces touches over 40·30 = 1200 mm² and spans z 20..23. Both anchors read 0 off their bodies, at the same point, each z out of its own body: the plug's tip and the mouth face each other. A z not opposed, or an x not kept, turns the plug off the mouth: the contact falls to an edge or the pair interferes.",
   "brep": {
     "size": [
       55.682,
@@ -55,7 +55,8 @@
           -0.814,
           -0.342
         ],
-        "off_surface_mm": 0.0
+        "off_surface_mm": 0.0,
+        "z_points": "out of the body"
       },
       {
         "name": "tip",
@@ -70,7 +71,8 @@
           0.814,
           0.342
         ],
-        "off_surface_mm": 0.0
+        "off_surface_mm": 0.0,
+        "z_points": "out of the body"
       }
     ],
     "named_bodies": {

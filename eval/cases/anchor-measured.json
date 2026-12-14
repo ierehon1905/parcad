@@ -1,0 +1,90 @@
+{
+  "name": "anchor-measured",
+  "script": "eval/scripts/anchor-measured.js",
+  "why": "What the reply measures of an anchor on a 40 x 30 x 10 block standing on the bed: its top's frame reads 0 off the surface with z_points out of the body; the same frame turned over (face(\"+z\").flip()) reads 0 with z_points into the body, the mistake a frame turned the wrong way makes; a frame 3 mm over the top reads 3 in air and one at (15, 10, 9) reads 1 inside the material, the top 1 mm above it, and neither says which way z points, since the origin is off the surface. A distance that is not exact, or a direction read the wrong way round, goes red here.",
+  "brep": {
+    "size": [
+      40.0,
+      30.0,
+      10.0
+    ],
+    "volume_mm3": 12000.0,
+    "area_mm2": 3800.0,
+    "triangles": 12,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1200.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 6,
+    "edges": 24,
+    "curves": 12,
+    "tangent_curves": 0,
+    "requires": [
+      "anchors"
+    ],
+    "tags": {},
+    "anchors": [
+      {
+        "name": "top",
+        "origin": [
+          0.0,
+          0.0,
+          10.0
+        ],
+        "z": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "off_surface_mm": 0.0,
+        "z_points": "out of the body"
+      },
+      {
+        "name": "topTurnedOver",
+        "origin": [
+          0.0,
+          0.0,
+          10.0
+        ],
+        "z": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "off_surface_mm": 0.0,
+        "z_points": "into the body"
+      },
+      {
+        "name": "above",
+        "origin": [
+          0.0,
+          0.0,
+          13.0
+        ],
+        "z": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "off_surface_mm": 3.0,
+        "in": "air"
+      },
+      {
+        "name": "buried",
+        "origin": [
+          15.0,
+          10.0,
+          9.0
+        ],
+        "z": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "off_surface_mm": 1.0,
+        "in": "material"
+      }
+    ]
+  }
+}

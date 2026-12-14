@@ -1,7 +1,7 @@
 {
   "name": "anchor-imported-board",
   "script": "examples/board-case.js",
-  "why": "Anchors a part declares, carried through importPart (docs/DSL_GAPS.md, \"anchors a part declares\"): examples/templates/dev-board.js names its USB mouth and four mounting holes; the case imports it at length 60, turns it +90\u00b0 about z, lifts it 6 mm, and places its standoffs, their pilots and the plug's opening on board.anchor(...) alone. The mouth is the socket's front face, 2.5 right of centre and 1.3 proud of the board's front edge, 1 + 3.2/2 up: turned and lifted, (31.3, 2.5, 8.6), z +X. The port runs 10 out from it, 11 x 6, so its tag is the +X wall's hole, x 34..36, y -3..8, z 5.6..11.6. Closed form: the tray 72\u00b732\u00b718 \u2212 68\u00b728\u00b716 = 11008, four standoffs \u03c0\u00b72.5\u00b2\u00b74 above the floor = 314.159, less four pilots \u03c0\u00b70.8\u00b2\u00b74 = 32.170, less the port 11\u00b76\u00b72 = 132: 11157.989 mm\u00b3. The board sits on the four standoffs: each contact is the r 2.5 top clipped by the board's two edges 2 mm away, 19.635 \u2212 2\u00b71.022, less the board's r 1.1 hole, 13.790; 55.159 mm\u00b2 in all. Each anchor is measured on the board body: the mouth 0 off its surface, each mount centre 1.1 in air, the hole's radius, the hole being cut there. A mouth carried wrongly through the import or the turn moves the port tag and the volume; one declared off its face reads off_surface_mm above 0.",
+  "why": "Anchors a part declares, carried through importPart (docs/DSL_GAPS.md, \"anchors a part declares\"): examples/templates/dev-board.js names its USB mouth and four mounting holes; the case imports it at length 60, turns it +90° about z, lifts it 6 mm, and places its standoffs, their pilots and the plug's opening on board.anchor(...) alone. The mouth is the socket's front face, 2.5 right of centre and 1.3 proud of the board's front edge, 1 + 3.2/2 up: turned and lifted, (31.3, 2.5, 8.6), z +X. The port runs 10 out from it, 11 x 6, so its tag is the +X wall's hole, x 34..36, y -3..8, z 5.6..11.6. Closed form: the tray 72·32·18 − 68·28·16 = 11008, four standoffs π·2.5²·4 above the floor = 314.159, less four pilots π·0.8²·4 = 32.170, less the port 11·6·2 = 132: 11157.989 mm³. The board sits on the four standoffs: each contact is the r 2.5 top clipped by the board's two edges 2 mm away, 19.635 − 2·1.022, less the board's r 1.1 hole, 13.790; 55.159 mm² in all. Each anchor is measured on the board body: the mouth 0 off its surface with its z out of the body, each mount centre 1.1 in air, the hole's radius, the hole being cut there, and no z_points, both sides of it being air. A mouth carried wrongly through the import or the turn moves the port tag and the volume; one declared off its face reads off_surface_mm above 0, and one turned over reads z_points into the body.",
   "brep": {
     "size": [
       72.0,
@@ -48,7 +48,8 @@
           0.0,
           0.0
         ],
-        "off_surface_mm": 0.0
+        "off_surface_mm": 0.0,
+        "z_points": "out of the body"
       },
       {
         "name": "mountFrontLeft",

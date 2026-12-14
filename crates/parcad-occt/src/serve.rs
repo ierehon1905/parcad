@@ -464,12 +464,15 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             .filter_map(|anchor| {
                 let body = every_body.iter().find(|b| b.name == anchor.body.as_deref())?;
                 let origin = glam::DVec3::new(anchor.origin.x, anchor.origin.y, anchor.origin.z);
+                let z = glam::DVec3::new(anchor.z.x, anchor.z.y, anchor.z.z);
+                let signed_mm = perceive::off_surface(body, origin);
                 Some(AnchorMeasured {
                     name: anchor.name.clone(),
                     body: anchor.body.clone(),
                     origin: origin.to_array(),
-                    z: [anchor.z.x, anchor.z.y, anchor.z.z],
-                    signed_mm: perceive::off_surface(body, origin),
+                    z: z.to_array(),
+                    signed_mm,
+                    z_out: (signed_mm == 0.0).then(|| perceive::z_leaves(body, origin, z)).flatten(),
                 })
             })
             .collect()

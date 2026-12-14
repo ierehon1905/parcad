@@ -2962,9 +2962,10 @@ export class Shape {
    * every position where it was; an op that makes a new shape from others
    * (`splitAt`, `pieces`, a patch) carries none, and a read names it;
    * `repeat` numbers its copies' anchors. The reply measures each anchor on
-   * the built part: `anchors` gives its origin, its z and `off_surface_mm`, 0
-   * on the surface. BOSL2, build123d, Onshape and SolidWorks name frames on a
-   * part too; none measures one.
+   * the built part: `anchors` gives its origin, its z, `off_surface_mm`, 0 on
+   * the surface, and there `z_points`, out of the body or into it. BOSL2,
+   * build123d, Onshape and SolidWorks name frames on a part too; none
+   * measures one.
    */
   anchor(name: string): Frame;
   anchor(name: string, frame: Frame): Shape;

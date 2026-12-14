@@ -1042,6 +1042,11 @@ pub struct AnchorMeasured {
     /// From the origin to the body's surface: 0 on it, positive in air,
     /// negative inside the material; unsigned for a surface body.
     pub signed_mm: f64,
+    /// For an origin on a solid's surface, whether z leaves the body (true)
+    /// or enters it (false); absent off the surface, on an edge, or from a
+    /// worker older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z_out: Option<bool>,
 }
 
 /// would not put them, read off its measured faces: what counts is in

@@ -277,11 +277,11 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
         Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))])
     });
 
-    // An anchor off its body first, the furthest first: one a mouth was meant to be on is the defect.
+    // An anchor off its body or turned into it first, the furthest first: one a mouth was meant to be on is the defect.
     let tier = by_body(Tier::Feature);
     held_list(top, "anchors", cap(ANCHORS, tier), |a| !focus.bodies.is_empty() && !focus.body(name(a, "body")), |a| {
         let off = a["off_surface_mm"].as_f64().unwrap_or(0.0);
-        ((off == 0.0) as u8, -off)
+        ((off == 0.0 && a["z_points"] != "into the body") as u8, -off)
     }, |unlisted| {
         let names: Vec<&str> = unlisted.iter().map(|a| name(a, "name")).collect();
         let mut record = counted(&names, cap(NAMES, tier));
@@ -716,11 +716,13 @@ mod tests {
     #[test]
     fn anchors_off_their_body_are_listed_first() {
         let anchor = |i: usize, off: f64| json!({ "name": format!("screw{i}"), "body": "plate", "origin": [i as f64, 0.0, 0.0], "z": [0.0, 0.0, 1.0], "off_surface_mm": off });
-        let mut reply = json!({ "anchors": (0..30).map(|i| anchor(i, if i % 10 == 7 { 2.5 + i as f64 } else { 0.0 })).collect::<Vec<_>>() });
+        let mut anchors: Vec<Value> = (0..30).map(|i| anchor(i, if i % 10 == 7 { 2.5 + i as f64 } else { 0.0 })).collect();
+        anchors[20]["z_points"] = json!("into the body");
+        let mut reply = json!({ "anchors": anchors });
         hold(&mut reply, &Focus::default());
         let names: Vec<&str> = reply["anchors"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
         assert_eq!(names.len(), ANCHORS);
-        assert_eq!(&names[..3], ["screw27", "screw17", "screw7"]);
+        assert_eq!(&names[..4], ["screw27", "screw17", "screw7", "screw20"]);
         assert_eq!(reply["anchors_unlisted"]["unlisted"], json!(30 - ANCHORS));
         assert_eq!(reply["anchors_unlisted"]["off_surface"], json!(0));
     }

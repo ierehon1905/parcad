@@ -911,18 +911,28 @@ pub struct AnchorExpect {
     pub off_surface_mm: f64,
     #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
     pub side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z_points: Option<String>,
 }
 
 impl From<&parcad_evaluation::AnchorReport> for AnchorExpect {
     fn from(a: &parcad_evaluation::AnchorReport) -> Self {
-        Self { name: a.name.clone(), body: a.body.clone(), origin: a.origin, z: a.z, off_surface_mm: a.off_surface_mm, side: a.side.map(str::to_string) }
+        Self {
+            name: a.name.clone(),
+            body: a.body.clone(),
+            origin: a.origin,
+            z: a.z,
+            off_surface_mm: a.off_surface_mm,
+            side: a.side.map(str::to_string),
+            z_points: a.z_points.map(str::to_string),
+        }
     }
 }
 
 impl AnchorExpect {
     fn agrees_with(&self, other: &Self) -> bool {
         let near = |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 2e-3);
-        (&self.name, &self.body, &self.side) == (&other.name, &other.body, &other.side)
+        (&self.name, &self.body, &self.side, &self.z_points) == (&other.name, &other.body, &other.side, &other.z_points)
             && near(&self.origin, &other.origin)
             && near(&self.z, &other.z)
             && (self.off_surface_mm - other.off_surface_mm).abs() <= 2e-3

@@ -600,6 +600,26 @@ pub fn off_surface(body: &Body, point: DVec3) -> f64 {
     classify(std::slice::from_ref(body), point).distance_mm
 }
 
+/// How far either side of a point on a surface [`z_leaves`] looks: past the
+/// classifier's tolerance, and short of any feature a part has.
+const Z_STEP_MM: f64 = 0.01;
+
+/// For `point` on a solid `body`'s surface, whether `z` leaves the body
+/// (material behind it, air ahead) or enters it; `None` where both sides
+/// agree, at an edge or a thin slot, and on a surface body.
+pub fn z_leaves(body: &Body, point: DVec3, z: DVec3) -> Option<bool> {
+    if body.surface || z.length() < 1e-12 {
+        return None;
+    }
+    let step = z.normalize() * Z_STEP_MM;
+    let side = |p: DVec3| body.shape.classify_point(p, SURFACE_TOLERANCE_MM);
+    match (side(point + step), side(point - step)) {
+        (PointState::Outside, PointState::Inside) => Some(true),
+        (PointState::Inside, PointState::Outside) => Some(false),
+        _ => None,
+    }
+}
+
 /// Which side of the boundary a point is on, and how far from it.
 fn classify(bodies: &[Body], point: DVec3) -> PointResult {
     let mut nearest: Option<(f64, DVec3, Option<&str>)> = None;

@@ -678,6 +678,10 @@ pub struct AnchorReport {
     /// or `material` for one buried inside the body.
     #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
     pub side: Option<&'static str>,
+    /// For an origin on the surface, which way z goes: `out of the body`,
+    /// as an anchor's z should, or `into the body`, a frame turned over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub z_points: Option<&'static str>,
 }
 
 impl AnchorReport {
@@ -690,6 +694,7 @@ impl AnchorReport {
             z: round_point(a.z),
             off_surface_mm: off,
             side: (off > 0.0).then_some(if a.signed_mm < 0.0 { "material" } else { "air" }),
+            z_points: a.z_out.map(|out| if out { "out of the body" } else { "into the body" }),
         }
     }
 }
