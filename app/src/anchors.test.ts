@@ -307,16 +307,19 @@ describe("a frame as a motion's axis", () => {
 
   test("a turns check and a joint take a hinge an anchor names: its z through its origin", () => {
     const doc = dsl.build({ base, lid, checks: [{ turns: { body: "lid", about: hinge, degrees: [0, 110] }, clearOf: ["base"], atLeast: 0.2 }] });
-    const turns = (doc.checks?.[0] as { turns: { about: number[]; at: number[] } }).turns;
-    near(turns.about as V, [1, 0, 0]);
+    const turns = (doc.checks?.[0] as { turns: { about: unknown; at: number[] } }).turns;
+    // An axis that is exactly one keeps its word, so the check reads "about x".
+    expect(turns.about).toBe("x");
     near(turns.at as V, [0, 30, 20]);
+    const tilted = dsl.build({ base, lid, checks: [{ turns: { body: "lid", about: hinge.tilt(30, "+y"), degrees: [0, 9] }, clearOf: ["base"] }] });
+    expect(Array.isArray((tilted.checks?.[0] as { turns: { about: unknown } }).turns.about)).toBe(true);
     const mech = dsl.build({ base, lid, mechanism: { lid: { turns: { about: hinge, degrees: [0, 110] } } } });
     near(mech.mechanism?.joints[0].turns?.at as V, [0, 30, 20]);
   });
 
   test("a slide takes a rail's z, and a frame with an at besides is refused", () => {
     const doc = dsl.build({ base, lid, checks: [{ slides: { body: "lid", along: frame().facing("+y"), mm: [0, 40] }, clearOf: ["base"], atLeast: 0.2 }] });
-    near((doc.checks?.[0] as { slides: { along: number[] } }).slides.along as V, [0, 1, 0]);
+    expect((doc.checks?.[0] as { slides: { along: unknown } }).slides.along).toBe("y");
     expect(() => dsl.build({ base, lid, checks: [{ turns: { body: "lid", about: hinge, at: [0, 0, 0], degrees: [0, 9] }, clearOf: ["base"] }] })).toThrow(
       "check 1: turns.about is a frame, which is its own axis and point",
     );

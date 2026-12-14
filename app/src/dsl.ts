@@ -9077,11 +9077,17 @@ function motionsThroughFrames(holder: unknown, where: string): unknown {
     if (turns.at !== undefined) {
       throw new Error(`${where}: turns.about is a frame, which is its own axis and point, its z through its origin; leave at out, or give about as a direction.`);
     }
-    read.turns = { ...turns, about: [...turns.about.z], at: [...turns.about.origin] };
+    read.turns = { ...turns, about: directionWord(turns.about.z), at: [...turns.about.origin] };
   }
   const slides = holder.slides;
-  if (isObject(slides) && slides.along instanceof Frame) read.slides = { ...slides, along: [...slides.along.z] };
+  if (isObject(slides) && slides.along instanceof Frame) read.slides = { ...slides, along: directionWord(slides.along.z) };
   return read;
+}
+
+/** A direction as the axis word it is exactly, so a check reads "about x", or else its numbers. */
+function directionWord(v: V3): PrintAxis | [number, number, number] {
+  const words: [PrintAxis, V3][] = [["x", [1, 0, 0]], ["-x", [-1, 0, 0]], ["y", [0, 1, 0]], ["-y", [0, -1, 0]], ["z", [0, 0, 1]], ["-z", [0, 0, -1]]];
+  return words.find(([, axis]) => axis.every((c, i) => c === v[i]))?.[0] ?? [v[0], v[1], v[2]];
 }
 
 function describe(value: unknown): string {
