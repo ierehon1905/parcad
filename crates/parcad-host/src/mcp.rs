@@ -4134,8 +4134,6 @@ mod tests {
     const PLATE_PART: &str = "// the part\nimport { plate, W } from \"./lib.js\";\nreturn plate(W, 30);";
     const PLATE_LIB: &str = "/** A plate with a hole through its middle. */\nexport function plate(w, d) {\n  return box(w, d, 3);\n}\nexport const W = 40; // the width\n";
 
-    /// A project in several files reads as an outline and its part.js, then
-    /// one file, a range of one, or one export, each numbered.
     /// The frames a part names are listed beside its source, from every file,
     /// one written out once; a name built in a loop is not, and a read of one
     /// file leaves them out.
@@ -4154,6 +4152,8 @@ mod tests {
         })
     }
 
+    /// A project in several files reads as an outline and its part.js, then
+    /// one file, a range of one, or one export, each numbered.
     #[test]
     fn a_project_in_several_files_reads_as_an_outline_then_one_file_at_a_time() {
         projects::tests::scoped(|_| {

@@ -950,6 +950,7 @@ pub(crate) mod tests {
             tag_extents: Vec::new(),
             unlocated_tags: Vec::new(),
             anchors: Vec::new(),
+            anchors_unmeasured: 0,
             collisions: Vec::new(),
             materials: 0,
             treatments: Vec::new(),

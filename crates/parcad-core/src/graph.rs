@@ -2827,6 +2827,32 @@ pub struct Doc {
     pub anchors: Vec<Anchor>,
 }
 
+/// How many anchors of one body the worker measures, in the order they are
+/// written: each costs a classification and a distance on the built body,
+/// and a pattern of anchored parts multiplies them. The reply lists 12.
+pub const ANCHORS_MEASURED_PER_BODY: usize = 12;
+
+impl Doc {
+    /// The anchors the worker measures, at most [`ANCHORS_MEASURED_PER_BODY`]
+    /// of each body in the order written, and how many it leaves unmeasured.
+    pub fn anchors_measured(&self) -> (Vec<&Anchor>, usize) {
+        let mut per_body: std::collections::HashMap<Option<&str>, usize> = std::collections::HashMap::new();
+        let mut left = 0;
+        let measured = self
+            .anchors
+            .iter()
+            .filter(|anchor| {
+                let seen = per_body.entry(anchor.body.as_deref()).or_default();
+                *seen += 1;
+                let keep = *seen <= ANCHORS_MEASURED_PER_BODY;
+                left += usize::from(!keep);
+                keep
+            })
+            .collect();
+        (measured, left)
+    }
+}
+
 /// A frame the script named on a body, written by `shape.anchor(name, frame)`
 /// in `app/src/dsl.ts`, at the place the body is returned.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3170,5 +3196,27 @@ impl Doc {
             .enumerate()
             .filter_map(|(id, n)| n.tag.as_deref().map(|t| (id, t)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod anchors_measured_tests {
+    use super::*;
+
+    /// At most twelve of a body's anchors are measured, in the order written, the rest counted.
+    #[test]
+    fn a_body_s_anchors_past_twelve_are_counted_not_measured() {
+        let anchor = |body: &str, i: usize| Anchor {
+            name: format!("a{i}"),
+            body: Some(body.to_string()),
+            origin: V3::new(i as f64, 0.0, 0.0),
+            z: V3::new(0.0, 0.0, 1.0),
+        };
+        let mut doc: Doc = serde_json::from_value(serde_json::json!({ "units": "mm", "root": 0, "nodes": [{ "op": "sphere", "r": 1 }] })).unwrap();
+        doc.anchors = (0..20).map(|i| anchor("plate", i)).chain((0..3).map(|i| anchor("lid", i))).collect();
+        let (measured, left) = doc.anchors_measured();
+        assert_eq!((measured.len(), left), (ANCHORS_MEASURED_PER_BODY + 3, 20 - ANCHORS_MEASURED_PER_BODY));
+        assert_eq!(measured[ANCHORS_MEASURED_PER_BODY - 1].name, format!("a{}", ANCHORS_MEASURED_PER_BODY - 1));
+        assert_eq!(measured[ANCHORS_MEASURED_PER_BODY].body.as_deref(), Some("lid"));
     }
 }

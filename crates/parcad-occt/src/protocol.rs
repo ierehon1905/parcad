@@ -1029,7 +1029,6 @@ pub struct TreatmentEdges {
     pub before_cuts: Vec<usize>,
 }
 
-/// Two alike holes or posts of one body that stand where its own mirror
 /// A frame the script named on a body (`Doc::anchors`), and how far its
 /// origin is from that body as built.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1049,6 +1048,7 @@ pub struct AnchorMeasured {
     pub z_out: Option<bool>,
 }
 
+/// Two alike holes or posts of one body that stand where its own mirror
 /// would not put them, read off its measured faces: what counts is in
 /// `mirror.rs`; whether it was meant is the reader's to say.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1486,6 +1486,9 @@ pub struct Success {
     /// worker older than the field and for a part drawn before it is measured.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<AnchorMeasured>,
+    /// Anchors past `ANCHORS_MEASURED_PER_BODY` of a body, left unmeasured.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub anchors_unmeasured: usize,
     /// The same bodies' corners, counted: all zero from a worker older than
     /// the field and for a part drawn before it is measured.
     #[serde(default)]

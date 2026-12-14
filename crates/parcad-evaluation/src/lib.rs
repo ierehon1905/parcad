@@ -613,6 +613,10 @@ pub struct EvaluationSnapshot {
     /// was meant to be on and is not reads the miss.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<AnchorReport>,
+    /// Anchors left unmeasured past the first 12 a body names, in the order
+    /// written: each costs a classification and a distance on the built body.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub anchors_unmeasured: usize,
     /// Every cut that took material from a named feature besides the one
     /// it was for — "grille cuts boss" — measured on the exact solids as the
     /// cut was made, with the volume it took and where. Empty is the common
@@ -1377,6 +1381,7 @@ pub fn describe(
         tag_extents: extents,
         unlocated_tags: unlocated,
         anchors: s.anchors.iter().map(AnchorReport::of).collect(),
+        anchors_unmeasured: s.anchors_unmeasured,
         collisions: s.collisions.iter().map(Collision::from).collect(),
         materials: authored_materials(doc),
         treatments: treatments(doc, &s.treatment_edges),
@@ -1795,6 +1800,7 @@ mod tests {
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
             anchors: Vec::new(),
+            anchors_unmeasured: 0,
             edge_finish: Default::default(),
             mass: None,
             timings: Timings::default(),
@@ -1869,6 +1875,7 @@ mod tests {
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
             anchors: Vec::new(),
+            anchors_unmeasured: 0,
             edge_finish: Default::default(),
             mass: None,
             timings: Timings::default(),
@@ -1942,6 +1949,7 @@ mod tests {
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
             anchors: Vec::new(),
+            anchors_unmeasured: 0,
             edge_finish: Default::default(),
             mass,
             timings: Timings::default(),

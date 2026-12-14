@@ -455,12 +455,13 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         }
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
+    let (measured_anchors, anchors_unmeasured) = doc.anchors_measured();
     let anchors: Vec<AnchorMeasured> = if request.drawing {
         Vec::new()
     } else {
         breadcrumb("measuring the anchors");
-        doc.anchors
-            .iter()
+        measured_anchors
+            .into_iter()
             .filter_map(|anchor| {
                 let body = every_body.iter().find(|b| b.name == anchor.body.as_deref())?;
                 let origin = glam::DVec3::new(anchor.origin.x, anchor.origin.y, anchor.origin.z);
@@ -597,6 +598,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         uneven_finish,
         unmirrored,
         anchors,
+        anchors_unmeasured: if request.drawing { 0 } else { anchors_unmeasured },
         edge_finish,
         mass: masses.into_iter().collect::<Option<Vec<_>>>().and_then(|all| ExactMass::combined(&all)),
         timings: Timings {
