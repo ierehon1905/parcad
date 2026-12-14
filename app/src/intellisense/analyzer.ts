@@ -422,21 +422,24 @@ export type Analyzer = ReturnType<typeof createAnalyzer>;
  */
 const UNPROVABLE_LENGTH = new Set([2620, 2621]);
 
+/** "No overload matches this call": its branches are alternatives, one per form. */
+const NO_OVERLOAD_MATCHES = 2769;
+
 /**
  * Whether a diagnostic says something a part can act on.
  *
  * A message chain is one path of explanation, so what it means is what it
  * bottoms out in — and a branch per union member means every branch has to be
- * unprovable before the whole complaint is.
+ * unprovable before the whole complaint is. Overloads are the opposite: one
+ * form that fails only on an unprovable length is the form the call takes.
  */
 function provable(diagnostic: ts.Diagnostic): boolean {
-  const causes = (message: string | ts.DiagnosticMessageChain): number[] => {
-    if (typeof message === "string") return [];
-    if (!message.next?.length) return [message.code];
-    return message.next.flatMap(causes);
+  const unprovable = (message: string | ts.DiagnosticMessageChain): boolean => {
+    if (typeof message === "string") return false;
+    if (!message.next?.length) return UNPROVABLE_LENGTH.has(message.code);
+    return message.code === NO_OVERLOAD_MATCHES ? message.next.some(unprovable) : message.next.every(unprovable);
   };
-  const roots = causes(diagnostic.messageText);
-  return roots.length === 0 || !roots.every((code) => UNPROVABLE_LENGTH.has(code));
+  return !unprovable(diagnostic.messageText);
 }
 
 function spans(parts: ts.SymbolDisplayPart[] | undefined): Span[] {

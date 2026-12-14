@@ -307,6 +307,21 @@ describe("a frame's way back, in the editor", () => {
     expect(problemsFor(source).map((problem) => problem.message)).toEqual([]);
   });
 
+  test("a point kept in a const, whose length the editor cannot prove, is no error", () => {
+    // `const p = [10, -5, 33]` is a number[]: the point form fails only on its length,
+    // which a part cannot annotate, and the frame form fails outright.
+    const source = [
+      'const deck = frame(0, 0, 20).tilt(12, "-y");',
+      "const sensor = [10, -5, 33];",
+      "const [u, v, w] = deck.toLocal(sensor);",
+      "const top = deck.toWorld(sensor);",
+      "return box(1, 1, w).at(u, v, top[2]);",
+    ].join("\n");
+    expect(problemsFor(source).map((problem) => problem.message)).toEqual([]);
+    // a wrong type in every form is still reported
+    expect(problemsFor('const deck = frame();\nreturn box(1, 1, deck.toLocal("up")[2]);').length).toBeGreaterThan(0);
+  });
+
   test("local numbers are not a place, and an axis to reach along has no sign", () => {
     const local = problemsFor("const deck = frame();\nreturn box(1, 1, 1).in(deck.toLocal(frame(1, 2, 3)));");
     expect(local.map((problem) => problem.message).join("\n")).toContain("not assignable");
