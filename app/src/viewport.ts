@@ -1277,10 +1277,18 @@ export class Viewport {
       const faint = this.xray || (this.focus.length > 0 && !this.focus.includes(body.name));
       const material = body.mesh.material;
       for (const m of Array.isArray(material) ? material : [material]) {
-        const solid = (m.userData.solid ??= { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite });
+        const solid = (m.userData.solid ??= {
+          transparent: m.transparent,
+          opacity: m.opacity,
+          depthWrite: m.depthWrite,
+          polygonOffsetFactor: m.polygonOffsetFactor,
+          polygonOffsetUnits: m.polygonOffsetUnits,
+        });
         m.transparent = faint || solid.transparent;
         m.opacity = faint ? solid.opacity * XRAY_OPACITY : solid.opacity;
         m.depthWrite = faint ? false : solid.depthWrite;
+        m.polygonOffsetFactor = faint ? SEE_THROUGH_OFFSET.polygonOffsetFactor : solid.polygonOffsetFactor;
+        m.polygonOffsetUnits = faint ? SEE_THROUGH_OFFSET.polygonOffsetUnits : solid.polygonOffsetUnits;
         m.needsUpdate = true;
       }
     }
@@ -2096,6 +2104,9 @@ const shared = {
   polygonOffsetUnits: 1,
 };
 
+/** A see-through face sits a hair in front instead, so in an opaque face's plane its tint shows every frame, not every other. */
+const SEE_THROUGH_OFFSET = { polygonOffsetFactor: -1, polygonOffsetUnits: -1 };
+
 function solidMaterial(look: SceneLook, color = look.part): THREE.Material {
   const surface = look.surface;
   return surface.kind === "phong"
@@ -2147,6 +2158,7 @@ function authoredMaterial(look: FaceMaterial, environment: THREE.Texture | null)
     // A see-through body must not hide what is behind it from the depth test.
     depthWrite: !seeThrough,
     ...shared,
+    ...(seeThrough ? SEE_THROUGH_OFFSET : {}),
   });
 }
 
