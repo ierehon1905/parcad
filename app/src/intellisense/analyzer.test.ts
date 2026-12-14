@@ -327,5 +327,8 @@ describe("a frame's way back, in the editor", () => {
     expect(local.map((problem) => problem.message).join("\n")).toContain("not assignable");
     const signed = problemsFor('const deck = frame();\nreturn box(1, 1, 1).in(deck.reach("+y", { z: 4 }));');
     expect(signed.map((problem) => problem.message).join("\n")).toContain("not assignable");
+    // a frame is world numbers already, so toWorld does not take one
+    const world = problemsFor("const deck = frame();\nreturn box(1, 1, 1).in(deck.toWorld(frame(1, 2, 3)));");
+    expect(world.map((problem) => problem.message).join("\n")).toContain("No overload matches");
   });
 });

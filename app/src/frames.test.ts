@@ -364,6 +364,7 @@ describe("the way back: toLocal, toWorld and reach", () => {
     const key = box(22, 28, 3).in(seat);
     const local = deck.toLocal(key.frame());
     expect(local).not.toBeInstanceOf(Frame);
+    expect(local.local).toBe(true);
     near(local.origin, [5, 10, 3]);
     near(local.x, [Math.cos(30 * DEG), Math.sin(30 * DEG), 0]);
     near(local.y, [-Math.sin(30 * DEG), Math.cos(30 * DEG), 0]);
@@ -399,8 +400,8 @@ describe("the way back: toLocal, toWorld and reach", () => {
   });
 
   test("what it refuses, each time naming the fix", () => {
-    expect(() => deck.toLocal([1, Number.NaN, 2] as V)).toThrow(/toLocal takes a world point \[x, y, z\] or a frame/);
-    expect(() => deck.toLocal([1, 2] as never)).toThrow(/toLocal takes a world point/);
+    expect(() => deck.toLocal([1, Number.NaN, 2] as V)).toThrow(/toLocal takes one world point \[x, y, z\] or one frame/);
+    expect(() => deck.toLocal([1, 2] as never)).toThrow(/toLocal takes one world point/);
     expect(() => (deck.toLocal as unknown as (...a: number[]) => unknown).call(deck, 10, -5, 33)).toThrow(/one array in brackets.*Got \.toLocal\(10, -5, 33\)/);
     expect(() => (deck.toWorld as unknown as (...a: number[]) => unknown).call(deck, 0, 25, 3)).toThrow(/one array in brackets/);
     expect(() => deck.toLocal(box(1, 2, 3) as never)).toThrow(/shape\.frame\(\): deck\.toLocal\(key\.frame\(\)\)/);
@@ -419,5 +420,17 @@ describe("the way back: toLocal, toWorld and reach", () => {
     expect(() => deck.reach("y", { z: Number.NaN })).toThrow(/reach slides to a world z in mm/);
     expect(() => deck.reach("x", { z: 40 })).toThrow(/the frame's x never changes world z.*Its z does: \.reach\("z", \{ z: 40 \}\)/);
     expect(() => frame().reach("x", { y: 3 })).toThrow(/Its y does: \.reach\("y", \{ y: 3 \}\)/);
+    // all but square: a hundred-thousandth of a degree would slide it 29 km
+    expect(() => frame().tilt(0.00001, "+y").reach("y", { z: 5 })).toThrow(
+      /slide the frame 28600000 mm along its y, past the 10 m reach stops at: its y runs within 0\.00001° of square to world z\. Its z does: \.reach\("z", \{ z: 5 \}\)/,
+    );
+    expect(() => frame().reach("z", { z: 20_000 })).toThrow(/the target is that far from the frame's origin/);
+    near(frame().tilt(1, "+y").reach("y", { z: 5 }).origin, [0, -5 / Math.tan(1 * DEG), 5]);
+    // one point or frame a call, and reach's two arguments, nothing dropped
+    expect(() => (deck.toLocal as unknown as (...a: unknown[]) => unknown).call(deck, [1, 2, 3], [4, 5, 6])).toThrow(
+      /takes one world point.*points\.map\(\(p\) => deck\.toLocal\(p\)\).*Got \.toLocal\(\[1,2,3\], \[4,5,6\]\)/,
+    );
+    expect(() => (deck.toWorld as unknown as (...a: unknown[]) => unknown).call(deck, [1, 2, 3], [4, 5, 6])).toThrow(/points\.map/);
+    expect(() => (deck.reach as unknown as (...a: unknown[]) => unknown).call(deck, "y", { z: 4 }, { z: 5 })).toThrow(/nothing more/);
   });
 });
