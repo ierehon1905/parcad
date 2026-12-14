@@ -192,6 +192,25 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   the call from one `.printedUp()` gave it, so `print_check` names the call
   without it; and a transform after the call moves the point with the
   hole, which `print_check` measures but nothing refuses.
+- **a world point in a frame's own coordinates** — `frame.toLocal([x, y, z])`
+  and its sibling `frame.toWorld([x, y, z])`, and `frame.reach(axis, { z })`
+  for where a frame's own axis meets a world height: arithmetic in the
+  script, the graph unchanged. `toLocal` of a frame is a plain
+  `{ origin, x, y, z }` of local numbers, which `.in()` refuses by name and
+  `toWorld` makes a frame again; a point is never changed in place. A
+  66-body assembly drawn in a 12° deck lost its world-to-deck helpers with
+  it: seven hand formulas on the tilt's sine and cosine (the deck's depth
+  at a world height, the world point in the deck, the back wall at a
+  height, the deck's height from the switch, the knob axis) became
+  `reach`, `toLocal`, `toWorld` and `DECK.z`, and the built graph differs
+  from the original by 7×10⁻¹⁵ mm in 19 numbers, every one of its 66
+  bodies measuring the same. `frame-to-local` holds a `toLocal` standoff
+  and a `reach` pilot hole to their closed forms. In
+  `eval/field/where-the-screw-meets-the-boss.md` Sonnet places the hole
+  with `reach` in 12 of 12 trials after (0 of 8 before, by `Math.tan`);
+  Haiku stays right by typed decimals and never takes it. Left: `toLocal(shape)`, the inverse of `shape.in(frame)`,
+  waits for a part that needs it; a point turned about an axle in the plane
+  is still `Math.cos`.
 
 ### Still missing
 
@@ -202,7 +221,6 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
 | **hollowing a part with faces left open** (Fusion's Shell with faces picked) | a bell blended to three tubes, one wall thick, open at every mouth | `shell` shrinks the whole solid, and OpenCASCADE's offset aborts on a blended union with either join (docs/GOTCHAS.md, "A sharp shell"). A turned part hollows with `revolve`'s `wall`, its ends open; a part with features through the wall is its outside minus a cavity built the same way, the tubes `2t` thinner and the seams blended `t` larger, and the mouths come out open because the cavity's parts run past the outside's (the steam top in NEXT.md, "Found recreating the Fusion steam top") |
 | **draft on a curved or re-entrant outline** | a moulded boss with rounded corners in one op | the drafted top is a half-plane inset, which only a convex polygon has; draft the polygon and fillet its vertical edges |
 | **variable-radius treatments** | a casting fillet that tapers | `Fillet` takes one scalar. A chamfer's legs may differ since 2026-12-05: `.chamfer(1.2, { face: "-z", other: 0.4 })`, or `angle` in place of `other`, with the face the distance lies on named by its outward normal or `{ on: tag }` and refused where an edge has no such face, or two |
-| **a world point in a frame's own coordinates** | a part drawn in a tilted deck that asks where a world height falls on it: "the deck's w at world z", a desk-level cut expressed on the deck | `frame.at(x, y, z).origin` goes from a frame to the world, and a 66-body assembly took it at once: its deck, sensor and switch frames became `frame(…).tilt(…)` and `.in()` with every body measured unchanged. The way back is still hand trigonometry beside the frame; a `frame.local(point)` is the inverse of a rigid transform the frame already holds |
 | **variants as data** | one part in several configurations (keys rocking or flat, a compact body, a sensor on or off the axis), each built and checked | today a variant is a flag in a module, and only the flags as saved are built: proving a rewrite meant copying the project once per variant with the flag rewritten. Named parameter sets the build, the checks and `evaluate_part` run through, one at a time, would make every variant a checked part |
 | **anchors a part declares** | a board's USB mouth, a motor's screw circle, a module's mounting hole, placed against by name | `face()` reads a primitive's faces and `.in()` anchors a box's sides; a part cannot publish its own named frames, so a neighbour recomputes them from the same parameters. `body.anchor("usbMouth")` beside `face()`, carried through `importPart`, is the shape of it |
 | **assembly: joints, mates, constraints** | a pillow block *and* its bearing, placed by a fit rather than by coordinates | the bodies exist (above) and the fit between them is measured; nothing yet *places* one against another — a solver, which is the wide reading of NEXT.md §2 |

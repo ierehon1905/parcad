@@ -19,6 +19,7 @@ durable rules go to the doc comments in `app/src/dsl.ts`; this is the evidence.
 | 6 | tier 2 | frames read off built faces: written down, not built |
 | 7 | our own 609 parts | half of them stand one thing on another; tilts are 3 %: anchors and a pivot added |
 | 8 | twenty real parts rewritten | 20/20 identical, twice; half sizes 63 → 14, placement trig 14 → 0; gaps found and closed |
+| 9 | the way back | `toLocal`, `toWorld`, `reach`; the desk controller's world-to-deck trig 16 → 2 terms, every body unchanged; Sonnet reaches for `reach` 12/12, Haiku 0/8 |
 
 ## Step 1: prior art
 
@@ -346,6 +347,48 @@ enough by hand (a flush end changed the part silently; an `expect` caught it);
 still its parts', so a face is read before the first union. That last one is
 tier 2.
 
+## Step 9: the way back
+
+Step 5 left one thing by hand on the desk controller: a world point read in
+the deck's coordinates, and the deck's depth at a world height. Built
+2026-12-14 as three frame methods, script arithmetic only:
+`frame.toLocal([x, y, z])` and its sibling `frame.toWorld([x, y, z])`
+(build123d's `to_local_coords`, CadQuery's `toLocalCoords`, Onshape's
+`fromWorld`/`toWorld`, three.js's `worldToLocal` all name the two ends local
+and world), and `frame.reach(axis, { z })`, the frame slid along its own axis
+to one world coordinate, which none of them has as one call. Where they part
+from the prior art: three.js converts the vector passed in place, and a frame
+read in another frame's coordinates is still a frame in every one of them, so
+a placement by local numbers builds silently somewhere else. Here a point is
+never changed, `toLocal(frame)` returns a plain `{ origin, x, y, z }` that
+`.in()` refuses by name, and `toWorld` makes it a frame again. Each refusal
+names the call to write, and `reach` along an axis that never changes the
+coordinate names the axis that does.
+
+On the controller, rewritten in a scratch copy: seven hand formulas on the
+tilt's sine and cosine went, the `TILT.sin`/`TILT.cos` terms from 16 to 2
+(the two left are a printed note), two helpers and a local closure went and
+one helper of one `reach` came, and the files lost 12 lines. The built graph
+is the original's to 7×10⁻¹⁵ mm in 19 of its numbers; the kernel's whole-part
+report is equal in all 135 fields, and the window's 20 456 (every one of the
+66 bodies, its tags, its 15 365 body pairs, the print check) differ only in
+four motion checks' labels, which print the knob axis to its 17th digit. The 19 `Math` trig calls
+left are not the deck's: the switch's own tilt, the keys' arcs and turns in
+their plane, a clamp's V.
+
+`eval/field/where-the-screw-meets-the-boss.md` asks for an upright pilot hole
+that crosses a boss hanging square under a 12° deck at a world height; the
+source answers 30, 29.34 or 26.32 plausibly, the part 32.371. Haiku 5.5, both
+arms, 4 trials each: 8/8 right before and 8/8 after, every one by decimals it
+worked out in thinking (0/16 SOUND). After, 7 of 8 opened `Shape.rotate`,
+where the pointer to `reach` now is, and none took it. Sonnet 5.5: before,
+0/8 SOUND, the crossing found with `Math.tan` or a hand division by a frame's
+z; after, all 12 trials wrote `root.reach("z", { z: 12 })`, 8 SOUND and 4 that
+stopped before the verdict line. So the outcome splits by model: a model that
+reads the reference and writes frames takes the inverse at once, and the one
+that keeps its arithmetic keeps it. What would move Haiku is the open item
+below about the reply, not another doc line.
+
 ## Step 6: tier 2, for later
 
 Frames read off built faces: after a union, a cut, a fillet, a shell. Where
@@ -382,7 +425,7 @@ part it did not write has no primitive to ask. What it takes:
   client whole) and building one body of an assembly without the rest: the two
   costs every model paid on a real part.
 
-- A world point in a frame's coordinates (the controller's world-to-local helper): one method, three dot
-  products; one use in 1 624 lines, so not added.
+- `frame.toLocal(shape)`, the inverse of `shape.in(frame)` and Onshape's conjugation idiom: no part has
+  needed it (Step 9).
 - The 13-minute local model: not re-measured; the local setup needs the GPU and
   the owner's go-ahead.
