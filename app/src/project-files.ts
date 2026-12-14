@@ -17,6 +17,13 @@ import * as S from "./state";
 
 export const ENTRY = "part.js";
 
+/** The files in tab order: part.js, then the files beside it, then those in folders, each by name. */
+export function tabOrder(files: Iterable<string>): string[] {
+  const depth = (file: string) => file.split("/").length;
+  const rest = [...files].filter((file) => file !== ENTRY).sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
+  return [ENTRY, ...rest];
+}
+
 /** The states of the files not shown now. */
 const kept = new Map<string, EditorState>();
 let extensions: Extension = [];
@@ -79,7 +86,7 @@ export function edited(text: string): void {
 export function load(files: Record<string, string>): void {
   if (S.activeFile.peek() !== ENTRY) show(ENTRY);
   kept.clear();
-  S.fileNames.value = [ENTRY, ...Object.keys(files).sort()];
+  S.fileNames.value = tabOrder(Object.keys(files));
   S.savedFiles.value = { ...files };
   S.fileTexts.value = { ...files };
   S.removedFiles.value = [];
@@ -118,7 +125,7 @@ export function applyRemote(files: Record<string, string>): void {
     languageService.setFile(file, text);
   }
   S.fileTexts.value = { ...files };
-  S.fileNames.value = [ENTRY, ...[...names].sort()];
+  S.fileNames.value = tabOrder(names);
 }
 
 const FILE_NAME = /^[A-Za-z0-9_][\w.-]*(\/[A-Za-z0-9_][\w.-]*)*\.js$/;
@@ -136,7 +143,7 @@ export function nameFault(name: string, except?: string): string | undefined {
 export function add(name: string): void {
   if (nameFault(name)) return;
   S.fileTexts.value = { ...S.fileTexts.peek(), [name]: "" };
-  S.fileNames.value = [ENTRY, ...[...S.fileNames.peek().filter((f) => f !== ENTRY), name].sort()];
+  S.fileNames.value = tabOrder([...S.fileNames.peek(), name]);
   S.removedFiles.value = S.removedFiles.peek().filter((f) => f !== name);
   languageService.setFile(name, "");
   show(name);
@@ -156,7 +163,7 @@ export function rename(from: string, to: string): void {
   if (state) kept.set(to, state);
   const { [from]: _, ...rest } = S.fileTexts.peek();
   S.fileTexts.value = { ...rest, [to]: text };
-  S.fileNames.value = [ENTRY, ...[...S.fileNames.peek().filter((f) => f !== ENTRY && f !== from), to].sort()];
+  S.fileNames.value = tabOrder([...S.fileNames.peek().filter((f) => f !== from), to]);
   if (from in S.savedFiles.peek()) S.removedFiles.value = [...S.removedFiles.peek(), from];
   languageService.dropFile(from);
   languageService.setFile(to, text);

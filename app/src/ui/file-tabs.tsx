@@ -32,7 +32,12 @@ export function FileTabs() {
   // The file whose name is being typed: a new one (`+`) or one being renamed.
   const naming = useSignal<{ from?: string; name: string } | undefined>(undefined);
   const menu = useSignal<{ file: string; x: number; y: number } | undefined>(undefined);
+  const strip = useRef<HTMLDivElement>(null);
   const active = S.activeFile.value;
+  // The shown file's tab in view, wherever the row was scrolled to.
+  useEffect(() => {
+    strip.current?.querySelector(`[data-file="${CSS.escape(active)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active]);
 
   const commit = () => {
     const typed = naming.peek();
@@ -44,9 +49,24 @@ export function FileTabs() {
     else projectFiles.add(name);
   };
 
+  // As an editor's tabs read: the file's name, and its folder only where two names are the same.
+  const names = S.fileNames.value;
+  const leaf = (file: string) => file.slice(file.lastIndexOf("/") + 1);
+  const folderOf = (file: string) => (file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "");
+  const shared = new Set(names.map(leaf).filter((name, i, all) => all.indexOf(name) !== i));
+
   return (
-    <div role="tablist" aria-label="Files" class="flex flex-none items-stretch h-8 px-1 border-b border-line overflow-x-auto font-mono text-tiny">
-      {S.fileNames.value.map((file) =>
+    <div
+      role="tablist"
+      aria-label="Files"
+      ref={strip}
+      class="flex flex-none items-stretch h-9 bg-well border-b border-line overflow-x-auto overflow-y-hidden [scrollbar-width:none] hover:[scrollbar-width:thin]"
+      onWheel={(event) => {
+        // A wheel that turns vertically moves a row of tabs sideways, as in an editor.
+        if (event.deltaX === 0 && strip.current) strip.current.scrollLeft += event.deltaY;
+      }}
+    >
+      {names.map((file) =>
         naming.value?.from === file ? (
           <NameField key={file} naming={naming} commit={commit} />
         ) : (
@@ -54,10 +74,11 @@ export function FileTabs() {
             key={file}
             type="button"
             role="tab"
+            data-file={file}
             aria-selected={file === active}
             class={[
-              "flex items-center gap-1.5 px-2.5 -mb-px border-b-2 cursor-pointer whitespace-nowrap",
-              file === active ? "border-accent text-ink" : "border-transparent text-ink-dim hover:text-ink",
+              "flex flex-none items-center gap-2 px-3 border-r border-line border-t-2 cursor-pointer whitespace-nowrap text-body",
+              file === active ? "bg-panel border-t-accent text-ink" : "border-t-transparent text-ink-dim hover:text-ink hover:bg-panel-2",
             ].join(" ")}
             onClick={() => projectFiles.show(file)}
             onDblClick={() => {
@@ -74,12 +95,13 @@ export function FileTabs() {
                 : { title: file, text: "Double-click to rename. Right-click to remove." },
             )}
           >
-            {file}
+            <span>{leaf(file)}</span>
+            {shared.has(leaf(file)) && folderOf(file) && <span class="text-ink-dim">{folderOf(file)}</span>}
             {S.failedFile.value === file ? (
-              <span class="size-1.5 rounded-full bg-bad" aria-label="the last build failed here" />
+              <span class="size-2 rounded-full bg-bad" aria-label="the last build failed here" />
             ) : (
               (file === projectFiles.ENTRY ? S.docSource.value !== S.savedSource.value : S.fileDirty(file)) &&
-              S.openPath.value !== undefined && <span class="size-1.5 rounded-full bg-ink-dim" aria-label="not saved" />
+              S.openPath.value !== undefined && <span class="size-2 rounded-full bg-ink-dim" aria-label="not saved" />
             )}
           </button>
         ),
@@ -89,7 +111,7 @@ export function FileTabs() {
       ) : (
         <button
           type="button"
-          class="flex items-center px-2.5 text-ink-dim hover:text-ink cursor-pointer"
+          class="flex flex-none items-center px-3 text-body text-ink-dim hover:text-ink hover:bg-panel-2 cursor-pointer"
           onClick={() => (naming.value = { name: suggestedName() })}
           {...tip({ title: "New file", text: 'A module for part.js to import: import { … } from "./lib.js".' })}
         >
@@ -125,7 +147,7 @@ function NameField({
       value={typed.name}
       size={Math.max(8, typed.name.length + 1)}
       aria-invalid={!!fault}
-      class={`self-center mx-1 px-1.5 h-6 rounded bg-well text-ink outline-none border ${fault ? "border-bad" : "border-accent-edge"}`}
+      class={`self-center mx-1 px-1.5 h-6 rounded bg-panel text-small text-ink outline-none border ${fault ? "border-bad" : "border-accent-edge"}`}
       onInput={(event) => (naming.value = { ...typed, name: (event.target as HTMLInputElement).value })}
       onKeyDown={(event) => {
         if (event.key === "Enter") commit();

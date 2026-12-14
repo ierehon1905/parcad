@@ -94,6 +94,17 @@ const COMPILER_OPTIONS: ts.CompilerOptions = {
   allowNonTsExtensions: true,
 };
 
+/** `relative` (`./lib.js`, `../params.js`) read from the folder of the file `containing`. */
+function joinPath(containing: string, relative: string): string {
+  const parts: string[] = [];
+  for (const part of `${containing.slice(0, containing.lastIndexOf("/"))}/${relative}`.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return `/${parts.join("/")}`;
+}
+
 export function createAnalyzer(sources: AnalyzerSources) {
   const files = new Map<string, { text: string; version: number }>();
   const put = (name: string, text: string) => files.set(name, { text, version: 0 });
@@ -165,7 +176,7 @@ export function createAnalyzer(sources: AnalyzerSources) {
     // map, so the whole of module resolution is "try the extensions".
     resolveModuleNameLiterals: (literals, containing) =>
       literals.map((literal) => {
-        const base = literal.text.replace(/^\./, containing.replace(/\/[^/]*$/, ""));
+        const base = joinPath(containing, literal.text);
         for (const extension of [".ts", ".d.ts", ".js"]) {
           const resolved = base.endsWith(extension) ? base : base + extension;
           if (files.has(resolved)) {

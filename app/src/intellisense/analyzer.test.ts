@@ -277,3 +277,13 @@ describe("a part in several files", () => {
     expect(problems.every((p) => p.message.includes("nope"))).toBe(true);
   }, 30_000);
 });
+
+describe("a module in a folder", () => {
+  test("imports a file above it with ../", () => {
+    const fresh = createAnalyzer(sources);
+    fresh.setFile("params.js", "export const WALL = 2;\n");
+    fresh.setFile("bodies/base.js", 'import { WALL } from "../params.js";\nexport const plate = () => box(10, 10, WALL);\n');
+    fresh.setActive("bodies/base.js");
+    expect(fresh.diagnostics()).toEqual([]);
+  }, 30_000);
+});
