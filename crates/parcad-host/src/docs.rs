@@ -252,8 +252,6 @@ pub fn search(topic: Option<&str>, query: &str) -> Result<Reference, String> {
         }
     }
     hits.sort_by(|a, b| (b.matched, b.score).cmp(&(a.matched, a.score)));
-    // An overload is one entry to read.
-    hits.dedup_by(|a, b| a.topic == b.topic && a.section == b.section);
 
     let text = if hits.is_empty() {
         format!(
@@ -489,8 +487,8 @@ impl Document {
         let mut out = String::new();
         for name in names {
             for entry in self.chapters.iter().flat_map(|c| &c.entries).filter(|e| e.title == *name) {
-                if let Some(signature) = entry.text.lines().find(|l| l.starts_with('`')) {
-                    out.push_str(&format!("\n- {name}: {signature}"));
+                for signature in entry_signatures(&entry.text) {
+                    out.push_str(&format!("\n- {name}: `{signature}`"));
                 }
             }
         }
@@ -553,6 +551,17 @@ impl Document {
 }
 
 /// Characters once written as a JSON string, which is what a client counts.
+/// The signatures an entry opens with: its one `` `line` ``, or each line of
+/// the fenced block an overloaded name is written as.
+fn entry_signatures(text: &str) -> Vec<&str> {
+    let mut lines = text.lines().skip_while(|l| !l.starts_with('`'));
+    match lines.next() {
+        Some("```ts") => lines.take_while(|l| !l.starts_with("```")).collect(),
+        Some(line) => vec![line.trim_matches('`')],
+        None => Vec::new(),
+    }
+}
+
 fn escaped_len(text: &str) -> usize {
     serde_json::to_string(text).map_or(0, |s| s.chars().count() - 2)
 }
@@ -699,8 +708,41 @@ fn unlink(text: &str) -> String {
     out
 }
 
-/// Walk the source and take every declaration with the comment above it.
+/// Every entry of the reference: each declaration with the comment above it,
+/// an overloaded name folded into one entry.
 fn parse(source: &str) -> Vec<Item> {
+    overload_runs(declarations(source)).into_iter().filter_map(one_entry).collect()
+}
+
+/// Overloads are declared one after another and the last of them is the
+/// implementation, which TypeScript does not let a caller call; the others are
+/// one entry, a signature per line, under the first one's comment.
+fn one_entry(mut run: Vec<Item>) -> Option<Item> {
+    if run.len() > 1 {
+        run.pop();
+    }
+    let mut overloads = run.into_iter();
+    let mut first = overloads.next()?;
+    for overload in overloads {
+        first.signature = format!("{}\n{}", first.signature, overload.signature);
+    }
+    Some(first)
+}
+
+/// Consecutive declarations of one name and kind, which is how overloads are written.
+fn overload_runs(items: Vec<Item>) -> Vec<Vec<Item>> {
+    let mut runs: Vec<Vec<Item>> = Vec::new();
+    for item in items {
+        match runs.last_mut() {
+            Some(run) if run[0].name == item.name && run[0].kind == item.kind => run.push(item),
+            _ => runs.push(vec![item]),
+        }
+    }
+    runs
+}
+
+/// Walk the source and take every declaration with the comment above it.
+fn declarations(source: &str) -> Vec<Item> {
     let lines: Vec<&str> = source.lines().collect();
     let mut items = Vec::new();
     let mut pending: Option<String> = None;
@@ -775,31 +817,7 @@ fn parse(source: &str) -> Vec<Item> {
             doc,
         });
     }
-    // Overloads are declared one after another and the last of them is the
-    // implementation, which TypeScript does not let a caller call; the others
-    // are one entry, a signature per line, under the first one's comment.
-    fn one_entry(run: &mut Vec<Item>, entries: &mut Vec<Item>) {
-        if run.len() > 1 {
-            run.pop();
-        }
-        let mut overloads = run.drain(..);
-        if let Some(mut first) = overloads.next() {
-            for overload in overloads {
-                first.signature = format!("{}\n{}", first.signature, overload.signature);
-            }
-            entries.push(first);
-        }
-    }
-    let mut entries: Vec<Item> = Vec::new();
-    let mut run: Vec<Item> = Vec::new();
-    for item in items {
-        if run.last().is_some_and(|last| last.name != item.name || last.kind != item.kind) {
-            one_entry(&mut run, &mut entries);
-        }
-        run.push(item);
-    }
-    one_entry(&mut run, &mut entries);
-    entries
+    items
 }
 
 /// `export function box(` and friends, at column zero.
@@ -1093,6 +1111,37 @@ mod tests {
             "expected both forms of toLocal, one per line"
         );
         assert!(!reference.contains("toLocal(target:"), "the implementation's signature leaked into the reference");
+    }
+
+    /// "Signatures read most" lists each form of an overloaded name as a
+    /// signature of its own, never the fence its entry is written in.
+    #[test]
+    fn the_signatures_read_most_are_each_form_of_an_overload() {
+        let listed = Document::from_dsl(DSL_SOURCE, false).signatures(&["Shape.fillet", "box"]);
+        let lines: Vec<&str> = listed.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines.len(), 3, "{listed}");
+        assert!(lines[0].starts_with("- Shape.fillet: `fillet(radius: number, selector: EdgeSelector"), "{listed}");
+        assert!(lines[1].starts_with("- Shape.fillet: `fillet(selector: EdgeSelector, radius: number"), "{listed}");
+        assert_eq!(lines[2], "- box: `box(x: number, y: number, z: number): Shape`");
+        assert!(!listed.contains("```"), "{listed}");
+    }
+
+    /// An overload's entry carries the first form's comment only, so a comment
+    /// above a later form would never reach a reader. One comment, above the
+    /// first, covers every form.
+    #[test]
+    fn only_the_first_form_of_an_overload_carries_a_comment() {
+        let stray: Vec<String> = overload_runs(declarations(DSL_SOURCE))
+            .iter()
+            .filter(|run| run.len() > 1)
+            .flat_map(|run| run.iter().skip(1).filter(|item| !item.doc.is_empty()).map(|item| item.name.clone()))
+            .collect();
+        assert!(
+            stray.is_empty(),
+            "a comment sits above a later form of {}: move what it says into the comment above \
+             the first form in app/src/dsl.ts, which is the one the reference shows.",
+            stray.join(", ")
+        );
     }
 
     /// A part comment that cites a document is a promise the document can be
