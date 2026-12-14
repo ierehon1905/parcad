@@ -1426,23 +1426,54 @@ advancement for continuous collision (FCL; Tang, Kim and Manocha).
    `gp_Dir() - input vector has zero norm` uncaught on a mesh made with the
    wrapper's raw `Mesher` settings (`hinged-box`); `MeshSettings` meshes do
    not, but the call is unguarded.
-6. *Modules in a project.* A `lib.js` beside `part.js`, read with plain
-   `import { mkSlab } from "./lib.js"`, which every other code-CAD has in
-   some form (OpenSCAD's `use`, JSCAD's `require`, KCL's `import`, Python's in
-   CadQuery and build123d). `part.js` stays the entry; a snapshot and the
-   thumbnail's key cover every file. Touches `projects.rs` (files,
-   snapshots), `script.rs` (a module reader beside `readPart`), `engine.ts`
-   and `tools/run.ts`, the editor (a file per tab), the MCP tools
-   (`read_project`, `edit_part`, `set_script` take a file), and the rule in
-   CLAUDE.md that `part.js` is the only authoritative file.
-7. *Read one file, and what a module exports.* `read_project` lists each file
-   with its size and a module's exported names and signatures, and returns
-   the one asked for, so the light-pipe edit reads one line and 1.6K instead
-   of 143K.
+6. *Modules in a project.* **Landed 2026-12-14**: docs/ARCHITECTURE.md, "A
+   project in several files". part.js imports modules beside it with plain
+   `import { mkSlab } from "./lib.js"`; acorn rewrites each file line for
+   line in every runner, a missing export or two files importing each other
+   are refused at their line, and snapshots, restores and the thumbnail's key
+   cover every file. The window has a tab per file and type checks across
+   them; `edit_part`, `evaluate_part`, `set_script` and `save_project` take a
+   `file`.
+7. *Read one file, and what a module exports.* **Landed with 6**:
+   `read_project` outlines a project in several files — each file, its
+   imports, and each module's exports as `signature :line` with its comment's
+   first sentence, within about 3.5K characters — and returns one file,
+   numbered `lines` of one, or one `symbol`, never more than 12K characters at
+   once.
 
-Before 6 and 7 are built: the controller split into a library and body
-files, as a field case, the light-pipe edit on Haiku and Sonnet against the
-18 trials above.
+The controller split into 13 files (lib.js, eleven body modules, part.js;
+two names moved into lib.js so no two files import each other) builds the
+byte-identical graph of the one-file assembly, 2204 nodes, and each of its 25
+print poses rebuilt over the same modules is byte-identical to its own file.
+The light-pipe edit, same day, both hosts with the motion-check work of 2026-12-13,
+3 trials per model, thinking 8000:
+
+| | right | errors per trial | hidden replies | calls | seconds |
+|---|---|---|---|---|---|
+| Haiku 5.5, one file of 143K | 0/3 | 13, 10, 6 | 1–2 in every trial | 20, 22, 14 | 156, 91, 333 |
+| Haiku 5.5, 13 files | 2/3 | 3, 5, 7 | none | 14, 14, 16 | 179, 260, 373 |
+| Sonnet 5.5, one file of 143K | 3/3 | 3, 14, 3 | 1–2 in every trial | 16, 23, 16 | 276, 401, 236 |
+| Sonnet 5.5, 13 files | 3/3 | 1, 2, 2 | none | 11, 12, 10 | 122, 108, 175 |
+
+Every trial after read the outline and then one file or a range; none read
+the script by making an edit throw. The grader marked two of Sonnet's three
+LUCKY for quoting the script's comment on print orientation, not the volume,
+which each measured; one before-trial is VOID for a stray tool. What still
+costs is item 1: the one Haiku miss after timed out building the whole
+assembly with its checks, and Sonnet built key1 alone, by an edit returning
+only that body, to get past the same wait.
+
+**Left of the files, in the order they would pay:**
+- *A module from another project.* The controller's 25 print poses are 25
+  parts, and to share one library they need `import { mkSlab } from
+  "controller/lib.js"` or the like; today they are bodies of one project.
+- *A body's checks judged again only when its graph changed* (Salsa's
+  backdating, Bazel's change pruning): a library edit that moves 3 of 56 bodies
+  re-measures 3 already, and still re-judges every check. Item 1's.
+- *The made-by marks and treatment hovers in a module.* They read part.js's
+  lines; in another tab they are off.
+- *`.ts` modules.* Sucrase's `typescript` transform erases types line for
+  line; the window would check them, the sandbox only erase them.
 
 ## Integrations before launch — researched 2026-09-16
 

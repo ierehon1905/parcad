@@ -250,6 +250,16 @@ evidence for parcad.
   without the instructions (8 of 8 and 7 of 8): measure which rule is lost
   before repeating it. docs/PERCEPTION.md §32.
 
+- **An outline beats a file, and a file beats a script.** A 56-body
+  assembly in one 143K script (2026-12-14, docs/NEXT.md, "A large assembly")
+  was hidden by the client in every trial, and Haiku 5.5 got 0 of 3 right,
+  reading it by making edits throw. Split into 13 files with `read_project`
+  serving an outline of each module's signatures and then one file or a range
+  of lines, nothing was hidden, Haiku got 2 of 3 and Sonnet 5.5 kept 3 of 3 in
+  half the time. Agentless measured the same thing on Python repositories:
+  a file's skeleton found the edit's place more often than the whole file, at a
+  seventh of the cost.
+
 - **What still reads wrong.** With `offset` refused and the meant field
   named, the thinking arm's route is unchanged at 0/3 by `input` — it never
   sends the hazard, so the refusal is unmeasured there. And on the rotate

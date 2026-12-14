@@ -110,11 +110,16 @@ byte-identical sources; point `PARCAD_OCCT_PREBUILT` at an existing
 `target/release/build/occt-sys-*/out` instead — see
 `vendor/occt-sys/PARCAD-CHANGES.md` for what that asserts.
 
-**A project is a `.parcad` folder, and `part.js` inside it is the only
-authoritative file.** `README.md` and `preview.png` beside it are derived and
-disposable — the app rewrites them on save, from *measured* values (the
-thumbnail whenever the script it is keyed to changes), and nothing reads them
-back as fact. `parcad.json` holds what a person set: title, tags, and the bodies
+**A project is a `.parcad` folder, and its `.js` files are the only
+authoritative files in it.** `part.js` is the entry every build runs; the
+modules beside it (`lib.js`, `bodies/key.js`) are what it imports with plain
+`import { f } from "./lib.js"`, rewritten for every runner by
+`app/src/modules.ts` — two files importing each other are refused, as KCL
+does. Snapshots, restores and the thumbnail's key cover every one of them, so
+a library edit is never invisible. `README.md` and `preview.png` beside them
+are derived and disposable — the app rewrites them on save, from *measured*
+values (the thumbnail whenever the files it is keyed to change), and nothing
+reads them back as fact. `parcad.json` holds what a person set: title, tags, and the bodies
 the window hides — a view, never what the part is. A loose `.js` is still a project and must
 stay one. Seeding records what it has placed in `.seeded` rather than checking
 whether a path is occupied: a part the user moved into a folder of their own is
@@ -289,6 +294,8 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | drill and clearance sizes | `METRIC_FASTENERS` in `app/src/dsl.ts` — never a literal in a part |
 | a body that is not printed (`.made(sheet(t))`, `.bought()`) and what the print check holds it to | `NamedBody::made` / `bought` in `graph.rs`, `Holding` in `crates/parcad-evaluation/src/print.rs`; the deferred rest is docs/SHEET_GOODS.md |
 | one part inside another | `importPart` and `partParams` in `app/src/dsl.ts`; each runner installs its reader with `__parcadReadPartsWith` — `script.rs` (`readPart`, and the cache that checks imported sources), `engine.ts` (`buildWithParts`), `tools/run.ts` (`--parts`) |
+| a project in several files: `import` and `export` between part.js and the modules beside it | `app/src/modules.ts` (acorn reads each file and rewrites it line for line as a function body), `__parcadImport` and `__parcadFailure` in `app/src/dsl.ts` (each file run once a build, a missing export or a cycle refused at its line); each runner installs `__parcadReadFilesWith` — `script.rs` (`readFile`, `compile` under the file's own name, `BODIES` and the modules bundle loaded only on a miss), `engine.ts` (`buildWithParts`, from the tabs), `tools/run.ts`; the files on disk are `projects::files`, `read_file`, `write_file`, `digest`; `read_project`'s outline is `service::outline` over `script::file_syntax`; docs/ARCHITECTURE.md, "A project in several files" |
+| the window's tab per file | `app/src/project-files.ts` (an editor state per file, rename, remove), `app/src/ui/file-tabs.tsx`; the language service across files is `setFile`/`setActive` in `app/src/intellisense/analyzer.ts` |
 | lines, offsets, intersections and convex outlines in the plane | `line2d`, `Line2d`, `hull` in `app/src/dsl.ts` — arithmetic on numbers the script has; nothing reads the built part |
 | placing a shape against another's face: frames, tilt, `.in()` | `Frame`, `frame()`, `Shape.face`, `Shape.frame`, `Shape.in` in `app/src/dsl.ts` — read off the primitives the script made (`Site`, the faces each primitive records), never the built part; text's `PLACEMENTS` build the same `Frame`; `app/src/frames.test.ts`, `eval/cases/frame-*`; docs/notes/relative-placement.md is the research and the tier still to build |
 | what the app can do at all | `crates/parcad-host/src/service.rs` — never a transport file |

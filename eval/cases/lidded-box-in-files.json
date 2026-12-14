@@ -1,0 +1,87 @@
+{
+  "name": "lidded-box-in-files",
+  "script": "eval/scripts/lidded-box-in-files.parcad/part.js",
+  "why": "A part in four files: part.js imports a named export that base.js passes on with `export *`, a default export from lid.js, and base.js reads the sizes through a namespace import. The two bodies are the ones one file would build: the base is 60 x 40 x 25 less a 56 x 36 x 23 hollow, 13632 mm3; the lid is a 60 x 40 x 3 plate and a 55.6 x 35.6 x 4 lip, 15117.44 mm3, its lip 0.2 mm inside the walls.",
+  "brep": {
+    "size": [
+      60.0,
+      40.0,
+      28.5
+    ],
+    "volume_mm3": 28749.44,
+    "area_mm2": 20161.6,
+    "triangles": 56,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 2400.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 22,
+    "edges": 96,
+    "curves": 48,
+    "tangent_curves": 0,
+    "named_bodies": {
+      "base": {
+        "size": [
+          60.0,
+          40.0,
+          25.0
+        ],
+        "volume_mm3": 13632.0,
+        "faces": 11,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lid": {
+        "size": [
+          60.0,
+          40.0,
+          7.0
+        ],
+        "volume_mm3": 15117.44,
+        "faces": 11,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "base/lid": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "base": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 2400.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "lid": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 420.64,
+        "bed_mm2": 1979.36,
+        "faces": 1,
+        "bridges": 0,
+        "split_mm2": 0.0,
+        "split_pieces": 2,
+        "split_joint_mm2": 1979.36,
+        "support_mm3": 1682.56
+      }
+    }
+  }
+}

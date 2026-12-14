@@ -380,6 +380,19 @@ error.
 - **`--bin` filters every `-p`.** `cargo build -p a --bin x -p b` builds no
   binary of `b`; name each.
 
+### QuickJS names every `new Function` frame `<input>`
+
+quickjs-ng 0.15 compiles `new Function` under the filename `<input>` and reads
+no `//# sourceURL`, so a stack cannot say which file of a project a line is in.
+`script.rs`'s `compile` evaluates `(function (names) { body })` under the
+file's own name instead, for every file, the entry included.
+
+### bun's TypeScript transpiler drops a call to a function named `declare`
+
+A statement starting `declare(…)` in a `.ts` file is read as an ambient
+declaration and erased, with no warning. Do not start a statement with a
+TypeScript modifier's name.
+
 ## Geometry
 
 ### A planar wall meshed two ways

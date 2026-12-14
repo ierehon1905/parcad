@@ -1330,7 +1330,8 @@ One project is a `.parcad` folder:
 ~/Library/Application Support/parcad/
 ├─ Mounts/                  an ordinary folder; projects nest
 │  ├─ Bracket.parcad/       one project
-│  │  ├─ part.js            the source, and the only authoritative file in it
+│  │  ├─ part.js            the source every build runs
+│  │  ├─ lib.js             a module part.js imports; any .js beside it is source too
 │  │  ├─ parcad.json        title, tags, and the bodies the window hides
 │  │  ├─ README.md          what the part is, from measured values
 │  │  ├─ preview.png        the picker's thumbnail, keyed to the script it shows
@@ -1344,7 +1345,7 @@ descending into it — the layout exists to be read by an agent that landed in t
 directory. Nothing is registered as a macOS package: hiding the innards from
 Finder would also hide them from the readers this format is for.
 
-**`part.js` is the source of truth; everything beside it is derived.** Deleting
+**The `.js` files are the source of truth; everything beside them is derived.** Deleting
 the README or the preview loses nothing — the next save rewrites them from the
 report the app just measured, naming which kernel measured it. Nothing is cached:
 a stored report is a stale measurement that looks fresh, which is precisely the
@@ -1426,3 +1427,63 @@ arrangement as the selector grammar — `safe()` is the copy that has to be righ
 - Timings the app reports include serialising the geometry across whichever
   transport asked — the Tauri IPC bridge or the HTTP host — which for the bracket
   (~12 000 triangles + 67 edge curves) is a real fraction of the total.
+
+### A project in several files
+
+A part may keep shared code in modules beside `part.js`, read with the
+syntax every model already knows: `export function mkSlab(…)` in `lib.js`,
+`import { mkSlab } from "./lib.js"` in part.js. `part.js` stays the entry,
+the one file that ends in `return`.
+
+No runner can run an ES module inside a build. The window's `import()` is
+asynchronous and a build is not; the sandbox and the window hand the DSL to a
+part as function parameters, never as globals, so a real module would not
+see `box`; and a module may not `return`, which a part must. So every file
+is rewritten as the function body a part already runs as
+(`app/src/modules.ts`): acorn parses it, each `import` becomes a `const`
+binding to what the imported file exported, all of them on the file's first
+line, as ES modules hoist them; each `export` keyword is blanked; a module's
+last line hands its exports to `__parcadModuleExports`. Every replacement
+keeps the line breaks it replaces, so a line of the rewritten text is the
+same line of the file, and an error names the file and its line. Sucrase's
+`imports` transform does the same job with live bindings, and was measured
+and turned down: it drops every declarator after the first in
+`export const a = 1, b = 2`, and makes the rest globals.
+
+`__parcadImport` in `dsl.ts` runs each file once a build, in the project of
+the part whose code imports it, and checks every name the import asks for
+against what the file exported before any of them is used: "./lib.js has no
+export mkSlb; did you mean mkSlab?", at the import's line. Bindings are
+copies taken when the imported file has finished, which is what ES modules
+give whenever there is no cycle — and cycles are refused, naming the chain,
+as KCL refuses them: a project's files form layers, each importing only files
+below it. A cycle with ES modules' live bindings works until one file reads
+another's constant before it is set, and then it is an `undefined` that turns
+into a NaN deep in a body, which is the confident wrong answer this codebase
+refuses.
+
+QuickJS names every `new Function` frame `<input>` and ignores
+`//# sourceURL`, so its runner compiles each file through a native that
+evaluates `(function (names) { body })` under the file's own name
+(`script.rs`'s `compile`); the window and bun use `new Function` with a
+`sourceURL`. Every runner then reads a frame as `parcad-file:<part>/<file>`,
+and `__parcadFailure` words a failure the same way everywhere: "the script
+threw at line 4 of lib.js", then "called from line 3 of part.js". acorn
+costs 110 ms for a 100 KB file in QuickJS and 9 ms in the window, so the
+sandbox keeps each file's rewrite by a digest of its text (`BODIES`) and
+loads the acorn bundle only on a miss; a part that imports nothing never
+loads it at all. A script's build cache re-reads every file it imported
+before it is reused, the way it already re-read imported parts and fonts.
+
+The host keeps the files together: a snapshot holds every file and a restore
+puts them all back, and the digest a thumbnail is keyed to covers every file
+(`projects::digest`), so an edit to a library is never invisible to them. A
+project of one file keeps its script's own digest, so its thumbnail did not
+go stale for this. `read_project` gives a project in several files an
+outline instead of its whole text — each file, its imports, and each
+module's exports as `signature :line` with the first sentence of its comment,
+each file's functions in turn within about 3.5K characters — and returns one
+file, numbered lines of one, or one export by name. The window shows a tab per
+file, each with an editor state of its own (`app/src/project-files.ts`), and
+its language service compiles every file of the project, so an import of a
+name a module does not export is marked as it is typed.
