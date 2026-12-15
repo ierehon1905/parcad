@@ -285,6 +285,7 @@ reach:   list_entities          # every tool that must be called, or the answer 
 arg:     section                # arguments that must be non-empty on some call
 input:   \.mirror\(             # a regex some call's arguments must match
 input_in: last                  # optional: only the last call to a `reach` tool's arguments
+input_past: \A(?!.*"script")    # optional, with it: a regex for calls that are not the artefact, passed over
 verdict: SELECTABLE EDGES\s*[=:]\s*122    # matched against the tail of the reply only
 verdict_in: reply               # optional: the whole reply, for a verdict no sentence says by accident
 trap:    SELECTABLE EDGES\s*[=:]\s*(246|60)\b   # the specific wrong answer worth naming
@@ -314,7 +315,10 @@ tool name and no sentence in the reply shows whether it reached for the right
 operation or wrote the whole thing out by hand. `input_in: last` matches it
 against the last call to a `reach` tool alone, which is the artefact the
 answer stands on: otherwise a draft that tried the operation and was
-dropped, or the name in a comment, grades the route taken.
+dropped, or the name in a comment, grades the route taken. `input_past` says
+which later calls are not it: a trial that looked at its part again, or went on
+to build something else it was right to offer, is still judged on the part,
+and one that never built the part has nothing to be judged on.
 
 Every one of these rules was learned by writing a bad case:
 

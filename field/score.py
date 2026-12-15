@@ -116,7 +116,9 @@ def routed(row, rub):
 def sent_for_input(row, rub):
     """What `input` is matched against: every call's arguments, or with
     `input_in: last` only the last call to a `reach` tool — the artefact the
-    answer stands on, not a draft or a comment the trial wrote and dropped."""
+    answer stands on, not a draft or a comment the trial wrote and dropped.
+    `input_past` passes over the calls whose arguments match it: a picture of
+    the artefact, or something else the trial built after it."""
     where = rub.get("input_in", "any")
     if where not in ("any", "last"):
         raise SystemExit(
@@ -124,10 +126,14 @@ def sent_for_input(row, rub):
             f"call's arguments) or `last` (the last call to a `reach` tool) — "
             f"field/README.md, \"Writing a case\"."
         )
+    past = rub.get("input_past")
     if where == "any":
+        if past:
+            raise SystemExit("the rubric has input_past and not `input_in: last`, which is what it passes calls over for — "
+                             "field/README.md, \"Writing a case\".")
         return row["inputs"]
     tools = {a for t in listed(rub, "reach") for a in t.split("|")}
-    sent = [arguments for name, arguments in row["sent_to"] if name in tools]
+    sent = [arguments for name, arguments in row["sent_to"] if name in tools and not (past and re.search(past, arguments))]
     return sent[-1] if sent else ""
 
 

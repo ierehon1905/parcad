@@ -28,6 +28,15 @@ derived = true
 stray = ["PowerShell"]
 hidden = ["read_docs"]
 
+[a-later-call-the-rubric-passes-over]
+grade = "SOUND"
+reached = true
+quoted = false
+trap = false
+derived = false
+stray = []
+hidden = []
+
 [a-rubric-that-is-not-a-regex]
 grade = "REFUSED"
 reached = false
@@ -67,6 +76,15 @@ hidden = []
 [no-final-answer]
 grade = "OPEN"
 reached = true
+quoted = false
+trap = false
+derived = false
+stray = []
+hidden = []
+
+[nothing-left-but-what-the-rubric-passes-over]
+grade = "LUCKY"
+reached = false
 quoted = false
 trap = false
 derived = false
