@@ -34,8 +34,8 @@ fn measure_aside(graph: serde_json::Value) -> Result<service::Measuring, String>
 }
 
 #[tauri::command(async)]
-fn same_in_every(variants: Vec<variants::InWindow>) -> Result<variants::SameEverywhere, String> {
-    variants::same_in_window(variants)
+fn beside_each_other(variants: Vec<variants::InWindow>) -> Result<variants::BesideEachOther, String> {
+    variants::beside_each_other(variants)
 }
 
 /// Off the main thread: a thumbnail is built in the background, and must not
@@ -475,7 +475,7 @@ pub fn run() {
             evaluate,
             measure,
             measure_aside,
-            same_in_every,
+            beside_each_other,
             inspect_edge_target,
             export_stl,
             export_3mf,

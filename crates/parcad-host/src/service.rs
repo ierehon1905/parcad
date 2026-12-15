@@ -1671,7 +1671,7 @@ impl Door {
     /// for body pairs this build has not measured, which another call adds to.
     fn unjudged(&self, action: &str) -> Option<String> {
         let waiting = |field: &str| self.measuring.iter().any(|pending| pending.field == field);
-        if !waiting("checks") && !waiting("print_check") {
+        if self.not_measured().is_some() || (!waiting("checks") && !waiting("print_check")) {
             return None;
         }
         let motions = self.measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some());
@@ -1702,6 +1702,19 @@ impl Door {
         ))
     }
 
+    /// What no call of this host's can judge, where the part is that: one
+    /// motion pair needs more time than it gives any, and is swept from its
+    /// start each time. Not a failure and never a pass, so it is said and not counted.
+    pub fn not_measured(&self) -> Option<String> {
+        let motions = self.measuring.iter().find(|pending| pending.field == "checks")?;
+        let seconds = motions.needs_more_than_s.filter(|&seconds| all_a_call_has(Duration::from_secs(seconds)))?;
+        Some(format!(
+            "the part's own checks: {} of the {} motion pairs they sweep are in, and the next takes more than {seconds} s, all this host gives a call",
+            motions.done.unwrap_or(0),
+            motions.of.unwrap_or(0)
+        ))
+    }
+
     /// Each verdict that fails, as one sentence naming the check and what
     /// was measured, or the print finding and where.
     pub fn failing(&self) -> Vec<String> {
@@ -1711,13 +1724,14 @@ impl Door {
     /// Whether `action` may write: nothing fails, or `allow_failing` gives a
     /// reason, which is returned to be echoed in the reply. A refusal names
     /// every failing verdict with its measurement and the one argument that
-    /// opens the door for both.
-    pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Option<String>, String> {
+    /// opens the door for both. The same argument opens it over what this host
+    /// cannot measure, which would otherwise shut it for good.
+    pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
         if let Some(unjudged) = self.unjudged(action) {
             return Err(unjudged);
         }
         // The brief is a verdict but never a door: a part over its envelope still saves.
-        pass_or_refuse(self.named_failures(), allow_failing, action)
+        pass_or_refuse(self.named_failures(), self.not_measured().into_iter().collect(), allow_failing, action)
     }
 
     /// Each verdict that shuts the door, named with what was measured.
@@ -1739,22 +1753,50 @@ impl Door {
     }
 }
 
-/// Whether `action` may write over `failures`: there are none, or
-/// `allow_failing` gives the user's reason, which is returned to be kept.
-pub(crate) fn pass_or_refuse(failures: Vec<String>, allow_failing: Option<&str>, action: &str) -> Result<Option<String>, String> {
-    if failures.is_empty() {
-        return Ok(None);
+/// What a write went through the door with.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Passed {
+    /// The user's reason, where something had to be accepted.
+    pub allow_failing: Option<String>,
+    /// What was accepted unmeasured, which the reply says in those words.
+    pub not_measured: Vec<String>,
+}
+
+/// Whether `budget` is about all the kernel time this host gives any call, so
+/// what did not finish in it will not finish here.
+pub fn all_a_call_has(budget: Duration) -> bool {
+    budget >= tenant::current().limits.kernel_timeout_max.mul_f64(0.9)
+}
+
+/// Whether `action` may write over `failures` and what is `not_measured`:
+/// there is neither, or `allow_failing` gives the user's reason, which is
+/// returned to be kept.
+pub(crate) fn pass_or_refuse(failures: Vec<String>, not_measured: Vec<String>, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
+    if failures.is_empty() && not_measured.is_empty() {
+        return Ok(Passed::default());
     }
     if let Some(reason) = allow_failing.map(str::trim).filter(|r| !r.is_empty()) {
-        return Ok(Some(reason.to_string()));
+        return Ok(Passed { allow_failing: Some(reason.to_string()), not_measured });
+    }
+    let unmeasured = format!("not measured, so neither passed nor failed: {}", not_measured.join("; "));
+    if failures.is_empty() {
+        return Err(format!(
+            "{action} refused: {unmeasured}. Calling again gets no further: narrow the range of the motion it stops at, \
+             or turn or slide a simpler body for the check. Writing it unmeasured is the user's decision, not yours: \
+             tell them what was not measured, and pass allow_failing only with the reason they give you."
+        ));
     }
     // Phrased so a model reads it as a question for the user: told only how to
     // open the door, three models on the competitor bench wrote their own reason.
+    let mut named = failures;
+    if !not_measured.is_empty() {
+        named.push(unmeasured);
+    }
     Err(format!(
         "{action} refused: {}. Fix the part and call again. Writing it anyway is the user's \
          decision, not yours: tell them what fails, and pass allow_failing only with the reason \
          they give you.",
-        failures.join("; and ")
+        named.join("; and ")
     ))
 }
 
@@ -2012,9 +2054,13 @@ pub fn export_3mf(
 }
 
 /// What a file written under `allow_failing` says about itself: which verdicts
-/// failed, and the user's reason for writing it anyway.
-pub fn written_over(failing: &[String], reason: &str) -> String {
-    format!("ParCAD wrote this over failing verdicts ({}), because: {reason}", failing.join("; "))
+/// failed, what was not measured, and the user's reason for writing it anyway.
+/// `None` for a file with neither.
+pub fn written_over(failing: &[String], not_measured: Option<&str>, reason: &str) -> Option<String> {
+    let failed = (!failing.is_empty()).then(|| format!("over failing verdicts ({})", failing.join("; ")));
+    let unmeasured = not_measured.map(|what| format!("with this not measured ({what})"));
+    let over: Vec<String> = failed.into_iter().chain(unmeasured).collect();
+    (!over.is_empty()).then(|| format!("ParCAD wrote this {}, because: {reason}", over.join(" and ")))
 }
 
 /// `note` in a binary STL's 80-byte header, which carries no geometry: ASCII,
@@ -2685,8 +2731,11 @@ impl Resolved {
     }
 
     /// The same project as the disk holds it, without the edits or what is on
-    /// the screen; refused for a script sent whole, which is saved nowhere.
-    pub fn saved(&self) -> Result<Resolved, String> {
+    /// the screen, and this beside it; refused for a script sent whole, which
+    /// is saved nowhere. Every file is read once and given to both, the text
+    /// the edits were made to among them, so a save that lands between two
+    /// builds cannot pass for a change or hide one.
+    pub fn beside_saved(&self) -> Result<(Resolved, Resolved), String> {
         let Some(name) = self.part() else {
             return Err(
                 "against: \"saved\" compares a saved part with itself edited, and a `script` is saved nowhere: give \
@@ -2694,9 +2743,23 @@ impl Resolved {
                     .to_string(),
             );
         };
-        let mut saved = resolve_script(None, Some(&name), &[], None)?;
-        saved.variant = self.variant.clone();
-        Ok(saved)
+        let on_screen = self.project.as_deref() == Some(SESSION);
+        let mut disk = std::collections::BTreeMap::new();
+        for listed in crate::projects::files(&name)?.into_iter().filter(|listed| listed.file != "part.js") {
+            let text = crate::projects::read_file(&name, &listed.file)?;
+            disk.insert(listed.file, text);
+        }
+        let script = if on_screen {
+            crate::projects::read(&name)?
+        } else if self.file == "part.js" {
+            self.before.clone()
+        } else {
+            disk.insert(self.file.clone(), self.before.clone());
+            self.script.clone()
+        };
+        let edited = Resolved { files: disk.clone().into_iter().chain(self.files.clone()).collect(), ..self.clone() };
+        let saved = Resolved { before: script.clone(), script, project: Some(name), edits_applied: 0, matched_loosely: Vec::new(), files: disk, ..self.clone() };
+        Ok((saved, edited))
     }
 
     /// The text the edits were made to: the script, or the module named by `file`.
@@ -3261,7 +3324,10 @@ pub(crate) mod tests {
     /// models exported a part print_check refused with a reason they wrote.
     #[test]
     fn a_file_written_over_a_failing_verdict_says_so() {
-        let note = written_over(&["a 0.15 mm wall".into()], "the user prints a test piece");
+        let note = written_over(&["a 0.15 mm wall".into()], None, "the user prints a test piece").unwrap();
+        assert_eq!(written_over(&[], None, "unneeded"), None, "nothing was written over");
+        let unmeasured = written_over(&[], Some("the part's own checks: 3 of 40"), "the user accepts it").unwrap();
+        assert_eq!(unmeasured, "ParCAD wrote this with this not measured (the part's own checks: 3 of 40), because: the user accepts it");
         assert_eq!(note, "ParCAD wrote this over failing verdicts (a 0.15 mm wall), because: the user prints a test piece");
 
         let mut stl = vec![0u8; 84 + 50];
@@ -3550,17 +3616,17 @@ pub(crate) mod tests {
              the reason they give you."
         );
         assert!(door.pass(Some("  "), "save_project").unwrap_err().starts_with("save_project refused"));
-        assert_eq!(door.pass(Some("the user accepts the binding"), "save_project").unwrap(), Some("the user accepts the binding".into()));
+        assert_eq!(door.pass(Some("the user accepts the binding"), "save_project").unwrap().allow_failing, Some("the user accepts the binding".into()));
         let passed = parcad_evaluation::ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), motions: Vec::new(), mechanism: Vec::new() };
         let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None, form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
-        assert_eq!(open.pass(None, "export_part").unwrap(), None);
-        assert_eq!(open.pass(Some("unneeded"), "export_part").unwrap(), None, "a reason nothing needs is not echoed");
-        assert_eq!(Door::default().pass(None, "export_part").unwrap(), None, "a part with no checks has no door");
+        assert_eq!(open.pass(None, "export_part").unwrap().allow_failing, None);
+        assert_eq!(open.pass(Some("unneeded"), "export_part").unwrap().allow_failing, None, "a reason nothing needs is not echoed");
+        assert_eq!(Door::default().pass(None, "export_part").unwrap().allow_failing, None, "a part with no checks has no door");
         let mut over = parcad_evaluation::BriefReport::none(false);
         over.verdict = "over: 110 mm along x against a 95 mm envelope".into();
         assert!(over.failing());
         let briefed = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: Some(over), print_check: None, form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
-        assert_eq!(briefed.pass(None, "save_project").unwrap(), None, "a brief never refuses a save, nor refuses with nothing to name");
+        assert_eq!(briefed.pass(None, "save_project").unwrap().allow_failing, None, "a brief never refuses a save, nor refuses with nothing to name");
 
         // The second slot: a failing print_check refuses through the same
         // argument, a flagged one passes, and one reason opens both verdicts.
@@ -3603,9 +3669,9 @@ pub(crate) mod tests {
              it anyway is the user's decision, not yours: tell them what fails, and pass allow_failing only \
              with the reason they give you."
         );
-        assert_eq!(refused.pass(Some("a knife edge the user wants"), "export_part").unwrap(), Some("a knife edge the user wants".into()));
+        assert_eq!(refused.pass(Some("a knife edge the user wants"), "export_part").unwrap().allow_failing, Some("a knife edge the user wants".into()));
         let flagged = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(Vec::new(), vec![feather.clone()])), form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
-        assert_eq!(flagged.pass(None, "save_project").unwrap(), None, "a flag passes the door");
+        assert_eq!(flagged.pass(None, "save_project").unwrap().allow_failing, None, "a flag passes the door");
         let pieces = parcad_evaluation::PrintFinding { kind: "pieces", what: "the part is 9 separate pieces, not one".into(), thickness_mm: None, thin_kind: None, at: None, ..feather.clone() };
         let split = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(vec![pieces], Vec::new())), form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         let message = split.pass(None, "export_part").unwrap_err();
@@ -3614,7 +3680,29 @@ pub(crate) mod tests {
         let message = both.pass(None, "save_project").unwrap_err();
         assert!(message.starts_with("save_project refused: 1 of the part's own check fails — clear top↔stacks"), "{message}");
         assert!(message.contains("; and print_check fails, nothing prints under 0.3 mm — material thins"), "{message}");
-        assert_eq!(both.pass(Some("both accepted for a test piece"), "save_project").unwrap(), Some("both accepted for a test piece".into()));
+        assert_eq!(both.pass(Some("both accepted for a test piece"), "save_project").unwrap().allow_failing, Some("both accepted for a test piece".into()));
+    }
+
+    /// A motion pair that another call would finish refuses whatever reason is
+    /// given; one longer than this host gives any call is the user's to accept,
+    /// and goes out named as not measured.
+    #[test]
+    fn what_no_call_can_measure_is_accepted_by_name_and_what_one_can_is_not() {
+        let door = |seconds: Option<u64>| Door {
+            verdicts: Default::default(),
+            measuring: vec![parcad_evaluation::Pending { field: "checks", done: Some(12), of: Some(40), needs_more_than_s: seconds }],
+        };
+        for unfinished in [None, Some(20)] {
+            let refused = door(unfinished).pass(Some("the user is in a hurry"), "export_part").unwrap_err();
+            assert!(refused.contains("not judged yet"), "{refused}");
+        }
+        let refused = door(Some(600)).pass(None, "save_project").unwrap_err();
+        assert!(refused.starts_with("save_project refused: not measured, so neither passed nor failed: the part's own checks: 12 of the 40 motion pairs"), "{refused}");
+        assert!(refused.contains("Calling again gets no further") && !refused.contains("Fix the part"), "{refused}");
+        let passed = door(Some(600)).pass(Some("it turned on the last print"), "save_project").unwrap();
+        assert_eq!(passed.allow_failing.as_deref(), Some("it turned on the last print"));
+        assert!(passed.not_measured[0].contains("takes more than 600 s, all this host gives a call"), "{passed:?}");
+        assert_eq!(Door::default().pass(None, "save_project").unwrap(), Passed::default());
     }
 
     /// Documents are built from JSON rather than from `Op` values: this is the

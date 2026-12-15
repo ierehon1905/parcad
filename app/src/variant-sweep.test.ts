@@ -18,7 +18,10 @@ const host = {
     steps.set(name, left);
     return { snapshot: { of: name }, measuring: left > 0 ? [{ field: "checks" }] : undefined, ms: 1 };
   },
-  sameInEvery: async (stating: { name: string }[]) => [`compared ${stating.map((v) => v.name).join(", ")}`],
+  besideEachOther: async (stating: { name: string; same_in_every?: unknown }[]) => ({
+    unequal: [`compared ${stating.map((v) => v.name).join(", ")}`],
+    positions: [`${stating.filter((v) => v.same_in_every).length} state a body`],
+  }),
 } as variants.Host;
 
 const madeIn = (...names: string[]) => {
@@ -35,14 +38,15 @@ beforeEach(() => {
 });
 
 describe("measuring the variants that are not on screen", () => {
-  test("takes each to the end in the order declared, leaves the one already known, and then compares those that state a body", async () => {
+  test("takes each to the end in the order declared, leaves the one already known, and then compares them", async () => {
     madeIn("a", "b", "c");
     variants.keep("a", { snapshot: {} as EvaluationSnapshot });
     steps.set("b", 3);
     await variants.measureTheRest(build, quiet, host);
     expect(calls).toEqual(["b", "b", "b", "c"]);
     expect([...variants.known.value.keys()]).toEqual(["a", "b", "c"]);
-    expect(variants.unequal.value).toEqual(["compared a, b"]);
+    expect(variants.unequal.value).toEqual(["compared a, b, c"]);
+    expect(variants.positions.value).toEqual(["2 state a body"]);
     expect(variants.measuringNow.value).toBeUndefined();
   });
 
@@ -65,6 +69,7 @@ describe("measuring the variants that are not on screen", () => {
     await variants.measureTheRest(build, quiet, host);
     expect(variants.known.value.get("broken")).toEqual({ error: "node 3 (fillet): too big" });
     expect(variants.known.value.has("c")).toBe(true);
+    expect(variants.unequal.value).toEqual(["compared a, c"]);
   });
 
   test("nothing is built for a part made in one, or where builds are counted against an account", async () => {
@@ -73,6 +78,13 @@ describe("measuring the variants that are not on screen", () => {
     await variants.measureTheRest(build, quiet, { ...host, buildsAreCounted: true });
     expect(calls).toEqual([]);
   });
+});
+
+test("the part itself losing the variant on screen is told from a part it imports never having had it", () => {
+  expect(variants.isGone('this part has no variant "tall"; its variants are "usual" and "small"')).toBe(true);
+  expect(variants.isGone('variant "tall" was asked for, and this part declares no variants; it declares them beside its parameters')).toBe(true);
+  expect(variants.isGone('the script threw at line 4:\nlid has no variant "tall"; its variants are "usual"\n   4 | importPart("lid", { variant: "tall" })')).toBe(false);
+  expect(variants.isGone('variant "tall" was asked for, and lid declares no variants; it declares them beside its parameters')).toBe(false);
 });
 
 test("the variant on screen is the one chosen, or the one the part opens as", () => {

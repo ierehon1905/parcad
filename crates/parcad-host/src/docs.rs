@@ -24,6 +24,17 @@ use serde::Serialize;
 /// is the JSDoc that says what it means.
 const DSL_SOURCE: &str = include_str!("../../../app/src/dsl.ts");
 
+/// A number the language states, `const NAME = 32;`, so a limit the host holds
+/// too is written once.
+pub(crate) fn dsl_number(name: &str) -> usize {
+    let written = format!("const {name} = ");
+    DSL_SOURCE
+        .split_once(&written)
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .and_then(|(number, _)| number.trim().parse().ok())
+        .unwrap_or_else(|| panic!("dsl.ts has no `{written}<number>;`"))
+}
+
 /// One thing a caller can ask to read.
 struct Topic {
     name: &'static str,

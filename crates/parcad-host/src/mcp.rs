@@ -418,8 +418,8 @@ pub struct EvaluateRequest {
     #[serde(default)]
     #[schemars(schema_with = "variants::which_schema")]
     pub variant: variants::Which,
-    /// "saved", with `project` and `edits`: compare each variant asked for
-    /// with the saved part, body by body: "unchanged", or what moved.
+    /// "saved", with `project` and `edits`: compare every variant, or those
+    /// `variant` names, with the saved part, body by body: "unchanged", or what moved.
     #[serde(default)]
     pub against: Option<String>,
     /// Also draw the part from these viewpoints: `iso`, `front`, `back`,
@@ -1013,6 +1013,10 @@ pub struct Exported {
     /// The reason the file was written over a failing verdict, as given.
     #[serde(skip_serializing_if = "Option::is_none")]
     allow_failing: Option<String>,
+    /// What that reason also accepts without a verdict: more than this host
+    /// gives a call would be needed to measure it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    not_measured: Vec<String>,
     /// Each variant the part declares and its verdict, `compact: passed`; the
     /// verdicts above are the one in the file.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1126,6 +1130,9 @@ pub struct Saved {
     /// The reason the part was saved over a failing verdict, as given.
     #[serde(skip_serializing_if = "Option::is_none")]
     allow_failing: Option<String>,
+    /// What that reason also accepts without a verdict, as export_part's says it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    not_measured: Vec<String>,
     /// Each variant the part declares and its verdict, `compact: passed`; the
     /// verdicts above are the one it opens as.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1245,7 +1252,7 @@ impl Parcad {
         look.markdown = !the_chat_draws_the_part();
         let focus = reply_budget::Focus::new(request.bodies, request.tags);
         let checked = focus.clone();
-        let (mut measured, pictures, written, changed, edits_applied, allowed) = blocking(move || {
+        let (mut measured, pictures, written, changed, edits_applied, passed) = blocking(move || {
             let source = service::resolve_file(
                 None,
                 Some(&request.project),
@@ -1276,14 +1283,14 @@ impl Parcad {
             // door stands before the file only: a screen edit is a proposal
             // the user watches, with the check red in the window's report.
             // Every variant the part declares stands at the door with the one measured.
-            let allowed = match declared {
-                _ if is_screen => None,
+            let passed = match declared {
+                _ if is_screen => service::Passed::default(),
                 None => door.pass(request.allow_failing.as_deref(), "edit_part")?,
                 Some(declared) => {
                     let swept = variants::sweep(&source, declared, &variants::Which::Every, within)?;
-                    let allowed = swept.pass(request.allow_failing.as_deref(), "edit_part")?;
+                    let passed = swept.pass(request.allow_failing.as_deref(), "edit_part")?;
                     put_first(&mut measured, "variants", swept.report());
-                    allowed
+                    passed
                 }
             };
             let written = if is_screen {
@@ -1299,12 +1306,15 @@ impl Parcad {
             } else {
                 None
             };
-            Ok((measured, pictures, written, changed, source.edits_applied, allowed))
+            Ok((measured, pictures, written, changed, source.edits_applied, passed))
         })
         .await?;
         measured["edits_applied"] = serde_json::json!(edits_applied);
-        if let Some(reason) = allowed {
+        if let Some(reason) = passed.allow_failing {
             measured["allow_failing"] = serde_json::json!(reason);
+        }
+        if !passed.not_measured.is_empty() {
+            measured["not_measured"] = serde_json::json!(passed.not_measured);
         }
         if let Some((path, snapshot)) = written {
             measured["path"] = serde_json::json!(path);
@@ -1515,16 +1525,18 @@ impl Parcad {
             // The same mesh as the file: STEP's surfaces are exact and its mesh is only measured.
             let mesh_for = if format == "step" { service::MeshFor::Overview } else { service::MeshFor::Showing };
             let evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &[], mesh_for).map_err(|e| located(&built, &doc, e))?;
-            variants::remember(&doc, &evaluated);
+            if built.variants.is_some() {
+                variants::remember(&doc, &evaluated);
+            }
             let door = service::Door::of(&evaluated);
             // And so do the part's other variants': the project the file comes from is one part made in each.
             let swept = built.variants.clone().map(|declared| variants::sweep(&source, declared, &variants::Which::Every, within)).transpose()?;
-            let allow_failing = match &swept {
+            let passed = match &swept {
                 Some(swept) => swept.pass(request.allow_failing.as_deref(), "export_part")?,
                 None => door.pass(request.allow_failing.as_deref(), "export_part")?,
             };
             // A file written over a failing verdict says so itself, wherever it is opened later.
-            let note = allow_failing.as_deref().filter(|_| !door.failing().is_empty()).map(|reason| service::written_over(&door.failing(), reason));
+            let note = passed.allow_failing.as_deref().and_then(|reason| service::written_over(&door.failing(), door.not_measured().as_deref(), reason));
             if let Some(body) = &request.body {
                 doc = service::body_doc(&doc, body)?;
             }
@@ -1565,7 +1577,8 @@ impl Parcad {
                     after_printing: (hears_back && kept.url.is_some()).then_some(AFTER_PRINTING),
                     url: kept.url,
                     verdicts: door.verdicts,
-                    allow_failing,
+                    allow_failing: passed.allow_failing,
+                    not_measured: passed.not_measured,
                     variants: swept.map(|swept| swept.lines()).unwrap_or_default(),
                 },
                 &source,
@@ -1710,7 +1723,7 @@ impl Parcad {
             };
             let (built, swept) = built_to_save(&source, request.timeout_s)?;
             let door = built.as_ref().map(|door| door.clone()).unwrap_or_default();
-            let allow_failing = match &swept {
+            let passed = match &swept {
                 Some(swept) => swept.pass(request.allow_failing.as_deref(), "save_project")?,
                 None => door.pass(request.allow_failing.as_deref(), "save_project")?,
             };
@@ -1727,7 +1740,8 @@ impl Parcad {
                 error,
                 snapshot,
                 verdicts: door.verdicts,
-                allow_failing,
+                allow_failing: passed.allow_failing,
+                not_measured: passed.not_measured,
                 variants: swept.map(|swept| swept.lines()).unwrap_or_default(),
             })
         })
@@ -2671,6 +2685,8 @@ fn evaluated_variants(
     focus: &reply_budget::Focus,
 ) -> Result<(serde_json::Value, Vec<Vec<u8>>), String> {
     use variants::Which;
+    // Compared in every variant unless it was asked for fewer, and so judged in every one the edit reached.
+    let which = if against_saved && *which == Which::Opens { &Which::Every } else { which };
     let several = matches!(which, Which::Several(_) | Which::Every);
     let one = match which {
         Which::One(name) => Some(name.clone()),
@@ -2718,19 +2734,20 @@ fn evaluated_variants(
         }
         return Ok((measured, pictures));
     };
-    if asked * look.views.len() > PICTURES_OF_VARIANTS {
-        return Err(format!(
-            "{} views of {asked} variants are {} pictures, and one call draws at most {PICTURES_OF_VARIANTS}: ask for fewer views, or \
-             name fewer variants",
-            look.views.len(),
-            asked * look.views.len()
-        ));
-    }
     let judging = match which {
         Which::Several(names) => names.iter().map(|name| declared.find(name).map(|found| found.name.clone())).collect::<Result<Vec<_>, _>>()?,
         _ => declared.names(),
     };
     let judging: Vec<String> = judging.into_iter().filter(|name| !untouched.contains(name)).collect();
+    if judging.len() * look.views.len() > PICTURES_OF_VARIANTS {
+        return Err(format!(
+            "{} views of {} variants are {} pictures, and one call draws at most {PICTURES_OF_VARIANTS}: ask for fewer views, or \
+             name fewer variants",
+            look.views.len(),
+            judging.len(),
+            judging.len() * look.views.len()
+        ));
+    }
     let mut reply = serde_json::json!({});
     let mut pictures = Vec::new();
     if !judging.is_empty() {
@@ -2816,6 +2833,10 @@ fn still_to_measure(measured: &mut serde_json::Value, measuring: &[parcad_evalua
     } else if let Some(motions) = measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some()) {
         let (done, of) = (motions.done.unwrap_or(0), motions.of.unwrap_or(0));
         let next = match motions.needs_more_than_s {
+            Some(seconds) if service::all_a_call_has(Duration::from_secs(seconds)) => format!(
+                "the checks are not judged, and another call gets no further: the next motion pair takes longer than \
+                 {seconds} s, all this host gives a call. Narrow that motion's range, or turn or slide a simpler body for the check"
+            ),
             Some(seconds) => format!(
                 "{again} with timeout_s above {seconds}: the next motion pair takes longer than that, and is swept \
                  from its start each call"
@@ -3332,7 +3353,7 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
         "edit_empty"
     } else if declaration_unreadable(message) {
         "check_syntax"
-    } else if message.contains("checks are not judged yet") || message.contains("not judged yet: ") {
+    } else if message.contains("checks are not judged yet") || message.contains("not judged yet: ") || message.contains(" refused: not measured, ") {
         "not_judged"
     } else if message.contains("pass allow_failing only") {
         door_cause(message)

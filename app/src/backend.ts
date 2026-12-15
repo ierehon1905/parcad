@@ -816,10 +816,16 @@ export function measureAside<T>(graph: unknown): Promise<T> {
   return inTauri ? invoke<T>("measure_aside", { graph }) : post<T>("measure-aside", { graph });
 }
 
-/** Where a body the part's variants state is the same in every one is not, a sentence each. */
-export async function sameInEvery(variants: { name: string; graph: unknown; same_in_every?: unknown }[]): Promise<string[]> {
-  const found = await (inTauri ? invoke<{ unequal: string[] }>("same_in_every", { variants }) : post<{ unequal: string[] }>("same-in-every", variants));
-  return found.unequal;
+/** A part's variants held to each other, the one it opens as first, a sentence each. */
+export interface BesideEachOther {
+  /** Where a body they state is the same in every one is not. */
+  unequal: string[];
+  /** Which of them differ from the first only by where their bodies stand. */
+  positions: string[];
+}
+
+export function besideEachOther(variants: { name: string; graph: unknown; same_in_every?: unknown }[]): Promise<BesideEachOther> {
+  return inTauri ? invoke<BesideEachOther>("beside_each_other", { variants }) : post<BesideEachOther>("beside-each-other", variants);
 }
 
 export async function inspectEdgeTarget<T>(graph: unknown, node: number): Promise<T> {

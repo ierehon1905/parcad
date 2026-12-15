@@ -81,7 +81,8 @@ struct Face {
     /// A plane's outward normal; the axis of anything turned, which either end may name.
     direction: Option<[f64; 3]>,
     radius: Option<f64>,
-    tag: Option<String>,
+    /// Nearest first. They say nothing of the shape, and the checks read them.
+    tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,7 +178,7 @@ pub fn shapes(evaluated: &Evaluated) -> Vec<BodyShape> {
             at: face.centroid,
             direction: face.surface.direction,
             radius: face.surface.radius,
-            tag: face.tags.first().cloned(),
+            tags: face.tags.clone(),
         });
     }
     for edge in &evaluated.edges {
@@ -194,6 +195,25 @@ impl BodyShape {
         BodyShape { volume_mm3: None, ..self }
     }
 
+    /// About what keeping this takes, for a host that bounds what it keeps.
+    pub fn bytes(&self) -> usize {
+        let of_face = |face: &Face| std::mem::size_of::<Face>() + face.kind.len() + face.tags.iter().map(|tag| tag.len() + std::mem::size_of::<String>()).sum::<usize>();
+        std::mem::size_of::<BodyShape>() + self.name.len() + self.faces.iter().map(of_face).sum::<usize>() + self.edges.len() * std::mem::size_of::<Edge>()
+    }
+
+    /// Whether every face of `after`, the same shape in the same place, carries
+    /// the tags this one's does there: what a `feature` check reads.
+    fn tagged_as(&self, after: &BodyShape) -> bool {
+        if self.key.is_some() && self.key == after.key {
+            return true;
+        }
+        let mut free: Vec<&Face> = after.faces.iter().collect();
+        self.faces.iter().all(|face| {
+            let same = |other: &&Face| face.kind == other.kind && face.tags == other.tags && apart(face.at, other.at) <= UNMOVED_MM && same_amount(face.area, other.area);
+            free.iter().position(same).map(|i| free.swap_remove(i)).is_some()
+        })
+    }
+
     /// How `after` differs from this body.
     pub fn against(&self, after: &BodyShape) -> Difference {
         if self.key.is_some() && self.key == after.key {
@@ -201,13 +221,15 @@ impl BodyShape {
         }
         let still = |p: [f64; 3]| p;
         let (lost, gained) = unmatched(self, after, &still, &still, false).unwrap_or_default();
-        if lost.is_empty() && gained.is_empty() && edges_match(self, after, &still) {
+        // No face on either side is nothing compared: then the extent has to agree.
+        let compared = !self.faces.is_empty() || (apart(self.size, after.size) <= UNMOVED_MM && apart(self.centroid, after.centroid) <= UNMOVED_MM);
+        if compared && lost.is_empty() && gained.is_empty() && edges_match(self, after, &still) {
             return Difference::Same;
         }
         if let Some(motion) = moved(self, after) {
             return Difference::Moved(motion);
         }
-        let largest = |faces: &[&Face]| faces.iter().max_by(|a, b| a.area.total_cmp(&b.area)).map(|face| (round_point(face.at), face.tag.clone()));
+        let largest = |faces: &[&Face]| faces.iter().max_by(|a, b| a.area.total_cmp(&b.area)).map(|face| (round_point(face.at), face.tags.first().cloned()));
         let (at, tag) = largest(&gained).or_else(|| largest(&lost)).map_or((None, None), |(at, tag)| (Some(at), tag));
         let resized = self.size.iter().zip(after.size).any(|(a, b)| (a - b).abs() > UNMOVED_MM);
         Difference::Reshaped(Reshaped {
@@ -535,6 +557,8 @@ pub struct Told {
     pub missing: Vec<String>,
     pub moved: Vec<(String, Motion)>,
     pub reshaped: Vec<(String, Reshaped)>,
+    /// Of those that are the same, the ones whose faces carry other tags.
+    pub retagged: Vec<String>,
 }
 
 impl Told {
@@ -544,7 +568,12 @@ impl Told {
             match before.iter().find(|other| other.name == body.name) {
                 None => told.only_here.push(body.name.clone()),
                 Some(other) => match other.against(body) {
-                    Difference::Same => told.same += 1,
+                    Difference::Same => {
+                        told.same += 1;
+                        if !other.tagged_as(body) {
+                            told.retagged.push(body.name.clone());
+                        }
+                    }
                     Difference::Moved(motion) => told.moved.push((body.name.clone(), motion)),
                     Difference::Reshaped(change) => told.reshaped.push((body.name.clone(), change)),
                 },
@@ -554,6 +583,7 @@ impl Told {
         told
     }
 
+    /// Whether the shapes are one: what their faces are tagged is beside it, in `retagged`.
     pub fn unchanged(&self) -> bool {
         self.only_here.is_empty() && self.missing.is_empty() && self.moved.is_empty() && self.reshaped.is_empty()
     }
@@ -575,7 +605,7 @@ mod tests {
     use super::*;
 
     fn face(kind: &str, area: f64, at: [f64; 3], direction: [f64; 3], radius: Option<f64>) -> Face {
-        Face { kind: kind.into(), area, at, direction: Some(direction), radius, tag: None }
+        Face { kind: kind.into(), area, at, direction: Some(direction), radius, tags: Vec::new() }
     }
 
     /// A 60 × 40 × 4 plate with four Ø4 holes on a 15 mm circle, the first at `turned` degrees.
@@ -621,6 +651,18 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_moved_to_another_face_is_one_shape_tagged_otherwise() {
+        let mut before = plate(45.0);
+        before.faces[4].tags = vec!["end".into()];
+        let mut after = plate(45.0);
+        after.faces[5].tags = vec!["end".into()];
+        let told = Told::between(&[before.clone()], &[after]);
+        assert!(told.unchanged());
+        assert_eq!(told.retagged, ["plate"]);
+        assert!(Told::between(&[before.clone()], &[before]).retagged.is_empty());
+    }
+
+    #[test]
     fn a_plane_turned_over_is_another_face() {
         let before = plate(45.0);
         let mut after = before.clone();
@@ -643,6 +685,13 @@ mod tests {
         let Difference::Moved(motion) = before.against(&turned) else { panic!("a turn") };
         assert_eq!((motion.turned_deg, motion.about, motion.by_mm), (90.0, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
         assert_eq!(motion.said(), "turned 90° about [1, 0, 0] and moved 1 mm by [1, 0, 0]");
+    }
+
+    #[test]
+    fn two_bodies_whose_faces_nobody_listed_are_not_called_the_same() {
+        let bare = |side: f64| BodyShape { size: [side; 3], faces: Vec::new(), ..plate(0.0) };
+        assert_eq!(bare(10.0).against(&bare(10.0)), Difference::Same);
+        assert!(matches!(bare(10.0).against(&bare(10.5)), Difference::Reshaped(_)));
     }
 
     #[test]

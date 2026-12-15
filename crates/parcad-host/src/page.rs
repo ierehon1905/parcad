@@ -722,7 +722,7 @@ fn route(method: &str, path: &str, body: Value) -> Reply {
             let doc = service::parse_graph(field(body, "graph")?)?;
             json_of(&service::measure_aside(&doc)?)
         }
-        ("POST", "same-in-every") => json_of(&crate::variants::same_in_window(parse(body)?)?),
+        ("POST", "beside-each-other") => json_of(&crate::variants::beside_each_other(parse(body)?)?),
         ("POST", "inspect-edge-target") => {
             #[derive(Deserialize)]
             struct Inspect {
@@ -1123,6 +1123,56 @@ mod tests {
                 calls + 1,
                 "a retry is not a second call"
             );
+        })
+    }
+
+    /// A call over several variants pauses once for each thing it needs, however
+    /// many passes that takes: every pass finds the answers of the ones before
+    /// it, more of them than the host keeps builds, and asks for none twice.
+    #[test]
+    fn a_call_over_many_variants_asks_the_kernel_for_each_build_once() {
+        in_tab(|_| {
+            const VARIANTS: usize = 12;
+            let sizes: Vec<String> = (1..VARIANTS).map(|i| format!("v{i}: {{ s: {} }}", 10 + i)).collect();
+            let script = format!("const p = partParams({{ s: 10 }}, {{ variants: {{ usual: {{}}, {} }} }});\nreturn box(p.s, p.s, p.s);", sizes.join(", "));
+            crate::projects::write("cubes", &script).unwrap();
+            let session = handshake();
+            let asked_builds = |arguments: Value| -> (Value, Vec<f64>, usize) {
+                let mut reply = mcp(Some(&session), json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{ "name":"evaluate_part", "arguments": arguments }}));
+                let (mut built, mut swept) = (Vec::new(), 0);
+                while let Reply::Kernel { call, ticket, packet: bytes, .. } = &reply {
+                    let (request, _) = packet::unpack_request(bytes).unwrap();
+                    let response = if request.perceive.is_some() {
+                        swept += 1;
+                        no_thin_walls()
+                    } else {
+                        let doc = serde_json::to_value(&request.doc).unwrap();
+                        let size = doc["nodes"][0]["size"]["x"].as_f64().unwrap();
+                        built.push(size);
+                        cube(size as f32)
+                    };
+                    assert!(built.len() + swept <= 8 * VARIANTS, "it goes on asking: {built:?}");
+                    // Long enough for a clock that ran into the request to differ between two passes.
+                    std::thread::sleep(Duration::from_millis(3));
+                    let packed = packet::pack_response(response, &[]).unwrap();
+                    answer(*ticket, Outcome::Replied(&packed, Duration::from_millis(1))).unwrap();
+                    reply = retry(*call);
+                }
+                (message(&reply)["result"]["structuredContent"].clone(), built, swept)
+            };
+
+            let (all, built, swept) = asked_builds(json!({ "project": "cubes", "variant": "all" }));
+            assert_eq!(all["variants"]["judged"], "12 of 12", "{all}");
+            assert_eq!((built.len(), swept), (VARIANTS, VARIANTS), "one build and one thickness sweep each: {built:?}");
+
+            // Every variant a millimetre larger, so each is built on both sides or found kept.
+            let larger = json!([{ "old": "box(p.s, p.s, p.s)", "new": "box(p.s + 0.5, p.s + 0.5, p.s + 0.5)" }]);
+            let (compared, built, _) = asked_builds(json!({ "project": "cubes", "against": "saved", "edits": larger }));
+            assert_eq!(compared["against_saved"]["changed"].as_array().map(Vec::len), Some(VARIANTS), "{compared}");
+            let mut once = built.clone();
+            once.sort_by(f64::total_cmp);
+            once.dedup();
+            assert!(built.len() <= 2 * once.len(), "drawn to be compared, then measured to be judged: {built:?}");
         })
     }
 

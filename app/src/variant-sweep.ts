@@ -29,6 +29,8 @@ export const known = signal<ReadonlyMap<string, Known>>(new Map());
 export const measuringNow = signal<string | undefined>(undefined);
 /** Where a body the part states is the same in every variant is not, a sentence each. */
 export const unequal = signal<readonly string[]>([]);
+/** Which variants are one part with its bodies standing elsewhere, a sentence each. */
+export const positions = signal<readonly string[]>([]);
 
 /** The name on screen, whichever way it was asked for. */
 export const shown = computed(() => (declared.value ? (chosen.value ?? declared.value.default) : undefined));
@@ -38,6 +40,7 @@ export function forget(): void {
   stop();
   known.value = new Map();
   unequal.value = [];
+  positions.value = [];
 }
 
 /** Forget the part itself: another one is open. */
@@ -58,7 +61,16 @@ export interface BuiltVariant {
 }
 
 /** What of the host a sweep asks. */
-export type Host = Pick<typeof backend, "buildsAreCounted" | "measureAside" | "sameInEvery">;
+export type Host = Pick<typeof backend, "buildsAreCounted" | "measureAside" | "besideEachOther">;
+
+/**
+ * Whether a build was refused because the part no longer has the variant asked
+ * for. Read from the sentence that is about the part itself: one about a part
+ * it imports is a mistake in the text, and says nothing of what is on screen.
+ */
+export function isGone(refusal: string): boolean {
+  return refusal.split("\n").some((line) => /^this part has no variant /.test(line) || /^variant .* was asked for, and this part declares no variants/.test(line));
+}
 
 /** Which sweep is under way; a later number, or {@link stop}, ends the ones before it. */
 let sweep = 0;
@@ -69,8 +81,8 @@ export function stop(): void {
 }
 
 /**
- * Measure every declared variant not known yet, then hold them to what the
- * part states is the same in every one. `build` runs the part in a variant;
+ * Measure every declared variant not known yet, then hold them to each other:
+ * to what the part states is the same in every one, and to being different parts. `build` runs the part in a variant;
  * `quiet` resolves when the window has nothing better to do, and `host` is `./backend`.
  */
 export async function measureTheRest(build: (variant: string) => Promise<BuiltVariant>, quiet: () => Promise<void>, host: Host): Promise<void> {
@@ -103,8 +115,10 @@ export async function measureTheRest(build: (variant: string) => Promise<BuiltVa
     }
   }
   measuringNow.value = undefined;
-  const stating = [...graphs].filter(([, built]) => built.same?.length).map(([name, built]) => ({ name, graph: built.graph, same_in_every: built.same }));
-  if (stating.length < 2) return;
-  const found = await host.sameInEvery(stating).catch(() => []);
-  if (!over()) unequal.value = found;
+  const measured = [...graphs].filter(([name]) => "snapshot" in (known.peek().get(name) ?? {}));
+  if (measured.length < 2) return;
+  const found = await host.besideEachOther(measured.map(([name, built]) => ({ name, graph: built.graph, same_in_every: built.same }))).catch(() => undefined);
+  if (over() || !found) return;
+  unequal.value = found.unequal;
+  positions.value = found.positions;
 }
