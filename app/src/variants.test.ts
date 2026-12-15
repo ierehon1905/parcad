@@ -130,7 +130,14 @@ describe("what partParams refuses, naming the fix", () => {
     expect(variants("{ x: { a: 2 }, y: { a: 2, b: 1 } }")).toContain('variants "x" and "y" give every parameter the same value');
     expect(variants("{ all: { a: 2 } }")).toContain('"all" asks for every variant');
     expect(variants("{ default: { a: 2 } }")).toContain("that name is the part as it opens");
+    expect(variants("{ Default: { a: 2 } }")).toContain('variant "Default": that name is the part as it opens');
     expect(variants('{ "a/b": { a: 2 } }')).toContain("goes into file names");
+    expect(variants("{ Tall: { a: 2 }, tall: { a: 3 } }")).toBe(
+      'variants "Tall" and "tall" differ only by case, and an export is named after its variant: on macOS and Windows one would overwrite the other; rename one',
+    );
+    expect(variants('{ "60 mm": { a: 2 }, "10": { a: 3 } }')).toBe(
+      'variant "10": a name that is only a number is listed by its size and not where you wrote it; say what it is, like "10 mm"',
+    );
     expect(refused("partParams({ a: 1 }, { presets: { x: { a: 2 } } });")).toContain("variants");
   });
 
@@ -140,11 +147,26 @@ describe("what partParams refuses, naming the fix", () => {
     expect(rule("{ w: 80 }", "{ s: { w: 10 } }", '(q) => q.w < 30 && "make w 30 or more"')).toBe('variant "s" is values this part refuses: make w 30 or more');
     expect(rule("{ w: 80 }", "{ s: { w: 10 } }", "(q) => q.w < 30")).toContain("returns a sentence naming the fix");
     expect(rule("{ w: 80 }", "{ s: { w: 10 } }", '(q) => q.width < 30 && "x"')).toBe("partParams() has no parameter width; it has w");
+    expect(rule("{ w: 80 }", "{ s: { w: 10 } }", '(w) => w < 30 && "x"')).toContain("refuse is given every parameter, and takes them for one value");
+    for (const allowed of ["0", "NaN", '""', "null", "undefined", "false"]) {
+      expect(rule("{ w: 80 }", "{ s: { w: 10 } }", `() => ${allowed}`)).toBe("");
+    }
   });
 
   test("a derived default that reads itself, and one that returns a function", () => {
     expect(refused("partParams({ a: (q) => q.b, b: (q) => q.a });")).toContain("works a out from itself: a reads b reads a");
     expect(refused("partParams({ cell: (q) => () => box(1, 1, 1) });")).toContain("write cell: null");
+  });
+
+  test("a default written as the function a parameter takes, which is called as one that works it out", () => {
+    const meant = "For a parameter that takes a function, write label: null and use your own when it is null";
+    expect(refused('partParams({ n: 3, label: (i) => i + "a" });')).toBe(
+      `partParams() works label out from the other parameters, and its function takes them for one value; read the ones it needs, label: (q) => q.n. ${meant}`,
+    );
+    const parts = { row: 'const p = partParams({ n: 3, label: (q) => "x" + q.n });\nreturn box(p.n, 1, 1);' };
+    expect(() => run('return importPart("row", { label: (i) => String(i) });', undefined, parts)).toThrow(
+      `importPart("row") gave label as a function; its default is one because label is worked out from the other parameters, so give its value. ${meant}`,
+    );
   });
 });
 

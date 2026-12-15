@@ -804,15 +804,14 @@ export type PartParams<T> = { readonly [K in keyof T]: T[K] extends (...args: an
  *
  * @remarks
  * The set is named and short on purpose: three flags are eight points and ten
- * are a thousand, and what people make is a few of them. Creo's family tables
- * regenerate every instance on request, and Onshape can only hide a
- * combination (docs/DSL_GAPS.md, "variants as data").
+ * are a thousand, and what people make is a few of them (docs/DSL_GAPS.md,
+ * "variants as data").
  */
 export interface VariantRules<P = any> {
   /** Each variant's name and the parameters it overrides. */
   variants?: { [name: string]: Partial<P> };
-  /** Given the worked-out parameters: a sentence naming the fix for values that make no part, nothing otherwise. */
-  refuse?: (p: P) => string | false | null | undefined | void;
+  /** Given the worked-out parameters: a sentence naming the fix for values that make no part, anything falsy otherwise. */
+  refuse?: (p: P) => string | false | 0 | null | undefined | void;
 }
 
 /**
@@ -823,7 +822,9 @@ export interface VariantRules<P = any> {
  *   part, in any of its files.
  * - `variants` names the forms the part is made in ({@link VariantRules});
  *   never a flag to edit by hand.
- * - A default that is a function is worked out from the others.
+ * - Two that differ only by where a body stands are one, and a `turns` check.
+ * - A function default is worked out from the others; for a function value
+ *   write `null`.
  * - `refuse` returns a sentence for values that make no part.
  * - An importer or a variant sets only keys in `defaults`, each of its
  *   default's type; a default of `null` takes any.
@@ -939,6 +940,8 @@ function readVariants(defaults: Record<string, unknown>, rules: VariantRules): {
     if (!VARIANT_NAME.test(name)) {
       throw new Error(`${who}: a variant's name goes into file names, so it is letters, digits, spaces and . _ + -, up to 40, starting with a letter or digit, like "small" or "60 mm"`);
     }
+    // An object lists such keys by size whatever order they are written in, and the first that overrides nothing is the default.
+    if (/^\d+$/.test(name)) throw new Error(`${who}: a name that is only a number is listed by its size and not where you wrote it; say what it is, like "${name} mm"`);
     if (name.toLowerCase() === "all") throw new Error(`${who}: "all" asks for every variant, so none may be called that; name it for what it is`);
     if (!isObject(overrides) || overrides instanceof Shape) {
       throw new Error(`${who} is written as the parameters it overrides, ${name}: { width: 50 }, or {} for the part as it opens; got ${describeArgument(overrides)}`);
@@ -950,14 +953,19 @@ function readVariants(defaults: Record<string, unknown>, rules: VariantRules): {
     if (refused) throw new Error(`${who} is values this part refuses: ${refused}`);
     return { name, overrides, params };
   });
+  const asAFile = (name: string) => name.normalize("NFC").toLowerCase();
   variants.forEach((variant, i) => {
+    const sameFile = variants.slice(0, i).find((other) => asAFile(other.name) === asAFile(variant.name));
+    if (sameFile) {
+      throw new Error(`variants ${JSON.stringify(sameFile.name)} and ${JSON.stringify(variant.name)} differ only by case, and an export is named after its variant: on macOS and Windows one would overwrite the other; rename one`);
+    }
     const twin = variants.slice(0, i).find((other) => sameParams(other.params, variant.params));
     if (twin) throw new Error(`variants ${JSON.stringify(twin.name)} and ${JSON.stringify(variant.name)} give every parameter the same value, so they are one part; keep one, or change what it overrides`);
   });
   const opens = variants.findIndex((variant) => sameParams(variant.params, plain.params));
-  const takesDefault = variants.findIndex(({ name }) => name === "default");
+  const takesDefault = variants.findIndex(({ name }) => asAFile(name) === "default");
   if (takesDefault >= 0 && takesDefault !== opens) {
-    throw new Error('variant "default": that name is the part as it opens, with nothing overridden; give this one a name of its own');
+    throw new Error(`variant ${JSON.stringify(variants[takesDefault].name)}: that name is the part as it opens, with nothing overridden; give this one a name of its own`);
   }
   return { variants: opens < 0 ? [plain, ...variants] : [variants[opens], ...variants.filter((_, i) => i !== opens)] };
 }
@@ -981,23 +989,31 @@ function workedOut(defaults: Record<string, unknown>, given: Record<string, unkn
       value = (value as (p: unknown) => unknown)(params);
       working.pop();
       if (value === undefined || typeof value === "function") {
-        throw new Error(
-          `partParams() works ${key} out with a function, which returned ${describeArgument(value)}; return its value. ` +
-            `For a parameter that takes a function, write ${key}: null and use your own when it is null`,
-        );
+        throw new Error(`partParams() works ${key} out with a function, which returned ${describeArgument(value)}; return its value. ${takesAFunction(key)}`);
       }
     }
     done[key] = value;
     return value;
   };
-  const params = checkedReads(Object.defineProperties({}, Object.fromEntries(keys.map((key) => [key, { enumerable: true, get: () => read(key) }]))), keys);
+  const others = Object.defineProperties({}, Object.fromEntries(keys.map((key) => [key, { enumerable: true, get: () => read(key) }])));
+  const params = checkedReads(others, keys, () => {
+    const key = working[working.length - 1];
+    return `partParams() works ${key} out from the other parameters, and its function takes them for one value; read the ones it needs, ${key}: (q) => q.${keys.find((other) => other !== key) ?? "width"}. ${takesAFunction(key)}`;
+  });
   return Object.fromEntries(keys.map((key) => [key, read(key)]));
 }
 
-/** `params` as a rule reads it: a name that is no parameter throws, where undefined would pass for false. */
-function checkedReads(params: object, keys: string[]): Record<string, unknown> {
+/** What to write where a function is the value and not how to work one out. */
+const takesAFunction = (key: string) => `For a parameter that takes a function, write ${key}: null and use your own when it is null`;
+
+/**
+ * `params` as a rule reads it: a name that is no parameter throws, where
+ * undefined would pass for false, and so does all of them read as one value.
+ */
+function checkedReads(params: object, keys: string[], asOneValue: () => string): Record<string, unknown> {
   return new Proxy(params as Record<string, unknown>, {
     get(target, key, receiver) {
+      if (key === Symbol.toPrimitive) throw new Error(asOneValue());
       if (typeof key === "string" && !(key in target) && key !== "toJSON") {
         throw new Error(`partParams() has no parameter ${key}; it has ${list(keys)}`);
       }
@@ -1008,8 +1024,9 @@ function checkedReads(params: object, keys: string[]): Record<string, unknown> {
 
 /** What `refuse` says of these values, if it refuses them. */
 function refusedBy(rules: VariantRules, params: Record<string, unknown>): string | undefined {
-  const said = rules.refuse?.(checkedReads({ ...params }, Object.keys(params)));
-  if (said === undefined || said === null || said === false || said === "") return undefined;
+  const asOneValue = () => `partParams() refuse is given every parameter, and takes them for one value; read the ones it needs, refuse: (q) => q.${Object.keys(params)[0] ?? "width"} < 30 && "..."`;
+  const said = rules.refuse?.(checkedReads({ ...params }, Object.keys(params), asOneValue));
+  if (!said) return undefined;
   if (typeof said !== "string") {
     throw new Error(`partParams() refuse returns a sentence naming the fix, or nothing: refuse: (p) => p.width < 30 && "make width 30 or more"; it returned ${describeArgument(said)}`);
   }
@@ -1034,10 +1051,13 @@ function wrongParams(
     return `${say.took(list(named))}; it ${takes}`;
   }
   for (const [key, value] of Object.entries(given)) {
+    const got = kindOf(value);
+    if (typeof defaults[key] === "function" && got === "function") {
+      return `${say.gave(key)} as a function; its default is one because ${key} is worked out from the other parameters, so give its value. ${takesAFunction(key)}`;
+    }
     const usual = typeof defaults[key] === "function" ? workedOut(defaults, omit(given, key))[key] : defaults[key];
     const want = kindOf(usual);
     if (want === "null") continue;
-    const got = kindOf(value);
     const unbounded = got === "number" && !Number.isFinite(value as number);
     if (got !== want || unbounded) {
       return (
