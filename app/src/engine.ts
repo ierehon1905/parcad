@@ -98,12 +98,22 @@ const DEBOUNCE_MS = 120;
 /** When this window last typed or built, for background work to keep out of its way. */
 let lastActive = 0;
 
+/** The text was edited: build it shortly, and forget what was measured of any variant of it now. */
 export function schedule() {
-  lastActive = performance.now();
+  edits++;
+  variants.forget();
   switching = false;
+  buildShortly();
+}
+
+function buildShortly() {
+  lastActive = performance.now();
   window.clearTimeout(timer);
   timer = window.setTimeout(run, DEBOUNCE_MS);
 }
+
+/** How many edits this window has seen: a build that ends after another began has measured the text before it. */
+let edits = 0;
 
 /** The next build shows another variant of the same text, so what is measured of the others stands. */
 let switching = false;
@@ -115,6 +125,7 @@ export function showVariant(name: string) {
   variants.stop();
   variants.chosen.value = name === part.default ? undefined : name;
   switching = true;
+  window.clearTimeout(timer);
   void run();
 }
 
@@ -158,12 +169,13 @@ export async function run() {
 
   let drawn: { result: Evaluated; graph: dsl.Doc; notes: BuiltGraph["notes"] } | undefined;
   const asked = variants.chosen.peek();
+  const textBuilt = edits;
   try {
     const built = await buildWithParts(source, files, asked).catch((e) => {
       // The edit took away the variant on screen: the part as it opens is what there is to show.
-      if (asked === undefined || !/ has no variant | declares no variants/.test(e instanceof Error ? e.message : "")) throw e;
+      if (asked === undefined || !(e instanceof Error) || !variants.isGone(e.message)) throw e;
       S.failedFile.value = undefined;
-      variants.chosen.value = undefined;
+      if (variants.chosen.peek() === asked) variants.chosen.value = undefined;
       return buildWithParts(source, files);
     });
     nodeLines = built.madeAt;
@@ -173,6 +185,7 @@ export async function run() {
     if (built.notes) result.snapshot.notes = built.notes;
 
     S.lastGraph.value = built.graph;
+    S.lastVariant.value = built.variants && { name: built.variants.built, opens: built.variants.built === built.variants.default };
     S.lastSource.value = built.source;
     S.lastTreatments.value = built.treatments;
     S.lastFiles.value = { order: ["part.js", ...Object.keys(built.files).sort()], texts: { ...built.files, "part.js": built.source } };
@@ -182,7 +195,7 @@ export async function run() {
     resolvedTargets.clear();
     const shown = show(result);
     // The picker's card is a picture of the part as it opens.
-    if (name !== null && !result.shipped && variants.chosen.peek() === undefined) held = { ...shown, source: built.source, files, path: name };
+    if (name !== null && !result.shipped && S.lastVariant.peek()?.opens !== false) held = { ...shown, source: built.source, files, path: name };
     previewTreatmentAtCursor();
     clearError();
     S.failedFile.value = undefined;
@@ -194,9 +207,10 @@ export async function run() {
   } catch (e) {
     e = e instanceof Error ? new Error(locateNodes(e.message)) : e;
     showError(e);
-    const of = variants.shown.peek();
-    if (of !== undefined) variants.keep(of, { error: e instanceof Error ? e.message : String(e) });
-    S.setStatus(shownPath === undefined ? "failed" : "failed · showing the last part that built", "failed");
+    const of = asked ?? variants.declared.peek()?.default;
+    if (of !== undefined && textBuilt === edits) variants.keep(of, { error: e instanceof Error ? e.message : String(e) });
+    const still = S.lastVariant.peek()?.name;
+    S.setStatus(shownPath === undefined ? "failed" : `failed · showing ${still === undefined || still === of ? "the last part that built" : `${still}, the last that built`}`, "failed");
     if (revision !== undefined) {
       report({ id: viewerId, revision, built: false, error: e instanceof Error ? e.message : String(e) });
     }
@@ -207,14 +221,12 @@ export async function run() {
     running = false;
     lastActive = performance.now();
     if (dirty) {
-      const another = switching;
-      schedule();
-      switching = another;
+      buildShortly();
     }
   }
   const whole = S.snapshot.peek();
-  const of = variants.shown.peek();
-  if (dirty || !drawn || of === undefined || !whole || S.measuring.peek().length) return;
+  const of = S.lastVariant.peek()?.name;
+  if (dirty || textBuilt !== edits || !drawn || of === undefined || !whole || S.measuring.peek().length) return;
   variants.keep(of, { snapshot: whole });
   void variants.measureTheRest(async (variant) => {
     const built = await buildWithParts(source, files, variant);
@@ -774,6 +786,7 @@ function discardShownPart() {
   S.snapshot.value = undefined;
   S.measuring.value = [];
   S.lastGraph.value = null;
+  S.lastVariant.value = undefined;
   S.lastSource.value = "";
   S.lastTreatments.value = [];
   S.visibleEdges.value = [];
@@ -1176,18 +1189,23 @@ export const fmt = (v: number) =>
 
 const EXPORTERS = { "3mf": backend.export3mf, stl: backend.exportStl, step: backend.exportStep };
 
-/** Write one of the files, and report where it went. */
+/**
+ * Write one of the files, and report where it went: the geometry on screen,
+ * called by the variant that was built as, whichever one was pressed since.
+ */
 export async function runExport(format: keyof typeof EXPORTERS) {
   const graph = S.lastGraph.value;
+  const of = S.lastVariant.value;
   if (!graph) return;
   S.setStatus(`exporting ${format.toUpperCase()}`, "busy");
   try {
     const project = S.openPath.value;
-    const name = await EXPORTERS[format](graph, project, variants.chosen.value);
+    const name = await EXPORTERS[format](graph, project, of?.opens === false ? of.name : undefined);
     // The whole path, not the file name. On the desktop it is where the file
     // actually is, and the file manager has just been opened on it; saying only
     // "exported part.stl" is what made the old export impossible to find.
-    S.setStatus(`exported ${name}`);
+    const ahead = variants.shown.peek();
+    S.setStatus(of && ahead !== undefined && ahead !== of.name ? `exported ${name}, which is ${of.name}: ${ahead} is not on screen yet` : `exported ${name}`);
     clearError();
   } catch (err) {
     showError(err);

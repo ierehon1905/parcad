@@ -455,6 +455,12 @@ export const isDirty = computed(
 export const snapshot = signal<EvaluationSnapshot | undefined>(undefined);
 /** The last graph that evaluated cleanly, kept for export. */
 export const lastGraph = signal<dsl.Doc | null>(null);
+/**
+ * Which of the part's variants `lastGraph` is; undefined for a part made in
+ * one. What the switch shows pressed is ahead of it while a variant builds and
+ * after one fails, so whatever names the geometry on screen reads this.
+ */
+export const lastVariant = signal<{ name: string; opens: boolean } | undefined>(undefined);
 export const lastSource = signal("");
 export const lastTreatments = signal<dsl.TreatmentSource[]>([]);
 /**

@@ -26,6 +26,7 @@ import { fmt } from "../engine";
 import * as S from "../state";
 import type { PrintFinding } from "../state";
 import * as variants from "../variant-sweep";
+import { StandingMark, type Standing } from "./components/StandingMark";
 
 type Snapshot = NonNullable<typeof S.snapshot.value>;
 type Body = NonNullable<Snapshot["named_bodies"]>[number];
@@ -54,11 +55,29 @@ export function problemsOf(snapshot: Snapshot): Problem[] {
   return [...failures(snapshot), ...findings(snapshot)];
 }
 
-/** How many problems there are of the worse kind present: what the tab says. */
-export function problemCount(problems: Problem[]): { n: number; tone: Problem["tone"] } | undefined {
-  const bad = problems.filter((p) => p.tone === "bad").length;
+/**
+ * How many problems there are of the worse kind present, over every variant
+ * measured: what the tab says. A variant that is not on screen counts by its
+ * mark, so the tab is never clean beside a mark that is not.
+ */
+export function problemCount(): { n: number; tone: Problem["tone"] } | undefined {
+  const snapshot = S.snapshot.value;
+  const own = snapshot ? problemsOf(snapshot) : [];
+  const others = otherVariants();
+  const failing = others.reduce((n, { known }) => n + (known === undefined ? 0 : "error" in known ? 1 : refusals(known.snapshot).length), 0);
+  const bad = own.filter((p) => p.tone === "bad").length + variants.unequal.value.length + failing;
   if (bad) return { n: bad, tone: "bad" };
-  return problems.length ? { n: problems.length, tone: "note" } : undefined;
+  const flagged = others.reduce((n, { known }) => n + (known && "snapshot" in known ? flagsOf(known.snapshot) : 0), 0);
+  const notes = own.length + variants.positions.value.length + flagged;
+  return notes ? { n: notes, tone: "note" } : undefined;
+}
+
+/** The variants whose geometry is not on screen, and what is known of each. */
+function otherVariants(): { name: string; known: variants.Known | undefined }[] {
+  const onScreen = S.lastVariant.value?.name;
+  return (variants.declared.value?.variants ?? [])
+    .filter(({ name }) => name !== onScreen)
+    .map(({ name }) => ({ name, known: variants.known.value.get(name) }));
 }
 
 /**
@@ -67,26 +86,35 @@ export function problemCount(problems: Problem[]): { n: number; tone: Problem["t
  * flag it. This tab's count also reads every overlap as wrong, and by it an
  * assembly with fifty screws in their bosses would never be anything but red.
  */
-export type Standing = "passed" | "flagged" | "failed" | "unmeasured";
-
 export function standingOf(known: variants.Known | undefined): Standing {
   if (!known) return "unmeasured";
   if ("error" in known || refusals(known.snapshot).length) return "failed";
-  return findings(known.snapshot).length || overBrief(known.snapshot).length ? "flagged" : "passed";
+  return flagsOf(known.snapshot) ? "flagged" : "passed";
 }
 
-/** The same in words. */
+const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What of a variant that fails nothing is still to be read. */
+const flagsOf = (snapshot: Snapshot): number => findings(snapshot).length + overBrief(snapshot).length;
+
+/** The same in a few words, whatever the reason is as long as. */
 export function standingText(known: variants.Known | undefined): string {
   if (!known) return "not measured since the last edit";
-  if ("error" in known) return `does not build: ${known.error.split("\n", 2).join(" ")}`;
+  if ("error" in known) return "does not build";
   const { checks } = known.snapshot;
-  const of = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  const held = checks ? of(checks.passed, "check holds", "checks hold") : "";
+  const held = checks ? counted(checks.passed, "check holds", "checks hold") : "";
   const refused = refusals(known.snapshot).length;
   const flagged = findings(known.snapshot).length;
   const over = overBrief(known.snapshot).length;
-  const said = [refused ? of(refused, "check fails", "checks fail") : "", held, over ? "over the brief" : "", flagged ? of(flagged, "thing to look at", "things to look at") : ""];
+  const said = [refused ? counted(refused, "check fails", "checks fail") : "", held, over ? "over the brief" : "", flagged ? counted(flagged, "thing to look at", "things to look at") : ""];
   return said.filter(Boolean).join(", ") || "measured, nothing wrong";
+}
+
+/** Why a variant does not build, its first lines: the whole of it is there once the variant is on screen. */
+export function whyNotBuilt(error: string): string {
+  const MOST = 240;
+  const said = error.split("\n", 2).join(" ");
+  return said.length > MOST ? `${said.slice(0, MOST)}…` : said;
 }
 
 /** What keeps a variant from being saved or exported. */
@@ -119,11 +147,7 @@ export function Problems() {
           ))}
         </ul>
       ) : (
-        problems.length === 0 && (
-          <p class="m-0 px-4 py-2 text-good">
-            {variants.declared.value ? `Nothing is wrong with ${variants.shown.value}.` : "Nothing is wrong with this part."}
-          </p>
-        )
+        problems.length === 0 && <NothingWrong />
       )}
       <OtherVariants />
       <Measured snapshot={snapshot} />
@@ -131,50 +155,79 @@ export function Problems() {
   );
 }
 
+/** The line for a build with nothing wrong, which is green only where no other variant has anything to say. */
+function NothingWrong() {
+  const others = otherVariants();
+  const onScreen = S.lastVariant.value?.name;
+  if (!others.length || onScreen === undefined) return <p class="m-0 px-4 py-2 text-good">Nothing is wrong with this part.</p>;
+  const unmeasured = others.filter(({ known }) => !known).length;
+  const troubled = others.some(({ known }) => known && standingOf(known) !== "passed") || variants.unequal.value.length + variants.positions.value.length > 0;
+  if (!troubled && !unmeasured) return <p class="m-0 px-4 py-2 text-good">Nothing is wrong with any of its {others.length + 1} variants.</p>;
+  return (
+    <p class="m-0 px-4 py-2 text-ink-dim">
+      Nothing is wrong with {onScreen} itself
+      {troubled ? "; what there is of the others is below" : ""}
+      {unmeasured ? `; ${counted(unmeasured, "variant is", "variants are")} not measured yet` : ""}.
+    </p>
+  );
+}
+
 /** Failures of another variant listed under its name; the rest are there once it is on screen. */
 const OTHERS_LISTED = 3;
 
-/** Every other variant that fails, under its own name, which puts it on screen; and a body that is not the same in every one. */
+/** What the variants say of each other, then every other one with something wrong or to look at under its own name, which puts it on screen. */
 function OtherVariants() {
-  const failing = (variants.declared.value?.variants ?? []).flatMap(({ name }) => {
-    const known = variants.known.value.get(name);
-    if (!known || name === variants.shown.value || standingOf(known) !== "failed") return [];
-    const texts: ComponentChildren[] = "error" in known ? [standingText(known)] : refusals(known.snapshot).map((p) => p.text);
-    return [{ name, texts }];
+  const listed = otherVariants().flatMap(({ name, known }) => {
+    const standing = standingOf(known);
+    if (!known || standing === "passed") return [];
+    const texts: ComponentChildren[] = "error" in known ? [`Does not build: ${whyNotBuilt(known.error)}`] : refusals(known.snapshot).map((p) => p.text);
+    return [{ name, standing, texts, says: standingText(known) }];
   });
   return (
     <>
-      {variants.unequal.value.length > 0 && (
+      {variants.unequal.value.length + variants.positions.value.length > 0 && (
         <ul class="m-0 p-0 list-none">
           {variants.unequal.value.map((sentence) => (
-            <Failure key={sentence}>{sentence}</Failure>
+            <Line key={sentence} tone="bad">
+              {sentence}
+            </Line>
+          ))}
+          {variants.positions.value.map((sentence) => (
+            <Line key={sentence} tone="note">
+              {sentence}. If it moves there, one variant and a <Code>turns</Code> or <Code>slides</Code> check judges both and everything between
+            </Line>
           ))}
         </ul>
       )}
-      {failing.map(({ name, texts }) => (
+      {listed.map(({ name, standing, texts, says }) => (
         <section key={name} class="pt-2">
-          <h3 class="m-0 px-4 py-1 text-body font-medium text-ink-dim">
-            In{" "}
+          <h3 class="flex items-center gap-2 m-0 px-4 py-1 text-body font-medium text-ink-dim">
+            <StandingMark standing={standing} />
             <button type="button" class="p-0 text-accent cursor-pointer hover:underline" onClick={() => engine.showVariant(name)}>
               {name}
             </button>
+            {standing === "flagged" && <span class="font-normal">{says}</span>}
           </h3>
-          <ul class="m-0 p-0 list-none">
-            {texts.slice(0, OTHERS_LISTED).map((text, i) => (
-              <Failure key={i}>{text}</Failure>
-            ))}
-            {texts.length > OTHERS_LISTED && <li class="pl-[34px] pr-4 py-1.5 text-ink-dim">and {texts.length - OTHERS_LISTED} more</li>}
-          </ul>
+          {texts.length > 0 && (
+            <ul class="m-0 p-0 list-none">
+              {texts.slice(0, OTHERS_LISTED).map((text, i) => (
+                <Line key={i} tone="bad">
+                  {text}
+                </Line>
+              ))}
+              {texts.length > OTHERS_LISTED && <li class="pl-[34px] pr-4 py-1.5 text-ink-dim">and {texts.length - OTHERS_LISTED} more</li>}
+            </ul>
+          )}
         </section>
       ))}
     </>
   );
 }
 
-function Failure({ children }: { children: ComponentChildren }) {
+function Line({ tone, children }: { tone: Problem["tone"]; children: ComponentChildren }) {
   return (
     <li class="flex items-baseline gap-2.5 px-4 py-1.5">
-      <span class="shrink-0 size-2 rounded-full translate-y-[-1px] bg-bad" />
+      <span class={`shrink-0 size-2 rounded-full translate-y-[-1px] ${tone === "bad" ? "bg-bad" : "bg-note"}`} />
       <span class="text-ink">{children}</span>
     </li>
   );

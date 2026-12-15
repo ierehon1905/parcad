@@ -19,7 +19,7 @@ import { AssistantInvite } from "./ui/assistant-invite";
 import { Editor } from "./ui/editor";
 import { type Tab, TabCount, Tabs } from "./ui/components/Tabs";
 import { OpPalette } from "./ui/op-palette";
-import { problemCount, problemsOf, Problems } from "./ui/problems";
+import { problemCount, Problems } from "./ui/problems";
 import { Sidebar } from "./ui/sidebar";
 import { Splitter } from "./ui/splitter";
 import { Titlebar } from "./ui/titlebar";
@@ -86,8 +86,7 @@ export function App() {
  * at all where it has none.
  */
 function EditorTabs() {
-  const snapshot = S.snapshot.value;
-  const count = snapshot ? problemCount(problemsOf(snapshot)) : undefined;
+  const count = problemCount();
   const measuring = S.measuring.value.length > 0;
   const tabs: Tab<S.EditorTab>[] = [
     { key: "code", label: "Code" },
