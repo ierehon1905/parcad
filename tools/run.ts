@@ -43,7 +43,10 @@ const variant = variantAt >= 0 ? args.splice(variantAt, 2)[1] : undefined;
 const partsAt = args.indexOf("--parts");
 const partsDir = partsAt >= 0 ? args.splice(partsAt, 2)[1] : undefined;
 const file = args[0];
-if (!file || (partsAt >= 0 && !partsDir) || (variantAt >= 0 && !variant)) {
+// Left unread, a mistyped --variant would print another variant's graph.
+const unread = args[1];
+if (!file || unread !== undefined || (partsAt >= 0 && !partsDir) || (variantAt >= 0 && !variant)) {
+  if (unread !== undefined) console.error(`run.ts does not know ${JSON.stringify(unread)}`);
   console.error("usage: bun tools/run.ts <script.js> [--parts DIR] [--variant NAME] [--variants] [--holes]");
   process.exit(2);
 }

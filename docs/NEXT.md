@@ -1462,6 +1462,13 @@ advancement for continuous collision (FCL; Tang, Kim and Manocha).
    travel, not its time; on a busy machine a span can still outlast a
    request. Keeping a stopped sweep's frontier — the intervals not yet held,
    with what is proven on the rest — in the worker resumes it instead.
+   What it costs, measured 2026-12-15 on one variant of a large assembly
+   (iterate worker): 359 s in one tool call, 674 s by the window's 2 s
+   steps, which keep one slow unit each and drop what the other cores had
+   begun. Two cheaper ways were tried and lose. Letting the units beside the
+   first one run on made one step longer than 150 s, because the kernel
+   spreads a single long distance over every core already; 10 s steps were
+   behind 2 s ones after eight minutes, with fewer units in.
 3. *Sweeps kept across a worker's life.* A restart pays the cold cost again;
    a unit's answer on disk under a digest of its two bodies' keys, its
    context and the worker's build makes it near nothing, at the price of a

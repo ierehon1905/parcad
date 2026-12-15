@@ -85,7 +85,7 @@ export function standingText(known: variants.Known | undefined): string {
   const refused = refusals(known.snapshot).length;
   const flagged = findings(known.snapshot).length;
   const over = overBrief(known.snapshot).length;
-  const said = [refused ? of(refused, "check fails", "checks fail") : "", held, over ? "over the brief" : "", flagged ? `the print check flags ${of(flagged, "place", "places")}` : ""];
+  const said = [refused ? of(refused, "check fails", "checks fail") : "", held, over ? "over the brief" : "", flagged ? of(flagged, "thing to look at", "things to look at") : ""];
   return said.filter(Boolean).join(", ") || "measured, nothing wrong";
 }
 
