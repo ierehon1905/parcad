@@ -339,6 +339,72 @@ and after, in each of its configurations):
   inserts, and a second recess for one head, deeper and wider than the
   first (docs/NEXT.md, "Holes sized for the printer").
 
+### Since fixed: variants as data
+
+- **variants as data** — one part in several forms, each built and checked,
+  where a form was a constant to edit by hand and only the one saved was ever
+  looked at. `partParams(defaults, { variants: { small: { width: 50 } } })`
+  names each and what it overrides; a default may be a function of the others;
+  `refuse` returns the sentence for values that make no part. `importPart(name,
+  { variant: "small", height: 12 })` takes one, with overrides on top.
+  `evaluate_part { variant: "all" }` builds and judges every one, a row each:
+  verdict, failed checks, size, and what tells it from the part as it opens, in
+  bodies added, gone, moved and reshaped. What was not reached in the call's
+  time is `pending` by name. Saving, editing and exporting refuse while any
+  variant fails or is pending. `against: "saved"` with `edits` says which
+  variants a change left alone, matching every face and edge within 0.001 mm
+  (docs/GOTCHAS.md, "Two bodies with one volume, one size and one centroid").
+  A `sameInEvery` check holds a body to one shape across the variants that
+  state it, and `inPlace` to one place. The window has a switch beside the
+  part's name, with a mark per variant.
+
+  Read against what others do. Creo's family tables come nearest: Verify
+  regenerates every instance and marks it SUCCESS or FAILURE, and ModelCHECK
+  has a third state, not verified, for a model changed since. That is
+  regeneration alone, no check of the part and no comparison with what it was.
+  Onshape's inputs are independent and a combination can be hidden, not
+  excluded ("You can't exclude combinations", their forum); its staff call
+  checking all of them infeasible, which it is for a full product of inputs and
+  is not for the named few people make. Fusion evaluates its rules against
+  every row and builds the active one. OpenSCAD's `-P` with a set it does not
+  know warns and builds the defaults; bdbox exports every preset and judges
+  none. Nothing read compares a part's variants before and after an edit. From
+  the others: the named set (OpenSCAD, bdbox), a state for what was not run
+  (Creo), an unchanged one skipped and said to be (Chromatic's TurboSnap), and
+  "no changes" as an answer of its own (`terraform plan`).
+
+  A variant is another thing to make. A lid open and a lid shut is one variant
+  and a `turns` check, and a sweep that finds two variants differing only by
+  where a body stands says so. A form whose fixes this one would not want is
+  another part, and both import what they share.
+
+**Found declaring a large assembly's variants** (three flags edited by hand
+become four named variants; every graph byte for byte what the flags gave):
+
+- **What it took was some 25 lines of one file.** The flags moved into `partParams`
+  and kept their names; the 99 lines that read them did not change. Which form
+  a line is for is still a branch at that line: a variant names the parameters,
+  and what differs between two forms is as spread out as it was.
+- **Two of the four fail checks of their own, and no reply had named one.** The
+  form the part opens as is one of them. Its reply, over the budget, said
+  `failed` and listed no check under it (docs/GOTCHAS.md, "Halving every list
+  for the longest one emptied the verdicts").
+- **Cold, four forms cost what four forms cost; after that an edit does not.**
+  987 s for all four from nothing, over two calls, against 234 s for one, nearly
+  all of it motion checks. One body changed then: 21 s for all four. A tidied
+  comment, held against the saved part in every form: 2.7 s. Reordered cuts in
+  one body: 10 s, every body unchanged.
+- **How a part is shown is not a form of it.** Exploded, lifted, cut open for a
+  picture: the assembly keeps those as flags beside the variants, edited by the
+  script that takes the pictures. As variants each would be judged before a
+  save. Parameters given for one call and saved nowhere would carry them.
+- **An imported part's checks stay behind.** `importPart` brings bodies, and a
+  check only where the importer spreads it, so a variant taken from another
+  part is judged here by this part's checks alone.
+- **Bodies that are one thing in every form are a list to write.** A
+  `sameInEvery` over the bought bodies holds, turned and moved as they are
+  between forms; nothing suggests which bodies belong in it.
+
 ### Still missing
 
 | wanted | needed for | what it takes |
@@ -348,7 +414,7 @@ and after, in each of its configurations):
 | **hollowing a part with faces left open** (Fusion's Shell with faces picked) | a bell blended to three tubes, one wall thick, open at every mouth | `shell` shrinks the whole solid, and OpenCASCADE's offset aborts on a blended union with either join (docs/GOTCHAS.md, "A sharp shell"). A turned part hollows with `revolve`'s `wall`, its ends open; a part with features through the wall is its outside minus a cavity built the same way, the tubes `2t` thinner and the seams blended `t` larger, and the mouths come out open because the cavity's parts run past the outside's (the steam top in NEXT.md, "Found recreating the Fusion steam top") |
 | **draft on a curved or re-entrant outline** | a moulded boss with rounded corners in one op | the drafted top is a half-plane inset, which only a convex polygon has; draft the polygon and fillet its vertical edges |
 | **variable-radius treatments** | a casting fillet that tapers | `Fillet` takes one scalar. A chamfer's legs may differ since 2026-12-05: `.chamfer(1.2, { face: "-z", other: 0.4 })`, or `angle` in place of `other`, with the face the distance lies on named by its outward normal or `{ on: tag }` and refused where an edge has no such face, or two |
-| **variants as data** | one part in several configurations (keys rocking or flat, a compact body, a sensor on or off the axis), each built and checked | today a variant is a flag in a module, and only the flags as saved are built: proving a rewrite meant copying the project once per variant with the flag rewritten. Named parameter sets the build, the checks and `evaluate_part` run through, one at a time, would make every variant a checked part |
+| **every combination of a part's parameters** | a family sold by size and colour and fitting, where the named few are not enough | named variants are what is built now, 32 at most, because a save judges each. The whole product of inputs is another question, sampled (pairwise cover) and reported by the input that breaks it, never a door |
 | **assembly: joints, mates, constraints** | a pillow block *and* its bearing, placed by a fit rather than by coordinates | the bodies exist (above) and the fit between them is measured; nothing yet *places* one against another — a solver, which is the wide reading of NEXT.md §2 |
 
 Deliberately absent and staying absent: anything that lets a part be

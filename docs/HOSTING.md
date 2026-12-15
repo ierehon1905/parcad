@@ -42,7 +42,8 @@ parallel requests are sixteen workers. The only knobs are `PARCAD_OCCT_TIMEOUT`
 **What a worker keeps is the allocator's, not the cache's.** The sweep's
 `peak_worker_kb` is a running maximum: 1.97 GB is the peak *during*
 `walled-twisted-pleats` (1.73 GB with the build cache bypassed, so the cache
-adds 7 %), and `BuildCache` ages its entries out after two builds, leaving
+adds 7 %), and `BuildCache` ages its entries out after two builds
+while it holds over 256 MB (eight documents under that), leaving
 under 10 MB live after `pleated-shade`'s 1.4 GB peak. What stays resident is
 freed pages the C++ allocator has not returned: on glibc permanently, so a
 Linux worker sat at 665–1,872 MB through a sequence of ten heavy parts. Since

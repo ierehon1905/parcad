@@ -568,7 +568,8 @@ an `@reply <path>` line on stderr, beside its breadcrumbs.
 
 A worker used to be started per request and exit with its reply. It now
 serves: started once, kept in a pool of at most two while idle (a window and
-an agent are two callers at once), and handed request after request as
+an agent are two callers at once; a third is kept apart for the work a window
+does behind the part on screen, `on_a_worker_aside`), and handed request after request as
 `Frame`s, one per line of stdin. A worker that crashes or is killed at the
 deadline leaves the pool; the next request starts a fresh one, and the
 supervision is what it was — `host.rs`'s tests still drive a shim that hangs
@@ -588,8 +589,10 @@ What the worker keeps between requests is a **build cache**
 by the translation pushed down into it. An edit rebuilds the nodes it changed
 and the operations above them; a probe or a thickness sweep of the part just
 built builds nothing; an evaluate of an unchanged part is its mesh alone. A hit
-counts as a use of everything beneath it, and what two builds have not touched
-is dropped. A leaf the backend builds at the origin and then moves into
+counts as a use of everything beneath it, and what the last few documents have
+not touched is dropped: eight of them while the worker holds under 256 MB, two
+past that. It is documents that are counted, so a probe or another step of a
+sweep ages nothing. A leaf the backend builds at the origin and then moves into
 place — a revolve, an extrusion, a loft, a sweep, a torus, a thread — is kept
 at the origin as well, and the same leaf anywhere else, or moved by an edit,
 is that build moved (`moved_from_origin`): the same solid moved the same way,
@@ -1487,3 +1490,50 @@ file, numbered lines of one, or one export by name. The window shows a tab per
 file, each with an editor state of its own (`app/src/project-files.ts`), and
 its language service compiles every file of the project, so an import of a
 name a module does not export is marked as it is typed.
+
+### A part in several variants
+
+`partParams(defaults, { variants, refuse })` declares the forms a part is made
+in, each a name and the parameters it overrides. A default that is a function is
+worked out from the others, whichever variant is built. The script works every
+variant out on every run, so a misspelt key, two variants that are one part and
+values `refuse` turns away are errors whichever is being built.
+
+Which variant to build is the runner's word, not the part's:
+`__parcadRunPart(attempt, trace, variant)`, from `script::build_with`,
+`engine.ts` and `tools/run.ts --variant` alike. One run makes one graph, and a
+graph says nothing of variants, so no host is too old for it. What the script
+declared goes to the host beside the graph (`Script::variants`), as `note()`s
+and sized holes do, with the bodies its `sameInEvery` checks name: no single
+build can judge those.
+
+`variants.rs` in the host is the sweep. Each variant is a script run, a graph
+and an ordinary evaluation; the sweep adds an order, a clock and a memory:
+
+- **Order.** Each variant is judged after the one it shares the most bodies
+  with (`Doc::body_keys`), because the worker still holds that one.
+- **Clock.** The whole call has one `timeout_s`, or the host's default for each
+  variant. A variant it has no time for is `pending`, named, with what it got
+  to. A missing kernel or a full host leaves a variant pending too: only a
+  refusal about the part counts against it.
+- **Memory.** A finished variant is kept by its graph (`JUDGED`), apart from the
+  eight builds the host keeps, so a part made in more forms than that still
+  finishes over several calls.
+
+The door reads the sweep. `save_project`, `edit_part` and `export_part` refuse
+while any declared variant fails, and while any is pending whatever reason is
+given: nobody knows yet what it would be a reason for.
+
+`against: "saved"` builds each variant twice, from the disk and from the edits,
+and compares (`parcad-evaluation/src/variants.rs`). Equal body keys are equal
+bodies without a build. Otherwise every face and edge is matched by kind, area,
+place, direction and radius within a micron; failing that, one rigid move is
+looked for that takes them all across, and what is left is a change, said with
+its largest face and the tag on it. Only the drawing half of an evaluation is
+needed, so no checks run for it. A variant the edit left alone is not judged
+again: the same bodies are held to the same rules.
+
+The window builds the variant on screen first and the others behind it
+(`variant-sweep.ts`), through `/api/measure-aside`, whose kernel requests go to
+a worker of their own. An edit stops them and forgets every mark. Where builds
+are counted against an account, a variant is measured when it is shown.
