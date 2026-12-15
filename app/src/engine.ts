@@ -240,7 +240,7 @@ const QUIET_MS = { page: 1500, host: 300 };
 async function quietEnough(): Promise<void> {
   const enough = backend.kernelInPage ? QUIET_MS.page : QUIET_MS.host;
   for (let quiet = quietForMs(); quiet < enough; quiet = quietForMs()) {
-    await new Promise((resolve) => window.setTimeout(resolve, enough - quiet));
+    await new Promise((resolve) => setTimeout(resolve, enough - quiet));
   }
 }
 
