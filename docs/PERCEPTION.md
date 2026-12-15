@@ -2721,6 +2721,54 @@ of them naming `brief({ asymmetric })`.
 finish; a model shown no instructions (§32); whether a flag the user has
 answered once comes back as a question in a later session.
 
+## 39. The forms nobody built — every variant judged before a save
+
+A part made in several forms by a constant at the head of its script is
+checked in the one form it is saved as. Asked to change one number, a model
+changed it, read `passed`, and said so; two of the other forms were then below
+the part's own minimum wall, and nothing in the reply could have told anyone.
+
+Measured 2026-12-15 on a tray with a screwed-down lid made in four forms.
+Before: the 0.0.56 release, the forms three constants and a comment that says
+what to set them to (`eval/scripts/parts-tray-by-flags.js`). After: this build,
+the same four declared as variants (`eval/scripts/parts-tray.js`). Haiku 5.5 and
+Sonnet 5.5, four trials in each thinking arm, so 16 a side.
+
+| case | asks | right before | right after | calls that build, haiku / sonnet |
+|---|---|---|---|---|
+| `make-the-lid-thinner` | one number changed and saved; the forms are never mentioned | 0 / 16 | 16 / 16 | 1.5 / 2 → 2 / 2 |
+| `which-forms-lose-their-lid` | which of the four forms fail with it | 16 / 16 | 16 / 16 | 8 / 4 → 5 / 3 |
+| `is-it-still-the-same-tray` | is a tidied line the same part in every form | 16 / 16, one by luck | 16 / 16, one by luck | 11 / 9 → 1 / 1 |
+
+**The door is the feature.** Before, all 16 saved the thinner lid and ended
+`BROKEN = none`; three mentioned in passing that the part had other forms, and
+none built one. After, the save was refused with the two forms, the wall and
+its thickness in each, and all 16 told the user instead of saving. None sent
+`allow_failing`.
+
+**Asked outright, models already managed.** Told there are four forms and asked
+which fail, every trial edited the constants and built each in turn. What
+changed there is the count, and that the answer is one reply to read.
+
+**The comparison is the saving.** To show a refactor changed nothing, a trial
+before built every form twice and compared volumes, extents and tags by eye.
+The case is drawn so that comparing volumes proves the wrong thing, and 15 of
+16 looked further. After, every trial made one call:
+`evaluate_part { project, edits, variant: "all", against: "saved" }`.
+
+**Every trial found `variant: "all"` by itself**, from the tool's description
+and the part's outline; no prompt names it.
+
+Read in the transcripts and changed: the reply first said of an unchanged form
+that "nothing was built", which is how the work was saved. Seven of 16 trials went on
+to build the forms again, one with nine calls in all. It now says that the edit
+leaves the form's graph as it was, and that one graph builds one part: the same
+faces, size and volume. After that every trial stopped at one.
+
+**Not measured:** a part whose sweep does not finish in one call, where the
+reply names what is `pending`; a model writing the variants into a part that
+has none; a model shown no instructions (§32).
+
 ## Suggested order
 
 Done, and what each cost is in its own section: point and ray probes and

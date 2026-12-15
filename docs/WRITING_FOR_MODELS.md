@@ -260,6 +260,17 @@ evidence for parcad.
   a file's skeleton found the edit's place more often than the whole file, at a
   seventh of the cost.
 
+- **A check that is refused is read; one left to think of is not.** A part in
+  four forms, one number to change and save (2026-12-15, docs/PERCEPTION.md
+  §39): with the forms only described in a comment, 0 of 16 trials on Haiku 5.5
+  and Sonnet 5.5 built any but the saved one, and all 16 reported nothing
+  broken. With `save_project` and `edit_part` refusing until every declared
+  form passes, 16 of 16 told the user which forms break and by how much.
+- **Say what was done, not what was skipped.** "Nothing was built" beside an
+  unchanged form was true of the cache and read as "nothing was checked": 7 of 16
+  trials went on to build the forms again. "One graph builds one part: the same
+  faces, size and volume" ended all 16 at one call.
+
 - **What still reads wrong.** With `offset` refused and the meant field
   named, the thinking arm's route is unchanged at 0/3 by `input` — it never
   sends the hazard, so the refusal is unmeasured there. And on the rotate
