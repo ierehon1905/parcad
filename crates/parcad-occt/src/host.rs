@@ -667,6 +667,24 @@ const KEEP_UNDER_KB: u64 = 512 * 1024;
 
 static IDLE: Mutex<Vec<Worker>> = Mutex::new(Vec::new());
 
+thread_local! {
+    static ASIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `work` with every kernel request it makes sent to a worker kept apart
+/// for such work: a part's other variants measured in the background must not
+/// push the part being edited out of the cache its next edit is quick by.
+pub fn on_a_worker_aside<T>(work: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            ASIDE.set(self.0);
+        }
+    }
+    let _back = Back(ASIDE.replace(true));
+    work()
+}
+
 /// What the stderr reader hands the caller. Breadcrumbs update a shared slot
 /// instead, so a timeout can read the last one while the worker is wedged.
 enum Event {
@@ -687,6 +705,8 @@ struct Worker {
     held_kb: Option<u64>,
     /// The document its build cache was last filled from, by [`document_digest`].
     holds: Option<u64>,
+    /// Kept apart for [`on_a_worker_aside`], and taken by nothing else.
+    aside: bool,
 }
 
 impl Worker {
@@ -761,6 +781,7 @@ impl Worker {
             noise,
             held_kb: None,
             holds: None,
+            aside: ASIDE.get(),
         })
     }
 
@@ -770,8 +791,9 @@ impl Worker {
     /// where the oldest idle worker took every other one and built it again.
     fn take(path: &std::path::Path, builds: Option<u64>) -> Option<Worker> {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+        let aside = ASIDE.get();
         loop {
-            let ours = |w: &Worker| w.path == path;
+            let ours = |w: &Worker| w.path == path && w.aside == aside;
             let i = idle
                 .iter()
                 .rposition(|w| ours(w) && builds.is_some() && w.holds == builds)
@@ -790,7 +812,8 @@ impl Worker {
             return;
         }
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
-        if idle.len() < MAX_IDLE {
+        let kept = if self.aside { 1 } else { MAX_IDLE };
+        if idle.iter().filter(|w| w.aside == self.aside).count() < kept {
             idle.push(self);
         }
     }
@@ -1184,6 +1207,25 @@ mod tests {
         let _ = std::fs::remove_file(&shim);
         assert_ne!(served_small, served_large, "two requests at once are two workers");
         assert_eq!(again, [served_large.clone(), served_small, served_large]);
+    }
+
+    /// Work done aside is served by a worker of its own, which nothing else
+    /// takes and which leaves the two others in the pool.
+    #[test]
+    fn a_worker_aside_is_taken_only_by_work_aside() {
+        let _env = WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let path = std::path::Path::new("/bin/cat");
+        IDLE.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.path != path);
+        on_a_worker_aside(|| {
+            Worker::spawn(path).unwrap().release();
+            Worker::spawn(path).unwrap().release();
+        });
+        assert!(Worker::take(path, None).is_none(), "ordinary work starts its own");
+        Worker::spawn(path).unwrap().release();
+        Worker::spawn(path).unwrap().release();
+        let aside = on_a_worker_aside(|| (Worker::take(path, None).is_some(), Worker::take(path, None).is_some()));
+        assert_eq!(aside, (true, false), "one is kept for it");
+        assert!(Worker::take(path, None).is_some() && Worker::take(path, None).is_some(), "and the two others stayed");
     }
 
     /// A pooled worker that died while idle is replaced without the caller

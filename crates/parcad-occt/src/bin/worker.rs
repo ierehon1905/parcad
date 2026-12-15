@@ -52,6 +52,7 @@ fn main() {
         // Measured once the frame, the request and the reply are gone: what
         // is left is the worker's to keep.
         if let Some(kb) = resident::held_kb() {
+            cache.keep_within(kb);
             eprintln!("{RESIDENT}{kb}");
         }
         eprintln!("{REPLY}{reply}");

@@ -540,7 +540,6 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     }
     let export_ms = t2.elapsed().as_millis() as u64;
 
-    cache.measures.age();
     breadcrumb("done");
     let Assembled {
         positions,
@@ -1046,8 +1045,8 @@ impl Measured {
 ///
 /// An entry answers only for the shape it was measured on — the mesh is on
 /// that shape, and tag extents, the fit and an export read it there — so a
-/// body the build cache dropped and built again is measured again. Entries
-/// two evaluates have not asked for are dropped, as the build cache's are.
+/// body the build cache dropped and built again is measured again. Entries the
+/// last few documents have not asked for are dropped with the build cache's.
 #[derive(Default)]
 pub struct MeasureCache {
     bodies: HashMap<(Option<String>, String), KeptBody>,
@@ -1338,15 +1337,15 @@ impl MeasureCache {
         Ok((motion::fold(specs, mechanism, &pairs, swept)?, finished))
     }
 
-    /// One evaluate older: what two have not asked for is gone.
-    fn age(&mut self) {
+    /// One document older: what the last `keep` have not asked for is gone.
+    pub(crate) fn turn(&mut self, keep: u64) {
         self.generation += 1;
         let generation = self.generation;
-        self.bodies.retain(|_, kept| generation - kept.used <= 2);
-        self.pairs.retain(|_, kept| generation - kept.used <= 2);
-        self.sweeps.retain(|_, kept| generation - kept.used <= 2);
-        self.took.retain(|_, (_, used)| generation - *used <= 2);
-        self.drawn.retain(|_, kept| generation - kept.used <= 2);
+        self.bodies.retain(|_, kept| generation - kept.used <= keep);
+        self.pairs.retain(|_, kept| generation - kept.used <= keep);
+        self.sweeps.retain(|_, kept| generation - kept.used <= keep);
+        self.took.retain(|_, (_, used)| generation - *used <= keep);
+        self.drawn.retain(|_, kept| generation - kept.used <= keep);
     }
 }
 
@@ -1686,17 +1685,36 @@ mod tests {
         assert_eq!(warm, fresh(&renumbered));
     }
 
-    /// A measurement two evaluates have not asked for is dropped.
+    /// A measurement the last two documents have not asked for is dropped, and
+    /// asking again about one document is no new one.
     #[test]
-    fn a_measurement_unused_for_two_evaluates_is_dropped() {
-        let cube = serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"cuboid","size":{"x":4,"y":4,"z":4}}]});
+    fn a_measurement_unused_by_two_other_documents_is_dropped() {
+        let cube = |x: f64| serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"cuboid","size":{"x":x,"y":4,"z":4}}]});
+        let held = |cache: &BuildCache| (cache.measures.bodies.len(), cache.measures.pairs.len());
         let mut cache = BuildCache::default();
         reply(&three_bodies(2.0, 0), &mut cache, false);
-        assert_eq!((cache.measures.bodies.len(), cache.measures.pairs.len()), (3, 3));
-        reply(&cube, &mut cache, false);
-        assert_eq!((cache.measures.bodies.len(), cache.measures.pairs.len()), (4, 3), "kept through one");
-        reply(&cube, &mut cache, false);
-        assert_eq!((cache.measures.bodies.len(), cache.measures.pairs.len()), (1, 0));
+        assert_eq!(held(&cache), (3, 3));
+        for _ in 0..3 {
+            reply(&cube(4.0), &mut cache, false);
+            assert_eq!(held(&cache), (4, 3), "kept through one, however often it is asked for");
+        }
+        reply(&cube(5.0), &mut cache, false);
+        reply(&cube(6.0), &mut cache, false);
+        assert_eq!(held(&cache), (3, 0));
+    }
+
+    /// A part's four variants, judged in turn and then again after an edit:
+    /// while the worker holds little, each finds what its last turn measured.
+    #[test]
+    fn four_documents_in_turn_each_find_what_they_measured() {
+        let mut cache = BuildCache::default();
+        cache.keep_within(0);
+        for _ in 0..2 {
+            for variant in 0..4 {
+                reply(&three_bodies(2.0 + f64::from(variant), 0), &mut cache, false);
+            }
+        }
+        assert_eq!(cache.measures.measured.len(), 6, "the two bodies every variant shares once, the third once each: {:?}", cache.measures.measured);
     }
 
     fn held(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {

@@ -2556,6 +2556,20 @@ out the worker whose cache was last filled from the same document, else the
 one used last, and `a_part_goes_back_to_the_worker_that_built_it` fails on
 either of the other two rules.
 
+### A worker that kept two builds forgot a part's first variant at its third
+
+The worker dropped what its last two builds had not used, and counted every
+request as a build, so a probe or one more step of a motion sweep aged
+everything. A part judged in four variants, edited, and judged again found
+nothing of its own left: every body, pair and sweep was measured afresh. Now
+documents are counted and not requests, and eight are kept while the worker
+holds under 256 MB (`BuildCache::turn_to`, `keep_within`). Past that it is two,
+as before, and the host still retires a worker at 512 MB.
+
+The window measures the variants that are not on screen on a worker apart
+(`on_a_worker_aside`): sharing the one the part is edited on would push that part
+out of the cache its next edit is quick by.
+
 ### A sweep reads one shape from every core
 
 Found on 2026-11-16, making the measuring of a keycap faster: 336 faces, 215

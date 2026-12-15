@@ -3129,6 +3129,59 @@ impl Doc {
         Ok(())
     }
 
+    /// What a subtree is, as text: its op with the child indices blanked, its
+    /// tag, and its children's keys in order, so two subtrees with one key
+    /// build one geometry in one place, whatever their nodes are numbered.
+    /// `memo` holds a slot per node of this document.
+    pub fn subtree_key(&self, id: NodeId, memo: &mut Vec<Option<String>>) -> anyhow::Result<String> {
+        if let Some(Some(key)) = memo.get(id) {
+            return Ok(key.clone());
+        }
+        let node = self.node(id)?;
+        let mut op = serde_json::to_value(&node.op)?;
+        if let Value::Object(fields) = &mut op {
+            for field in ["child", "base"] {
+                if let Some(v) = fields.get_mut(field) {
+                    *v = Value::String("#".into());
+                }
+            }
+            for field in ["tools", "children"] {
+                if let Some(Value::Array(items)) = fields.get_mut(field) {
+                    for item in items.iter_mut() {
+                        *item = Value::String("#".into());
+                    }
+                }
+            }
+            if let Some(Value::Array(bodies)) = fields.get_mut("bodies") {
+                for body in bodies.iter_mut() {
+                    if let Some(v) = body.get_mut("child") {
+                        *v = Value::String("#".into());
+                    }
+                }
+            }
+        }
+        let children = self
+            .children_of(id)?
+            .into_iter()
+            .map(|child| self.subtree_key(child, memo))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let key = format!("{}|{:?}|[{}]", op, node.tag, children.join(","));
+        if let Some(slot) = memo.get_mut(id) {
+            *slot = Some(key.clone());
+        }
+        Ok(key)
+    }
+
+    /// Each body's name and its [`Doc::subtree_key`]; one with no name for a
+    /// part in one shape.
+    pub fn body_keys(&self) -> anyhow::Result<Vec<(String, String)>> {
+        let mut memo = vec![None; self.nodes.len()];
+        match self.bodies() {
+            Some(bodies) => bodies.iter().map(|body| Ok((body.name.clone(), self.subtree_key(body.child, &mut memo)?))).collect(),
+            None => Ok(vec![(String::new(), self.subtree_key(self.root, &mut memo)?)]),
+        }
+    }
+
     /// Direct dependencies of a node.
     pub fn children_of(&self, id: NodeId) -> anyhow::Result<Vec<NodeId>> {
         Ok(match &self.node(id)?.op {

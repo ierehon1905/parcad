@@ -4201,12 +4201,17 @@ impl TreatmentFeatures {
 /// pushed down into it. A hit is a clone of the handles; OpenCASCADE never
 /// mutates an operand, so a shape built once serves every later boolean, and
 /// its lineage's faces and edges are the same sub-shapes a history will be
-/// asked about. Entries unused for two builds are dropped, which bounds the
-/// cache at roughly two parts' worth of intermediate geometry.
-#[derive(Default)]
+/// asked about. Entries the last few documents did not use are dropped
+/// ([`BuildCache::keep`]), which bounds the cache at that many parts' worth of
+/// what differs between them; asking again about one document drops nothing.
 pub struct BuildCache {
     entries: HashMap<CacheKey, CacheEntry>,
+    /// One per document, counted as the requests move from one to another.
     generation: u64,
+    /// The document last built, by a digest of it.
+    document: Option<u64>,
+    /// How many documents back an entry may have been used last.
+    keep: u64,
     /// What measuring the built bodies found, under the same keys.
     pub(crate) measures: crate::serve::MeasureCache,
 }
@@ -4232,7 +4237,44 @@ struct CacheEntry {
     deps: Vec<CacheKey>,
 }
 
+/// Documents a worker keeps the geometry of while it holds little memory: a
+/// part's variants are built one after another, and an edit comes back to each.
+const DOCUMENTS_KEPT: u64 = 8;
+/// And past [`ROOMY_UNDER_KB`], enough for an edit to find the part before it.
+const DOCUMENTS_KEPT_WHEN_LARGE: u64 = 2;
+/// What a worker may hold and still keep the longer history, KB: half of what
+/// the host retires one at.
+const ROOMY_UNDER_KB: u64 = 256 * 1024;
+
+impl Default for BuildCache {
+    fn default() -> Self {
+        BuildCache { entries: HashMap::new(), generation: 0, document: None, keep: DOCUMENTS_KEPT_WHEN_LARGE, measures: Default::default() }
+    }
+}
+
 impl BuildCache {
+    /// How long a history to keep, from what the process holds now.
+    pub fn keep_within(&mut self, held_kb: u64) {
+        self.keep = if held_kb < ROOMY_UNDER_KB { DOCUMENTS_KEPT } else { DOCUMENTS_KEPT_WHEN_LARGE };
+    }
+
+    /// Turn to `doc`: one document older if it is not the one built last, and
+    /// what the last few have not used is gone.
+    fn turn_to(&mut self, doc: &Doc) {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        serde_json::to_vec(doc).unwrap_or_default().hash(&mut hasher);
+        let document = Some(hasher.finish());
+        if self.document == document {
+            return;
+        }
+        self.document = document;
+        self.generation += 1;
+        let (generation, keep) = (self.generation, self.keep);
+        self.entries.retain(|_, entry| generation - entry.used <= keep);
+        self.measures.turn(keep);
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -4257,10 +4299,10 @@ thread_local! {
     static REUSE: std::cell::RefCell<Option<Reuse>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Run `build` with `cache` installed for every node it builds, then age the
-/// cache: what this build did not touch is one build older, and what two
-/// builds have not touched is gone.
+/// Run `build` with `cache` installed for every node it builds, the cache
+/// first turned to `doc`: [`BuildCache::turn_to`].
 pub fn with_reuse<T>(cache: &mut BuildCache, doc: &Doc, build: impl FnOnce() -> T) -> T {
+    cache.turn_to(doc);
     let taken = std::mem::take(cache);
     REUSE.with(|slot| {
         *slot.borrow_mut() = Some(Reuse {
@@ -4271,14 +4313,10 @@ pub fn with_reuse<T>(cache: &mut BuildCache, doc: &Doc, build: impl FnOnce() -> 
         })
     });
     let out = build();
-    let mut kept = REUSE
+    *cache = REUSE
         .with(|slot| slot.borrow_mut().take())
         .expect("the cache installed above is still there")
         .cache;
-    kept.generation += 1;
-    let generation = kept.generation;
-    kept.entries.retain(|_, entry| generation - entry.used <= 2);
-    *cache = kept;
     out
 }
 
@@ -4312,7 +4350,7 @@ fn build_key(doc: &Doc, id: NodeId) -> Option<String> {
     REUSE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let reuse = slot.as_mut().filter(|reuse| std::ptr::eq(reuse.doc, doc))?;
-        subtree_key(doc, id, &mut reuse.memo).ok()
+        doc.subtree_key(id, &mut reuse.memo).ok()
     })
 }
 
@@ -4331,7 +4369,7 @@ fn touch(cache: &mut BuildCache, key: &CacheKey) {
 }
 
 /// A subtree's node ids in pre-order, a shared node once per use: the same
-/// walk `subtree_key` makes, so two subtrees with one key list their ids in
+/// walk `Doc::subtree_key` makes, so two subtrees with one key list their ids in
 /// corresponding order.
 fn subtree_ids(doc: &Doc, id: NodeId) -> Result<Vec<NodeId>> {
     let mut ids = vec![id];
@@ -4415,47 +4453,6 @@ impl<'a> Renumbering<'a> {
         self.walked.insert(Rc::as_ptr(chain), walked.clone());
         walked
     }
-}
-
-/// What a subtree is, as text: its op with the child indices blanked, its
-/// tag, and its children's keys in order. Memoised per node for one build.
-fn subtree_key(doc: &Doc, id: NodeId, memo: &mut Vec<Option<String>>) -> Result<String> {
-    if let Some(Some(key)) = memo.get(id) {
-        return Ok(key.clone());
-    }
-    let node = doc.node(id)?;
-    let mut op = serde_json::to_value(&node.op)?;
-    if let serde_json::Value::Object(fields) = &mut op {
-        for field in ["child", "base"] {
-            if let Some(v) = fields.get_mut(field) {
-                *v = serde_json::Value::String("#".into());
-            }
-        }
-        for field in ["tools", "children"] {
-            if let Some(serde_json::Value::Array(items)) = fields.get_mut(field) {
-                for item in items.iter_mut() {
-                    *item = serde_json::Value::String("#".into());
-                }
-            }
-        }
-        if let Some(serde_json::Value::Array(bodies)) = fields.get_mut("bodies") {
-            for body in bodies.iter_mut() {
-                if let Some(v) = body.get_mut("child") {
-                    *v = serde_json::Value::String("#".into());
-                }
-            }
-        }
-    }
-    let children = doc
-        .children_of(id)?
-        .into_iter()
-        .map(|child| subtree_key(doc, child, memo))
-        .collect::<Result<Vec<_>>>()?;
-    let key = format!("{}|{:?}|[{}]", op, node.tag, children.join(","));
-    if let Some(slot) = memo.get_mut(id) {
-        *slot = Some(key.clone());
-    }
-    Ok(key)
 }
 
 fn offset_key(offset: DVec3) -> [i64; 3] {
@@ -4585,7 +4582,7 @@ fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Result<BuiltShape> {
         let Some(reuse) = slot.as_mut().filter(|reuse| std::ptr::eq(reuse.doc, doc)) else {
             return Ok::<_, anyhow::Error>(None);
         };
-        Ok(Some((subtree_key(doc, id, &mut reuse.memo)?, offset_key(offset))))
+        Ok(Some((doc.subtree_key(id, &mut reuse.memo)?, offset_key(offset))))
     })?;
     let Some(key) = key else {
         return build_node_afresh(doc, id, offset);
@@ -7932,7 +7929,7 @@ mod tests {
     /// Whether the cache served `doc`'s root from the build of `built_in`:
     /// a hit keeps the ids that build recorded, a build replaces them.
     fn served_from(cache: &BuildCache, doc: &Doc, built_in: &Doc) -> bool {
-        let key = (subtree_key(doc, doc.root, &mut vec![None; doc.nodes.len()]).unwrap(), offset_key(DVec3::ZERO));
+        let key = (doc.subtree_key(doc.root, &mut vec![None; doc.nodes.len()]).unwrap(), offset_key(DVec3::ZERO));
         cache.entries.get(&key).is_some_and(|entry| entry.ids == subtree_ids(built_in, built_in.root).unwrap())
     }
 
@@ -7950,7 +7947,7 @@ mod tests {
                 {"op":"union","children":[0,2,3],"blend":0}
             ]}))
         };
-        let origin_key = |doc: &Doc| (subtree_key(doc, 1, &mut vec![None; doc.nodes.len()]).unwrap(), offset_key(DVec3::ZERO));
+        let origin_key = |doc: &Doc| (doc.subtree_key(1, &mut vec![None; doc.nodes.len()]).unwrap(), offset_key(DVec3::ZERO));
         let same = |cached: &BuiltPart, fresh: &BuiltPart| {
             assert_eq!(cached.shape.faces_json(), fresh.shape.faces_json());
             assert_eq!(cached.shape.signed_volume().to_bits(), fresh.shape.signed_volume().to_bits());

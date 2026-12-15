@@ -48,7 +48,7 @@ mod teardrop;
 
 pub use bodies::{body_meshes, measure_bodies, MeasuredBody};
 pub use host::{
-    check_fit, confine_workers, default_timeout, default_worker_memory, evaluate, fit_pairs, inspect_edge_target, perceive,
+    check_fit, confine_workers, default_timeout, default_worker_memory, evaluate, fit_pairs, inspect_edge_target, on_a_worker_aside, perceive,
     probe_step, with_kernel, Kernel, OcctError, Options, WorkerLimits,
 };
 pub use protocol::{
