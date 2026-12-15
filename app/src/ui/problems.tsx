@@ -25,6 +25,7 @@ import * as flagged from "../flagged";
 import { fmt } from "../engine";
 import * as S from "../state";
 import type { PrintFinding } from "../state";
+import * as variants from "../variant-sweep";
 
 type Snapshot = NonNullable<typeof S.snapshot.value>;
 type Body = NonNullable<Snapshot["named_bodies"]>[number];
@@ -60,6 +61,41 @@ export function problemCount(problems: Problem[]): { n: number; tone: Problem["t
   return problems.length ? { n: problems.length, tone: "note" } : undefined;
 }
 
+/**
+ * How a variant stands, by the rule a save goes by: its own checks and the
+ * print check fail it; what the print check flags and what is over the brief
+ * flag it. This tab's count also reads every overlap as wrong, and by it an
+ * assembly with fifty screws in their bosses would never be anything but red.
+ */
+export type Standing = "passed" | "flagged" | "failed" | "unmeasured";
+
+export function standingOf(known: variants.Known | undefined): Standing {
+  if (!known) return "unmeasured";
+  if ("error" in known || refusals(known.snapshot).length) return "failed";
+  return findings(known.snapshot).length || overBrief(known.snapshot).length ? "flagged" : "passed";
+}
+
+/** The same in words. */
+export function standingText(known: variants.Known | undefined): string {
+  if (!known) return "not measured since the last edit";
+  if ("error" in known) return `does not build: ${known.error.split("\n", 2).join(" ")}`;
+  const { checks } = known.snapshot;
+  const of = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const held = checks ? of(checks.passed, "check holds", "checks hold") : "";
+  const refused = refusals(known.snapshot).length;
+  const flagged = findings(known.snapshot).length;
+  const over = overBrief(known.snapshot).length;
+  const said = [refused ? of(refused, "check fails", "checks fail") : "", held, over ? "over the brief" : "", flagged ? `the print check flags ${of(flagged, "place", "places")}` : ""];
+  return said.filter(Boolean).join(", ") || "measured, nothing wrong";
+}
+
+/** What keeps a variant from being saved or exported. */
+function refusals(snapshot: Snapshot): Problem[] {
+  return failures(snapshot).filter(({ key }) => key.startsWith("check/") || key.startsWith("print/"));
+}
+
+const overBrief = (snapshot: Snapshot): Problem[] => failures(snapshot).filter(({ key }) => key === "envelope" || key === "budget");
+
 export function Problems() {
   const snapshot = S.snapshot.value;
   if (!snapshot) {
@@ -83,10 +119,64 @@ export function Problems() {
           ))}
         </ul>
       ) : (
-        problems.length === 0 && <p class="m-0 px-4 py-2 text-good">Nothing is wrong with this part.</p>
+        problems.length === 0 && (
+          <p class="m-0 px-4 py-2 text-good">
+            {variants.declared.value ? `Nothing is wrong with ${variants.shown.value}.` : "Nothing is wrong with this part."}
+          </p>
+        )
       )}
+      <OtherVariants />
       <Measured snapshot={snapshot} />
     </div>
+  );
+}
+
+/** Failures of another variant listed under its name; the rest are there once it is on screen. */
+const OTHERS_LISTED = 3;
+
+/** Every other variant that fails, under its own name, which puts it on screen; and a body that is not the same in every one. */
+function OtherVariants() {
+  const failing = (variants.declared.value?.variants ?? []).flatMap(({ name }) => {
+    const known = variants.known.value.get(name);
+    if (!known || name === variants.shown.value || standingOf(known) !== "failed") return [];
+    const texts: ComponentChildren[] = "error" in known ? [standingText(known)] : refusals(known.snapshot).map((p) => p.text);
+    return [{ name, texts }];
+  });
+  return (
+    <>
+      {variants.unequal.value.length > 0 && (
+        <ul class="m-0 p-0 list-none">
+          {variants.unequal.value.map((sentence) => (
+            <Failure key={sentence}>{sentence}</Failure>
+          ))}
+        </ul>
+      )}
+      {failing.map(({ name, texts }) => (
+        <section key={name} class="pt-2">
+          <h3 class="m-0 px-4 py-1 text-body font-medium text-ink-dim">
+            In{" "}
+            <button type="button" class="p-0 text-accent cursor-pointer hover:underline" onClick={() => engine.showVariant(name)}>
+              {name}
+            </button>
+          </h3>
+          <ul class="m-0 p-0 list-none">
+            {texts.slice(0, OTHERS_LISTED).map((text, i) => (
+              <Failure key={i}>{text}</Failure>
+            ))}
+            {texts.length > OTHERS_LISTED && <li class="pl-[34px] pr-4 py-1.5 text-ink-dim">and {texts.length - OTHERS_LISTED} more</li>}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+}
+
+function Failure({ children }: { children: ComponentChildren }) {
+  return (
+    <li class="flex items-baseline gap-2.5 px-4 py-1.5">
+      <span class="shrink-0 size-2 rounded-full translate-y-[-1px] bg-bad" />
+      <span class="text-ink">{children}</span>
+    </li>
   );
 }
 

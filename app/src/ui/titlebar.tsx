@@ -30,6 +30,7 @@ import { Toggle } from "./components/Toggle";
 import { Icon, type IconName } from "./icons";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
+import { VariantSwitch } from "./variant-switch";
 
 /** The hairline between two groups of the row. */
 const RULE = "w-px h-[18px] bg-line";
@@ -45,6 +46,7 @@ export function Titlebar() {
       <span class="font-semibold tracking-[0.02em] pr-0.5 max-md:hidden">ParCAD</span>
       <span class={`${RULE} max-md:hidden`} />
       <OpenPart />
+      <VariantSwitch />
       <Save />
       <Export />
       {/* A narrow window keeps the part, its file and the account: the code is a

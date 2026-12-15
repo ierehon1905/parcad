@@ -277,6 +277,8 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/session/shown", post(session_shown))
         .route("/api/evaluate", post(evaluate))
         .route("/api/measure", post(measure))
+        .route("/api/measure-aside", post(measure_aside))
+        .route("/api/same-in-every", post(same_in_every))
         .route("/api/built/{*name}", get(build_project))
         // A font beside a part, read into the glyph table its text() lays out.
         .route("/api/font/{*name}", post(read_font))
@@ -321,7 +323,7 @@ async fn admitted(request: Request, next: Next) -> Response {
     if tenant.mode != tenant::Mode::Hosted || route.starts_with("/api/exports/") {
         return next.run(request).await;
     }
-    let builds = ["/api/evaluate", "/api/measure", "/api/built/", "/api/inspect-edge-target", "/api/export/"]
+    let builds = ["/api/evaluate", "/api/measure", "/api/same-in-every", "/api/built/", "/api/inspect-edge-target", "/api/export/"]
         .iter()
         .any(|prefix| route.starts_with(prefix));
     // The pattern, for the totals: the path can hold a part's name.
@@ -601,6 +603,17 @@ async fn measure(Json(request): Json<EvaluateRequest>) -> Result<Response, Faile
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let measured = blocking(move || service::measure_next(&doc)).await?;
     Ok(Json(measured).into_response())
+}
+
+async fn measure_aside(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
+    let doc = service::parse_graph(request.graph).map_err(Failed)?;
+    let measured = blocking(move || service::measure_aside(&doc)).await?;
+    Ok(Json(measured).into_response())
+}
+
+async fn same_in_every(Json(variants): Json<Vec<crate::variants::InWindow>>) -> Result<Response, Failed> {
+    let found = blocking(move || crate::variants::same_in_window(variants)).await?;
+    Ok(Json(found).into_response())
 }
 
 async fn build_project(Path(name): Path<String>) -> Result<Response, Failed> {

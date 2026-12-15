@@ -31,6 +31,7 @@ import { shortestUniqueSelector } from "./shortest-selector";
 import * as S from "./state";
 import { store, stored } from "./store";
 import type { EdgeCurve, Evaluated, TargetPreview } from "./state";
+import * as variants from "./variant-sweep";
 import type { Shown } from "./backend";
 import { bodySpans, type Geometry } from "./viewport";
 
@@ -62,6 +63,10 @@ interface BuiltGraph {
   nodeLines: number[][];
   /** What the script reported with `note()`; shown as requested, not measured. */
   notes?: S.EvaluationSnapshot["notes"];
+  /** The variants the part declares, and which one this is. */
+  variants?: dsl.DeclaredVariants;
+  /** The line of the project that made each node. */
+  madeAt: (dsl.FileFrame | undefined)[];
 }
 
 /** The snapshot's bounds in the shape the viewport and the section take. */
@@ -95,8 +100,22 @@ let lastActive = 0;
 
 export function schedule() {
   lastActive = performance.now();
+  switching = false;
   window.clearTimeout(timer);
   timer = window.setTimeout(run, DEBOUNCE_MS);
+}
+
+/** The next build shows another variant of the same text, so what is measured of the others stands. */
+let switching = false;
+
+/** Put another of the part's variants on screen. */
+export function showVariant(name: string) {
+  const part = variants.declared.peek();
+  if (!part || name === variants.shown.peek()) return;
+  variants.stop();
+  variants.chosen.value = name === part.default ? undefined : name;
+  switching = true;
+  void run();
 }
 
 /** How long the window has neither typed nor built; 0 while it is building. */
@@ -112,6 +131,8 @@ export async function run() {
   }
   running = true;
   dirty = false;
+  if (switching) switching = false;
+  else variants.forget();
 
   // While a build that travelled with the page is what the viewport shows, the
   // status keeps saying so rather than plain "evaluating".
@@ -136,8 +157,17 @@ export async function run() {
   }
 
   let drawn: { result: Evaluated; graph: dsl.Doc; notes: BuiltGraph["notes"] } | undefined;
+  const asked = variants.chosen.peek();
   try {
-    const built = await buildWithParts(source, files);
+    const built = await buildWithParts(source, files, asked).catch((e) => {
+      // The edit took away the variant on screen: the part as it opens is what there is to show.
+      if (asked === undefined || !/ has no variant | declares no variants/.test(e instanceof Error ? e.message : "")) throw e;
+      S.failedFile.value = undefined;
+      variants.chosen.value = undefined;
+      return buildWithParts(source, files);
+    });
+    nodeLines = built.madeAt;
+    variants.declared.value = built.variants;
     const result = await backend.evaluate<Evaluated>(built.graph, { part: name ?? undefined, source });
     // The host measured the graph; the notes came out of the script here.
     if (built.notes) result.snapshot.notes = built.notes;
@@ -151,18 +181,21 @@ export async function run() {
     // edit that changed it would be a confident wrong answer.
     resolvedTargets.clear();
     const shown = show(result);
-    if (name !== null && !result.shipped) held = { ...shown, source: built.source, files, path: name };
+    // The picker's card is a picture of the part as it opens.
+    if (name !== null && !result.shipped && variants.chosen.peek() === undefined) held = { ...shown, source: built.source, files, path: name };
     previewTreatmentAtCursor();
     clearError();
     S.failedFile.value = undefined;
     S.setStatus(reportOf(result), result.shipped || S.measuring.value.length ? "busy" : "");
     if (revision !== undefined) {
-      report({ id: viewerId, revision, built: true, volume_mm3: result.snapshot.volume_mm3 });
+      report({ id: viewerId, revision, built: true, volume_mm3: result.snapshot.volume_mm3, variant: built.variants?.built });
     }
     drawn = { result, graph: built.graph, notes: built.notes };
   } catch (e) {
     e = e instanceof Error ? new Error(locateNodes(e.message)) : e;
     showError(e);
+    const of = variants.shown.peek();
+    if (of !== undefined) variants.keep(of, { error: e instanceof Error ? e.message : String(e) });
     S.setStatus(shownPath === undefined ? "failed" : "failed · showing the last part that built", "failed");
     if (revision !== undefined) {
       report({ id: viewerId, revision, built: false, error: e instanceof Error ? e.message : String(e) });
@@ -173,7 +206,29 @@ export async function run() {
   } finally {
     running = false;
     lastActive = performance.now();
-    if (dirty) schedule();
+    if (dirty) {
+      const another = switching;
+      schedule();
+      switching = another;
+    }
+  }
+  const whole = S.snapshot.peek();
+  const of = variants.shown.peek();
+  if (dirty || !drawn || of === undefined || !whole || S.measuring.peek().length) return;
+  variants.keep(of, { snapshot: whole });
+  void variants.measureTheRest(async (variant) => {
+    const built = await buildWithParts(source, files, variant);
+    return { graph: built.graph, same: built.variants?.same_in_every };
+  }, quietEnough, backend);
+}
+
+/** Quiet this long before a step of another variant: in a page every step is the one kernel's, which an edit waits for. */
+const QUIET_MS = { page: 1500, host: 300 };
+
+async function quietEnough(): Promise<void> {
+  const enough = backend.kernelInPage ? QUIET_MS.page : QUIET_MS.host;
+  for (let quiet = quietForMs(); quiet < enough; quiet = quietForMs()) {
+    await new Promise((resolve) => window.setTimeout(resolve, enough - quiet));
   }
 }
 
@@ -281,7 +336,7 @@ const fontKey = (file: string, part: string | undefined) => `${part ?? ""}\n${fi
  * asked for characters not fetched yet — stops it, is fetched, and the build
  * runs again from the top.
  */
-async function buildWithParts(source: string, files: Record<string, string> = {}): Promise<BuiltGraph> {
+async function buildWithParts(source: string, files: Record<string, string> = {}, variant?: string): Promise<BuiltGraph> {
   const read = (name: string): Promise<[string, PartSource]> =>
     backend.readProjectFiles(name).then(
       (project) => [name, { source: project.script, files: project.files }],
@@ -336,7 +391,7 @@ async function buildWithParts(source: string, files: Record<string, string> = {}
       return font.table;
     });
     try {
-      const built = buildGraph(source, files);
+      const built = buildGraph(source, files, variant);
       importedParts = [...used];
       readFonts = [...usedFonts.values()];
       return built;
@@ -359,7 +414,7 @@ async function buildWithParts(source: string, files: Record<string, string> = {}
  * The DSL is injected as named parameters rather than as globals, so a script
  * cannot accidentally depend on anything the page happens to have lying around.
  */
-function buildGraph(source: string, files: Record<string, string> = {}): BuiltGraph {
+function buildGraph(source: string, files: Record<string, string> = {}, variant?: string): BuiltGraph {
   const api = { ...dsl } as Record<string, unknown>;
   const names = Object.keys(api);
 
@@ -398,11 +453,11 @@ function buildGraph(source: string, files: Record<string, string> = {}): BuiltGr
     const treatments: dsl.TreatmentSource[] = [];
     const stacks: (string | undefined)[] = [];
     return { graph: dsl.build(result as dsl.Part, treatments, stacks), treatments, stacks };
-  });
+  }, undefined, variant);
+  const declared = dsl.__parcadTakeVariants();
   // The made-by marks read every file's lines, as keys of this build's files;
   // a kernel refusal names a line of whichever file made the node.
   const frames = stacks.map((stack) => dsl.__parcadFrames(stack).filter((frame) => frame.part === undefined));
-  nodeLines = frames.map((own) => own[0]);
   const order = ["part.js", ...Object.keys(files).sort()];
   const keyOf = (frame: dsl.FileFrame) => {
     const index = order.indexOf(frame.file);
@@ -414,10 +469,10 @@ function buildGraph(source: string, files: Record<string, string> = {}): BuiltGr
     taken.values.length || taken.dropped
       ? { source: "from the script, not measured" as const, values: taken.values, ...(taken.dropped && { dropped: taken.dropped }) }
       : undefined;
-  return { graph, source, files, treatments, nodeLines: everyLine, notes };
+  return { graph, source, files, treatments, nodeLines: everyLine, notes, variants: declared, madeAt: frames.map((own) => own[0]) };
 }
 
-/** The line of the project that made each node of the last graph built. */
+/** The line of the project that made each node of the graph on screen, or being put there. */
 let nodeLines: (dsl.FileFrame | undefined)[] = [];
 
 /** A failure at a line of part.js or of another file of the project, whose tab is then marked. */
@@ -902,6 +957,7 @@ export function titleFor(path: string): string {
  */
 export async function openProject(path: string) {
   if (path !== S.openPath.value) {
+    variants.forgetPart();
     S.savedHereOnly.value = false;
     S.cameAlong.value = 0;
   }
@@ -969,7 +1025,10 @@ export async function saveOpenPart() {
   const part = projectFiles.partText();
   // Measured against the text as typed: formatting leaves the syntax tree, and so the part, as it was.
   // A description written while body pairs are still being measured would read as having none.
-  const clean = part === S.lastSource.value && S.snapshot.value !== undefined && S.measuring.value.length === 0;
+  // And it describes the part as it opens, whichever variant is on screen.
+  const opens = variants.declared.value ? variants.known.value.get(variants.declared.value.default) : undefined;
+  const measured = variants.declared.value ? (opens && "snapshot" in opens ? opens.snapshot : undefined) : S.measuring.value.length ? undefined : S.snapshot.value;
+  const clean = part === S.lastSource.value && measured !== undefined;
 
   S.setStatus("saving", "busy");
   saving = true;
@@ -990,7 +1049,7 @@ export async function saveOpenPart() {
     if (shown !== projectFiles.ENTRY) modules[shown] = text;
     const changed = Object.fromEntries(Object.entries(modules).filter(([file, body]) => S.savedFiles.peek()[file] !== body));
     await backend.saveProject(path, source, {
-      readme: clean ? readmeFor(path, source) : undefined,
+      readme: clean ? readmeFor(path, source, measured) : undefined,
       files: changed,
       removed: S.removedFiles.peek(),
     });
@@ -1015,8 +1074,7 @@ export function saveOnBlur() {
 }
 
 /** What a reader of the folder finds beside the script. */
-function readmeFor(path: string, source: string): string {
-  const snapshot = S.snapshot.value!;
+function readmeFor(path: string, source: string, snapshot: S.EvaluationSnapshot): string {
   const [sx, sy, sz] = snapshot.size;
   // The author's own opening comment says what the part is for; nothing
   // generated here could say it better. Only the *leading* block: comments
@@ -1125,7 +1183,7 @@ export async function runExport(format: keyof typeof EXPORTERS) {
   S.setStatus(`exporting ${format.toUpperCase()}`, "busy");
   try {
     const project = S.openPath.value;
-    const name = await EXPORTERS[format](graph, project);
+    const name = await EXPORTERS[format](graph, project, variants.chosen.value);
     // The whole path, not the file name. On the desktop it is where the file
     // actually is, and the file manager has just been opened on it; saying only
     // "exported part.stl" is what made the old export impossible to find.
@@ -1305,6 +1363,7 @@ export function subscribeSession(): void {
 
     const opened = (session.name ?? undefined) !== S.openPath.value;
     if (opened) {
+      variants.forgetPart();
       projectFiles.show(projectFiles.ENTRY);
       S.openPath.value = session.name ?? undefined;
       // A name change means someone opened a project, so the script beside it

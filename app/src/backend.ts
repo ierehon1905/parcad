@@ -498,6 +498,9 @@ export const mcpThroughRelay = inTab;
  */
 export const buildsAreCounted = account !== null;
 
+/** Whether the kernel runs in this page, one worker for every build. */
+export const kernelInPage = inTab;
+
 /** Whether this window is a page of the site, which leads on to the installed app. */
 export const onTheWeb = inPage;
 
@@ -730,6 +733,8 @@ export interface Shown {
   built: boolean;
   error?: string;
   volume_mm3?: number;
+  /** Which of the part's variants is on screen, for a part that declares them. */
+  variant?: string;
 }
 
 export function reportShown(shown: Shown): Promise<unknown> {
@@ -806,6 +811,16 @@ export function measure<T>(graph: unknown): Promise<T> {
   return inTauri ? invoke<T>("measure", { graph }) : post<T>("measure", { graph });
 }
 
+/** {@link measure} for a variant that is not on screen, built too the first time, on a worker of its own. */
+export function measureAside<T>(graph: unknown): Promise<T> {
+  return inTauri ? invoke<T>("measure_aside", { graph }) : post<T>("measure-aside", { graph });
+}
+
+/** Where a body the part's variants state is the same in every one is not, a sentence each. */
+export async function sameInEvery(variants: { name: string; graph: unknown; same_in_every?: unknown }[]): Promise<string[]> {
+  const found = await (inTauri ? invoke<{ unequal: string[] }>("same_in_every", { variants }) : post<{ unequal: string[] }>("same-in-every", variants));
+  return found.unequal;
+}
 
 export async function inspectEdgeTarget<T>(graph: unknown, node: number): Promise<T> {
   return inTauri
@@ -823,32 +838,36 @@ export async function inspectEdgeTarget<T>(graph: unknown, node: number): Promis
  * the download machinery, which puts them wherever that browser puts downloads,
  * and the most this can honestly return is the file name.
  *
- * `project` is the open part's path, because the host resolves the destination
+ * `variant` is the one on screen when it is not the part as it opens, and goes
+ * into the file's name. `project` is the open part's path, because the host resolves the destination
  * from the project folder. It has to: this window knows which part is open and
  * not where that folder lives.
  */
-export async function exportStl(graph: unknown, project: string | undefined): Promise<string> {
+export async function exportStl(graph: unknown, project: string | undefined, variant?: string): Promise<string> {
   if (inTauri && project) {
-    return invoke<string>("export_stl", { graph, project });
+    return invoke<string>("export_stl", { graph, project, variant });
   }
-  save(await download("export/stl", { graph }), "part.stl");
-  return "part.stl";
+  const name = `part${variant === undefined ? "" : `-${variant}`}.stl`;
+  save(await download("export/stl", { graph }), name);
+  return name;
 }
 
-export async function export3mf(graph: unknown, project: string | undefined): Promise<string> {
+export async function export3mf(graph: unknown, project: string | undefined, variant?: string): Promise<string> {
   if (inTauri && project) {
-    return invoke<string>("export_3mf", { graph, project });
+    return invoke<string>("export_3mf", { graph, project, variant });
   }
-  save(await download("export/3mf", { graph }), "part.3mf");
-  return "part.3mf";
+  const name = `part${variant === undefined ? "" : `-${variant}`}.3mf`;
+  save(await download("export/3mf", { graph }), name);
+  return name;
 }
 
-export async function exportStep(graph: unknown, project: string | undefined): Promise<string> {
+export async function exportStep(graph: unknown, project: string | undefined, variant?: string): Promise<string> {
   if (inTauri && project) {
-    return invoke<string>("export_step", { graph, project });
+    return invoke<string>("export_step", { graph, project, variant });
   }
-  save(await download("export/step", { graph }), "part.step");
-  return "part.step";
+  const name = `part${variant === undefined ? "" : `-${variant}`}.step`;
+  save(await download("export/step", { graph }), name);
+  return name;
 }
 
 /**

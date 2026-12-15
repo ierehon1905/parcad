@@ -8,7 +8,7 @@
 //! capabilities and both hosts are `parcad-host`, which `parcad serve` embeds
 //! too, with no window.
 
-use parcad_host::{http, mcp, projects, routes, service, session};
+use parcad_host::{http, mcp, projects, routes, service, session, variants};
 use service::Evaluated;
 
 #[tauri::command]
@@ -25,6 +25,17 @@ fn evaluate(graph: serde_json::Value, measure_later: Option<bool>) -> Result<Eva
 #[tauri::command(async)]
 fn measure(graph: serde_json::Value) -> Result<service::Measuring, String> {
     service::measure_next(&service::parse_graph(graph)?)
+}
+
+/// A variant the window is not showing, measured on a worker of its own.
+#[tauri::command(async)]
+fn measure_aside(graph: serde_json::Value) -> Result<service::Measuring, String> {
+    service::measure_aside(&service::parse_graph(graph)?)
+}
+
+#[tauri::command(async)]
+fn same_in_every(variants: Vec<variants::InWindow>) -> Result<variants::SameEverywhere, String> {
+    variants::same_in_window(variants)
 }
 
 /// Off the main thread: a thumbnail is built in the background, and must not
@@ -51,24 +62,24 @@ fn inspect_edge_target(
 
 /// Write the current part out as a binary STL, beside the part it came from.
 #[tauri::command]
-fn export_stl(graph: serde_json::Value, project: String) -> Result<String, String> {
+fn export_stl(graph: serde_json::Value, project: String, variant: Option<String>) -> Result<String, String> {
     let export = service::export_stl(&service::parse_graph(graph)?, None)?;
-    write_and_reveal(&export, &project, "stl")
+    write_and_reveal(&export, &project, variant.as_deref(), "stl")
 }
 
 /// Write the current part out as 3MF, one object per body, beside the part.
 #[tauri::command]
-fn export_3mf(graph: serde_json::Value, project: String) -> Result<String, String> {
+fn export_3mf(graph: serde_json::Value, project: String, variant: Option<String>) -> Result<String, String> {
     let name = project.rsplit('/').next().unwrap_or(&project);
     let export = service::export_3mf(&service::parse_graph(graph)?, None, name, None)?;
-    write_and_reveal(&export, &project, "3mf")
+    write_and_reveal(&export, &project, variant.as_deref(), "3mf")
 }
 
 /// Write the current part out as STEP.
 #[tauri::command]
-fn export_step(graph: serde_json::Value, project: String) -> Result<String, String> {
+fn export_step(graph: serde_json::Value, project: String, variant: Option<String>) -> Result<String, String> {
     let export = service::export_step(&service::parse_graph(graph)?)?;
-    write_and_reveal(&export, &project, "step")
+    write_and_reveal(&export, &project, variant.as_deref(), "step")
 }
 
 /// Put an export where the part is, and show it to the user.
@@ -85,9 +96,10 @@ fn export_step(graph: serde_json::Value, project: String) -> Result<String, Stri
 fn write_and_reveal(
     export: &service::Export,
     project: &str,
+    variant: Option<&str>,
     extension: &str,
 ) -> Result<String, String> {
-    let path = projects::export_path(project, extension)?;
+    let path = projects::export_path(project, variant, extension)?;
     let written = service::write_export(export, &path.to_string_lossy())?;
     let _ = service::reveal(&written);
     Ok(written)
@@ -462,6 +474,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             evaluate,
             measure,
+            measure_aside,
+            same_in_every,
             inspect_edge_target,
             export_stl,
             export_3mf,

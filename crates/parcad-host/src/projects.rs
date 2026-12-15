@@ -499,7 +499,11 @@ fn suffixed(base: &Path, extension: &str) -> PathBuf {
 /// folder holds the source and everything derived from it, and an STL is
 /// derived. `tree()` never descends into a bundle and ignores every file that
 /// is not `.js`, so an export beside the source is invisible to the picker.
-pub fn export_path(path: &str, extension: &str) -> Result<PathBuf, String> {
+/// One variant of the part is named after the part and itself.
+pub fn export_path(path: &str, variant: Option<&str>, extension: &str) -> Result<PathBuf, String> {
+    if let Some((variant, why)) = variant.and_then(|variant| Some((variant, not_a_name(variant)?))) {
+        return Err(format!("variant {variant:?} cannot go in a file's name ({why})"));
+    }
     let located = locate(path)?;
     own(path, &located)?;
     let leaf = safe(path)?
@@ -507,7 +511,8 @@ pub fn export_path(path: &str, extension: &str) -> Result<PathBuf, String> {
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    let name = format!("{leaf}.{extension}");
+    let variant = variant.map(|variant| format!("-{variant}")).unwrap_or_default();
+    let name = format!("{leaf}{variant}.{extension}");
     Ok(match located.bundle {
         Some(bundle) => bundle.join(name),
         // A loose script has no folder of its own, so the export lands beside
@@ -1678,18 +1683,18 @@ pub(crate) mod tests {
             std::fs::write(root.join("flange.js"), "return box(1,1,1);").unwrap();
 
             assert_eq!(
-                export_path("Mounts/bracket", "stl").unwrap(),
+                export_path("Mounts/bracket", None, "stl").unwrap(),
                 root.join("Mounts/bracket.parcad/bracket.stl"),
                 "a bundle keeps its export inside itself, where tree() never looks",
             );
             // A loose script has no folder of its own; the export goes beside it
             // rather than conjuring a bundle the user did not ask for.
             assert_eq!(
-                export_path("flange", "step").unwrap(),
+                export_path("flange", None, "step").unwrap(),
                 root.join("flange.step"),
             );
             assert!(
-                export_path("nothing-here", "stl").is_err(),
+                export_path("nothing-here", None, "stl").is_err(),
                 "an export must not invent a destination for a part that is not there",
             );
         });

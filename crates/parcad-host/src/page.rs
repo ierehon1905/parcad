@@ -718,6 +718,11 @@ fn route(method: &str, path: &str, body: Value) -> Reply {
             let doc = service::parse_graph(field(body, "graph")?)?;
             json_of(&service::measure_next(&doc)?)
         }
+        ("POST", "measure-aside") => {
+            let doc = service::parse_graph(field(body, "graph")?)?;
+            json_of(&service::measure_aside(&doc)?)
+        }
+        ("POST", "same-in-every") => json_of(&crate::variants::same_in_window(parse(body)?)?),
         ("POST", "inspect-edge-target") => {
             #[derive(Deserialize)]
             struct Inspect {

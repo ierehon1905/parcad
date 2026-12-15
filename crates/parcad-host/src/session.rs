@@ -269,6 +269,9 @@ pub struct Viewer {
     /// it evaluated itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume_mm3: Option<f64>,
+    /// Which of the part's variants it shows, for a part that declares them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
     /// Seconds since the report arrived.
     pub seconds_ago: u64,
     /// True past [`STALE`]: this window has not reported for a while, and is
@@ -299,6 +302,8 @@ pub struct Shown {
     pub error: Option<String>,
     #[serde(default)]
     pub volume_mm3: Option<f64>,
+    #[serde(default)]
+    pub variant: Option<String>,
 }
 
 /// Record what a window put on screen.
@@ -360,6 +365,7 @@ fn viewers_at(screen: &Screen, now: std::time::Instant) -> Vec<Viewer> {
                 built: v.built,
                 error: v.error.clone(),
                 volume_mm3: v.volume_mm3,
+                variant: v.variant.clone(),
                 seconds_ago: silent.as_secs(),
                 stale: silent > STALE,
             }
@@ -582,6 +588,7 @@ pub(crate) mod tests {
             built: true,
             error: None,
             volume_mm3: Some(1.0),
+            variant: None,
         }
     }
 
