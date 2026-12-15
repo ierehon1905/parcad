@@ -94,14 +94,15 @@ jobs:
           path: target/wasm/occt
           key: ${{ steps.occt.outputs.cache-primary-key }}
 
+      # Before the host: its build script bundles app/src/modules.ts, which imports acorn.
+      - name: bun install
+        run: cd app && bun install --frozen-lockfile
+
       - name: Build the worker and the browser kernel
         run: EMSDK=$PWD/emsdk web/build-kernel.sh worker
 
       - name: Build the browser host
         run: EMSDK=$PWD/emsdk web/build-kernel.sh host
-
-      - name: bun install
-        run: cd app && bun install --frozen-lockfile
 
       - name: The corpus, against the WebAssembly build
         # The page's own limit (TIMEOUT_MS in app/src/page/kernel.ts), not the
