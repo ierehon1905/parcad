@@ -52,8 +52,24 @@ pub struct Notes {
     pub dropped: usize,
 }
 
+/// A noted number to a millionth, so 4.4999999999999964 reads as the 4.5 it
+/// was worked out to be.
+fn legible(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Array(items) => items.into_iter().map(legible).collect(),
+        serde_json::Value::Number(number) => match number.as_f64() {
+            Some(v) if !number.is_i64() && !number.is_u64() => serde_json::json!((v * 1e6).round() / 1e6 + 0.0),
+            _ => number.into(),
+        },
+        other => other,
+    }
+}
+
 impl Notes {
-    pub fn of(values: Vec<Note>, dropped: usize) -> Self {
+    pub fn of(mut values: Vec<Note>, dropped: usize) -> Self {
+        for note in &mut values {
+            note.value = legible(note.value.take());
+        }
         Self { source: "from the script, not measured", values, dropped }
     }
 }

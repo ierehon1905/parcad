@@ -2964,6 +2964,20 @@ check's evidence last, so any part fits. probe_part, list_entities and
 measure_wall_thickness trim to the same budget and say what they left out. The
 window still gets every pair; only the MCP reply is held.
 
+### Halving every list for the longest one emptied the verdicts *(fixed 2026-12-15)*
+
+A reply over its 12,000 characters halved all its lists together until it fit.
+On a large assembly, 4,400 characters of print tricks and 2,300 of notes were
+in no list, so every list was halved to nothing and the reply was still over:
+it read `"verdict": "failed"` with no failed check under it. Three causes, each
+fixed: tricks and notes are lists now; a `fix` repeated word for word is given
+once and is `as above` after; and where the halving cuts what a verdict rests
+on, the lists are cut further and then given back what fits, failures first
+(`reply_budget::hold`, `EASED`). Five of the eight tricks were on reference
+bodies, which nobody prints, and are not listed. Numbers a script worked out are
+written to a millionth, in notes and in a check's own name: 4.5, where it was
+4.4999999999999964.
+
 ## rmcp's `Json` widens an f32 to seventeen digits
 
 A tool returning `Json<T>` is serialised through a `serde_json::Value`, text

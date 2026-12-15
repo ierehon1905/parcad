@@ -17,6 +17,15 @@ use serde_json::{json, Map, Value};
 /// hidden; the client's own ceiling is [`crate::docs::CLIENT_RESULT_LIMIT_CHARS`].
 pub const REPLY_BUDGET_CHARS: usize = 12_000;
 
+/// Past this, less its long lists, a reply is fitted by halving alone: each
+/// try at a list copies it, and two hundred bodies' prints are seconds of them.
+const WORTH_EASING_CHARS: usize = 400_000;
+
+/// What a reply is halved to before its lists are given back room, and what they may fill it to: what Codex keeps of one. The
+/// first [`OF_A_VERDICT`] lists may take all of [`REPLY_BUDGET_CHARS`].
+const HALVED_TO_CHARS: usize = 8_000;
+const EASED_TO_CHARS: usize = 10_000;
+
 /// How many of each list a reply carries before anything has to be halved.
 const NAMED_BODIES: usize = 6;
 const PAIRS: usize = 16;
@@ -30,6 +39,18 @@ const OVERHANGS: usize = 8;
 /// pieces each finding carries.
 const FINDINGS: usize = 6;
 const PIECES: usize = 12;
+/// `print_check.tricks`: one per body and call, so a trick on every key of a
+/// keyboard is one per key.
+const TRICKS: usize = 6;
+/// Rows of a call over a part's variants, 32 at most; the bodies each names
+/// in a list, and the failures it spells out.
+const VARIANTS: usize = 32;
+const VARIANT_NAMES: usize = 12;
+const VARIANT_FAILURES: usize = 4;
+/// The bodies a comparison with the saved part says the change of.
+const AGAINST_CHANGES: usize = 8;
+/// What a script noted, 2,000 characters at most before they are cut here.
+const NOTES: usize = 24;
 const TAG_EXTENTS: usize = 16;
 const TAGS: usize = 60;
 const UNLOCATED_TAGS: usize = 20;
@@ -114,19 +135,95 @@ enum Tier {
     Asked = 10,
 }
 
+/// How far each list's cap is halved: `common` rounds, less for a list that
+/// was given back room the others left.
+#[derive(Default, Clone)]
+struct Rounds {
+    common: u32,
+    eased: Vec<(&'static str, u32)>,
+}
+
+impl Rounds {
+    fn of(&self, list: &str) -> u32 {
+        self.eased.iter().find(|(key, _)| *key == list).map_or(self.common, |(_, round)| *round)
+    }
+}
+
+/// The reply's own lists that grow with the part, taken out of it while it is fitted.
+type Long = std::collections::HashMap<&'static str, Vec<Value>>;
+const LONG: [&str; 6] = ["named_bodies", "between_bodies", "tag_extents", "treatments", "tags", "collisions"];
+
+/// The lists, in the order they are given back room the halving freed: what
+/// a verdict rests on, then what it is read beside.
+const EASED: [&str; 21] = [
+    "checks.failed", "print.failed", "print.flagged", "against", "variants", "between_bodies", "named_bodies", "motions", "mechanism", "print.tricks",
+    "print.bodies", "uneven_finish", "collisions", "holes", "anchors", "tag_extents", "treatments", "notes", "unlocated_tags", "tags", "regions",
+];
+
+/// How many of [`EASED`], from the first, say what fails.
+const OF_A_VERDICT: usize = 3;
+
 /// Hold `reply` under [`REPLY_BUDGET_CHARS`]: every growing list at its cap,
-/// then the caps halved, tier by tier, until the text fits.
+/// then the caps halved, tier by tier, until the text fits. One long list
+/// decides how far all of them are halved, so where that cut what a verdict
+/// rests on, the reply is halved further and each list then given back what
+/// still fits, the first of [`EASED`] first: six flags of a line each are not
+/// cut for a hundred tags.
 pub fn hold(reply: &mut Value, focus: &Focus) {
-    let whole = std::mem::take(reply);
-    let last = Tier::Asked as u32 + usize::BITS - TAGS.leading_zeros();
-    for round in 0..=last {
+    let mut whole = std::mem::take(reply);
+    // Set aside and read in place: a part of 200 bodies has 19,900 pairs, and every try below starts from a copy.
+    let long: Long = LONG
+        .into_iter()
+        .filter_map(|key| match whole.get_mut(key).map(Value::take) {
+            Some(Value::Array(items)) => {
+                whole[key] = json!([]);
+                Some((key, items))
+            }
+            Some(other) => {
+                whole[key] = other;
+                None
+            }
+            None => None,
+        })
+        .collect();
+    let trimmed = |rounds: &Rounds| {
         let mut held = whole.clone();
-        trim(&mut held, focus, round);
-        if round == last || chars(&held) <= REPLY_BUDGET_CHARS {
-            *reply = held;
-            return;
+        trim(&mut held, &long, focus, rounds);
+        held
+    };
+    let last = Tier::Asked as u32 + usize::BITS - TAGS.leading_zeros();
+    let mut rounds = Rounds::default();
+    let mut held = trimmed(&rounds);
+    while rounds.common < last && chars(&held) > REPLY_BUDGET_CHARS {
+        rounds.common += 1;
+        held = trimmed(&rounds);
+    }
+    if a_verdict_is_cut(&held) && chars(&whole) <= WORTH_EASING_CHARS {
+        while rounds.common < last && chars(&held) > HALVED_TO_CHARS {
+            rounds.common += 1;
+            held = trimmed(&rounds);
+        }
+        for (i, list) in EASED.into_iter().enumerate() {
+            let room = if i < OF_A_VERDICT { REPLY_BUDGET_CHARS } else { EASED_TO_CHARS };
+            for round in [0, rounds.common / 2] {
+                let mut eased = rounds.clone();
+                eased.eased.push((list, round));
+                let more = trimmed(&eased);
+                if chars(&more) <= room {
+                    (rounds, held) = (eased, more);
+                    break;
+                }
+            }
         }
     }
+    *reply = held;
+}
+
+/// Whether halving left out a failed check or a print finding its cap would list.
+fn a_verdict_is_cut(held: &Value) -> bool {
+    [("checks", "failed", FAILED_CHECKS), ("print_check", "failed", FINDINGS), ("print_check", "flagged", FINDINGS)]
+        .into_iter()
+        .any(|(of, list, cap)| held[of][format!("{list}_unlisted")]["listed"].as_u64().is_some_and(|listed| listed < cap as u64))
 }
 
 /// The length a client counts: the compact JSON's characters.
@@ -145,14 +242,13 @@ pub fn fits<T: serde::Serialize>(reply: &T) -> bool {
     serde_json::to_string(reply).map_or(true, |text| text.chars().count() + WRAPPER_CHARS <= REPLY_BUDGET_CHARS)
 }
 
-fn trim(reply: &mut Value, focus: &Focus, round: u32) {
-    let cap = |n: usize, tier: Tier| n.checked_shr(round.saturating_sub(tier as u32)).unwrap_or(0);
+fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
+    let cap = |list: &str, n: usize, tier: Tier| n.checked_shr(rounds.of(list).saturating_sub(tier as u32)).unwrap_or(0);
     let by_body = |tier: Tier| if focus.bodies.is_empty() { tier } else { Tier::Asked };
     let by_tag = |tier: Tier| if focus.tags.is_empty() { tier } else { Tier::Asked };
     let Some(top) = reply.as_object_mut() else { return };
-    let references: Vec<String> = top
+    let references: Vec<String> = long
         .get("named_bodies")
-        .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|b| b["reference"] == true)
@@ -162,13 +258,13 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
     // Bodies: one of the part's with a defect first, then the part's, then
     // references — a stack of coins in several pieces is meant to be.
     let tier = by_body(Tier::Pair);
-    held_list(top, "named_bodies", cap(NAMED_BODIES, tier), |b| !focus.bodies.is_empty() && !focus.body(name(b, "name")), |b| {
+    held_list(top, "named_bodies", long.get("named_bodies"), cap("named_bodies", NAMED_BODIES, tier), |b| !focus.bodies.is_empty() && !focus.body(name(b, "name")), |b| {
         let reference = b["reference"] == true;
         let defect = b["pieces"].as_u64().is_some_and(|p| p > 1) || b["watertight"] == false || b["non_manifold_edges"].as_u64().is_some_and(|n| n > 0);
         (if reference { 2 } else if defect { 0 } else { 1 }, 0.0)
     }, |unlisted| {
         let names: Vec<&str> = unlisted.iter().map(|b| name(b, "name")).collect();
-        let mut record = counted(&names, cap(NAMES, tier));
+        let mut record = counted(&names, cap("named_bodies", NAMES, tier));
         let references = unlisted.iter().filter(|b| b["reference"] == true).count();
         if references > 0 {
             record.insert("references".into(), json!(references));
@@ -180,7 +276,7 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
     // Pairs: the deepest interference first, then contact, then the least
     // clearance; a pair of two references, which is no part of the part, last.
     let in_focus = |p: &Value| focus.body(name(p, "a")) || focus.body(name(p, "b"));
-    held_list(top, "between_bodies", cap(PAIRS, by_body(Tier::Pair)), |p| !focus.bodies.is_empty() && !in_focus(p), |p| {
+    held_list(top, "between_bodies", long.get("between_bodies"), cap("between_bodies", PAIRS, by_body(Tier::Pair)), |p| !focus.bodies.is_empty() && !in_focus(p), |p| {
         let both_named = focus.body(name(p, "a")) && focus.body(name(p, "b"));
         let context = focus.bodies.is_empty()
             && references.iter().any(|r| r == name(p, "a"))
@@ -214,17 +310,55 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
         record
     });
 
+    // What an edit changed in each variant: the variants that changed first, and in each the changes it opens with.
+    if let Some(against) = top.get_mut("against_saved").and_then(Value::as_object_mut) {
+        for row in against.get_mut("rows").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            for (list, at_most) in [("changes", AGAINST_CHANGES), ("added", VARIANT_NAMES), ("gone", VARIANT_NAMES)] {
+                held_list(row, list, None, cap("against", at_most, Tier::Feature).max(1), |_| false, |_| (0, 0.0), |cut| {
+                    Map::from_iter([("unlisted".to_string(), json!(cut.len()))])
+                });
+            }
+        }
+        held_list(against, "rows", None, cap("against", VARIANTS, Tier::Body), |_| false, |row| ((row["bodies"] == "unchanged") as u8, 0.0), |cut| {
+            let names: Vec<&str> = cut.iter().map(|row| name(row, "variant")).collect();
+            counted(&names, NAMES)
+        });
+    }
+
+    // A row per variant: what tells one from the part as it opens goes first, then all but one of its failures, and a
+    // row itself last, the ones that pass before the ones that do not.
+    if let Some(variants) = top.get_mut("variants").and_then(Value::as_object_mut) {
+        let (names, failures) = (cap("variants", VARIANT_NAMES, Tier::Detail), cap("variants", VARIANT_FAILURES, Tier::Feature).max(1));
+        for row in variants.get_mut("rows").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            for (_, told) in row.iter_mut().filter(|(key, _)| key.starts_with("against_")) {
+                let Some(told) = told.as_object_mut() else { continue };
+                for list in ["only_here", "gone", "moved", "reshaped"] {
+                    held_list(told, list, None, names, |_| false, |_| (0, 0.0), |cut| Map::from_iter([("unlisted".to_string(), json!(cut.len()))]));
+                }
+            }
+            held_list(row, "failing", None, failures, |_| false, |_| (0, 0.0), |cut| Map::from_iter([("unlisted".to_string(), json!(cut.len()))]));
+        }
+        held_list(variants, "rows", None, cap("variants", VARIANTS, Tier::Body), |_| false, |row| {
+            (match row["verdict"].as_str() { Some("failed") => 0, Some("not judged") => 1, Some("flagged") => 2, _ => 3 }, 0.0)
+        }, |cut| {
+            let names: Vec<&str> = cut.iter().map(|row| name(row, "variant")).collect();
+            let mut record = counted(&names, NAMES);
+            record.insert("ask".into(), json!(format!("evaluate_part with variant: {} judges those", example(&names))));
+            record
+        });
+    }
+
     if let Some(print) = top.get_mut("print_check").and_then(Value::as_object_mut) {
-        for (list, tier) in [("failed", Tier::Verdict), ("flagged", Tier::Body)] {
-            held_list(print, list, cap(FINDINGS, tier), |_| false, |_| (0, 0.0), |unlisted| {
+        for (list, key, tier) in [("failed", "print.failed", Tier::Verdict), ("flagged", "print.flagged", Tier::Body)] {
+            held_list(print, list, None, cap(key, FINDINGS, tier), |_| false, |_| (0, 0.0), |unlisted| {
                 let kinds: Vec<&str> = unlisted.iter().map(|f| name(f, "kind")).collect();
-                counted(&kinds, cap(NAMES, tier))
+                counted(&kinds, cap(key, NAMES, tier))
             });
             for finding in print.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
                 let Some(finding) = finding.as_object_mut() else { continue };
                 // Face numbers are for a window to light; no tool takes one.
                 finding.remove("faces");
-                held_list(finding, "pieces", cap(PIECES, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
+                held_list(finding, "pieces", None, cap(key, PIECES, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
                     Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))])
                 });
             }
@@ -234,12 +368,19 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
                 trick.remove("faces");
             }
         }
+        held_list(print, "tricks", None, cap("print.tricks", TRICKS, Tier::Feature), |t| !focus.bodies.is_empty() && !focus.body(name(t, "body")), |_| (0, 0.0), |unlisted| {
+            let bodies: Vec<&str> = unlisted.iter().map(|t| name(t, "body")).collect();
+            counted(&bodies, cap("print.tricks", NAMES, Tier::Feature))
+        });
+        for list in ["failed", "flagged", "tricks"] {
+            say_each_fix_once(print, list);
+        }
         for body in print.get_mut("bodies").and_then(Value::as_array_mut).into_iter().flatten() {
             let named = name(body, "body").to_string();
             let Some(body) = body.as_object_mut() else { continue };
             let tier = if focus.body(&named) { Tier::Asked } else { Tier::Detail };
             for list in ["overhangs", "bridges"] {
-                held_list(body, list, cap(OVERHANGS, tier), |_| false, |_| (0, 0.0), |unlisted| {
+                held_list(body, list, None, cap("print.bodies", OVERHANGS, tier), |_| false, |_| (0, 0.0), |unlisted| {
                     let mut record = Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))]);
                     record.insert("ask".into(), json!(format!("evaluate_part with bodies: [\"{named}\"] lists every one")));
                     record
@@ -247,11 +388,11 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
             }
         }
         let tier = by_body(Tier::Body);
-        held_list(print, "bodies", cap(PRINTED_BODIES, tier), |b| !focus.bodies.is_empty() && !focus.body(name(b, "body")), |b| {
+        held_list(print, "bodies", None, cap("print.bodies", PRINTED_BODIES, tier), |b| !focus.bodies.is_empty() && !focus.body(name(b, "body")), |b| {
             (0, -b["unsupported_mm2"].as_f64().unwrap_or(0.0))
         }, |unlisted| {
             let names: Vec<&str> = unlisted.iter().map(|b| name(b, "body")).collect();
-            let mut record = counted(&names, cap(NAMES, tier));
+            let mut record = counted(&names, cap("print.bodies", NAMES, tier));
             let overhanging = unlisted.iter().filter(|b| b["unsupported_mm2"].as_f64().is_some_and(|a| a > 0.0)).count();
             if overhanging > 0 {
                 record.insert("overhanging".into(), json!(overhanging));
@@ -261,32 +402,40 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
         });
     }
 
+    if let Some(notes) = top.get_mut("notes").and_then(Value::as_object_mut) {
+        held_list(notes, "values", None, cap("notes", NOTES, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
+            let mut record = Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))]);
+            record.insert("ask".into(), json!("these are the script's own numbers: read_project shows each note() call"));
+            record
+        });
+    }
+
     let tier = by_tag(Tier::Feature);
-    held_list(top, "tag_extents", cap(TAG_EXTENTS, tier), |t| !focus.tags.is_empty() && !focus.tag(name(t, "tag")), |_| (0, 0.0), |unlisted| {
+    held_list(top, "tag_extents", long.get("tag_extents"), cap("tag_extents", TAG_EXTENTS, tier), |t| !focus.tags.is_empty() && !focus.tag(name(t, "tag")), |_| (0, 0.0), |unlisted| {
         let names: Vec<&str> = unlisted.iter().map(|t| name(t, "tag")).collect();
-        let mut record = counted(&names, cap(NAMES, tier));
+        let mut record = counted(&names, cap("tag_extents", NAMES, tier));
         record.insert("ask".into(), json!(format!("evaluate_part with tags: {} lists those tags", example(&names))));
         record
     });
-    held_list(top, "tags", cap(TAGS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
-        let names: Vec<&str> = unlisted.iter().filter_map(Value::as_str).collect();
+    held_list(top, "tags", long.get("tags"), cap("tags", TAGS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
+        let names: Vec<&str> = unlisted.iter().filter_map(|t| t.as_str()).collect();
         let mut record = Map::new();
         record.insert("unlisted".into(), json!(unlisted.len()));
         record.insert("ask".into(), json!(format!("evaluate_part with tags: {} lists where those are", example(&names))));
         record
     });
-    held_list(top, "unlocated_tags", cap(UNLOCATED_TAGS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
+    held_list(top, "unlocated_tags", None, cap("unlocated_tags", UNLOCATED_TAGS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
         Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))])
     });
 
     // An anchor off its body or turned into it first, the furthest first: one a mouth was meant to be on is the defect.
     let tier = by_body(Tier::Feature);
-    held_list(top, "anchors", cap(ANCHORS, tier), |a| !focus.bodies.is_empty() && !focus.body(name(a, "body")), |a| {
+    held_list(top, "anchors", None, cap("anchors", ANCHORS, tier), |a| !focus.bodies.is_empty() && !focus.body(name(a, "body")), |a| {
         let off = a["off_surface_mm"].as_f64().unwrap_or(0.0);
         ((off == 0.0 && a["z_points"] != "into the body") as u8, -off)
     }, |unlisted| {
         let names: Vec<&str> = unlisted.iter().map(|a| name(a, "name")).collect();
-        let mut record = counted(&names, cap(NAMES, tier));
+        let mut record = counted(&names, cap("anchors", NAMES, tier));
         let off = unlisted.iter().filter(|a| a["off_surface_mm"].as_f64().is_some_and(|d| d > 0.0)).count();
         record.insert("off_surface".into(), json!(off));
         if let Some(body) = unlisted.iter().find_map(|a| a["body"].as_str()) {
@@ -296,11 +445,11 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
     });
 
     // A hole with a note first (not cut, cut at another size), then the most holes.
-    held_list(top, "holes", cap(HOLES, by_body(Tier::Feature)), |h| !focus.bodies.is_empty() && !h["bodies"].as_array().is_some_and(|b| b.iter().any(|b| focus.body(b.as_str().unwrap_or_default()))), |h| {
+    held_list(top, "holes", None, cap("holes", HOLES, by_body(Tier::Feature)), |h| !focus.bodies.is_empty() && !h["bodies"].as_array().is_some_and(|b| b.iter().any(|b| focus.body(b.as_str().unwrap_or_default()))), |h| {
         (h.get("note").is_none() as u8, -h["count"].as_f64().unwrap_or(0.0))
     }, |unlisted| {
         let names: Vec<&str> = unlisted.iter().map(|h| name(h, "hole")).collect();
-        let mut record = counted(&names, cap(NAMES, by_body(Tier::Feature)));
+        let mut record = counted(&names, cap("holes", NAMES, by_body(Tier::Feature)));
         record.insert("noted".into(), json!(unlisted.iter().filter(|h| h.get("note").is_some()).count()));
         if let Some(body) = unlisted.iter().find_map(|h| h["bodies"][0].as_str()) {
             record.insert("ask".into(), json!(format!("evaluate_part with bodies: [\"{body}\"] lists the holes in {body}")));
@@ -310,14 +459,14 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
 
     // A treatment that found no edge, or caught inside and outside corners
     // together, first.
-    held_list(top, "treatments", cap(TREATMENTS, Tier::Feature), |_| false, |t| {
+    held_list(top, "treatments", long.get("treatments"), cap("treatments", TREATMENTS, Tier::Feature), |_| false, |t| {
         let problem = t["edges"] == 0 || t.get("mixed_corners").is_some();
         (!problem as u8, 0.0)
     }, |unlisted| {
         let nodes: Vec<u64> = unlisted.iter().filter_map(|t| t["node"].as_u64()).collect();
         let mut record = Map::new();
         record.insert("unlisted".into(), json!(unlisted.len()));
-        record.insert("nodes".into(), json!(nodes.iter().take(cap(NAMES, Tier::Feature)).collect::<Vec<_>>()));
+        record.insert("nodes".into(), json!(nodes.iter().take(cap("treatments", NAMES, Tier::Feature)).collect::<Vec<_>>()));
         let node = nodes.first().copied().unwrap_or(0);
         record.insert("ask".into(), json!(format!("inspect_treatment_target {{ node: {node} }} reports any of them")));
         record
@@ -331,13 +480,13 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
             }
         }
         // As the kernel ranked them, the plane most pairs mirror about first; a pair is a question for the user at any size of part.
-        held_list(symmetry, "unmirrored", UNMIRRORED, |_| false, |_| (0, 0.0), |unlisted| {
+        held_list(symmetry, "unmirrored", None, UNMIRRORED, |_| false, |_| (0, 0.0), |unlisted| {
             Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))])
         });
     }
 
     // A blend that stops, then a sharp sibling; within each, as the kernel found them.
-    held_list(top, "uneven_finish", cap(UNEVEN_FINISH, by_body(Tier::Body)), |f| !focus.bodies.is_empty() && !focus.body(name(f, "body")), |f| {
+    held_list(top, "uneven_finish", None, cap("uneven_finish", UNEVEN_FINISH, by_body(Tier::Body)), |f| !focus.bodies.is_empty() && !focus.body(name(f, "body")), |f| {
         ((f["kind"] != "blend_ends") as u8, 0.0)
     }, |unlisted| {
         let mut record = Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))]);
@@ -348,7 +497,7 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
     });
 
     let names_a_focused_tag = |c: &Value| ["cut", "target", "feature"].iter().any(|k| focus.tag(name(c, k)));
-    held_list(top, "collisions", cap(COLLISIONS, by_tag(Tier::Feature)), |c| !focus.tags.is_empty() && !names_a_focused_tag(c), |c| {
+    held_list(top, "collisions", long.get("collisions"), cap("collisions", COLLISIONS, by_tag(Tier::Feature)), |c| !focus.tags.is_empty() && !names_a_focused_tag(c), |c| {
         (0, -c["removed_mm3"].as_f64().unwrap_or(0.0))
     }, |unlisted| {
         let mut record = Map::new();
@@ -361,10 +510,14 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
     });
 
     if let Some(checks) = top.get_mut("checks").and_then(Value::as_object_mut) {
-        for (list, at_most, tier) in [("failed", FAILED_CHECKS, Tier::Verdict), ("motions", MOTIONS, Tier::Feature), ("mechanism", MECHANISM_CHECKS, Tier::Feature)] {
-            held_list(checks, list, cap(at_most, tier), |_| false, |c| ((c["verdict"] == "passed") as u8, 0.0), |unlisted| {
+        for (list, key, at_most, tier) in [
+            ("failed", "checks.failed", FAILED_CHECKS, Tier::Verdict),
+            ("motions", "motions", MOTIONS, Tier::Feature),
+            ("mechanism", "mechanism", MECHANISM_CHECKS, Tier::Feature),
+        ] {
+            held_list(checks, list, None, cap(key, at_most, tier), |_| false, |c| ((c["verdict"] == "passed") as u8, 0.0), |unlisted| {
                 let names: Vec<&str> = unlisted.iter().map(|c| name(c, "check")).collect();
-                let mut record = counted(&names, cap(NAMES, tier));
+                let mut record = counted(&names, cap(key, NAMES, tier));
                 let failing = unlisted.iter().filter(|c| c["verdict"] != "passed").count();
                 if list != "failed" && failing > 0 {
                     record.insert("failed".into(), json!(failing));
@@ -375,23 +528,23 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
     }
 
     if let Some(mechanism) = top.get_mut("mechanism").and_then(Value::as_object_mut) {
-        held_list(mechanism, "joints", cap(JOINTS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
+        held_list(mechanism, "joints", None, cap("mechanism", JOINTS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
             let names: Vec<&str> = unlisted.iter().map(|j| name(j, "body")).collect();
-            counted(&names, cap(NAMES, Tier::Detail))
+            counted(&names, cap("mechanism", NAMES, Tier::Detail))
         });
         for joint in mechanism.get_mut("joints").and_then(Value::as_array_mut).into_iter().flatten() {
-            thin_knots(joint, cap(KNOTS, Tier::Detail));
+            thin_knots(joint, cap("mechanism", KNOTS, Tier::Detail));
         }
     }
 
     let tier = by_tag(Tier::Detail);
     for view in top.get_mut("views").and_then(Value::as_array_mut).into_iter().flatten() {
         let Some(view) = view.as_object_mut() else { continue };
-        held_list(view, "regions", cap(REGIONS, tier), |r| !focus.tags.is_empty() && !focus.tag(name(r, "tag")), |r| {
+        held_list(view, "regions", None, cap("regions", REGIONS, tier), |r| !focus.tags.is_empty() && !focus.tag(name(r, "tag")), |r| {
             (0, -r["pixels"].as_f64().unwrap_or(0.0))
         }, |unlisted| {
             let names: Vec<&str> = unlisted.iter().map(|r| name(r, "tag")).collect();
-            let mut record = counted(&names, cap(NAMES, tier));
+            let mut record = counted(&names, cap("regions", NAMES, tier));
             record.insert("ask".into(), json!(format!("evaluate_part with tags: {} names only those", example(&names))));
             record
         });
@@ -401,36 +554,53 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
 /// Rank the list at `key` (stably, smallest first), keep `at_most` of what
 /// the focus leaves, and count what the cap cut in `<key>_unlisted`, right
 /// after the list, where it is read. What the focus left out was asked to
-/// be, and is not counted.
+/// be, and is not counted. The list is the reply's own, or `long`'s.
 fn held_list(
     object: &mut Map<String, Value>,
     key: &str,
+    long: Option<&Vec<Value>>,
     at_most: usize,
     unfocused: impl Fn(&Value) -> bool,
     rank: impl Fn(&Value) -> (u8, f64),
-    record: impl Fn(&[Value]) -> Map<String, Value>,
+    record: impl Fn(&[&Value]) -> Map<String, Value>,
 ) {
     let Some(Value::Array(list)) = object.get_mut(key) else { return };
-    let mut kept: Vec<Value> = std::mem::take(list).into_iter().filter(|v| !unfocused(v)).collect();
-    if kept.len() <= at_most {
-        *list = kept;
+    let own = std::mem::take(list);
+    let mut kept: Vec<&Value> = long.unwrap_or(&own).iter().filter(|v| !unfocused(v)).collect();
+    if kept.len() > at_most {
+        kept.sort_by(|a, b| {
+            let (a, b) = (rank(a), rank(b));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        });
+    }
+    let cut = kept.split_off(kept.len().min(at_most));
+    *list = kept.iter().map(|v| (*v).clone()).collect();
+    if cut.is_empty() {
         return;
     }
-    let mut ranked: Vec<(usize, Value)> = kept.drain(..).enumerate().collect();
-    ranked.sort_by(|(i, a), (j, b)| {
-        let (a, b) = (rank(a), rank(b));
-        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(i.cmp(j))
-    });
-    let mut ranked: Vec<Value> = ranked.into_iter().map(|(_, v)| v).collect();
-    let cut = ranked.split_off(at_most);
-    let listed = ranked.len();
-    *list = ranked;
     let mut unlisted = Map::new();
-    unlisted.insert("listed".into(), json!(listed));
+    unlisted.insert("listed".into(), json!(kept.len()));
     unlisted.extend(record(&cut));
     let at = object.keys().position(|k| k == key).map_or(object.len(), |i| i + 1);
     object.shift_insert(at, format!("{key}_unlisted"), Value::Object(unlisted));
 }
+
+/// A `fix` written out the first time it is given and pointed to after: eight
+/// bodies with one print trick carried its 250 characters eight times.
+fn say_each_fix_once(print: &mut Map<String, Value>, list: &str) {
+    let mut said: Vec<String> = Vec::new();
+    for finding in print.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
+        let Some(fix) = finding["fix"].as_str().map(str::to_string) else { continue };
+        if said.contains(&fix) {
+            finding["fix"] = json!(AS_ABOVE);
+        } else {
+            said.push(fix);
+        }
+    }
+}
+
+/// What a finding says in place of a fix the list has given already.
+const AS_ABOVE: &str = "as above";
 
 /// A joint's knots, evenly thinned to `at_most` with both ends kept; the
 /// window and the in-chat viewer still play every one.
@@ -611,6 +781,61 @@ mod tests {
         let names: Vec<&str> = held["named_bodies"].as_array().unwrap().iter().map(|b| b["name"].as_str().unwrap()).collect();
         assert_eq!(names[..3], ["body19", "body0", "body1"], "body2 is a reference: {names:?}");
         assert!(!names.contains(&"body2"));
+    }
+
+    /// The most variants a part declares, each with a screenful to say: every
+    /// one that fails keeps its row and its first failure.
+    #[test]
+    fn thirty_two_variants_fit_with_every_failing_one_listed() {
+        let bodies = |n: usize| (0..n).map(|i| json!(format!("body{i}"))).collect::<Vec<_>>();
+        let row = |i: usize| {
+            let mut row = json!({
+                "variant": format!("size {i}"), "params": { "width": 80 + i, "lid": true, "screws": 4 }, "verdict": if i % 4 == 0 { "failed" } else { "passed" },
+                "checks": "12 passed", "print_check": "flagged, 12 places", "bodies": 40, "size": [80.0, 120.0, 45.0], "volume_mm3": 150000.0,
+                "against_usual": { "same": 12, "only_here": bodies(12), "gone": bodies(12), "moved": bodies(12), "reshaped": bodies(12) },
+            });
+            if i % 4 == 0 {
+                row["failing"] = json!(vec!["clear tray↔lid atLeast 0.15 measured 0.02 mm (a lid that binds is forced and cracks)"; 3]);
+            }
+            row
+        };
+        let whole = json!({ "variants": { "verdict": "failed", "judged": "32 of 32", "rows": (0..32).map(row).collect::<Vec<_>>() } });
+        let mut held = whole.clone();
+        hold(&mut held, &Focus::default());
+        assert!(chars(&held) <= REPLY_BUDGET_CHARS, "{} from {}", chars(&held), chars(&whole));
+        let rows = held["variants"]["rows"].as_array().unwrap();
+        let failing: Vec<&Value> = rows.iter().filter(|row| row["verdict"] == "failed").collect();
+        assert_eq!(failing.len(), 8);
+        assert!(failing.iter().all(|row| !row["failing"].as_array().unwrap().is_empty()));
+        let unlisted = held["variants"]["rows_unlisted"]["unlisted"].as_u64().unwrap_or(0) as usize;
+        assert_eq!(rows.len() + unlisted, 32);
+    }
+
+    /// A hundred tags and forty notes decide how far everything is halved; the
+    /// failing checks and the flags of a line each are then all given back.
+    #[test]
+    fn what_a_verdict_rests_on_is_not_cut_for_what_stands_beside_it() {
+        let failed = |i: usize| json!({ "check": format!("clear body{i}↔lid atLeast 0.4"), "measured_mm": 0.1, "why": "a lid that binds is forced and cracks" });
+        let trick = |i: usize| json!({ "kind": "trick", "what": format!("body `key{i}` carries a print trick: .teardropHoles() made 2 faces"), "fix": "f".repeat(260), "body": format!("key{i}") });
+        let flag = |i: usize| json!({ "kind": "pieces", "what": format!("body `body{i}` is 3 separate pieces"), "fix": "a cut ran through it, or two parts share one body", "body": format!("body{i}") });
+        let mut whole = reply(60);
+        for key in ["mechanism", "views", "unlocated_tags"] {
+            whole.as_object_mut().unwrap().remove(key);
+        }
+        whole["checks"]["failed"] = (0..5).map(failed).collect();
+        whole["print_check"]["failed"] = json!([]);
+        whole["print_check"]["flagged"] = (0..6).map(flag).collect();
+        whole["print_check"]["tricks"] = (0..9).map(trick).collect();
+        whole["notes"] = json!({ "source": "from the script, not measured", "values": (0..40).map(|i| json!({ "label": format!("the height of step {i}, mm"), "value": i })).collect::<Vec<_>>() });
+        let mut held = whole.clone();
+        hold(&mut held, &Focus::default());
+        assert!(chars(&held) <= REPLY_BUDGET_CHARS, "{}", chars(&held));
+        assert_eq!((listed(&held["checks"], "failed"), listed(&held["print_check"], "flagged")), (5, 6));
+        assert_eq!((held["print_check"]["flagged"][0]["fix"].as_str(), held["print_check"]["flagged"][1]["fix"].as_str()),
+                   (Some("a cut ran through it, or two parts share one body"), Some(AS_ABOVE)), "a fix is given once");
+        let tricks = &held["print_check"];
+        assert_eq!(listed(tricks, "tricks") + tricks["tricks_unlisted"]["unlisted"].as_u64().unwrap() as usize, 9);
+        assert!(held["notes"]["values_unlisted"]["ask"].as_str().unwrap().contains("read_project"));
     }
 
     #[test]

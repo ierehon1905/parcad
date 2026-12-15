@@ -277,7 +277,11 @@ evidence for parcad.
    `list_entities` and `measure_wall_thickness` are held to it. Do not raise
    the cap with `maxResultSizeChars` instead; length costs accuracy even when
    nothing is hidden. A list cut to fit ranks problems first, says how many it
-   left out, and names the argument that lists them.
+   left out, and names the argument that lists them. What a verdict rests on is
+   cut last: a `failed` with nothing under it sends the reader back for a call,
+   or past it. Say a sentence that repeats once, and `as above` after. A call
+   over several things (a part's variants) gives a short row for each and the
+   whole reply for none, naming what it did not get to.
 2. Default to concise, offer detail on request (`detail: true`).
 3. A long document is a contents page first, then sections and entries by name.
 4. Report measured values with names a model can quote (`curve_bound_mm`, not an
@@ -319,7 +323,8 @@ evidence for parcad.
     under 4,000; the whole list less its output schemas under 57,000, about 14k
     tokens, which a client without tool search puts in front of every turn
     (raised from 56,000 for a project's files: `file` on four tools and
-    read_project's outline, which spare a model a 143K-character read).
+    read_project's outline, which spare a model a 143K-character read; `variant`
+    on nine tools since was paid for out of the words around it).
     Output schemas keep their types and no prose, since no client shows one
     to a model.
 

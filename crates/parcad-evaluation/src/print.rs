@@ -128,7 +128,9 @@ fn trick_of(op: &Op) -> Option<(String, String)> {
 /// (`FaceSummary::made_by`): it was cut by the op, not carried from the drawing.
 pub fn tricks(doc: &Doc, faces: &[FaceSummary]) -> Vec<PrintFinding> {
     let mut made: std::collections::BTreeMap<(Option<&str>, String), (String, Vec<u32>, f64)> = std::collections::BTreeMap::new();
-    for (number, face) in faces.iter().enumerate() {
+    // A reference is a body drawn for a fit, and a bought or cut one is not printed: no trick of theirs is the print's.
+    let unprinted: Vec<&str> = doc.bodies().unwrap_or_default().iter().filter(|b| !b.printed()).map(|b| b.name.as_str()).collect();
+    for (number, face) in faces.iter().enumerate().filter(|(_, face)| !face.body.as_deref().is_some_and(|b| unprinted.contains(&b))) {
         let makers = face.made_by.iter().filter_map(|chain| doc.nodes.get(*chain.first()? as usize)).filter_map(|node| trick_of(&node.op));
         // A face two tricks made is each one's, once.
         let mut seen: Vec<String> = Vec::new();

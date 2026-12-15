@@ -212,9 +212,18 @@ impl Direction {
     pub fn name(&self) -> String {
         match self {
             Direction::Named(name) => name.clone(),
-            Direction::Vector([x, y, z]) => format!("({x}, {y}, {z})"),
+            Direction::Vector(v) => {
+                let [x, y, z] = v.map(legible);
+                format!("({x}, {y}, {z})")
+            }
         }
     }
+}
+
+/// A number a script worked out as a sentence writes it, to a millionth: past
+/// that it is the arithmetic's rounding, and 13 more digits a reader pays for.
+fn legible(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6 + 0.0
 }
 
 /// `clearOf: "base"` and `clearOf: ["base", "lid"]` both read as a list.
@@ -974,11 +983,11 @@ impl Motion<'_> {
 
     /// `turns lid about x at (0, -28, 16.2) 0° to -170°`.
     pub fn sentence(&self) -> String {
-        let [from, to] = self.range();
+        let [from, to] = self.range().map(legible);
         let unit = self.unit();
         match self {
             Motion::Turn(t) => {
-                let [x, y, z] = t.at;
+                let [x, y, z] = t.at.map(legible);
                 format!("turns {} about {} at ({x}, {y}, {z}) {from}{unit} to {to}{unit}", t.body, t.about.name())
             }
             Motion::Slide(s) => format!("slides {} along {} {from}{unit} to {to}{unit}", s.body, s.along.name()),
