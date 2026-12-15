@@ -273,6 +273,72 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   frame added to a world height; a built extent is the reply's to measure,
   and the note stays wrong until it reads one.
 
+### Since fixed: a hole sized for the printer
+
+- **a hole sized for the printer** — a part says what a hole is and gets the
+  size that works on the user's printer, where it carried a tested literal
+  the next reader could not read. `holeDiameter(thread, kind)` names every
+  kind: the ISO 273 clearances, `"tap"`, `"self-tap"` (a thread-forming
+  screw's pilot, 0.8 × d: "Design recommendations for EJOT PT screws" in
+  Böllhoff's catalogue 8705, for ABS; none of the screw makers' tables read
+  covers PLA or PETG) and the head's `"counterbore"` and `"countersink"`;
+  `clearance`, `tapDrill`, `counterbore`, `countersink` and
+  `holeFor({ fit })` size the same way. Each draws the brief's tested
+  diameter for that hole, `brief({ holeFits: { "M2 self-tap": { diameter,
+  because } } })`, else the standard's, plus `holesPrintSmallerByMm` where
+  `drawHolesLarger: true` asks for it; a tested diameter is never corrected
+  again, a depth never is. A hole on its side takes its own entry
+  (`"M2 self-tap sideways"`, `{ sideways: true }`) where the brief has one:
+  in Bambu Lab's published M2–M3 tables the two are drawn 0.15–0.55 mm
+  apart, the upright one larger. It is never called horizontal, which means
+  the hole's axis to some and, on Bambu's page, its opening.
+  `holeCoupon({ fits })` prints the trials for those entries, from the
+  standard's size to 0.6 over it, upright and on their side, each one's
+  drawn diameter engraved beside it and measured on the built part, a
+  countersink's by its rim (`hole-coupon`). The reply's `holes` lists each
+  kind with how many holes a cut made, their diameter read off the walls,
+  the standard's size and source, what the printer added and where that came
+  from, and how many lie on their side. It follows a helper's number to the
+  cylinder it ends in, so two kinds of one size keep their names, and a
+  number the script added to, or passed as a radius, is said to be
+  (`holes-of-one-size`; docs/GOTCHAS.md, "A number does not say which call
+  returned it"). `holes_note` asks for the calibration when a hole that may
+  be printed is at the standard's size, in one short sentence, and never for
+  a body that is bought or cut from a sheet. The graph is the one the script
+  built before any of this, so no host is too old for it. An imported part's
+  holes are drawn by its own brief, except a hole the importer's `holeFits`
+  names. Read against BOSL2 (`$slop`, one number for every hole; its "self
+  tap" is for machine screws), bd_warehouse (`manufacturing_compensation`
+  per call, inserts only), NopSCADlib (polyholes, no shrink at all), Onshape,
+  Fusion and FreeCAD (fit classes, nothing for a process) and the slicers
+  (one offset per profile, blind to what the hole is, not in the part): none
+  holds a per-kind calibration with its source in the part, none reports
+  what was drawn and why.
+  In `eval/field/size-the-holes-for-my-printer.md` (a tested pilot and a
+  shrink given) Sonnet grades 8/8 SOUND after and Haiku 7/8; before, 15 of
+  16 typed the right literals and one corrected the tested pilot a second
+  time. In `holes-before-the-printer-is-measured.md` (nothing said about the
+  printer) all 16 draw the standard's pilot and ask; before, 4 did, and 5
+  drew an invented 1.7 mm one. Left: heat-set inserts, M1.6 and the
+  counterbore table, in docs/NEXT.md, "Holes sized for the printer".
+
+**Found sizing a large assembly's holes by name** (measuring the same before
+and after, in each of its configurations):
+
+- An assembly can disagree with itself unseen: clearances typed as literals
+  carried the printer's correction, and the ones written with `clearance()`
+  could not. Named, the second kind reads "uncalibrated" in the reply.
+- A hole asked for in a branch a configuration does not build is not listed:
+  only a number that became a hole of this build is.
+- A roof that rises at 45° from a head's recess to its screw is a cone as tall
+  as the radii's difference. Written so, it follows the calibration, and can
+  fall a few 10⁻¹⁶ short of the literal it replaced: the bodies measure the
+  same, and the print check's readings that are sampled off the mesh may move
+  in their third decimal.
+- Holes the helpers cannot name stay literals: M1.6 screws, heat-set
+  inserts, and a second recess for one head, deeper and wider than the
+  first (docs/NEXT.md, "Holes sized for the printer").
+
 ### Still missing
 
 | wanted | needed for | what it takes |

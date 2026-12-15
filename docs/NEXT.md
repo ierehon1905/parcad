@@ -190,6 +190,9 @@ One session at a time, because each rewrites the same core files (`graph.rs`,
    A table of plausible numbers with a source line would fail that standard
    in the one place this repo refuses to. One test coupon printed on the
    owner's own machine unblocks all four and makes the numbers *ours*.
+   Holes are no longer blocked on it (2026-12-15, "Holes sized for the
+   printer" below): `holeCoupon()` is that coupon for holes, and the user's
+   reading of it goes into `brief({ holeFits })` rather than into a table.
 
    **Name these edges** — not from the review, found while adding `not`
    (2026-09-22). Every tool here goes *selector → edges*: `check_selector`
@@ -628,6 +631,50 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   second revolve rather than through `wall`, while `eval/targets/fusion360/`
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
+
+### Holes sized for the printer (2026-12-15, landed)
+
+**Landed:** `holeDiameter(thread, kind)` and every hole helper sized by
+`brief({ holeFits })`, and by `holesPrintSmallerByMm` where `drawHolesLarger`
+asks for it; a brief after the holes, `holeCoupon()`, and the reply's `holes`
+and `holes_note` (docs/DSL_GAPS.md, "a hole sized for the printer"; docs/
+GOTCHAS.md, "A number does not say which call returned it";
+`eval/cases/hole-coupon.json` and `holes-of-one-size.json`;
+`eval/field/size-the-holes-for-my-printer.md` and
+`holes-before-the-printer-is-measured.md`). Measured on Haiku 5.5 and
+Sonnet 5.5, both thinking arms, 4 trials each: with a tested pilot and a
+shrink given, 15/16 SOUND (before, 15 of 16 right by typed literals and one
+correcting the tested pilot again); with nothing said about the printer, 16
+of 16 draw the standard's pilot and ask (before, 4 of 16, and 5 drew an
+invented 1.7 mm one).
+
+**Left:**
+- **Heat-set inserts.** The hole is the insert maker's number for that
+  insert, and the sources disagree (CNC Kitchen measures printed holes
+  0.25 mm small and advises adding 0.2–0.3; a third-party chart says
+  4.0–4.2 for an M3 insert, a university guide OD − 0.3). An `"insert"` kind
+  whose standard is the maker's datasheet, given with its source, and a
+  coupon row for it.
+- **M1.6.** Not in `METRIC_FASTENERS`; small motors and displays use it, so
+  their holes stay literals.
+- **Counterbore sizes.** `counterbore()` is the ISO 4762 head plus 1 mm. DIN
+  974-1, as two suppliers' charts reproduce it (the standard is paid), agrees
+  at M2.5, M3, M4 and M6 and not elsewhere: M2 4.4 against 4.8, M5 10 against
+  9.5, M8 15 against 14, M10 18 against 17. Changing it moves every part's
+  counterbores, so it waits for the standard's own table.
+- **One kind, two sizes.** A head recess that is a shallow counterbore in
+  one place and a deep pocket a driver reaches down in another wants two
+  sizes for one head; a kind has one.
+- **What fits PLA and PETG.** The self-tap target is a rule for ABS.
+  Bambu Lab publishes drawn sizes for its own screws in PLA and PETG, upright
+  and on their side, without a method; a screw maker's table for printed
+  plastic would replace the ABS rule as the uncalibrated default.
+- **A hole that is an extruded circle.** Only cylinders, cones and the hole
+  helpers' cutters are followed and measured; a helper's number drawn as an
+  outline sizes the hole and is not listed.
+- **Discovery.** One Haiku trial in 8 still typed the numbers it was given.
+  The evaluate_part description does not name
+  `holes` yet; saying it there wants its own field round.
 
 ### A press fit that cracks its hole (2026-12-12, landed the same day)
 

@@ -1692,6 +1692,71 @@ stretch), a looser bore, or a coupon of three bores. `fitsTestPrinted:
 true` is the user's word that a print settled it. Never invent the
 strain: the note quotes it as stated, with its source.
 
+### A brief can size holes it comes after
+
+The hole helpers return numbers (`clearance("M3") / 2` is a radius the script
+goes on to use), so a hole's size is fixed the moment its helper runs. In a
+project of several files the brief cannot come first: part.js's imports run
+every module before part.js's first line, and a module sizes its holes at its
+top. So a `brief({ holeFits })` that would size a hole already asked for another
+way stops the script there (`HolesSizedEarly`), and `__parcadRunPart`, which
+every runner wraps its run and build in (`engine.ts`, `script.rs`,
+`tools/run.ts`), runs it again with that brief known from the first line. Only
+the constants above the brief have run by then: on a large assembly of some
+2,400 nodes the second run adds 16 ms to 276. A brief that reads a hole's size,
+and so changes again, is refused by name. An imported part's own late brief runs
+that import again the same way.
+
+### A number does not say which call returned it
+
+`clearance("M2")` and `holeDiameter("M3", "self-tap")` are both 2.4, and so may
+be a literal peg hole beside them, so the reply's `holes` cannot tell by size
+which hole a cylinder is. The sandbox runs the script once more with each
+helper's number carrying a signature of its own, one to two millionths of a
+millimetre, reads the signatures off the radii the script ends up with, and
+throws that run away before it builds (`tracedPrimitives` in `dsl.ts`). What the
+script adds to a number by hand keeps its name that way, and a literal has none.
+The graph is always the real run's. It is run only for the reply, only when a
+number helper was used, and never when the script has spent a third of what it
+may (`room_to_run_again`); it takes 74 ms on the assembly above, whose build
+takes 16 s. Where it could not run, or the script did something else on a signed
+number, equal sizes are reported as "M2 normal or M3 self-tap".
+
+### What a brief says of holes is not in the graph
+
+`holeFits` and `drawHolesLarger` are spent in the script: the graph carries the
+diameters they came to, and `stamped` leaves both keys out of it. The holes the
+helpers sized go to the host beside the graph, as `note()`s do. So a part that
+sizes its holes needs no newer host, and every script in the corpus builds the
+graph it built before the helpers learnt to size. `holesPrintSmallerByMm` alone
+draws nothing larger: up to 0.0.56 only the press-fit verdict read it, so a
+saved part may state it and add it by hand, and would have grown on upgrade.
+`drawHolesLarger: true` is the author saying so, and the reply names it when the
+number is stated and the holes are not drawn by it.
+
+### A slicer's hole compensation opens a hole by twice its setting
+
+Cura's Hole Horizontal Expansion and Orca's and Bambu Studio's X-Y hole
+compensation offset each hole's outline by the value, so the diameter moves
+by twice it (Bambu's wiki says so; Cura's and Orca's code offsets the
+polygon). Bambu's applies only to closed paths, so a hole lying on its side,
+whose layers are open there, is not compensated; PrusaSlicer has only XY size
+compensation, which moves the outside too. A coupon printed through the
+user's profile measures printer and slicer together, which is what
+`holeFits` should hold. The risk is a later change of the slicer setting:
+then the brief's numbers no longer hold, and ParCAD cannot see it. The
+`holes_note` says so beside calibrated holes: print `holeCoupon()` again
+rather than add the two.
+
+### An engraved glyph costs the kernel tens of milliseconds
+
+Text is the font's quadratic outlines built exactly, a few faces a glyph,
+and each is cut and then measured like any face. 48 labels of a few glyphs
+each took 34 s through evaluate_part, against 0.2 s for the 42 holes they
+labelled. `holeCoupon` engraves one number per column, shared by the
+upright and the side trial, and one name per hole: about 40 glyphs a hole.
+A part that labels many features engraves fewer, larger words.
+
 ### `offset_surface` lies
 
 It returns valid-looking wrong answers rather than failing:
