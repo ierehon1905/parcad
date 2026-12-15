@@ -42,6 +42,25 @@ const problemsFor = (source: string) => {
   return analyzer.diagnostics();
 };
 
+describe("a part with variants", () => {
+  const rules = `{ variants: { small: { width: 50 } }, refuse: (q) => q.width < 30 && "make width 30 or more" }`;
+  const part = (use: string) => `const p = partParams({ width: 80, screws: (q) => (q.width > 60 ? 4 : 2) }, ${rules});\n${use}`;
+
+  test("reads a derived parameter as the value its function returns", () => {
+    expect(problemsFor(part("return box(p.width, 10, p.screws);"))).toEqual([]);
+    expect(problemsFor(part("return box(p.width, 10, p.screws.length);"))[0]?.message).toContain("length");
+  });
+
+  test("keeps the parameters no variant names", () => {
+    const own = "const p = partParams({ a: 1, b: 2, c: true }, { variants: { x: { a: 3 }, y: { c: false } } });\nreturn box(p.a, p.b, p.c ? 1 : 2);";
+    expect(problemsFor(own)).toEqual([]);
+  });
+
+  test("marks a variant that overrides a parameter the part does not take", () => {
+    expect(problemsFor(part("return box(p.width, 10, 1);").replace("{ width: 50 }", "{ widht: 50 }"))[0]?.message).toContain("widht");
+  });
+});
+
 describe("the language the editor compiles", () => {
   test("has nothing wrong with it under the editor's own options", () => {
     // `dsl.ts` is written under `strict`, and the editor reads parts under a

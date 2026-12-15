@@ -679,6 +679,7 @@ export function __parcadTakeNotes(): { values: { label: string; value: number | 
   importing = [];
   importCallStack = undefined;
   topLevelDeclared = false;
+  declaredVariants = undefined;
   loadedFiles = new Map();
   filesRunning = [];
   fileSources = new Map();
@@ -755,26 +756,95 @@ let importCallStack: string | undefined;
 let topLevelDeclared = false;
 const MAX_IMPORT_DEPTH = 16;
 
+/** The variant this run builds, as its runner asked; undefined for the part as it opens. */
+let askedVariant: string | undefined;
+let declaredVariants: DeclaredVariants | undefined;
+
+/** @internal A part's variants as a runner hands them to the host, beside the graph and never in it. */
+export interface DeclaredVariants {
+  /** The variant the part opens as: the one that overrides nothing, or `default` when none is named so. */
+  default: string;
+  /** The one this run built. */
+  built: string;
+  /** Every variant, the default first, with the parameters that differ between them, worked out. */
+  variants: { name: string; params: Record<string, unknown> }[];
+  /** The bodies `sameInEvery` checks of this variant name. */
+  same_in_every?: { body: string; in_place: boolean; why?: string }[];
+}
+
+/** @internal The variants the part `__parcadRunPart` ran declares; undefined for a part with none. */
+export function __parcadTakeVariants(): DeclaredVariants | undefined {
+  const taken = declaredVariants;
+  declaredVariants = undefined;
+  return taken;
+}
+
 /** A refusal about the importer's own call, which the importer reports as its line rather than the imported part's. */
 class ImportRefusal extends Error {}
 
 /** What a part returns, as `importPart` hands it back: a shape, or a multi-body part's object of bodies. */
 export type ImportedPart = Shape & { [body: string]: any };
 
+/** What `partParams` returns: each parameter's value, a derived one as what its function works out. */
+export type PartParams<T> = { readonly [K in keyof T]: T[K] extends (...args: any[]) => infer R ? R : T[K] };
+
 /**
- * Declare the values this part takes when another part imports it, and read them.
+ * The forms a part is made in: the second argument of {@link partParams}.
  *
- * - Returns `defaults` with what an `importPart` call passed laid over them;
- *   run on its own, the part gets `defaults` unchanged.
- * - An importer may pass only keys in `defaults`, each of its default's type;
- *   anything else is refused, naming the keys this part takes.
- * - Call it once per part.
+ * - `variants` names each and what it overrides; `{}` names the part as it
+ *   opens, which is called `default` when none does.
+ * - `evaluate_part { variant: "all" }` builds and judges every one, and
+ *   saving or exporting refuses while any of them fails.
+ * - A variant answers "which one do I make": print two and you hold two
+ *   different things. A lid open and a lid shut are one variant, and a
+ *   `turns` check. A form whose fixes this one would not want is another
+ *   part, and both `importPart` what they share.
+ * - `{ sameInEvery: "cap" }` among the checks holds a body to one shape in
+ *   every variant.
+ *
+ * @remarks
+ * The set is named and short on purpose: three flags are eight points and ten
+ * are a thousand, and what people make is a few of them. Creo's family tables
+ * regenerate every instance on request, and Onshape can only hide a
+ * combination (docs/DSL_GAPS.md, "variants as data").
+ */
+export interface VariantRules<P = any> {
+  /** Each variant's name and the parameters it overrides. */
+  variants?: { [name: string]: Partial<P> };
+  /** Given the worked-out parameters: a sentence naming the fix for values that make no part, nothing otherwise. */
+  refuse?: (p: P) => string | false | null | undefined | void;
+}
+
+/**
+ * Declare the values this part takes, and read them: what another part passes
+ * when it imports this one, or the variant of it being built.
+ *
+ * - Returns `defaults` with what is passed laid over them. Call it once per
+ *   part, in any of its files.
+ * - `variants` names the forms the part is made in ({@link VariantRules});
+ *   never a flag to edit by hand.
+ * - A default that is a function is worked out from the others.
+ * - `refuse` returns a sentence for values that make no part.
+ * - An importer or a variant sets only keys in `defaults`, each of its
+ *   default's type; a default of `null` takes any.
  *
  * @example
- *     const p = partParams({ od: 8, bore: 3.4, height: 10 });
- *     return cylinder(p.od / 2, p.height).cut(cylinder(p.bore / 2, p.height + 1));
+ *     const p = partParams(
+ *       { od: 8, bore: 3.4, height: 10, flange: (q) => q.height > 15 },
+ *       {
+ *         variants: { usual: {}, tall: { height: 30 }, heavy: { od: 12, bore: 5.5 } },
+ *         refuse: (q) => q.od < q.bore + 2 && `a ${q.bore} bore leaves no wall in ${q.od}; make od ${q.bore + 2} or more`,
+ *       },
+ *     );
+ *     const bore = cylinder(p.bore / 2, p.height + 1);
+ *     const tube = cylinder(p.od / 2, p.height);
+ *     return (p.flange ? tube.union(cylinder(p.od, 2).at(0, 0, 1 - p.height / 2)) : tube).cut(bore);
+ *
+ * @remarks
+ * Every variant is worked out when the part declares them, so a misspelt key
+ * or two variants that are one part are refused whichever variant is built.
  */
-export function partParams<T extends Record<string, unknown>>(defaults: T): T {
+export function partParams<T extends Record<string, unknown>>(defaults: T, rules: VariantRules<NoInfer<PartParams<T>>> = {}): PartParams<T> {
   if (!isObject(defaults) || defaults instanceof Shape) {
     throw new Error(`partParams() takes this part's defaults as an object, e.g. partParams({ height: 10 }); got ${describeArgument(defaults)}`);
   }
@@ -784,32 +854,236 @@ export function partParams<T extends Record<string, unknown>>(defaults: T): T {
   }
   if (frame) frame.declared = true;
   else topLevelDeclared = true;
-  if (!frame) return Object.freeze({ ...defaults });
 
+  const declared = readVariants(defaults, rules as VariantRules);
+  if (!frame) {
+    const built = askedVariant === undefined || askedVariant === "default" ? declared?.variants[0] : declared?.variants.find(({ name }) => name === askedVariant);
+    if (askedVariant !== undefined && built === undefined) {
+      throw new Error(declared ? noSuchVariant("this part", declared, askedVariant) : noVariants("this part", askedVariant));
+    }
+    if (declared && built) {
+      declaredVariants = { default: declared.variants[0].name, built: built.name, variants: telling(declared.variants) };
+      return Object.freeze({ ...built.params }) as PartParams<T>;
+    }
+    return Object.freeze(workedOut(defaults, {})) as PartParams<T>;
+  }
+
+  const call = `importPart(${JSON.stringify(frame.name)})`;
+  let given = frame.given;
+  // `variant` picks one, unless it is a parameter this part takes by that name.
+  if ("variant" in given && !Object.hasOwn(defaults, "variant")) {
+    const { variant, ...overrides } = given;
+    if (!declared) throw new ImportRefusal(noVariants(frame.name, variant));
+    const picked = variant === "default" ? declared.variants[0] : declared.variants.find(({ name }) => name === variant);
+    if (!picked) throw new ImportRefusal(noSuchVariant(frame.name, declared, variant));
+    given = { ...picked.overrides, ...overrides };
+  }
+  const refusal = wrongParams(defaults, frame.given === given ? given : omit(frame.given, "variant"), {
+    took: (named) => `${call} was given ${named}, which ${frame.name} does not take`,
+    gave: (key) => `${call} gave ${key}`,
+  });
+  if (refusal) throw new ImportRefusal(refusal);
+  const params = workedOut(defaults, given);
+  const refused = refusedBy(rules as VariantRules, params);
+  if (refused) {
+    const near = declared && nearest(declared, params);
+    throw new ImportRefusal(`${call} asks for values ${frame.name} refuses: ${refused}${near ? `. The nearest variant it declares is ${JSON.stringify(near.name)}` : ""}`);
+  }
+  return Object.freeze(params) as PartParams<T>;
+}
+
+interface Variant {
+  name: string;
+  overrides: Record<string, unknown>;
+  params: Record<string, unknown>;
+}
+
+/** The most variants a part declares: a save builds and judges every one. */
+const VARIANTS_MAX = 32;
+/** What a variant's name may be: it ends up in a file's name and on a command line. */
+const VARIANT_NAME = /^[\p{L}\p{N}](?:[\p{L}\p{N} ._+-]{0,38}[\p{L}\p{N}+])?$/u;
+const RULE_KEYS = ["variants", "refuse"];
+const RULE_SYNONYMS: Record<string, string> = { variant: "variants", presets: "variants", configurations: "variants", configs: "variants", refuses: "refuse", validate: "refuse", invalid: "refuse" };
+
+/**
+ * The variants `rules` declares over `defaults`, worked out and held to each
+ * other, the default first: the one that overrides nothing, or one called
+ * `default` put there when none is. Undefined for a part that declares none.
+ */
+function readVariants(defaults: Record<string, unknown>, rules: VariantRules): { variants: Variant[] } | undefined {
+  if (!isObject(rules) || rules instanceof Shape) {
+    throw new Error(`partParams() takes its variants in a second object, partParams({ width: 80 }, { variants: { small: { width: 50 } } }); got ${describeArgument(rules)}`);
+  }
+  const unknown = unknownKeys(rules as Record<string, unknown>, RULE_KEYS, (key, value) => {
+    const meant = RULE_SYNONYMS[normalize(key)];
+    return meant === undefined ? undefined : spelled(meant, value);
+  });
+  if (unknown) throw new Error(`partParams()'s second argument ${unknown}. Its keys are ${list(RULE_KEYS)}.`);
+  if (rules.refuse !== undefined && typeof rules.refuse !== "function") {
+    throw new Error(`partParams() refuse is a function of the parameters that returns a sentence for values that make no part, or nothing; got ${describeArgument(rules.refuse)}`);
+  }
+  const plain: Variant = { name: "default", overrides: {}, params: workedOut(defaults, {}) };
+  const refusedAsItOpens = refusedBy(rules, plain.params);
+  if (refusedAsItOpens) throw new Error(`partParams()'s own defaults are values it refuses: ${refusedAsItOpens}`);
+  if (rules.variants === undefined) return undefined;
+  if (!isObject(rules.variants) || rules.variants instanceof Shape) {
+    throw new Error(`partParams() variants is an object of names, each with what it overrides: variants: { small: { width: 50 } }; got ${describeArgument(rules.variants)}`);
+  }
+  const named = Object.entries(rules.variants);
+  if (named.length === 0) return undefined;
+  if (named.length > VARIANTS_MAX) {
+    throw new Error(`partParams() declares ${named.length} variants; at most ${VARIANTS_MAX}, since a save builds and judges every one. Name the ones that are made, not every combination`);
+  }
+  const variants = named.map(([name, overrides]): Variant => {
+    const who = `variant ${JSON.stringify(name)}`;
+    if (!VARIANT_NAME.test(name)) {
+      throw new Error(`${who}: a variant's name goes into file names, so it is letters, digits, spaces and . _ + -, up to 40, starting with a letter or digit, like "small" or "60 mm"`);
+    }
+    if (name.toLowerCase() === "all") throw new Error(`${who}: "all" asks for every variant, so none may be called that; name it for what it is`);
+    if (!isObject(overrides) || overrides instanceof Shape) {
+      throw new Error(`${who} is written as the parameters it overrides, ${name}: { width: 50 }, or {} for the part as it opens; got ${describeArgument(overrides)}`);
+    }
+    const wrong = wrongParams(defaults, overrides, { took: (keys) => `${who} sets ${keys}, which this part does not take`, gave: (key) => `${who} gives ${key}` });
+    if (wrong) throw new Error(wrong);
+    const params = workedOut(defaults, overrides);
+    const refused = refusedBy(rules, params);
+    if (refused) throw new Error(`${who} is values this part refuses: ${refused}`);
+    return { name, overrides, params };
+  });
+  variants.forEach((variant, i) => {
+    const twin = variants.slice(0, i).find((other) => sameParams(other.params, variant.params));
+    if (twin) throw new Error(`variants ${JSON.stringify(twin.name)} and ${JSON.stringify(variant.name)} give every parameter the same value, so they are one part; keep one, or change what it overrides`);
+  });
+  const opens = variants.findIndex((variant) => sameParams(variant.params, plain.params));
+  const takesDefault = variants.findIndex(({ name }) => name === "default");
+  if (takesDefault >= 0 && takesDefault !== opens) {
+    throw new Error('variant "default": that name is the part as it opens, with nothing overridden; give this one a name of its own');
+  }
+  return { variants: opens < 0 ? [plain, ...variants] : [variants[opens], ...variants.filter((_, i) => i !== opens)] };
+}
+
+/**
+ * Every parameter's value with `given` laid over `defaults`, a function
+ * default called with the others, which it may read in any order.
+ */
+function workedOut(defaults: Record<string, unknown>, given: Record<string, unknown>): Record<string, unknown> {
   const keys = Object.keys(defaults);
-  const takes = keys.length ? `takes ${list(keys.map((k) => `${k} (default ${describeArgument(defaults[k])})`))}` : "takes no parameters";
-  const unknown = Object.keys(frame.given).filter((key) => !keys.includes(key));
+  const done: Record<string, unknown> = {};
+  const working: string[] = [];
+  const read = (key: string): unknown => {
+    if (Object.hasOwn(done, key)) return done[key];
+    let value = Object.hasOwn(given, key) ? given[key] : defaults[key];
+    if (!Object.hasOwn(given, key) && typeof value === "function") {
+      if (working.includes(key)) {
+        throw new Error(`partParams() works ${key} out from itself: ${[...working.slice(working.indexOf(key)), key].join(" reads ")}; give one of them a plain default`);
+      }
+      working.push(key);
+      value = (value as (p: unknown) => unknown)(params);
+      working.pop();
+      if (value === undefined || typeof value === "function") {
+        throw new Error(
+          `partParams() works ${key} out with a function, which returned ${describeArgument(value)}; return its value. ` +
+            `For a parameter that takes a function, write ${key}: null and use your own when it is null`,
+        );
+      }
+    }
+    done[key] = value;
+    return value;
+  };
+  const params = checkedReads(Object.defineProperties({}, Object.fromEntries(keys.map((key) => [key, { enumerable: true, get: () => read(key) }]))), keys);
+  return Object.fromEntries(keys.map((key) => [key, read(key)]));
+}
+
+/** `params` as a rule reads it: a name that is no parameter throws, where undefined would pass for false. */
+function checkedReads(params: object, keys: string[]): Record<string, unknown> {
+  return new Proxy(params as Record<string, unknown>, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && !(key in target) && key !== "toJSON") {
+        throw new Error(`partParams() has no parameter ${key}; it has ${list(keys)}`);
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+}
+
+/** What `refuse` says of these values, if it refuses them. */
+function refusedBy(rules: VariantRules, params: Record<string, unknown>): string | undefined {
+  const said = rules.refuse?.(checkedReads({ ...params }, Object.keys(params)));
+  if (said === undefined || said === null || said === false || said === "") return undefined;
+  if (typeof said !== "string") {
+    throw new Error(`partParams() refuse returns a sentence naming the fix, or nothing: refuse: (p) => p.width < 30 && "make width 30 or more"; it returned ${describeArgument(said)}`);
+  }
+  return said.trim().replace(/\.$/, "");
+}
+
+/** Why `given` cannot be laid over `defaults`: a key the part does not take, or a value of another type than its default. */
+function wrongParams(
+  defaults: Record<string, unknown>,
+  given: Record<string, unknown>,
+  say: { took: (named: string) => string; gave: (key: string) => string },
+): string | undefined {
+  const keys = Object.keys(defaults);
+  const unknown = Object.keys(given).filter((key) => !keys.includes(key));
   if (unknown.length) {
     const named = unknown.map((key) => {
       const own = keys.find((k) => normalize(k) === normalize(key));
-      return own === undefined ? key : `${key} (write ${spelled(own, frame.given[key])})`;
+      return own === undefined ? key : `${key} (write ${spelled(own, given[key])})`;
     });
-    throw new ImportRefusal(
-      `importPart(${JSON.stringify(frame.name)}) was given ${list(named)}, which ${frame.name} does not take; it ${takes}`,
-    );
+    const worked = workedOut(defaults, {});
+    const takes = keys.length ? `takes ${list(keys.map((k) => `${k} (default ${describeArgument(worked[k])})`))}` : "takes no parameters";
+    return `${say.took(list(named))}; it ${takes}`;
   }
-  for (const [key, value] of Object.entries(frame.given)) {
-    const want = kindOf(defaults[key]);
+  for (const [key, value] of Object.entries(given)) {
+    const usual = typeof defaults[key] === "function" ? workedOut(defaults, omit(given, key))[key] : defaults[key];
+    const want = kindOf(usual);
     if (want === "null") continue;
     const got = kindOf(value);
-    if (got !== want || (got === "number" && !Number.isFinite(value as number))) {
-      throw new ImportRefusal(
-        `importPart(${JSON.stringify(frame.name)}) gave ${key} as ${describeArgument(value)}, ${got === "number" ? "not a finite number" : `${article(got)}`}; ` +
-          `its default is ${describeArgument(defaults[key])}, ${article(want)}`,
+    const unbounded = got === "number" && !Number.isFinite(value as number);
+    if (got !== want || unbounded) {
+      return (
+        `${say.gave(key)} as ${describeArgument(value)}, ${unbounded ? "not a finite number" : article(got)}; ` +
+        `its default is ${describeArgument(usual)}, ${article(want)}`
       );
     }
   }
-  return Object.freeze({ ...defaults, ...frame.given });
+  return undefined;
+}
+
+function omit(from: Record<string, unknown>, key: string): Record<string, unknown> {
+  const { [key]: _, ...rest } = from;
+  return rest;
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  return Object.is(a, b) || (isObject(a) || Array.isArray(a) ? !(a instanceof Shape) && JSON.stringify(a) === JSON.stringify(b) : false);
+}
+
+function sameParams(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  return Object.keys(a).every((key) => sameValue(a[key], b[key]));
+}
+
+/** Each variant with the parameters that tell it from the others: what every one of them shares is in the script. */
+function telling(variants: Variant[]): DeclaredVariants["variants"] {
+  const [first] = variants;
+  const keys = Object.keys(first.params).filter((key) => variants.some(({ params }) => !sameValue(params[key], first.params[key])));
+  const shown = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Number(value.toPrecision(9)) : kindOf(value) === "shape" || typeof value === "function" ? describeArgument(value) : value);
+  return variants.map(({ name, params }) => ({ name, params: Object.fromEntries(keys.map((key) => [key, shown(params[key])])) }));
+}
+
+/** The declared variant that differs from `params` in the fewest parameters. */
+function nearest({ variants }: { variants: Variant[] }, params: Record<string, unknown>): Variant {
+  const apart = (variant: Variant) => Object.keys(params).filter((key) => !sameValue(params[key], variant.params[key])).length;
+  return variants.reduce((best, variant) => (apart(variant) < apart(best) ? variant : best));
+}
+
+function noVariants(who: string, asked: unknown): string {
+  return `variant ${describeArgument(asked)} was asked for, and ${who} declares no variants; it declares them beside its parameters: partParams({ width: 80 }, { variants: { small: { width: 50 } } })`;
+}
+
+function noSuchVariant(who: string, { variants }: { variants: Variant[] }, asked: unknown): string {
+  const names = variants.map(({ name }) => name);
+  const meant = typeof asked === "string" ? names.find((name) => normalize(name) === normalize(asked)) : undefined;
+  return `${who} has no variant ${describeArgument(asked)}${meant ? `; write ${JSON.stringify(meant)}` : ""}; its variants are ${list(names.map((name) => JSON.stringify(name)))}`;
 }
 
 function kindOf(value: unknown): string {
@@ -828,9 +1102,9 @@ function article(kind: string): string {
  *
  * - `name` is the part's name in the parts list, e.g. `"Fasteners/spacer"`;
  *   its saved `part.js` runs, not an unsaved edit of it.
- * - `params` overrides what that part declares with `partParams`.
- * - Returns what that part returns: a shape, placed like any other with
- *   `.at()`, or a multi-body part's object of bodies.
+ * - `params` overrides what that part's `partParams` declares;
+ *   `{ variant: "tall" }` starts from a variant of it.
+ * - Returns what that part returns: a shape, placed with `.at()`, or a multi-body part's object of bodies.
  * - Its tags come along; tag the import itself to tell two copies apart.
  * - So do the frames it names: `part.anchor("usb")` is one where the import
  *   now stands, to place against with `.in()` or `mate`; `part.anchors()`
@@ -925,6 +1199,7 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
 
   const given = Object.keys(params);
   if (given.length && !frame.declared) {
+    if (given.includes("variant")) throw new Error(`importPart(${JSON.stringify(name)}): ${noVariants(name, params.variant)}`);
     throw new Error(
       `importPart(${JSON.stringify(name)}) was given ${list(given)}, but ${name} takes no parameters: it never calls partParams(). ` +
         `Add partParams({ ${given.map((k) => `${k}: ...`).join(", ")} }) to it, or import it without them`,
@@ -933,7 +1208,12 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
   if (!(result instanceof Shape) && !isObject(result)) {
     throw new Error(`${name} returned ${describeArgument(result)}; importPart needs a part that returns a shape, or an object of named shapes`);
   }
-  if (!(result instanceof Shape) && Object.isExtensible(result)) withBodyAnchors(name, result as Record<string, unknown>);
+  if (!(result instanceof Shape) && Object.isExtensible(result)) {
+    const object = result as Record<string, unknown>;
+    withBodyAnchors(name, object);
+    // Its variants are its own: what must be the same in every one of them says nothing of the part importing one.
+    if (Array.isArray(object.checks)) object.checks = object.checks.filter((check) => !isObject(check) || check.sameInEvery === undefined);
+  }
   return result as ImportedPart;
 }
 
@@ -5115,8 +5395,10 @@ function checkHolesSizedBy(calibration: HoleCalibration, frame: ImportFrame | un
  * clearance and an M3 pilot are both 2.4), so `trace` runs the script once
  * more with every helper's number carrying a signature, and reads the
  * signatures off the radii. That run builds nothing and is thrown away.
+ * `variant` is the one to build, of those the part's `partParams` declares.
  */
-export function __parcadRunPart<T>(attempt: () => T, trace?: () => boolean): T {
+export function __parcadRunPart<T>(attempt: () => T, trace?: () => boolean, variant?: string): T {
+  askedVariant = variant;
   seededHoles = undefined;
   tracingHoles = false;
   builtHoles = [];
@@ -5132,6 +5414,7 @@ export function __parcadRunPart<T>(attempt: () => T, trace?: () => boolean): T {
     if (trace) builtHoles = sizedHoles(holesAsked.some((asked) => asked.asNumber) && trace() ? tracedPrimitives(attempt) : undefined);
     return result;
   } finally {
+    askedVariant = undefined;
     seededHoles = undefined;
     tracingHoles = false;
   }
@@ -5151,7 +5434,7 @@ export function __parcadTakeHoles(): SizedHole[] {
 
 /** The radii of a run with signed numbers, primitive by primitive; undefined when it did not draw what the real run drew. */
 function tracedPrimitives(attempt: () => unknown): number[][] | undefined {
-  const real = { notes, notesChars, notesDropped, declaredBrief, loadedFiles, filesRunning, fileSources, topLevelDeclared, holesAsked, holesAskedAt, sizings, roundPrimitives, briefHoles };
+  const real = { notes, notesChars, notesDropped, declaredBrief, loadedFiles, filesRunning, fileSources, topLevelDeclared, declaredVariants, holesAsked, holesAskedAt, sizings, roundPrimitives, briefHoles };
   tracingHoles = true;
   try {
     attempt();
@@ -5159,7 +5442,7 @@ function tracedPrimitives(attempt: () => unknown): number[][] | undefined {
     // A traced run ends at build; one that failed on its signed numbers is caught below by what it drew.
   }
   const traced = { asked: holesAsked, primitives: roundPrimitives };
-  ({ notes, notesChars, notesDropped, declaredBrief, loadedFiles, filesRunning, fileSources, topLevelDeclared, holesAsked, holesAskedAt, sizings, roundPrimitives, briefHoles } = real);
+  ({ notes, notesChars, notesDropped, declaredBrief, loadedFiles, filesRunning, fileSources, topLevelDeclared, declaredVariants, holesAsked, holesAskedAt, sizings, roundPrimitives, briefHoles } = real);
   importing = [];
   importCallStack = undefined;
   tracingHoles = false;
@@ -9209,7 +9492,8 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
  *   where features sit — so the verdict says the part is what was asked.
  * - One head key per check: `size`, `holes`, `feature`, `clear`,
  *   `interferes`, `touching`, `turns`, `slides`, `moves`, `pushes`, `wall`,
- *   `standsOn`, `bodies`, `watertight`; the rest qualify it. Held to 0.01 mm.
+ *   `standsOn`, `bodies`, `watertight`, `sameInEvery`; the rest qualify it.
+ *   Held to 0.01 mm.
  * - evaluate_part reports a failure; export_part and save_project refuse
  *   without `allow_failing: "<reason>"`.
  *
@@ -9259,11 +9543,11 @@ export interface Check {
   touching?: [string, string];
   turns?: TurnCheck;
   slides?: SlideCheck;
-  /** For a motion: bodies to clear; default all others. */
+  /** For a motion: bodies to clear; default all. */
   clearOf?: string | string[];
   /** For a motion: the body to bite into. */
   catches?: string;
-  /** Over the {@link Mechanism}, these bodies or "all" stay `atLeast` mm clear. */
+  /** Over the {@link Mechanism}, these bodies or "all" stay `atLeast` clear. */
   moves?: "all" | string[];
   /** Over the {@link Mechanism}, the two stay `within` mm of contact. */
   pushes?: [string, string];
@@ -9283,21 +9567,25 @@ export interface Check {
   bodies?: number;
   /** The mesh closes; `true` only. */
   watertight?: true;
-  /** For `clear` the least gap, mm; for `interferes` the least shared mm³. */
+  /** One shape in every variant, wherever it stands. */
+  sameInEvery?: string | string[];
+  /** For `sameInEvery`: and in one place. */
+  inPlace?: true;
+  /** For `clear` the least gap, mm; for `interferes` least shared mm³. */
   atLeast?: number;
   /** For `interferes`, `catches`: least overlap depth, mm. */
   deeperThan?: number;
-  /** For `touching`: the least shared surface, mm²; a graze is 0. */
+  /** For `touching`: least shared surface, mm²; a graze is 0. */
   contactAtLeast?: number;
   /** For `touching`: least gap beside the contact, mm. */
   gapAtLeast?: number;
   /** And the most. */
   gapAtMost?: number;
-  /** For `wall`: tags left out, or `"feather"`/`"edge"` for that reading. */
+  /** For `wall`: tags left out, or `"feather"`/`"edge"`. */
   ignore?: string[];
   /** For `wall`: only material on these tags. */
   on?: string[];
-  /** Echoed when the check fails. */
+  /** Echoed on failure. */
   why?: string;
 }
 
@@ -9601,8 +9889,8 @@ function knotsOf(law: Law, drive: [number, number], at: string, unit = "mm"): [n
 }
 
 /** The keys a check may carry, and the key an author might write for one. */
-const CHECK_KEYS = ["clear", "interferes", "touching", "turns", "slides", "moves", "pushes", "wall", "size", "holes", "feature", "standsOn", "bodies", "watertight", "clearOf", "catches", "atLeast", "deeperThan", "contactAtLeast", "gapAtLeast", "gapAtMost", "within", "ignore", "on", "why"];
-const CHECK_HEADS = CHECK_KEYS.slice(0, 14);
+const CHECK_KEYS = ["clear", "interferes", "touching", "turns", "slides", "moves", "pushes", "wall", "size", "holes", "feature", "standsOn", "bodies", "watertight", "sameInEvery", "clearOf", "catches", "atLeast", "deeperThan", "contactAtLeast", "gapAtLeast", "gapAtMost", "within", "ignore", "on", "inPlace", "why"];
+const CHECK_HEADS = CHECK_KEYS.slice(0, 15);
 const CHECK_SYNONYMS: Record<string, string> = {
   turn: "turns",
   rotate: "turns",
@@ -9664,6 +9952,9 @@ const CHECK_SYNONYMS: Record<string, string> = {
   because: "why",
   except: "ignore",
   only: "on",
+  same: "sameInEvery",
+  sameineveryvariant: "sameInEvery",
+  invariant: "sameInEvery",
 };
 
 /**
@@ -9708,6 +9999,13 @@ function checkShapeError(check: unknown, index: number): string | undefined {
       return `${at}: a pushes check says how far the two may open apart or overlap: within: 0.15 (mm).`;
     }
   }
+  const same = check.sameInEvery;
+  if (same !== undefined && !(typeof same === "string" && same.trim()) && !(Array.isArray(same) && same.length > 0 && same.every((name) => typeof name === "string"))) {
+    return `${at}: sameInEvery is a body name or a list of them, e.g. sameInEvery: ["motor"], not ${render(same)}.`;
+  }
+  if (check.inPlace !== undefined && (same === undefined || check.inPlace !== true)) {
+    return `${at}: inPlace: true goes beside sameInEvery, for bodies that stand in the same place in every variant too.`;
+  }
   return undefined;
 }
 
@@ -9742,6 +10040,32 @@ function motionShapeError(check: Record<string, unknown>, at: string): string | 
   return undefined;
 }
 
+/** The bodies a `sameInEvery` check names. */
+function sameBodies(check: Record<string, unknown>): string[] {
+  const same = check.sameInEvery;
+  return typeof same === "string" ? [same] : Array.isArray(same) ? (same as string[]) : [];
+}
+
+/**
+ * `checks` less its `sameInEvery` ones, which no single build can judge: they
+ * go to the host beside the graph, with the variants they compare.
+ */
+function judgedInOneBuild(checks: Check[]): Check[] | undefined {
+  const across = checks.filter((check) => check.sameInEvery !== undefined);
+  if (across.length === 0) return checks;
+  if (!declaredVariants) {
+    throw new Error(
+      `check ${checks.indexOf(across[0]) + 1}: sameInEvery compares the part's variants, and this part declares none; ` +
+        "declare them beside its parameters, partParams({ width: 80 }, { variants: { small: { width: 50 } } }), or leave the check out",
+    );
+  }
+  declaredVariants.same_in_every = across.flatMap((check) =>
+    sameBodies(check as Record<string, unknown>).map((body) => ({ body, in_place: check.inPlace === true, ...(check.why !== undefined && { why: check.why }) })),
+  );
+  const rest = checks.filter((check) => check.sameInEvery === undefined);
+  return rest.length ? rest : undefined;
+}
+
 /** Every body name a check refers to, for `build` to hold against the bodies returned. */
 function bodiesNamedBy(check: Record<string, unknown>): string[] {
   const names: string[] = [];
@@ -9758,6 +10082,7 @@ function bodiesNamedBy(check: Record<string, unknown>): string[] {
   if (typeof check.catches === "string") names.push(check.catches);
   if (Array.isArray(check.pushes)) names.push(...(check.pushes as string[]));
   if (Array.isArray(check.moves)) names.push(...(check.moves as string[]));
+  names.push(...sameBodies(check));
   return names;
 }
 
@@ -9781,6 +10106,7 @@ export function build(
   stacks?: (string | undefined)[],
 ): Doc {
   if (tracingHoles) throw new HolesTraced();
+  if (askedVariant !== undefined && !declaredVariants) throw new Error(noVariants("this part", askedVariant));
   const nodes: Record<string, unknown>[] = [];
   const ids = new Map<Shape, number>();
 
@@ -9923,6 +10249,7 @@ export function build(
       }
     });
   }
+  const judged = checks && judgedInOneBuild(checks);
   const mechanism = mechanismOf(root, bodies.map((body) => body.name));
   const overMechanism = (checks ?? []).findIndex((check) => check.moves !== undefined || check.pushes !== undefined);
   if (overMechanism >= 0 && mechanism === undefined) {
@@ -9932,7 +10259,7 @@ export function build(
     );
   }
   const anchors = bodies.flatMap((body, index) => Shape.graphAnchors(entries[index][1] as Shape, body.name));
-  return stamped({ units: "mm", root: rootId, nodes, ...(checks && { checks }), ...(mechanism && { mechanism }), ...(anchors.length && { anchors }) });
+  return stamped({ units: "mm", root: rootId, nodes, ...(judged && { checks: judged }), ...(mechanism && { mechanism }), ...(anchors.length && { anchors }) });
 }
 
 /** The `checks` list of a returned object, validated, or `undefined` when there is none. */

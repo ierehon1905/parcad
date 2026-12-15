@@ -12,6 +12,10 @@
  * font from the folder of the part laying it out, through the Rust reader:
  * `cargo run -p parcad-font`, or the binary `PARCAD_FONT_READER` names.
  *
+ * `--variant NAME` builds one of the variants the part's `partParams`
+ * declares, and `--variants` prints `{ graph, variants }`: beside the graph,
+ * what it declares and which one this is.
+ *
  * `--holes` prints `{ graph, holes }`: beside the graph, the holes the hole
  * helpers sized and the nodes drawn at each, which the corpus measures.
  *
@@ -31,11 +35,16 @@ const args = process.argv.slice(2);
 const holesAt = args.indexOf("--holes");
 const withHoles = holesAt >= 0;
 if (withHoles) args.splice(holesAt, 1);
+const variantsAt = args.indexOf("--variants");
+const withVariants = variantsAt >= 0;
+if (withVariants) args.splice(variantsAt, 1);
+const variantAt = args.indexOf("--variant");
+const variant = variantAt >= 0 ? args.splice(variantAt, 2)[1] : undefined;
 const partsAt = args.indexOf("--parts");
 const partsDir = partsAt >= 0 ? args.splice(partsAt, 2)[1] : undefined;
 const file = args[0];
-if (!file || (partsAt >= 0 && !partsDir)) {
-  console.error("usage: bun tools/run.ts <script.js> [--parts DIR] [--holes]");
+if (!file || (partsAt >= 0 && !partsDir) || (variantAt >= 0 && !variant)) {
+  console.error("usage: bun tools/run.ts <script.js> [--parts DIR] [--variant NAME] [--variants] [--holes]");
   process.exit(2);
 }
 
@@ -155,5 +164,7 @@ const graph = dsl.__parcadRunPart(
     }
   },
   withHoles ? () => true : undefined,
+  variant,
 );
-console.log(JSON.stringify(withHoles ? { graph, holes: dsl.__parcadTakeHoles() } : graph, null, 2));
+const beside = { ...(withHoles && { holes: dsl.__parcadTakeHoles() }), ...(withVariants && { variants: dsl.__parcadTakeVariants() }) };
+console.log(JSON.stringify(withHoles || withVariants ? { graph, ...beside } : graph, null, 2));

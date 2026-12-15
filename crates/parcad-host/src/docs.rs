@@ -983,7 +983,7 @@ mod tests {
     // treatment locator, the block a part runs in, the proof of which builtin
     // a script shadowed or which `checks:` it wrote as a label — named so that
     // no part would reach for them.
-    const NOT_IN_THE_LANGUAGE: [&str; 21] = [
+    const NOT_IN_THE_LANGUAGE: [&str; 22] = [
         "__parcadTreatmentSource",
         "__parcadPartBody",
         "__parcadShadowedBuiltins",
@@ -1009,6 +1009,7 @@ mod tests {
         "__parcadRunPart",
         "__parcadRunsAgain",
         "__parcadTakeHoles",
+        "__parcadTakeVariants",
     ];
 
     /// Members the classes carry for the editor rather than for a script.
@@ -1305,7 +1306,7 @@ mod tests {
         // Code (signatures, an interface's fields, examples) is the entry; prose
         // around it is what grows. `Check`, every check kind's fields, is the largest.
         const PROSE: usize = 700;
-        const WHOLE: usize = 3_300;
+        const WHOLE: usize = 3_450;
         let long: Vec<String> = Document::from_dsl(DSL_SOURCE, false)
             .chapters
             .iter()
