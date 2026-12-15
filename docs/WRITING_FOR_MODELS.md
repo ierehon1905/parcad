@@ -265,7 +265,8 @@ evidence for parcad.
   §39): with the forms only described in a comment, 0 of 16 trials on Haiku 5.5
   and Sonnet 5.5 built any but the saved one, and all 16 reported nothing
   broken. With `save_project` and `edit_part` refusing until every declared
-  form passes, 16 of 16 told the user which forms break and by how much.
+  form passes, 16 of 16 told the user which forms break and by how much: 11 had
+  built them all before trying to save, and 5 read it in the refusal.
 - **Say what was done, not what was skipped.** "Nothing was built" beside an
   unchanged form was true of the cache and read as "nothing was checked": 7 of 16
   trials went on to build the forms again. "One graph builds one part: the same

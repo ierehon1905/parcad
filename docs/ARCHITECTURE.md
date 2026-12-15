@@ -1513,19 +1513,36 @@ and an ordinary evaluation; the sweep adds an order, a clock and a memory:
 - **Order.** Each variant is judged after the one it shares the most bodies
   with (`Doc::body_keys`), because the worker still holds that one.
 - **Clock.** The whole call has one `timeout_s`, or the host's default for each
-  variant. A variant it has no time for is `pending`, named, with what it got
-  to. A missing kernel or a full host leaves a variant pending too: only a
-  refusal about the part counts against it.
-- **Memory.** A finished variant is kept by its graph (`JUDGED`), apart from the
-  eight builds the host keeps, so a part made in more forms than that still
-  finishes over several calls.
+  variant, its scripts and its builds alike. A variant it has no time for is
+  `pending`, named, with what it got to. A missing kernel or a full host leaves
+  a variant pending too: only a refusal about the part counts against it. In a
+  page, which runs a call again from the top for every kernel answer and finds
+  each by the whole request, every variant is given the call's time: a clock
+  that ran down would ask for another build each pass.
+- **Memory.** A finished variant is kept by its graph (`JUDGED`), and one built
+  only to be compared by the same (`DRAWN`), apart from the eight builds the
+  host keeps, so a part made in more forms than that still finishes over several
+  calls. Every account on a host shares them, so they are bounded by weight.
 
 The door reads the sweep. `save_project`, `edit_part` and `export_part` refuse
 while any declared variant fails, and while any is pending whatever reason is
-given: nobody knows yet what it would be a reason for.
+given: nobody knows yet what it would be a reason for. One motion pair longer
+than the most a host gives any call (60 s hosted) would leave a variant pending
+for good, and one variant would then shut in the whole part. So a variant that
+had such a call and did not finish is known as that (`Standing::Stuck`): the
+others are judged before it is tried again, `allow_failing` with the user's
+reason lets the write through, and the reply, and an exported file, say "not
+measured" and what. A part made in one is let through the same way
+(`Door::not_measured`); before, it could not be written at all.
 
-`against: "saved"` builds each variant twice, from the disk and from the edits,
-and compares (`parcad-evaluation/src/variants.rs`). Equal body keys are equal
+`against: "saved"` with no `variant` compares every one, since the variant an
+edit reaches unasked is the one nobody named; asked for fewer, it names the rest
+as not compared, and `unchanged` stands alone only where nothing is short of it.
+What a variant is held to is compared too, and named at the top when it changed:
+checks, brief, mechanism, anchors, `sameInEvery`, tags, how a body is made.
+
+It builds each variant twice, from the disk and from the edits, every file read
+once for both, and compares (`parcad-evaluation/src/variants.rs`). Equal body keys are equal
 bodies without a build. Otherwise every face and edge is matched by kind, area,
 place, direction and radius within a micron; failing that, one rigid move is
 looked for that takes them all across, and what is left is a change, said with
@@ -1535,5 +1552,9 @@ again: the same bodies are held to the same rules.
 
 The window builds the variant on screen first and the others behind it
 (`variant-sweep.ts`), through `/api/measure-aside`, whose kernel requests go to
-a worker of their own. An edit stops them and forgets every mark. Where builds
+a worker of their own, then holds them to each other (`/api/beside-each-other`):
+`sameInEvery`, and variants that are one part in two positions. An edit stops
+them and forgets every mark. What the switch shows pressed is ahead of the
+geometry while a variant builds and after one fails, so whatever names what is on
+screen, an export's file first of all, reads `state.lastVariant`. Where builds
 are counted against an account, a variant is measured when it is shown.

@@ -26,7 +26,7 @@
 // 9956.371 mm³. The exact solids read 19963.054 and 9956.381.
 const jarSize = partParams(
   { height: 45 },
-  { variants: { jar: {}, low: { height: 25 }, tall: { height: 80 } } },
+  { variants: { usual: {}, low: { height: 25 }, tall: { height: 80 } } },
 );
 const neck = { diameter: 40, pitch: 3 };
 const play = 0.25; // clearance on each part, radially; tune it on the printer

@@ -1717,6 +1717,17 @@ face with one of the same kind, area, place, direction and radius within
 `parcad-evaluation`). An axis may be named from either end, a plane's normal may
 not. A body that fails is tried as a rigid move before it is called reshaped.
 
+### A function default is called, so one meant as the value is not there
+
+`partParams({ label: (i) => "row " + i })` handed a part its function until
+variants came. Now a default that is a function works a parameter out from the
+others, `(q) => q.width > 70 ? 4 : 2`, and is called with all of them. For a
+parameter that takes a function, write `null` and use your own when it is null:
+`const label = p.label ?? ((i) => "row " + i)`. Each way of getting it wrong is
+refused by the parameter's name: a function that takes its argument for one
+value, one that returns a function, and an importer that passes a function where
+the default works the value out.
+
 ### A part saved in one variant was checked in one
 
 Until `variants`, a part's forms were constants edited by hand, and the checks

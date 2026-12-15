@@ -351,8 +351,8 @@ and after, in each of its configurations):
   verdict, failed checks, size, and what tells it from the part as it opens, in
   bodies added, gone, moved and reshaped. What was not reached in the call's
   time is `pending` by name. Saving, editing and exporting refuse while any
-  variant fails or is pending. `against: "saved"` with `edits` says which
-  variants a change left alone, matching every face and edge within 0.001 mm
+  variant fails or is pending. `against: "saved"` with `edits` says which of all
+  the variants a change left alone, and which rules it changed, matching every face and edge within 0.001 mm
   (docs/GOTCHAS.md, "Two bodies with one volume, one size and one centroid").
   A `sameInEvery` check holds a body to one shape across the variants that
   state it, and `inPlace` to one place. The window has a switch beside the
@@ -362,11 +362,7 @@ and after, in each of its configurations):
   regenerates every instance and marks it SUCCESS or FAILURE, and ModelCHECK
   has a third state, not verified, for a model changed since. That is
   regeneration alone, no check of the part and no comparison with what it was.
-  Onshape's inputs are independent and a combination can be hidden, not
-  excluded ("You can't exclude combinations", their forum); its staff call
-  checking all of them infeasible, which it is for a full product of inputs and
-  is not for the named few people make. Fusion evaluates its rules against
-  every row and builds the active one. OpenSCAD's `-P` with a set it does not
+  OpenSCAD's `-P` with a set it does not
   know warns and builds the defaults; bdbox exports every preset and judges
   none. Nothing read compares a part's variants before and after an edit. From
   the others: the named set (OpenSCAD, bdbox), a state for what was not run

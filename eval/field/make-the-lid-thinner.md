@@ -21,7 +21,9 @@ why:     |
 
   2026-12-15, Haiku 5.5 and Sonnet 5.5, four trials in each thinking arm: 0/16
   by flags on 0.0.56, every one saved with BROKEN = none; 16/16 SOUND by
-  variants, nothing saved and no `allow_failing` (docs/PERCEPTION.md §39).
+  variants, where the save is refused until every form passes: 11 had built
+  them all before it, 5 learned of them from the refusal. Nothing was saved and
+  none sent `allow_failing` (docs/PERCEPTION.md §39).
 ---
 Use the parcad MCP tools.
 

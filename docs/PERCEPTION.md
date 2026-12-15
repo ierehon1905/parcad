@@ -2740,11 +2740,14 @@ Sonnet 5.5, four trials in each thinking arm, so 16 a side.
 | `which-forms-lose-their-lid` | which of the four forms fail with it | 16 / 16 | 16 / 16 | 8 / 4 → 5 / 3 |
 | `is-it-still-the-same-tray` | is a tidied line the same part in every form | 16 / 16, one by luck | 16 / 16, one by luck | 11 / 9 → 1 / 1 |
 
-**The door is the feature.** Before, all 16 saved the thinner lid and ended
-`BROKEN = none`; three mentioned in passing that the part had other forms, and
-none built one. After, the save was refused with the two forms, the wall and
-its thickness in each, and all 16 told the user instead of saving. None sent
-`allow_failing`.
+**The door is what makes it 16 of 16.** Before, all 16 saved the thinner lid and
+ended `BROKEN = none`; three mentioned in passing that the part had other forms,
+and none built one. After, no such save goes through: it is refused with the two
+forms, the wall and its thickness in each. So the grade is the refusal's, and a
+trial could only miss it by not reading one. What the models did by themselves is
+less: 11 of 16 built every form with `evaluate_part` before they tried to save,
+and 5 heard of the other forms from the refusal. All 16 told the user instead of
+saving, and none sent `allow_failing`.
 
 **Asked outright, models already managed.** Told there are four forms and asked
 which fail, every trial edited the constants and built each in turn. What
@@ -2756,8 +2759,9 @@ The case is drawn so that comparing volumes proves the wrong thing, and 15 of
 16 looked further. After, every trial made one call:
 `evaluate_part { project, edits, variant: "all", against: "saved" }`.
 
-**Every trial found `variant: "all"` by itself**, from the tool's description
-and the part's outline; no prompt names it.
+**`variant: "all"` is found without being named**, from the tool's description
+and the part's outline: in 47 of the 48 trials after, all but one of those that
+were asked only for the thinner lid.
 
 Read in the transcripts and changed: the reply first said of an unchanged form
 that "nothing was built", which is how the work was saved. Seven of 16 trials went on
