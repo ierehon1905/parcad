@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as dsl from "./dsl";
 import { readFile } from "./modules";
-import { box, brief, clearance, counterbore, countersink, cylinder, holeDiameter, holeFor, tapDrill } from "./dsl";
+import { box, brief, clearance, counterbore, countersink, cylinder, holeCoupon, holeDiameter, holeFor, tapDrill } from "./dsl";
 
 /** A part as the sandbox runs it: its graph, and beside it the holes its helpers sized, traced to the primitives they became. */
 function run(part: () => dsl.Part, trace: () => boolean = () => true) {
@@ -236,7 +236,7 @@ describe("what a brief's holeFits refuses", () => {
     for (const side of ["horizontal", "vertical"]) {
       expect(refused({ [`M2 self-tap ${side}`]: { diameter: 1.75, because: "coupon" } })).toThrow(/read both ways.*"M2 self-tap sideways" for a hole lying on its side/);
       const option = { [side]: true } as never;
-      for (const ask of [() => holeDiameter("M2", "self-tap", option), () => counterbore("M3", option), () => holeFor("M2", 4, option)]) {
+      for (const ask of [() => holeDiameter("M2", "self-tap", option), () => counterbore("M3", option), () => holeFor("M2", 4, option), () => holeCoupon({ fits: ["M2 free"], ...(option as object) })]) {
         expect(ask).toThrow(/read both ways, as the hole's axis and, by Bambu Lab, as its opening; write sideways: true for a hole lying on its side/);
       }
     }
@@ -256,5 +256,30 @@ describe("what the helpers refuse", () => {
   test("tapped with a clearance's fit drills for the tap, as it always has", () => {
     const { doc } = run(() => plate().cut(holeFor("M6", 5, { tapped: true, fit: "close" })));
     expect(doc.nodes.find((n) => n.op === "cylinder")?.r).toBe(2.5);
+  });
+});
+
+describe("holeCoupon", () => {
+  test("rows of trials from the standard's to 0.6 over it, past every printer measured, upright and on their side", () => {
+    const { doc, holes } = run(() => holeCoupon({ fits: ["M2 self-tap", "M3 countersink"] }));
+    const rows = new Map<string, number[]>();
+    for (const h of holes) rows.set(h.hole, [...(rows.get(h.hole) ?? []), h.drawn_mm]);
+    expect([...rows.keys()]).toEqual(["M2 self-tap", "M2 self-tap sideways", "M3 countersink", "M3 countersink sideways"]);
+    expect(rows.get("M2 self-tap")).toEqual([1.6, 1.7, 1.8, 1.9, 2, 2.1, 2.2]);
+    expect(rows.get("M3 countersink sideways")).toEqual([6, 6.1, 6.2, 6.3, 6.4, 6.5, 6.6]);
+    expect(holes.every((h) => h.from === "coupon" && h.nodes?.length === 1 && doc.nodes[h.nodes[0]])).toBe(true);
+  });
+
+  test("its trials are the standard's, whatever the brief says", () => {
+    const { holes } = run(() => {
+      brief(PRINTER);
+      return holeCoupon({ fits: ["M2 self-tap"], sideways: false });
+    });
+    expect(holes.map((h) => h.drawn_mm)).toEqual([1.6, 1.7, 1.8, 1.9, 2, 2.1, 2.2]);
+  });
+
+  test("refuses a side row named outright, and a row past fifteen trials", () => {
+    expect(() => holeCoupon({ fits: ["M2 self-tap sideways"] })).toThrow(/name the upright hole, "M2 self-tap"/);
+    expect(() => holeCoupon({ fits: ["M2 free"], step: 0.02 })).toThrow(/at most 15: a larger step/);
   });
 });

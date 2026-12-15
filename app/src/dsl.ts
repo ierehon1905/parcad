@@ -5442,6 +5442,179 @@ export function holeFor(thread: string, depth: number, options: HoleOptions = {}
   return drawnAsHole(cylinder(diameter / 2, length), ask).at(0, 0, over - length / 2);
 }
 
+/** What {@link holeCoupon} takes. */
+export interface HoleCouponOptions {
+  /** The holes to try, by name: "M2 self-tap", "M2 free", "M3 counterbore". */
+  fits: string[];
+  /** mm between one trial and the next: 0.1, the ±0.05 a pilot is held to. */
+  step?: number;
+  /** How far under the standard's diameter the first trial is, mm: 0. */
+  below?: number;
+  /** How far over it the last is, mm: 0.6. */
+  above?: number;
+  /** Also a row of each lying on its side, axis on the bed: true without it. */
+  sideways?: boolean;
+}
+
+const COUPON_KEYS = ["fits", "step", "below", "above", "sideways"];
+/**
+ * How far past the standard's size a coupon goes, mm. Printers were measured
+ * to take up to 0.47 off a hole (Popescu et al., 2023), and the widest pilot
+ * Bambu Lab publishes over EJOT's ABS rule is 0.6: 3.00 for a BT3
+ * self-tapping screw in PLA.
+ */
+const COUPON_ABOVE_MM = 0.6;
+/** Between trials, mm: the nearest is then within the ±0.05 mm EJOT holds a pilot to (Böllhoff 8705, DELTA PT). */
+const COUPON_STEP_MM = 0.1;
+/** Most trials a coupon row takes: past this it is too long to print beside a part. */
+const COUPON_MOST_TRIALS = 15;
+
+/**
+ * A test plate for the user to print: a row of trial holes for each hole
+ * named, each a step wider, its drawn diameter engraved under it.
+ *
+ * - Trials run from the standard's diameter less `below` (0) to it plus
+ *   `above` (0.6), `step` (0.1) apart, each measured on the built part.
+ * - A second row lies on its side, axis along the bed, since such holes
+ *   print another size; `sideways: false` leaves it out.
+ * - The user prints it with their parts' profile, tries the real screw and
+ *   says which number worked: state it in `brief({ holeFits: { "M2
+ *   self-tap": { diameter, because } } })`, the side row's as "M2 self-tap
+ *   sideways". Never pick one for them.
+ *
+ * @example return holeCoupon({ fits: ["M2 self-tap", "M3 free"] });
+ *
+ * @remarks
+ * Each engraved glyph costs the kernel time to cut and measure, so a number
+ * serves the upright and the side trial of its column, and a name its hole:
+ * three holes build in about 12 s. The side row is round: a part that points
+ * its sideways holes with `teardropHoles` prints them another way, and its
+ * coupon would need the same trick.
+ */
+export function holeCoupon(options: HoleCouponOptions): Shape {
+  if (!isObject(options)) throw new Error(`holeCoupon takes { fits: ["M2 self-tap", "M3 free"] }; got ${describeArgument(options)}`);
+  const named = unknownKeys(options, COUPON_KEYS, (key, value) =>
+    ["holes", "kinds", "names", "sizes"].includes(normalize(key)) ? spelled("fits", value) : sidewaysHint("holeCoupon")(key),
+  );
+  if (named) throw new Error(`holeCoupon's options ${named}; it takes ${list(COUPON_KEYS)}`);
+  const { step = COUPON_STEP_MM, below = 0, above = COUPON_ABOVE_MM, sideways = true } = options;
+  if (!Array.isArray(options.fits) || options.fits.length === 0) {
+    throw new Error(`holeCoupon's fits names the holes to try, ["M2 self-tap", "M3 free"]; got ${describeArgument(options.fits)}`);
+  }
+  for (const [key, value] of [["step", step], ["below", below], ["above", above]] as const) {
+    if (!(typeof value === "number" && Number.isFinite(value) && value >= 0 && (key !== "step" || value > 0))) {
+      throw new Error(`holeCoupon's ${key} is mm${key === "step" ? ", above zero" : ", 0 or more"}; got ${describeArgument(value)}`);
+    }
+  }
+  if (typeof sideways !== "boolean") throw new Error(`holeCoupon's sideways is true or false; got ${describeArgument(sideways)}`);
+  const trials = Math.floor(nearestMicron((below + above) / step)) + 1;
+  if (trials > COUPON_MOST_TRIALS) {
+    throw new Error(`holeCoupon would draw ${trials} trials a row; at most ${COUPON_MOST_TRIALS}: a larger step, ${nearestMicron((below + above) / (COUPON_MOST_TRIALS - 1))}, keeps the range`);
+  }
+  const holes = options.fits.map((written) => {
+    const hole = readHoleName(written);
+    if (hole.sideways) {
+      throw new Error(`holeCoupon's fits names "${written}"; name the upright hole, "${holeName(hole.thread, hole.kind)}", and the coupon adds its row on its side`);
+    }
+    const { nominal, standard } = standardHole(hole.thread, hole.kind);
+    const sizes = Array.from({ length: trials }, (_, i) => nearestMicron(nominal - below + i * step));
+    if (sizes[0] <= 0) throw new Error(`holeCoupon's first ${hole.name} trial would be Ø${sizes[0]}; a smaller below keeps it above zero`);
+    return { ...hole, nominal, standard, sizes };
+  });
+  const names = holes.map((h) => h.name);
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  if (twice) throw new Error(`holeCoupon's fits names ${twice} twice; name each hole once`);
+
+  return couponPlate(holes, sideways);
+}
+
+/**
+ * The coupon's plate: for each hole its name, a row of trials upright through
+ * the plate, their drawn diameters, and the same trials on their side through
+ * a rib behind them, column for column under the same numbers.
+ */
+function couponPlate(
+  holes: { thread: string; kind: HoleKind; name: string; nominal: number; standard: string; sizes: number[] }[],
+  withSideRows: boolean,
+): Shape {
+  // Each engraved glyph costs the kernel tens of milliseconds to cut and
+  // measure, so a number serves both rows of its column and a name its hole.
+  const NUMBER_MM = 3;
+  const NAME_MM = 3;
+  const ENGRAVED_MM = 0.6;
+  const MARGIN_MM = 4;
+  const GAP_MM = 2;
+  const widest = Math.max(...holes.flatMap((h) => h.sizes));
+  // Wide enough that one column's number never runs into the next.
+  const pitch = Math.max(widest + 4, 12);
+  const columns = holes[0].sizes.length;
+  const width = columns * pitch + 2 * MARGIN_MM;
+  const thickness = Math.min(8, Math.max(4, Math.ceil(2 * Math.max(...holes.map((h) => threadDiameter(h.thread))))));
+  const ribThickness = (thread: string) => Math.max(2 * threadDiameter(thread), 5);
+  const sideBand = (hole: (typeof holes)[number]) => (withSideRows ? Math.max(Math.max(...hole.sizes), ribThickness(hole.thread)) + GAP_MM : 0);
+  const block = (hole: (typeof holes)[number]) => NAME_MM + GAP_MM + Math.max(...hole.sizes) + GAP_MM + NUMBER_MM + GAP_MM + sideBand(hole) + 2 * GAP_MM;
+  const depth = holes.reduce((sum, hole) => sum + block(hole), 0) + 2 * MARGIN_MM - 2 * GAP_MM;
+  let plate: Shape = box(width, depth, thickness).at(0, -depth / 2, thickness / 2);
+  const cutters: Shape[] = [];
+  const engraved = (words: string, size: number, x: number, y: number) => text(words, size, 2 * ENGRAVED_MM).at(x, y, thickness);
+  const columnX = (column: number) => -width / 2 + MARGIN_MM + pitch * (column + 0.5);
+  const trial = (hole: (typeof holes)[number], size: number, sideways: boolean, through: number) => {
+    const ask = askHole(
+      { hole: holeName(hole.thread, hole.kind, sideways), nominal: hole.nominal, standard: hole.standard, drawn: size, from: "coupon" },
+      { asNumber: false },
+    );
+    return couponTrial(hole.kind, hole.thread, size, through, ask);
+  };
+  let y = -MARGIN_MM;
+  for (const hole of holes) {
+    cutters.push(engraved(hole.name, NAME_MM, 0, y - NAME_MM / 2));
+    y -= NAME_MM + GAP_MM;
+    const across = Math.max(...hole.sizes);
+    const uprightY = y - across / 2;
+    hole.sizes.forEach((size, column) => cutters.push(trial(hole, size, false, thickness).at(columnX(column), uprightY, thickness)));
+    y -= across + GAP_MM;
+    hole.sizes.forEach((size, column) => cutters.push(engraved(size.toFixed(2), NUMBER_MM, columnX(column), y - NUMBER_MM / 2)));
+    y -= NUMBER_MM + GAP_MM;
+    if (withSideRows) {
+      const ribT = ribThickness(hole.thread);
+      const wall = Math.max(1.6, 0.6 * threadDiameter(hole.thread));
+      const ribH = across + 2 * wall;
+      const band = sideBand(hole) - GAP_MM;
+      const ribY = y - band / 2;
+      plate = plate.union(box(width - 2 * MARGIN_MM, ribT, ribH).at(0, ribY, thickness + ribH / 2));
+      // On its side a trial enters the rib's front face and runs out of its back.
+      hole.sizes.forEach((size, column) =>
+        cutters.push(trial(hole, size, true, ribT).rotate("x", 90).at(columnX(column), ribY - ribT / 2, thickness + wall + across / 2)),
+      );
+      y -= band + GAP_MM;
+    }
+    y -= 2 * GAP_MM;
+  }
+  return plate.cut(...cutters);
+}
+
+/**
+ * One trial hole along Z, entering at z = 0 going down through `through` mm
+ * of material: the trial diameter marked as the hole, and for a head's
+ * recess the screw's own clearance under it.
+ */
+function couponTrial(kind: HoleKind, thread: string, trial: number, through: number, ask: number): Shape {
+  const over = 0.5;
+  const length = through + 2 * over;
+  const bore = (diameter: number) => cylinder(diameter / 2, length).at(0, 0, over - length / 2);
+  if (kind === "counterbore") {
+    const recessDepth = threadDiameter(thread);
+    const recess = drawnAsHole(cylinder(trial / 2, recessDepth + over), ask).at(0, 0, (over - recessDepth) / 2);
+    return union(recess, bore(fastener(thread).normal));
+  }
+  if (kind === "countersink") {
+    const r = trial / 2;
+    const sink = drawnAsHole(cone(0, r + over, r + over), ask).at(0, 0, over - (r + over) / 2);
+    return union(sink, bore(fastener(thread).normal));
+  }
+  return drawnAsHole(cylinder(trial / 2, length), ask).at(0, 0, over - length / 2);
+}
+
 /** A thread named from `METRIC_FASTENERS` ("M8", coarse pitch) or given outright. */
 export type ThreadSize = string | { diameter: number; pitch: number };
 

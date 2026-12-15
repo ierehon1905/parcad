@@ -1,0 +1,345 @@
+{
+  "name": "hole-coupon",
+  "script": "eval/scripts/hole-coupon.js",
+  "why": "holeCoupon() for an M2 self-tapping pilot, an M2 free clearance, an M3 counterbore and an M3 countersink: seven trials a row from the standard's diameter to 0.6 over it, 0.1 apart, past the 0.47 printers were measured to take off a hole, each upright through the plate and again on its side through a rib. The coupon engraves each trial's drawn diameter beside it, so every trial's measured diameter is held to its drawn one here: the wall's for a bore, and for a countersink, a cone, the rim it ends on. A cutter that missed the plate, or was scaled, would engrave a number the user then trusts. The side rows read sideways 7 of 7, the upright rows 0.",
+  "brep": {
+    "size": [
+      92.0,
+      118.8,
+      16.7
+    ],
+    "volume_mm3": 77236.969,
+    "area_mm2": 33777.653,
+    "triangles": 50284,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 10736.808,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 1139,
+    "edges": 5336,
+    "curves": 2460,
+    "tangent_curves": 75,
+    "requires": [
+      "section-curves",
+      "bspline-knots"
+    ],
+    "holes": [
+      {
+        "hole": "M2 self-tap",
+        "count": 7,
+        "drawn_mm": 1.6,
+        "nominal_mm": 1.6,
+        "from": "coupon trial",
+        "trials": [
+          [
+            1.6,
+            1.6
+          ],
+          [
+            1.7,
+            1.7
+          ],
+          [
+            1.8,
+            1.8
+          ],
+          [
+            1.9,
+            1.9
+          ],
+          [
+            2.0,
+            2.0
+          ],
+          [
+            2.1,
+            2.1
+          ],
+          [
+            2.2,
+            2.2
+          ]
+        ]
+      },
+      {
+        "hole": "M2 self-tap sideways",
+        "count": 7,
+        "drawn_mm": 1.6,
+        "nominal_mm": 1.6,
+        "from": "coupon trial",
+        "sideways": 7,
+        "trials": [
+          [
+            1.6,
+            1.6
+          ],
+          [
+            1.7,
+            1.7
+          ],
+          [
+            1.8,
+            1.8
+          ],
+          [
+            1.9,
+            1.9
+          ],
+          [
+            2.0,
+            2.0
+          ],
+          [
+            2.1,
+            2.1
+          ],
+          [
+            2.2,
+            2.2
+          ]
+        ]
+      },
+      {
+        "hole": "M2 free",
+        "count": 7,
+        "drawn_mm": 2.6,
+        "nominal_mm": 2.6,
+        "from": "coupon trial",
+        "trials": [
+          [
+            2.6,
+            2.6
+          ],
+          [
+            2.7,
+            2.7
+          ],
+          [
+            2.8,
+            2.8
+          ],
+          [
+            2.9,
+            2.9
+          ],
+          [
+            3.0,
+            3.0
+          ],
+          [
+            3.1,
+            3.1
+          ],
+          [
+            3.2,
+            3.2
+          ]
+        ]
+      },
+      {
+        "hole": "M2 free sideways",
+        "count": 7,
+        "drawn_mm": 2.6,
+        "nominal_mm": 2.6,
+        "from": "coupon trial",
+        "sideways": 7,
+        "trials": [
+          [
+            2.6,
+            2.6
+          ],
+          [
+            2.7,
+            2.7
+          ],
+          [
+            2.8,
+            2.8
+          ],
+          [
+            2.9,
+            2.9
+          ],
+          [
+            3.0,
+            3.0
+          ],
+          [
+            3.1,
+            3.1
+          ],
+          [
+            3.2,
+            3.2
+          ]
+        ]
+      },
+      {
+        "hole": "M3 counterbore",
+        "count": 7,
+        "drawn_mm": 6.5,
+        "nominal_mm": 6.5,
+        "from": "coupon trial",
+        "trials": [
+          [
+            6.5,
+            6.5
+          ],
+          [
+            6.6,
+            6.6
+          ],
+          [
+            6.7,
+            6.7
+          ],
+          [
+            6.8,
+            6.8
+          ],
+          [
+            6.9,
+            6.9
+          ],
+          [
+            7.0,
+            7.0
+          ],
+          [
+            7.1,
+            7.1
+          ]
+        ]
+      },
+      {
+        "hole": "M3 counterbore sideways",
+        "count": 7,
+        "drawn_mm": 6.5,
+        "nominal_mm": 6.5,
+        "from": "coupon trial",
+        "sideways": 7,
+        "trials": [
+          [
+            6.5,
+            6.5
+          ],
+          [
+            6.6,
+            6.6
+          ],
+          [
+            6.7,
+            6.7
+          ],
+          [
+            6.8,
+            6.8
+          ],
+          [
+            6.9,
+            6.9
+          ],
+          [
+            7.0,
+            7.0
+          ],
+          [
+            7.1,
+            7.1
+          ]
+        ]
+      },
+      {
+        "hole": "M3 countersink",
+        "count": 7,
+        "drawn_mm": 6.0,
+        "nominal_mm": 6.0,
+        "from": "coupon trial",
+        "trials": [
+          [
+            6.0,
+            6.0
+          ],
+          [
+            6.1,
+            6.1
+          ],
+          [
+            6.2,
+            6.2
+          ],
+          [
+            6.3,
+            6.3
+          ],
+          [
+            6.4,
+            6.4
+          ],
+          [
+            6.5,
+            6.5
+          ],
+          [
+            6.6,
+            6.6
+          ]
+        ]
+      },
+      {
+        "hole": "M3 countersink sideways",
+        "count": 7,
+        "drawn_mm": 6.0,
+        "nominal_mm": 6.0,
+        "from": "coupon trial",
+        "sideways": 7,
+        "trials": [
+          [
+            6.0,
+            6.0
+          ],
+          [
+            6.1,
+            6.1
+          ],
+          [
+            6.2,
+            6.2
+          ],
+          [
+            6.3,
+            6.3
+          ],
+          [
+            6.4,
+            6.4
+          ],
+          [
+            6.5,
+            6.5
+          ],
+          [
+            6.6,
+            6.6
+          ]
+        ]
+      }
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 384.859,
+        "bed_mm2": 10736.807,
+        "faces": 35,
+        "bridges": 0,
+        "teardrop_mm2": 0.0
+      }
+    },
+    "timeout_s": 60.0
+  }
+}
