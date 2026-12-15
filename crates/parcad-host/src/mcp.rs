@@ -299,6 +299,7 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, windo
     config.sse_retry = None;
     let mut sessions = rmcp::transport::streamable_http_server::session::local::LocalSessionManager::default();
     sessions.session_config.sse_retry = None;
+    sessions.session_config.keep_alive = Some(session_idle_limit(!hosts.is_empty()));
     config.allowed_hosts.extend(hosts.iter().cloned());
     let capability = service::capability(!hosts.is_empty()).with_courier(courier).with_window(window);
 
@@ -307,6 +308,17 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, windo
         Arc::new(sessions),
         config,
     )
+}
+
+/// How long rmcp keeps a session it hears nothing in. It counts a call still
+/// running as silence and drops the session under it, its reply with it, and
+/// its own default is 300 s where `timeout_s` goes to 600: past the longest
+/// call, then, which builds for that long and may judge its checks for as long
+/// again (docs/GOTCHAS.md, "A call over five minutes was answered with nothing").
+fn session_idle_limit(hosted: bool) -> Duration {
+    let limits = if hosted { limits::Limits::hosted() } else { limits::Limits::local() };
+    let longest_call = 2 * limits.kernel_timeout_max + Duration::from_secs(60);
+    longest_call.max(rmcp::transport::streamable_http_server::session::local::SessionConfig::DEFAULT_KEEP_ALIVE)
 }
 
 /// What a visitor may ask before signing in: who the server is and what it
@@ -3959,6 +3971,13 @@ mod tests {
         // A number that arrives as text is the number; text that is not one
         // is refused by the field's name.
         let Args(request) = serde_json::from_value::<Args<ThicknessRequest>>(serde_json::json!({
+    /// A session outlives the longest call made in it.
+    #[test]
+    fn a_session_is_kept_past_the_longest_call() {
+        assert_eq!(session_idle_limit(false), Duration::from_secs(1260));
+        assert!(session_idle_limit(true) >= 2 * limits::Limits::hosted().kernel_timeout_max);
+    }
+
             "script": "return box(1, 1, 1);", "threshold_mm": "1.0", "max_samples": "500"
         }))
         .unwrap();

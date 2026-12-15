@@ -3315,6 +3315,15 @@ outside an admitted build is refused as a bug ("reached the kernel without a
 build slot"): a new tool that builds belongs in `limits::BUILD_TOOLS`, which
 `every_tool_is_classified_for_the_limits` holds against the router.
 
+### A call over five minutes was answered with nothing *(fixed 2026-12-15)*
+
+rmcp closes a session it has heard nothing in for 300 s, and a call still
+running is nothing heard. `timeout_s` goes to 600, so a part that took longer
+than five minutes ended in a 200 with no message in it: no error, no reply, and
+the work thrown away as far as the client knew. A client on protocol 2026-07-28
+has no session and never saw it. The session now outlives the longest call the
+host allows (`session_idle_limit` in `mcp.rs`).
+
 ### An error with `structuredContent` fails an SDK 1.x client's schema check
 
 The MCP TypeScript SDK 1.x (1.32.2, `Client.callTool`) validates a result's
