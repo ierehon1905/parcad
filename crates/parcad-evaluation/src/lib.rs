@@ -17,6 +17,7 @@ use serde::Serialize;
 pub mod brief;
 pub mod checks;
 pub mod form;
+pub mod holes;
 mod symmetry;
 pub mod press_fit;
 pub mod print;
@@ -24,6 +25,7 @@ pub mod print;
 pub use brief::BriefReport;
 pub use checks::{ChecksReport, FailedCheck};
 pub use form::FormReport;
+pub use holes::{HoleReport, SizedHole};
 pub use symmetry::{SymmetryReport, UnmirroredPair};
 pub use press_fit::{PressFitReport, PressRing};
 pub use print::{PrintCheck, PrintFinding, Verdicts};
@@ -617,6 +619,20 @@ pub struct EvaluationSnapshot {
     /// written: each costs a classification and a distance on the built body.
     #[serde(skip_serializing_if = "is_zero")]
     pub anchors_unmeasured: usize,
+    /// Set by the caller that ran the script, which alone knows them
+    /// ([`holes::hole_reports`]), as `notes` is.
+    ///
+    /// Each kind of hole the script's hole helpers sized ("M2 self-tap"):
+    /// how many a cut made, their diameter read off their walls, and that
+    /// diameter taken apart into the standard's and what the printer's
+    /// calibration added, with where each came from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<HoleReport>,
+    /// What to do about the holes' calibration: ask the user for it when a
+    /// hole is drawn at the standard's size, and what a slicer's hole
+    /// compensation does to one that is calibrated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holes_note: Option<String>,
     /// Every cut that took material from a named feature besides the one
     /// it was for — "grille cuts boss" — measured on the exact solids as the
     /// cut was made, with the volume it took and where. Empty is the common
@@ -1382,6 +1398,8 @@ pub fn describe(
         unlocated_tags: unlocated,
         anchors: s.anchors.iter().map(AnchorReport::of).collect(),
         anchors_unmeasured: s.anchors_unmeasured,
+        holes: Vec::new(),
+        holes_note: None,
         collisions: s.collisions.iter().map(Collision::from).collect(),
         materials: authored_materials(doc),
         treatments: treatments(doc, &s.treatment_edges),

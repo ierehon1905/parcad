@@ -122,43 +122,56 @@ const RUNNER: &str = r#"
   dsl.__parcadReadPartsWith(native.readPart, dsl);
   dsl.__parcadReadFontsWith((file, characters, part) =>
     JSON.parse(native.readFont(file, characters, part ?? "")));
-  let result;
-  try {
-    result = fn(...names.map((n) => dsl[n]));
-  } catch (e) {
-    // QuickJS says "clearance is not initialized", with no line and no word of
-    // why: a part's own `const clearance` hides parcad's above it too.
-    const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
-    if (shadowed.length) {
-      return failed("the script threw", {
-        message: dsl.__parcadShadowedBuiltinMessage(shadowed, e.message),
-        stack: e.stack,
-      });
+  const attempt = () => {
+    dsl.__parcadTakeNotes();
+    let result;
+    try {
+      result = fn(...names.map((n) => dsl[n]));
+    } catch (e) {
+      if (dsl.__parcadRunsAgain(e)) throw e;
+      // QuickJS says "clearance is not initialized", with no line and no word of
+      // why: a part's own `const clearance` hides parcad's above it too.
+      const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
+      if (shadowed.length) {
+        return {
+          failure: failed("the script threw", {
+            message: dsl.__parcadShadowedBuiltinMessage(shadowed, e.message),
+            stack: e.stack,
+          }),
+        };
+      }
+      return { failure: failed("the script threw", e) };
     }
-    return failed("the script threw", e);
-  }
 
-  if (!(result instanceof dsl.Shape) && (typeof result !== "object" || result === null)) {
-    return JSON.stringify({
-      error: "the script must return a shape, or an object of named shapes for a part in several bodies.\nEnd it with something like:  return body.cut(hole)   or   return { base, lid }",
-    });
-  }
+    if (!(result instanceof dsl.Shape) && (typeof result !== "object" || result === null)) {
+      return {
+        failure: JSON.stringify({
+          error: "the script must return a shape, or an object of named shapes for a part in several bodies.\nEnd it with something like:  return body.cut(hole)   or   return { base, lid }",
+        }),
+      };
+    }
 
-  try {
-    const stacks = [];
-    const graph = dsl.build(result, undefined, stacks);
-    const notes = dsl.__parcadTakeNotes();
-    return JSON.stringify({
-      graph,
-      lines: Array.from(graph.nodes, (_, i) => {
-        const at = dsl.__parcadFrames(stacks[i]).find((frame) => frame.part === undefined);
-        return at ? { line: at.line, file: at.file === "part.js" ? undefined : at.file } : null;
-      }),
-      notes: notes.values.length || notes.dropped ? notes : undefined,
-    });
-  } catch (e) {
-    return failed("building the intent graph failed", e);
-  }
+    try {
+      const stacks = [];
+      return { graph: dsl.build(result, undefined, stacks), stacks };
+    } catch (e) {
+      if (dsl.__parcadRunsAgain(e)) throw e;
+      return { failure: failed("building the intent graph failed", e) };
+    }
+  };
+  const { graph, stacks, failure } = dsl.__parcadRunPart(attempt, () => native.roomToRunAgain());
+  if (failure) return failure;
+  const holes = dsl.__parcadTakeHoles();
+  const notes = dsl.__parcadTakeNotes();
+  return JSON.stringify({
+    graph,
+    lines: Array.from(graph.nodes, (_, i) => {
+      const at = dsl.__parcadFrames(stacks[i]).find((frame) => frame.part === undefined);
+      return at ? { line: at.line, file: at.file === "part.js" ? undefined : at.file } : null;
+    }),
+    notes: notes.values.length || notes.dropped ? notes : undefined,
+    holes,
+  });
 })()
 "#;
 
@@ -169,6 +182,8 @@ struct Outcome {
     lines: Vec<Option<NodeLine>>,
     #[serde(default)]
     notes: Option<Taken>,
+    #[serde(default)]
+    holes: Vec<parcad_evaluation::SizedHole>,
     error: Option<String>,
 }
 
@@ -198,6 +213,10 @@ pub struct Script {
     /// What the script reported with `note()`, for the reply to carry as
     /// requested and not measured. Absent when it noted nothing.
     pub notes: Option<parcad_evaluation::Notes>,
+    /// The holes the script's hole helpers sized, with the nodes drawn at
+    /// each, for the reply to measure. Beside the graph and never in it, so a
+    /// part that sizes holes is one any host reads.
+    pub holes: Vec<parcad_evaluation::SizedHole>,
     /// Interpreter steps the script took, measured to the nearest poll.
     pub work_steps: u64,
     /// Whether this came from [`CACHE`] rather than from running the script.
@@ -381,6 +400,13 @@ impl Meter {
         self.polls.load(Ordering::Relaxed) * STEPS_PER_POLL + self.charged.load(Ordering::Relaxed)
     }
 
+    /// Whether the script could run once more and stay well inside what it
+    /// may use, so a run that only traces its holes never stops a part.
+    fn room_to_run_again(&self) -> bool {
+        self.steps() * 3 < self.budget_steps.load(Ordering::Relaxed)
+            && self.started.elapsed() * 3 < Duration::from_millis(self.backstop_ms.load(Ordering::Relaxed))
+    }
+
     /// The refusal for a script the handler stopped, naming the fix.
     fn refusal(&self) -> Option<String> {
         match self.stopped.load(Ordering::Relaxed) {
@@ -549,6 +575,7 @@ fn run(source: &str, meter: &Arc<Meter>) -> Result<(Script, usize), String> {
                 graph,
                 lines: outcome.lines,
                 notes: outcome.notes.map(|taken| parcad_evaluation::Notes::of(taken.values, taken.dropped)),
+                holes: outcome.holes,
                 work_steps: meter.steps(),
                 reused: false,
             },
@@ -837,6 +864,8 @@ fn install_native<'js>(ctx: &Ctx<'js>, meter: Arc<Meter>) -> rquickjs::Result<()
             kept.insert(body_key(&file, is_module, &text), body);
         })?,
     )?;
+    let running = meter.clone();
+    native.set("roomToRunAgain", Function::new(ctx.clone(), move || running.room_to_run_again())?)?;
     native.set(
         "loadModules",
         Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<()> {

@@ -19,7 +19,10 @@ pub enum Outcome {
 /// deliberate: it puts `app/src/dsl.ts` under test, and it is the same command
 /// a person runs by hand. The cost is that the harness needs bun on PATH, which
 /// the error below says outright.
-pub fn build_doc(root: &Path, script: &str) -> Result<Doc> {
+///
+/// With it come the holes the script's hole helpers sized, which the graph
+/// does not carry.
+pub fn build_doc(root: &Path, script: &str) -> Result<(Doc, Vec<parcad_evaluation::SizedHole>)> {
     let script_path = root.join(script);
     if !script_path.exists() {
         anyhow::bail!("no such script: {}", script_path.display());
@@ -28,6 +31,7 @@ pub fn build_doc(root: &Path, script: &str) -> Result<Doc> {
     let out = Command::new("bun")
         .arg("tools/run.ts")
         .arg(script)
+        .arg("--holes")
         .current_dir(root)
         .output()
         .with_context(|| {
@@ -44,14 +48,20 @@ pub fn build_doc(root: &Path, script: &str) -> Result<Doc> {
         );
     }
 
-    let graph: serde_json::Value = serde_json::from_slice(&out.stdout)
+    #[derive(serde::Deserialize)]
+    struct Printed {
+        graph: serde_json::Value,
+        holes: Vec<parcad_evaluation::SizedHole>,
+    }
+    let printed: Printed = serde_json::from_slice(&out.stdout)
         .with_context(|| format!("parsing the graph {script} produced"))?;
-    parcad_core::envelope::parse_doc(graph)
-        .map_err(|e| anyhow::anyhow!("reading the graph {script} produced: {e}"))
+    let doc = parcad_core::envelope::parse_doc(printed.graph)
+        .map_err(|e| anyhow::anyhow!("reading the graph {script} produced: {e}"))?;
+    Ok((doc, printed.holes))
 }
 
 /// Measure through OpenCASCADE, in the isolated worker.
-pub fn run_brep(doc: &Doc, timeout: std::time::Duration, mesh_for: parcad_occt::MeshFor) -> Outcome {
+pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std::time::Duration, mesh_for: parcad_occt::MeshFor) -> Outcome {
     let opts = parcad_occt::Options { timeout, mesh_for, ..Default::default() };
     let s = match parcad_occt::evaluate(doc, &opts) {
         Ok(s) => s,
@@ -178,6 +188,11 @@ pub fn run_brep(doc: &Doc, timeout: std::time::Duration, mesh_for: parcad_occt::
         treatments: parcad_evaluation::treatments(doc, &s.treatment_edges).iter().map(TreatmentExpect::from).collect(),
         uneven_finish: s.uneven_finish.iter().map(|found| UnevenExpect::from(&parcad_evaluation::FinishFinding::of(found))).collect(),
         anchors: s.anchors.iter().map(|a| crate::case::AnchorExpect::from(&parcad_evaluation::AnchorReport::of(a))).collect(),
+        holes: parcad_evaluation::holes::hole_reports(sized, &parcad_evaluation::holes::Built { doc, faces: &s.faces, edges: &s.edges })
+            .0
+            .iter()
+            .map(crate::case::HoleExpect::from)
+            .collect(),
         unmirrored: parcad_evaluation::SymmetryReport::of(&s.unmirrored, None).map(|report| report.unmirrored.into_iter().map(|pair| pair.what).collect()).unwrap_or_default(),
         overhang: s
             .overhang

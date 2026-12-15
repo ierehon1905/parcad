@@ -288,6 +288,13 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchors: Option<Vec<AnchorExpect>>,
 
+    /// Each kind of hole the part's hole helpers sized (`holes` in the
+    /// reply): how many a cut made, the diameter measured on their walls,
+    /// what was drawn and where it came from. Leaving this out is a claim:
+    /// the part sizes no hole with a helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holes: Option<Vec<HoleExpect>>,
+
     /// Each named body of a part that returns several, measured alone.
     /// Recorded whenever the part has bodies, because a body's own
     /// `pieces` is the one number that tells an accidental split from a
@@ -939,6 +946,63 @@ impl AnchorExpect {
     }
 }
 
+/// One kind of hole as the reply reports it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HoleExpect {
+    pub hole: String,
+    pub count: usize,
+    /// Held to a micron: the coupon engraves this number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_mm: Option<f64>,
+    pub drawn_mm: f64,
+    pub nominal_mm: f64,
+    pub from: String,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub sideways: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// A coupon row's trials, `[drawn, measured]`, each held to a micron:
+    /// the measured number is the one engraved under the hole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trials: Vec<[f64; 2]>,
+}
+
+fn is_zero_usize(n: &usize) -> bool {
+    *n == 0
+}
+
+impl From<&parcad_evaluation::HoleReport> for HoleExpect {
+    fn from(h: &parcad_evaluation::HoleReport) -> Self {
+        Self {
+            hole: h.hole.clone(),
+            count: h.count,
+            measured_mm: h.measured_mm,
+            drawn_mm: h.drawn_mm,
+            nominal_mm: h.nominal_mm,
+            from: h.from.clone(),
+            sideways: h.sideways,
+            note: h.note.clone(),
+            trials: h.trials.iter().map(|t| [t.drawn_mm, t.measured_mm.unwrap_or(-1.0)]).collect(),
+        }
+    }
+}
+
+impl HoleExpect {
+    fn agrees_with(&self, other: &Self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-6;
+        let measured = match (self.measured_mm, other.measured_mm) {
+            (Some(a), Some(b)) => near(a, b),
+            (a, b) => a == b,
+        };
+        (&self.hole, self.count, &self.from, self.sideways, &self.note) == (&other.hole, other.count, &other.from, other.sideways, &other.note)
+            && measured
+            && self.trials.len() == other.trials.len()
+            && self.trials.iter().zip(&other.trials).all(|(a, b)| near(a[0], b[0]) && near(a[1], b[1]))
+            && near(self.drawn_mm, other.drawn_mm)
+            && near(self.nominal_mm, other.nominal_mm)
+    }
+}
+
 /// One uneven-finish finding as the reply reports it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UnevenExpect {
@@ -1163,6 +1227,8 @@ pub struct Observed {
     pub unmirrored: Vec<String>,
     /// Each anchor, measured, as the reply reports it.
     pub anchors: Vec<AnchorExpect>,
+    /// Each kind of hole a helper sized, measured, as the reply reports it.
+    pub holes: Vec<HoleExpect>,
     /// Each body's overhang as it prints, keyed by body.
     pub overhang: BTreeMap<String, OverhangExpect>,
     /// Every face's centroid and the chains of ops that made it, by name.
@@ -1684,6 +1750,18 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         });
     }
 
+    let want = expect.holes.as_deref().unwrap_or(&[]);
+    if want.len() != observed.holes.len() || want.iter().zip(&observed.holes).any(|(w, g)| !w.agrees_with(g)) {
+        out.push(Mismatch {
+            field: "holes".into(),
+            detail: if want.is_empty() {
+                format!("a hole the case does not list, and a case that lists none says the part sizes none with a helper: {:?}", observed.holes)
+            } else {
+                format!("expected {want:?}, got {:?}", observed.holes)
+            },
+        });
+    }
+
     let want = expect.unmirrored.as_deref().unwrap_or(&[]);
     if want != observed.unmirrored {
         out.push(Mismatch {
@@ -2043,6 +2121,10 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     // See `Expect::anchors`.
     if expect.anchors.is_some() || !observed.anchors.is_empty() {
         expect.anchors = Some(observed.anchors.clone());
+    }
+    // See `Expect::holes`.
+    if expect.holes.is_some() || !observed.holes.is_empty() {
+        expect.holes = Some(observed.holes.clone());
     }
     // Only where the case already asks about tags. See `Expect::tags`.
     if expect.tags.is_some() {

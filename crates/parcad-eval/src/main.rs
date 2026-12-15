@@ -127,8 +127,8 @@ enum Verdict {
 /// Returns the verdict, whether anything was written back into `expect`, and
 /// the longest single wait on the kernel, which is what the case's budget
 /// bounds.
-fn evaluate(expect: &mut Expect, doc: &parcad_core::graph::Doc, update: bool) -> (Verdict, bool, std::time::Duration) {
-    let (verdict, recorded, waited) = judge(expect, doc, update);
+fn evaluate(expect: &mut Expect, doc: &parcad_core::graph::Doc, sized: &[parcad_evaluation::SizedHole], update: bool) -> (Verdict, bool, std::time::Duration) {
+    let (verdict, recorded, waited) = judge(expect, doc, sized, update);
     let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let here = expect.known_defect_on.is_empty() || expect.known_defect_on.contains(&platform);
     let Some(reason) = expect.known_defect.clone().filter(|_| here) else {
@@ -156,10 +156,10 @@ fn budget(expect: &Expect) -> std::time::Duration {
         .map_or(default, |stated| stated.max(default))
 }
 
-fn judge(expect: &mut Expect, doc: &parcad_core::graph::Doc, update: bool) -> (Verdict, bool, std::time::Duration) {
+fn judge(expect: &mut Expect, doc: &parcad_core::graph::Doc, sized: &[parcad_evaluation::SizedHole], update: bool) -> (Verdict, bool, std::time::Duration) {
     let timeout = budget(expect);
     let started = std::time::Instant::now();
-    let outcome = run::run_brep(doc, timeout, expect.mesh_for.unwrap_or_default());
+    let outcome = run::run_brep(doc, sized, timeout, expect.mesh_for.unwrap_or_default());
     let mut waited = started.elapsed();
 
     let (verdict, recorded) = match (&expect.refuses, outcome) {
@@ -298,7 +298,7 @@ fn judge_fits(
     for (i, want) in expect.fits.iter_mut().enumerate() {
         let label = format!("fits[{i}]");
         let reference = match run::build_doc(&root, &want.reference) {
-            Ok(reference) => reference,
+            Ok((reference, _)) => reference,
             Err(e) => {
                 failed.push(Mismatch { field: label, detail: format!("{e:#}") });
                 continue;
@@ -354,7 +354,7 @@ fn rebuild_suggestion(
         Ok(doc) => doc,
         Err(e) => return fail(format!("with {} = {value}: {e}", suggestion.field)),
     };
-    match run::run_brep(&doc, timeout, Default::default()) {
+    match run::run_brep(&doc, &[], timeout, Default::default()) {
         Outcome::Measured(o) if o.watertight => Vec::new(),
         Outcome::Measured(_) => fail(format!("{} = {value} builds, but not closed", suggestion.field)),
         Outcome::Refused { kind, message } => {
@@ -390,7 +390,7 @@ fn run_case(root: &Path, path: &Path, mut case: Case, brep_note: Option<&str>, u
     let _ = writeln!(out, "  {}", case.why);
     let mut run = CaseRun { out: String::new(), tally: Tally::Silent, timing: None, slow: false, rewrote: false, timed_out: false };
 
-    let doc = match run::build_doc(root, &case.script) {
+    let (doc, sized) = match run::build_doc(root, &case.script) {
         Ok(d) => d,
         Err(e) => {
             let message = format!("{e:#}");
@@ -426,7 +426,7 @@ fn run_case(root: &Path, path: &Path, mut case: Case, brep_note: Option<&str>, u
             let _ = writeln!(out, "  {KERNEL:<9} SKIP");
             run.tally = Tally::Skipped;
         } else {
-            let (verdict, recorded, spent) = evaluate(expect, &doc, update);
+            let (verdict, recorded, spent) = evaluate(expect, &doc, &sized, update);
             let allowed = budget(expect);
             run.timing = Some((case.name.clone(), spent, allowed));
             run.timed_out = spent >= allowed;

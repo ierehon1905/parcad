@@ -20,6 +20,17 @@
     "edges": 54,
     "curves": 26,
     "tangent_curves": 0,
+    "holes": [
+      {
+        "hole": "M5 normal",
+        "count": 1,
+        "measured_mm": 5.5,
+        "drawn_mm": 5.5,
+        "nominal_mm": 5.5,
+        "from": "uncalibrated",
+        "sideways": 1
+      }
+    ],
     "overhang": {
       "part": {
         "up": [

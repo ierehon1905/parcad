@@ -373,30 +373,32 @@ function buildGraph(source: string, files: Record<string, string> = {}): BuiltGr
   const [label] = dsl.__parcadLabelledPartKeys(source);
   if (label) throw new Error(label.message);
 
-  dsl.__parcadTakeNotes();
-  let result: unknown;
-  try {
-    result = fn(...names.map((n) => api[n]));
-  } catch (e) {
-    if (e instanceof PartNotLoaded || e instanceof FontNotLoaded) throw e;
-    // A part's own `const clearance` hides parcad's above it too, which the engine's words never say.
-    const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
-    if (shadowed.length) {
-      const named = new Error(dsl.__parcadShadowedBuiltinMessage(shadowed, (e as Error).message));
-      named.stack = (e as Error).stack;
-      throw atLine("the script threw", named, source);
+  const { graph, treatments, stacks } = dsl.__parcadRunPart(() => {
+    dsl.__parcadTakeNotes();
+    let result: unknown;
+    try {
+      result = fn(...names.map((n) => api[n]));
+    } catch (e) {
+      if (e instanceof PartNotLoaded || e instanceof FontNotLoaded || dsl.__parcadRunsAgain(e)) throw e;
+      // A part's own `const clearance` hides parcad's above it too, which the engine's words never say.
+      const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
+      if (shadowed.length) {
+        const named = new Error(dsl.__parcadShadowedBuiltinMessage(shadowed, (e as Error).message));
+        named.stack = (e as Error).stack;
+        throw atLine("the script threw", named, source);
+      }
+      throw atLine("the script threw", e, source);
     }
-    throw atLine("the script threw", e, source);
-  }
-  if (!(result instanceof Shape) && (typeof result !== "object" || result === null)) {
-    throw new Error(
-      "the script must return a shape, or an object of named shapes for a part in several bodies.\n" +
-        "End it with something like:  return body.cut(hole)   or   return { base, lid }",
-    );
-  }
-  const treatments: dsl.TreatmentSource[] = [];
-  const stacks: (string | undefined)[] = [];
-  const graph = dsl.build(result as dsl.Part, treatments, stacks);
+    if (!(result instanceof Shape) && (typeof result !== "object" || result === null)) {
+      throw new Error(
+        "the script must return a shape, or an object of named shapes for a part in several bodies.\n" +
+          "End it with something like:  return body.cut(hole)   or   return { base, lid }",
+      );
+    }
+    const treatments: dsl.TreatmentSource[] = [];
+    const stacks: (string | undefined)[] = [];
+    return { graph: dsl.build(result as dsl.Part, treatments, stacks), treatments, stacks };
+  });
   // The made-by marks read every file's lines, as keys of this build's files;
   // a kernel refusal names a line of whichever file made the node.
   const frames = stacks.map((stack) => dsl.__parcadFrames(stack).filter((frame) => frame.part === undefined));

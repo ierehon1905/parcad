@@ -2499,6 +2499,10 @@ fn measure(
     let mut evaluated =
         service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies, mesh_for).map_err(|e| located(&built, &doc, e))?;
     evaluated.snapshot.notes = built.notes.clone();
+    (evaluated.snapshot.holes, evaluated.snapshot.holes_note) = parcad_evaluation::holes::hole_reports(
+        &built.holes,
+        &parcad_evaluation::holes::Built { doc: &doc, faces: &evaluated.faces, edges: &evaluated.edges },
+    );
     focus.check_snapshot(&evaluated.snapshot)?;
     let door = service::Door::of(&evaluated);
 

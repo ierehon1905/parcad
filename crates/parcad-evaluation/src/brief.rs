@@ -42,13 +42,13 @@ pub struct BriefReport {
 }
 
 /// What a part with no brief is told, once, in the place a brief would be.
-const NO_BRIEF: &str = "none: this script has no brief(), so its size and volume are measured \
+const NO_BRIEF: &str = "none: this script has no brief({ envelope }), so its size and volume are measured \
                         against nothing. brief({ envelope: [95, 70, 16] }) is what catches \
                         \"that's too big\" on build one instead of in a later turn; POCKETS and \
                         BEDS in read_docs dsl have sizes to write there.";
 
 /// The same place when a `size` check already states the size: no nudge.
-const NO_BRIEF_SIZE_CHECKED: &str = "none: this script has no brief(); its `size` check is what the size is measured against.";
+const NO_BRIEF_SIZE_CHECKED: &str = "none: this script has no brief({ envelope }); its `size` check is what the size is measured against.";
 
 impl BriefReport {
     /// Whether the part misses what it was declared for.

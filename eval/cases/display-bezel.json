@@ -18,6 +18,16 @@
     "watertight": true,
     "faces": 35,
     "edges": 176,
-    "curves": 84
+    "curves": 84,
+    "holes": [
+      {
+        "hole": "M4 normal",
+        "count": 4,
+        "measured_mm": 4.5,
+        "drawn_mm": 4.5,
+        "nominal_mm": 4.5,
+        "from": "uncalibrated"
+      }
+    ]
   }
 }

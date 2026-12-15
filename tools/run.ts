@@ -12,6 +12,9 @@
  * font from the folder of the part laying it out, through the Rust reader:
  * `cargo run -p parcad-font`, or the binary `PARCAD_FONT_READER` names.
  *
+ * `--holes` prints `{ graph, holes }`: beside the graph, the holes the hole
+ * helpers sized and the nodes drawn at each, which the corpus measures.
+ *
  * The GUI runs scripts in the webview and this runs them in bun, but both use
  * the same DSL and both hand the same JSON to the same core. Keeping the script
  * layer outside the Rust binary is what lets that be true.
@@ -25,11 +28,14 @@ import { Shape, build } from "../app/src/dsl";
 import { readFile as readModule } from "../app/src/modules";
 
 const args = process.argv.slice(2);
+const holesAt = args.indexOf("--holes");
+const withHoles = holesAt >= 0;
+if (withHoles) args.splice(holesAt, 1);
 const partsAt = args.indexOf("--parts");
 const partsDir = partsAt >= 0 ? args.splice(partsAt, 2)[1] : undefined;
 const file = args[0];
 if (!file || (partsAt >= 0 && !partsDir)) {
-  console.error("usage: bun tools/run.ts <script.js> [--parts DIR]");
+  console.error("usage: bun tools/run.ts <script.js> [--parts DIR] [--holes]");
   process.exit(2);
 }
 
@@ -120,27 +126,34 @@ if (label) {
   process.exit(1);
 }
 
-let result: unknown;
-dsl.__parcadTakeNotes();
-try {
-  result = fn(...names.map((n) => (dsl as Record<string, unknown>)[n]));
-} catch (e) {
-  const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
-  const error = shadowed.length ? Object.assign(new Error(dsl.__parcadShadowedBuiltinMessage(shadowed, (e as Error).message)), { stack: (e as Error).stack }) : e;
-  console.error(`${file}: ${dsl.__parcadFailure("the script threw", error, source).message}`);
-  process.exit(1);
-}
-if (!(result instanceof Shape) && (typeof result !== "object" || result === null)) {
-  console.error(
-    `${file} must return a shape, or an object of named shapes for a part in several bodies, ` +
-      "e.g.  return body.cut(hole)   or   return { base, lid }",
-  );
-  process.exit(1);
-}
-
-try {
-  console.log(JSON.stringify(build(result as dsl.Part), null, 2));
-} catch (e) {
-  console.error(`${file}: ${(e as Error).message}`);
-  process.exit(1);
-}
+const graph = dsl.__parcadRunPart(
+  () => {
+    let result: unknown;
+    dsl.__parcadTakeNotes();
+    try {
+      result = fn(...names.map((n) => (dsl as Record<string, unknown>)[n]));
+    } catch (e) {
+      if (dsl.__parcadRunsAgain(e)) throw e;
+      const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
+      const error = shadowed.length ? Object.assign(new Error(dsl.__parcadShadowedBuiltinMessage(shadowed, (e as Error).message)), { stack: (e as Error).stack }) : e;
+      console.error(`${file}: ${dsl.__parcadFailure("the script threw", error, source).message}`);
+      process.exit(1);
+    }
+    if (!(result instanceof Shape) && (typeof result !== "object" || result === null)) {
+      console.error(
+        `${file} must return a shape, or an object of named shapes for a part in several bodies, ` +
+          "e.g.  return body.cut(hole)   or   return { base, lid }",
+      );
+      process.exit(1);
+    }
+    try {
+      return build(result as dsl.Part);
+    } catch (e) {
+      if (dsl.__parcadRunsAgain(e)) throw e;
+      console.error(`${file}: ${(e as Error).message}`);
+      process.exit(1);
+    }
+  },
+  withHoles ? () => true : undefined,
+);
+console.log(JSON.stringify(withHoles ? { graph, holes: dsl.__parcadTakeHoles() } : graph, null, 2));

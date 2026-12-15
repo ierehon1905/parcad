@@ -35,6 +35,8 @@ const TAGS: usize = 60;
 const UNLOCATED_TAGS: usize = 20;
 /// A board names a few anchors; a part that names one per screw in a loop, dozens.
 const ANCHORS: usize = 12;
+/// One entry per kind of hole and size; a coupon has a row of trials per kind.
+const HOLES: usize = 12;
 const TREATMENTS: usize = 16;
 const COLLISIONS: usize = 8;
 const UNEVEN_FINISH: usize = 6;
@@ -289,6 +291,19 @@ fn trim(reply: &mut Value, focus: &Focus, round: u32) {
         record.insert("off_surface".into(), json!(off));
         if let Some(body) = unlisted.iter().find_map(|a| a["body"].as_str()) {
             record.insert("ask".into(), json!(format!("evaluate_part with bodies: [\"{body}\"] lists the anchors on {body}")));
+        }
+        record
+    });
+
+    // A hole with a note first (not cut, cut at another size), then the most holes.
+    held_list(top, "holes", cap(HOLES, by_body(Tier::Feature)), |h| !focus.bodies.is_empty() && !h["bodies"].as_array().is_some_and(|b| b.iter().any(|b| focus.body(b.as_str().unwrap_or_default()))), |h| {
+        (h.get("note").is_none() as u8, -h["count"].as_f64().unwrap_or(0.0))
+    }, |unlisted| {
+        let names: Vec<&str> = unlisted.iter().map(|h| name(h, "hole")).collect();
+        let mut record = counted(&names, cap(NAMES, by_body(Tier::Feature)));
+        record.insert("noted".into(), json!(unlisted.iter().filter(|h| h.get("note").is_some()).count()));
+        if let Some(body) = unlisted.iter().find_map(|h| h["bodies"][0].as_str()) {
+            record.insert("ask".into(), json!(format!("evaluate_part with bodies: [\"{body}\"] lists the holes in {body}")));
         }
         record
     });
@@ -703,7 +718,7 @@ mod tests {
             &["between_bodies", "a"], &["between_bodies", "verdict"], &["between_bodies", "depth_mm"], &["between_bodies", "clearance_mm"],
             &["print_check", "bodies", "body"], &["print_check", "bodies", "unsupported_mm2"], &["print_check", "bodies", "overhangs"],
             &["print_check", "bodies", "bridges"], &["print_check", "failed", "pieces"], &["print_check", "flagged", "kind"],
-            &["tag_extents", "tag"], &["tags"], &["unlocated_tags"], &["anchors", "name"], &["anchors", "body"], &["anchors", "off_surface_mm"], &["treatments", "node"], &["treatments", "mixed_corners"], &["uneven_finish", "kind"], &["uneven_finish", "what"],
+            &["tag_extents", "tag"], &["tags"], &["unlocated_tags"], &["anchors", "name"], &["anchors", "body"], &["anchors", "off_surface_mm"], &["holes", "hole"], &["holes", "count"], &["holes", "note"], &["treatments", "node"], &["treatments", "mixed_corners"], &["uneven_finish", "kind"], &["uneven_finish", "what"],
             &["collisions", "feature"], &["collisions", "removed_mm3"], &["checks", "failed", "check"], &["checks", "motions", "verdict"],
             &["checks", "mechanism", "check"], &["mechanism", "joints", "knots"], &["views", "regions", "tag"], &["views", "regions", "pixels"],
         ] {
@@ -725,6 +740,25 @@ mod tests {
         assert_eq!(&names[..4], ["screw27", "screw17", "screw7", "screw20"]);
         assert_eq!(reply["anchors_unlisted"]["unlisted"], json!(30 - ANCHORS));
         assert_eq!(reply["anchors_unlisted"]["off_surface"], json!(0));
+    }
+
+    /// Holes past the cap are counted, how many of them have something to
+    /// say, and the call that lists a body's is named.
+    #[test]
+    fn holes_with_a_note_are_listed_first_and_the_rest_named() {
+        let hole = |i: usize| {
+            let mut hole = json!({ "hole": format!("M{i} normal"), "count": i, "drawn_mm": 3.4, "bodies": ["plate"] });
+            if i == 2 {
+                hole["note"] = json!("drawn and cuts no wall of the part");
+            }
+            hole
+        };
+        let mut reply = json!({ "holes": (2..20).map(hole).collect::<Vec<_>>() });
+        hold(&mut reply, &Focus::default());
+        assert_eq!((reply["holes"][0]["hole"].as_str(), reply["holes"].as_array().unwrap().len()), (Some("M2 normal"), HOLES));
+        let rest = &reply["holes_unlisted"];
+        assert_eq!((&rest["unlisted"], &rest["noted"]), (&json!(18 - HOLES), &json!(0)));
+        assert_eq!(rest["ask"], "evaluate_part with bodies: [\"plate\"] lists the holes in plate");
     }
 
     /// The body pairs a build measures exactly, and the bounds it settles

@@ -260,13 +260,13 @@ export function __parcadTreatmentSource<T>(source: SourceLocation, run: () => T)
  * never refuses a save.
  *
  * - `envelope` is `[x, y, z]` in mm, judged in the best of six orientations.
- * - `budgetCm3` is plastic in cm³; `printer` is a bed name from `BEDS`.
- * - `overhangFromBedDeg`: the angle from the bed the user's printer prints
+ * - `budgetCm3` is plastic in cm³; `printer` a bed name from `BEDS`.
+ * - `overhangFromBedDeg`: the angle from the bed their printer prints
  *   without support, 45 without it.
- * - `asymmetric`: the user's reason an unmirrored pair of holes is meant.
+ * - `asymmetric`: why an unmirrored pair of holes is meant.
  * - `material`: a name, or `{ name, strainAtYieldPct | strainAtBreakPct,
- *   source }` from its datasheet; press fits are judged against it.
- * - `holesPrintSmallerByMm` (on the diameter), `fitsTestPrinted: true`.
+ *   source }` for press fits; `fitsTestPrinted: true` settles them.
+ * - `holeFits`, `holesPrintSmallerByMm`, `drawHolesLarger`: see `holeDiameter`.
  * - All are the user's word, never written to clear a flag.
  *
  * @example
@@ -333,12 +333,102 @@ export function brief(declared: Brief): void {
   if (declared.fitsTestPrinted !== undefined && typeof declared.fitsTestPrinted !== "boolean") {
     throw new Error(`brief() fitsTestPrinted is true or false, the user's word; got ${describeArgument(declared.fitsTestPrinted)}`);
   }
+  checkHoleFits(declared.holeFits);
+  if (declared.drawHolesLarger !== undefined && typeof declared.drawHolesLarger !== "boolean") {
+    throw new Error(`brief() drawHolesLarger is true or false: true draws the hole helpers' holes larger by holesPrintSmallerByMm; got ${describeArgument(declared.drawHolesLarger)}`);
+  }
+  if (declared.drawHolesLarger && holes === undefined) {
+    throw new Error("brief() drawHolesLarger: true draws the hole helpers' holes larger by holesPrintSmallerByMm, which this brief does not state; state it, the user's number, or leave drawHolesLarger out");
+  }
   if (Object.keys(declared).length === 0) {
     throw new Error(
       `brief() was given nothing to judge the part against; its keys are ${list(BRIEF_KEYS)}, and envelope is the one that catches "that's too big"`,
     );
   }
-  declaredBrief = { ...declared };
+  // What the hole helpers read is spent in the script: the graph carries the
+  // diameters it came to, and stays one any host reads.
+  const { holeFits: _fits, drawHolesLarger: _larger, ...judged } = declared;
+  declaredBrief = Object.keys(judged).length ? judged : undefined;
+  const calibration = holeCalibrationOf(declared);
+  const frame = importing[importing.length - 1];
+  if (frame) frame.holes = calibration;
+  else briefHoles = calibration;
+  checkHolesSizedBy(calibration, frame);
+}
+
+/**
+ * The most a desktop printer was measured to take off a hole's diameter, mm
+ * (Popescu et al., Appl. Sci. 13(1):41, 2023, 0.47 at worst). A pilot is drawn
+ * wider than it prints: Bambu Lab draws 2.10 for an M2 screw in PLA.
+ */
+const MOST_SHRINK_MM = 0.5;
+
+/** The narrowest pilot in that table (Böllhoff 8705, EJOT PT), as a share of d: PE-LD and PP. */
+const SELF_TAP_LEAST_OF_D = 0.7;
+
+/** Refuses a `holeFits` that names no known hole, or a diameter that hole could not work at. */
+function checkHoleFits(fits: unknown): void {
+  if (fits === undefined) return;
+  const example = `holeFits: { "M2 self-tap": { diameter: 1.75, because: "coupon, PLA, 2026-12-14" } }`;
+  if (!isObject(fits) || Object.keys(fits).length === 0) {
+    throw new Error(`brief() ${example}: the diameter that worked on the user's printer for each kind of hole, by its name; got ${describeArgument(fits)}`);
+  }
+  const seen = new Map<string, string>();
+  for (const [key, entry] of Object.entries(fits)) {
+    let hole: ReturnType<typeof readHoleName>;
+    try {
+      hole = readHoleName(key);
+    } catch (e) {
+      throw new Error(`brief() holeFits: ${messageOf(e)}`);
+    }
+    const twice = seen.get(hole.name);
+    if (twice !== undefined) throw new Error(`brief() holeFits names the ${hole.name} hole twice, as "${twice}" and "${key}"; keep one`);
+    seen.set(hole.name, key);
+    if (typeof entry === "number") {
+      throw new Error(
+        `brief() holeFits["${key}"] is ${entry}, a number alone; give how it was found too, "${key}": { diameter: ${entry}, because: "coupon, 2026-12-14" }`,
+      );
+    }
+    if (!isObject(entry)) throw new Error(`brief() holeFits["${key}"] is { diameter, because }; got ${describeArgument(entry)}`);
+    const named = unknownKeys(entry, ["diameter", "because"], (k, value) =>
+      ["d", "dia", "size", "mm", "drawn"].includes(normalize(k)) ? spelled("diameter", value) : ["source", "why", "from", "note"].includes(normalize(k)) ? spelled("because", value) : undefined,
+    );
+    if (named) throw new Error(`brief() holeFits["${key}"] ${named}; it is { diameter, because }`);
+    const d = entry.diameter;
+    if (!(typeof d === "number" && d > 0 && Number.isFinite(d))) {
+      throw new Error(`brief() holeFits["${key}"].diameter is the diameter to draw in mm, above zero; got ${describeArgument(d)}`);
+    }
+    if (!(typeof entry.because === "string" && entry.because.trim())) {
+      throw new Error(`brief() holeFits["${key}"] needs because: how the user found ${d} works, "coupon, PLA, 2026-12-14"`);
+    }
+    const why = holeFitCannotWork(hole.thread, hole.kind, d);
+    if (why) throw new Error(`brief() holeFits["${key}"] is Ø${d}: ${why}`);
+  }
+}
+
+/** Why a drawn diameter cannot work for a kind of hole, or undefined when it can. */
+function holeFitCannotWork(thread: string, kind: HoleKind, d: number): string | undefined {
+  const size = sizeName(thread);
+  const screw = threadDiameter(thread);
+  const entry = fastener(thread);
+  switch (kind) {
+    case "close":
+    case "normal":
+    case "free":
+      return d <= screw ? `an ${size} screw is Ø${screw}, so it would not pass; a clearance is wider than the screw, ${standardHole(thread, kind).nominal} by ISO 273` : undefined;
+    case "tap":
+    case "self-tap": {
+      const least = nearestMicron(SELF_TAP_LEAST_OF_D * screw);
+      const widest = nearestMicron(screw + MOST_SHRINK_MM);
+      if (d > widest) return `over ${widest}, the Ø${screw} screw plus the most any printer was measured to take off a hole, so its thread would not bite; a pilot is narrower, ${standardHole(thread, kind).nominal} by ${standardHole(thread, kind).standard}`;
+      if (d < least) return `under ${least}, 0.7 × d, the narrowest pilot EJOT's table gives any plastic (PE-LD and PP); the screw may split the plastic`;
+      return undefined;
+    }
+    case "counterbore":
+      return d <= entry.head ? `an ${size} socket head is Ø${entry.head} (ISO 4762), so it would not go in` : undefined;
+    case "countersink":
+      return d <= screw ? `an ${size} screw is Ø${screw}, so the countersink would be narrower than its shank` : undefined;
+  }
 }
 
 function checkMaterial(material: unknown): void {
@@ -431,10 +521,23 @@ export interface Brief {
   /**
    * How much smaller than drawn the user's printer makes a hole, on the
    * diameter, mm; negative when larger. Their word, from a coupon or slicer.
+   * Press fits are judged with it; it draws nothing larger by itself.
    */
   holesPrintSmallerByMm?: number;
+  /**
+   * Draw the hole helpers' holes larger by `holesPrintSmallerByMm`, except
+   * the ones `holeFits` gives a tested diameter. Leave it out of a part that
+   * already adds the number by hand.
+   */
+  drawHolesLarger?: boolean;
   /** The user's word that a test print has settled the press fits. */
   fitsTestPrinted?: boolean;
+  /**
+   * The diameter that worked on the user's printer for a kind of hole, by its
+   * name ("M2 self-tap", "M3 counterbore"), with how it was found. Every hole
+   * helper sizing that hole draws it as it is, with nothing added.
+   */
+  holeFits?: Record<string, HoleFitEntry>;
   /**
    * The angle from the bed the user's printer prints without support,
    * degrees: 0 a flat ceiling, 90 a vertical wall; a face under it is
@@ -458,6 +561,8 @@ const BRIEF_KEYS = [
   "overhangFromBedDeg",
   "asymmetric",
   "holesPrintSmallerByMm",
+  "drawHolesLarger",
+  "holeFits",
   "fitsTestPrinted",
 ];
 /** What a stated `material` takes; `MATERIAL_RULE` in `parcad-core`'s brief.rs says the same. */
@@ -499,6 +604,12 @@ const BRIEF_SYNONYMS: Record<string, string> = {
   holeshrink: "holesPrintSmallerByMm",
   holeundersize: "holesPrintSmallerByMm",
   holesundersize: "holesPrintSmallerByMm",
+  drawlarger: "drawHolesLarger",
+  compensateholes: "drawHolesLarger",
+  holefit: "holeFits",
+  holesizes: "holeFits",
+  testedholes: "holeFits",
+  holecalibration: "holeFits",
   fitstested: "fitsTestPrinted",
   testprinted: "fitsTestPrinted",
 };
@@ -571,6 +682,7 @@ export function __parcadTakeNotes(): { values: { label: string; value: number | 
   loadedFiles = new Map();
   filesRunning = [];
   fileSources = new Map();
+  forgetHoles();
   return taken;
 }
 
@@ -627,7 +739,15 @@ interface ImportFrame {
   name: string;
   given: Record<string, unknown>;
   declared: boolean;
+  /** Which import of the session this is: two of one part are two. */
+  run: number;
+  /** What this part's own brief says of holes, once it has been called. */
+  holes?: HoleCalibration;
+  /** The same, from a first run of this import that stopped at it. */
+  seededHoles?: HoleCalibration;
 }
+
+let importRuns = 0;
 
 let importing: ImportFrame[] = [];
 /** The stack at the outermost `importPart` call: what every shape made inside it reports as where it was made. */
@@ -721,8 +841,11 @@ function article(kind: string): string {
  *     return box(40, 20, 4).union(spacer.at(0, 0, 8));
  *
  * @remarks
- * The imported part's `brief` stays its own, its notes arrive labelled with
- * its name, and everything it makes reports the `importPart` line as where it
+ * The imported part's `brief` stays its own: it is not judged here, and its
+ * holes are drawn by it as when it is built alone. One printer prints the
+ * assembly, so the importer's `holeFits` wins for a hole both state, and the
+ * importer's `drawHolesLarger` for one neither gives a tested diameter. Its
+ * notes arrive labelled with its name, and everything it makes reports the `importPart` line as where it
  * was made, so an error or a treatment hover points into the importer.
  */
 export function importPart(name: string, params: Record<string, unknown> = {}): ImportedPart {
@@ -757,14 +880,32 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
   const [label] = __parcadLabelledPartKeys(source);
   if (label) throw new Error(`${name}: ${label.message}`);
 
-  const frame: ImportFrame = { name, given: params, declared: false };
+  const frame: ImportFrame = { name, given: params, declared: false, run: ++importRuns };
+  const before = { notes: notes.length, notesChars, notesDropped, asked: holesAsked.length, primitives: roundPrimitives.length };
   const outerBrief = declaredBrief;
   const outerCallStack = importCallStack;
   importCallStack ??= new Error().stack;
   importing.push(frame);
   let result: unknown;
+  const run = () => fn(...names.map((n) => api[n]));
   try {
-    result = fn(...names.map((n) => api[n]));
+    try {
+      result = run();
+    } catch (e) {
+      if (!(e instanceof HolesSizedEarly) || e.frame !== frame) throw e;
+      // Its brief came after holes it sizes: run the import again with it, as if the first had not been.
+      notes.length = before.notes;
+      ({ notesChars, notesDropped } = before);
+      holesAsked.length = before.asked;
+      for (const [key, index] of holesAskedAt) if (index >= before.asked) holesAskedAt.delete(key);
+      for (const [key, sized] of sizings) if (sized.frames.includes(frame)) sizings.delete(key);
+      roundPrimitives.length = before.primitives;
+      for (const key of [...loadedFiles.keys()]) if (key.startsWith(fileKey(name, ""))) loadedFiles.delete(key);
+      importing.length = importing.indexOf(frame) + 1;
+      filesRunning = [];
+      Object.assign(frame, { declared: false, holes: undefined, seededHoles: e.calibration });
+      result = run();
+    }
   } catch (e) {
     // A refusal of this call is the importer's line; deeper ones arrive here
     // already plain, as a line of this part.
@@ -2655,6 +2796,20 @@ export class Shape {
     return this.name;
   }
 
+  /** Which of the run's cylinders and cones this is, in the order they were drawn. */
+  private round?: number;
+
+  /** @internal Number a cylinder or cone; static, so a script never sees it on a shape. */
+  static roundAs(shape: Shape, index: number): Shape {
+    shape.round = index;
+    return shape;
+  }
+
+  /** @internal */
+  get roundIndex(): number | undefined {
+    return this.round;
+  }
+
   /** What `tag`, `reference`, `printedUp`, `made`, `bought`, `material` and `anchor` set in place, carried to a shape that replaces this one. */
   private static carryMarks(from: Shape, to: Shape): Shape {
     to.name = from.name;
@@ -3879,7 +4034,7 @@ export function sphere(r: number): Shape {
  */
 export function cylinder(r: number, h: number): Shape {
   requireSizes("cylinder", "cylinder takes a radius and a full height in mm, both above zero: cylinder(r, h)", [r, h], "above zero");
-  return Shape.withFaces(new Shape(() => ({ op: "cylinder", r, h }), []), "cylinder", capFaces(r, r, h), capHull(r, r, h));
+  return roundPrimitive(Shape.withFaces(new Shape(() => ({ op: "cylinder", r, h }), []), "cylinder", capFaces(r, r, h), capHull(r, r, h)), r);
 }
 
 /**
@@ -4601,7 +4756,7 @@ export function cone(r1: number, r2: number, h: number): Shape {
   if (r1 > 0) section.push([r1, -h / 2]);
   if (r2 > 0) section.push([r2, h / 2]);
   section.push([0, h / 2]);
-  return Shape.withFaces(revolve(section), "cone", capFaces(r1, r2, h), capHull(r1, r2, h));
+  return roundPrimitive(Shape.withFaces(revolve(section), "cone", capFaces(r1, r2, h), capHull(r1, r2, h)), ...[r1, r2].filter((r) => r > 0));
 }
 
 /**
@@ -4615,7 +4770,8 @@ export function cone(r1: number, r2: number, h: number): Shape {
 export function countersink(head: number | string, includedAngle = 90): Shape {
   // A thread designation looks the size up rather than making the caller carry
   // it: `countersink("M5")` is the same call with the number it stands for.
-  const headDia = typeof head === "string" ? fastener(head).csink : head;
+  const sized = typeof head === "string" ? sizeHole(head, "countersink") : undefined;
+  const headDia = sized ? sized.drawn : (head as number);
   if (headDia <= 0) throw new Error("countersink head diameter must be positive");
   if (includedAngle <= 0 || includedAngle >= 180) {
     throw new Error("countersink included angle must be between 0 and 180 degrees");
@@ -4634,7 +4790,9 @@ export function countersink(head: number | string, includedAngle = 90): Shape {
   // The section at z = 0 still has radius r, so the visible countersink is the
   // size the drawing calls for.
   const over = 0.5;
-  return cone(0, r + over * slope, depth + over).at(0, 0, over - (depth + over) / 2);
+  const cutter = cone(0, r + over * slope, depth + over);
+  if (sized) drawnAsHole(cutter, askHole(sized, { asNumber: false, check: { thread: head as string, kind: "countersink", sideways: false } }));
+  return cutter.at(0, 0, over - (depth + over) / 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -4681,34 +4839,558 @@ function fastener(thread: string) {
   return entry;
 }
 
-/** Drill diameter for a coarse-pitch tapped hole: `tapDrill("M6")` is 5.0. */
-export function tapDrill(thread: string): number {
-  return fastener(thread).tap;
+/** The nominal diameter of a size: `"M2.5"` is 2.5. */
+function threadDiameter(thread: string): number {
+  return Number(thread.trim().toUpperCase().replace("M", "").replace("_", "."));
 }
 
-/** Clearance hole diameter, ISO 273: `clearance("M6")` is 6.6, close fit 6.4. */
+/** A size as a hole's name writes it: `"m2_5"` is `"M2.5"`. */
+function sizeName(thread: string): string {
+  return thread.trim().toUpperCase().replace("_", ".");
+}
+
+/** A length to the nearest micron, so 2.6 + 0.1 draws 2.7 and not 2.7000000000000002. */
+function nearestMicron(mm: number): number {
+  return Math.round(mm * 1e6) / 1e6;
+}
+
+/**
+ * What a hole helper sizes a hole for: a clearance a screw passes through
+ * (`"close"`, `"normal"`, `"free"`, ISO 273), a drill for a tap (`"tap"`), or
+ * a pilot a thread-forming screw cuts its own thread in (`"self-tap"`).
+ */
+export type HoleFit = Fit | "tap" | "self-tap";
+
+/** Every kind of hole the helpers size: a fit, or the recess a screw's head sits in. */
+export type HoleKind = HoleFit | "counterbore" | "countersink";
+
+const HOLE_FITS: HoleFit[] = ["close", "normal", "free", "tap", "self-tap"];
+const HOLE_KINDS: HoleKind[] = [...HOLE_FITS, "counterbore", "countersink"];
+
+/**
+ * A thread-forming screw's pilot as a share of its diameter, for ABS, ABS/PC
+ * and PS: "Design recommendations for EJOT PT screws", hole diameter d_b, in
+ * Böllhoff's catalogue 8705, "Self-tapping fasteners". No table read covers
+ * PLA or PETG.
+ */
+const SELF_TAP_OF_D = 0.8;
+
+/**
+ * The sizes whose counterbore, the head plus 1 mm, is also DIN 974-1's, as two
+ * fastener suppliers' charts reproduce that paid standard (Premsa, Noramark).
+ * It gives M2 4.4, M5 10, M8 15 and M10 18 where this gives 4.8, 9.5, 14 and 17.
+ */
+const DIN_974 = ["M2.5", "M3", "M4", "M6"];
+
+/** The standard's diameter for a kind of hole of a size, and the standard it is from. */
+function standardHole(thread: string, kind: HoleKind): { nominal: number; standard: string } {
+  const entry = fastener(thread);
+  switch (kind) {
+    case "close":
+      return { nominal: entry.close, standard: "ISO 273 fine" };
+    case "normal":
+      return { nominal: entry.normal, standard: "ISO 273 medium" };
+    case "free":
+      return { nominal: entry.free, standard: "ISO 273 coarse" };
+    case "tap":
+      return { nominal: entry.tap, standard: "tap drill, d − pitch" };
+    case "self-tap":
+      return { nominal: nearestMicron(SELF_TAP_OF_D * threadDiameter(thread)), standard: "EJOT PT for ABS, 0.8 × d" };
+    case "counterbore":
+      return { nominal: entry.head + 1, standard: DIN_974.includes(sizeName(thread)) ? "ISO 4762 head + 1, as DIN 974-1" : "ISO 4762 head + 1" };
+    case "countersink":
+      return { nominal: entry.csink, standard: "ISO 10642 head" };
+  }
+}
+
+/** A tested diameter for one kind of hole on the user's printer, for `brief({ holeFits })`. */
+export interface HoleFitEntry {
+  /** The diameter to draw, mm: the one that worked on the user's printer. */
+  diameter: number;
+  /** How it was found, in the user's words: "coupon, PLA, 0.2 mm layers, 2026-12-14". */
+  because: string;
+}
+
+/** What one part's brief says its printer does to holes. */
+interface HoleCalibration {
+  /** Added to every hole without a tested diameter: `holesPrintSmallerByMm`, where `drawHolesLarger` asks for it. */
+  largerByMm?: number;
+  /** By hole name, "M2 self-tap". */
+  fits: Record<string, HoleFitEntry>;
+}
+
+/** Where a sized hole's diameter came from. */
+type HoleFrom = "holeFits" | "holesPrintSmallerByMm" | "uncalibrated" | "written" | "coupon";
+
+/** One hole a helper sized: what it is, the standard's size for it, and what is drawn. */
+interface HoleSize {
+  /** "M2 self-tap". */
+  hole: string;
+  nominal: number;
+  standard: string;
+  drawn: number;
+  from: HoleFrom;
+  because?: string;
+  /** A brief gives this hole a tested diameter of its own for lying on its side. */
+  sidewaysFit?: true;
+}
+
+/** A hole's name: its size and kind, and "sideways" for one whose axis lies on the bed. */
+function holeName(thread: string, kind: HoleKind, sideways = false): string {
+  return `${sizeName(thread)} ${kind}${sideways ? " sideways" : ""}`;
+}
+
+/** The first brief of `frames` to state this hole, outermost first: one printer prints an assembly, so the importer's word wins over a part's own. */
+function testedFit(hole: string, calibrations: HoleCalibration[]): HoleFitEntry | undefined {
+  return calibrations.find((c) => Object.prototype.hasOwnProperty.call(c.fits, hole))?.fits[hole];
+}
+
+/**
+ * A hole sized for the printer the briefs describe: its tested diameter, else
+ * the standard's plus the shrink a brief asks to draw, else the standard's. A
+ * sideways hole with no tested diameter of its own takes the upright one's.
+ */
+function sizeHole(thread: string, kind: HoleKind, sideways = false, frames: ImportFrame[] = importing): HoleSize {
+  const { nominal, standard } = standardHole(thread, kind);
+  const hole = holeName(thread, kind, sideways);
+  const calibrations = [briefHoles ?? seededHoles, ...frames.map((frame) => frame.holes ?? frame.seededHoles)].filter((c) => c !== undefined);
+  const tested = testedFit(hole, calibrations) ?? testedFit(holeName(thread, kind), calibrations);
+  const own = testedFit(holeName(thread, kind, true), calibrations) && { sidewaysFit: true as const };
+  if (tested) return { hole, nominal, standard, drawn: tested.diameter, from: "holeFits", because: tested.because, ...own };
+  const larger = calibrations.find((c) => c.largerByMm !== undefined)?.largerByMm;
+  if (larger !== undefined) return { hole, nominal, standard, drawn: nearestMicron(nominal + larger), from: "holesPrintSmallerByMm", ...own };
+  return { hole, nominal, standard, drawn: nominal, from: "uncalibrated", ...own };
+}
+
+/** A hole this run sized, once per name, size and source. */
+interface HoleAsked extends HoleSize {
+  /** A number helper returned it, so what is drawn at it has to be found. */
+  asNumber: boolean;
+  /** Where it was first asked for, "bodies/key.js:66", when the runner can say. */
+  at?: string;
+}
+
+/** A cylinder or cone the script drew: every hole a cut can make from a size. */
+interface RoundPrimitive {
+  radii: number[];
+  /** The hole it was drawn as, by index into {@link holesAsked}, when a helper drew it. */
+  ask?: number;
+  /** Its node in the graph, once built. */
+  node?: number;
+}
+
+/** One sizing to check against the briefs the run ends with. */
+interface Sizing {
+  thread: string;
+  kind: HoleKind;
+  sideways: boolean;
+  drawn: number;
+  frames: ImportFrame[];
+  hole: string;
+  at?: string;
+}
+
+/** The holes this run's helpers sized. */
+let holesAsked: HoleAsked[] = [];
+let holesAskedAt = new Map<string, number>();
+let sizings = new Map<string, Sizing>();
+let roundPrimitives: RoundPrimitive[] = [];
+/** What the top-level part's brief says of holes, once it has been called. */
+let briefHoles: HoleCalibration | undefined;
+/** The brief a first run of this part stopped at, for the holes it sizes before its brief is reached. */
+let seededHoles: HoleCalibration | undefined;
+/** Set while a run only traces which primitives take which helper's number. */
+let tracingHoles = false;
+/** The holes of the last graph built, for `__parcadTakeHoles`. */
+let builtHoles: SizedHole[] = [];
+
+function forgetHoles(): void {
+  holesAsked = [];
+  holesAskedAt = new Map();
+  sizings = new Map();
+  roundPrimitives = [];
+  briefHoles = undefined;
+}
+
+/** A brief's hole keys, as the helpers read them. */
+function holeCalibrationOf(declared: Brief): HoleCalibration {
+  const fits: Record<string, HoleFitEntry> = {};
+  for (const [key, entry] of Object.entries(declared.holeFits ?? {})) fits[readHoleName(key).name] = entry;
+  return { ...(declared.drawHolesLarger && { largerByMm: declared.holesPrintSmallerByMm }), fits };
+}
+
+/** Record a sized hole and return its index. */
+function askHole(size: HoleSize, how: { asNumber: boolean; check?: { thread: string; kind: HoleKind; sideways: boolean } }): number {
+  const key = [size.hole, size.drawn, size.from, size.because ?? ""].join("\0");
+  let index = holesAskedAt.get(key);
+  if (index === undefined) {
+    index = holesAsked.push({ ...size, asNumber: false, ...atLine(new Error().stack) }) - 1;
+    holesAskedAt.set(key, index);
+  }
+  holesAsked[index].asNumber ||= how.asNumber;
+  if (how.check) {
+    const frames = [...importing];
+    const where = `${key}\0${frames.map((frame) => frame.run).join(",")}`;
+    if (!sizings.has(where)) sizings.set(where, { ...how.check, drawn: size.drawn, hole: size.hole, at: holesAsked[index].at, frames });
+  }
+  return index;
+}
+
+/**
+ * What a number helper returns for a hole: its diameter, and in a tracing run
+ * that plus a signature of the hole's own, a millionth of a millimetre or
+ * two, which arithmetic on the number carries into the primitive it ends in.
+ * The multiples of the golden ratio keep a sum of two from passing for a third.
+ */
+function holeNumber(ask: number): number {
+  return holesAsked[ask].drawn + (tracingHoles ? holeSignature(ask) : 0);
+}
+
+function holeSignature(ask: number): number {
+  return 1e-6 * (1 + (((ask + 1) * 0.6180339887498949) % 1));
+}
+
+/** The innermost line of the script's own project in `stack`, as "file:line". */
+function atLine(stack: string | undefined): { at?: string } {
+  const frame = __parcadFrames(stack).find((f) => f.part === undefined);
+  return frame ? { at: `${frame.file}:${frame.line}` } : {};
+}
+
+/** Note a cylinder or cone, in the order the script draws them. */
+function roundPrimitive(shape: Shape, ...radii: number[]): Shape {
+  return Shape.roundAs(shape, roundPrimitives.push({ radii }) - 1);
+}
+
+/** Mark a cutter a helper drew as the hole it is. */
+function drawnAsHole(cutter: Shape, ask: number): Shape {
+  const index = cutter.roundIndex;
+  if (index !== undefined) roundPrimitives[index].ask = ask;
+  return cutter;
+}
+
+/**
+ * A brief that says how holes are drawn for this printer, reached after a
+ * helper sized a hole without it. A runner that catches it runs the part
+ * again with that brief from the start; one that does not reports the message.
+ */
+class HolesSizedEarly extends Error {
+  constructor(
+    readonly calibration: HoleCalibration,
+    /** The import whose own brief it is; undefined for the part's. */
+    readonly frame: ImportFrame | undefined,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Ends a tracing run where it would start to build. */
+class HolesTraced extends Error {}
+
+/**
+ * Stop at a brief that would size a hole already asked for another way.
+ * Stopping here and not at the end of the run is what makes the second run
+ * cheap: in a project of several files only its constants have run so far.
+ */
+function checkHolesSizedBy(calibration: HoleCalibration, frame: ImportFrame | undefined): void {
+  for (const sized of sizings.values()) {
+    const now = sizeHole(sized.thread, sized.kind, sized.sideways, sized.frames);
+    if (now.drawn === sized.drawn) continue;
+    const message =
+      `brief() says how holes are drawn for this printer, and the ${sized.hole} hole${sized.at ? ` at ${sized.at}` : ""} was sized before the brief was reached: ` +
+      `Ø${sized.drawn} where the brief says Ø${now.drawn}. Call brief() before the first hole helper; in a project of several files, ` +
+      `in the first file part.js imports`;
+    const seeded = frame ? frame.seededHoles : seededHoles;
+    if (seeded === undefined) throw new HolesSizedEarly(calibration, frame, message);
+    throw new Error(`${message}. Run again with that brief from its first line it was still sized differently: does the brief read a hole's size?`);
+  }
+}
+
+/**
+ * @internal Run a part and build it, and find what its number helpers' holes
+ * were drawn by. A brief reached after holes it sizes (in part.js below its
+ * imports, say) runs the part again with that brief from its first line.
+ *
+ * A number cannot say which call returned it, and sizes collide (an M2
+ * clearance and an M3 pilot are both 2.4), so `trace` runs the script once
+ * more with every helper's number carrying a signature, and reads the
+ * signatures off the radii. That run builds nothing and is thrown away.
+ */
+export function __parcadRunPart<T>(attempt: () => T, trace?: () => boolean): T {
+  seededHoles = undefined;
+  tracingHoles = false;
+  builtHoles = [];
+  try {
+    let result: T;
+    try {
+      result = attempt();
+    } catch (e) {
+      if (!(e instanceof HolesSizedEarly)) throw e;
+      seededHoles = e.calibration;
+      result = attempt();
+    }
+    if (trace) builtHoles = sizedHoles(holesAsked.some((asked) => asked.asNumber) && trace() ? tracedPrimitives(attempt) : undefined);
+    return result;
+  } finally {
+    seededHoles = undefined;
+    tracingHoles = false;
+  }
+}
+
+/** @internal Whether `error` is one `__parcadRunPart` answers by running the part again: a runner lets it through. */
+export function __parcadRunsAgain(error: unknown): boolean {
+  return error instanceof HolesTraced || (error instanceof HolesSizedEarly && error.frame === undefined && seededHoles === undefined);
+}
+
+/** @internal The holes the part `__parcadRunPart` ran sized, with the primitives drawn at each: for the reply, beside the graph and never in it. */
+export function __parcadTakeHoles(): SizedHole[] {
+  const taken = builtHoles;
+  builtHoles = [];
+  return taken;
+}
+
+/** The radii of a run with signed numbers, primitive by primitive; undefined when it did not draw what the real run drew. */
+function tracedPrimitives(attempt: () => unknown): number[][] | undefined {
+  const real = { notes, notesChars, notesDropped, declaredBrief, loadedFiles, filesRunning, fileSources, topLevelDeclared, holesAsked, holesAskedAt, sizings, roundPrimitives, briefHoles };
+  tracingHoles = true;
+  try {
+    attempt();
+  } catch {
+    // A traced run ends at build; one that failed on its signed numbers is caught below by what it drew.
+  }
+  const traced = { asked: holesAsked, primitives: roundPrimitives };
+  ({ notes, notesChars, notesDropped, declaredBrief, loadedFiles, filesRunning, fileSources, topLevelDeclared, holesAsked, holesAskedAt, sizings, roundPrimitives, briefHoles } = real);
+  importing = [];
+  importCallStack = undefined;
+  tracingHoles = false;
+  const same =
+    traced.asked.length === holesAsked.length &&
+    traced.asked.every((asked, i) => asked.hole === holesAsked[i].hole && asked.drawn === holesAsked[i].drawn) &&
+    traced.primitives.length === roundPrimitives.length &&
+    traced.primitives.every((p, i) => p.radii.length === roundPrimitives[i].radii.length && p.radii.every((r, k) => Math.abs(r - roundPrimitives[i].radii[k]) < 1e-4));
+  return same ? traced.primitives.map((p) => p.radii) : undefined;
+}
+
+/**
+ * Each sized hole with the primitives drawn at it. With the radii of a traced
+ * run a primitive is the hole's whose signature it carries, whatever the
+ * script added to the number; without them it is the one of its size, or
+ * "M2 normal or M3 self-tap" where several are.
+ */
+function sizedHoles(traced: number[][] | undefined): SizedHole[] {
+  const drawn = new Map<string, { asks: number[]; nodes: number[]; radiusNodes: number[] }>();
+  const entry = (asks: number[]) => {
+    const key = asks.join(",");
+    const known = drawn.get(key);
+    if (known) return known;
+    const made = { asks, nodes: [], radiusNodes: [] };
+    drawn.set(key, made);
+    return made;
+  };
+  holesAsked.forEach((_, ask) => entry([ask]));
+  const numbers = holesAsked.map((asked, ask) => ({ asked, ask })).filter(({ asked }) => asked.asNumber);
+  roundPrimitives.forEach((primitive, i) => {
+    if (primitive.node === undefined) return;
+    if (primitive.ask !== undefined) {
+      entry([primitive.ask]).nodes.push(primitive.node);
+      return;
+    }
+    const matching = (as: 1 | 2) =>
+      numbers.filter(({ asked, ask }) =>
+        primitive.radii.some((r, k) =>
+          traced ? Math.abs(as * (traced[i][k] - r) - holeSignature(ask)) < 1e-11 : nearestMicron(as * r) === asked.drawn,
+        ),
+      );
+    const asDiameter = matching(2);
+    const asRadius = asDiameter.length ? [] : matching(1);
+    // A cone can be two holes at once, its recess's and its screw's; a cylinder one.
+    const groups = traced || primitive.radii.length > 1 ? asDiameter.map(({ ask }) => [ask]) : asDiameter.length ? [asDiameter.map(({ ask }) => ask)] : [];
+    for (const asks of groups) entry(asks).nodes.push(primitive.node);
+    for (const { ask } of asRadius) entry([ask]).radiusNodes.push(primitive.node);
+  });
+  const shared = new Set([...drawn.values()].filter((e) => e.asks.length > 1).flatMap((e) => e.asks));
+  return [...drawn.values()]
+    .filter((e) => e.asks.length > 1 || e.nodes.length || !shared.has(e.asks[0]))
+    .map(({ asks, nodes, radiusNodes }) => {
+      const all = asks.map((ask) => holesAsked[ask]);
+      const [first] = all;
+      return {
+        hole: all.map((asked) => asked.hole).join(" or "),
+        nominal_mm: first.nominal,
+        standard: [...new Set(all.map((asked) => asked.standard))].join(" or "),
+        drawn_mm: first.drawn,
+        from: first.from,
+        ...(first.because !== undefined && { because: first.because }),
+        ...(first.sidewaysFit && { sideways_fit: true }),
+        ...(nodes.length && { nodes }),
+        ...(radiusNodes.length && { radius_nodes: radiusNodes }),
+        ...(first.at !== undefined && { at: first.at }),
+      };
+    });
+}
+
+/** @internal A sized hole as a runner hands it to the host: `SizedHole` in `parcad-evaluation`. */
+export interface SizedHole {
+  hole: string;
+  nominal_mm: number;
+  standard: string;
+  drawn_mm: number;
+  from: HoleFrom;
+  because?: string;
+  /** The brief gives this hole a tested diameter of its own for lying on its side. */
+  sideways_fit?: boolean;
+  /** The primitives drawn for this hole, by index into the graph's nodes. */
+  nodes?: number[];
+  /** The primitives whose radius is this hole's diameter: a diameter passed as a radius. */
+  radius_nodes?: number[];
+  at?: string;
+}
+
+/** A size and kind of hole as a person writes it, `"M2 self-tap"`, read into its parts; refuses what names no known one. */
+function readHoleName(written: string): { name: string; thread: string; kind: HoleKind; sideways: boolean } {
+  const match = typeof written === "string" ? /^\s*(m\d+(?:[._]\d+)?)\s+(\S.*?)\s*$/i.exec(written) : null;
+  const kinds = list(HOLE_KINDS.map((k) => `"${k}"`));
+  if (!match) {
+    throw new Error(
+      `a hole is named by its size and kind, "M2 self-tap" or "M3 counterbore", the kind one of ${kinds}, and "sideways" after it for a hole whose axis lies on the bed; got ${describeArgument(written)}`,
+    );
+  }
+  const thread = match[1];
+  fastener(thread);
+  const words = match[2].split(/\s+/);
+  const last = normalize(words[words.length - 1]);
+  const side = words.length > 1 && ["sideways", "horizontal", "vertical"].includes(last) ? last : undefined;
+  if (side) words.pop();
+  const asked = normalize(words.join(""));
+  const kind = HOLE_KINDS.find((k) => normalize(k) === asked);
+  if (!kind) {
+    const near = byNearness(asked, HOLE_KINDS.map(normalize))[0];
+    const meant = HOLE_KINDS.find((k) => normalize(k) === near);
+    throw new Error(
+      `"${written}" names no kind of hole${meant ? `; did you mean "${sizeName(thread)} ${meant}"?` : "."} A hole's kind is one of ${kinds}, with "sideways" after it for a hole whose axis lies on the bed`,
+    );
+  }
+  if (side === "horizontal" || side === "vertical") {
+    throw new Error(`"${written}": ${readBothWays(side)}; write "${holeName(thread, kind, true)}" for a hole lying on its side, its axis along the bed, and "${holeName(thread, kind)}" for an upright one`);
+  }
+  return { name: holeName(thread, kind, side !== undefined), thread, kind, sideways: side !== undefined };
+}
+
+/** Why a hole is never called horizontal or vertical here. */
+function readBothWays(word: string): string {
+  return `"${word}" is read both ways, as the hole's axis and, by Bambu Lab, as its opening`;
+}
+
+/** Refuse an option that says which way a hole lies in a word that is read both ways; hint at `sideways` for any other that means it. */
+function sidewaysHint(who: string): (key: string) => string | undefined {
+  return (key) => {
+    const word = normalize(key);
+    if (word === "horizontal" || word === "vertical") {
+      throw new Error(`${who} has no ${word} option: ${readBothWays(word)}; write sideways: true for a hole lying on its side, its axis along the bed, and leave it out for an upright one`);
+    }
+    return ["onside", "lying", "onitsside"].includes(word) ? "sideways: true" : undefined;
+  };
+}
+
+/** A `sideways` option as a helper takes it: true for a hole whose axis lies on the bed as it prints. */
+function readSideways(options: unknown, who: string, example: string): boolean {
+  if (options === undefined) return false;
+  if (!isObject(options)) throw new Error(`${who}'s options are an object, ${example}; got ${describeArgument(options)}`);
+  const named = unknownKeys(options, ["sideways"], sidewaysHint(who));
+  if (named) throw new Error(`${who}'s options ${named}; it takes sideways, ${example}`);
+  if (options.sideways !== undefined && typeof options.sideways !== "boolean") {
+    throw new Error(`${who}'s sideways is true or false: true for a hole whose axis lies on the bed as it prints; got ${describeArgument(options.sideways)}`);
+  }
+  return options.sideways === true;
+}
+
+/** A kind of hole as a helper takes it, or the refusal naming the ones there are. */
+function readFit<K extends HoleKind>(fit: unknown, who: string, fits: readonly K[]): K {
+  const known = fits.find((f) => typeof fit === "string" && normalize(f) === normalize(fit));
+  if (known) return known;
+  const other = HOLE_KINDS.find((f) => typeof fit === "string" && normalize(f) === normalize(fit));
+  if (other === "self-tap") throw new Error(`${who} sizes a hole a screw passes through; a self-tapping screw's pilot is holeDiameter("M3", "self-tap")`);
+  if (other === "tap") throw new Error(`${who} sizes a hole a screw passes through; a drill for a tap is tapDrill("M3")`);
+  if (other) throw new Error(`${who} cuts a screw's hole; the head's ${other} is ${other === "counterbore" ? 'counterbore("M3")' : 'countersink("M3")'}, its diameter holeDiameter("M3", "${other}")`);
+  throw new Error(`${who}'s fit is one of ${list(fits.map((f) => `"${f}"`))}; got ${describeArgument(fit)}`);
+}
+
+/**
+ * The diameter for a hole of a named size and kind, sized for the user's
+ * printer when the part's `brief` says how it makes holes.
+ *
+ * - `kind`: `"close"`, `"normal"` (the default) or `"free"` clearance (ISO
+ *   273), `"tap"` (a drill for a tap), `"self-tap"` (a thread-forming
+ *   screw's pilot, EJOT's 0.8 × d), or the head's `"counterbore"` or
+ *   `"countersink"`.
+ * - `brief({ holeFits: { "M2 self-tap": { diameter, because } } })` draws
+ *   that tested diameter; `drawHolesLarger: true` adds
+ *   `holesPrintSmallerByMm` to the rest. The reply's `holes` measures each.
+ * - It is a diameter: `cylinder(holeDiameter("M2", "self-tap") / 2, 6)`.
+ *
+ * @example
+ *     brief({ holesPrintSmallerByMm: 0.1, drawHolesLarger: true });
+ *     const pilot = holeDiameter("M2", "self-tap");   // 1.6 + 0.1
+ *     return box(20, 20, 6).cut(cylinder(pilot / 2, 8).at(0, 0, 4));
+ */
+export function holeDiameter(thread: string, kind: HoleKind = "normal", options?: { sideways?: boolean }): number {
+  const asked = readFit(kind, "holeDiameter()", HOLE_KINDS);
+  const sideways = readSideways(options, "holeDiameter()", `holeDiameter("M2", "self-tap", { sideways: true })`);
+  const size = sizeHole(thread, asked, sideways);
+  return holeNumber(askHole(size, { asNumber: true, check: { thread, kind: asked, sideways } }));
+}
+
+/** Drill diameter for a coarse-pitch tapped hole, sized for the printer as {@link holeDiameter} is: `tapDrill("M6")` is 5.0 uncalibrated. */
+export function tapDrill(thread: string): number {
+  return holeDiameter(thread, "tap");
+}
+
+/** Clearance hole diameter, ISO 273, sized for the printer as {@link holeDiameter} is: `clearance("M6")` is 6.6 uncalibrated, close fit 6.4. */
 export function clearance(thread: string, fit: Fit = "normal"): number {
-  return fastener(thread)[fit];
+  return holeDiameter(thread, readFit(fit, "clearance()", ["close", "normal", "free"]));
 }
 
 /**
  * Counterbore for a socket head cap screw: the diameter to bore and how deep.
  *
- * The bore is the head diameter plus 1 mm of drill clearance, and the depth is
- * the head height, which for these screws is the thread diameter itself.
+ * The bore is the head diameter plus 1 mm of drill clearance, sized for the
+ * printer as {@link holeDiameter} is; the depth is the head height, which
+ * for these screws is the thread diameter itself, and is never calibrated.
  */
-export function counterbore(thread: string): { diameter: number; depth: number } {
-  const entry = fastener(thread);
-  const nominal = Number(thread.trim().toUpperCase().replace("M", "").replace("_", "."));
-  return { diameter: entry.head + 1, depth: nominal };
+export function counterbore(thread: string, options?: { sideways?: boolean }): { diameter: number; depth: number } {
+  const sideways = readSideways(options, "counterbore()", `counterbore("M3", { sideways: true })`);
+  const size = sizeHole(thread, "counterbore", sideways);
+  const ask = askHole(size, { asNumber: true, check: { thread, kind: "counterbore", sideways } });
+  return { diameter: holeNumber(ask), depth: threadDiameter(thread) };
 }
+
+/** What {@link holeFor} takes besides the size and depth. */
+export interface HoleOptions {
+  /** What the hole is for, `"normal"` without it: see {@link HoleFit}. */
+  fit?: HoleFit;
+  /** The same as `fit: "tap"`. */
+  tapped?: boolean;
+  /** Also clears the far face. */
+  through?: boolean;
+  /** A hole whose axis lies on the bed as its body prints: sized by the brief's sideways entry when it has one. */
+  sideways?: boolean;
+  /** A diameter written out for this one hole, mm, with `because`; the brief's calibration does not touch it. */
+  diameter?: number;
+  /** Where a written `diameter` came from. */
+  because?: string;
+}
+
+const HOLE_OPTION_KEYS = ["fit", "tapped", "through", "sideways", "diameter", "because"];
 
 /**
  * A hole cutter along Z for a named fastener, entering at z = 0 going down:
- * place it at the face it enters. `holeFor("M6", 12)` is a blind clearance hole
- * 12 mm deep; `tapped` drills for a thread a machinist will tap; `through`
- * also clears the far face. It already overshoots by 0.5 mm. A printed or
- * modelled thread is `threadedHole`.
+ * place it at the face it enters. Sized for the user's printer by
+ * `brief({ holeFits })`, as {@link holeDiameter} says.
+ *
+ * - `fit` says what the hole is for: `"close"`, `"normal"` (the default),
+ *   `"free"`, `"tap"` or `"self-tap"`; `through` also clears the far face.
+ * - It overshoots the entry face by 0.5 mm. A modelled thread is `threadedHole`.
+ * - A one-off size is `{ diameter, because }`, the reason in words.
  *
  * @example box(60, 30, 6).cut(holeFor("M5", 6, { through: true }).at(20, 0, 3))  // entering the top face
  *
@@ -4717,19 +5399,47 @@ export function counterbore(thread: string): { diameter: number; depth: number }
  * `through`: a tool ending exactly on a face leaves a zero-thickness sliver,
  * and one starting on it can cost the rim a selector was going to reach.
  */
-export function holeFor(
-  thread: string,
-  depth: number,
-  options: { fit?: Fit; tapped?: boolean; through?: boolean } = {},
-): Shape {
+export function holeFor(thread: string, depth: number, options: HoleOptions = {}): Shape {
   if (!(depth > 0)) throw new Error("hole depth must be positive");
-  const diameter = options.tapped
-    ? tapDrill(thread)
-    : clearance(thread, options.fit ?? "normal");
+  if (!isObject(options)) throw new Error(`holeFor's options are an object, { fit: "self-tap", through: true }; got ${describeArgument(options)}`);
+  const named = unknownKeys(options, HOLE_OPTION_KEYS, (key, value) =>
+    ["kind", "type", "for", "class"].includes(normalize(key)) ? spelled("fit", value) : sidewaysHint("holeFor")(key),
+  );
+  if (named) throw new Error(`holeFor's options ${named}; it takes ${list(HOLE_OPTION_KEYS)}`);
+  const fit = readFit(options.fit ?? "normal", "holeFor", HOLE_FITS);
+  if (options.tapped && fit === "self-tap") {
+    throw new Error(`holeFor was given tapped: true and fit: "self-tap"; a drill for a tap is fit: "tap", and a self-tapping screw needs no tap, so give one of them`);
+  }
+  const kind = options.tapped ? "tap" : fit;
+  if (options.sideways !== undefined && typeof options.sideways !== "boolean") {
+    throw new Error(`holeFor's sideways is true or false: true for a hole whose axis lies on the bed as it prints; got ${describeArgument(options.sideways)}`);
+  }
+  const sideways = options.sideways === true;
+  let ask: number;
+  let diameter: number;
+  if (options.diameter !== undefined) {
+    if (!(typeof options.diameter === "number" && options.diameter > 0 && Number.isFinite(options.diameter))) {
+      throw new Error(`holeFor's diameter is a diameter in mm, above zero; got ${describeArgument(options.diameter)}`);
+    }
+    if (!(typeof options.because === "string" && options.because.trim())) {
+      throw new Error(
+        `holeFor was given diameter: ${options.diameter} and no because; a size written out says where it came from, ` +
+          `{ diameter: ${options.diameter}, because: "coupon, 2026-12-14" }, or the brief states it once for every such hole: brief({ holeFits: { "${holeName(thread, kind)}": { diameter: ${options.diameter}, because } } })`,
+      );
+    }
+    const { nominal, standard } = standardHole(thread, kind);
+    diameter = options.diameter;
+    ask = askHole({ hole: holeName(thread, kind, sideways), nominal, standard, drawn: diameter, from: "written", because: options.because }, { asNumber: false });
+  } else {
+    if (options.because !== undefined) throw new Error(`holeFor was given because and no diameter; because says where a written diameter came from, { diameter: 1.75, because: "coupon" }`);
+    const size = sizeHole(thread, kind, sideways);
+    diameter = size.drawn;
+    ask = askHole(size, { asNumber: false, check: { thread, kind, sideways } });
+  }
   const over = 0.5;
   const past = options.through ? over : 0;
   const length = depth + over + past;
-  return cylinder(diameter / 2, length).at(0, 0, over - length / 2);
+  return drawnAsHole(cylinder(diameter / 2, length), ask).at(0, 0, over - length / 2);
 }
 
 /** A thread named from `METRIC_FASTENERS` ("M8", coarse pitch) or given outright. */
@@ -8897,6 +9607,7 @@ export function build(
   treatments?: TreatmentSource[],
   stacks?: (string | undefined)[],
 ): Doc {
+  if (tracingHoles) throw new HolesTraced();
   const nodes: Record<string, unknown>[] = [];
   const ids = new Map<Shape, number>();
 
@@ -8939,6 +9650,7 @@ export function build(
     const id = nodes.length;
     nodes.push(node);
     ids.set(s, id);
+    if (s.roundIndex !== undefined && roundPrimitives[s.roundIndex]) roundPrimitives[s.roundIndex].node = id;
     if (s.treatmentCall) treatments?.push({ node: id, ...s.treatmentCall });
     if (stacks) stacks[id] = s.createdAt;
     return id;

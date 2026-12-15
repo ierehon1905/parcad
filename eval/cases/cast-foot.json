@@ -18,6 +18,24 @@
     "watertight": true,
     "faces": 31,
     "edges": 128,
-    "curves": 52
+    "curves": 52,
+    "holes": [
+      {
+        "hole": "M10 normal",
+        "count": 4,
+        "measured_mm": 11.0,
+        "drawn_mm": 11.0,
+        "nominal_mm": 11.0,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "M8 tap",
+        "count": 4,
+        "measured_mm": 6.8,
+        "drawn_mm": 6.8,
+        "nominal_mm": 6.8,
+        "from": "uncalibrated"
+      }
+    ]
   }
 }

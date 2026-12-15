@@ -18,6 +18,16 @@
     "watertight": true,
     "faces": 11,
     "edges": 50,
-    "curves": 22
+    "curves": 22,
+    "holes": [
+      {
+        "hole": "M3 tap",
+        "count": 1,
+        "measured_mm": 2.5,
+        "drawn_mm": 2.5,
+        "nominal_mm": 2.5,
+        "from": "uncalibrated"
+      }
+    ]
   }
 }

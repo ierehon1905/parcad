@@ -18,6 +18,16 @@
     "watertight": true,
     "faces": 27,
     "edges": 124,
-    "curves": 54
+    "curves": 54,
+    "holes": [
+      {
+        "hole": "M12 tap",
+        "count": 1,
+        "measured_mm": 10.2,
+        "drawn_mm": 10.2,
+        "nominal_mm": 10.2,
+        "from": "uncalibrated"
+      }
+    ]
   }
 }

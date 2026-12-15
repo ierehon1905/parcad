@@ -983,7 +983,7 @@ mod tests {
     // treatment locator, the block a part runs in, the proof of which builtin
     // a script shadowed or which `checks:` it wrote as a label — named so that
     // no part would reach for them.
-    const NOT_IN_THE_LANGUAGE: [&str; 18] = [
+    const NOT_IN_THE_LANGUAGE: [&str; 21] = [
         "__parcadTreatmentSource",
         "__parcadPartBody",
         "__parcadShadowedBuiltins",
@@ -1004,13 +1004,19 @@ mod tests {
         "__parcadStarExports",
         "__parcadImport",
         "__parcadFailure",
+        // How a runner runs a part again: with a brief that comes after the
+        // holes it sizes, and to trace which primitives those holes became.
+        "__parcadRunPart",
+        "__parcadRunsAgain",
+        "__parcadTakeHoles",
     ];
 
     /// Members the classes carry for the editor rather than for a script.
-    const NOT_CALLABLE: [&str; 15] = [
+    const NOT_CALLABLE: [&str; 16] = [
         "constructor",
         "treatmentCall",
         "tagName",
+        "roundIndex",
         "materialSpec",
         "referenceBody",
         "printedUpDirection",

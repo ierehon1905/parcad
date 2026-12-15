@@ -11,6 +11,25 @@
     "volume_mm3": 13716.829,
     "bodies": 1,
     "voids": 0,
+    "holes": [
+      {
+        "hole": "M6 normal",
+        "count": 1,
+        "measured_mm": 6.6,
+        "drawn_mm": 6.6,
+        "nominal_mm": 6.6,
+        "from": "uncalibrated",
+        "sideways": 1
+      },
+      {
+        "hole": "M5 normal",
+        "count": 2,
+        "measured_mm": 5.5,
+        "drawn_mm": 5.5,
+        "nominal_mm": 5.5,
+        "from": "uncalibrated"
+      }
+    ],
     "overhang": {
       "part": {
         "up": [

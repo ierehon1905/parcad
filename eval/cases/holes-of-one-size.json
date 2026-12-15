@@ -1,0 +1,51 @@
+{
+  "name": "holes-of-one-size",
+  "script": "eval/scripts/holes-of-one-size.js",
+  "why": "Which hole is which when their sizes are equal. A 60 x 20 x 6 plate with five holes through it, four of them 2.4: an M2 clearance, two M3 self-tapping pilots and a peg's that the script wrote out. Found by size, all four read as M2 clearances. The M4 clearance is cut at 4.6, the helper's 4.5 with 0.1 added by hand, which the reply names. Volume is closed form: 7200 - 6 x π x (4 x 1.2² + 2.3²) = 6991.712 mm³.",
+  "brep": {
+    "size": [
+      60.0,
+      20.0,
+      6.0
+    ],
+    "volume_mm3": 6991.712,
+    "area_mm2": 3558.234,
+    "triangles": 784,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1165.43,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 11,
+    "edges": 54,
+    "curves": 22,
+    "tangent_curves": 0,
+    "holes": [
+      {
+        "hole": "M2 normal",
+        "count": 1,
+        "measured_mm": 2.4,
+        "drawn_mm": 2.4,
+        "nominal_mm": 2.4,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "M3 self-tap",
+        "count": 2,
+        "measured_mm": 2.4,
+        "drawn_mm": 2.4,
+        "nominal_mm": 2.4,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "M4 normal",
+        "count": 1,
+        "measured_mm": 4.6,
+        "drawn_mm": 4.5,
+        "nominal_mm": 4.5,
+        "from": "uncalibrated",
+        "note": "the script adds 0.1 mm to the helper's Ø4.5. If that is for the printer, state it once in brief({ holeFits }) and draw the helper's own number."
+      }
+    ]
+  }
+}
