@@ -100,3 +100,8 @@ dropping it.
   the first time a ray meets an edge, where it mapped them for every point.
   The same map whenever it is read. Header inside the patch; not yet offered
   upstream.
+- `0013-skip-a-point-that-crowds-a-fixed-edge.patch` —
+  `BRepMesh_Delaun::Contains` names a fixed edge again for a vertex nearer it
+  than a fifth of its length, so the mesher skips a free vertex there. 8.0.2
+  dropped that and filled shallow shells with needles. Header inside the
+  patch, with the measurements; not yet offered upstream.

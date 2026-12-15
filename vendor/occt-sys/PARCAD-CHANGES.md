@@ -1,9 +1,9 @@
 # Changes from upstream occt-sys 0.2.0
 
-LGPL-2.1, unchanged. Our own crates are MIT OR Apache-2.0; this one is not, and
+LGPL-2.1, unchanged. Our own crates are AGPL-3.0; this one is not, and
 modifications to it stay under its licence.
 
-**The OCCT this ships is 8.0.1, not the 7.7.1 the upstream crate shipped.**
+**The OCCT this ships is 8.0.2, not the 7.7.1 the upstream crate shipped.**
 
 ## Why vendor at all
 
@@ -40,6 +40,30 @@ staging step replaces it and does not depend on the OCCT version.
 
 Anything we change should be offered upstream at
 <https://github.com/Open-Cascade-SAS/OCCT>.
+
+## The 8.0.2 upgrade
+
+Imported from the official `V8_0_2` tag (2026-11-22), 36 commits over 8.0.1,
+by `tools/occt-import.sh`. All twelve patches applied with no offset, none of
+what they fix is fixed upstream, and no wrapper call changed.
+
+The corpus was recorded in full on both kernels with the same Rust on top.
+Every size, face, edge, curve and body count of its 310 cases is the same.
+What moved is meshes, and the overhang, area and volume read off them. Two
+parts of one upstream change (#1741) account for nearly all of it:
+
+- A triangle's circumcircle is computed from its edges where it was computed
+  from absolute coordinates, which cancelled. Kept. The largest move is
+  `untitled2-v1`, 266 918 triangles to 278 906, no further from its surface.
+- A free mesh point beside a fixed edge is no longer skipped. That gave a
+  domed shell a third more triangles, one in ten of them a needle under a
+  degree, and nothing closer to the surface. `patches/0013` puts the rule back.
+
+Undoing both leaves `blade-shade` 10 triangles and `walled-shallow-shade` 6
+away from 8.0.1, not traced further. The pleated shade's count varies by a few
+dozen from run to run, as it did on 8.0.1.
+
+8.0.2 does not build a root fillet on a twisted blade that 8.0.1 refused.
 
 ## The 8.0.1 upgrade
 
@@ -100,7 +124,15 @@ of `lib`, `libd`, `libi` holds `TKernel`, for a fresh build and for
 
 ## Changes to OCCT itself
 
-Twelve patches.
+Thirteen patches.
+
+`patches/0013-skip-a-point-that-crowds-a-fixed-edge.patch`: the mesher skips a
+free point lying nearer a face's boundary edge than a fifth of that edge's
+length, because it would only make a needle with it. 8.0.2 dropped the line
+that told it so and left the skip unreachable. Measured on a dome lofted
+through 40 circles: 50 794 triangles, 10.7 % of them under one degree, against
+38 200 and 0.60 % with the rule back, the worst sag 0.010 mm either way. Not
+yet reported upstream.
 
 `patches/0012-map-a-solid-s-edges-only-when-a-ray-meets-one.patch`:
 `BRepClass3d_SClassifier::Perform` mapped every edge of the solid to its faces

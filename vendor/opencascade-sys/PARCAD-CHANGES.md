@@ -512,7 +512,7 @@ the default. Measured against `GeomAbs_Arc` over the corpus in docs/GOTCHAS.md,
 
 Everything else is upstream 0.2.0 verbatim. The OCCT it builds against is **not**
 the 7.7.1 this crate originally resolved: `occt-sys` is vendored beside it at
-8.0.1. See `vendor/occt-sys/PARCAD-CHANGES.md`.
+8.0.2. See `vendor/occt-sys/PARCAD-CHANGES.md`.
 
 ## Added: `GeomAPI_ProjectPointOnSurf::NbPoints`
 

@@ -8,7 +8,7 @@
 # is checkable rather than promised.
 #
 #   tools/occt-import.sh              # verify the tree matches its recorded tag
-#   tools/occt-import.sh V8_0_2       # upgrade to a new tag
+#   tools/occt-import.sh V8_0_3       # upgrade to a new tag
 #
 # Our own changes are not in that tree — they are diffs in
 # vendor/occt-sys/patches, applied at build time. After an upgrade, run the
@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The tag this tree was exported from. Bump it here and in PARCAD-CHANGES.md.
-RECORDED_TAG="V8_0_1"
+RECORDED_TAG="V8_0_2"
 TAG="${1:-$RECORDED_TAG}"
 DEST="vendor/occt-sys/OCCT"
 

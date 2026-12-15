@@ -1,0 +1,49 @@
+Skip a free mesh vertex that lies close beside a fixed edge, as before 8.0.2.
+
+What it fixes
+  BRepMesh_Delaun::createTrianglesOnNewVertices skips a free vertex "too
+  close to the frontier edge". It learns that from Contains(), which named
+  the fixed edge when the vertex lay nearer it than a fifth of the edge's
+  length. 8.0.2 (#1741) dropped that branch from Contains(), so the skip is
+  still written and can no longer be reached: a fixed edge is now named for
+  no vertex. Refinement points beside a face's boundary all go in, and on a
+  shallow fitted shell many make a needle with the boundary edge. The rule
+  is in 7.9.3 and 8.0.1; this puts it back.
+
+How it was measured
+  ParCAD's corpus, 256 meshed parts at 0.01 mm, on 8.0.2 with and without
+  this patch, everything else equal. A dome and a bowl, each lofted through
+  40 fitted circles, are where it bites:
+
+                        8.0.1     8.0.2     8.0.2 and this
+    dome  triangles     38200     50794     38200
+          under 1 deg   0.60 %    10.70 %   0.60 %
+          worst sag     0.0105    0.0103    0.0105 mm
+    bowl  triangles     39554     45290     39554
+          under 1 deg   0.18 %    1.19 %    0.18 %
+          worst sag     0.0100    0.0100    0.0100 mm
+
+  "Under 1 deg" is the share of triangles whose smallest angle is. Sag is
+  every triangle sampled at 15 points against its surface
+  (crates/parcad-occt/examples/mesh_deviation.rs). Twenty more parts
+  measured the same way changed by under 3 % either way.
+
+Upstream status
+  Not yet reported.
+
+diff --color -ru a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_Delaun.cxx b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_Delaun.cxx
+--- a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_Delaun.cxx	2026-12-15 19:35:05
++++ b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_Delaun.cxx	2026-12-15 19:35:05
+@@ -2626,6 +2626,12 @@
+     }
+     theEdgeOn = e[aEdgeOnId];
+   }
++  else if (isNotFree && aDistance[aEdgeOnId] < (aSqModulus[aEdgeOnId] / 5.))
++  {
++    // Nearer a fixed edge than a fifth of its length: named, so that
++    // createTrianglesOnNewVertices skips a free vertex that crowds it.
++    theEdgeOn = e[aEdgeOnId];
++  }
+ 
+   return (aDistance[0] >= 0. && aDistance[1] >= 0. && aDistance[2] >= 0.);
+ }

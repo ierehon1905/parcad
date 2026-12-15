@@ -54,9 +54,9 @@ Do not move code between this directory and `crates/`; the licences differ.
 ## OpenCASCADE itself — LGPL-2.1 with an exception
 
 **Vendored in full**, at [vendor/occt-sys/OCCT](vendor/occt-sys/OCCT): OCCT
-8.0.1, imported from the upstream `V8_0_1` tag, about 15,800 files and 144 MB.
+8.0.2, imported from the upstream `V8_0_2` tag, about 15,800 files and 144 MB.
 Nothing is fetched at build time — `vendor/occt-sys/build.rs` stages this tree
-into `OUT_DIR`, applies the two local patches in `vendor/occt-sys/patches/`, and
+into `OUT_DIR`, applies the local patches in `vendor/occt-sys/patches/`, and
 runs cmake on the result. Those patches are themselves LGPL-2.1, and
 [PARCAD-CHANGES.md](vendor/occt-sys/PARCAD-CHANGES.md) records what was imported
 and what was dropped.
