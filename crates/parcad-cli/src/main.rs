@@ -53,6 +53,8 @@ struct Args {
     /// Lay this second graph against the part and measure the fit instead of
     /// evaluating: interference volume, or clearance when there is none.
     fit: Option<PathBuf>,
+    /// The variant to build, of those a `.js` part declares.
+    variant: Option<String>,
 }
 
 fn parse_args() -> Result<Args> {
@@ -70,6 +72,7 @@ fn parse_args() -> Result<Args> {
     let mut step = None;
     let mut probe_step = None;
     let mut fit = None;
+    let mut variant = None;
 
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -131,6 +134,7 @@ fn parse_args() -> Result<Args> {
                     it.next().context("--fit needs a reference graph")?,
                 ))
             }
+            "--variant" => variant = Some(it.next().context("--variant needs the name of one the part declares")?),
             "--probe-step" => {
                 probe_step = Some(PathBuf::from(
                     it.next().context("--probe-step needs a .step file")?,
@@ -152,6 +156,7 @@ fn parse_args() -> Result<Args> {
                      \x20      parcad <graph.json | part.js> [--out DIR] [--size PX]\n\
                      \x20              [--view NAME] [--regions] [--section PLANE]\n\
                      \x20              [--geometry PATH] [--step PATH] [--timeout SECS] [--deflection MM]\n\
+                     \x20              [--variant NAME]         # one of those the part declares\n\
                      \x20              [--fit REFERENCE.json]   # measure the fit instead\n\
                      \x20      parcad --probe-step FILE.step   # measure a foreign export"
                 );
@@ -176,6 +181,7 @@ fn parse_args() -> Result<Args> {
             step,
             probe_step: Some(probe),
             fit: None,
+            variant: None,
         });
     }
 
@@ -192,6 +198,7 @@ fn parse_args() -> Result<Args> {
         step,
         probe_step: None,
         fit,
+        variant,
     })
 }
 
@@ -232,15 +239,19 @@ fn parse_section(spec: &str) -> Result<Section> {
 
 /// A part from disk: an intent graph as JSON, or a `.js` script built into one
 /// in the same sandbox MCP uses, so the two never disagree about what a script
-/// means.
-fn load_doc(path: &std::path::Path) -> Result<Doc> {
+/// means. `variant` is one the script declares; a graph is of one already.
+fn load_doc(path: &std::path::Path, variant: Option<&str>) -> Result<Doc> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     if path.extension().is_some_and(|e| e == "js") {
-        let graph = parcad_host::script::build_graph(&text)
-            .map_err(|e| anyhow::anyhow!("building {}: {e}", path.display()))?;
+        let graph = parcad_host::script::build_with(&text, None, &Default::default(), variant, parcad_host::script::BACKSTOP)
+            .map_err(|e| anyhow::anyhow!("building {}: {e}", path.display()))?
+            .graph;
         return parcad_core::envelope::parse_doc(graph)
             .map_err(|e| anyhow::anyhow!("the graph {} built: {e}", path.display()));
+    }
+    if variant.is_some() {
+        anyhow::bail!("--variant picks one a script declares, and {} is a graph, which is of one already", path.display());
     }
     let graph = serde_json::from_str(&text)
         .with_context(|| format!("parsing {} as JSON", path.display()))?;
@@ -802,12 +813,12 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let doc = load_doc(&args.input)?;
+    let doc = load_doc(&args.input, args.variant.as_deref())?;
 
     // Fit mode: the part against the object it holds, measured on the exact
     // solids. JSON to stdout, the sentence to stderr, like the probe.
     if let Some(path) = &args.fit {
-        let reference = load_doc(path)?;
+        let reference = load_doc(path, None)?;
         let mut opts = parcad_occt::Options::default();
         if let Some(secs) = args.timeout {
             opts.timeout = std::time::Duration::from_secs_f64(secs);

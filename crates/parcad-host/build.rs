@@ -78,7 +78,7 @@ fn bundle_modules() {
     std::fs::write(
         &entry,
         format!(
-            "import {{ readAnchors, readFile }} from {};\nglobalThis.__parcadModules = {{ readAnchors, readFile }};\n",
+            "import {{ readAnchors, readFile, readVariants }} from {};\nglobalThis.__parcadModules = {{ readAnchors, readFile, readVariants }};\n",
             serde_json::to_string(&app_src.join("modules.ts").to_string_lossy().to_string()).unwrap()
         ),
     )

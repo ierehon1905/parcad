@@ -1707,6 +1707,23 @@ the constants above the brief have run by then: on a large assembly of some
 and so changes again, is refused by name. An imported part's own late brief runs
 that import again the same way.
 
+### Two bodies with one volume, one size and one centroid
+
+Four holes turned 5° on their circle, or two dimples moved apart alike, leave a
+body's size, volume, area, centroid and every count as they were, so a
+comparison of totals answers "nothing changed". `against: "saved"` pairs every
+face with one of the same kind, area, place, direction and radius within
+0.001 mm, and every edge by its length and middle (`variants.rs` in
+`parcad-evaluation`). An axis may be named from either end, a plane's normal may
+not. A body that fails is tried as a rigid move before it is called reshaped.
+
+### A part saved in one variant was checked in one
+
+Until `variants`, a part's forms were constants edited by hand, and the checks
+and the door read whichever was saved. The narrow form of
+`eval/scripts/board-box.js` fails a check the part passes as it opens
+(`variant-narrow-fails`), and nothing said so.
+
 ### A number does not say which call returned it
 
 `clearance("M2")` and `holeDiameter("M3", "self-tap")` are both 2.4, and so may

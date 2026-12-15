@@ -19,7 +19,7 @@
 //! Scripts arrive from a model and run in `script`'s sandbox, never in the
 //! webview. That is the precondition this server was blocked on.
 
-use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, script, service, session, stats, tenant};
+use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, script, service, session, stats, tenant, variants};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{Implementation, ProtocolVersion, ServerCapabilities, ServerInfo},
@@ -192,9 +192,9 @@ fn without_number_formats(schema: &rmcp::model::JsonObject) -> rmcp::model::Json
 /// docs/WRITING_FOR_MODELS.md, rule 11.
 pub const TOOL_DESCRIPTION_LIMIT_CHARS: usize = 4_000;
 pub const INPUT_SCHEMA_BUDGET_CHARS: usize = 4_000;
-pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_100;
+pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_300;
 pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 57_000;
-pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 92_000;
+pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 93_000;
 
 /// An output schema less its descriptions and titles. No client shows an
 /// output schema to its model — Claude Code, Codex and opencode send the
@@ -385,6 +385,9 @@ pub struct ViewRequest {
     /// "@session" for the script on the user's screen.
     #[serde(default)]
     pub project: Option<String>,
+    /// The variant to draw, of those the part declares.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// Seconds the kernel may take, as evaluate_part's.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
@@ -399,8 +402,8 @@ pub struct EvaluateRequest {
     /// `project`.
     #[serde(default)]
     pub script: Option<String>,
-    /// A saved part to build without sending it, as list_projects spells it,
-    /// or "@session" for the script on the user's screen.
+    /// A saved part, as list_projects spells it, or "@session" for the one on
+    /// the user's screen.
     #[serde(default)]
     pub project: Option<String>,
     /// Changes to build with, in order, each { old, new } replacing text that
@@ -410,37 +413,40 @@ pub struct EvaluateRequest {
     /// The file `edits` change: `part.js` by default, or a module like `lib.js`.
     #[serde(default)]
     pub file: Option<String>,
+    /// Of the variants a part declares: a name builds that one; "all", or a
+    /// list of names, judges each and replies a row per variant.
+    #[serde(default)]
+    #[schemars(schema_with = "variants::which_schema")]
+    pub variant: variants::Which,
+    /// "saved", with `project` and `edits`: compare each variant asked for
+    /// with the saved part, body by body: "unchanged", or what moved.
+    #[serde(default)]
+    pub against: Option<String>,
     /// Also draw the part from these viewpoints: `iso`, `front`, `back`,
-    /// `left`, `right`, `top`, `bottom`. The names are
-    /// absolute, not part-relative — `front` looks along +Y whatever way the
-    /// part is turned — and each view's `axes` says in one sentence what it
-    /// looks along and which way is up.
+    /// `left`, `right`, `top`, `bottom`: absolute, `front` looking along +Y
+    /// whatever way the part is turned, as each view's `axes` says.
     #[serde(default)]
     pub views: Option<Vec<String>>,
-    /// Colour each view by the tag that owns the surface instead of shading
-    /// it, and name every tag's colour and share, `visible: false` for one
-    /// hidden from that angle. A face takes the tag nearest the node that made
-    /// it: a tag inside a union, or on a moved or mirrored copy, wins.
+    /// Colour each view by the tag that owns the surface, and name every
+    /// tag's colour and share, `visible: false` for one hidden from there. A
+    /// face takes the tag nearest the node that made it.
     #[serde(default)]
     pub regions: Option<bool>,
-    /// Draw each face in its `.material()` colour instead of grey.
+    /// Draw each face in its `.material()` colour.
     #[serde(default)]
     pub materials: Option<bool>,
-    /// Cut the part open on a plane for the views; the part and every
-    /// measurement stay whole.
+    /// Cut the part open on a plane, for the views only.
     #[serde(default)]
     pub section: Option<SectionRequest>,
-    /// Pixels per side, 128 to 1024. Defaults to 512.
+    /// Pixels per side, 128 to 1024; 512 by default.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub image_size: Option<u32>,
     /// Seconds the kernel may take, 1 to 600; defaults to 20. A finished
     /// build is kept, so asking again does not wait again.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
-    /// For a part in several bodies, after a reply without it: list only
-    /// these in `named_bodies` and `print_check.bodies`, and only the pairs
-    /// with one of them in `between_bodies`. A
-    /// reply already lists every interference first; name bodies to see what
+    /// After a reply without it: list only these bodies, and only the pairs
+    /// with one of them: what `named_bodies_unlisted` and
     /// `between_bodies_unlisted` counted.
     #[serde(default)]
     pub bodies: Option<Vec<String>>,
@@ -471,18 +477,20 @@ pub struct SectionRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EntitiesRequest {
-    /// A parcad DSL script ending in a returned shape. Give this or
-    /// `project`, not both.
+    /// A parcad DSL script. Give this or `project`.
     #[serde(default)]
     pub script: Option<String>,
-    /// The part to build instead of sending it, as list_projects spells it,
-    /// or "@session" for the script on the user's screen.
+    /// A saved part, as list_projects spells it, or "@session" for the one on
+    /// the user's screen.
     #[serde(default)]
     pub project: Option<String>,
-    /// Changes to make before building, in order, each { old, new } replacing
-    /// text that appears exactly once; nothing is written back.
+    /// Changes to build with, each { old, new } replacing text that appears
+    /// exactly once; nothing is written back.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
+    /// The variant to build, for a part that declares them.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// The edge and face to start at, the reply's `next_from`; a reply lists
     /// at most 40 of each.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
@@ -492,18 +500,20 @@ pub struct EntitiesRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InspectRequest {
-    /// A parcad DSL script ending in a returned shape. Give this or
-    /// `project`, not both.
+    /// A parcad DSL script. Give this or `project`.
     #[serde(default)]
     pub script: Option<String>,
-    /// The part to build instead of sending it, as list_projects spells it,
-    /// or "@session" for the script on the user's screen.
+    /// A saved part, as list_projects spells it, or "@session" for the one on
+    /// the user's screen.
     #[serde(default)]
     pub project: Option<String>,
-    /// Changes to make before building, in order, each { old, new } replacing
-    /// text that appears exactly once; nothing is written back.
+    /// Changes to build with, each { old, new } replacing text that appears
+    /// exactly once; nothing is written back.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
+    /// The variant to build, for a part that declares them.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// The intent-graph node of the treatment to resolve, as reported in
     /// `treatments` by `evaluate_part`.
     #[serde(deserialize_with = "crate::arguments::numeric_required")]
@@ -513,26 +523,27 @@ pub struct InspectRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProbeRequest {
-    /// A parcad DSL script ending in a returned shape. Give this or
-    /// `project`, not both.
+    /// A parcad DSL script. Give this or `project`.
     #[serde(default)]
     pub script: Option<String>,
-    /// The part to build instead of sending it, as list_projects spells it,
-    /// or "@session" for the script on the user's screen.
+    /// A saved part, as list_projects spells it, or "@session" for the one on
+    /// the user's screen.
     #[serde(default)]
     pub project: Option<String>,
-    /// Changes to make before building, in order, each { old, new } replacing
-    /// text that appears exactly once; nothing is written back.
+    /// Changes to build with, each { old, new } replacing text that appears
+    /// exactly once; nothing is written back.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
+    /// The variant to build, for a part that declares them.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// Points to test for material, in mm.
     #[serde(default)]
     pub points: Vec<[f64; 3]>,
     /// Lines to measure along.
     #[serde(default)]
     pub rays: Vec<service::RayRequest>,
-    /// Seconds the kernel may take to build the part, 1 to 600. Defaults to
-    /// 20, or PARCAD_OCCT_TIMEOUT.
+    /// Seconds the kernel may take, 1 to 600; defaults to 20.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
 }
@@ -540,32 +551,30 @@ pub struct ProbeRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThicknessRequest {
-    /// A parcad DSL script ending in a returned shape. Give this or
-    /// `project`, not both.
+    /// A parcad DSL script. Give this or `project`.
     #[serde(default)]
     pub script: Option<String>,
-    /// The part to build instead of sending it, as list_projects spells it,
-    /// or "@session" for the script on the user's screen.
+    /// A saved part, as list_projects spells it, or "@session" for the one on
+    /// the user's screen.
     #[serde(default)]
     pub project: Option<String>,
-    /// Changes to make before building, in order, each { old, new } replacing
-    /// text that appears exactly once; nothing is written back.
+    /// Changes to build with, each { old, new } replacing text that appears
+    /// exactly once; nothing is written back.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
-    /// What counts as too thin, in mm — the process minimum, such as 1.2 for a
-    /// typical print or 2.5 for a casting. Without it only the thinnest place
-    /// is reported and nothing is counted.
+    /// The variant to build, for a part that declares them.
+    #[serde(default)]
+    pub variant: Option<String>,
+    /// What counts as too thin, mm: 1.2 for a typical print, 2.5 for a
+    /// casting. Without it only the thinnest place is reported.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub threshold_mm: Option<f64>,
-    /// How many surface points the sweep measures from, 200 to 100000; the
-    /// default, 6000, puts one at most about every hundredth of the part's
-    /// diagonal, and the reply's `sample_spacing_mm` says how far apart they
-    /// came out. Feathers and walls between faces that do not meet are found
-    /// at any count; more samples narrow what else can fall between them.
+    /// How many surface points the sweep measures from, 200 to 100000;
+    /// `sample_spacing_mm` says how far apart the default 6000 came out.
+    /// Feathers and walls between faces that do not meet are found at any count.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub max_samples: Option<usize>,
-    /// Seconds the kernel may take to build and sweep the part, 1 to 600.
-    /// Defaults to 20, or PARCAD_OCCT_TIMEOUT.
+    /// Seconds the kernel may take, 1 to 600; defaults to 20.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
 }
@@ -584,8 +593,7 @@ pub struct SelectorRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportRequest {
-    /// A parcad DSL script ending in a returned shape. Give this or
-    /// `project`, not both.
+    /// A parcad DSL script. Give this or `project`.
     #[serde(default)]
     pub script: Option<String>,
     /// The part to export instead of sending it, as list_projects spells it,
@@ -596,6 +604,9 @@ pub struct ExportRequest {
     /// text that appears exactly once; nothing is written back to the part.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
+    /// The variant to build, for a part that declares them.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// `3mf` for a slicer, `stl` for a bare mesh, or `step` for exact surfaces.
     pub format: String,
     /// File name to write, without any directory part. Defaults to the
@@ -603,11 +614,9 @@ pub struct ExportRequest {
     /// `script` has no name and is written as `part.3mf` unless this names it.
     #[serde(default)]
     pub filename: Option<String>,
-    /// For a part that returns several bodies (`return { base, lid }`): the
-    /// name of the one body to write on its own, e.g. `lid`. Omit to write
-    /// every body into one file — an object per body in 3MF, a solid per body
-    /// in STEP, all of their triangles in one STL. Refused by name when the
-    /// part has no such body.
+    /// For a part in several bodies, the one to write on its own, e.g. `lid`.
+    /// Omit to write every body into one file: an object per body in 3MF, a
+    /// solid per body in STEP, all their triangles in one STL.
     #[serde(default)]
     pub body: Option<String>,
     /// Open the written file in the application this machine opens its
@@ -615,9 +624,8 @@ pub struct ExportRequest {
     /// asked to see or print the part now.
     #[serde(default)]
     pub open: bool,
-    /// Seconds the kernel may take, 1 to 600. Defaults to 20, or
-    /// PARCAD_OCCT_TIMEOUT. Reuses the build of an earlier evaluate_part on
-    /// the same script when there is one.
+    /// Seconds the kernel may take, 1 to 600; defaults to 20. An earlier
+    /// evaluate_part's build is reused.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
     /// The user's words accepting that the part fails a check or the print
@@ -633,18 +641,20 @@ pub struct ExportRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FitRequest {
-    /// The part, as a parcad script. Give this or `project`, not both.
+    /// The part, as a parcad script. Give this or `project`.
     #[serde(default)]
     pub script: Option<String>,
-    /// The part as saved, instead of sending it: a path as list_projects
-    /// spells it, or "@session" for the script on the user's screen.
+    /// The part as saved, as list_projects spells it, or "@session" for the
+    /// one on the user's screen.
     #[serde(default)]
     pub project: Option<String>,
-    /// Changes to make to the part before building, in order, each
-    /// { old, new } replacing text that appears exactly once; nothing is
-    /// written back.
+    /// Changes to build the part with, each { old, new } replacing text that
+    /// appears exactly once; nothing is written back.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
+    /// The variant to build, for a part that declares them.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// The object laid against it, as a parcad script placed where it sits —
     /// usually one line, e.g. `return box(355.7, 248.1, 16.8).at(0, 0, 18.4)`.
     pub reference: String,
@@ -785,14 +795,16 @@ pub struct EditRequest {
     /// The file `edits` change: `part.js` by default, or a module like `lib.js`.
     #[serde(default)]
     pub file: Option<String>,
-    /// Refuse unless the part's current text still hashes to this — the
-    /// `script_sha256` a previous reply reported — so an edit written against
-    /// text the user has since changed is refused rather than applied. Leave
-    /// it out to edit whatever is there now.
+    /// The variant the reply measures whole; every one the part declares is
+    /// judged before the edit is saved.
+    #[serde(default)]
+    pub variant: Option<String>,
+    /// Refuse unless the part's text still hashes to this, the
+    /// `script_sha256` a previous reply reported: the user may have changed
+    /// it since. Left out, the edit is made to whatever is there now.
     #[serde(default)]
     pub expect_sha256: Option<String>,
-    /// Also draw the edited part, as evaluate_part's `views`: `iso`, `front`,
-    /// `back`, `left`, `right`, `top`, `bottom`. Omit to measure only.
+    /// Also draw the edited part, as evaluate_part's `views`.
     #[serde(default)]
     pub views: Option<Vec<String>>,
     /// Colour each view by the tag that owns the surface, as evaluate_part's.
@@ -844,14 +856,19 @@ pub struct Sourced<T> {
     /// exactly.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub matched_loosely: Vec<usize>,
+    /// The variant measured, for a part that declares several; the others
+    /// were not built by this call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
 }
 
 impl<T> Sourced<T> {
-    fn of(measured: T, source: &service::Resolved) -> Self {
+    fn of(measured: T, source: &service::Resolved, built: &script::Script) -> Self {
         Self {
             measured,
             script_sha256: service::script_sha256(&source.script),
             matched_loosely: source.matched_loosely.clone(),
+            variant: built.variants.as_ref().map(|variants| variants.built.clone()),
         }
     }
 }
@@ -893,6 +910,9 @@ pub struct SaveRequest {
     /// beside a saved part.js, which reads it with `import { f } from "./lib.js"`.
     #[serde(default)]
     pub file: Option<String>,
+    /// Seconds the kernel may take in all, 1 to 600.
+    #[serde(default, deserialize_with = "crate::arguments::numeric")]
+    pub timeout_s: Option<f64>,
     /// The user's words accepting that the part fails a check or the print
     /// check, such as "save it, I'll fix the clearance later". Fixed
     /// dimensions in a brief, or the request to save, accept no failure.
@@ -993,6 +1013,10 @@ pub struct Exported {
     /// The reason the file was written over a failing verdict, as given.
     #[serde(skip_serializing_if = "Option::is_none")]
     allow_failing: Option<String>,
+    /// Each variant the part declares and its verdict, `compact: passed`; the
+    /// verdicts above are the one in the file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    variants: Vec<String>,
     /// The file as this account sees it: a path on this machine, or on a
     /// hosted parcad a path relative to the account's folder.
     path: String,
@@ -1086,6 +1110,10 @@ pub struct Project {
     /// each as `importPart(name).anchor("usb")`. Only names written out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     anchors: Vec<String>,
+    /// The variants the part declares, `small :12 of params.js`, which
+    /// evaluate_part's `variant` takes by name. Only names written out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    variants: Vec<String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -1098,6 +1126,10 @@ pub struct Saved {
     /// The reason the part was saved over a failing verdict, as given.
     #[serde(skip_serializing_if = "Option::is_none")]
     allow_failing: Option<String>,
+    /// Each variant the part declares and its verdict, `compact: passed`; the
+    /// verdicts above are the one it opens as.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    variants: Vec<String>,
     name: String,
     path: String,
     /// Whether the saved script builds in the exact kernel.
@@ -1150,7 +1182,7 @@ impl Parcad {
     #[tool(
         name = "evaluate_part",
         annotations(title = "Build and measure a part", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Build a part from a parcad DSL script, or a saved `project` without sending it, and report what the kernel built. Before modelling, write the request's numbers as checks: [...] in the script (read_docs dsl `Check`): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, { feature: { tag: \"notch\", center: [0, 21, 0] } }; a hinge or drawer in motion: { turns: { body, about, at, degrees }, clearOf, atLeast }. The reply opens with the verdicts: those `checks` (read `checks.verdict` first), `brief` (what the part is for, judged on the build: write `brief({ envelope: [x, y, z] })` in the first build), and `print_check` — loose pieces, thin walls (`failed` under 0.3 mm, which export_part and save_project refuse without `allow_failing`), cuts into another feature, overhang; and `form` on a part with every outside edge sharp: finish it or tell the user. Then size, volume, area, faces, edges, `bodies` (free-standing pieces: one for a part), `voids`, `stands_on`, `tags`, `tag_extents`, and `anchors`: each frame `.anchor(name, frame)` names, `off_surface_mm` 0 on its body, `z_points` out of it.\n\nRead `tag_extents` before any picture: it is the only number that says whether a feature is where you meant it, since every other one is unchanged when a feature faces the wrong way. Compare each tag's `center` with the part's `centroid` and with the script; a tag in `unlocated_tags` owns no face of the finished part.\n\nA part in several solids returns named shapes, `return { base, lid }`: `named_bodies` measures each alone (`pieces` above 1 is a body its own booleans split) and `between_bodies` each pair on the exact solids — `clear` with `clearance_mm`, `touching` with `contact_mm2` and `gap_mm` (a lid's lip to its wall), `interfering` with `depth_mm`. Read depth, contact and gap, not the verdict. Bodies are never fused; selectors and treatments work inside one body. `.reference()` marks a body that is not the part, such as the coins it holds: measured against every body, left out of size, volume, the print check and exports. A reply lists at most 6 bodies and 16 pairs, the deepest interference first; `named_bodies_unlisted` and `between_bodies_unlisted` count the rest, and `bodies: [names]` lists those. Checks, motion and mechanisms are written in the script (read_docs dsl `Check`, `TurnCheck`, `Mechanism`): `{ clear: [\"lid\", \"base\"], atLeast: 0.2 }` holds at one pose, `{ touching: [\"lid\", \"base\"], gapAtLeast: 0.2, gapAtMost: 0.5 }` a seated fit, `{ turns: { body, about, at, degrees }, clearOf: [\"base\"], atLeast: 0.3 }` over a whole travel. A failed check never stops this tool.\n\nPass `views` (`iso`, `front`, `top`, …) to see it too; each view carries `scale_mm` over `scale_px` and `path`, and `size` is still the number to quote. Pass `section: { axis, at_mm }` with a view to cut it open: the flat orange is material the plane passed through, anything darker inside it is void, and `cut_fraction` 0 means the plane missed. To show the user the part, save_project and open_project it.\n\n`edits` with `project` builds it with lines changed and nothing saved — 'what if the wall were 1.2 mm' in one call; edit_part is the tool that saves. A build is kept per script, so asking again with views reuses it; `timeout_s` gives a heavy part longer than 20 s.\n\nA surface (surfaceLoft, trim, patch, …) reports `kind: \"surface\"` and `surface` — area, `free_edges`, `boundary_loops` — instead of a volume; `.thicken(t)` makes it a solid. Curved outlines are drawn, never faked with short straight edges: a section entry `{ through }`, `{ radius }`, `{ spline }`, `{ fit, tolerance }` or `{ curve: (t) => [x, y], from, to, tolerance }`, and spurGearOutline for a gear (read_docs dsl `SectionEntry`); `deviation_mm` and `curve_bound_mm` measure what was built."
+        description = "Build a part from a parcad DSL script, or a saved `project` without sending it, and report what the kernel built. Before modelling, write the request's numbers as checks: [...] in the script (read_docs dsl `Check`): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, { feature: { tag: \"notch\", center: [0, 21, 0] } }; a hinge or drawer in motion: { turns: { body, about, at, degrees }, clearOf, atLeast }. The reply opens with the verdicts: those `checks` (read `checks.verdict` first), `brief` (what the part is for, judged on the build: write `brief({ envelope: [x, y, z] })` in the first build), and `print_check` — loose pieces, thin walls (`failed` under 0.3 mm, which export_part and save_project refuse without `allow_failing`), cuts into another feature, overhang; and `form` on a part with every outside edge sharp: finish it or tell the user. Then size, volume, area, faces, edges, `bodies` (free-standing pieces: one for a part), `voids`, `stands_on`, `tags`, `tag_extents`, and `anchors`: each frame `.anchor(name, frame)` names, `off_surface_mm` 0 on its body, `z_points` out of it.\n\nRead `tag_extents` before any picture: it is the only number that says whether a feature is where you meant it, since every other one is unchanged when a feature faces the wrong way. Compare each tag's `center` with the part's `centroid` and with the script; a tag in `unlocated_tags` owns no face of the finished part.\n\nA part in several solids returns named shapes, `return { base, lid }`: `named_bodies` measures each alone (`pieces` above 1 is a body its own booleans split) and `between_bodies` each pair on the exact solids — `clear` with `clearance_mm`, `touching` with `contact_mm2` and `gap_mm`, `interfering` with `depth_mm`. Read depth, contact and gap, not the verdict. Bodies are never fused; selectors and treatments work inside one body. `.reference()` marks a body that is not the part, such as the coins it holds: measured against every body, left out of size, volume, the print check and exports. A reply lists at most 6 bodies and 16 pairs, the deepest interference first; `named_bodies_unlisted` and `between_bodies_unlisted` count the rest, and `bodies: [names]` lists those. Checks, motion and mechanisms are written in the script (read_docs dsl `Check`, `TurnCheck`, `Mechanism`): `{ clear: [\"lid\", \"base\"], atLeast: 0.2 }` holds at one pose, `{ touching: [\"lid\", \"base\"], gapAtLeast: 0.2, gapAtMost: 0.5 }` a seated fit, `{ turns: { body, about, at, degrees }, clearOf: [\"base\"], atLeast: 0.3 }` over a whole travel. A failed check never stops this tool.\n\nPass `views` (`iso`, `front`, `top`, …) to see it too; `size` is still the number to quote. Pass `section: { axis, at_mm }` with a view to cut it open: flat orange is material the plane passed through, anything darker inside it is void, and `cut_fraction` 0 means the plane missed. To show the user the part, save_project and open_project it.\n\n`edits` with `project` builds it with lines changed and nothing saved, 'what if the wall were 1.2 mm' in one call; edit_part is the tool that saves. `timeout_s` gives a heavy part longer than 20 s.\n\nOne part made in several forms is one script, `partParams({ width: 80 }, { variants: { full: {}, small: { width: 50 } } })`, never a flag: `variant: \"all\"` builds and judges every one, a row each, and one left `pending` is not judged, so never passed. `against: \"saved\"` with `edits` says which variants the change left `unchanged`, measured on both builds.\n\nA surface (surfaceLoft, trim, patch, …) reports `kind: \"surface\"` and `surface` — area, `free_edges`, `boundary_loops` — instead of a volume; `.thicken(t)` makes it a solid. Curved outlines are never faked with short straight edges: a section entry `{ through }`, `{ radius }`, `{ spline }`, `{ fit, tolerance }` or `{ curve: (t) => [x, y], from, to, tolerance }`, and spurGearOutline for a gear (read_docs dsl `SectionEntry`); `deviation_mm` and `curve_bound_mm` measure what was built."
     )]
     async fn evaluate_part(
         &self,
@@ -1167,7 +1199,12 @@ impl Parcad {
         look.markdown = !the_chat_draws_the_part();
         let focus = reply_budget::Focus::new(request.bodies, request.tags);
         let checked = focus.clone();
-        let (measured, pictures, _) = blocking(move || {
+        if let Some(other) = request.against.as_deref().filter(|against| *against != "saved") {
+            return Err(invalid(format!(
+                "against is \"saved\", the part as the disk holds it, not {other:?}; give it with `project` and the change as `edits`"
+            )));
+        }
+        let (measured, pictures) = blocking(move || {
             let source = service::resolve_file(
                 request.script.as_deref(),
                 request.project.as_deref(),
@@ -1175,7 +1212,7 @@ impl Parcad {
                 &request.edits,
                 None,
             )?;
-            measure(&source, &look, &checked, false)
+            evaluated_variants(source, &request.variant, request.against.is_some(), &look, &checked)
         })
         .await?;
         Ok(pictured(measured, pictures, &focus))
@@ -1185,7 +1222,7 @@ impl Parcad {
     #[tool(
         name = "edit_part",
         annotations(title = "Edit a part in place", read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false),
-        description = "Change part of a script without sending the whole thing: each edit replaces `old` with `new`, once, and the part is rebuilt and measured exactly as evaluate_part does — same reply, same views — then saved. `project` names the part to edit, or \"@session\" for the script on the user's screen. An `old` that appears twice, or not at all, is refused naming how many times it was found and where, or the nearest line, and nothing is written: give more surrounding lines. An `old` found nowhere exactly but once with its spacing and quotes read loosely is applied, and the reply's `matched_loosely` names it. The edited text is built before anything is written, so a change that does not build is refused and the part is left as it was. The previous text is kept as a snapshot (list_snapshots, restore_snapshot), so an edit is undoable, and an edit to the open part lands in the window's own undo history: the reply then carries `on_screen` with the revision and `viewers`, as set_script's does. A saved part that is also open on screen is put on screen too. It changes a saved part after the first build — a fillet radius, a dimension, one function — without 10 KB of unchanged script being sent to change two lines, the most common way a session runs out of room. evaluate_part with the same `project` and `edits` tries a change without saving it. The reply adds `edits_applied`, the new `script_sha256`, and for a saved part the `path` written and the `snapshot` kept; a reply's `script_sha256` passed back as `expect_sha256` refuses the edit if the text has changed since. An edit that writes part.js is refused when the edited text fails its `print_check` (material under 0.3 mm) or one of the part's own `checks`, naming the finding or the check and its measurement, unless `allow_failing` carries the user's words accepting that it fails; an edit to \"@session\" changes only the screen and is never refused for a verdict — the window shows it red."
+        description = "Change part of a script without sending the whole thing: each edit replaces `old` with `new`, once, and the part is rebuilt and measured exactly as evaluate_part does — same reply, same views — then saved. `project` names the part to edit, or \"@session\" for the script on the user's screen. An `old` that appears twice, or not at all, is refused naming how many times it was found and where, or the nearest line, and nothing is written: give more surrounding lines. An `old` found nowhere exactly but once with its spacing and quotes read loosely is applied, and the reply's `matched_loosely` names it. The edited text is built before anything is written, in every variant the part declares, so a change that does not build is refused and the part is left as it was. The previous text is kept as a snapshot (list_snapshots, restore_snapshot), so an edit is undoable, and an edit to the open part lands in the window's own undo history: the reply then carries `on_screen` with the revision and `viewers`, as set_script's does. A saved part that is also open on screen is put on screen too. It changes a saved part after the first build — a fillet radius, a dimension, one function — without 10 KB of unchanged script being sent to change two lines, the most common way a session runs out of room. evaluate_part with the same `project` and `edits` tries a change without saving it. The reply adds `edits_applied`, the new `script_sha256`, and for a saved part the `path` written and the `snapshot` kept; a reply's `script_sha256` passed back as `expect_sha256` refuses the edit if the text has changed since. An edit that writes part.js is refused when the edited text fails its `print_check` (material under 0.3 mm) or one of the part's own `checks`, naming the finding or the check and its measurement, unless `allow_failing` carries the user's words accepting that it fails; an edit to \"@session\" changes only the screen and is never refused for a verdict — the window shows it red."
     )]
     async fn edit_part(
         &self,
@@ -1228,14 +1265,27 @@ impl Parcad {
                     request.project, on_screen.revision
                 ));
             }
-            let (measured, pictures, door) = measure(&source, &look, &checked, is_screen || open_here)?;
+            let source = source.in_variant(request.variant.clone().filter(|variant| variant != "all"))?;
+            let declared = variants::declared(&source, service::budget(look.timeout_s).script)?;
+            let within = variants::Within::of(look.timeout_s, declared.as_ref().map_or(1, |declared| declared.variants.len()));
+            let (mut measured, pictures, door) = measure(&source, &look, &checked, is_screen || open_here)?;
             // Built and measured before anything is written, so a refusal
             // above leaves the file and the screen as they were; and a tab's
             // host may pause at the kernel and run this again, so the write
             // comes after every kernel call, as save_project's does. The
             // door stands before the file only: a screen edit is a proposal
             // the user watches, with the check red in the window's report.
-            let allowed = if is_screen { None } else { door.pass(request.allow_failing.as_deref(), "edit_part")? };
+            // Every variant the part declares stands at the door with the one measured.
+            let allowed = match declared {
+                _ if is_screen => None,
+                None => door.pass(request.allow_failing.as_deref(), "edit_part")?,
+                Some(declared) => {
+                    let swept = variants::sweep(&source, declared, &variants::Which::Every, within)?;
+                    let allowed = swept.pass(request.allow_failing.as_deref(), "edit_part")?;
+                    put_first(&mut measured, "variants", swept.report());
+                    allowed
+                }
+            };
             let written = if is_screen {
                 None
             } else {
@@ -1280,7 +1330,7 @@ impl Parcad {
         &self,
         Parameters(Args(request)): Parameters<Args<ViewRequest>>,
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
-        let viewed = blocking(move || viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.timeout_s)).await?;
+        let viewed = blocking(move || viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s)).await?;
         let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
             "The part's mesh, for the viewer.",
         )]);
@@ -1299,11 +1349,11 @@ impl Parcad {
         Parameters(Args(request)): Parameters<Args<EntitiesRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<Sourced<service::Entities>>, ErrorData> {
         let entities = blocking(move || {
-            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, script::BACKSTOP)?;
+            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?.in_variant(request.variant.clone())?;
+            let built = source.build(script::BACKSTOP)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let evaluated = service::evaluate(&doc, None).map_err(|e| located(&built, &doc, e))?;
-            Ok(Sourced::of(service::entities(&evaluated, request.from.unwrap_or(0)), &source))
+            Ok(Sourced::of(service::entities(&evaluated, request.from.unwrap_or(0)), &source, &built))
         })
         .await?;
 
@@ -1321,11 +1371,11 @@ impl Parcad {
         Parameters(Args(request)): Parameters<Args<InspectRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<Sourced<service::TreatmentTarget>>, ErrorData> {
         let target = blocking(move || {
-            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, script::BACKSTOP)?;
+            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?.in_variant(request.variant.clone())?;
+            let built = source.build(script::BACKSTOP)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let preview = service::inspect_edge_target(&doc, request.node).map_err(|e| located(&built, &doc, e))?;
-            Ok(Sourced::of(service::treatment_target(&preview), &source))
+            Ok(Sourced::of(service::treatment_target(&preview), &source, &built))
         })
         .await?;
 
@@ -1348,11 +1398,11 @@ impl Parcad {
     ) -> Result<rmcp::handler::server::wrapper::Json<Sourced<service::ProbeReport>>, ErrorData> {
         let report = blocking(move || {
             let budget = service::budget(request.timeout_s);
-            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
+            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?.in_variant(request.variant.clone())?;
+            let built = source.build(budget.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let report = service::probe(&doc, &request.points, &request.rays, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?;
-            Ok(Sourced::of(report, &source))
+            Ok(Sourced::of(report, &source, &built))
         })
         .await?;
 
@@ -1375,12 +1425,12 @@ impl Parcad {
     ) -> Result<rmcp::handler::server::wrapper::Json<Sourced<service::ThicknessReport>>, ErrorData> {
         let report = blocking(move || {
             let budget = service::budget(request.timeout_s);
-            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
+            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?.in_variant(request.variant.clone())?;
+            let built = source.build(budget.script)?;
             let doc = service::parse_graph(built.graph.clone())?;
             let report = service::wall_thickness(&doc, request.threshold_mm, request.max_samples, Some(budget.kernel))
                 .map_err(|e| located(&built, &doc, e))?;
-            Ok(Sourced::of(report, &source))
+            Ok(Sourced::of(report, &source, &built))
         })
         .await?;
 
@@ -1455,20 +1505,26 @@ impl Parcad {
         let hears_back = self.capability.courier;
         let exported = blocking(move || {
             let budget = service::budget(request.timeout_s);
-            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
+            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?.in_variant(request.variant.clone())?;
             let filename = request.filename.clone().unwrap_or_else(|| service::export_name(&source, request.body.as_deref(), &format));
-            let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
+            let built = source.build(budget.script)?;
+            let within = variants::Within::of(request.timeout_s, built.variants.as_ref().map_or(1, |declared| declared.variants.len()));
             let mut doc = service::parse_graph(built.graph.clone())?;
             // The whole part's checks stand before the file, whichever body
             // is written: the build is the one the export reuses.
             // The same mesh as the file: STEP's surfaces are exact and its mesh is only measured.
             let mesh_for = if format == "step" { service::MeshFor::Overview } else { service::MeshFor::Showing };
-            let door = service::Door::of(
-                &service::evaluate_naming(&doc, Some(budget.kernel), &[], mesh_for).map_err(|e| located(&built, &doc, e))?,
-            );
-            let allow_failing = door.pass(request.allow_failing.as_deref(), "export_part")?;
+            let evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &[], mesh_for).map_err(|e| located(&built, &doc, e))?;
+            variants::remember(&doc, &evaluated);
+            let door = service::Door::of(&evaluated);
+            // And so do the part's other variants': the project the file comes from is one part made in each.
+            let swept = built.variants.clone().map(|declared| variants::sweep(&source, declared, &variants::Which::Every, within)).transpose()?;
+            let allow_failing = match &swept {
+                Some(swept) => swept.pass(request.allow_failing.as_deref(), "export_part")?,
+                None => door.pass(request.allow_failing.as_deref(), "export_part")?,
+            };
             // A file written over a failing verdict says so itself, wherever it is opened later.
-            let note = allow_failing.as_deref().map(|reason| service::written_over(&door.failing(), reason));
+            let note = allow_failing.as_deref().filter(|_| !door.failing().is_empty()).map(|reason| service::written_over(&door.failing(), reason));
             if let Some(body) = &request.body {
                 doc = service::body_doc(&doc, body)?;
             }
@@ -1510,8 +1566,10 @@ impl Parcad {
                     url: kept.url,
                     verdicts: door.verdicts,
                     allow_failing,
+                    variants: swept.map(|swept| swept.lines()).unwrap_or_default(),
                 },
                 &source,
+                &built,
             ))
         })
         .await?;
@@ -1563,14 +1621,19 @@ impl Parcad {
         Parameters(Args(request)): Parameters<Args<FitRequest>>,
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
         let (report, sha) = blocking(move || {
-            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?;
-            let report = service::check_fit(&source.script, &request.reference)?;
-            Ok((report, service::script_sha256(&source.script)))
+            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?.in_variant(request.variant.clone())?;
+            let built = source.build(script::BACKSTOP)?;
+            let report = service::check_fit(built.graph.clone(), &request.reference)?;
+            Ok((report, (service::script_sha256(&source.script), built.variants.map(|variants| variants.built))))
         })
         .await?;
+        let (sha, variant) = sha;
         let mut value = serde_json::to_value(&report)
             .map_err(|e| invalid(format!("encoding the fit report: {e}")))?;
         value["script_sha256"] = serde_json::json!(sha);
+        if let Some(variant) = variant {
+            value["variant"] = serde_json::json!(variant);
+        }
         let mut result =
             rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
                 value.to_string(),
@@ -1609,7 +1672,7 @@ impl Parcad {
     #[tool(
         name = "read_project",
         annotations(title = "Read a project", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Return the DSL source of one project, its part.js, by the path list_projects gives. The seeded parts are worth reading before writing your own: the eval corpus measures the same files, so they always run.\n\nA project in several files (part.js doing `import { f } from \"./lib.js\"`) also gets an `outline`: each file, its imports, and each module's exports as `signature :line`. `file`, `lines` and `symbol` read one file, numbered lines of one, or one export; a file too long for one reply returns its first lines and a `note`. `anchors` lists the frames a part names for an importer, `usb :14`, read as `importPart(name).anchor(\"usb\")`."
+        description = "Return the DSL source of one project, its part.js, by the path list_projects gives. The seeded parts are worth reading before writing your own: the eval corpus measures the same files, so they always run.\n\nA project in several files (part.js doing `import { f } from \"./lib.js\"`) also gets an `outline`: each file, its imports, and each module's exports as `signature :line`. `file`, `lines` and `symbol` read one file, numbered lines of one, or one export; a file too long for one reply returns its first lines and a `note`. `anchors` lists the frames a part names for an importer, `usb :14`, read as `importPart(name).anchor(\"usb\")`; `variants` the ones it is made in, `small :12`, for evaluate_part's `variant`."
     )]
     async fn read_project(
         &self,
@@ -1622,7 +1685,7 @@ impl Parcad {
     #[tool(
         name = "save_project",
         annotations(title = "Save project", read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false),
-        description = "Writes a new part to parcad's project folder, where the user can open it; open_project then puts it on their screen. For a part already saved, edit_part changes the lines it names, rebuilds and saves in one call, without the whole script being sent again. A script that does not build is saved regardless, as a broken file; evaluate_part builds a script without saving it. Saving replaces an existing project at the same path; a new one is created as a '<name>.parcad' folder, and a path like 'Mounts/bracket' files it under a folder, creating the folder if needed. The reply says whether the script `built` (the `error` if not) and the `snapshot` of the version it replaced, which list_snapshots and restore_snapshot can bring back. A part that builds and fails its `print_check` (material under 0.3 mm, where nothing prints) or one of its own `checks` is not saved: the refusal names the finding or the check and its measurement. `allow_failing` carries the user's words accepting that it fails, for keeping such a part, and the reply keeps it beside the verdicts it opens with."
+        description = "Writes a new part to parcad's project folder, where the user can open it; open_project then puts it on their screen. For a part already saved, edit_part changes the lines it names, rebuilds and saves in one call, without the whole script being sent again. A script that does not build is saved regardless, as a broken file; evaluate_part builds a script without saving it. Saving replaces an existing project at the same path; a new one is created as a '<name>.parcad' folder, and a path like 'Mounts/bracket' files it under a folder, creating the folder if needed. The reply says whether the script `built` (the `error` if not) and the `snapshot` of the version it replaced, which list_snapshots and restore_snapshot can bring back. A part that builds and fails its `print_check` (material under 0.3 mm, where nothing prints) or one of its own `checks`, in any variant it declares, is not saved: the refusal names the finding or the check and its measurement. `allow_failing` carries the user's words accepting that it fails, for keeping such a part, and the reply keeps it beside the verdicts it opens with."
     )]
     async fn save_project(
         &self,
@@ -1634,8 +1697,8 @@ impl Parcad {
             // A script that does not build is still saved, as it always was;
             // one that builds and fails its own checks is not, without a reason.
             let file = request.file.clone().unwrap_or_else(|| "part.js".to_string());
-            let built = if file == "part.js" {
-                built_door(&request.script, Some(&request.name))
+            let source = if file == "part.js" {
+                to_save(&request.script, &request.name, Default::default())
             } else {
                 let entry = projects::read(&request.name).map_err(|_| {
                     format!(
@@ -1643,10 +1706,14 @@ impl Parcad {
                         request.name
                     )
                 })?;
-                built_door_with(&entry, Some(&request.name), &[(file.clone(), request.script.clone())].into())
+                to_save(&entry, &request.name, [(file.clone(), request.script.clone())].into())
             };
+            let (built, swept) = built_to_save(&source, request.timeout_s)?;
             let door = built.as_ref().map(|door| door.clone()).unwrap_or_default();
-            let allow_failing = door.pass(request.allow_failing.as_deref(), "save_project")?;
+            let allow_failing = match &swept {
+                Some(swept) => swept.pass(request.allow_failing.as_deref(), "save_project")?,
+                None => door.pass(request.allow_failing.as_deref(), "save_project")?,
+            };
             let snapshot = projects::snapshot(&request.name)?;
             let path = projects::write_file(&request.name, &file, &request.script)?;
             let (built, error) = match built {
@@ -1661,6 +1728,7 @@ impl Parcad {
                 snapshot,
                 verdicts: door.verdicts,
                 allow_failing,
+                variants: swept.map(|swept| swept.lines()).unwrap_or_default(),
             })
         })
         .await?;
@@ -1777,7 +1845,7 @@ impl Parcad {
             if !the_chat_draws_the_part() || crate::page::active() {
                 return None;
             }
-            Some(blocking(move || viewer_mesh(None, Some(&project), None)).await)
+            Some(blocking(move || viewer_mesh(None, Some(&project), None, None)).await)
         };
         let (shown, packed) = tokio::join!(on_screen(opened, request.wait_s, request.script), for_the_chat);
         let viewer = packed.map(|packed| match packed {
@@ -2503,7 +2571,7 @@ fn measure(
     to_screen: bool,
 ) -> Result<(serde_json::Value, Vec<Vec<u8>>, service::Door), String> {
     let budget = service::budget(look.timeout_s);
-    let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
+    let built = source.build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     // A reply's numbers and views read an overview mesh; a window about to show the part would mesh it finer.
     let windowed = to_screen && !session::viewers().is_empty();
@@ -2517,6 +2585,9 @@ fn measure(
     );
     focus.check_snapshot(&evaluated.snapshot)?;
     let door = service::Door::of(&evaluated);
+    if built.variants.is_some() {
+        variants::remember(&doc, &evaluated);
+    }
 
     // Render after measuring, so a part that cannot be built fails on
     // the geometry rather than after spending a render on it.
@@ -2532,7 +2603,35 @@ fn measure(
         },
     )
     .map_err(|e| located(&built, &doc, e))?;
-    let stem = render_stem(&source.script, look.size, look.regions, look.materials, look.section.is_some());
+    let (summaries, pictures) = kept_views(renders, source, built.variants.as_ref().map(|variants| variants.built.as_str()), look)?;
+
+    let measuring = std::mem::take(&mut evaluated.measuring);
+    let mut measured = serde_json::to_value(evaluated.snapshot.with_views(summaries))
+        .map_err(|e| format!("serialising the snapshot: {e}"))?;
+    if let Some(declared) = &built.variants {
+        put_first(&mut measured, "variants", only_one_built(declared));
+    }
+    still_to_measure(&mut measured, &measuring);
+    measured["script_sha256"] = serde_json::json!(service::script_sha256(source.edited()));
+    if source.file != "part.js" {
+        measured["file"] = serde_json::json!(source.file);
+    }
+    if !source.matched_loosely.is_empty() {
+        measured["matched_loosely"] = serde_json::json!(source.matched_loosely);
+    }
+    Ok((measured, pictures, door))
+}
+
+/// `renders` as a reply carries them: each view's summary, kept as a file
+/// where there is one to keep, and its picture.
+fn kept_views(
+    renders: service::Renders,
+    source: &service::Resolved,
+    variant: Option<&str>,
+    look: &Look,
+) -> Result<(Vec<parcad_evaluation::RenderedView>, Vec<Vec<u8>>), String> {
+    let drawn = variant.map_or_else(|| source.script.clone(), |variant| format!("{variant}\0{}", source.script));
+    let stem = render_stem(&drawn, look.size, look.regions, look.materials, look.section.is_some());
     let (summaries, pictures) = renders
         .views
         .into_iter()
@@ -2554,19 +2653,149 @@ fn measure(
         })
         .unzip::<_, _, Vec<_>, Vec<_>>();
     let pictures = pictures.into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok((summaries, pictures))
+}
 
-    let measuring = std::mem::take(&mut evaluated.measuring);
-    let mut measured = serde_json::to_value(evaluated.snapshot.with_views(summaries))
-        .map_err(|e| format!("serialising the snapshot: {e}"))?;
-    still_to_measure(&mut measured, &measuring);
-    measured["script_sha256"] = serde_json::json!(service::script_sha256(source.edited()));
+/// The most pictures one call over several variants draws.
+const PICTURES_OF_VARIANTS: usize = 8;
+
+/// evaluate_part's reply for a part that may be made in several variants: the
+/// whole reply for the one asked about, or a row for each of several. With
+/// `against_saved`, what the edit moved in each first, and a variant it left
+/// alone is not judged again: the same bodies are held to the same rules.
+fn evaluated_variants(
+    source: service::Resolved,
+    which: &variants::Which,
+    against_saved: bool,
+    look: &Look,
+    focus: &reply_budget::Focus,
+) -> Result<(serde_json::Value, Vec<Vec<u8>>), String> {
+    use variants::Which;
+    let several = matches!(which, Which::Several(_) | Which::Every);
+    let one = match which {
+        Which::One(name) => Some(name.clone()),
+        _ => None,
+    };
+    let source = source.in_variant(one)?;
+    if !several && !against_saved {
+        let (measured, pictures, _) = measure(&source, look, focus, false)?;
+        return Ok((measured, pictures));
+    }
+    let declared = variants::declared(&source, service::budget(look.timeout_s).script)?;
+    let asked = match (&declared, which) {
+        (Some(declared), Which::Every) => declared.variants.len(),
+        (_, Which::Several(names)) => names.len(),
+        _ => 1,
+    };
+    let within = variants::Within::of(look.timeout_s, asked);
+    let against = against_saved.then(|| variants::against_saved(&source, which, within)).transpose()?;
+    let untouched: Vec<String> = against.iter().flat_map(|against| against.untouched()).map(str::to_string).collect();
+
+    if !several {
+        let against = against.expect("one variant, so it was compared");
+        if !untouched.is_empty() {
+            let mut reply = serde_json::json!({});
+            put_first(&mut reply, "against_saved", against.report());
+            reply["verdicts"] = serde_json::json!(
+                "not judged again: the same bodies held to the same rules as the saved part. Leave `against` out for this part's whole reply"
+            );
+            return Ok((with_its_text(reply, &source), Vec::new()));
+        }
+        let (mut measured, pictures, _) = measure(&source, look, focus, false)?;
+        put_first(&mut measured, "against_saved", against.report());
+        return Ok((measured, pictures));
+    }
+
+    let Some(declared) = declared else {
+        // "all" of a part made in one is that one; a name it cannot have is refused by its script.
+        let names = match which {
+            Which::Several(names) => names.first().cloned(),
+            _ => None,
+        };
+        let (mut measured, pictures, _) = measure(&source.in_variant(names)?, look, focus, false)?;
+        if let Some(against) = against {
+            put_first(&mut measured, "against_saved", against.report());
+        }
+        return Ok((measured, pictures));
+    };
+    if asked * look.views.len() > PICTURES_OF_VARIANTS {
+        return Err(format!(
+            "{} views of {asked} variants are {} pictures, and one call draws at most {PICTURES_OF_VARIANTS}: ask for fewer views, or \
+             name fewer variants",
+            look.views.len(),
+            asked * look.views.len()
+        ));
+    }
+    let judging = match which {
+        Which::Several(names) => names.iter().map(|name| declared.find(name).map(|found| found.name.clone())).collect::<Result<Vec<_>, _>>()?,
+        _ => declared.names(),
+    };
+    let judging: Vec<String> = judging.into_iter().filter(|name| !untouched.contains(name)).collect();
+    let mut reply = serde_json::json!({});
+    let mut pictures = Vec::new();
+    if !judging.is_empty() {
+        let swept = variants::sweep(&source, declared, &Which::Several(judging), within)?;
+        let mut report = swept.report();
+        if !look.views.is_empty() {
+            for (row, of) in report["rows"].as_array_mut().into_iter().flatten().zip(&swept.rows) {
+                let (Some((built, doc)), Some(_)) = (of.built(), of.judged()) else { continue };
+                let evaluated = service::evaluate_naming(doc, None, &[], service::MeshFor::Overview).map_err(|e| located(built, doc, e))?;
+                let spec = service::RenderSpec { views: &look.views, size: look.size, regions: look.regions, materials: look.materials, section: look.section };
+                let renders = service::render(&evaluated, doc, &spec).map_err(|e| located(built, doc, e))?;
+                let (summaries, drawn) = kept_views(renders, &source, Some(&of.name), look)?;
+                row["views"] = serde_json::to_value(summaries).map_err(|e| format!("serialising the views: {e}"))?;
+                pictures.extend(drawn);
+            }
+        }
+        reply["variants"] = report;
+    }
+    if let Some(against) = against {
+        // Named below with the reason: not left out, but unchanged.
+        if let Some(report) = reply.get_mut("variants").and_then(serde_json::Value::as_object_mut) {
+            report.remove("not_asked_for");
+        }
+        if !untouched.is_empty() {
+            reply["not_judged_again"] = serde_json::json!({
+                "variants": untouched,
+                "why": "the same bodies held to the same rules as the saved part, so its verdicts stand; leave `against` out to see them",
+            });
+        }
+        put_first(&mut reply, "against_saved", against.report());
+    }
+    Ok((with_its_text(reply, &source), pictures))
+}
+
+/// A reply with no snapshot, told which text it is about as every other is.
+fn with_its_text(mut reply: serde_json::Value, source: &service::Resolved) -> serde_json::Value {
+    reply["script_sha256"] = serde_json::json!(service::script_sha256(source.edited()));
     if source.file != "part.js" {
-        measured["file"] = serde_json::json!(source.file);
+        reply["file"] = serde_json::json!(source.file);
     }
     if !source.matched_loosely.is_empty() {
-        measured["matched_loosely"] = serde_json::json!(source.matched_loosely);
+        reply["matched_loosely"] = serde_json::json!(source.matched_loosely);
     }
-    Ok((measured, pictures, door))
+    reply
+}
+
+/// What a reply about one variant says of the others, so no reader takes it
+/// for all of them.
+fn only_one_built(declared: &parcad_evaluation::variants::Declared) -> serde_json::Value {
+    let others: Vec<String> = declared.names().into_iter().filter(|name| *name != declared.built).collect();
+    let mut block = serde_json::json!({ "built": declared.built });
+    if !others.is_empty() {
+        block["not_judged"] = serde_json::json!(others);
+        block["next"] = serde_json::json!("evaluate_part with variant: \"all\" builds and judges every one, a row each");
+    }
+    block
+}
+
+/// `value` as the first field of `reply`, where a reader starts.
+fn put_first(reply: &mut serde_json::Value, key: &str, value: serde_json::Value) {
+    let Some(fields) = reply.as_object_mut() else { return };
+    fields.remove(key);
+    let rest = std::mem::take(fields);
+    fields.insert(key.to_string(), value);
+    fields.extend(rest);
 }
 
 /// What a reply whose kernel time ran out before its body pairs or its
@@ -2657,21 +2886,50 @@ fn markdown_image(view: &str, path: &str) -> String {
     }
 }
 
-/// The door read off a build of `script`, the saved part `part` is about to be: its verdicts, before it is saved.
-fn built_door(script: &str, part: Option<&str>) -> Result<service::Door, String> {
-    built_door_with(script, part, &Default::default())
+/// A script about to be saved as project `name`, with `files` of it in place of the saved ones.
+fn to_save(script: &str, name: &str, files: std::collections::BTreeMap<String, String>) -> service::Resolved {
+    service::Resolved {
+        script: script.to_string(),
+        project: Some(name.to_string()),
+        before: String::new(),
+        edits_applied: 0,
+        matched_loosely: Vec::new(),
+        file: "part.js".to_string(),
+        files,
+        variant: None,
+    }
 }
 
-/// [`built_door`], with files of the project in place of the saved ones.
-fn built_door_with(
-    script: &str,
-    part: Option<&str>,
-    files: &std::collections::BTreeMap<String, String>,
-) -> Result<service::Door, String> {
-    let built = script::build_with(script, part, files, script::BACKSTOP)?;
-    let doc = service::parse_graph(built.graph.clone())?;
-    let evaluated = service::evaluate(&doc, None).map_err(|e| located(&built, &doc, e))?;
-    Ok(service::Door::of(&evaluated))
+/// The door of the part as it opens, or why it does not build; and the sweep
+/// of every variant it declares.
+type BuiltToSave = (Result<service::Door, String>, Option<variants::Sweep>);
+
+fn built_to_save(source: &service::Resolved, timeout_s: Option<f64>) -> Result<BuiltToSave, String> {
+    let budget = service::budget(timeout_s);
+    let built = match source.build(budget.script) {
+        Ok(built) => built,
+        Err(e) => return Ok((Err(e), None)),
+    };
+    let within = variants::Within::of(timeout_s, built.variants.as_ref().map_or(1, |declared| declared.variants.len()));
+    let doc = match service::parse_graph(built.graph.clone()) {
+        Ok(doc) => doc,
+        Err(e) => return Ok((Err(e), None)),
+    };
+    let opens = service::evaluate(&doc, timeout_s.map(|_| budget.kernel)).map_err(|e| located(&built, &doc, e));
+    let Some(declared) = built.variants.clone() else {
+        return Ok((opens.map(|evaluated| service::Door::of(&evaluated)), None));
+    };
+    let door = match opens {
+        Ok(evaluated) => {
+            variants::remember(&doc, &evaluated);
+            Ok(service::Door::of(&evaluated))
+        }
+        // A part that does not build as it opens is saved as the broken file it is; one out of time is not known to be.
+        Err(e) if !e.contains("and was stopped") => return Ok((Err(e), None)),
+        Err(e) => Err(e),
+    };
+    let swept = variants::sweep(source, declared, &variants::Which::Every, within)?;
+    Ok((door, Some(swept)))
 }
 
 /// The most a read_project reply carries of a file's text, and of an outline's names.
@@ -2699,6 +2957,7 @@ fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
     let whole = request.file.is_none() && request.symbol.is_none() && request.lines.is_none();
     let outline = if several && whole { service::outline(&name, OUTLINE_CHARS)? } else { Vec::new() };
     let anchors = if whole { service::declared_anchors(&name)? } else { Vec::new() };
+    let variants = if whole { service::declared_variants(&name)? } else { Vec::new() };
     // The note, the name and the keys around the text take the rest.
     let room = READ_CHARS.saturating_sub(serde_json::to_string(&outline).map_or(0, |o| o.len()) + 800).max(2_000);
     let shown_file = (file != "part.js").then(|| file.clone());
@@ -2710,6 +2969,7 @@ fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
         note,
         outline,
         anchors: anchors.clone(),
+        variants: variants.clone(),
     };
     let several_note = several.then(|| {
         format!(
@@ -2813,10 +3073,10 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
 const VIEWER_KERNEL_S: f64 = 60.0;
 
 /// The part `script` or `project` names, built and packed for the viewer.
-fn viewer_mesh(script: Option<&str>, project: Option<&str>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
+fn viewer_mesh(script: Option<&str>, project: Option<&str>, variant: Option<String>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
     let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
-    let source = service::resolve_script(script, project, &[], None)?;
-    let built = script::build_with(&source.script, source.part().as_deref(), &source.files, budget.script)?;
+    let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
+    let built = source.build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
     let mut viewed = viewed(&evaluated)?;
@@ -3042,13 +3302,15 @@ fn door_cause(message: &str) -> &'static str {
         (true, false) => "own_checks",
         _ if message.contains("nothing prints under") => "print_thin",
         _ if message.contains("above the bed") => "print_floating",
+        _ if message.contains("is not the same in every variant") => "variants_differ",
+        _ if message.contains("the part does not build") => "variant_unbuilt",
         _ => "print_pieces",
     }
 }
 
 /// Whether `cause` is one of [`door_cause`]'s.
 pub(crate) fn shut_by_door(cause: &str) -> bool {
-    matches!(cause, "checks_and_print" | "own_checks" | "print_thin" | "print_floating" | "print_pieces")
+    matches!(cause, "checks_and_print" | "own_checks" | "print_thin" | "print_floating" | "print_pieces" | "variants_differ" | "variant_unbuilt")
 }
 
 /// What went wrong, finer than the kind: a word from a closed set, read from
@@ -3070,12 +3332,14 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
         "edit_empty"
     } else if declaration_unreadable(message) {
         "check_syntax"
-    } else if message.contains("checks are not judged yet") {
+    } else if message.contains("checks are not judged yet") || message.contains("not judged yet: ") {
         "not_judged"
     } else if message.contains("pass allow_failing only") {
         door_cause(message)
     } else if message.starts_with("no project at ") || message.starts_with("nothing at ") {
         "not_found"
+    } else if message.starts_with("this part has no variant ") || message.contains("declares no variants; ") {
+        "variant_unknown"
     } else if message.contains(" is not a project path") {
         "bad_path"
     } else if message.contains(" already exists") {
@@ -3189,7 +3453,7 @@ fn invalid(message: impl Into<String>) -> ErrorData {
 /// The parts of a refusal a caller can act on without parsing prose: `kind`,
 /// the script `line`, the graph `node` and the `stage` the kernel was at.
 /// Read from the message, which stays the whole explanation and names the fix.
-fn error_data(message: &str) -> serde_json::Value {
+pub(crate) fn error_data(message: &str) -> serde_json::Value {
     let number_after = |marker: &str| -> Option<u64> {
         let at = message.find(marker)? + marker.len();
         let digits: String = message[at..].chars().take_while(char::is_ascii_digit).collect();
@@ -3294,6 +3558,8 @@ mod tests {
         assert_eq!(counted(shut("print_check fails, nothing prints under 0.3 mm — 0.1 mm of material at [0, 0, 2]")), failed("print_thin"));
         assert_eq!(counted(shut("print_check fails — 1 of the 2 pieces of base starts 3 mm above the bed")), failed("print_floating"));
         assert_eq!(counted(shut("print_check fails — base is 2 pieces")), failed("print_pieces"));
+        assert_eq!(counted(shut("`cap` is not the same in every variant: in \"tall\", 1 of its 9 faces changed")), failed("variants_differ"));
+        assert_eq!(counted(shut("in variant \"tall\", the part does not build — the script threw at line 3")), failed("variant_unbuilt"));
         assert_eq!(counted(shut("1 of the part's own check fails — size; and print_check fails — base is 2 pieces")), failed("checks_and_print"));
         let waiting = vec![parcad_evaluation::Pending::checks()];
         assert_eq!(counted(door(waiting).pass(None, "export_part").unwrap_err()), failed("not_judged"));
@@ -3705,6 +3971,13 @@ mod tests {
         }
     }
 
+    /// A session outlives the longest call made in it.
+    #[test]
+    fn a_session_is_kept_past_the_longest_call() {
+        assert_eq!(session_idle_limit(false), Duration::from_secs(1260));
+        assert!(session_idle_limit(true) >= 2 * limits::Limits::hosted().kernel_timeout_max);
+    }
+
     /// A tool that says nothing about itself is treated as if it might do
     /// anything: the client's defaults are "not read-only, destructive, open
     /// world", so a measurement asks the user for permission on the same terms
@@ -3871,7 +4144,7 @@ mod tests {
         crate::projects::tests::scoped(|_| {
             let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
             let header = |script: &str| {
-                let viewed = viewer_mesh(Some(script), None, None).expect("the part should build");
+                let viewed = viewer_mesh(Some(script), None, None, None).expect("the part should build");
                 let packed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, viewed["header"].as_str().unwrap()).unwrap();
                 serde_json::from_slice::<serde_json::Value>(&zstd::decode_all(packed.as_slice()).unwrap()).unwrap()
             };
@@ -3971,13 +4244,6 @@ mod tests {
         // A number that arrives as text is the number; text that is not one
         // is refused by the field's name.
         let Args(request) = serde_json::from_value::<Args<ThicknessRequest>>(serde_json::json!({
-    /// A session outlives the longest call made in it.
-    #[test]
-    fn a_session_is_kept_past_the_longest_call() {
-        assert_eq!(session_idle_limit(false), Duration::from_secs(1260));
-        assert!(session_idle_limit(true) >= 2 * limits::Limits::hosted().kernel_timeout_max);
-    }
-
             "script": "return box(1, 1, 1);", "threshold_mm": "1.0", "max_samples": "500"
         }))
         .unwrap();
@@ -4331,6 +4597,7 @@ mod tests {
                     file: None,
                     name: "block".into(),
                     script: script.into(),
+                    timeout_s: None,
                     allow_failing: None,
                 }))))
                 .expect("saved");
@@ -4570,6 +4837,7 @@ mod tests {
                     file: None,
                     name: "holder".into(),
                     script: script.clone(),
+                    timeout_s: None,
                     allow_failing: None,
                 }))))
                 .err()
@@ -4582,6 +4850,7 @@ mod tests {
                     file: None,
                     name: "holder".into(),
                     script: script.clone(),
+                    timeout_s: None,
                     allow_failing: Some("the user accepts coins binding on this plate".into()),
                 }))))
                 .expect("saved over the failing check");
@@ -4636,6 +4905,75 @@ mod tests {
                 assert_eq!(measured["checks"]["failed"][0]["measured_mm"], 0.1);
             })
         })
+    }
+
+    /// The door reads every variant a part declares: one that fails refuses the
+    /// save, the edit and the export of a part that passes as it opens, and the
+    /// refusal names the variant.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_failing_variant_refuses_the_write_though_the_part_opens_passing() {
+        projects::tests::scoped(|_| {
+            session::tests::scoped(|| {
+                let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval/scripts/board-box.js")).unwrap();
+                let named = "refused: in variant \"narrow\", 1 of the part's own check fails — clear board↔tray atLeast 1 measured 0.5 mm";
+                let save = |script: &str, allow: Option<&str>| {
+                    run(Parcad::new().save_project(Parameters(Args(SaveRequest {
+                        file: None,
+                        name: "box".into(),
+                        script: script.into(),
+                        timeout_s: None,
+                        allow_failing: allow.map(str::to_string),
+                    }))))
+                };
+                let refused = save(&script, None).err().expect("refused");
+                assert!(refused.message.starts_with(&format!("save_project {named}")), "{}", refused.message);
+                assert!(projects::read("box").is_err(), "nothing was written");
+                let saved = save(&script, Some("the user keeps the narrow one to show it")).expect("saved with a reason").0;
+                assert_eq!(saved.verdicts.checks.as_ref().unwrap().verdict, "passed", "the verdicts are the part's as it opens");
+                assert_eq!(saved.variants, ["usual: passed", "open: passed", "narrow: failed"]);
+
+                let edit = |old: &str, new: &str| {
+                    run(Parcad::new().edit_part(edit_request(serde_json::json!({ "project": "box", "edits": [{ "old": old, "new": new }] }))))
+                };
+                let refused = edit("const HEIGHT = 20;", "const HEIGHT = 22;").err().expect("refused");
+                assert!(refused.message.starts_with(&format!("edit_part {named}")), "{}", refused.message);
+                let measured = edit("narrow: { width: 65 }", "narrow: { width: 68 }").expect("every variant passes").structured_content.unwrap();
+                assert_eq!((&measured["variants"]["verdict"], &measured["variants"]["judged"]), (&serde_json::json!("passed"), &serde_json::json!("3 of 3")));
+                assert_eq!(measured["checks"]["verdict"], "passed", "beside the whole reply for the part as it opens");
+
+                let export = |variant: Option<&str>| {
+                    let request: Args<ExportRequest> =
+                        serde_json::from_value(serde_json::json!({ "project": "box", "format": "stl", "variant": variant })).unwrap();
+                    run(Parcad::new().export_part(Parameters(request))).map(|reply| reply.0)
+                };
+                let narrow = export(Some("narrow")).expect("exported");
+                assert!(narrow.measured.path.ends_with("box-narrow.stl"), "{}", narrow.measured.path);
+                assert_eq!((narrow.variant.as_deref(), narrow.measured.measured.size[0]), (Some("narrow"), 68.0));
+                assert!(export(None).expect("exported").measured.path.ends_with("box.stl"), "the one it opens as keeps the part's name");
+            })
+        })
+    }
+
+    /// A reply about one variant says which, and that the others were not judged.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_reply_about_one_variant_names_the_ones_it_did_not_judge() {
+        let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval/scripts/board-box.js")).unwrap();
+        let evaluate = |extra: serde_json::Value| {
+            let mut request = serde_json::json!({ "script": script });
+            request.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            run(Parcad::new().evaluate_part(Parameters(serde_json::from_value(request).unwrap()))).unwrap()
+        };
+        let reply = evaluate(serde_json::json!({ "variant": "narrow" })).structured_content.unwrap();
+        assert_eq!(reply.as_object().unwrap().keys().next().unwrap(), "variants");
+        assert_eq!((&reply["variants"]["built"], &reply["variants"]["not_judged"]), (&serde_json::json!("narrow"), &serde_json::json!(["usual", "open"])));
+        assert_eq!(reply["checks"]["verdict"], "failed");
+        let all = evaluate(serde_json::json!({ "variant": "all", "views": ["iso"], "image_size": 128 }));
+        assert_eq!(all.content.len(), 4, "the rows, and a picture of each variant");
+        let rows = &all.structured_content.unwrap()["variants"]["rows"];
+        assert_eq!(rows[2]["views"][0]["view"], "iso");
+        assert!(rows[0].get("named_bodies").is_none(), "a row is short");
     }
 
     /// An edit to the screen is an ordinary revision: every window is told,

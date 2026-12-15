@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import * as dsl from "./dsl";
-import { FileSyntaxError, readAnchors, readFile, resolveSpecifier } from "./modules";
+import { FileSyntaxError, readAnchors, readFile, readVariants, resolveSpecifier } from "./modules";
 
 /** Build `files["part.js"]` with the rest of `files` beside it, as a runner does. */
 function build(files: Record<string, string>) {
@@ -150,6 +150,32 @@ describe("running a project's files", () => {
       "lib.js": "export const hole = 4;\n",
     });
     expect(built.failure).toBeUndefined();
+  });
+});
+
+describe("readVariants", () => {
+  test("lists the names written out under partParams' variants, each at its line", () => {
+    const source = [
+      "export const p = partParams({ width: 80, lid: true }, {",
+      "  variants: {",
+      "    full: {},",
+      '    "open tray": { lid: false },',
+      "    [`x${1}`]: { width: 4 },",
+      "    ...more,",
+      "  },",
+      "});",
+      "other({}, { variants: { no: {} } });",
+    ].join("\n");
+    expect(readVariants(source)).toEqual([
+      { name: "full", line: 3 },
+      { name: "open tray", line: 4 },
+    ]);
+  });
+
+  test("a part that declares none, and one whose set is worked out, list none", () => {
+    expect(readVariants("const p = partParams({ a: 1 });")).toEqual([]);
+    expect(readVariants("const p = partParams({ a: 1 }, { variants: made });")).toEqual([]);
+    expect(readVariants("const = ;")).toEqual([]);
   });
 });
 

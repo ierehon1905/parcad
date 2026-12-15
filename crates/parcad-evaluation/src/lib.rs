@@ -21,6 +21,7 @@ pub mod holes;
 mod symmetry;
 pub mod press_fit;
 pub mod print;
+pub mod variants;
 
 pub use brief::BriefReport;
 pub use checks::{ChecksReport, FailedCheck};

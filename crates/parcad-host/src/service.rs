@@ -1261,6 +1261,12 @@ fn evaluate_first_for(doc: &Doc, budget: Option<Duration>, mesh_for: MeshFor) ->
     Ok(evaluated)
 }
 
+/// The part meshed and every face and edge of it described, and nothing
+/// measured beyond that: what two builds of it are compared by.
+pub fn evaluate_shapes(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
+    evaluate_first_for(doc, Some(budget), MeshFor::Overview)
+}
+
 /// What the chat viewer, which draws the part and plays its motions, needs:
 /// the drawing, as soon as there is one, and the rest only for a part with a
 /// motion check, whose slider and fail marks read the judged checks. Its mesh
@@ -1333,6 +1339,13 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
         }
     }
     Ok(Measuring { snapshot, measuring, ms: t0.elapsed().as_millis() as u64 })
+}
+
+/// [`measure_next`] for a variant a window is not showing, on a worker apart
+/// from the one that holds the part on screen: building it as well, the first
+/// time, so every step of it is this one call.
+pub fn measure_aside(doc: &Doc) -> Result<Measuring, String> {
+    parcad_occt::on_a_worker_aside(|| measure_next(doc))
 }
 
 /// The body pairs a build has left to settle, as far as it got.
@@ -1704,12 +1717,11 @@ impl Door {
             return Err(unjudged);
         }
         // The brief is a verdict but never a door: a part over its envelope still saves.
-        if !self.verdicts.checks_failing() && !self.verdicts.print_failing() {
-            return Ok(None);
-        }
-        if let Some(reason) = allow_failing.map(str::trim).filter(|r| !r.is_empty()) {
-            return Ok(Some(reason.to_string()));
-        }
+        pass_or_refuse(self.named_failures(), allow_failing, action)
+    }
+
+    /// Each verdict that shuts the door, named with what was measured.
+    pub fn named_failures(&self) -> Vec<String> {
         let mut named = Vec::new();
         if let Some(checks) = self.verdicts.checks.as_ref().filter(|c| c.failing()) {
             let count = checks.failed.len();
@@ -1723,15 +1735,27 @@ impl Door {
             let floor = if print.failed[0].kind == "thin" { format!(", nothing prints under {} mm", print.floor_mm) } else { String::new() };
             named.push(format!("print_check fails{floor} — {}", sentences.join("; ")));
         }
-        // Phrased so a model reads it as a question for the user: told only how to
-        // open the door, three models on the competitor bench wrote their own reason.
-        Err(format!(
-            "{action} refused: {}. Fix the part and call again. Writing it anyway is the user's \
-             decision, not yours: tell them what fails, and pass allow_failing only with the reason \
-             they give you.",
-            named.join("; and ")
-        ))
+        named
     }
+}
+
+/// Whether `action` may write over `failures`: there are none, or
+/// `allow_failing` gives the user's reason, which is returned to be kept.
+pub(crate) fn pass_or_refuse(failures: Vec<String>, allow_failing: Option<&str>, action: &str) -> Result<Option<String>, String> {
+    if failures.is_empty() {
+        return Ok(None);
+    }
+    if let Some(reason) = allow_failing.map(str::trim).filter(|r| !r.is_empty()) {
+        return Ok(Some(reason.to_string()));
+    }
+    // Phrased so a model reads it as a question for the user: told only how to
+    // open the door, three models on the competitor bench wrote their own reason.
+    Err(format!(
+        "{action} refused: {}. Fix the part and call again. Writing it anyway is the user's \
+         decision, not yours: tell them what fails, and pass allow_failing only with the reason \
+         they give you.",
+        failures.join("; and ")
+    ))
 }
 
 // ------------------------------------------------------------- build cache
@@ -2569,12 +2593,11 @@ impl Capability {
     }
 }
 
-/// Lay a reference body against a part and measure the fit: both are scripts,
-/// so the reference is usually one line, `return box(355.7, 248.1, 16.8)
-/// .at(...)`. Refuses when either script does not build, with that script's
-/// own error.
-pub fn check_fit(part: &str, reference: &str) -> Result<parcad_occt::FitReport, String> {
-    let part = parse_graph(crate::script::build_graph(part)?)?;
+/// Lay a reference body against a part, given as its graph, and measure the
+/// fit: the reference is a script, usually one line, `return box(355.7,
+/// 248.1, 16.8).at(...)`. Refuses when it does not build, with its own error.
+pub fn check_fit(part: serde_json::Value, reference: &str) -> Result<parcad_occt::FitReport, String> {
+    let part = parse_graph(part)?;
     let other = parse_graph(
         crate::script::build_graph(reference)
             .map_err(|e| format!("the reference script: {e}"))?,
@@ -2600,10 +2623,10 @@ pub const SESSION: &str = "@session";
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Edit {
-    /// Text to replace, copied exactly, spaces and line breaks included, from
-    /// the script as the previous edit left it; it must appear once.
+    /// Text to replace, copied exactly with its spaces and line breaks; it
+    /// must appear once.
     pub old: String,
-    /// What to put in its place. Empty deletes `old`.
+    /// What to put in its place; empty deletes it.
     pub new: String,
 }
 
@@ -2628,11 +2651,54 @@ pub struct Resolved {
     /// Files of the project to build with in place of the saved ones: the
     /// module edited, and for [`SESSION`] the modules as the screen holds them.
     pub files: std::collections::BTreeMap<String, String>,
+    /// The variant [`Resolved::build`] builds, of those the part declares;
+    /// `None` for the one it opens as.
+    pub variant: Option<String>,
 }
 
-/// The first 12 hex digits of the SHA-256 of a script: how every reply
-/// identifies the text it was measured on without carrying it.
 impl Resolved {
+    /// This, for a tool that measures one variant at a time.
+    pub fn in_variant(mut self, variant: Option<String>) -> Result<Self, String> {
+        if variant.as_deref() == Some("all") {
+            return Err(
+                "this tool measures one variant at a time: name it, and evaluate_part with variant: \"all\" builds and \
+                 judges every one"
+                    .to_string(),
+            );
+        }
+        self.variant = variant;
+        Ok(self)
+    }
+
+    /// Run the script, in the variant asked for.
+    pub fn build(&self, backstop: Duration) -> Result<crate::script::Script, String> {
+        self.build_variant(self.variant.as_deref(), backstop)
+    }
+
+    /// Run the script in `variant`, whichever this was resolved for.
+    pub fn build_variant(&self, variant: Option<&str>, backstop: Duration) -> Result<crate::script::Script, String> {
+        crate::script::build_with(&self.script, self.part().as_deref(), &self.files, variant, backstop).map_err(|e| {
+            // About the call and not the script: the sentence, without the line that read it.
+            let about_the_call = |line: &&str| line.starts_with("this part has no variant ") || (line.starts_with("variant ") && line.contains(" was asked for, and "));
+            e.lines().filter(|_| variant.is_some()).find(about_the_call).map(str::to_string).unwrap_or(e)
+        })
+    }
+
+    /// The same project as the disk holds it, without the edits or what is on
+    /// the screen; refused for a script sent whole, which is saved nowhere.
+    pub fn saved(&self) -> Result<Resolved, String> {
+        let Some(name) = self.part() else {
+            return Err(
+                "against: \"saved\" compares a saved part with itself edited, and a `script` is saved nowhere: give \
+                 `project`, with the change as `edits`"
+                    .to_string(),
+            );
+        };
+        let mut saved = resolve_script(None, Some(&name), &[], None)?;
+        saved.variant = self.variant.clone();
+        Ok(saved)
+    }
+
     /// The text the edits were made to: the script, or the module named by `file`.
     pub fn edited(&self) -> &str {
         if self.file == "part.js" {
@@ -2653,6 +2719,8 @@ impl Resolved {
     }
 }
 
+/// The first 12 hex digits of the SHA-256 of a script: how every reply
+/// identifies the text it was measured on without carrying it.
 pub fn script_sha256(script: &str) -> String {
     sha256_12(script.as_bytes())
 }
@@ -2689,25 +2757,39 @@ pub struct Located {
     pub end: usize,
 }
 
-/// How many anchors `read_project` lists: a board names a few, and a part
-/// that names hundreds in a loop has none written out to list.
-const LISTED_ANCHORS: usize = 24;
+/// How many anchors, or variants, `read_project` lists: a board names a few,
+/// and a part that names hundreds in a loop has none written out to list.
+const LISTED_NAMES: usize = 24;
 
 /// The frames project `name` names on its shapes by a name written out,
 /// `.anchor("usb", frame)`, as `usb :14`, or `usb :3 of lib.js` outside
 /// `part.js`; a file that does not parse names none.
 pub fn declared_anchors(name: &str) -> Result<Vec<String>, String> {
+    declared_names(name, ".anchor(", |syntax| &syntax.anchors)
+}
+
+/// The variants project `name` declares with their names written out,
+/// `small :12 of params.js`, the same way.
+pub fn declared_variants(name: &str) -> Result<Vec<String>, String> {
+    declared_names(name, "partParams(", |syntax| &syntax.variants)
+}
+
+fn declared_names(
+    name: &str,
+    written: &str,
+    names: impl Fn(&crate::script::FileSyntax) -> &Vec<crate::script::NameDeclared>,
+) -> Result<Vec<String>, String> {
     let mut listed = Vec::new();
     for file in crate::projects::files(name)? {
         let text = crate::projects::read_file(name, &file.file)?;
-        if !text.contains(".anchor(") {
+        if !text.contains(written) {
             continue;
         }
         let Ok(syntax) = crate::script::file_syntax(&file.file, &text, file.file != "part.js") else { continue };
         let of = if file.file == "part.js" { String::new() } else { format!(" of {}", file.file) };
-        listed.extend(syntax.anchors.iter().map(|a| format!("{} :{}{of}", a.name, a.line)));
+        listed.extend(names(&syntax).iter().map(|found| format!("{} :{}{of}", found.name, found.line)));
     }
-    listed.truncate(LISTED_ANCHORS);
+    listed.truncate(LISTED_NAMES);
     Ok(listed)
 }
 
@@ -2831,15 +2913,16 @@ fn sha256_12(bytes: &[u8]) -> String {
 }
 
 /// The file name `export_part` writes under when the caller gives none: the
-/// project's, with the body's after it when one body is written alone. A
-/// script sent whole has no name, and is `part`.
+/// project's, with the variant's after it when one was asked for and the
+/// body's when one is written alone. A script sent whole has no name, and is
+/// `part`.
 pub fn export_name(source: &Resolved, body: Option<&str>, format: &str) -> String {
     let project = source.part();
     let project = project.as_deref().map(|path| {
         let leaf = path.rsplit('/').next().unwrap_or(path);
         leaf.strip_suffix(".parcad").or_else(|| leaf.strip_suffix(".js")).unwrap_or(leaf)
     });
-    let stem = [project, body].into_iter().flatten().map(as_file_name).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+    let stem = [project, source.variant.as_deref(), body].into_iter().flatten().map(as_file_name).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
     format!("{}.{format}", if stem.is_empty() { "part" } else { &stem })
 }
 
@@ -2928,6 +3011,7 @@ fn resolve_module(
         matched_loosely,
         file: module.to_string(),
         files,
+        variant: None,
     })
 }
 
@@ -3010,6 +3094,7 @@ fn resolve_entry(
         matched_loosely,
         file: "part.js".to_string(),
         files: std::collections::BTreeMap::new(),
+        variant: None,
     })
 }
 
@@ -3374,7 +3459,7 @@ pub(crate) mod tests {
             assert_eq!(resolved.edited(), "export const W = 50;\n");
             assert!(resolved.script.starts_with("import { W }"), "the part built is part.js, as saved");
             assert_eq!(resolved.before, "export const W = 40;\n");
-            let built = crate::script::build_with(&resolved.script, resolved.part().as_deref(), &resolved.files, crate::script::BACKSTOP).unwrap();
+            let built = resolved.build(crate::script::BACKSTOP).unwrap();
             assert_eq!(built.graph["nodes"][0]["size"]["x"], 50.0);
 
             let misplaced = resolve_file(None, Some("plate"), None, &[edit], None).unwrap_err();
@@ -3394,6 +3479,7 @@ pub(crate) mod tests {
             matched_loosely: Vec::new(),
             file: "part.js".to_string(),
             files: Default::default(),
+            variant: None,
         };
         for (project, body, format, name) in [
             (Some("lidded-box"), None, "3mf", "lidded-box.3mf"),

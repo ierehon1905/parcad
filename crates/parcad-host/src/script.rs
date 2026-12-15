@@ -159,9 +159,10 @@ const RUNNER: &str = r#"
       return { failure: failed("building the intent graph failed", e) };
     }
   };
-  const { graph, stacks, failure } = dsl.__parcadRunPart(attempt, () => native.roomToRunAgain());
+  const { graph, stacks, failure } = dsl.__parcadRunPart(attempt, () => native.roomToRunAgain(), globalThis.__parcadVariant ?? undefined);
   if (failure) return failure;
   const holes = dsl.__parcadTakeHoles();
+  const variants = dsl.__parcadTakeVariants();
   const notes = dsl.__parcadTakeNotes();
   return JSON.stringify({
     graph,
@@ -171,6 +172,7 @@ const RUNNER: &str = r#"
     }),
     notes: notes.values.length || notes.dropped ? notes : undefined,
     holes,
+    variants,
   });
 })()
 "#;
@@ -184,6 +186,8 @@ struct Outcome {
     notes: Option<Taken>,
     #[serde(default)]
     holes: Vec<parcad_evaluation::SizedHole>,
+    #[serde(default)]
+    variants: Option<parcad_evaluation::variants::Declared>,
     error: Option<String>,
 }
 
@@ -217,6 +221,9 @@ pub struct Script {
     /// each, for the reply to measure. Beside the graph and never in it, so a
     /// part that sizes holes is one any host reads.
     pub holes: Vec<parcad_evaluation::SizedHole>,
+    /// The variants the part declares and the one this graph is; `None` for a
+    /// part made in one.
+    pub variants: Option<parcad_evaluation::variants::Declared>,
     /// Interpreter steps the script took, measured to the nearest poll.
     pub work_steps: u64,
     /// Whether this came from [`CACHE`] rather than from running the script.
@@ -468,15 +475,17 @@ pub fn build_within(source: &str, backstop: Duration) -> Result<Script, String> 
 
 /// [`build_within`] for the saved part `part` ([`build_in`]).
 pub fn build_part(source: &str, part: Option<&str>, backstop: Duration) -> Result<Script, String> {
-    build_with(source, part, &BTreeMap::new(), backstop)
+    build_with(source, part, &BTreeMap::new(), None, backstop)
 }
 
 /// [`build_part`], with `files` of the part's project read in place of what
-/// is saved: the module an edit changed, or the window's open tabs.
+/// is saved: the module an edit changed, or the window's open tabs; and in
+/// the `variant` named, of those the part's `partParams` declares.
 pub fn build_with(
     source: &str,
     part: Option<&str>,
     files: &BTreeMap<String, String>,
+    variant: Option<&str>,
     backstop: Duration,
 ) -> Result<Script, String> {
     crate::limits::script_fits(source)?;
@@ -485,6 +494,9 @@ pub fn build_with(
     let mut keyed = part.map_or_else(|| source.to_string(), |part| format!("{part}\0{source}"));
     for (file, text) in files {
         keyed.push_str(&format!("\0{file}\0{text}"));
+    }
+    if let Some(variant) = variant {
+        keyed.push_str(&format!("\0\0{variant}"));
     }
     let key = crate::tenant::key(&keyed);
     if let Some(known) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
@@ -499,7 +511,7 @@ pub fn build_with(
         part.map(str::to_string),
         files.clone(),
     ));
-    let outcome = run(source, &meter);
+    let outcome = run(source, variant, &meter);
     if meter.cacheable() {
         let weight = source.len() + outcome.as_ref().map_or(0, |(_, json_len)| *json_len);
         let read = Reads {
@@ -516,7 +528,7 @@ pub fn build_with(
 }
 
 /// Run a script once, returning its result and the size of the JSON it made.
-fn run(source: &str, meter: &Arc<Meter>) -> Result<(Script, usize), String> {
+fn run(source: &str, variant: Option<&str>, meter: &Arc<Meter>) -> Result<(Script, usize), String> {
     let runtime = Runtime::new().map_err(|e| format!("could not start the script sandbox: {e}"))?;
     runtime.set_memory_limit(MEMORY_LIMIT_BYTES);
     // Under Emscripten the engine's own call stack runs out before QuickJS's
@@ -545,10 +557,8 @@ fn run(source: &str, meter: &Arc<Meter>) -> Result<(Script, usize), String> {
         // The script travels as a JS string literal rather than being spliced
         // into the runner's source: a script containing a quote or a newline is
         // ordinary here, not a way to write the runner.
-        let assignment = format!(
-            "globalThis.__parcadSource = {};",
-            serde_json::to_string(source).map_err(|e| format!("encoding the script: {e}"))?
-        );
+        let literal = |value: serde_json::Value| value.to_string();
+        let assignment = format!("globalThis.__parcadSource = {}; globalThis.__parcadVariant = {};", literal(source.into()), literal(variant.into()));
         ctx.eval::<(), _>(assignment)
             .map_err(|e| format!("could not pass the script in: {}", describe(&ctx, e)))?;
 
@@ -576,6 +586,7 @@ fn run(source: &str, meter: &Arc<Meter>) -> Result<(Script, usize), String> {
                 lines: outcome.lines,
                 notes: outcome.notes.map(|taken| parcad_evaluation::Notes::of(taken.values, taken.dropped)),
                 holes: outcome.holes,
+                variants: outcome.variants,
                 work_steps: meter.steps(),
                 reused: false,
             },
@@ -683,12 +694,15 @@ pub struct FileSyntax {
     pub declarations: Vec<Declared>,
     /// The anchors the file declares by a name written out, `.anchor("usb", frame)`.
     #[serde(default)]
-    pub anchors: Vec<AnchorDeclared>,
+    pub anchors: Vec<NameDeclared>,
+    /// The variants `partParams` declares there with their names written out.
+    #[serde(default)]
+    pub variants: Vec<NameDeclared>,
 }
 
-/// An anchor a file declares by a literal name, and the line it is on.
+/// An anchor or a variant a file declares by a literal name, and the line it is on.
 #[derive(serde::Deserialize, Clone, Debug)]
-pub struct AnchorDeclared {
+pub struct NameDeclared {
     pub name: String,
     pub line: u32,
 }
@@ -746,8 +760,8 @@ fn read_syntax(file: &str, text: &str, is_module: bool) -> Result<FileSyntax, St
             r#"(() => {
               try {
                 const read = globalThis.__parcadModules.readFile(__parcadFile, __parcadText, __parcadIsModule);
-                const anchors = globalThis.__parcadModules.readAnchors(__parcadText);
-                return JSON.stringify({ imports: read.imports, exports: read.exports, declarations: read.declarations, anchors });
+                const { readAnchors, readVariants } = globalThis.__parcadModules;
+                return JSON.stringify({ imports: read.imports, exports: read.exports, declarations: read.declarations, anchors: readAnchors(__parcadText), variants: readVariants(__parcadText) });
               } catch (e) {
                 return JSON.stringify({ error: (e.line ? `line ${e.line} of ${e.file || __parcadFile}: ` : "") + e.message });
               }
@@ -1279,7 +1293,7 @@ mod tests {
     #[test]
     fn work_is_counted_the_same_on_every_run() {
         let script = "let s = 0;\nfor (let i = 0; i < 2000000; i++) s += Math.sqrt(i);\nreturn box(1, 1, 1);";
-        let fresh = || run(script, &Arc::new(Meter::new(BACKSTOP, MAX_BACKSTOP, None, BTreeMap::new()))).expect("builds").0.work_steps;
+        let fresh = || run(script, None, &Arc::new(Meter::new(BACKSTOP, MAX_BACKSTOP, None, BTreeMap::new()))).expect("builds").0.work_steps;
         let first = fresh();
         assert!(first >= 2_000_000, "{first}");
         for _ in 0..3 {
@@ -1620,7 +1634,7 @@ return box(1, 1, 1);
 
             // And a module held in memory stands in for the saved one.
             let held = BTreeMap::from([("lib.js".to_string(), PLATE_LIB.replace("W = 40", "W = 50"))]);
-            let edited = build_with(&crate::projects::read("plate").unwrap(), Some("plate"), &held, BACKSTOP).expect("builds");
+            let edited = build_with(&crate::projects::read("plate").unwrap(), Some("plate"), &held, None, BACKSTOP).expect("builds");
             assert_eq!(edited.graph["nodes"][0]["size"]["x"], 50.0);
         });
     }

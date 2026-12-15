@@ -307,20 +307,10 @@ export interface AnchorDeclared {
  * so a name built in a loop is not among them. Empty for a file acorn refuses.
  */
 export function readAnchors(source: string): AnchorDeclared[] {
-  let program: Node;
-  try {
-    program = parse(source, { ecmaVersion: "latest", sourceType: "module", allowReturnOutsideFunction: true, allowHashBang: true, locations: true }) as unknown as Node;
-  } catch {
-    return [];
-  }
   const found = new Map<string, number>();
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) return node.forEach(visit);
-    if (!node || typeof node !== "object" || typeof (node as Node).type !== "string") return;
-    const n = node as Node;
-    const [name, frame] = n.type === "CallExpression" ? (n.arguments as Node[]) : [];
+  eachCall(source, (n) => {
+    const [name, frame] = n.arguments as Node[];
     if (
-      n.type === "CallExpression" &&
       n.callee?.type === "MemberExpression" &&
       !n.callee.computed &&
       n.callee.property?.name === "anchor" &&
@@ -332,10 +322,56 @@ export function readAnchors(source: string): AnchorDeclared[] {
     ) {
       found.set(name.value, n.callee.property.loc?.start.line ?? 1);
     }
+  });
+  return [...found].map(([name, line]) => ({ name, line }));
+}
+
+/**
+ * The variants `source` declares with their names written out,
+ * `partParams(…, { variants: { small: { … } } })`, each at its line: read
+ * without running the file, so names a script works out are not among them.
+ */
+export function readVariants(source: string): VariantDeclared[] {
+  const found: VariantDeclared[] = [];
+  eachCall(source, (n) => {
+    const rules = n.arguments[1] as Node | undefined;
+    if (n.callee?.name !== "partParams" || rules?.type !== "ObjectExpression") return;
+    for (const variant of propertyOf(rules, "variants")?.properties ?? []) {
+      const name = variant.type === "Property" && !variant.computed ? (variant.key.name ?? variant.key.value) : undefined;
+      if (name !== undefined) found.push({ name: String(name), line: variant.loc?.start.line ?? 1 });
+    }
+  });
+  return found;
+}
+
+/** A variant a file declares with its name written out, and its line. */
+export interface VariantDeclared {
+  name: string;
+  line: number;
+}
+
+/** The object written as `key` in the object literal `node`. */
+function propertyOf(node: Node, key: string): Node | undefined {
+  const property = (node.properties as Node[]).find((p) => p.type === "Property" && !p.computed && (p.key.name ?? p.key.value) === key);
+  return property?.value?.type === "ObjectExpression" ? property.value : undefined;
+}
+
+/** Every call written in `source`; none for a file acorn refuses. */
+function eachCall(source: string, call: (node: Node) => void): void {
+  let program: Node;
+  try {
+    program = parse(source, { ecmaVersion: "latest", sourceType: "module", allowReturnOutsideFunction: true, allowHashBang: true, locations: true }) as unknown as Node;
+  } catch {
+    return;
+  }
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== "object" || typeof (node as Node).type !== "string") return;
+    const n = node as Node;
+    if (n.type === "CallExpression") call(n);
     for (const key of Object.keys(n)) if (key !== "loc") visit(n[key]);
   };
   visit(program);
-  return [...found].map(([name, line]) => ({ name, line }));
 }
 
 /** The entry's own top-level function or constant, listed the way a module's exports are. */
