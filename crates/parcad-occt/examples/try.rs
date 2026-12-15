@@ -85,6 +85,7 @@ fn kind(e: &parcad_occt::OcctError) -> &'static str {
         Rejected { .. } => "rejected",
         Crashed { .. } => "crashed",
         TimedOut { .. } => "timed out",
+        OutOfMemory { .. } => "out of memory",
         Host(_) => "host",
     }
 }
