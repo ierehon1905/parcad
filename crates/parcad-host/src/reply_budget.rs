@@ -47,8 +47,15 @@ const TRICKS: usize = 6;
 const VARIANTS: usize = 32;
 const VARIANT_NAMES: usize = 12;
 const VARIANT_FAILURES: usize = 4;
+/// What is said over all of them: each body that is not the same in every
+/// one, and each that is another standing elsewhere, a long sentence apiece.
+const VARIANT_SENTENCES: usize = 6;
 /// The bodies a comparison with the saved part says the change of.
 const AGAINST_CHANGES: usize = 8;
+/// A refusal quoted in a row, in characters, and one parameter's value: a
+/// kernel's message runs to a thousand, and a parameter may be a whole outline.
+const QUOTED_CHARS: usize = 400;
+const PARAMETER_CHARS: usize = 80;
 /// What a script noted, 2,000 characters at most before they are cut here.
 const NOTES: usize = 24;
 const TAG_EXTENTS: usize = 16;
@@ -310,9 +317,19 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
         record
     });
 
+    let names_held = |of: &mut Map<String, Value>, list: &str, at_most: usize| {
+        held_list(of, list, None, at_most, |_| false, |_| (0, 0.0), |cut| Map::from_iter([("unlisted".to_string(), json!(cut.len()))]));
+    };
+
     // What an edit changed in each variant: the variants that changed first, and in each the changes it opens with.
     if let Some(against) = top.get_mut("against_saved").and_then(Value::as_object_mut) {
+        for list in ["changed", "pending", "not_compared"] {
+            names_held(against, list, cap("against", NAMES, Tier::Feature).max(1));
+        }
         for row in against.get_mut("rows").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            for quoted in ["bodies", "so_far"] {
+                cut_text(row, quoted, cap("against", QUOTED_CHARS, Tier::Feature));
+            }
             for (list, at_most) in [("changes", AGAINST_CHANGES), ("added", VARIANT_NAMES), ("gone", VARIANT_NAMES)] {
                 held_list(row, list, None, cap("against", at_most, Tier::Feature).max(1), |_| false, |_| (0, 0.0), |cut| {
                     Map::from_iter([("unlisted".to_string(), json!(cut.len()))])
@@ -329,7 +346,25 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
     // row itself last, the ones that pass before the ones that do not.
     if let Some(variants) = top.get_mut("variants").and_then(Value::as_object_mut) {
         let (names, failures) = (cap("variants", VARIANT_NAMES, Tier::Detail), cap("variants", VARIANT_FAILURES, Tier::Feature).max(1));
+        for (list, at_most, tier) in [
+            ("failed", NAMES, Tier::Body),
+            ("pending", NAMES, Tier::Body),
+            ("not_the_same", VARIANT_SENTENCES, Tier::Body),
+            ("not_asked_for", NAMES, Tier::Detail),
+            ("notes", VARIANT_SENTENCES, Tier::Detail),
+        ] {
+            names_held(variants, list, cap("variants", at_most, tier).max(1));
+        }
         for row in variants.get_mut("rows").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            for quoted in ["does_not_build", "so_far"] {
+                cut_text(row, quoted, cap("variants", QUOTED_CHARS, Tier::Feature));
+            }
+            for (_, value) in row.get_mut("params").and_then(Value::as_object_mut).into_iter().flatten() {
+                let written = chars(value);
+                if written > PARAMETER_CHARS {
+                    *value = json!(format!("{written} characters: see the script"));
+                }
+            }
             for (_, told) in row.iter_mut().filter(|(key, _)| key.starts_with("against_")) {
                 let Some(told) = told.as_object_mut() else { continue };
                 for list in ["only_here", "gone", "moved", "reshaped"] {
@@ -346,6 +381,10 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
             record.insert("ask".into(), json!(format!("evaluate_part with variant: {} judges those", example(&names))));
             record
         });
+    }
+
+    if let Some(stands) = top.get_mut("not_judged_again").and_then(Value::as_object_mut) {
+        names_held(stands, "variants", cap("against", NAMES, Tier::Feature).max(1));
     }
 
     if let Some(print) = top.get_mut("print_check").and_then(Value::as_object_mut) {
@@ -585,6 +624,16 @@ fn held_list(
     object.shift_insert(at, format!("{key}_unlisted"), Value::Object(unlisted));
 }
 
+/// The text at `key` cut to `at_most` characters, and never under a line's worth.
+fn cut_text(object: &mut Map<String, Value>, key: &str, at_most: usize) {
+    let at_most = at_most.max(PARAMETER_CHARS);
+    if let Some(Value::String(text)) = object.get_mut(key) {
+        if text.chars().count() > at_most {
+            *text = text.chars().take(at_most).chain("…".chars()).collect();
+        }
+    }
+}
+
 /// A `fix` written out the first time it is given and pointed to after: eight
 /// bodies with one print trick carried its 250 characters eight times.
 fn say_each_fix_once(print: &mut Map<String, Value>, list: &str) {
@@ -809,6 +858,49 @@ mod tests {
         assert!(failing.iter().all(|row| !row["failing"].as_array().unwrap().is_empty()));
         let unlisted = held["variants"]["rows_unlisted"]["unlisted"].as_u64().unwrap_or(0) as usize;
         assert_eq!(rows.len() + unlisted, 32);
+    }
+
+    /// The most variants a part may declare, with every list over them full and
+    /// every text in them as long as it comes: names of 40 characters, a
+    /// kernel's refusal, a parameter that is an outline. What each list leaves
+    /// out is counted.
+    #[test]
+    fn thirty_two_variants_fit_with_every_list_over_them_full() {
+        let called = |i: usize| format!("a name of as many letters as it may {i:04}");
+        let all = || (0..32).map(called).collect::<Vec<_>>();
+        let refusal = "node 41 (fillet) could not round these edges: ".repeat(24);
+        let row = |i: usize| match i % 3 {
+            0 => json!({ "variant": called(i), "params": { "outline": vec![[12.5, 40.25]; 60], "width": i }, "verdict": "failed", "does_not_build": refusal }),
+            1 => json!({ "variant": called(i), "params": { "outline": vec![[12.5, 40.25]; 60], "width": i }, "verdict": "not judged", "so_far": refusal }),
+            _ => json!({ "variant": called(i), "params": { "width": i }, "verdict": "failed", "checks": "8 failed, 4 passed", "failing": vec!["clear tray↔lid atLeast 0.15 measured 0.02 mm (a lid that binds is forced and cracks)"; 8],
+                         "against_usual": { "same": 2, "reshaped": (0..40).map(|b| format!("body{b}")).collect::<Vec<_>>() } }),
+        };
+        let compared = |i: usize| match i % 2 {
+            0 => json!({ "variant": called(i), "bodies": refusal }),
+            _ => json!({ "variant": called(i), "bodies": "changed", "same": 4, "changes": vec!["`tray`: 12 of its 41 faces changed, the largest at [0, 3.2, 5] on `rim`; size [60, 40, 4] → [60, 40, 2]"; 30], "rules_changed": ["checks"] }),
+        };
+        let sentence = |i: usize| format!("{:?} differs from {:?} only by where lid, tray, pin and 4 more stand: one part in two positions. If it moves there, state the motion", called(i), called(0));
+        let whole = json!({
+            "against_saved": { "verdict": "changed", "of": "box", "changed": all(), "pending": all(), "not_compared": all(), "rows": (0..32).map(compared).collect::<Vec<_>>() },
+            "variants": {
+                "verdict": "failed", "judged": "21 of 32", "failed": all(), "pending": all(), "not_asked_for": all(),
+                "not_the_same": (0..60).map(|i| format!("`body{i}` is not the same in every variant: in {:?}, against {:?}, 3 of its 41 faces changed (one is bought)", called(i % 32), called(0))).collect::<Vec<_>>(),
+                "rows": (0..32).map(row).collect::<Vec<_>>(),
+                "notes": (1..32).map(sentence).collect::<Vec<_>>(),
+            },
+            "not_judged_again": { "variants": all(), "why": "the same bodies held to the same rules" },
+        });
+        let mut held = whole.clone();
+        hold(&mut held, &Focus::default());
+        assert!(chars(&held) <= REPLY_BUDGET_CHARS, "{} from {}", chars(&held), chars(&whole));
+        for (of, list) in [
+            ("variants", "failed"), ("variants", "pending"), ("variants", "not_asked_for"), ("variants", "not_the_same"), ("variants", "notes"), ("variants", "rows"),
+            ("against_saved", "changed"), ("against_saved", "pending"), ("against_saved", "not_compared"), ("against_saved", "rows"), ("not_judged_again", "variants"),
+        ] {
+            let unlisted = held[of][format!("{list}_unlisted")]["unlisted"].as_u64().unwrap_or(0) as usize;
+            assert_eq!(listed(&held[of], list) + unlisted, listed(&whole[of], list), "{of}.{list} is listed or counted, every one");
+            assert!(listed(&held[of], list) > 0, "{of}.{list} keeps one to read");
+        }
     }
 
     /// A hundred tags and forty notes decide how far everything is halved; the
