@@ -1,0 +1,20 @@
+{
+  "name": "variant-usual",
+  "script": "eval/scripts/board-box.js",
+  "variant": "usual",
+  "why": "A part's variants as data (docs/DSL_GAPS.md, \"variants as data\"): eval/scripts/board-box.js declares usual, open and narrow in partParams, and this case builds one of them by name. The one that overrides nothing: an 80 wide box, screws worked out from the width as 4. Closed form: tray 80·40·20 − 76·36·18 = 14752, stud π·3²·2 = 56.549, lid 80·40·2 less four Ø3.4 holes 2 deep = 6327.366. The board is 8 mm clear of the side walls and 3 of the others, the lid 0.2 over the rim, so all three checks of one build hold; the fourth, sameInEvery, is of no single build and is not in the graph.",
+  "brep": {
+    "size": [
+      80.0,
+      40.0,
+      22.2
+    ],
+    "volume_mm3": 21135.915,
+    "bodies": 3,
+    "voids": 0,
+    "watertight": true,
+    "checks": {
+      "passed": 3
+    }
+  }
+}

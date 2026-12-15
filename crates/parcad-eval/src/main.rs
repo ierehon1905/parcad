@@ -297,7 +297,7 @@ fn judge_fits(
     let mut waited = std::time::Duration::ZERO;
     for (i, want) in expect.fits.iter_mut().enumerate() {
         let label = format!("fits[{i}]");
-        let reference = match run::build_doc(&root, &want.reference) {
+        let reference = match run::build_doc(&root, &want.reference, None) {
             Ok((reference, _)) => reference,
             Err(e) => {
                 failed.push(Mismatch { field: label, detail: format!("{e:#}") });
@@ -390,7 +390,7 @@ fn run_case(root: &Path, path: &Path, mut case: Case, brep_note: Option<&str>, u
     let _ = writeln!(out, "  {}", case.why);
     let mut run = CaseRun { out: String::new(), tally: Tally::Silent, timing: None, slow: false, rewrote: false, timed_out: false };
 
-    let (doc, sized) = match run::build_doc(root, &case.script) {
+    let (doc, sized) = match run::build_doc(root, &case.script, case.variant.as_deref()) {
         Ok(d) => d,
         Err(e) => {
             let message = format!("{e:#}");

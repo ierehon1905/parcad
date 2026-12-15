@@ -22,7 +22,7 @@ pub enum Outcome {
 ///
 /// With it come the holes the script's hole helpers sized, which the graph
 /// does not carry.
-pub fn build_doc(root: &Path, script: &str) -> Result<(Doc, Vec<parcad_evaluation::SizedHole>)> {
+pub fn build_doc(root: &Path, script: &str, variant: Option<&str>) -> Result<(Doc, Vec<parcad_evaluation::SizedHole>)> {
     let script_path = root.join(script);
     if !script_path.exists() {
         anyhow::bail!("no such script: {}", script_path.display());
@@ -32,6 +32,7 @@ pub fn build_doc(root: &Path, script: &str) -> Result<(Doc, Vec<parcad_evaluatio
         .arg("tools/run.ts")
         .arg(script)
         .arg("--holes")
+        .args(variant.iter().flat_map(|variant| ["--variant", variant]))
         .current_dir(root)
         .output()
         .with_context(|| {

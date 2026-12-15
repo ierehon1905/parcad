@@ -1,0 +1,20 @@
+{
+  "name": "variant-tall-jar",
+  "script": "examples/screw-top-jar.js",
+  "variant": "tall",
+  "why": "A seeded part made in three heights, built in its tallest: the body is 35 mm taller than the one it opens as and the neck, its bore and the cap rise with it, so the jar gains 35 mm of wall, π(25² − 23²)·35 = 10555.751 mm³, over screw-top-jar's 19963.068, and the cap is the same 9956.371. The threads still meet in phase 35 mm up, which the clear check between jar and cap holds, and a neck or a bore left at the height it was drawn for would seal the cavity or cut no thread.",
+  "brep": {
+    "size": [
+      50.0,
+      50.0,
+      93.0
+    ],
+    "volume_mm3": 40475.19,
+    "bodies": 2,
+    "voids": 0,
+    "watertight": true,
+    "checks": {
+      "passed": 1
+    }
+  }
+}

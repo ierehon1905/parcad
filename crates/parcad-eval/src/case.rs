@@ -1163,6 +1163,10 @@ pub struct Case {
     /// than a checked-in graph so that `dsl.ts` is under test too — a graph
     /// fixture goes stale silently, and one in this repo already had.
     pub script: String,
+    /// The variant to build, of those the script's `partParams` declares; the
+    /// one it opens as when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
     /// Why this case exists. Read by a human deciding whether a red result is a
     /// regression or an intended change.
     pub why: String,

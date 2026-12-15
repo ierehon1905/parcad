@@ -1,0 +1,20 @@
+{
+  "name": "variant-open",
+  "script": "eval/scripts/board-box.js",
+  "variant": "open",
+  "why": "A part's variants as data (docs/DSL_GAPS.md, \"variants as data\"): eval/scripts/board-box.js declares usual, open and narrow in partParams, and this case builds one of them by name. No lid: the body, its check and its holes are gone, and what is left is the usual one's tray and stud to the digit. A variant that only dropped the body would be refused, its clear check naming a lid that is not there.",
+  "brep": {
+    "size": [
+      80.0,
+      40.0,
+      20.0
+    ],
+    "volume_mm3": 14808.549,
+    "bodies": 2,
+    "voids": 0,
+    "watertight": true,
+    "checks": {
+      "passed": 1
+    }
+  }
+}

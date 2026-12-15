@@ -1,0 +1,26 @@
+{
+  "name": "variant-narrow-fails",
+  "script": "eval/scripts/board-box.js",
+  "variant": "narrow",
+  "why": "A part's variants as data (docs/DSL_GAPS.md, \"variants as data\"): eval/scripts/board-box.js declares usual, open and narrow in partParams, and this case builds one of them by name. The variant that fails while the one the part opens as passes: 65 wide leaves the board (65 − 4 − 60)/2 = 0.5 mm a side where 1 is asked, so its clear check fails at 0.5 and the two others hold, the hole count among them read against screws worked out again as 2. Tray 65·40·20 − 61·36·18 = 12472, lid 65·40·2 less two holes = 5163.683. Built only as saved, the part passes; parcad-host's a_failing_variant_refuses_the_write_though_the_part_opens_passing holds the door on this script.",
+  "brep": {
+    "size": [
+      65.0,
+      40.0,
+      22.2
+    ],
+    "volume_mm3": 17692.232,
+    "bodies": 3,
+    "voids": 0,
+    "watertight": true,
+    "checks": {
+      "passed": 2,
+      "failed": [
+        {
+          "check": "clear board↔tray atLeast 1",
+          "measured_mm": 0.5
+        }
+      ]
+    }
+  }
+}

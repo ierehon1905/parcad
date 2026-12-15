@@ -1,0 +1,15 @@
+{
+  "name": "variant-misspelt",
+  "script": "eval/scripts/board-box.js",
+  "variant": "Narrow",
+  "why": "A part's variants as data (docs/DSL_GAPS.md, \"variants as data\"): eval/scripts/board-box.js declares usual, open and narrow in partParams, and this case builds one of them by name. A name the part does not have is refused with the one meant and the ones there are; OpenSCAD warns and builds the defaults there (its -P with an unknown set), which is a green answer about the wrong part.",
+  "brep": {
+    "refuses": {
+      "kind": "error",
+      "message_contains": [
+        "this part has no variant \"Narrow\"; write \"narrow\"",
+        "its variants are \"usual\", \"open\" and \"narrow\""
+      ]
+    }
+  }
+}
