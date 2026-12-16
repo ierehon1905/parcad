@@ -981,30 +981,38 @@ mod tests {
     fn a_timeout_names_the_operation_and_kills_the_worker() {
         let _env = WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let pid_file = std::env::temp_dir().join(format!("parcad-timeout-shim-{}.pid", std::process::id()));
-        // The breadcrumb first, so a loaded machine cannot leave it unprinted
-        // when the deadline fires; `exec`, so the pid on file is the process
-        // holding the pipe, and killing it closes it.
+        // The pid first, so a breadcrumb that arrived means it is on file;
+        // `exec`, so that pid is the process holding the pipe, and killing it
+        // closes it.
         let shim = shim(
             "timeout",
             &format!(
-                "echo '{BREADCRUMB}writing STL' >&2\necho $$ > '{}'\nexec sleep 30\n",
+                "echo $$ > '{}'\necho '{BREADCRUMB}writing STL' >&2\nexec sleep 60\n",
                 pid_file.display()
             ),
         );
         std::env::set_var("PARCAD_OCCT_WORKER", &shim);
-        let opts = Options {
-            timeout: Duration::from_millis(1500),
-            ..Default::default()
-        };
-        let outcome = evaluate(&unit_cube(), &opts);
-        std::env::remove_var("PARCAD_OCCT_WORKER");
-        IDLE.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        let _ = std::fs::remove_file(&shim);
-
-        match outcome.unwrap_err() {
-            OcctError::TimedOut { stage, .. } => assert_eq!(stage, "writing STL"),
-            other => panic!("expected TimedOut, got: {other}"),
+        // On a loaded machine `sh` itself can take longer than the first
+        // deadline to start, and then there is no operation to name yet.
+        let mut stage = String::new();
+        for timeout_ms in [1_500, 6_000, 24_000] {
+            let opts = Options {
+                timeout: Duration::from_millis(timeout_ms),
+                ..Default::default()
+            };
+            let outcome = evaluate(&unit_cube(), &opts);
+            IDLE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            stage = match outcome.unwrap_err() {
+                OcctError::TimedOut { stage, .. } => stage,
+                other => panic!("expected TimedOut, got: {other}"),
+            };
+            if stage != "starting up" {
+                break;
+            }
         }
+        std::env::remove_var("PARCAD_OCCT_WORKER");
+        let _ = std::fs::remove_file(&shim);
+        assert_eq!(stage, "writing STL");
 
         let pid = std::fs::read_to_string(&pid_file).unwrap().trim().to_string();
         let _ = std::fs::remove_file(&pid_file);
