@@ -1,0 +1,22 @@
+{
+  "name": "fillet-touches-another-fillet",
+  "script": "eval/scripts/fillet-touches-another-fillet.js",
+  "why": "Two posts 26 mm apart with 4 mm fillets: the feet, two circles of radius 13, touch at one point. The kernel refused any two feet that meet until vendored patch 0014; these share one vertex. 0.01 mm closer they overlap and are still refused, since the ball has nothing to rest on there. The volume is a closed form: plate 48000 and twice a post with the ring under its fillet.",
+  "brep": {
+    "size": [
+      80.0,
+      60.0,
+      35.0
+    ],
+    "volume_mm3": 61150.336,
+    "area_mm2": 15047.501,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 4800.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 12,
+    "edges": 46,
+    "curves": 18
+  }
+}

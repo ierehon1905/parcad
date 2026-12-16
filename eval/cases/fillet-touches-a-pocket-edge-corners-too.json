@@ -1,0 +1,22 @@
+{
+  "name": "fillet-touches-a-pocket-edge-corners-too",
+  "script": "eval/scripts/fillet-touches-a-pocket-edge-corners-too.js",
+  "why": "A post's 4 mm fillet touching the edge of a pocket whose own upright corners are in the same fillet, so the fillet cannot be built before the pocket is cut and the kernel meets the touch itself. Refused until vendored patch 0014. The volume is a closed form: plate 48000, pocket 2000, post π·81·25, the ring under the fillet 213.443 and four corners of 16·(1 - π/4)·10 mm³.",
+  "brep": {
+    "size": [
+      80.0,
+      60.0,
+      35.0
+    ],
+    "volume_mm3": 52712.513,
+    "area_mm2": 13882.547,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 4613.815,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 17,
+    "edges": 84,
+    "curves": 40
+  }
+}

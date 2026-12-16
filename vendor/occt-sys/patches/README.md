@@ -106,8 +106,10 @@ dropping it.
   dropped that and filled shallow shells with needles. Header inside the
   patch, with the measurements; not yet offered upstream.
 - `0014-fillet-foot-touches-an-edge-anywhere.patch` — 0007 for a foot that is
-  a closed curve and an edge that is the face's outer one: a touch at the
-  foot's start, at a vertex and between two circles is recorded, a piece of a
-  cut circle keeps its pcurve, and a face whose boundary passes a vertex twice
-  is split into the faces it makes. Header inside the patch, with the
-  measurements; not yet offered upstream.
+  a closed curve and an edge that is the face's outer one, for a corner of the
+  face, and for another fillet's foot: a touch at the foot's start, at a vertex
+  and between two circles is recorded, the ball rolls on round a corner, a
+  piece of a cut circle keeps its pcurve, a face whose boundary passes a vertex
+  twice is split into the faces it makes, and two feet that only touch are let
+  through and share a point. Header inside the patch, with a table of what
+  builds and what is still refused; not yet offered upstream.

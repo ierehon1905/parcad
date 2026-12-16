@@ -1968,27 +1968,49 @@ as "its surface runs into itself" until 2026-12-16, with the chamfer, the
 blended union and the same part on a round plate, though patch 0007 had fixed
 the touch on a hole's rim. The solid really was faulty and the refusal right:
 the volume was the closed form's, 42575.168 mm³, but `BRepCheck` rejected a
-face. Three causes, all fixed by
-`vendor/occt-sys/patches/0014-fillet-foot-touches-an-edge-anywhere.patch`:
+face. **0007 was claimed for "an edge of the face" and measured on one part**;
+its successor,
+`vendor/occt-sys/patches/0014-fillet-foot-touches-an-edge-anywhere.patch`, is
+claimed for what this table holds and no more:
 
-- 0007 skipped a touch at the point where the foot's circle starts and closes,
-  at a vertex the plate has already, and between two circles, which the
-  intersector reports as a short shared segment.
-- The builder drew a piece of a cut circle in the wrong place on the fillet:
-  it moved the pcurve by the part of a turn the piece starts at, 26 mm off.
-- The plate's top came out as one wire tangent to itself, or as one face over
-  two regions where the foot touches twice. `BRepCheck` walks such a wire one
-  way or the other by rounding: the same part passed at some angles and failed
-  at others. **A kernel fix tried only square to the axes proves little; turn
-  the part by arbitrary angles.**
+| the foot meets | 0.01 mm short | exactly | 0.01 mm past |
+|---|---|---|---|
+| a straight side, or several; a round plate's rim | builds | builds | builds |
+| a corner of the plate | builds | builds | builds |
+| a hole's rim, a pocket's edge, the pocket's corners in the same fillet | builds | builds | builds |
+| another foot at a point, round or straight | builds | builds | refused |
+| a face's edge, or another straight foot, all along it | builds | refused | refused |
 
-Still refused: a foot that touches another foot, a straight foot lying along
-the plate's edge, and some posts between 1e-11 and 2e-7 mm off the contact.
-Held by `fillet-touches-a-plate-edge`, its `-off-its-start` twin,
-`fillet-touches-two-plate-edges`, `fillet-touches-a-round-plate-rim`,
-`chamfer-touches-a-plate-edge`, and
-`a_foot_touching_the_plates_edge_builds_valid_wherever_it_touches` in
-`backend.rs`.
+Past an edge the ball rolls along that edge, which is the kernel's rest-line
+blend and has a volume of its own. Past another foot it has nothing to rest on.
+What was wrong, by contact:
+
+- **An edge.** 0007 skipped a touch at the point where the foot's circle starts
+  and closes, at a vertex the plate has already, and between two circles, which
+  the intersector reports as a short shared segment. The builder drew a piece
+  of a cut circle in the wrong place on the fillet, 26 mm off: it moved the
+  pcurve by the part of a turn the piece starts at. And the plate's top came
+  out as one wire tangent to itself, or as one face over two regions where the
+  foot touches twice. `BRepCheck` walks such a wire one way or the other by
+  rounding: the same part passed at some angles and failed at others. **A
+  kernel fix tried only square to the axes proves little; turn the part by
+  arbitrary angles.**
+- **A corner.** The ball rolls along one side, round the corner and along the
+  next. The walk gave up there, two parameters were read from the wrong place
+  where the edge and the face end together, and a foot that starts on the
+  corner cut an edge twice.
+- **Three sides or more, the foot starting between two of them.** The kernel
+  sorts the pieces of a closed foot and dropped one of them.
+- **Another foot.** `ChFi3d_StripeEdgeInter` refused any two feet that meet.
+  Two that only touch now share a vertex there.
+
+Still refused: the last two rows; a chamfer whose foot runs past the plate's
+edge or over its corner; and some parts between 1e-11 and 1e-5 mm off a
+contact. Why a used-up face is another problem is in docs/NEXT.md, "A fillet
+that uses its face up exactly". The table is
+`a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented`
+in `backend.rs`, volumes against closed forms and an integral of the rolling
+ball; the cases `*-touches-*` hold one part of each kind through the whole path.
 
 ### A fillet that runs over a hole is built before the cut, and the cut made again
 

@@ -906,6 +906,43 @@ face silently. Not built: `brief({ overhangFromBedDeg })` landed without it.
 every printed body in the part, which is right while a part is one print job.
 A part whose bodies go to different printers has no way to say so.
 
+### A fillet that uses its face up exactly (2026-12-16, refused)
+
+Left from patch 0014, which builds a foot that touches an edge, a corner or
+another foot at a point (docs/GOTCHAS.md, "A foot that touches the plate's own
+edge"). Where the foot lies along the face's edge, or along another foot,
+nothing of the face is left between the two, and the part is refused. Each of
+these builds 0.01 mm short, at the volume its closed form gives, and the exact part is as well
+defined as the short one:
+
+| part, 4 mm fillet | 0.01 mm short | exact, by closed form | today |
+|---|---|---|---|
+| a 20 mm wall 4 mm from a plate's side | 40230.56 | 40230.56 | refused |
+| the same wall as long as the plate | 48412.04 | 48412.04 | refused |
+| a Ø18 post in a Ø26 recess | 55261.68 | 55269.85 | refused |
+| a Ø18 post 4 mm tall | 37233.86 | 37231.32 | refused |
+| two 6 mm walls 8 mm apart | 66824.07 | 66824.07 | refused |
+
+**The cause is not a missed contact.** `SplitKPart` asks which stretches of the
+foot lie inside the face and is told none: the two boundary points it finds are
+the ends of one segment lying on the edge. The analytic piece is dropped, and
+the walk that takes over looks for a starting section with both feet inside
+their faces (`StartSol`), finds one foot `ON` the boundary wherever it
+tries, and stops with `ChFiDS_StartsolFailure`. The two walls get their four
+pieces and fail later, in `PerformFilletOnVertex`, with the strip between them
+gone. In one orientation in ten the recess passes the walk and comes back without
+its cup, 4030 mm³, which `BRepCheck` rejects.
+
+**What it would take.** The blend has to end on the face's own edge, the face
+has to be removed, and the edge has to pass to the blend's surface and the
+neighbour beyond it, or to the other blend. Nothing in
+`TopOpeBRepBuild` removes a face because its boundary closed on itself. One
+face and one edge per contact, so doing it after the fillet is worth trying
+first: build 1e-4 mm short is not an answer (it leaves a sliver and the volume
+is wrong), but the analytic surfaces are known, so the exact solid can be sewn
+from them. Measure whether parts ask for it before starting: a rib or wall
+exactly one radius from an edge is the case a person draws on purpose.
+
 ### Left from the unequal chamfer (2026-12-05)
 
 - **The print check calls a bed relief an overhang.** `.chamfer(1.2, { face:

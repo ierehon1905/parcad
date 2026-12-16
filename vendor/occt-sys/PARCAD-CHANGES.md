@@ -301,18 +301,26 @@ and its two controls. The header carries the measurements; docs/GOTCHAS.md,
 offered upstream.
 
 `patches/0014-fillet-foot-touches-an-edge-anywhere.patch`: what 0007 left. A
-post's fillet or chamfer whose foot just touches an outer edge of its plate
-built `IsDone()` with the right volume and a faulty solid. The search for
-touches now runs after the stripe is written (`ChFi3d_TouchesOfStripe`), over a
-foot made of all its curves, so a touch at the foot's start, at a vertex of the
-face and between two circles is recorded too, within `Precision::Confusion()`.
+fillet whose foot just touches an outer edge of its face built `IsDone()` with
+the right volume and a faulty solid; one that touches a corner of the face, or
+another fillet's foot, was not done. The search for touches now runs after the
+stripe is written (`ChFi3d_TouchesOfStripe`), over a foot made of all its
+curves, so a touch at the foot's start, at a vertex of the face and between two
+circles is recorded too, within `Precision::Confusion()`.
 `TopOpeBRepDS_BuildTool::PCurve` moves a piece's pcurve by whole periods only,
 and on a copy; it had moved the shared one by the part of a turn the piece
 starts at. `TopOpeBRepBuild_Builder::MakeFaces` splits a face whose boundary
-passes a vertex more than once with `BOPAlgo_BuilderFace`. Measured on 43
-shapes in 60 orientations each, volumes against closed forms; the header has
-them. Held by the `eval/cases/*-touches-*` cases; docs/GOTCHAS.md, "A foot that
-touches the plate's own edge", the mechanism. Not yet offered upstream.
+passes a vertex more than once with `BOPAlgo_BuilderFace`. At a corner the walk
+goes on round it (`PerformSetOfSurfOnElSpine`), and
+`BRepBlend_SurfRstLineBuilder` reads two parameters from the right place.
+`ChFi3d_StripeEdgeInter` lets through two feet that only touch, and
+`ChFi3d_TouchesOfStripes` gives them one point. The pieces of a closed foot are
+sorted without losing one. The header has the table of what was measured, each
+part in 60 orientations with volumes the kernel did not supply, and what is
+still refused. Held by
+`a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented`
+and the `eval/cases/*-touches-*` cases; docs/GOTCHAS.md, "A foot that touches
+the plate's own edge", the mechanism. Not yet offered upstream.
 
 `patches/0004-concat-closed-chain-appends.patch`: `Geom2dConvert::ConcatC1`
 joins each piece of a chain with `CompCurveToBSplineCurve::Add`, whose `After`

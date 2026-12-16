@@ -8314,6 +8314,313 @@ mod tests {
         }
     }
 
+    /// What a fillet's foot can meet on the face it trims, 0.01 mm short of it,
+    /// on it and 0.01 mm past it, put to the kernel and the checks every
+    /// treatment goes through. The volumes are not the kernel's: closed forms,
+    /// and the ball rolling along an edge its foot has passed, integrated here.
+    /// The refused rows are the limits docs/GOTCHAS.md states ("A foot that
+    /// touches the plate's own edge"); one that starts to build is moved there.
+    #[test]
+    fn a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented() {
+        use std::f64::consts::PI;
+        const POST_RADIUS: f64 = 9.0;
+        const BLEND: f64 = 4.0;
+        const FOOT_RADIUS: f64 = POST_RADIUS + BLEND;
+        const EVERY: [bool; 3] = [true, true, true];
+        const NOT_PAST: [bool; 3] = [true, true, false];
+        const ONLY_SHORT: [bool; 3] = [true, false, false];
+
+        struct Contact {
+            name: &'static str,
+            /// The part before the fillet, its foot this far past the contact.
+            part: Box<dyn Fn(f64) -> Shape>,
+            blend: f64,
+            /// The post's root alone, where the part has other inside corners.
+            only_root: bool,
+            volume: Box<dyn Fn(f64) -> f64>,
+            builds: [bool; 3],
+        }
+
+        fn block(from: [f64; 3], to: [f64; 3]) -> Shape {
+            AdHocShape::make_box_point_point(DVec3::from(from), DVec3::from(to)).0.into()
+        }
+        fn rod(foot: [f64; 3], radius: f64, height: f64) -> Shape {
+            AdHocShape::make_cylinder(DVec3::from(foot), radius, height).0.into()
+        }
+        fn post(x: f64, y: f64) -> Shape {
+            rod([x, y, 5.0], POST_RADIUS, 30.0)
+        }
+        fn join(a: &Shape, b: &Shape) -> Shape {
+            unified(a.union(b).shape)
+        }
+        fn less(a: &Shape, b: &Shape) -> Shape {
+            unified(a.subtract(b).shape)
+        }
+        /// The ring a blend adds round a post of `radius` on a face with room for it.
+        fn ring(radius: f64, blend: f64) -> f64 {
+            let quarter_disc = PI * blend * blend / 4.0;
+            let quarter_disc_centroid = radius + blend - 4.0 * blend / (3.0 * PI);
+            let square_ring = PI * ((radius + blend).powi(2) - radius * radius) * blend;
+            square_ring - 2.0 * PI * quarter_disc_centroid * quarter_disc
+        }
+        /// The same ring where the face stops `reach(azimuth)` from the axis: the
+        /// ball's section there passes through the face's edge.
+        fn ring_resting_on(reach: impl Fn(f64) -> f64) -> f64 {
+            const SECTORS: u32 = 40_000;
+            let sector = 2.0 * PI / f64::from(SECTORS);
+            let disc_under = |u: f64| (u * (BLEND * BLEND - u * u).max(0.0).sqrt() + BLEND * BLEND * (u / BLEND).min(1.0).asin()) / 2.0;
+            let moment_under = |u: f64| -(BLEND * BLEND - u * u).max(0.0).powf(1.5) / 3.0;
+            (0..SECTORS)
+                .map(|k| {
+                    let foot = reach(sector * (f64::from(k) + 0.5)).min(FOOT_RADIUS);
+                    let short_by = FOOT_RADIUS - foot;
+                    let ball_height = (BLEND * BLEND - short_by * short_by).sqrt();
+                    let square = ball_height * (foot * foot - POST_RADIUS * POST_RADIUS) / 2.0;
+                    let disc = FOOT_RADIUS * (disc_under(BLEND) - disc_under(short_by));
+                    let moment = moment_under(BLEND) - moment_under(short_by);
+                    (square - (disc - moment)) * sector
+                })
+                .sum()
+        }
+        /// How far the axis is from a straight side `distance` away in the direction `side`.
+        fn to_side(distance: f64, side: f64) -> impl Fn(f64) -> f64 {
+            move |azimuth| {
+                let towards = (azimuth - side).cos();
+                if towards > 0.0 { distance / towards } else { f64::INFINITY }
+            }
+        }
+
+        let post_volume = PI * POST_RADIUS * POST_RADIUS * 25.0;
+        let blended_post = post_volume + ring(POST_RADIUS, BLEND);
+        let strip = BLEND * BLEND * (1.0 - PI / 4.0);
+        let square_plate = || block([-30.0, -30.0, 0.0], [30.0, 30.0, 10.0]);
+        let long_plate = || block([-40.0, -30.0, 0.0], [40.0, 30.0, 10.0]);
+        let square_volume = 36_000.0;
+        let long_volume = 48_000.0;
+        let at_corner = 30.0 - FOOT_RADIUS / 2f64.sqrt();
+        let at_corner_volume = move |past: f64| {
+            let gap = 30.0 - at_corner - past;
+            let side = to_side(gap, 0.0);
+            let other_side = to_side(gap, PI / 2.0);
+            square_volume + post_volume + ring_resting_on(|azimuth| side(azimuth).min(other_side(azimuth)))
+        };
+        let pocketed = move |past: f64| less(&join(&long_plate(), &post(-10.0, 0.0)), &block([3.0 - past, -10.0, -10.0], [13.0 - past, 10.0, 20.0]));
+        let pocket = 2000.0;
+        let pocket_corners = 4.0 * strip * 10.0;
+        // A foot round the wall's sharp upright corner runs on until the two strips meet.
+        let mitred_corner = BLEND.powi(3) * (5.0 / 3.0 - PI / 2.0);
+
+        let contacts = [
+            Contact {
+                name: "a straight side, where the foot starts",
+                part: Box::new(move |past| join(&square_plate(), &post(17.0 + past, 0.0))),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(move |past| square_volume + post_volume + ring_resting_on(to_side(FOOT_RADIUS - past, 0.0))),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a straight side, partway round the foot",
+                part: Box::new(move |past| join(&square_plate(), &post(0.0, 17.0 + past))),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(move |past| square_volume + post_volume + ring_resting_on(to_side(FOOT_RADIUS - past, PI / 2.0))),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a round plate's rim",
+                part: Box::new(move |past| join(&rod([0.0; 3], 30.0, 10.0), &post(17.0 + past, 0.0))),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(move |past| {
+                    let off_centre = 17.0 + past;
+                    let to_rim = |azimuth: f64| (900.0 - (off_centre * azimuth.sin()).powi(2)).sqrt() - off_centre * azimuth.cos();
+                    PI * 9000.0 + post_volume + ring_resting_on(to_rim)
+                }),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a corner of the plate",
+                part: Box::new(move |past| join(&square_plate(), &post(at_corner + past, at_corner + past))),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(at_corner_volume),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a corner of the plate, where the foot starts",
+                part: Box::new(move |past| {
+                    let at = DVec3::new(at_corner + past, at_corner + past, 0.0);
+                    join(&square_plate(), &post(at.x, at.y).rotated(at, DVec3::Z, PI / 4.0))
+                }),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(at_corner_volume),
+                builds: EVERY,
+            },
+            Contact {
+                name: "four sides at once, the foot starting between two",
+                part: Box::new(move |past| {
+                    let half = FOOT_RADIUS - past;
+                    let plate = block([-half, -half, 0.0], [half, half, 10.0]);
+                    join(&plate, &post(0.0, 0.0).rotated(DVec3::ZERO, DVec3::Z, PI / 4.0))
+                }),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(move |past| {
+                    let half = FOOT_RADIUS - past;
+                    let to_any_side = |azimuth: f64| half / azimuth.cos().abs().max(azimuth.sin().abs());
+                    4.0 * half * half * 10.0 + post_volume + ring_resting_on(to_any_side)
+                }),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a pocket's edge",
+                part: Box::new(pocketed),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(move |past| long_volume - pocket + post_volume + ring_resting_on(to_side(FOOT_RADIUS - past, 0.0))),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a pocket's edge, the pocket's corners in the same fillet",
+                part: Box::new(pocketed),
+                blend: BLEND,
+                only_root: false,
+                volume: Box::new(move |past| {
+                    long_volume - pocket + pocket_corners + post_volume + ring_resting_on(to_side(FOOT_RADIUS - past, 0.0))
+                }),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a hole's rim",
+                part: Box::new(move |past| less(&join(&long_plate(), &post(-10.0, 0.0)), &rod([6.0 - past, 0.0, -15.0], 3.0, 40.0))),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(move |_| long_volume - PI * 90.0 + blended_post),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a straight foot and a hole's rim",
+                part: Box::new(|past| {
+                    let finned = join(&block([-20.0, -15.0, 0.0], [20.0, 15.0, 5.0]), &block([-1.5, -15.0, 5.0], [1.5, 15.0, 20.0]));
+                    less(&finned, &rod([6.0 - past, 0.0, -5.0], 2.5, 20.0))
+                }),
+                blend: 2.0,
+                only_root: false,
+                volume: Box::new(|_| 7350.0 + 60.0 * 4.0 * (1.0 - PI / 4.0) - PI * 2.5 * 2.5 * 5.0),
+                builds: EVERY,
+            },
+            Contact {
+                name: "two round feet",
+                part: Box::new(move |past| join(&join(&long_plate(), &post(-13.0, 0.0)), &post(13.0 - past, 0.0))),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(move |_| long_volume + 2.0 * blended_post),
+                builds: NOT_PAST,
+            },
+            Contact {
+                name: "a round foot and a straight one",
+                part: Box::new(move |past| join(&join(&long_plate(), &post(-10.0, 0.0)), &block([7.0 - past, -30.0, 5.0], [13.0 - past, 30.0, 35.0]))),
+                blend: BLEND,
+                only_root: false,
+                volume: Box::new(move |_| long_volume + blended_post + 6.0 * 60.0 * 25.0 + 2.0 * 60.0 * strip),
+                builds: NOT_PAST,
+            },
+            Contact {
+                name: "three feet at once, in a tray whose corners are rounded as well",
+                part: Box::new(|past| {
+                    let tray = less(&block([-40.0, -30.0, 0.0], [40.0, 30.0, 20.0]), &block([-10.0, -7.0, 12.0], [10.0, 7.0, 40.0]));
+                    join(&tray, &rod([3.0 + past, 0.0, 10.0], 3.0, 30.0))
+                }),
+                blend: 2.0,
+                only_root: false,
+                volume: Box::new(|_| {
+                    let round = 4.0 * (1.0 - PI / 4.0);
+                    let three_rounds_meeting = 8.0 * (1.0 - PI / 6.0);
+                    let floor = 2.0 * (16.0 + 10.0) * round;
+                    let uprights = 4.0 * (8.0 - 2.0) * round;
+                    let tray = 80.0 * 60.0 * 20.0 - 20.0 * 14.0 * 8.0 + floor + uprights + 4.0 * three_rounds_meeting;
+                    tray + PI * 9.0 * 28.0 + ring(3.0, 2.0)
+                }),
+                builds: NOT_PAST,
+            },
+            Contact {
+                name: "two straight feet, the face between them used up",
+                part: Box::new(move |past| {
+                    let one = join(&long_plate(), &block([-10.0, -30.0, 5.0], [-4.0, 30.0, 35.0]));
+                    join(&one, &block([4.0 - past, -30.0, 5.0], [10.0 - past, 30.0, 35.0]))
+                }),
+                blend: BLEND,
+                only_root: false,
+                volume: Box::new(move |_| long_volume + 2.0 * 6.0 * 60.0 * 25.0 + 4.0 * 60.0 * strip),
+                builds: ONLY_SHORT,
+            },
+            Contact {
+                name: "a side the foot runs along, the face beyond it used up",
+                part: Box::new(move |past| join(&square_plate(), &block([-30.0, 16.0 + past, 5.0], [30.0, 26.0 + past, 30.0]))),
+                blend: BLEND,
+                only_root: false,
+                volume: Box::new(move |_| square_volume + 60.0 * 10.0 * 20.0 + 2.0 * 60.0 * strip),
+                builds: ONLY_SHORT,
+            },
+            Contact {
+                name: "a side a short wall's foot runs along",
+                part: Box::new(move |past| join(&square_plate(), &block([-10.0, 16.0 + past, 5.0], [10.0, 26.0 + past, 30.0]))),
+                blend: BLEND,
+                only_root: false,
+                volume: Box::new(move |_| square_volume + 20.0 * 10.0 * 20.0 + 60.0 * strip + 4.0 * mitred_corner),
+                builds: ONLY_SHORT,
+            },
+            Contact {
+                name: "a round recess the foot fills",
+                part: Box::new(|past| {
+                    let cup = less(&rod([0.0; 3], 30.0, 20.0), &rod([0.0, 0.0, 10.0], FOOT_RADIUS - past, 20.0));
+                    join(&cup, &rod([0.0, 0.0, 5.0], POST_RADIUS, 20.0))
+                }),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(|past| {
+                    PI * (900.0 * 20.0 - (FOOT_RADIUS - past).powi(2) * 10.0) + PI * 81.0 * 15.0 + ring(POST_RADIUS, BLEND)
+                }),
+                builds: ONLY_SHORT,
+            },
+            Contact {
+                name: "a post no taller than its blend",
+                part: Box::new(move |past| join(&square_plate(), &rod([0.0, 0.0, 5.0], POST_RADIUS, 5.0 + BLEND - past))),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(move |past| square_volume + PI * 81.0 * (BLEND - past) + ring(POST_RADIUS, BLEND)),
+                builds: ONLY_SHORT,
+            },
+        ];
+
+        let turn_axis = DVec3::new(1.0, 2.0, 3.0).normalize();
+        for contact in &contacts {
+            for (step, past) in [-0.01, 0.0, 0.01].into_iter().enumerate() {
+                for turn_deg in [0.0, 101.0_f64] {
+                    let what = format!("{}, {past} mm past, turned {turn_deg}", contact.name);
+                    let part = (contact.part)(past).rotated(DVec3::ZERO, turn_axis, turn_deg.to_radians());
+                    let inside_corners: Vec<Edge> = selectable_edges(&part)
+                        .unwrap()
+                        .into_iter()
+                        .filter(|e| e.dihedral == Some(Dihedral::Concave))
+                        .filter(|e| !contact.only_root || (e.length - 2.0 * PI * POST_RADIUS).abs() < 0.1)
+                        .flat_map(|e| e.edges)
+                        .collect();
+                    let kind = Treat::Fillet(BlendContinuity::Tangent);
+                    let built = attempt_treatment(&part, &inside_corners, contact.blend, kind, bbox(&part));
+                    assert_eq!(built.is_ok(), contact.builds[step], "{what}: {:?}", built.as_ref().err());
+                    if let Ok(built) = built {
+                        let expected = (contact.volume)(past);
+                        let volume = built.signed_volume();
+                        assert!((volume - expected).abs() < 1e-3, "{what}: {volume} vs {expected}");
+                    }
+                }
+            }
+        }
+    }
+
     /// The coincident-face trap, measured as topology. A cutter 0.004 mm short
     /// of the face it enters does not make a thin-lidded pocket — it makes no
     /// pocket at all: one solid, two shells, the tool's own shape sealed inside.

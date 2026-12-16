@@ -1,0 +1,22 @@
+{
+  "name": "fillet-touches-a-plate-corner",
+  "script": "eval/scripts/fillet-touches-a-plate-corner.js",
+  "why": "A 4 mm fillet at a post's root whose foot, a circle of radius 13, passes exactly through a corner of the plate's top. Between the sides the foot runs off the plate, so the ball rolls along one side, round the corner and along the other. The kernel's walk gave up at the corner until vendored patch 0014. The volume is not the kernel's: plate 36000, post π·81·25, and an integral over the azimuth of the ball's section resting on the plate's side where the foot is past it.",
+  "brep": {
+    "size": [
+      60.0,
+      60.0,
+      35.0
+    ],
+    "volume_mm3": 42504.606,
+    "area_mm2": 10948.596,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 3600.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 12,
+    "edges": 52,
+    "curves": 23
+  }
+}
