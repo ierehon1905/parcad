@@ -1,0 +1,22 @@
+{
+  "name": "fillet-touches-a-plate-edge-off-its-start",
+  "script": "eval/scripts/fillet-touches-a-plate-edge-off-its-start.js",
+  "why": "The fillet-touches-a-plate-edge part with the post on the other side, so the foot touches the plate's edge half a turn from where its circle starts and is cut in two there. The touch was recorded before 0014 too, but the kernel then drew the circle's second half half a turn away on the fillet's own surface. The same part turned round, so the same volume; one more kernel edge, the foot's second piece, which no visible corner separates from the first, so the same 16 curves.",
+  "brep": {
+    "size": [
+      60.0,
+      60.0,
+      35.0
+    ],
+    "volume_mm3": 42575.168,
+    "area_mm2": 10923.75,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 3600.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 9,
+    "edges": 38,
+    "curves": 16
+  }
+}

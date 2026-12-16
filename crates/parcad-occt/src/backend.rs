@@ -8245,6 +8245,75 @@ mod tests {
         assert_eq!(touching.edges().count(), clear.edges().count() + 4);
     }
 
+    /// A post whose fillet or chamfer just reaches the side of its plate, put
+    /// to the kernel directly: patch 0014, docs/GOTCHAS.md, "A foot that
+    /// touches the plate's own edge". Turned to angles no axis lines up with as
+    /// well, because the faulty face passed `BRepCheck` at some and not at others.
+    #[test]
+    fn a_foot_touching_the_plates_edge_builds_valid_wherever_it_touches() {
+        use std::f64::consts::PI;
+        let post_radius = 9.0;
+        let post_above_plate = 25.0;
+        let blend = 4.0;
+        let plate_and_post = 60.0 * 60.0 * 10.0 + PI * post_radius * post_radius * post_above_plate;
+        let corner_square = blend * blend;
+        let corner_quarter_disc = PI * corner_square / 4.0;
+        let fillet_section = corner_square - corner_quarter_disc;
+        let quarter_disc_centroid = blend - 4.0 * blend / (3.0 * PI);
+        let fillet_centroid = (corner_square * blend / 2.0 - corner_quarter_disc * quarter_disc_centroid) / fillet_section;
+        let filleted = plate_and_post + 2.0 * PI * (post_radius + fillet_centroid) * fillet_section;
+        let chamfered = plate_and_post + 2.0 * PI * (post_radius + blend / 3.0) * corner_square / 2.0;
+
+        let root_blended = |post: DVec3, turn_deg: f64, chamfer: bool| -> Shape {
+            let plate = AdHocShape::make_box_point_point(DVec3::new(-30.0, -30.0, 0.0), DVec3::new(30.0, 30.0, 10.0)).0;
+            let post_shape = AdHocShape::make_cylinder(post, post_radius, 30.0).0;
+            let turn_axis = DVec3::new(1.0, 2.0, 3.0).normalize();
+            let mut part = unified(plate.union(&post_shape).shape).rotated(DVec3::ZERO, turn_axis, turn_deg.to_radians());
+            let turned = glam::DQuat::from_axis_angle(turn_axis, turn_deg.to_radians());
+            let root_centre = turned * DVec3::new(post.x, post.y, 10.0);
+            let mut seen = HashSet::new();
+            let root: Vec<Edge> = part
+                .edges()
+                .filter(|e| {
+                    describe_edge(e.clone()).is_some_and(|d| {
+                        (DVec3::from(d.centre) - root_centre).length() < 1e-6 && seen.insert(d.key)
+                    })
+                })
+                .collect();
+            assert_eq!(root.len(), 1, "the post's root edge");
+            if chamfer {
+                part.chamfer_edges_with_history(blend, &root).expect("the chamfer builds");
+            } else {
+                part.fillet_edges_with_history(blend, &root, BlendContinuity::Tangent).expect("the fillet builds");
+            }
+            part
+        };
+
+        let clear_edges = root_blended(DVec3::new(0.0, 0.0, 5.0), 0.0, false).edges().count();
+        // The explorer visits an edge once per face, so each edge more counts twice.
+        let touching = [
+            ("where the foot starts", DVec3::new(17.0, 0.0, 5.0), 9, 2),
+            ("half a turn on", DVec3::new(-17.0, 0.0, 5.0), 9, 4),
+            ("a quarter on", DVec3::new(0.0, 17.0, 5.0), 9, 4),
+            ("two sides, one where it starts", DVec3::new(17.0, 17.0, 5.0), 10, 6),
+            ("two sides", DVec3::new(-17.0, -17.0, 5.0), 10, 8),
+        ];
+        for (name, post, faces, more_edges) in touching {
+            for chamfer in [false, true] {
+                for turn_deg in [0.0, 17.0, 101.0, 223.0] {
+                    let part = root_blended(post, turn_deg, chamfer);
+                    let what = format!("{name}, chamfer {chamfer}, turned {turn_deg}");
+                    part.check_validity(true).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    let expected = if chamfer { chamfered } else { filleted };
+                    let volume = part.signed_volume();
+                    assert!((volume - expected).abs() < 1e-3, "{what}: {volume} vs {expected}");
+                    assert_eq!(part.faces().count(), faces, "{what}");
+                    assert_eq!(part.edges().count(), clear_edges + more_edges, "{what}");
+                }
+            }
+        }
+    }
+
     /// The coincident-face trap, measured as topology. A cutter 0.004 mm short
     /// of the face it enters does not make a thin-lidded pocket — it makes no
     /// pocket at all: one solid, two shells, the tool's own shape sealed inside.

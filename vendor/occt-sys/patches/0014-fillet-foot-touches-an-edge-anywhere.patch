@@ -1,0 +1,849 @@
+Let a fillet's foot touch an edge of the face it trims, wherever it does.
+
+What it fixes
+  A fillet or chamfer whose contact curve (its foot) touches an outer edge
+  of its support face: a post whose blend just reaches the side of the
+  plate it stands on. 0007 gave a touch inside both curves to the builder;
+  a post's foot is a full circle, and these still came out IsDone() with
+  the right volume and a faulty solid. Three causes, one in each file:
+
+  - ChFi3d_Builder_0.cxx. 0007 looked at one contact curve at a time, while
+    the stripe was being written, so it skipped a touch at the foot's own
+    start, at an existing vertex of the face, and between two curves that
+    coincide within tolerance for a short way (two circles), which the
+    intersector reports as a segment. ChFi3d_TouchesOfStripe now runs once
+    the curves have their points, with a curve and the ones it continues
+    into taken as one foot. An end uses the point the curve has there, and
+    where the stripe had already ended the edge at that point, the edge is
+    given the other half from the same parameter. At a vertex of the face
+    the foot is given the vertex, and an edge that ends there is not cut.
+    Contacts are found within Precision::Confusion(), which was 1e-10. A
+    crossing is left alone, as before, and so is a stripe's open end.
+  - TopOpeBRepDS_BuildTool::PCurve moved the pcurve of a piece of a periodic
+    curve by the difference of the two starts. The pcurve already holds for
+    any piece of its curve, so a circle cut at a touch had its second half
+    drawn half a turn away on the fillet (26 mm between curve and pcurve).
+    It also moved the pcurve the other pieces share. Now it moves a copy,
+    and by whole periods only.
+  - TopOpeBRepBuild_Builder::MakeFaces strings everything that meets at a
+    vertex into one wire. Where the foot touches the outer boundary that
+    wire is tangent to itself, and BRepCheck walks it one way or the other
+    by rounding: turned by 100 arbitrary rotations, the parts failed in some
+    and passed in others. A foot touching twice also cuts the face in two,
+    which stayed one face. A face whose boundary passes a vertex more than
+    once is now split into the faces its edges make by BOPAlgo_BuilderFace,
+    and kept as it was if that loses an edge.
+
+How it was measured
+  A 60 x 60 x 10 plate, a diameter 18 post 25 mm tall, a 4 mm fillet on the
+  post's root. Closed form 36000 + post + foot = 42575.168166 mm^3, and
+  42881.135109 with a 4 mm chamfer. The post touches one side (+x, -x, +y,
+  -y, off its middle, turned 45, 90 and 180 degrees), two sides, a round
+  plate's rim, a strip's two sides and four; also a bore with its rim
+  against the plate's edge, a hole's rim against the foot's start, and a
+  foot starting on a re-entrant corner. BRepCheck, free edges, BOPAlgo's
+  self-interference check, a closed mesh and the volume, over 60 arbitrary
+  rigid moves of each: 43 shapes, none bad. Without the patch every touching
+  one is bad as drawn. The controls (clear of the edge, 0.01 mm short of it,
+  0.01 mm over it) have the same volume and the same faces, edges and
+  vertices with the patch and without.
+  Posts 1e-12 to 5e-8 mm clear of the edge now build too. From 1e-7 to
+  2e-7 mm clear, and from 1e-11 to 5e-8 mm over it, some are still bad,
+  and each of those was bad before.
+
+Not fixed
+  Two posts whose feet touch each other: the fillet is not done, with the
+  patch or without.
+
+Upstream
+  Not yet reported.
+
+diff --color -ruN a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx	2026-12-16 00:52:17
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx	2026-12-16 00:52:17
+@@ -14,6 +14,8 @@
+ // Alternatively, this file may be used under the terms of Open CASCADE
+ // commercial license or contractual agreement.
+ 
++#include <BOPAlgo_BuilderFace.hxx>
++#include <BRep_Tool.hxx>
+ #include <BRepCheck.hxx>
+ #include <BRepCheck_Analyzer.hxx>
+ #include <BRepCheck_Status.hxx>
+@@ -21,6 +23,7 @@
+ #include <NCollection_Shared.hxx>
+ #include <BRepCheck_Result.hxx>
+ #include <TopExp.hxx>
++#include <TopExp_Explorer.hxx>
+ #include <TopoDS.hxx>
+ #include <TopoDS_Shape.hxx>
+ #include <TopOpeBRepBuild_define.hxx>
+@@ -429,6 +432,96 @@
+   }
+ }
+ 
++//=======================================================================
++// function : IsPinched
++// purpose  : true when the boundary of <F> passes through one vertex more
++//           than once, the seam of a closed surface aside.
++//=======================================================================
++static bool IsPinched(const TopoDS_Face& F)
++{
++  NCollection_IndexedDataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher> ends;
++  for (TopExp_Explorer ex(F, TopAbs_EDGE); ex.More(); ex.Next())
++  {
++    const TopoDS_Edge& E = TopoDS::Edge(ex.Current());
++    if (BRep_Tool::Degenerated(E) || BRep_Tool::IsClosed(E, F)
++        || (E.Orientation() != TopAbs_FORWARD && E.Orientation() != TopAbs_REVERSED))
++    {
++      continue;
++    }
++    TopoDS_Vertex V[2];
++    TopExp::Vertices(E, V[0], V[1]);
++    for (const TopoDS_Vertex& v : V)
++    {
++      if (v.IsNull())
++      {
++        continue;
++      }
++      int* count = ends.ChangeSeek(v);
++      if (count == nullptr)
++      {
++        ends.Add(v, 1);
++      }
++      else if (++*count > 2)
++      {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++//=======================================================================
++// function : AppendFace
++// purpose  : add <F> to <L>; as the faces its boundary makes when that
++//           passes through a vertex more than once. The face builder strings
++//           all that meets at a vertex into one wire, so a hole touching the
++//           outer boundary becomes a part of it, and a region cut in two
++//           by a pair of touches stays one face. The way such a wire turns at
++//           a vertex where it is tangent to itself is undecided, and
++//           BRepCheck takes it one way or the other by rounding.
++//=======================================================================
++static void AppendFace(const TopoDS_Face& F, NCollection_List<TopoDS_Shape>& L)
++{
++  if (!IsPinched(F))
++  {
++    L.Append(F);
++    return;
++  }
++
++  TopoDS_Face Ff = F;
++  Ff.Orientation(TopAbs_FORWARD);
++  NCollection_List<TopoDS_Shape> edges;
++  for (TopExp_Explorer ex(Ff, TopAbs_EDGE); ex.More(); ex.Next())
++  {
++    edges.Append(ex.Current());
++  }
++  BOPAlgo_BuilderFace areas;
++  areas.SetFace(Ff);
++  areas.SetShapes(edges);
++  areas.Perform();
++
++  int placed = 0;
++  if (!areas.HasErrors())
++  {
++    for (NCollection_List<TopoDS_Shape>::Iterator it(areas.Areas()); it.More(); it.Next())
++    {
++      for (TopExp_Explorer ex(it.Value(), TopAbs_EDGE); ex.More(); ex.Next())
++      {
++        ++placed;
++      }
++    }
++  }
++  if (placed != edges.Extent())
++  {
++    L.Append(F);
++    return;
++  }
++  for (NCollection_List<TopoDS_Shape>::Iterator it(areas.Areas()); it.More(); it.Next())
++  {
++    L.Append(it.Value().Oriented(F.Orientation()));
++  }
++}
++
+ //=================================================================================================
+ 
+ void TopOpeBRepBuild_Builder::MakeFaces(const TopoDS_Shape&             aFace,
+@@ -506,7 +599,7 @@
+       myBuildTool.AddFaceWire(newFace, newWire);
+     }
+ 
+-    L.Append(newFace);
++    AppendFace(TopoDS::Face(newFace), L);
+   }
+ }
+ 
+diff --color -ruN a/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx b/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx	2026-12-16 00:46:38
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx	2026-12-16 00:46:38
+@@ -1250,9 +1250,9 @@
+     TopoDS_Face FF = TopoDS::Face(F);
+     TopoDS_Edge EE = TopoDS::Edge(E);
+ 
+-    const occ::handle<Geom2d_Curve>& PCT = PC;
+-    double                           CDSmin, CDSmax;
+-    bool                             rangedef = CDS.Range(CDSmin, CDSmax);
++    occ::handle<Geom2d_Curve> PCT = PC;
++    double                    CDSmin, CDSmax;
++    bool                      rangedef = CDS.Range(CDSmin, CDSmax);
+ 
+     TopLoc_Location         L;
+     double                  Cf, Cl;
+@@ -1264,8 +1264,19 @@
+       occ::handle<Geom2d_Line> line2d   = occ::down_cast<Geom2d_Line>(PCT);
+       bool                     isline2d = !line2d.IsNull();
+       bool                     tran     = (rangedef && deca && C->IsPeriodic() && isline2d);
++      // An edge is a piece of the curve, and the pcurve holds for it as it is
++      // unless it starts whole periods away from where the curve does.
++      double turns = 0.;
+       if (tran)
+       {
++        turns = std::floor((Cf - CDSmin + Precision::PConfusion()) / C->Period());
++        tran  = (turns != 0.);
++      }
++      if (tran)
++      {
++        // Other pieces of the curve share <PC>: move a copy of it.
++        PCT    = occ::down_cast<Geom2d_Curve>(PC->Copy());
++        line2d = occ::down_cast<Geom2d_Line>(PCT);
+         TopLoc_Location                 Loc;
+         const occ::handle<Geom_Surface> Surf     = BRep_Tool::Surface(FF, Loc);
+         bool                            isUperio = Surf->IsUPeriodic();
+@@ -1274,12 +1285,12 @@
+         double                          delta;
+         if (isUperio && dir2d.IsParallel(gp::DX2d(), Precision::Angular()))
+         {
+-          delta = (CDSmin - Cf) * dir2d.X();
++          delta = -turns * C->Period() * dir2d.X();
+           PCT->Translate(gp_Vec2d(delta, 0.));
+         }
+         else if (isVperio && dir2d.IsParallel(gp::DY2d(), Precision::Angular()))
+         {
+-          delta = (CDSmin - Cf) * dir2d.Y();
++          delta = -turns * C->Period() * dir2d.Y();
+           PCT->Translate(gp_Vec2d(0., delta));
+         }
+       }
+diff --color -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx	2026-12-16 00:46:38
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx	2026-12-16 01:04:57
+@@ -24,6 +24,9 @@
+ #include <Geom2dInt_GInter.hxx>
+ #include <IntRes2d_Domain.hxx>
+ #include <IntRes2d_IntersectionPoint.hxx>
++#include <IntRes2d_IntersectionSegment.hxx>
++#include <NCollection_Map.hxx>
++#include <TopTools_ShapeMapHasher.hxx>
+ #include <ChFi3d_Builder_0.hxx>
+ 
+ #include <AppParCurves_MultiBSpCurve.hxx>
+@@ -2574,29 +2577,34 @@
+ }
+ 
+ //=======================================================================
+-// function : ChFi3d_SideOfPCurve
+-// purpose  : which side of the pcurve <C> the point <q> lies on, as a sign;
+-//           0 on the curve within confusion, or with no foot on it.
++// function : ChFi3d_SideOfFoot
++// purpose  : which side of the foot, given as pcurves that follow one another
++//           on one face, the point <q> lies on, as a sign; 0 on it within
++//           confusion, or with no foot on it.
+ //=======================================================================
+ 
+-static int ChFi3d_SideOfPCurve(const occ::handle<Geom2d_Curve>& C,
+-                               const double                     f,
+-                               const double                     l,
+-                               const gp_Pnt2d&                  q)
++static int ChFi3d_SideOfFoot(const NCollection_List<Geom2dAdaptor_Curve>& foot, const gp_Pnt2d& q)
+ {
+-  Geom2dAPI_ProjectPointOnCurve foot(q, C, f, l);
+-  if (foot.NbPoints() == 0)
++  double nearest = RealLast();
++  double side    = 0.;
++  for (NCollection_List<Geom2dAdaptor_Curve>::Iterator it(foot); it.More(); it.Next())
+   {
+-    return 0;
++    const Geom2dAdaptor_Curve&    C = it.Value();
++    Geom2dAPI_ProjectPointOnCurve proj(q, C.Curve(), C.FirstParameter(), C.LastParameter());
++    if (proj.NbPoints() == 0 || proj.LowerDistance() >= nearest)
++    {
++      continue;
++    }
++    gp_Pnt2d p;
++    gp_Vec2d t;
++    C.D1(proj.LowerDistanceParameter(), p, t);
++    if (t.Magnitude() < gp::Resolution())
++    {
++      continue;
++    }
++    nearest = proj.LowerDistance();
++    side    = t.Crossed(gp_Vec2d(p, q)) / t.Magnitude();
+   }
+-  gp_Pnt2d p;
+-  gp_Vec2d t;
+-  C->D1(foot.LowerDistanceParameter(), p, t);
+-  if (t.Magnitude() < gp::Resolution())
+-  {
+-    return 0;
+-  }
+-  const double side = t.Crossed(gp_Vec2d(p, q)) / t.Magnitude();
+   if (std::abs(side) <= Precision::PConfusion())
+   {
+     return 0;
+@@ -2605,54 +2613,230 @@
+ }
+ 
+ //=======================================================================
+-// function : ChFi3d_TouchesOnFace
+-// purpose  : where the contact curve <IcFil> of a stripe, drawn on the face
+-//           <Ishape>, touches an edge of that face inside both with no vertex
+-//           to say so: a point on the curve and on the edge, with the edge
+-//           leaving and entering it, so that the builder cuts both there and
+-//           the face's wires meet at a vertex. Without it the trimmed face's
+-//           outer wire touches its inner one at a point no vertex marks,
+-//           which BRepCheck rejects. The edge's other faces are put in the
+-//           data structure, which is what has them rebuilt with its pieces.
+-//           A crossing of the edge is left alone, and so is a contact at a
+-//           vertex.
++// function : ChFi3d_IsOneSided
++// purpose  : true when every edge of <F> that ends at <V> leaves it on one
++//           side of the foot, which passes through it at <p> on the face.
+ //=======================================================================
+ 
+-static void ChFi3d_TouchesOnFace(TopOpeBRepDS_DataStructure&    DStr,
+-                                 const int                      SolidIndex,
+-                                 const int                      IcFil,
+-                                 const int                      Ishape,
+-                                 const ChFiDS_FaceInterference& Fi,
+-                                 const double                   tol3d)
++static bool ChFi3d_IsOneSided(const TopoDS_Face&                           F,
++                              const TopoDS_Vertex&                         V,
++                              const gp_Pnt2d&                              p,
++                              const NCollection_List<Geom2dAdaptor_Curve>& foot)
+ {
+-  if (Ishape <= 0 || IcFil == 0)
++  int side = 0;
++  for (TopExp_Explorer ex(F, TopAbs_EDGE); ex.More(); ex.Next())
+   {
+-    return;
++    const TopoDS_Edge& E = TopoDS::Edge(ex.Current());
++    TopoDS_Vertex      Vf;
++    TopoDS_Vertex      Vl;
++    TopExp::Vertices(E, Vf, Vl);
++    for (int end = 1; end <= 2; ++end)
++    {
++      if (!V.IsSame(end == 1 ? Vf : Vl))
++      {
++        continue;
++      }
++      double                    f;
++      double                    l;
++      occ::handle<Geom2d_Curve> PE = BRep_Tool::CurveOnSurface(E, F, f, l);
++      if (PE.IsNull() || BRep_Tool::Degenerated(E))
++      {
++        return false;
++      }
++      const double at   = end == 1 ? f : l;
++      const double into = (end == 1 ? 1. : -1.) * (l - f) * 1.0e-3;
++      // Across the seam of a periodic face the vertex is elsewhere in (u, v).
++      if (PE->Value(at).Distance(p) > Precision::Confusion())
++      {
++        return false;
++      }
++      const int leaves = ChFi3d_SideOfFoot(foot, PE->Value(at + into));
++      if (leaves == 0 || leaves == -side)
++      {
++        return false;
++      }
++      side = leaves;
++    }
+   }
+-  const TopOpeBRepDS_Curve&        DSC = DStr.Curve(IcFil);
+-  const occ::handle<Geom_Curve>&   C3d = DSC.Curve();
+-  const occ::handle<Geom2d_Curve>& PC  = Fi.PCurveOnFace();
+-  if (C3d.IsNull() || PC.IsNull())
++  return side != 0;
++}
++
++//=======================================================================
++// function : ChFi3d_ContactsWithEdge
++// purpose  : where the pcurve <AC>, of the curve <C3d>, meets the pcurve <AE>
++//           of an edge with the curve <CE>: (parameter on AC, parameter on
++//           AE), in order along the edge. Tangent curves coincide within
++//           tolerance for a short way, which the intersector reports as a
++//           segment or as several points: that is one contact, put on an end
++//           of either curve when it reaches one.
++//=======================================================================
++
++static void ChFi3d_ContactsWithEdge(const Geom2dAdaptor_Curve&   AC,
++                                    const Geom_Curve&            C3d,
++                                    const Geom2dAdaptor_Curve&   AE,
++                                    const Geom_Curve&            CE,
++                                    NCollection_Sequence<gp_XY>& contacts)
++{
++  const double    tol2d = Precision::Confusion();
++  const double    f1    = AC.FirstParameter();
++  const double    l1    = AC.LastParameter();
++  const double    f2    = AE.FirstParameter();
++  const double    l2    = AE.LastParameter();
++  IntRes2d_Domain D1(AC.Value(f1), f1, tol2d, AC.Value(l1), l1, tol2d);
++  IntRes2d_Domain D2(AE.Value(f2), f2, tol2d, AE.Value(l2), l2, tol2d);
++
++  Geom2dInt_GInter Inter;
++  Inter.Perform(AC, D1, AE, D2, tol2d, tol2d);
++  if (!Inter.IsDone())
+   {
+     return;
+   }
+-  const TopoDS_Shape& FS = DStr.Shape(Ishape);
+-  if (FS.ShapeType() != TopAbs_FACE)
++
++  const auto onEnd = [](const double x, const double f, const double l, const Geom_Curve& C) {
++    const double end = (x - f < l - x) ? f : l;
++    return C.Value(x).Distance(C.Value(end)) <= Precision::Confusion() ? end : x;
++  };
++  const auto add = [&](const double u, const double v) {
++    const gp_XY c(onEnd(u, f1, l1, C3d), onEnd(v, f2, l2, CE));
++    int         k = 1;
++    while (k <= contacts.Length() && contacts.Value(k).Y() <= c.Y())
++    {
++      ++k;
++    }
++    if (k > contacts.Length())
++    {
++      contacts.Append(c);
++    }
++    else
++    {
++      contacts.InsertBefore(k, c);
++    }
++  };
++  for (int k = 1; k <= Inter.NbPoints(); ++k)
+   {
+-    return;
++    add(Inter.Point(k).ParamOnFirst(), Inter.Point(k).ParamOnSecond());
+   }
+-  const TopoDS_Face& F  = TopoDS::Face(FS);
+-  double             f1 = Fi.FirstParameter();
+-  double             l1 = Fi.LastParameter();
+-  if (f1 > l1)
++  for (int k = 1; k <= Inter.NbSegments(); ++k)
+   {
+-    std::swap(f1, l1);
++    const IntRes2d_IntersectionSegment& seg = Inter.Segment(k);
++    if (seg.HasFirstPoint() && seg.HasLastPoint())
++    {
++      add(seg.FirstPoint().ParamOnFirst(), seg.FirstPoint().ParamOnSecond());
++      add(seg.LastPoint().ParamOnFirst(), seg.LastPoint().ParamOnSecond());
++    }
+   }
+-  const double        tol2d = 1.0e-10;
+-  Geom2dAdaptor_Curve AC(PC, f1, l1);
+-  IntRes2d_Domain     D1(PC->Value(f1), f1, tol2d, PC->Value(l1), l1, tol2d);
+-  Bnd_Box2d           box1;
++
++  const auto atAnEnd = [&](const gp_XY& c) {
++    return c.X() == f1 || c.X() == l1 || c.Y() == f2 || c.Y() == l2;
++  };
++  for (int k = 1; k < contacts.Length();)
++  {
++    const gp_XY  a = contacts.Value(k);
++    const gp_XY  b = contacts.Value(k + 1);
++    const double v = (a.Y() + b.Y()) / 2.;
++
++    Geom2dAPI_ProjectPointOnCurve between(AE.Value(v), AC.Curve(), f1, l1);
++    if (between.NbPoints() == 0 || between.LowerDistance() > Precision::Confusion())
++    {
++      ++k;
++      continue;
++    }
++    if (!atAnEnd(a))
++    {
++      contacts.ChangeValue(k) =
++        atAnEnd(b) ? b : gp_XY(onEnd(between.LowerDistanceParameter(), f1, l1, C3d), v);
++    }
++    contacts.Remove(k + 1);
++  }
++}
++
++//=======================================================================
++// function : ChFi3d_PointIsVertex
++// purpose  : the point or vertex <Ipt> of the data structure, as <kind> says,
++//           is the vertex <V> of the solid: every curve and edge through the one goes through the
++//           other. An edge that ends at <V> is not cut there.
++//=======================================================================
++
++static void ChFi3d_PointIsVertex(TopOpeBRepDS_DataStructure& DStr,
++                                 const TopOpeBRepDS_Kind     kind,
++                                 const int                   Ipt,
++                                 const TopoDS_Vertex&        V)
++{
++  using Interferences = NCollection_List<occ::handle<TopOpeBRepDS_Interference>>;
++
++  const int  IV      = DStr.AddShape(V);
++  const auto replace = [&](Interferences& LI, const bool endsAtV) {
++    for (Interferences::Iterator it(LI); it.More();)
++    {
++      const occ::handle<TopOpeBRepDS_Interference>& I = it.Value();
++      if (I->GeometryType() != kind || I->Geometry() != Ipt)
++      {
++        it.Next();
++        continue;
++      }
++      if (endsAtV)
++      {
++        LI.Remove(it);
++        continue;
++      }
++      I->GeometryType(TopOpeBRepDS_VERTEX);
++      I->Geometry(IV);
++      it.Next();
++    }
++  };
++  for (int i = 1; i <= DStr.NbCurves(); ++i)
++  {
++    replace(DStr.ChangeCurveInterferences(i), false);
++  }
++  for (int i = 1; i <= DStr.NbShapes(); ++i)
++  {
++    bool endsAtV = false;
++    for (TopExp_Explorer ex(DStr.Shape(i), TopAbs_VERTEX);
++         DStr.Shape(i).ShapeType() == TopAbs_EDGE && ex.More();
++         ex.Next())
++    {
++      endsAtV = endsAtV || ex.Current().IsSame(V);
++    }
++    replace(DStr.ChangeShapeInterferences(i), endsAtV);
++  }
++}
++
++//=======================================================================
++// function : ChFi3d_TouchesOnFace
++// purpose  : where the contact curve <IcFil> of a stripe, drawn on the face
++//           <Ishape>, touches the boundary of that face without crossing it.
++//           The builder is told of a point there on the curve and on the edge
++//           it touches, with the edge leaving and entering it, so that both
++//           are cut and the face's boundary passes through a vertex. Without
++//           it the trimmed face's wires meet at a point no vertex marks,
++//           which BRepCheck rejects. The edge's other faces are put in the
++//           data structure, which is what has them rebuilt with its pieces.
++//           <foot> is the curve with the ones it continues into on the face,
++//           <joinsFirst> and <joinsLast> say at which of its ends. At such an
++//           end the curve has its point already, and the edge is given that
++//           one; at a vertex of the face the curve is given the vertex.
++//           A crossing is left alone, and so is an end at which the stripe
++//           stops.
++//=======================================================================
++
++static void ChFi3d_TouchesOnFace(TopOpeBRepDS_DataStructure&                  DStr,
++                                 const int                                    SolidIndex,
++                                 const int                                    IcFil,
++                                 const int                                    Ishape,
++                                 const NCollection_List<Geom2dAdaptor_Curve>& foot,
++                                 const bool                                   joinsFirst,
++                                 const bool                                   joinsLast,
++                                 const double                                 tol3d)
++{
++  const Geom2dAdaptor_Curve&    AC  = foot.First();
++  const double                  f1  = AC.FirstParameter();
++  const double                  l1  = AC.LastParameter();
++  const occ::handle<Geom_Curve> C3d = DStr.Curve(IcFil).Curve();
++  const TopoDS_Face             F   = TopoDS::Face(DStr.Shape(Ishape));
++  Bnd_Box2d                     box1;
+   BndLib_Add2dCurve::Add(AC, 0.0, box1);
++
++  NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> vertices;
+   for (TopExp_Explorer ex(F, TopAbs_EDGE); ex.More(); ex.Next())
+   {
+     const TopoDS_Edge& E = TopoDS::Edge(ex.Current());
+@@ -2662,62 +2846,140 @@
+     }
+     double                    f2;
+     double                    l2;
++    double                    fe;
++    double                    le;
+     occ::handle<Geom2d_Curve> PE = BRep_Tool::CurveOnSurface(E, F, f2, l2);
+-    if (PE.IsNull())
++    occ::handle<Geom_Curve>   CE = BRep_Tool::Curve(E, fe, le);
++    if (PE.IsNull() || CE.IsNull())
+     {
+       continue;
+     }
+     Geom2dAdaptor_Curve AE(PE, f2, l2);
+     Bnd_Box2d           box2;
+-    BndLib_Add2dCurve::Add(AE, 0.0, box2);
++    BndLib_Add2dCurve::Add(AE, Precision::Confusion(), box2);
+     if (box1.IsOut(box2))
+     {
+       continue;
+     }
+-    gp_Pnt2d pf;
+-    gp_Pnt2d pl;
+-    BRep_Tool::UVPoints(E, F, pf, pl);
+-    IntRes2d_Domain  D2(pf, f2, tol2d, pl, l2, tol2d);
+-    Geom2dInt_GInter Inter;
+-    Inter.Perform(AC, D1, AE, D2, tol2d, tol2d);
+-    if (!Inter.IsDone() || Inter.NbSegments() > 0)
++    NCollection_Sequence<gp_XY> contacts;
++    ChFi3d_ContactsWithEdge(AC, *C3d, AE, *CE, contacts);
++    for (int k = 1; k <= contacts.Length(); ++k)
+     {
+-      continue;
+-    }
+-    for (int k = 1; k <= Inter.NbPoints(); ++k)
+-    {
+-      const double u = Inter.Point(k).ParamOnFirst();
+-      const double v = Inter.Point(k).ParamOnSecond();
+-      if (u <= f1 + Precision::PConfusion() || u >= l1 - Precision::PConfusion()
+-          || v <= f2 + Precision::PConfusion() || v >= l2 - Precision::PConfusion())
++      const double u       = contacts.Value(k).X();
++      const double v       = contacts.Value(k).Y();
++      const bool   atFirst = (u == f1);
++      const bool   atLast  = (u == l1);
++      if ((atFirst && !joinsFirst) || (atLast && !joinsLast))
+       {
+         continue;
+       }
+-      // A touch keeps the edge on one side of the curve through the point.
+-      const double step =
+-        std::min({(l2 - f2) * 1.0e-3, (v - f2) / 2.0, (l2 - v) / 2.0});
+-      const int before = ChFi3d_SideOfPCurve(PC, f1, l1, PE->Value(v - step));
+-      const int after  = ChFi3d_SideOfPCurve(PC, f1, l1, PE->Value(v + step));
+-      if (before == 0 || before != after)
++
++      // The point the curve has at that end.
++      int               Ipt     = 0;
++      TopOpeBRepDS_Kind endType = TopOpeBRepDS_POINT;
++      if (atFirst || atLast)
+       {
++        for (NCollection_List<occ::handle<TopOpeBRepDS_Interference>>::Iterator it(
++               DStr.CurveInterferences(IcFil));
++             it.More();
++             it.Next())
++        {
++          occ::handle<TopOpeBRepDS_CurvePointInterference> end =
++            occ::down_cast<TopOpeBRepDS_CurvePointInterference>(it.Value());
++          if (!end.IsNull() && std::abs(end->Parameter() - u) <= Precision::PConfusion())
++          {
++            Ipt     = end->Geometry();
++            endType = end->GeometryType();
++          }
++        }
++        if (Ipt == 0)
++        {
++          continue;
++        }
++      }
++
++      if (v == f2 || v == l2)
++      {
++        TopoDS_Vertex Vf;
++        TopoDS_Vertex Vl;
++        TopExp::Vertices(E, Vf, Vl);
++        const TopoDS_Vertex& V = (v == f2) ? Vf : Vl;
++        if (V.IsNull() || !vertices.Add(V) || !ChFi3d_IsOneSided(F, V, PE->Value(v), foot))
++        {
++          continue;
++        }
++        if (Ipt != 0)
++        {
++          ChFi3d_PointIsVertex(DStr, endType, Ipt, V);
++          continue;
++        }
++        const int IV = DStr.AddShape(V);
++        DStr.ChangeCurveInterferences(IcFil).Append(
++          ChFi3d_FilVertexInDS(TopAbs_REVERSED, IcFil, IV, u));
++        DStr.ChangeCurveInterferences(IcFil).Append(
++          ChFi3d_FilVertexInDS(TopAbs_FORWARD, IcFil, IV, u));
+         continue;
+       }
+-      double                  fe;
+-      double                  le;
+-      occ::handle<Geom_Curve> CE = BRep_Tool::Curve(E, fe, le);
+-      if (CE.IsNull())
++
++      if (endType != TopOpeBRepDS_POINT)
+       {
+         continue;
+       }
+-      const gp_Pnt P   = C3d->Value(u);
+-      const gp_Pnt Q   = CE->Value(v);
+-      const double tol = std::max({tol3d, P.Distance(Q), BRep_Tool::Tolerance(E), DSC.Tolerance()});
+-      const int Ipt = DStr.AddPoint(TopOpeBRepDS_Point(gp_Pnt((P.XYZ() + Q.XYZ()) / 2.0), tol));
+-      const int IE  = DStr.AddShape(E);
+-      DStr.ChangeCurveInterferences(IcFil).Append(ChFi3d_FilPointInDS(TopAbs_REVERSED, IcFil, Ipt, u));
+-      DStr.ChangeCurveInterferences(IcFil).Append(ChFi3d_FilPointInDS(TopAbs_FORWARD, IcFil, Ipt, u));
+-      DStr.ChangeShapeInterferences(IE).Append(ChFi3d_FilPointInDS(TopAbs_REVERSED, IE, Ipt, v));
+-      DStr.ChangeShapeInterferences(IE).Append(ChFi3d_FilPointInDS(TopAbs_FORWARD, IE, Ipt, v));
++
++      // A touch keeps the edge on one side of the foot through the point.
++      const double back = v - (k > 1 ? std::max(f2, contacts.Value(k - 1).Y()) : f2);
++      const double on = (k < contacts.Length() ? std::min(l2, contacts.Value(k + 1).Y()) : l2) - v;
++      const double step = std::min({(l2 - f2) * 1.0e-3, back / 2., on / 2.});
++
++      const int before = ChFi3d_SideOfFoot(foot, PE->Value(v - step));
++      const int after  = ChFi3d_SideOfFoot(foot, PE->Value(v + step));
++      if (before == 0 || before != after)
++      {
++        continue;
++      }
++      if (Ipt == 0)
++      {
++        const gp_Pnt P = C3d->Value(u);
++        const gp_Pnt Q = CE->Value(v);
++        const double tol =
++          std::max({tol3d, P.Distance(Q), BRep_Tool::Tolerance(E), DStr.Curve(IcFil).Tolerance()});
++        Ipt = DStr.AddPoint(TopOpeBRepDS_Point(gp_Pnt((P.XYZ() + Q.XYZ()) / 2.0), tol));
++        DStr.ChangeCurveInterferences(IcFil).Append(
++          ChFi3d_FilPointInDS(TopAbs_REVERSED, IcFil, Ipt, u));
++        DStr.ChangeCurveInterferences(IcFil).Append(
++          ChFi3d_FilPointInDS(TopAbs_FORWARD, IcFil, Ipt, u));
++      }
++      // The stripe may have ended the edge at the point already, as an edge it
++      // cuts; one it only touches goes on past it, from the same parameter: two
++      // that differ by rounding would leave a piece of no length between them.
++      const int                IE       = DStr.AddShape(E);
++      double                   at       = v;
++      bool                     known[2] = {false, false};
++      const TopAbs_Orientation ways[2]  = {TopAbs_REVERSED, TopAbs_FORWARD};
++      for (NCollection_List<occ::handle<TopOpeBRepDS_Interference>>::Iterator it(
++             DStr.ShapeInterferences(IE));
++           it.More();
++           it.Next())
++      {
++        occ::handle<TopOpeBRepDS_CurvePointInterference> I =
++          occ::down_cast<TopOpeBRepDS_CurvePointInterference>(it.Value());
++        if (I.IsNull() || I->GeometryType() != TopOpeBRepDS_POINT || I->Geometry() != Ipt)
++        {
++          continue;
++        }
++        at = I->Parameter();
++        for (int way = 0; way < 2; ++way)
++        {
++          known[way] = known[way] || I->Transition().Orientation(TopAbs_IN) == ways[way];
++        }
++      }
++      for (int way = 0; way < 2; ++way)
++      {
++        if (!known[way])
++        {
++          DStr.ChangeShapeInterferences(IE).Append(ChFi3d_FilPointInDS(ways[way], IE, Ipt, at));
++        }
++      }
+       for (TopExp_Explorer fx(DStr.Shape(SolidIndex), TopAbs_FACE); fx.More(); fx.Next())
+       {
+         if (fx.Current().IsSame(F))
+@@ -2737,6 +2999,77 @@
+   }
+ }
+ 
++//=======================================================================
++// function : ChFi3d_TouchesOfStripe
++// purpose  : ChFi3d_TouchesOnFace for every contact curve of a stripe on a
++//           face of the solid, once the curves have their points.
++//=======================================================================
++
++static void ChFi3d_TouchesOfStripe(TopOpeBRepDS_DataStructure& DStr,
++                                   const int                   SolidIndex,
++                                   const NCollection_Sequence<occ::handle<ChFiDS_SurfData>>& SeqFil,
++                                   const bool                                                Closed,
++                                   const double                                              tol3d)
++{
++  const int  n       = SeqFil.Length();
++  const auto curveOf = [&](const int i, const int onS, Geom2dAdaptor_Curve& AC) {
++    const occ::handle<ChFiDS_SurfData>& Fd = SeqFil(i);
++    const int                           is = onS == 1 ? Fd->IndexOfS1() : Fd->IndexOfS2();
++    const ChFiDS_FaceInterference&      Fi = Fd->Interference(onS);
++    if (is <= 0 || Fi.LineIndex() == 0 || DStr.Curve(Fi.LineIndex()).Curve().IsNull()
++        || Fi.PCurveOnFace().IsNull() || DStr.Shape(is).ShapeType() != TopAbs_FACE)
++    {
++      return 0;
++    }
++    AC.Load(Fi.PCurveOnFace(),
++            std::min(Fi.FirstParameter(), Fi.LastParameter()),
++            std::max(Fi.FirstParameter(), Fi.LastParameter()));
++    return is;
++  };
++  for (int i = 1; i <= n; ++i)
++  {
++    for (int onS = 1; onS <= 2; ++onS)
++    {
++      Geom2dAdaptor_Curve AC;
++      const int           is = curveOf(i, onS, AC);
++      if (is == 0)
++      {
++        continue;
++      }
++      NCollection_List<Geom2dAdaptor_Curve> foot;
++      foot.Append(AC);
++      const auto joins = [&](const int other, const bool atFirst) {
++        Geom2dAdaptor_Curve next;
++        if (other < 1 || other > n || curveOf(other, onS, next) != is)
++        {
++          return false;
++        }
++        const gp_Pnt2d here  = AC.Value(atFirst ? AC.FirstParameter() : AC.LastParameter());
++        const gp_Pnt2d there = next.Value(atFirst ? next.LastParameter() : next.FirstParameter());
++        if (here.Distance(there) > Precision::Confusion())
++        {
++          return false;
++        }
++        if (other != i)
++        {
++          foot.Append(next);
++        }
++        return true;
++      };
++      const bool joinsFirst = joins(i > 1 || !Closed ? i - 1 : n, true);
++      const bool joinsLast  = joins(i < n || !Closed ? i + 1 : 1, false);
++      ChFi3d_TouchesOnFace(DStr,
++                           SolidIndex,
++                           SeqFil(i)->Interference(onS).LineIndex(),
++                           is,
++                           foot,
++                           joinsFirst,
++                           joinsLast,
++                           tol3d);
++    }
++  }
++}
++
+ //=================================================================================================
+ 
+ void ChFi3d_FilDS(const int                         SolidIndex,
+@@ -3228,7 +3561,6 @@
+       }
+       Ipoin1    = ipoin;
+       isVertex1 = isVertex;
+-      ChFi3d_TouchesOnFace(DStr, SolidIndex, IcFil1, Fd->IndexOfS1(), Fi1, tol3d);
+     }
+ 
+     IcFil2 = Fi2.LineIndex();
+@@ -3333,7 +3665,6 @@
+       }
+       Ipoin2    = ipoin;
+       isVertex2 = isVertex;
+-      ChFi3d_TouchesOnFace(DStr, SolidIndex, IcFil2, Fd->IndexOfS2(), Fi2, tol3d);
+     }
+ 
+     ET1 = trafil1;
+@@ -3517,6 +3848,8 @@
+       }
+     }
+   }
++
++  ChFi3d_TouchesOfStripe(DStr, SolidIndex, SeqFil, Closed, tol3d);
+ }
+ 
+ //=======================================================================

@@ -1,0 +1,22 @@
+{
+  "name": "fillet-touches-two-plate-edges",
+  "script": "eval/scripts/fillet-touches-two-plate-edges.js",
+  "why": "The fillet-touches-a-plate-edge part with the post near a corner, its foot touching two of the plate's sides. Between the two touches the foot cuts the corner off the plate's top, which is then two faces; the kernel left them as one face of two regions until 0014. The volume and area are those of one touch, with ten faces, and both of the plate's edges and the foot in two: 20 edges, 18 without the seams.",
+  "brep": {
+    "size": [
+      60.0,
+      60.0,
+      35.0
+    ],
+    "volume_mm3": 42575.168,
+    "area_mm2": 10923.75,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 3600.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 10,
+    "edges": 40,
+    "curves": 18
+  }
+}

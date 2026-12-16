@@ -300,6 +300,20 @@ and its two controls. The header carries the measurements; docs/GOTCHAS.md,
 "A fillet that ends exactly on a hole's rim", the mechanism. Not yet
 offered upstream.
 
+`patches/0014-fillet-foot-touches-an-edge-anywhere.patch`: what 0007 left. A
+post's fillet or chamfer whose foot just touches an outer edge of its plate
+built `IsDone()` with the right volume and a faulty solid. The search for
+touches now runs after the stripe is written (`ChFi3d_TouchesOfStripe`), over a
+foot made of all its curves, so a touch at the foot's start, at a vertex of the
+face and between two circles is recorded too, within `Precision::Confusion()`.
+`TopOpeBRepDS_BuildTool::PCurve` moves a piece's pcurve by whole periods only,
+and on a copy; it had moved the shared one by the part of a turn the piece
+starts at. `TopOpeBRepBuild_Builder::MakeFaces` splits a face whose boundary
+passes a vertex more than once with `BOPAlgo_BuilderFace`. Measured on 43
+shapes in 60 orientations each, volumes against closed forms; the header has
+them. Held by the `eval/cases/*-touches-*` cases; docs/GOTCHAS.md, "A foot that
+touches the plate's own edge", the mechanism. Not yet offered upstream.
+
 `patches/0004-concat-closed-chain-appends.patch`: `Geom2dConvert::ConcatC1`
 joins each piece of a chain with `CompCurveToBSplineCurve::Add`, whose `After`
 argument defaults to `false`; on a chain that closes, the last piece meets both

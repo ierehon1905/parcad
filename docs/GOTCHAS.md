@@ -1960,6 +1960,36 @@ the three patched sources compiled against the prebuilt static libraries,
 shadowing the archive members, a two-second cycle instead of an OCCT
 rebuild — is the way to iterate on any kernel patch.
 
+### A foot that touches the plate's own edge — fixed in the kernel
+
+A 60 × 60 × 10 plate, a Ø18 post at x = 17 and a 4 mm fillet at its root: the
+foot, a circle of radius 13, touches the plate's side at (30, 0, 10). Refused
+as "its surface runs into itself" until 2026-12-16, with the chamfer, the
+blended union and the same part on a round plate, though patch 0007 had fixed
+the touch on a hole's rim. The solid really was faulty and the refusal right:
+the volume was the closed form's, 42575.168 mm³, but `BRepCheck` rejected a
+face. Three causes, all fixed by
+`vendor/occt-sys/patches/0014-fillet-foot-touches-an-edge-anywhere.patch`:
+
+- 0007 skipped a touch at the point where the foot's circle starts and closes,
+  at a vertex the plate has already, and between two circles, which the
+  intersector reports as a short shared segment.
+- The builder drew a piece of a cut circle in the wrong place on the fillet:
+  it moved the pcurve by the part of a turn the piece starts at, 26 mm off.
+- The plate's top came out as one wire tangent to itself, or as one face over
+  two regions where the foot touches twice. `BRepCheck` walks such a wire one
+  way or the other by rounding: the same part passed at some angles and failed
+  at others. **A kernel fix tried only square to the axes proves little; turn
+  the part by arbitrary angles.**
+
+Still refused: a foot that touches another foot, a straight foot lying along
+the plate's edge, and some posts between 1e-11 and 2e-7 mm off the contact.
+Held by `fillet-touches-a-plate-edge`, its `-off-its-start` twin,
+`fillet-touches-two-plate-edges`, `fillet-touches-a-round-plate-rim`,
+`chamfer-touches-a-plate-edge`, and
+`a_foot_touching_the_plates_edge_builds_valid_wherever_it_touches` in
+`backend.rs`.
+
 ### A fillet that runs over a hole is built before the cut, and the cut made again
 
 Sweeping the radius on the hole-rim part above, once the touch built: from

@@ -105,3 +105,9 @@ dropping it.
   than a fifth of its length, so the mesher skips a free vertex there. 8.0.2
   dropped that and filled shallow shells with needles. Header inside the
   patch, with the measurements; not yet offered upstream.
+- `0014-fillet-foot-touches-an-edge-anywhere.patch` — 0007 for a foot that is
+  a closed curve and an edge that is the face's outer one: a touch at the
+  foot's start, at a vertex and between two circles is recorded, a piece of a
+  cut circle keeps its pcurve, and a face whose boundary passes a vertex twice
+  is split into the faces it makes. Header inside the patch, with the
+  measurements; not yet offered upstream.
