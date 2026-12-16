@@ -108,8 +108,13 @@ dropping it.
 - `0014-fillet-foot-touches-an-edge-anywhere.patch` — 0007 for a foot that is
   a closed curve and an edge that is the face's outer one, for a corner of the
   face, and for another fillet's foot: a touch at the foot's start, at a vertex
-  and between two circles is recorded, the ball rolls on round a corner, a
+  and between two circles is recorded, the fillet goes on round a corner, a
   piece of a cut circle keeps its pcurve, a face whose boundary passes a vertex
   twice is split into the faces it makes, and two feet that only touch are let
   through and share a point. Header inside the patch, with a table of what
   builds and what is still refused; not yet offered upstream.
+- `0015-separate-the-chords-of-curves-that-run-close.patch` —
+  `BRepMesh_ModelHealer` adds a point to a chord that cuts across a curve
+  running close beside its own, where `BRepMesh_FaceChecker` lets the crossing
+  pass for its angle. Two circles that touch from inside meshed open. Header
+  inside the patch, with the measurements; not yet offered upstream.

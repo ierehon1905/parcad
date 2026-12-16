@@ -943,6 +943,24 @@ is wrong), but the analytic surfaces are known, so the exact solid can be sewn
 from them. Measure whether parts ask for it before starting: a rib or wall
 exactly one radius from an edge is the case a person draws on purpose.
 
+### A fillet touching the rim of a plate hardly larger than its foot (2026-12-16, refused)
+
+A post's fillet that touches the rim of a round plate builds (patch 0014) unless
+the plate is barely larger than the foot: 1600 random parts with a plate 0.1 to
+20 % larger than its foot, and 1192 of them refused, every one with a radius at
+most 0.92 mm over the foot's. The first that build are 0.84 mm over. The same
+parts 0.1 µm to 0.3 mm short of the rim all build, so the exact part is as well
+defined as they are.
+
+Two circles of nearly one radius lie within tolerance of each other for about
+0.001 mm round the contact. The 2D intersector reports that stretch, and
+`SplitKPart` reads its two ends as two pieces of foot where there is one. The
+contact search in `ChFi3d_ContactsWithEdge` already merges such a stretch into
+one point; `SplitKPart` finds where the foot enters and leaves the face with
+`Geom2dHatch_Hatcher` and does not. Start there. The part it blocks is a post
+standing less than 0.9 mm off the centre of its own base, with the blend exactly
+touching one side.
+
 ### Left from the unequal chamfer (2026-12-05)
 
 - **The print check calls a bed relief an overhang.** `.chamfer(1.2, { face:

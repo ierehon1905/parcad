@@ -1981,9 +1981,13 @@ claimed for what this table holds and no more:
 | another foot at a point, round or straight | builds | builds | refused |
 | a face's edge, or another straight foot, all along it | builds | refused | refused |
 
-Past an edge the ball rolls along that edge, which is the kernel's rest-line
-blend and has a volume of its own. Past another foot it has nothing to rest on.
-What was wrong, by contact:
+**Past an edge the kernel's fillet is not what a rolling ball leaves.** In each
+plane through the post's axis it draws the fillet's arc, tangent to the post and
+ending on the edge (the rest-line blend). With the foot on a corner of the plate
+that gives 42504.606 mm³; a 4 mm ball kept out of the solid leaves 42505.915,
+1.31 mm³ more. Stock OpenCASCADE already drew it this way past a side, and the
+patch keeps it. Past another foot there is nothing to rest on. What was wrong,
+by contact:
 
 - **An edge.** 0007 skipped a touch at the point where the foot's circle starts
   and closes, at a vertex the plate has already, and between two circles, which
@@ -1995,7 +1999,7 @@ What was wrong, by contact:
   rounding: the same part passed at some angles and failed at others. **A
   kernel fix tried only square to the axes proves little; turn the part by
   arbitrary angles.**
-- **A corner.** The ball rolls along one side, round the corner and along the
+- **A corner.** The fillet rests on one side, passes the corner and rests on the
   next. The walk gave up there, two parameters were read from the wrong place
   where the edge and the face end together, and a foot that starts on the
   corner cut an edge twice.
@@ -2003,14 +2007,31 @@ What was wrong, by contact:
   sorts the pieces of a closed foot and dropped one of them.
 - **Another foot.** `ChFi3d_StripeEdgeInter` refused any two feet that meet.
   Two that only touch now share a vertex there.
+- **A round plate's rim, in the mesh.** The solid was right and 14 of 400 random
+  parts were still refused, their mesh 3 to 35 edges open. Two circles that touch
+  part so slowly that the rim's chord passed on the wrong side of the foot's
+  first node, at 0.8 to 2.2°, and the mesher's check for crossing boundaries
+  skips any crossing under 5°: all 14 had such a crossing and none of the other
+  386. `0015-separate-the-chords-of-curves-that-run-close.patch` gives the chord
+  one more point there. **A valid solid of the right volume can still fail to
+  mesh, so a kernel test has to mesh too.**
+- **A contact is a distance in millimetres.** The search compared curves in the
+  face's own parameters, which along a cylinder are radians: on a drum of radius
+  1000 a hole's rim 5e-5 mm clear of a rib's foot was joined to it. It is now
+  measured on the surface.
 
 Still refused: the last two rows; a chamfer whose foot runs past the plate's
-edge or over its corner; and some parts between 1e-11 and 1e-5 mm off a
-contact. Why a used-up face is another problem is in docs/NEXT.md, "A fillet
-that uses its face up exactly". The table is
+edge or over its corner; a foot touching the rim of a round plate less than
+about 0.9 mm larger in radius than the foot (docs/NEXT.md, "A fillet touching
+the rim of a plate hardly larger than its foot"); some parts between 1e-11 and
+1e-5 mm off a contact; and, at some radii, two feet that touch on a curved face,
+where a foot is a fitted curve known to about 5e-5 mm. Why a used-up face is
+another problem is in docs/NEXT.md, "A fillet that uses its face up exactly".
+The table is
 `a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented`
-in `backend.rs`, volumes against closed forms and an integral of the rolling
-ball; the cases `*-touches-*` hold one part of each kind through the whole path.
+in `backend.rs`, each part meshed, volumes against closed forms and an integral
+of the section above; the cases `*-touches-*` hold one part of each kind through
+the whole path.
 
 ### A fillet that runs over a hole is built before the cut, and the cut made again
 

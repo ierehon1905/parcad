@@ -19,8 +19,11 @@ What it fixes
     where the stripe had already ended the edge at that point, the edge is
     given the other half from the same parameter. At a vertex of the face
     the foot is given the vertex, and an edge that ends there is not cut.
-    Contacts are found within Precision::Confusion(), which was 1e-10. A
-    crossing is left alone, as before, and so is a stripe's open end.
+    Contacts are looked for within Precision::Confusion() in the face's
+    parameters, which was 1e-10, and kept where the curves meet within
+    tolerance on the face itself: along a cylinder of radius 1000 mm, 1e-7 of
+    a parameter is 1e-4 mm. A crossing is left alone, as before, and so is a
+    stripe's open end.
   - TopOpeBRepDS_BuildTool::PCurve moved the pcurve of a piece of a periodic
     curve by the difference of the two starts. The pcurve already holds for
     any piece of its curve, so a circle cut at a touch had its second half
@@ -36,8 +39,8 @@ What it fixes
     once is now split into the faces its edges make by BOPAlgo_BuilderFace,
     and kept as it was if that loses an edge.
 
-  The foot touches a corner of the face, so the ball rolls along one edge,
-  round the corner and along the next:
+  The foot touches a corner of the face, so the fillet rests on one edge,
+  passes the corner and rests on the next:
 
   - ChFi3d_Builder_2.cxx, PerformSetOfSurfOnElSpine. At the corner the foot
     meets the face again and leaves it at once, and the walk had no section
@@ -48,7 +51,7 @@ What it fixes
     parameters were read from the wrong place in <solinvs>.
     PerformFirstSection reads them from the right one.
   - ChFi3d_Builder_0.cxx, ChFi3d_FilDS. Where two pieces of the stripe join
-    on an edge they both roll along, the joint cut the edge and brought back
+    on an edge they both rest on, the joint cut the edge and brought back
     the part to be removed (ChFi3d_ForgetJointOnEdge); where one starts at
     the corner, the edge beyond it was drawn twice
     (ChFi3d_ForgetEdgeLeftWhole).
@@ -77,10 +80,16 @@ How it was measured
   root, and variants of it: 513 parts, each over 60 arbitrary rigid moves,
   half with the faces' order reversed. For each, BRepCheck, free edges,
   BOPAlgo's self-interference check, a closed mesh, and the volume within
-  1e-3 mm^3 of one that is not the kernel's: a closed form, or an integral of
-  the ball resting on the face's edge where its foot is past it. None bad.
+  1e-3 mm^3 of one that is not the kernel's: a closed form, or where the foot
+  is past an edge an integral of the section the kernel defines there. None bad.
   Without the patch no foot touching an outer edge or another foot builds
   sound as drawn, and a corner does only for some starts of the foot.
+
+  That section is, in each plane through the post's axis, the fillet's arc
+  tangent to the post and ending on the edge. It is not what a ball kept out of
+  the solid leaves: with the foot on a corner, 42504.606 mm^3 against 42505.915,
+  1.31 mm^3 less. The kernel drew it so past a side before this patch, and the
+  patch keeps it.
 
     the foot meets                        0.01 mm short   exact    0.01 past
     a straight side, or 2, 3, 4 at once   builds          builds   builds
@@ -113,16 +122,21 @@ Not fixed
     each other are refused in some orientations, as before.
   - A foot started 2e-5 mm from the corner it touches is valid and
     0.0015 mm^3 off.
-  - A round plate whose rim is 0.01 mm clear of the foot is a valid solid
-    whose mesh, at 0.05 mm, has six open edges for 4 of 6 starts of the foot.
-    That is the mesher's, and the same without the patch.
+  - A foot that touches a round plate's rim from inside, the plate's radius at
+    most 0.92 mm over the foot's: 1192 of 1600 random parts with a plate 0.1 to
+    20 % larger than its foot are not done or faulty. The two circles lie
+    together for about 0.001 mm, and SplitKPart takes the ends of that stretch
+    for two pieces of foot. Clear of the rim by 1e-4 mm or more they all build.
+  - Two feet that touch on a curved face, at some radii: a foot there is fitted,
+    to about 5e-5 mm, and may cross where the exact ones touch.
+  The mesh of a foot touching a rim is the mesher's own fault, and 0015's.
 
 Upstream
   Not yet reported.
 
 diff -ruN a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx
---- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx	2026-12-16 02:51:22
-+++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx	2026-12-16 03:27:59
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.cxx
 @@ -14,6 +14,8 @@
  // Alternatively, this file may be used under the terms of Open CASCADE
  // commercial license or contractual agreement.
@@ -247,8 +261,8 @@ diff -ruN a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Merge.
  }
  
 diff -ruN a/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx b/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx
---- a/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx	2026-12-16 02:51:22
-+++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx	2026-12-16 03:27:59
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cxx
 @@ -1250,9 +1250,9 @@
      TopoDS_Face FF = TopoDS::Face(F);
      TopoDS_Edge EE = TopoDS::Edge(E);
@@ -298,8 +312,8 @@ diff -ruN a/src/ModelingAlgorithms/TKBool/TopOpeBRepDS/TopOpeBRepDS_BuildTool.cx
          }
        }
 diff -ruN a/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_SurfRstLineBuilder.cxx b/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_SurfRstLineBuilder.cxx
---- a/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_SurfRstLineBuilder.cxx	2026-12-16 02:51:22
-+++ b/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_SurfRstLineBuilder.cxx	2026-12-16 03:27:59
+--- a/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_SurfRstLineBuilder.cxx
++++ b/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_SurfRstLineBuilder.cxx
 @@ -734,7 +734,7 @@
              param  = 0.5 * (ws + wrst);
              sol(1) = U;
@@ -319,8 +333,8 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_SurfRstLineBuild
          Arrive = true;
        }
 diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.cxx
---- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.cxx	2026-12-16 02:51:22
-+++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.cxx	2026-12-16 03:27:59
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.cxx
 @@ -394,6 +394,14 @@
          break;
        }
@@ -337,8 +351,8 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.cxx b/src/Mode
  #ifdef OCCT_DEBUG // perf
      ChFi3d_ResultChron(cl_filds, t_filds);
 diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
---- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx	2026-12-16 02:51:22
-+++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx	2026-12-16 03:27:59
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
 @@ -24,6 +24,9 @@
  #include <Geom2dInt_GInter.hxx>
  #include <IntRes2d_Domain.hxx>
@@ -349,7 +363,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
  #include <ChFi3d_Builder_0.hxx>
  
  #include <AppParCurves_MultiBSpCurve.hxx>
-@@ -2574,85 +2577,307 @@
+@@ -2574,85 +2577,325 @@
  }
  
  //=======================================================================
@@ -475,7 +489,9 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 +//           AE), in order along the edge. Tangent curves coincide within
 +//           tolerance for a short way, which the intersector reports as a
 +//           segment or as several points: that is one contact, put on an end
-+//           of either curve when it reaches one.
++//           of either curve when it reaches one. They meet where they are
++//           within <near> of each other on the face's surface <S>: a distance
++//           in (u, v) is an angle along a cylinder.
  //=======================================================================
  
 -static void ChFi3d_TouchesOnFace(TopOpeBRepDS_DataStructure&    DStr,
@@ -488,6 +504,8 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 +                                    const Geom_Curve&            C3d,
 +                                    const Geom2dAdaptor_Curve&   AE,
 +                                    const Geom_Curve&            CE,
++                                    const Geom_Surface&          S,
++                                    const double                 near,
 +                                    NCollection_Sequence<gp_XY>& contacts)
  {
 -  if (Ishape <= 0 || IcFil == 0)
@@ -510,6 +528,9 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 -  const occ::handle<Geom2d_Curve>& PC  = Fi.PCurveOnFace();
 -  if (C3d.IsNull() || PC.IsNull())
 +
++  const auto together = [&](const gp_Pnt2d& p, const gp_Pnt2d& q) {
++    return S.Value(p.X(), p.Y()).Distance(S.Value(q.X(), q.Y())) <= near;
++  };
 +  const auto onEnd = [](const double x, const double f, const double l, const Geom_Curve& C) {
 +    const double end = (x - f < l - x) ? f : l;
 +    return C.Value(x).Distance(C.Value(end)) <= Precision::Confusion() ? end : x;
@@ -555,8 +576,8 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 +  const auto atAnEnd = [&](const gp_XY& c) {
 +    return c.X() == f1 || c.X() == l1 || c.Y() == f2 || c.Y() == l2;
 +  };
-+  // The parameter of <C> nearest to <p>; false where that is farther than confusion.
-+  const auto onCurve = [](const Geom2dAdaptor_Curve& C, const gp_Pnt2d& p, double& at) {
++  // The parameter of <C> nearest to <p>; false where the curve does not pass through it.
++  const auto onCurve = [&](const Geom2dAdaptor_Curve& C, const gp_Pnt2d& p, double& at) {
 +    Geom2dAPI_ProjectPointOnCurve proj(p, C.Curve(), C.FirstParameter(), C.LastParameter());
 +    double                        nearest = RealLast();
 +    if (proj.NbPoints() > 0)
@@ -567,13 +588,13 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 +    for (const double end : {C.FirstParameter(), C.LastParameter()})
 +    {
 +      const double d = C.Value(end).Distance(p);
-+      if (d <= Precision::Confusion() && d <= nearest)
++      if (d <= nearest && together(C.Value(end), p))
 +      {
 +        nearest = d;
 +        at      = end;
 +      }
 +    }
-+    return nearest <= Precision::Confusion();
++    return nearest < RealLast() && together(C.Value(at), p);
 +  };
 +  // A stretch that runs to the end of a curve can be reported by one point inside it.
 +  for (int k = 1; k <= contacts.Length(); ++k)
@@ -606,7 +627,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 +    const double v = (a.Y() + b.Y()) / 2.;
 +
 +    Geom2dAPI_ProjectPointOnCurve between(AE.Value(v), AC.Curve(), f1, l1);
-+    if (between.NbPoints() == 0 || between.LowerDistance() > Precision::Confusion())
++    if (between.NbPoints() == 0 || !together(between.NearestPoint(), AE.Value(v)))
 +    {
 +      ++k;
 +      continue;
@@ -617,6 +638,17 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 +        atAnEnd(b) ? b : gp_XY(onEnd(between.LowerDistanceParameter(), f1, l1, C3d), v);
 +    }
 +    contacts.Remove(k + 1);
++  }
++  // The ends of a shared stretch are as far apart as the intersector allows; what is left of it here
++  // has to meet on the face.
++  for (int k = contacts.Length(); k >= 1; --k)
++  {
++    double nearest = 0.;
++    if (!onCurve(AE, AC.Value(contacts.Value(k).X()), nearest)
++        && !onCurve(AC, AE.Value(contacts.Value(k).Y()), nearest))
++    {
++      contacts.Remove(k);
++    }
 +  }
 +}
 +
@@ -710,7 +742,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
    for (TopExp_Explorer ex(F, TopAbs_EDGE); ex.More(); ex.Next())
    {
      const TopoDS_Edge& E = TopoDS::Edge(ex.Current());
-@@ -2662,62 +2887,140 @@
+@@ -2662,62 +2905,148 @@
      }
      double                    f2;
      double                    l2;
@@ -739,7 +771,15 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 -    Inter.Perform(AC, D1, AE, D2, tol2d, tol2d);
 -    if (!Inter.IsDone() || Inter.NbSegments() > 0)
 +    NCollection_Sequence<gp_XY> contacts;
-+    ChFi3d_ContactsWithEdge(AC, *C3d, AE, *CE, contacts);
++    ChFi3d_ContactsWithEdge(AC,
++                            *C3d,
++                            AE,
++                            *CE,
++                            *BRep_Tool::Surface(F),
++                            std::max({Precision::Confusion(),
++                                      BRep_Tool::Tolerance(E),
++                                      DStr.Curve(IcFil).Tolerance()}),
++                            contacts);
 +    for (int k = 1; k <= contacts.Length(); ++k)
      {
 -      continue;
@@ -887,7 +927,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
        for (TopExp_Explorer fx(DStr.Shape(SolidIndex), TopAbs_FACE); fx.More(); fx.Next())
        {
          if (fx.Current().IsSame(F))
-@@ -2737,6 +3040,186 @@
+@@ -2737,6 +3066,186 @@
    }
  }
  
@@ -1074,7 +1114,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
  //=================================================================================================
  
  void ChFi3d_FilDS(const int                         SolidIndex,
-@@ -3228,7 +3711,6 @@
+@@ -3228,7 +3737,6 @@
        }
        Ipoin1    = ipoin;
        isVertex1 = isVertex;
@@ -1082,7 +1122,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
      }
  
      IcFil2 = Fi2.LineIndex();
-@@ -3333,7 +3815,6 @@
+@@ -3333,7 +3841,6 @@
        }
        Ipoin2    = ipoin;
        isVertex2 = isVertex;
@@ -1090,7 +1130,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
      }
  
      ET1 = trafil1;
-@@ -3517,35 +3998,386 @@
+@@ -3517,35 +4024,398 @@
        }
      }
    }
@@ -1315,6 +1355,10 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 +                              *DStr.Curve(ic1.Value()).Curve(),
 +                              c2.Value(),
 +                              *DStr.Curve(ic2.Value()).Curve(),
++                              *BRep_Tool::Surface(F),
++                              std::max({Precision::Confusion(),
++                                        DStr.Curve(ic1.Value()).Tolerance(),
++                                        DStr.Curve(ic2.Value()).Tolerance()}),
 +                              contacts);
 +      for (int k = 1; k <= contacts.Length(); ++k)
 +      {
@@ -1405,7 +1449,15 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
 +        const occ::handle<Geom_Curve> C[2]  = {DStr.Curve(IC[0]).Curve(),
 +                                               DStr.Curve(IC[1]).Curve()};
 +        NCollection_Sequence<gp_XY>   contacts;
-+        ChFi3d_ContactsWithEdge(c1.Value(), *C[0], c2.Value(), *C[1], contacts);
++        ChFi3d_ContactsWithEdge(c1.Value(),
++                                *C[0],
++                                c2.Value(),
++                                *C[1],
++                                *BRep_Tool::Surface(TopoDS::Face(DStr.Shape(iFace))),
++                                std::max({Precision::Confusion(),
++                                          DStr.Curve(IC[0]).Tolerance(),
++                                          DStr.Curve(IC[1]).Tolerance()}),
++                                contacts);
 +        for (int k = 1; k <= contacts.Length(); ++k)
 +        {
 +          const double      at[2]    = {contacts.Value(k).X(), contacts.Value(k).Y()};
@@ -1491,7 +1543,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
    }
  
    occ::handle<NCollection_HSequence<occ::handle<ChFiDS_SurfData>>> aSurDat1 =
-@@ -3571,6 +4403,7 @@
+@@ -3571,6 +4441,7 @@
  
        // Find those FaceInterferences able to intersect
        ChFiDS_FaceInterference aFI1, aFI2;
@@ -1499,7 +1551,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
        if (Ishape11 == Ishape21)
        {
          aFI1 = aDat1->InterferenceOnS1();
-@@ -3583,11 +4416,13 @@
+@@ -3583,11 +4454,13 @@
        }
        else if (Ishape12 == Ishape21)
        {
@@ -1513,7 +1565,7 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
          aFI1 = aDat1->InterferenceOnS2();
          aFI2 = aDat2->InterferenceOnS2();
        }
-@@ -3612,7 +4447,8 @@
+@@ -3612,7 +4485,8 @@
                                     aFI2.FirstParameter(),
                                     aFI2.LastParameter());
        anIntersector.Perform(aPCurve1, aPCurve2, tol2d, Precision::PConfusion());
@@ -1524,8 +1576,8 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/Mo
          throw StdFail_NotDone("StripeEdgeInter : fillets have too big radiuses");
        }
 diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.hxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.hxx
---- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.hxx	2026-12-16 02:51:22
-+++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.hxx	2026-12-16 03:27:59
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.hxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.hxx
 @@ -378,6 +378,11 @@
                    const double                      tol3d,
                    const double                      tol2d);
@@ -1539,8 +1591,8 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.hxx b/src/Mo
                              const occ::handle<ChFiDS_Stripe>& theStripe2,
                              TopOpeBRepDS_DataStructure&       DStr,
 diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_2.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_2.cxx
---- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_2.cxx	2026-12-16 02:51:22
-+++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_2.cxx	2026-12-16 03:27:59
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_2.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_2.cxx
 @@ -2540,6 +2540,12 @@
      {
        Vref = Spine->LastVertex();
@@ -1587,8 +1639,8 @@ diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_2.cxx b/src/Mo
            }
          }
 diff -ruN a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx
---- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx	2026-12-16 02:51:22
-+++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx	2026-12-16 03:27:59
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_SpKP.cxx
 @@ -545,6 +545,27 @@
  
  //=================================================================================================

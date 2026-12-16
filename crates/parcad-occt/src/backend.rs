@@ -8316,8 +8316,9 @@ mod tests {
 
     /// What a fillet's foot can meet on the face it trims, 0.01 mm short of it,
     /// on it and 0.01 mm past it, put to the kernel and the checks every
-    /// treatment goes through. The volumes are not the kernel's: closed forms,
-    /// and the ball rolling along an edge its foot has passed, integrated here.
+    /// treatment goes through, then meshed at the finest and coarsest a reply uses.
+    /// The volumes are not the kernel's: closed forms, and where the foot has
+    /// passed an edge the section the kernel defines there, integrated here.
     /// The refused rows are the limits docs/GOTCHAS.md states ("A foot that
     /// touches the plate's own edge"); one that starts to build is moved there.
     #[test]
@@ -8363,8 +8364,10 @@ mod tests {
             let square_ring = PI * ((radius + blend).powi(2) - radius * radius) * blend;
             square_ring - 2.0 * PI * quarter_disc_centroid * quarter_disc
         }
-        /// The same ring where the face stops `reach(azimuth)` from the axis: the
-        /// ball's section there passes through the face's edge.
+        /// The same ring where the face stops `reach(azimuth)` from the axis: in
+        /// each plane through the axis, the arc of the blend's radius tangent to the
+        /// post that ends on the face's edge. That is the kernel's definition past an
+        /// edge. A ball kept out of the solid leaves more: 1.31 mm³ at the corner.
         fn ring_resting_on(reach: impl Fn(f64) -> f64) -> f64 {
             const SECTORS: u32 = 40_000;
             let sector = 2.0 * PI / f64::from(SECTORS);
@@ -8374,8 +8377,8 @@ mod tests {
                 .map(|k| {
                     let foot = reach(sector * (f64::from(k) + 0.5)).min(FOOT_RADIUS);
                     let short_by = FOOT_RADIUS - foot;
-                    let ball_height = (BLEND * BLEND - short_by * short_by).sqrt();
-                    let square = ball_height * (foot * foot - POST_RADIUS * POST_RADIUS) / 2.0;
+                    let arc_centre_height = (BLEND * BLEND - short_by * short_by).sqrt();
+                    let square = arc_centre_height * (foot * foot - POST_RADIUS * POST_RADIUS) / 2.0;
                     let disc = FOOT_RADIUS * (disc_under(BLEND) - disc_under(short_by));
                     let moment = moment_under(BLEND) - moment_under(short_by);
                     (square - (disc - moment)) * sector
@@ -8393,6 +8396,11 @@ mod tests {
         let post_volume = PI * POST_RADIUS * POST_RADIUS * 25.0;
         let blended_post = post_volume + ring(POST_RADIUS, BLEND);
         let strip = BLEND * BLEND * (1.0 - PI / 4.0);
+        let rim_volume = move |past: f64| {
+            let off_centre = 17.0 + past;
+            let to_rim = |azimuth: f64| (900.0 - (off_centre * azimuth.sin()).powi(2)).sqrt() - off_centre * azimuth.cos();
+            PI * 9000.0 + post_volume + ring_resting_on(to_rim)
+        };
         let square_plate = || block([-30.0, -30.0, 0.0], [30.0, 30.0, 10.0]);
         let long_plate = || block([-40.0, -30.0, 0.0], [40.0, 30.0, 10.0]);
         let square_volume = 36_000.0;
@@ -8432,11 +8440,19 @@ mod tests {
                 part: Box::new(move |past| join(&rod([0.0; 3], 30.0, 10.0), &post(17.0 + past, 0.0))),
                 blend: BLEND,
                 only_root: true,
-                volume: Box::new(move |past| {
-                    let off_centre = 17.0 + past;
-                    let to_rim = |azimuth: f64| (900.0 - (off_centre * azimuth.sin()).powi(2)).sqrt() - off_centre * azimuth.cos();
-                    PI * 9000.0 + post_volume + ring_resting_on(to_rim)
+                volume: Box::new(rim_volume),
+                builds: EVERY,
+            },
+            Contact {
+                name: "a round plate's rim, away from where either circle starts",
+                part: Box::new(move |past| {
+                    let towards_rim = 40.0_f64.to_radians();
+                    let at = DVec3::new(towards_rim.cos(), towards_rim.sin(), 0.0) * (17.0 + past);
+                    join(&rod([0.0; 3], 30.0, 10.0), &post(at.x, at.y).rotated(at, DVec3::Z, PI / 4.0))
                 }),
+                blend: BLEND,
+                only_root: true,
+                volume: Box::new(rim_volume),
                 builds: EVERY,
             },
             Contact {
@@ -8615,10 +8631,77 @@ mod tests {
                         let expected = (contact.volume)(past);
                         let volume = built.signed_volume();
                         assert!((volume - expected).abs() < 1e-3, "{what}: {volume} vs {expected}");
+                        for deflection in [crate::protocol::SHOWN_DEFLECTION_MM, crate::protocol::MEASURING_DEFLECTION_MAX_MM] {
+                            assert_eq!(open_mesh_edges(&built, deflection), 0, "{what}, meshed at {deflection}");
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// How many edges of the welded mesh do not join two triangles, as
+    /// `serve::draw` counts them to refuse a solid. On a copy with no mesh: the
+    /// checks before this leave a fine one, which a coarser request would reuse.
+    fn open_mesh_edges(shape: &Shape, deflection: f64) -> usize {
+        let settings = opencascade::mesh::MeshSettings { deflection, ..Default::default() };
+        let mesh = shape.bare_copy().unwrap().mesh_with(&settings).expect("the solid meshes");
+        let welded = parcad_core::mesh::Tessellation {
+            vertices: mesh.vertices.iter().map(|v| v.as_vec3().to_array()).collect(),
+            triangles: mesh.indices.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
+            resolution_mm: deflection,
+        }
+        .weld(1e-3);
+        welded.stats().non_manifold_edges
+    }
+
+    /// A contact is a distance in millimetres. On a cylinder the kernel's
+    /// parameter is an angle, and 1e-7 of it at a radius of 1000 mm is 1e-4 mm:
+    /// a hole's rim 5e-5 mm clear of a rib's fillet was joined to it.
+    #[test]
+    fn a_foot_just_clear_of_an_edge_on_a_wide_cylinder_is_not_joined_to_it() {
+        const DRUM_RADIUS: f64 = 1000.0;
+        const HALF_RIB: f64 = 5.0;
+        const HOLE_RADIUS: f64 = 6.0;
+        const BLEND: f64 = 4.0;
+        const HEIGHT: f64 = 60.0;
+
+        let edges_with_rim_clear_by = |clear: f64| {
+            let drum: Shape = AdHocShape::make_cylinder(DVec3::ZERO, DRUM_RADIUS, HEIGHT).0.into();
+            let rib: Shape = AdHocShape::make_box_point_point(
+                DVec3::new(-HALF_RIB, 0.9 * DRUM_RADIUS, 0.0),
+                DVec3::new(HALF_RIB, DRUM_RADIUS + 20.0, HEIGHT),
+            )
+            .0
+            .into();
+            let ribbed = unified(drum.union(&rib).shape);
+
+            let foot_angle = ((HALF_RIB + BLEND) / (DRUM_RADIUS + BLEND)).asin();
+            let hole_half_angle = (HOLE_RADIUS / DRUM_RADIUS).asin();
+            let hole_angle = foot_angle + hole_half_angle + clear / DRUM_RADIUS;
+            let upright: Shape = AdHocShape::make_cylinder(DVec3::new(0.0, 0.0, 0.9 * DRUM_RADIUS), HOLE_RADIUS, 0.2 * DRUM_RADIUS).0.into();
+            let along_y = upright.rotated(DVec3::ZERO, DVec3::X, -std::f64::consts::FRAC_PI_2);
+            let hole = along_y
+                .rotated(DVec3::ZERO, DVec3::Z, -hole_angle)
+                .translated(DVec3::Z * (HEIGHT / 2.0));
+            let part = unified(ribbed.subtract(&hole).shape);
+
+            let root_middle = DVec3::new(HALF_RIB, (DRUM_RADIUS * DRUM_RADIUS - HALF_RIB * HALF_RIB).sqrt(), HEIGHT / 2.0);
+            let root: Vec<Edge> = selectable_edges(&part)
+                .unwrap()
+                .into_iter()
+                .filter(|e| (e.centre - root_middle).length() < 1e-4)
+                .flat_map(|e| e.edges)
+                .collect();
+            assert_eq!(root.len(), 1, "the rib's root beside the hole, {clear} mm clear");
+            let kind = Treat::Fillet(BlendContinuity::Tangent);
+            let built = attempt_treatment(&part, &root, BLEND, kind, bbox(&part)).unwrap_or_else(|e| panic!("{clear} mm clear: {e}"));
+            built.edges().count()
+        };
+
+        let apart = edges_with_rim_clear_by(1.0);
+        assert_eq!(edges_with_rim_clear_by(5e-5), apart, "5e-5 mm is a gap");
+        assert!(edges_with_rim_clear_by(0.0) > apart, "touching, both curves are cut at the contact");
     }
 
     /// The coincident-face trap, measured as topology. A cutter 0.004 mm short

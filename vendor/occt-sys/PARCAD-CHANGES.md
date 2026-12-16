@@ -306,7 +306,8 @@ the right volume and a faulty solid; one that touches a corner of the face, or
 another fillet's foot, was not done. The search for touches now runs after the
 stripe is written (`ChFi3d_TouchesOfStripe`), over a foot made of all its
 curves, so a touch at the foot's start, at a vertex of the face and between two
-circles is recorded too, within `Precision::Confusion()`.
+circles is recorded too, where the two curves are within tolerance of each other
+on the face, in millimetres.
 `TopOpeBRepDS_BuildTool::PCurve` moves a piece's pcurve by whole periods only,
 and on a copy; it had moved the shared one by the part of a turn the piece
 starts at. `TopOpeBRepBuild_Builder::MakeFaces` splits a face whose boundary
@@ -321,6 +322,21 @@ still refused. Held by
 `a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented`
 and the `eval/cases/*-touches-*` cases; docs/GOTCHAS.md, "A foot that touches
 the plate's own edge", the mechanism. Not yet offered upstream.
+
+`patches/0015-separate-the-chords-of-curves-that-run-close.patch`: a fillet's
+foot touching a round plate's rim from inside is a valid solid, and 14 of 400
+random ones meshed open. `BRepMesh_FaceChecker` ignores boundary segments that
+cross at under 5°, and beside the contact the rim's chord crossed the foot's
+first segments at 0.8 to 2.2°, so the triangles of the plate's top did not close
+there. The checker now records those crossings, and segments that only touch,
+without changing its verdict, and `BRepMesh_ModelHealer::separateCloseCurves`
+adds to the chord at fault the point of its curve opposite the node it passed on
+the wrong side. A face with neither goes through as before. The header has the
+counts at five deflections. Held by
+`a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented`,
+which meshes every part it builds, and
+`eval/cases/fillet-touches-a-round-plate-rim-askew.json`. Not yet offered
+upstream.
 
 `patches/0004-concat-closed-chain-appends.patch`: `Geom2dConvert::ConcatC1`
 joins each piece of a chain with `CompCurveToBSplineCurve::Add`, whose `After`

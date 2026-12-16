@@ -1,0 +1,490 @@
+Give a chord one more point where it cuts across a curve running beside its own.
+
+What it fixes
+  Two boundary curves of a face that touch, or pass close by each other, part
+  slowly. Their polygons need not: the chord of the one with longer segments
+  can pass on the far side of a node of the other, and the boundary crosses
+  itself beside the contact. BRepMesh_FaceChecker looks for such crossings and
+  BRepMesh_ModelHealer refines the edges it names, but the checker lets every
+  crossing under 5 degrees pass (MaxTangentAngle), and these cross at 0.8 to
+  2.2. The face is then triangulated over a boundary that crosses itself, and
+  its mesh does not meet its neighbours': 3 to 35 open edges, with a valid
+  solid and nothing reported. The same happens with no crossing where a node
+  lies on the chord, to 1e-9 mm, which round numbers do give.
+
+  - BRepMesh_FaceChecker records the crossings it lets pass, and the segments
+    that only touch, next to the intersections it reports. Its answer is the
+    same.
+  - BRepMesh_ModelHealer::separateCloseCurves, after the refinement there was,
+    looks at each. Where a node of the other curve lies on a chord, or between
+    it and the arc it stands for, the arc's point opposite that node joins the
+    chord's edge, on the curve and its pcurves. The check then runs again, at
+    most 20 times. The edge is marked outdated, so a face that shares it and
+    had its triangles already is meshed anew.
+
+  Reporting these crossings as the others are was tried first, and left 5 or 6
+  of 400 parts open: the refinement halves every segment of the edge, both
+  polygons change together, and where its rounds run out the face is dropped.
+
+How it was measured
+  A round plate, a round post whose fillet or chamfer touches the plate's rim
+  from inside, sizes, place and orientation at random; parts whose mesh,
+  welded at 1e-3 mm, has open edges:
+
+    deflection, mm          0.01      0.02      0.05      0.1       0.3
+    touching, 400 parts     17 -> 0   19 -> 0   34 -> 0   35 -> 0   48 -> 0
+    1e-4 to 0.3 mm clear    169 -> 0  202 -> 0  215 -> 0  219 -> 0  216 -> 0
+
+  and 540 parts at round angles, 10, 24 and 32 open at 0.01, 0.05 and 0.1 mm,
+  none after. Of 400 parts touching the rim, the 14 that failed at 0.01 mm had
+  a crossing let pass and the other 386 had none.
+
+Not fixed
+  A foot past the rim, so that the two curves cross twice near each other: of
+  595 such parts, half on a plate at most 20 % larger than the foot, 52, 101
+  and 108 were open at 0.01, 0.05 and 0.1 mm, and 0, 0 and 5 still are.
+
+Upstream status
+  Not yet reported.
+
+diff -ruN a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_FaceChecker.cxx b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_FaceChecker.cxx
+--- a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_FaceChecker.cxx
++++ b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_FaceChecker.cxx
+@@ -77,7 +77,7 @@
+         aBox.Enlarge(Precision::Confusion());
+ 
+         aBndBoxTreeFiller.Add(aSegments->Length(), aBox);
+-        aSegments->Append(BRepMesh_FaceChecker::Segment(aDEdge, &aPnt1, &aPnt2));
++        aSegments->Append(BRepMesh_FaceChecker::Segment(aDEdge, &aPnt1, &aPnt2, aPointIt - 1));
+       }
+     }
+ 
+@@ -105,6 +105,7 @@
+       : myMaxLoopSize(M_PI * theTolerance * theTolerance),
+         mySelfSegmentIndex(-1),
+         mySegment(nullptr),
++        myShallowCrossings(new BRepMesh_FaceChecker::ShallowCrossings),
+         myIndices(256, new NCollection_IncAllocator(IMeshData::MEMORY_BLOCK_SIZE_HUGE))
+   {
+   }
+@@ -144,9 +145,15 @@
+                                    aSegment.Point1->XY(),
+                                    aSegment.Point2->XY(),
+                                    false,
+-                                   false,
++                                   true,
+                                    aIntPnt);
+ 
++    if ((aIntStatus == BRepMesh_GeomTool::PointOnSegment || aIntStatus == BRepMesh_GeomTool::Glued)
++        && mySegment->EdgePtr != aSegment.EdgePtr)
++    {
++      myShallowCrossings->Append({*mySegment, aSegment});
++    }
++
+     if (aIntStatus == BRepMesh_GeomTool::Cross)
+     {
+       const double aAngle = gp_Vec2d(mySegment->Point1->XY(), mySegment->Point2->XY())
+@@ -154,6 +161,10 @@
+ 
+       if (std::abs(aAngle) < MaxTangentAngle)
+       {
++        if (mySegment->EdgePtr != aSegment.EdgePtr)
++        {
++          myShallowCrossings->Append({*mySegment, aSegment});
++        }
+         return false;
+       }
+ 
+@@ -193,6 +204,12 @@
+     return false;
+   }
+ 
++  //! Returns shallow crossings met since construction.
++  const occ::handle<BRepMesh_FaceChecker::ShallowCrossings>& ShallowCrossings() const
++  {
++    return myShallowCrossings;
++  }
++
+   //! Returns indices of intersecting segments.
+   const IMeshData::VectorOfInteger& Indices() const { return myIndices; }
+ 
+@@ -202,6 +219,9 @@
+   Handle(BRepMesh_FaceChecker::Segments) mySegments;
+   const BRepMesh_FaceChecker::Segment*   mySegment;
+   Bnd_Box2d                              myBox;
++
++  occ::handle<BRepMesh_FaceChecker::ShallowCrossings> myShallowCrossings;
++
+   IMeshData::VectorOfInteger             myIndices;
+ };
+ } // namespace
+@@ -224,6 +244,7 @@
+ bool BRepMesh_FaceChecker::Perform()
+ {
+   myIntersectingEdges = new IMeshData::MapOfIEdgePtr;
++  myShallowCrossings  = new ShallowCrossings;
+   collectSegments();
+ 
+   OSD_Parallel::For(0, myDFace->WiresNb(), *this, !isParallel());
+@@ -232,6 +253,7 @@
+   myWiresBndBoxTree.Nullify();
+   myWiresSegments.Nullify();
+   myWiresIntersectingEdges.Nullify();
++  myWiresShallowCrossings.Nullify();
+   return myIntersectingEdges->IsEmpty();
+ }
+ 
+@@ -243,6 +265,7 @@
+   OSD_Parallel::For(0, myDFace->WiresNb(), aSegmentsFiller, !isParallel());
+ 
+   myWiresIntersectingEdges = new ArrayOfMapOfIEdgePtr(0, myDFace->WiresNb() - 1);
++  myWiresShallowCrossings  = new ArrayOfShallowCrossings(0, myDFace->WiresNb() - 1);
+ }
+ 
+ //=================================================================================================
+@@ -283,6 +306,8 @@
+       }
+     }
+   }
++
++  myWiresShallowCrossings->ChangeValue(theWireIndex) = aSelector.ShallowCrossings();
+ }
+ 
+ //=================================================================================================
+@@ -295,6 +320,12 @@
+     if (!aEdges.IsNull())
+     {
+       NCollection_MapAlgo::Unite(*myIntersectingEdges, *aEdges);
++    }
++
++    const occ::handle<ShallowCrossings>& aCrossings = myWiresShallowCrossings->Value(aWireIt);
++    for (int aCrossingIt = 0; aCrossingIt < aCrossings->Length(); ++aCrossingIt)
++    {
++      myShallowCrossings->Append(aCrossings->Value(aCrossingIt));
+     }
+   }
+ }
+diff -ruN a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_FaceChecker.hxx b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_FaceChecker.hxx
+--- a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_FaceChecker.hxx
++++ b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_FaceChecker.hxx
+@@ -35,27 +35,44 @@
+     IMeshData::IEdgePtr EdgePtr;
+     gp_Pnt2d*           Point1; // \ Use explicit pointers to points instead of accessing
+     gp_Pnt2d*           Point2; // / using indices.
++    int                 Index;  // Of the first point, on the edge's curve.
+ 
+     Segment()
+         : EdgePtr(nullptr),
+           Point1(nullptr),
+-          Point2(nullptr)
++          Point2(nullptr),
++          Index(-1)
+     {
+     }
+ 
+-    Segment(const IMeshData::IEdgePtr& theEdgePtr, gp_Pnt2d* thePoint1, gp_Pnt2d* thePoint2)
++    Segment(const IMeshData::IEdgePtr& theEdgePtr,
++            gp_Pnt2d*                  thePoint1,
++            gp_Pnt2d*                  thePoint2,
++            const int                  theIndex)
+         : EdgePtr(theEdgePtr),
+           Point1(thePoint1),
+-          Point2(thePoint2)
++          Point2(thePoint2),
++          Index(theIndex)
+     {
+     }
+   };
+ 
++  //! Segments of two edges that cross at an angle too shallow to be reported
++  //! as an intersection, or that only touch: an end of one lies on the other.
++  struct ShallowCrossing
++  {
++    Segment First;
++    Segment Second;
++  };
++
+   typedef NCollection_Shared<NCollection_DynamicArray<Segment>>                   Segments;
+   typedef NCollection_Shared<NCollection_Array1<occ::handle<Segments>>>           ArrayOfSegments;
+   typedef NCollection_Shared<NCollection_Array1<Handle(IMeshData::BndBox2dTree)>> ArrayOfBndBoxTree;
+   typedef NCollection_Shared<NCollection_Array1<Handle(IMeshData::MapOfIEdgePtr)>>
+     ArrayOfMapOfIEdgePtr;
++  typedef NCollection_Shared<NCollection_DynamicArray<ShallowCrossing>>    ShallowCrossings;
++  typedef NCollection_Shared<NCollection_Array1<occ::handle<ShallowCrossings>>>
++    ArrayOfShallowCrossings;
+ 
+   //! Default constructor
+   Standard_EXPORT BRepMesh_FaceChecker(const IMeshData::IFaceHandle& theFace,
+@@ -74,6 +91,9 @@
+     return myIntersectingEdges;
+   }
+ 
++  //! Returns the crossings the check lets pass for their angle, and the touches.
++  const occ::handle<ShallowCrossings>& GetShallowCrossings() const { return myShallowCrossings; }
++
+   //! Checks wire with the given index for intersection with others.
+   void operator()(const int theWireIndex) const { perform(theWireIndex); }
+ 
+@@ -105,6 +125,9 @@
+   occ::handle<ArrayOfBndBoxTree>    myWiresBndBoxTree;
+   occ::handle<ArrayOfMapOfIEdgePtr> myWiresIntersectingEdges;
+   Handle(IMeshData::MapOfIEdgePtr)  myIntersectingEdges;
++
++  occ::handle<ArrayOfShallowCrossings> myWiresShallowCrossings;
++  occ::handle<ShallowCrossings>        myShallowCrossings;
+ };
+ 
+ #endif
+diff -ruN a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.cxx b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.cxx
+--- a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.cxx
++++ b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.cxx
+@@ -22,9 +22,12 @@
+ #include <IMeshData_Edge.hxx>
+ #include <IMeshData_PCurve.hxx>
+ #include <OSD_Parallel.hxx>
++#include <BRepAdaptor_Curve.hxx>
+ #include <TopExp.hxx>
+ #include <TopoDS_Vertex.hxx>
+ 
++#include <map>
++
+ #ifdef DEBUG_HEALER
+   #include <BRepBuilderAPI_MakePolygon.hxx>
+   #include <BRepTools.hxx>
+@@ -92,6 +95,104 @@
+   const IMeshTools_Parameters& myParameters;
+ };
+ 
++//! Points to be added to the discretization of an edge: parameter on its curve.
++using PointsOfEdges = NCollection_DataMap<IMeshData::IEdgePtr, std::map<double, gp_Pnt>>;
++
++//! Where an end of <theOther> lies on the chord <theChord>, or between it and
++//! the arc it stands for, adds the point of the arc opposite that end.
++void addPointsOpposite(const BRepMesh_FaceChecker::Segment& theChord,
++                       const BRepMesh_FaceChecker::Segment& theOther,
++                       PointsOfEdges&                       thePoints)
++{
++  const IMeshData::IEdgePtr& aDEdge = theChord.EdgePtr;
++  if (aDEdge->GetDegenerated() || theOther.EdgePtr->GetDegenerated())
++  {
++    return;
++  }
++
++  const IMeshData::ICurveHandle& aPolygon = aDEdge->GetCurve();
++  const gp_Pnt                   aFirst   = aPolygon->GetPoint(theChord.Index);
++  const gp_Pnt                   aLast    = aPolygon->GetPoint(theChord.Index + 1);
++  const double                   aFrom    = aPolygon->GetParameter(theChord.Index);
++  const double                   aTo      = aPolygon->GetParameter(theChord.Index + 1);
++  const gp_Vec                   aChord(aFirst, aLast);
++  if (aChord.SquareMagnitude() <= Precision::SquareConfusion())
++  {
++    return;
++  }
++
++  const BRepAdaptor_Curve aCurve(aDEdge->GetEdge());
++  for (int anEnd = 0; anEnd < 2; ++anEnd)
++  {
++    const gp_Pnt aNode   = theOther.EdgePtr->GetCurve()->GetPoint(theOther.Index + anEnd);
++    const double anAlong = gp_Vec(aFirst, aNode).Dot(aChord) / aChord.SquareMagnitude();
++    if (anAlong <= 0. || anAlong >= 1.)
++    {
++      continue;
++    }
++
++    double aParam = aFrom + anAlong * (aTo - aFrom);
++    gp_Pnt anOpposite;
++    gp_Vec aTangent;
++    for (int aStep = 0; aStep < 3; ++aStep)
++    {
++      aCurve.D1(aParam, anOpposite, aTangent);
++      if (aTangent.SquareMagnitude() > gp::Resolution())
++      {
++        aParam += gp_Vec(anOpposite, aNode).Dot(aTangent) / aTangent.SquareMagnitude();
++        aParam = std::min(std::max(aParam, aFrom), aTo);
++      }
++    }
++    aCurve.D0(aParam, anOpposite);
++
++    const gp_Pnt aFoot = aFirst.Translated(aChord * anAlong);
++    const gp_Vec aSag(aFoot, anOpposite);
++    const double aReach = gp_Vec(aFoot, aNode).Dot(aSag);
++    if (aSag.SquareMagnitude() <= Precision::SquareConfusion()
++        || aReach < -Precision::Confusion() * aSag.Magnitude() || aReach > aSag.SquareMagnitude()
++        || anOpposite.SquareDistance(aFirst) <= Precision::SquareConfusion()
++        || anOpposite.SquareDistance(aLast) <= Precision::SquareConfusion())
++    {
++      continue;
++    }
++
++    if (!thePoints.IsBound(aDEdge))
++    {
++      thePoints.Bind(aDEdge, std::map<double, gp_Pnt>());
++    }
++    thePoints.ChangeFind(aDEdge).emplace(aParam, anOpposite);
++  }
++}
++
++//! Adds the given points to the polygon of the edge and to those of its pcurves.
++void insertPoints(const IMeshData::IEdgePtr&      theDEdge,
++                  const std::map<double, gp_Pnt>& thePoints)
++{
++  const IMeshData::ICurveHandle& aCurve = theDEdge->GetCurve();
++  int                            anAt   = 1;
++  for (const std::pair<const double, gp_Pnt>& aPoint : thePoints)
++  {
++    while (anAt < aCurve->ParametersNb() - 1 && aCurve->GetParameter(anAt) < aPoint.first)
++    {
++      ++anAt;
++    }
++    if (aCurve->GetPoint(anAt - 1).SquareDistance(aPoint.second) > Precision::SquareConfusion()
++        && aCurve->GetPoint(anAt).SquareDistance(aPoint.second) > Precision::SquareConfusion())
++    {
++      aCurve->InsertPoint(anAt, aPoint.second, aPoint.first);
++    }
++  }
++
++  for (int aPCurveIt = 0; aPCurveIt < theDEdge->PCurvesNb(); ++aPCurveIt)
++  {
++    theDEdge->GetPCurve(aPCurveIt)->Clear(true);
++  }
++  BRepMesh_EdgeDiscret::Tessellate2d(theDEdge, false);
++
++  // A face that shares the edge and has its triangles already does not have this point.
++  theDEdge->SetStatus(IMeshData_Outdated);
++}
++
+ //! Returns True if some of two vertcies is same with reference one.
+ bool isSameWithSomeOf(const TopoDS_Vertex& theRefVertex,
+                       const TopoDS_Vertex& theVertex1,
+@@ -142,8 +243,11 @@
+   myParameters.MinSize = Precision::Confusion();
+ 
+   myFaceIntersectingEdges = new IMeshData::DMapOfIFacePtrsMapOfIEdgePtrs;
++  myFaceShallowCrossings  = new NCollection_Shared<CrossingsOfFaces>;
+   for (int aFaceIt = 0; aFaceIt < myModel->FacesNb(); ++aFaceIt)
+   {
++    myFaceShallowCrossings->Bind(myModel->GetFace(aFaceIt).get(),
++                                 occ::handle<BRepMesh_FaceChecker::ShallowCrossings>());
+     myFaceIntersectingEdges->Bind(myModel->GetFace(aFaceIt).get(),
+                                   Handle(IMeshData::MapOfIEdgePtr)());
+   }
+@@ -151,6 +255,7 @@
+   // TODO: Here we can process edges in order to remove close discrete points.
+   OSD_Parallel::For(0, myModel->FacesNb(), *this, !isParallel());
+   amplifyEdges();
++  separateCloseCurves();
+ 
+   IMeshData::DMapOfIFacePtrsMapOfIEdgePtrs::Iterator aFaceIt(*myFaceIntersectingEdges);
+   for (; aFaceIt.More(); aFaceIt.Next())
+@@ -164,6 +269,7 @@
+   }
+ 
+   myFaceIntersectingEdges.Nullify();
++  myFaceShallowCrossings.Nullify();
+   myModel.Nullify(); // Do not hold link to model.
+   return true;
+ }
+@@ -213,6 +319,53 @@
+ 
+ //=================================================================================================
+ 
++void BRepMesh_ModelHealer::separateCloseCurves()
++{
++  // One point settles a crossing. It can uncover the next one along, on the far
++  // side of the point added, so this is repeated, and bounded.
++  constexpr int aMaxRounds = 20;
++  for (int aRound = 0; aRound < aMaxRounds; ++aRound)
++  {
++    PointsOfEdges aPoints;
++    for (CrossingsOfFaces::Iterator aFaceIt(*myFaceShallowCrossings); aFaceIt.More();
++         aFaceIt.Next())
++    {
++      if (aFaceIt.Value().IsNull())
++      {
++        continue;
++      }
++      for (int aCrossingIt = 0; aCrossingIt < aFaceIt.Value()->Length(); ++aCrossingIt)
++      {
++        const BRepMesh_FaceChecker::ShallowCrossing& aCrossing =
++          aFaceIt.Value()->Value(aCrossingIt);
++        addPointsOpposite(aCrossing.First, aCrossing.Second, aPoints);
++        addPointsOpposite(aCrossing.Second, aCrossing.First, aPoints);
++      }
++    }
++    if (aPoints.IsEmpty())
++    {
++      return;
++    }
++
++    IMeshData::MapOfIFacePtr aFacesToCheck;
++    for (PointsOfEdges::Iterator aEdgeIt(aPoints); aEdgeIt.More(); aEdgeIt.Next())
++    {
++      insertPoints(aEdgeIt.Key(), aEdgeIt.Value());
++      for (int aPCurveIt = 0; aPCurveIt < aEdgeIt.Key()->PCurvesNb(); ++aPCurveIt)
++      {
++        aFacesToCheck.Add(aEdgeIt.Key()->GetPCurve(aPCurveIt)->GetFace());
++      }
++    }
++    OSD_Parallel::ForEach(aFacesToCheck.cbegin(),
++                          aFacesToCheck.cend(),
++                          *this,
++                          !myParameters.InParallel || aFacesToCheck.Length() <= 1,
++                          aFacesToCheck.Length());
++  }
++}
++
++//=================================================================================================
++
+ bool BRepMesh_ModelHealer::popEdgesToUpdate(IMeshData::MapOfIEdgePtr& theEdgesToUpdate)
+ {
+   IMeshData::DMapOfIFacePtrsMapOfIEdgePtrs::Iterator aFaceIt(*myFaceIntersectingEdges);
+@@ -240,6 +393,9 @@
+     Handle(IMeshData::MapOfIEdgePtr)& aIntersections =
+       myFaceIntersectingEdges->ChangeFind(theDFace.get());
+     aIntersections.Nullify();
++    occ::handle<BRepMesh_FaceChecker::ShallowCrossings>& aCrossings =
++      myFaceShallowCrossings->ChangeFind(theDFace.get());
++    aCrossings.Nullify();
+ 
+     fixFaceBoundaries(theDFace);
+ 
+@@ -279,6 +435,7 @@
+           }
+         }
+       }
++      aCrossings = aChecker.GetShallowCrossings();
+     }
+   }
+   catch (Standard_Failure const&)
+diff -ruN a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.hxx b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.hxx
+--- a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.hxx
++++ b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.hxx
+@@ -18,6 +18,7 @@
+ 
+ #include <IMeshTools_ModelAlgo.hxx>
+ #include <IMeshTools_Parameters.hxx>
++#include <BRepMesh_FaceChecker.hxx>
+ #include <IMeshData_Model.hxx>
+ #include <TopoDS_Vertex.hxx>
+ 
+@@ -160,10 +161,19 @@
+   //! Collects unique edges to be updated from face map. Clears data stored in face map.
+   bool popEdgesToUpdate(IMeshData::MapOfIEdgePtr& theEdgesToUpdate);
+ 
++  //! Gives a chord that cuts across a curve running close beside its own one
++  //! more point, opposite the point of the other curve it leaves on the wrong
++  //! side.
++  void separateCloseCurves();
++
+ private:
+   occ::handle<IMeshData_Model>                     myModel;
+   IMeshTools_Parameters                            myParameters;
+   Handle(IMeshData::DMapOfIFacePtrsMapOfIEdgePtrs) myFaceIntersectingEdges;
++
++  using CrossingsOfFaces =
++    NCollection_DataMap<IMeshData::IFacePtr, occ::handle<BRepMesh_FaceChecker::ShallowCrossings>>;
++  occ::handle<NCollection_Shared<CrossingsOfFaces>> myFaceShallowCrossings;
+ };
+ 
+ #endif
+\ No newline at end of file

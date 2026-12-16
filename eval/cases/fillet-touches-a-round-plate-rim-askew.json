@@ -1,0 +1,22 @@
+{
+  "name": "fillet-touches-a-round-plate-rim-askew",
+  "script": "eval/scripts/fillet-touches-a-round-plate-rim-askew.js",
+  "why": "The fillet-touches-a-round-plate-rim part with the post 40° round the plate and turned 45°, so the contact is away from where either circle starts. The solid was right before kernel patch 0015 and its mesh had seven open edges: beside the contact the rim's chord passed on the wrong side of the foot's first node, at an angle the mesher's check lets pass. The volume and the area are the other part's, and so are the 5 curves. The contact is a vertex of its own here, which cuts the foot and the rim once more each: 20 edges against 16, each counted from both its faces.",
+  "brep": {
+    "size": [
+      60.0,
+      60.0,
+      35.0
+    ],
+    "volume_mm3": 34849.502,
+    "area_mm2": 8863.573,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2827.433,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 6,
+    "edges": 20,
+    "curves": 5
+  }
+}
