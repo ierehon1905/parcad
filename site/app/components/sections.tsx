@@ -255,6 +255,8 @@ export function Footer() {
         ["Examples", `${GH}/tree/main/examples`],
         ["Architecture", `${BLOB}/docs/ARCHITECTURE.md`],
         ["What's next", `${BLOB}/docs/NEXT.md`],
+        ["AI CAD tools compared", asset("ai-cad-tools/")],
+        ["AI CAD benchmark", asset("ai-cad-benchmark/")],
       ],
     },
     {

@@ -5,4 +5,6 @@ export default [
   route("chatgpt", "routes/chatgpt.tsx"),
   route("claude", "routes/claude.tsx"),
   route("3d-printing", "routes/3d-printing.tsx"),
+  route("ai-cad-tools", "routes/ai-cad-tools.tsx"),
+  route("ai-cad-benchmark", "routes/ai-cad-benchmark.tsx"),
 ] satisfies RouteConfig;

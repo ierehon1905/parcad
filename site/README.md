@@ -1,6 +1,6 @@
 # The ParCAD landing page
 
-Four prerendered pages: the front page, and one each for a reader who came for
+The front page, and one page each for a reader who came for
 [ChatGPT](https://parcad.dev/chatgpt/), [Claude](https://parcad.dev/claude/) or
 [3D printing](https://parcad.dev/3d-printing/). React Router in SPA mode with
 Tailwind v4, and three.js for the viewport in "Under the hood", imported only
@@ -11,6 +11,14 @@ Every word is in `app/content.ts`. A page of the second kind is one entry in
 and its path in `react-router.config.ts`'s `prerender`; the sitemap, `llms.txt`,
 the footer and the links between the pages follow from the entry. Give a page a
 question of its own to answer: two pages on one question compete in search.
+
+Two more pages answer questions people put to an AI:
+[which CAD tool to use](https://parcad.dev/ai-cad-tools/) and
+[the benchmark](https://parcad.dev/ai-cad-benchmark/). They are entries in
+`app/articles.ts`, each opening on its short answer and also written as Markdown.
+A row about somebody else's tool comes from that project's own page, with the
+date it was checked; the benchmark's requests and grader are in
+`eval/head-to-head/`. After a deploy, `./indexnow.sh` tells Bing what changed.
 
 ```bash
 bun install --frozen-lockfile

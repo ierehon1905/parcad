@@ -35,6 +35,7 @@ import {
   TITLE,
   WEB,
 } from "./app/content";
+import { ARTICLES, AUTHOR, type Article } from "./app/articles";
 
 const out = resolve(process.argv[2] ?? "build/client");
 const RAW = "https://raw.githubusercontent.com/ierehon1905/parcad/main";
@@ -77,7 +78,7 @@ const page = [
   "## FAQ",
   ...FAQS.flatMap((f) => [`### ${f.q}`, ...f.a]),
   "## Pages",
-  GUIDES.map((g) => `- [${g.heading}](${SITE}${g.path}/): ${g.description}`).join("\n"),
+  [...GUIDES, ...ARTICLES].map((p) => `- [${p.heading}](${SITE}${p.path}/): ${p.description}`).join("\n"),
 ].join("\n\n");
 
 const llms = [
@@ -101,6 +102,8 @@ const llms = [
   ].join("\n\n"),
   "## Docs",
   topics.map((t) => `- [${t.name}](${SITE}docs/${t.name}.md): ${t.answers}`).join("\n"),
+  "## Compare",
+  ARTICLES.map((a) => `- [${a.heading}](${SITE}${a.path}/index.html.md): ${a.description}`).join("\n"),
   "## Use it",
   [
     `- [Hosted MCP server](${HOSTED_HOME}): what it is, how to connect, what it keeps`,
@@ -128,12 +131,15 @@ const examples = [
   ...EXAMPLES.map((e) => `## ${e.name}\n\n\`examples/${e.file}.js\`\n\n\`\`\`js\n${readFileSync(join(REPO, "examples", `${e.file}.js`), "utf8").trimEnd()}\n\`\`\``),
 ].join("\n\n");
 
-const full = [page, ...topics.map((t) => t.text), examples].join("\n\n---\n\n");
+const articles = ARTICLES.map((a) => ({ path: a.path, text: articleMarkdown(a) }));
+
+const full = [page, ...articles.map((a) => a.text), ...topics.map((t) => t.text), examples].join("\n\n---\n\n");
 
 // Pages a person lands on. Google crawled the Markdown files and indexed none of them, so llms.txt links them and this list does not.
 const pages: [string, string[]][] = [
   [SITE, ["site/app", "site/public"]],
   ...GUIDES.map((g): [string, string[]] => [`${SITE}${g.path}/`, ["site/app", "site/public"]]),
+  ...ARTICLES.map((a): [string, string[]] => [`${SITE}${a.path}/`, ["site/app/articles.ts"]]),
   [WEB, ["app/src", "app/index.html"]],
 ];
 const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
@@ -158,6 +164,7 @@ Sitemap: ${SITE}sitemap.xml
 writeFileSync(join(out, "llms.txt"), llms + "\n");
 writeFileSync(join(out, "index.html.md"), page + "\n");
 writeFileSync(join(out, "llms-full.txt"), full + "\n");
+for (const a of articles) writeFileSync(join(out, a.path, "index.html.md"), a.text + "\n");
 writeFileSync(join(out, "sitemap.xml"), sitemap);
 writeFileSync(join(out, "robots.txt"), robots);
 console.log(`llms.txt, index.html.md, llms-full.txt (${Math.round(full.length / 1024)} KB), sitemap.xml, robots.txt and ${topics.length} topics in ${out}`);
@@ -165,6 +172,26 @@ console.log(`llms.txt, index.html.md, llms-full.txt (${Math.round(full.length / 
 /** The hosted server's connection steps, one client per item. */
 function connect() {
   return CONNECT.map((c) => `- ${c.client}: ${c.how}${c.code ? `\n\n  \`\`\`bash\n  ${c.code}\n  \`\`\`` : ""}`).join("\n");
+}
+
+/** An article as Markdown: its short answer first, then every block and its sources. */
+function articleMarkdown(a: Article) {
+  const blocks = a.blocks.map((b) => {
+    if (b.kind === "heading") return `## ${b.body}`;
+    if (b.kind === "text") return b.body;
+    if (b.kind === "list") return b.items.map((item) => `- ${item}`).join("\n");
+    const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
+    return [`**${b.caption}**`, "", row(b.head), row(b.head.map(() => "---")), ...b.rows.map(row)].join("\n");
+  });
+  return [
+    `# ${a.heading}`,
+    `${AUTHOR}, ${a.updated}. ${SITE}${a.path}/`,
+    "## Short answer",
+    a.answer.map((line) => `- ${line}`).join("\n"),
+    ...blocks,
+    "## Sources",
+    a.sources.map(([label, href]) => `- [${label}](${href})`).join("\n"),
+  ].join("\n\n");
 }
 
 /** The day the newest commit touching any of `paths` was made; in a shallow CI checkout, the deployed commit's. */
