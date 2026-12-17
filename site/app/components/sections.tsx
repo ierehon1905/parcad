@@ -1,4 +1,4 @@
-import { AGENT_CARDS, BLOB, EXAMPLES, FAQS, GH, GLAMA, GUIDES, HOSTED, HOSTED_HOME, HUE, LICENCE, PLANS, PRIVACY, RELEASES, TERMS, WEB, asset, type Faq, type Hue } from "../content";
+import { ADD_TO_CLAUDE, AGENT_CARDS, BLOB, CHATGPT, EXAMPLES, FAQS, GH, GLAMA, GUIDES, HOSTED, HOSTED_HOME, HUE, LICENCE, PLANS, PRIVACY, RELEASES, TERMS, WEB, asset, type Faq, type Hue } from "../content";
 import { Button, Rail, SectionHead, Square, cn } from "./frame";
 
 const CARD_ART: Record<Hue, string> = {
@@ -255,6 +255,7 @@ export function Footer() {
         ["Examples", `${GH}/tree/main/examples`],
         ["Architecture", `${BLOB}/docs/ARCHITECTURE.md`],
         ["What's next", `${BLOB}/docs/NEXT.md`],
+        ...GUIDES.map((g): [string, string] => [g.footer, asset(`${g.path}/`)]),
         ["AI CAD tools compared", asset("ai-cad-tools/")],
         ["AI CAD benchmark", asset("ai-cad-benchmark/")],
       ],
@@ -276,7 +277,8 @@ export function Footer() {
       root: "try it",
       hue: "good",
       links: [
-        ...GUIDES.map((g): [string, string] => [g.label, asset(`${g.path}/`)]),
+        ["ParCAD in ChatGPT", CHATGPT],
+        ["ParCAD for Claude", ADD_TO_CLAUDE],
         ["ParCAD web", WEB],
         ["Homebrew", `${GH}#install-it`],
         ["Hosted server", HOSTED_HOME],
