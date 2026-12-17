@@ -1,24 +1,24 @@
 {
   "name": "screw-top-jar",
   "script": "examples/screw-top-jar.js",
-  "why": "The seeded printed-thread part: a jar with an M40 x 3 neck and its cap, two bodies, 0.25 mm clearance on each. Closed forms, derived in the part's header from the slab form of a thread (a horizontal slice of a screw-symmetric solid has one area at every height): jar 88357.293 + 8369.020 - 68138.003 - 8625.243 = 19963.068 mm3, cap 21714.688 - 11758.317 = 9956.371 mm3; the exact solids read 19963.054 and 9956.381 through probe_step_export (-7e-7, +1e-6), and the recorded volumes are the meshes'. The cap's cutter is turned 120 degrees to bring it in phase with the neck, whose frames sit 2/3 of a pitch apart; in phase, the flank gap is 0.25 (2/sqrt3) / sqrt(4/3 + (P/2 pi r)^2) = 0.2499 mm at the cap's crest, read as clear at 0.250. Out of phase the same pair reads interfering, which is what between_bodies is for.",
+  "why": "The seeded printed-thread part: a jar with an M40 x 3 neck and its cap, two bodies, 0.25 mm clearance on each. Closed forms, derived in the part's header from the slab form of a thread (a horizontal slice of a screw-symmetric solid has one area at every height): jar 88357.293 + 8369.020 - 64.036 - 68138.003 - 8625.243 = 19899.032 mm3, cap 21714.688 - 11758.317 = 9956.371 mm3; the exact solids read 19899.019 and 9956.381 through probe_step_export (-6e-7, +1e-6), and the recorded volumes are the meshes'. The 64.036 is the 45 degree lead-in at the neck's top, outside a cone from radius 18 at the top: 2 pi times the integral of r (r - 18) f(r) dr out to the crest at 19.75, f = 1 inside the root and w(r) / P in the tooth. Cut square, the neck ended in a 30 degree feather and the print check refused the part; the thickness sweep here counts one place under 0.05 mm, the cap's first layer at its open face, where the square neck made two. The cap's cutter is turned 120 degrees to bring it in phase with the neck, whose frames sit 2/3 of a pitch apart; in phase, the flank gap is 0.25 (2/sqrt3) / sqrt(4/3 + (P/2 pi r)^2) = 0.2499 mm at the cap's crest, read as clear at 0.250. Out of phase the same pair reads interfering, which is what between_bodies is for.",
   "brep": {
     "size": [
       50.0,
       49.99,
       58.0
     ],
-    "volume_mm3": 29919.441,
-    "area_mm2": 28296.31,
-    "triangles": 10236,
+    "volume_mm3": 29855.407,
+    "area_mm2": 28164.87,
+    "triangles": 10400,
     "bodies": 2,
     "voids": 0,
     "stands_on_mm2": 1962.978,
     "stands_on_patches": 1,
     "watertight": true,
-    "faces": 45,
-    "edges": 176,
-    "curves": 58,
+    "faces": 46,
+    "edges": 180,
+    "curves": 59,
     "requires": [
       "part-checks"
     ],
@@ -42,9 +42,9 @@
           49.99,
           52.5
         ],
-        "volume_mm3": 19963.063,
-        "faces": 23,
-        "edges": 88,
+        "volume_mm3": 19899.028,
+        "faces": 24,
+        "edges": 92,
         "watertight": true,
         "pieces": 1,
         "voids": 0
@@ -59,6 +59,18 @@
     },
     "checks": {
       "passed": 1
+    },
+    "perception": {
+      "thickness": {
+        "tolerance_mm": 0.01,
+        "between": [
+          "cap",
+          "cap"
+        ],
+        "threshold_mm": 0.05,
+        "kind": "feather",
+        "places": 1
+      }
     }
   }
 }

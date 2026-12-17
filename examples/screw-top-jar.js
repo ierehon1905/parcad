@@ -14,6 +14,12 @@
 // back in phase, and `between_bodies` reads the flank gap:
 // clearance · (2/√3) / √(4/3 + (P / 2πr)²), 0.2499 mm at the cap's crest.
 //
+// The neck's top is turned down by a 45° lead-in, as a bought screw's end is.
+// Cut square, a thread ends in a feather: the tooth's 30° lower flank meets the
+// flat top at nothing, all the way round the last turn, and no nozzle lays it.
+// The cone takes the tooth away before the top reaches it, so the sharpest
+// corner left there is 75°, and it guides the cap on.
+//
 // As it opens, the jar is a Ø50 × 45 body with a 2 mm wall and floor, the neck's 7.5 mm of thread
 // above it, and a Ø34 bore through the neck. Cap: Ø48 × 12, the thread cut
 // 10 mm up into it from its open face, 2 mm of roof above.
@@ -21,9 +27,11 @@
 // A horizontal slice of a thread has the same area at every height, so any
 // length L of one is π r1² L + 2π L / P · ∫ r w(r) dr, w the tooth's width:
 // 8369.020 mm³ for the neck's 7.5 mm above the body and 11758.317 mm³ for the
-// cap's 10 mm of cutter. Jar: 88357.293 + 8369.020 − 68138.003 (cavity) −
-// 8625.243 (bore, 43 to 52.5) = 19963.068 mm³. Cap: 21714.688 − 11758.317 =
-// 9956.371 mm³. The exact solids read 19963.054 and 9956.381.
+// cap's 10 mm of cutter. The lead-in takes 2π · ∫ r (r − 18) f(r) dr from 18 to
+// the crest, f = 1 inside the root and w / P in the tooth: 64.036 mm³. Jar:
+// 88357.293 + 8369.020 − 64.036 − 68138.003 (cavity) − 8625.243 (bore, 43 to
+// 52.5) = 19899.032 mm³. Cap: 21714.688 − 11758.317 = 9956.371 mm³. The
+// exact solids read 19899.019 and 9956.381.
 const jarSize = partParams(
   { height: 45 },
   { variants: { usual: {}, low: { height: 25 }, tall: { height: 80 } } },
@@ -36,15 +44,29 @@ const wall = 2;
 const floor = 2;
 const neckLength = 9;
 const neckZ = bodyH + 3; // 9 mm of thread about it, the lowest 1.5 inside the body
+const neckTop = neckZ + neckLength / 2;
+const landR = 18; // the flat left at the neck's top, just inside the thread's 18.126 root
+const leadIn = 2; // past the 19.75 crest, so the whole tooth is tapered
+const over = 1; // the cutter's reach past the neck's top
 const boreR = 17;
 const capR = 24;
 const capBottom = bodyH + 1;
 const capHeight = 12;
 const capDepth = 10;
 
+// Everything outside a 45° cone that meets the neck's top at landR.
+const leadInCut = revolve([
+  [landR - over, neckTop + over],
+  [landR + leadIn, neckTop + over],
+  [landR + leadIn, neckTop - leadIn],
+]);
+const neckThread = threadedRod(neck, neckLength, { clearance: play })
+  .at(0, 0, neckZ)
+  .cut(leadInCut);
+
 const jar = cylinder(bodyR, bodyH)
   .at(0, 0, bodyH / 2)
-  .union(threadedRod(neck, neckLength, { clearance: play }).at(0, 0, neckZ))
+  .union(neckThread)
   // The bore first, from past the neck's top down into where the cavity will
   // be, so the cavity's cut opens into it rather than sealing a void.
   .cut(cylinder(boreR, 13).at(0, 0, bodyH + 3.5))
