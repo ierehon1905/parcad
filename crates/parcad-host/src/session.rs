@@ -458,11 +458,15 @@ impl Live {
 pub(crate) mod tests {
     use super::*;
 
-    /// Each test runs as a tenant of its own, on the folder it already has, so
-    /// it has a screen of its own: nothing to lock and nothing to put back.
+    /// Each test runs as a tenant of its own, so it has a screen of its own:
+    /// nothing to lock and nothing to put back. Inside another scope it keeps
+    /// that scope's folder; outside one it gets a scratch folder, never the user's.
     pub(crate) fn scoped<T>(work: impl FnOnce() -> T) -> T {
-        let root = tenant::current().root.clone();
-        tenant::scope(tenant::tests::local_at(&root), work)
+        let outer = tenant::current();
+        if outer.id.as_str() != "local" {
+            return tenant::scope(tenant::tests::local_at(&outer.root), work);
+        }
+        crate::projects::tests::scoped(|_| work())
     }
 
     /// Two accounts on one server: what one puts on its screen is not on the
