@@ -15,13 +15,14 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AGENT_CARDS,
-  CASE,
   CONNECT,
   DESCRIPTION,
   EXAMPLES,
   FAQS,
+  FEATURES,
   GET_IT,
   GH,
+  GUIDES,
   HOSTED,
   HOSTED_HOME,
   LICENCE,
@@ -50,8 +51,8 @@ const page = [
   "## Connect your AI",
   `The hosted MCP server is ${HOSTED}. Sign in with GitHub or Google when your client asks.`,
   connect(),
-  "## The case for it",
-  ...CASE.flatMap((c) => [`### ${c.title}`, c.body, ...(c.media.kind === "refusal" ? ["```text\n" + REFUSAL + "\n```"] : [])]),
+  "## What ParCAD adds",
+  ...FEATURES.flatMap((f) => [`### ${f.title}`, f.body]),
   "## In code",
   ...SHOWCASE.flatMap((s) => [
     `### ${s.label}`,
@@ -60,6 +61,8 @@ const page = [
     s.readout.map(([k, v]) => `- ${k}: ${v}`).join("\n"),
     s.caption + ".",
   ]),
+  "The same bracket with `.expect({ count: 3 })` stops the build:",
+  "```text\n" + REFUSAL + "\n```",
   "## For agents",
   ...AGENT_CARDS.flatMap((c) => [`### ${c.title}`, c.body, ...(c.code ? ["```bash\n" + c.code + "\n```"] : []), `[${c.cta}](${c.href})`]),
   "## Ways to run it",
@@ -73,6 +76,8 @@ const page = [
   EXAMPLES.map((e) => `- [${e.name}](${RAW}/examples/${e.file}.js): ${e.why}. ${e.stat}`).join("\n"),
   "## FAQ",
   ...FAQS.flatMap((f) => [`### ${f.q}`, ...f.a]),
+  "## Pages",
+  GUIDES.map((g) => `- [${g.heading}](${SITE}${g.path}/): ${g.description}`).join("\n"),
 ].join("\n\n");
 
 const llms = [
@@ -125,13 +130,11 @@ const examples = [
 
 const full = [page, ...topics.map((t) => t.text), examples].join("\n\n---\n\n");
 
+// Pages a person lands on. Google crawled the Markdown files and indexed none of them, so llms.txt links them and this list does not.
 const pages: [string, string[]][] = [
   [SITE, ["site/app", "site/public"]],
+  ...GUIDES.map((g): [string, string[]] => [`${SITE}${g.path}/`, ["site/app", "site/public"]]),
   [WEB, ["app/src", "app/index.html"]],
-  [`${SITE}llms.txt`, ["site/llms.ts", "site/app/content.ts"]],
-  [`${SITE}index.html.md`, ["site/llms.ts", "site/app/content.ts"]],
-  [`${SITE}llms-full.txt`, ["site/llms.ts", "site/app/content.ts", "examples", ...topics.map((t) => t.source)]],
-  ...topics.map((t): [string, string[]] => [`${SITE}docs/${t.name}.md`, [t.source]]),
 ];
 const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">

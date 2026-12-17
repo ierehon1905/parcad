@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { GH, HUE, LICENCE, NAV, SHOWCASE, WEB, asset } from "../content";
+import { ADD_TO_CLAUDE, CHATGPT, GH, HERO_CLIP, HOSTED, HUE, NAV, REFUSAL, SHOWCASE, WEB, asset } from "../content";
+import { MediaFrame } from "./clip";
 import { Code } from "./code";
-import { Button, Rail, Square, cn } from "./frame";
+import { Button, Rail, SectionHead, Square, cn } from "./frame";
 import { PartViewer } from "./part-viewer";
 
 export function Nav() {
   return (
     <header className="fixed inset-x-0 top-0 z-50 px-3 pt-3 md:pt-4">
       <nav className="mx-auto flex h-12 max-w-[1100px] items-center gap-2 border border-line bg-black/80 pr-1.5 pl-1.5 backdrop-blur-md">
-        <a href="#top" className="flex items-center gap-2.5 pr-3">
+        <a href={asset("")} className="flex items-center gap-2.5 pr-3">
           <img src={asset("favicon.svg")} alt="" className="size-8" />
           <span className="text-[15px] font-medium tracking-tight">ParCAD</span>
         </a>
@@ -16,7 +17,7 @@ export function Nav() {
           {NAV.map((item) => (
             <a
               key={item.href}
-              href={item.href}
+              href={asset(item.href)}
               className="flex items-center gap-2 px-2.5 py-1.5 font-mono text-[11px] tracking-wider text-ink-dim uppercase transition-colors hover:bg-white/5 hover:text-ink"
             >
               <Square hue={item.hue} className="size-2" />
@@ -34,8 +35,8 @@ export function Nav() {
           </a>
         </div>
         <div className="ml-auto">
-          <Button variant="primary" href={WEB} layout="h-8">
-            Try in browser
+          <Button variant="outline" href={WEB} layout="h-8">
+            Open ParCAD web
           </Button>
         </div>
       </nav>
@@ -45,36 +46,56 @@ export function Nav() {
 
 export function Hero() {
   return (
-    <section id="top" className="relative pt-32 md:pt-44">
+    <section id="top" className="relative pt-28 md:pt-36">
       <Rail className="text-center">
         <Announcement />
-        <h1 className="mx-auto max-w-4xl text-[44px] leading-[1.02] font-light tracking-tight text-balance md:text-[76px]">
-          Parametric CAD you write as code
+        <h1 className="mx-auto max-w-5xl text-[40px] leading-[1.06] font-light tracking-tight text-balance md:text-[62px]">
+          Ask your AI for a part. <span className="md:block">ParCAD checks it before you print</span>
         </h1>
-        <p className="mx-auto mt-6 max-w-xl text-[15px] leading-relaxed text-ink-dim md:text-[17px]">
-          For people and their AI agents. Select edges with a description like “hole rims on the top face”, get every
-          part measured on an OpenCASCADE B‑rep, and connect Claude, ChatGPT or Cursor with one URL.
+        <p className="mx-auto mt-6 max-w-2xl text-[15px] leading-relaxed text-ink-dim md:text-[17px]">
+          Free, open source CAD for ChatGPT, Claude and Cursor. Say what you need in plain words: your AI writes the part,
+          ParCAD builds it, measures it and points at what won't print.
         </p>
-        <div className="mt-9 flex flex-wrap items-center justify-center gap-3 max-md:hidden">
-          <Button variant="primary" copy="brew tap ierehon1905/parcad && brew install parcad" icon={<Prompt />}>
-            brew install parcad
+        <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
+          <Button variant="primary" href={CHATGPT} layout="h-11 px-5">
+            Add to ChatGPT
           </Button>
-          <Button variant="outline" href={WEB}>
-            Open ParCAD web
+          <Button variant="outline" href={ADD_TO_CLAUDE} layout="h-11 px-5">
+            Add to Claude
+          </Button>
+          <Button variant="outline" href={ASSISTANT} layout="h-11 px-5">
+            Try in browser
           </Button>
         </div>
-        {/* A phone installs nothing with brew: what it can do is ask the assistant. */}
-        <div className="mt-9 flex justify-center md:hidden">
-          <Button variant="primary" href={ASSISTANT} layout="h-11 px-5">
-            Try the assistant
-          </Button>
-        </div>
-        <p className="mt-5 font-mono text-[11px] tracking-wider text-ink-faint uppercase">
-          Free · {LICENCE} · Experimental
-        </p>
+        <CopyAddress />
       </Rail>
-      <Showcase />
+      <Rail className="mt-12 md:mt-16">
+        <MediaFrame media={HERO_CLIP} eager />
+        <p className="mt-4 text-center text-[13.5px] text-ink-dim">A desk knob drawn in ParCAD, opened in ChatGPT. Its keys press.</p>
+      </Rail>
     </section>
+  );
+}
+
+/** The one line every other client needs. */
+function CopyAddress() {
+  const [copied, setCopied] = useState(false);
+  return (
+    <p className="mt-5 text-[13.5px] text-ink-dim">
+      Cursor, Codex and any MCP client:{" "}
+      <button
+        type="button"
+        className="font-mono text-[12.5px] text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+        onClick={() =>
+          navigator.clipboard?.writeText(HOSTED).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1400);
+          })
+        }
+      >
+        {copied ? "copied" : HOSTED.replace("https://", "")}
+      </button>
+    </p>
   );
 }
 
@@ -95,8 +116,31 @@ function Announcement() {
   );
 }
 
-function Prompt() {
-  return <span className="font-mono text-black/50">$</span>;
+/** The same parts as code, for a reader who writes it. */
+export function InCode() {
+  return (
+    <section id="code" className="scroll-mt-20 pt-20 md:pt-28">
+      <Rail>
+        <SectionHead label="Under the hood" hue="accent" title="A part is a short script you can read">
+          <p>
+            Your AI writes JavaScript, and so can you. You describe an edge in words, like the hole rims on the top face,
+            and the description still works after you move a hole. If an edit changes what it matches, the build stops and
+            says so.
+          </p>
+        </SectionHead>
+      </Rail>
+      <Showcase />
+      <Rail className="px-0 md:px-0">
+        <div className="border-b border-line bg-panel p-5 font-mono text-[11.5px] leading-relaxed md:p-7 md:text-[12.5px]">
+          <p className="mb-4 text-ink-faint">The same bracket, told to expect three edges</p>
+          <pre className="overflow-x-auto whitespace-pre text-ink-dim">
+            <span className="text-bad">error </span>
+            {REFUSAL}
+          </pre>
+        </div>
+      </Rail>
+    </section>
+  );
 }
 
 function Showcase() {
@@ -117,7 +161,7 @@ function Showcase() {
   }, [active, auto]);
 
   return (
-    <div id="features" className="mt-16 scroll-mt-24 md:mt-20">
+    <div className="mt-12 md:mt-14">
       <Rail className="px-0 md:px-0">
         <div role="tablist" className="flex overflow-x-auto border-y border-line md:grid md:grid-cols-5">
           {SHOWCASE.map((s, i) => {

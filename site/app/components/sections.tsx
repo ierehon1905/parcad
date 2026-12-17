@@ -1,124 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { AGENT_CARDS, BLOB, CASE, EXAMPLES, FAQS, GET_IT, GH, GLAMA, HOSTED, HOSTED_HOME, HUE, LICENCE, PLANS, PRIVACY, REFUSAL, RELEASES, TERMS, WEB, asset, type CaseItem, type Hue } from "../content";
+import { AGENT_CARDS, BLOB, EXAMPLES, FAQS, GH, GLAMA, GUIDES, HOSTED, HOSTED_HOME, HUE, LICENCE, PLANS, PRIVACY, RELEASES, TERMS, WEB, asset, type Faq, type Hue } from "../content";
 import { Button, Rail, SectionHead, Square, cn } from "./frame";
-
-export function GetIt() {
-  return (
-    <section className="py-16 md:py-20">
-      <Rail className="max-w-[720px] space-y-6">
-        <p className="text-center font-mono text-[11px] tracking-wider text-ink-dim uppercase">
-          Free and open source · macOS, Linux, Windows, browser
-        </p>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {GET_IT.map((o) => (
-            <GetButton key={o.label} {...o} />
-          ))}
-        </div>
-      </Rail>
-    </section>
-  );
-}
-
-function GetButton({ os, label, copy, href, wide }: { os: string; label: string; copy?: string; href?: string; wide?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const body = (
-    <>
-      <span className="font-mono text-[10.5px] tracking-wider text-ink-faint uppercase">{os}</span>
-      <span className="flex items-center justify-between gap-3 font-mono text-[12.5px] text-ink">
-        {label}
-        <span className="text-ink-faint transition-transform group-hover:translate-x-0.5">{copy ? (copied ? "copied" : "copy") : "›"}</span>
-      </span>
-    </>
-  );
-  const className = cn(
-    "group flex flex-col gap-1.5 border border-line bg-panel px-4 py-3 text-left transition-colors hover:border-line-strong hover:bg-white/[0.03]",
-    wide && "sm:col-span-2",
-  );
-  if (copy)
-    return (
-      <button
-        type="button"
-        className={className}
-        onClick={() =>
-          navigator.clipboard?.writeText(copy).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1400);
-          })
-        }
-      >
-        {body}
-      </button>
-    );
-  return (
-    <a className={className} href={href} target="_blank" rel="noreferrer">
-      {body}
-    </a>
-  );
-}
-
-export function Case() {
-  const [active, setActive] = useState(0);
-  const refs = useRef<(HTMLDivElement | null)[]>([]);
-
-  useEffect(() => {
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) if (e.isIntersecting) setActive(Number((e.target as HTMLElement).dataset.index));
-      },
-      { rootMargin: "-45% 0px -45% 0px" },
-    );
-    refs.current.forEach((el) => el && io.observe(el));
-    return () => io.disconnect();
-  }, []);
-
-  return (
-    <section className="py-20 md:py-28">
-      <Rail className="grid gap-14 md:grid-cols-2 md:gap-16">
-        <div className="md:sticky md:top-28 md:self-start">
-          <SectionHead label="Why ParCAD" hue="tag" title="Code-CAD that stops when an edit breaks the part">
-            <p>
-              In a CAD script, moving one hole can shift a fillet onto a different edge while the build still succeeds.
-              ParCAD describes geometry, checks each description on every build and measures the solid it made.
-            </p>
-          </SectionHead>
-          <div className="relative mt-10 hidden aspect-[4/3] border border-line bg-tile md:block">
-            {CASE.map((item, i) => (
-              <div key={item.title} className={cn("absolute inset-0 transition-opacity duration-500", i === active ? "opacity-100" : "opacity-0")}>
-                <CaseMedia item={item} />
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="space-y-16 md:space-y-28 md:py-24">
-          {CASE.map((item, i) => (
-            <div key={item.title} ref={(el) => void (refs.current[i] = el)} data-index={i} className="space-y-4">
-              <Square hue={item.hue} className="size-4" />
-              <h3 className="text-[26px] leading-tight font-light tracking-tight md:text-[30px]">{item.title}</h3>
-              <p className="max-w-md text-[15px] leading-relaxed text-ink-dim">{item.body}</p>
-              <div className="relative aspect-[4/3] border border-line bg-tile md:hidden">
-                <CaseMedia item={item} />
-              </div>
-            </div>
-          ))}
-        </div>
-      </Rail>
-    </section>
-  );
-}
-
-function CaseMedia({ item }: { item: CaseItem }) {
-  if (item.media.kind === "refusal")
-    return (
-      <div className="absolute inset-0 flex flex-col bg-panel p-5 font-mono text-[11.5px] leading-relaxed md:p-7 md:text-[12.5px]">
-        <span className="mb-4 text-ink-faint">evaluate_part · refused</span>
-        <pre className="overflow-x-auto whitespace-pre text-ink-dim">
-          <span className="text-bad">error </span>
-          {REFUSAL}
-        </pre>
-      </div>
-    );
-  return <img src={asset(item.media.src)} alt={item.media.alt} loading="lazy" className="absolute inset-0 h-full w-full object-contain p-4" />;
-}
 
 const CARD_ART: Record<Hue, string> = {
   accent: "from-accent/25 via-accent/5",
@@ -253,11 +134,6 @@ export function Plans() {
 }
 
 export function Operations() {
-  const extras = [
-    { file: "screw-top-jar", title: "Modelled threads", body: "threadedRod on the neck, threadedHole in the cap, 0.25 mm clearance each. between_bodies reads the gap back off the built solids." },
-    { file: "spur-gears", title: "Curves from a formula", body: "Every flank an involute the script certifies to a few millionths of a millimetre." },
-    { file: "twisted-planter", title: "Lofts with a measured wall", body: "A ruled loft through nine star sections, hollowed along the same twist to a 2 mm wall." },
-  ];
   return (
     <section className="py-20 md:py-28">
       <Rail className="space-y-12">
@@ -274,17 +150,6 @@ export function Operations() {
         <figure className="border border-line bg-black">
           <img src={asset("renders/features.webp")} alt="Fillet, chamfer, blended union, intersect, loft, sweep, helix, revolve, shell, draft, polar pattern and mirror, each built by the exact kernel" loading="lazy" className="w-full" />
         </figure>
-        <div className="grid gap-4 md:grid-cols-3">
-          {extras.map((x) => (
-            <article key={x.file} className="flex flex-col border border-line bg-panel">
-              <img src={asset(`renders/${x.file}.webp`)} alt="" loading="lazy" className="aspect-[4/3] w-full bg-tile object-contain p-4" />
-              <div className="border-t border-line p-5">
-                <h3 className="text-[19px] font-light tracking-tight">{x.title}</h3>
-                <p className="mt-2 text-[13.5px] leading-relaxed text-ink-dim">{x.body}</p>
-              </div>
-            </article>
-          ))}
-        </div>
       </Rail>
     </section>
   );
@@ -297,15 +162,15 @@ export function Examples() {
         <div className="flex flex-wrap items-end justify-between gap-6">
           <SectionHead hue="good" title="Thirty-five example parts">
             <p>
-              Brackets, flanges, manifolds and heat sinks — parts you print or machine one of. Each opens as a seed part
-              in the app, and most have a case in the eval corpus, so an example that stops building fails a test.
+              Each opens in ParCAD and is yours to change. Most are measured again before every release, so an example
+              that stops building fails a test.
             </p>
           </SectionHead>
           <Button variant="quiet" href={`${GH}/tree/main/examples`}>
             All examples
           </Button>
         </div>
-        <div className="grid border-t border-l border-line sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-2 border-t border-l border-line lg:grid-cols-3">
           {EXAMPLES.map((ex) => (
             <a
               key={ex.file}
@@ -320,14 +185,14 @@ export function Examples() {
                   src={asset(`renders/${ex.file}.webp`)}
                   alt={ex.name}
                   loading="lazy"
-                  className="h-full w-full object-contain p-6 transition-transform duration-500 group-hover:scale-[1.04]"
+                  className="h-full w-full object-contain transition-transform duration-500 group-hover:scale-[1.04]"
                 />
               </div>
-              <div className="flex flex-1 flex-col gap-2 border-t border-line p-5">
-                <h3 className="text-[16px] tracking-tight">{ex.name}</h3>
-                <p className="text-[13.5px] leading-relaxed text-ink-dim">{ex.why}</p>
+              <div className="flex flex-1 flex-col gap-2 border-t border-line p-3.5 md:p-5">
+                <h3 className="text-[15px] leading-snug tracking-tight md:text-[16px]">{ex.name}</h3>
+                <p className="text-[13.5px] leading-relaxed text-ink-dim max-sm:hidden">{ex.why}</p>
                 <div className="mt-auto flex items-center justify-between pt-4 font-mono text-[11px]">
-                  <span className="text-ink-faint">{ex.file}.js</span>
+                  <span className="text-ink-faint max-md:hidden">{ex.file}.js</span>
                   <span className="text-good">{ex.stat}</span>
                 </div>
               </div>
@@ -355,21 +220,27 @@ export function FAQ() {
             Open an issue
           </Button>
         </div>
-        <div className="grid border-t border-l border-line md:grid-cols-2 lg:grid-cols-3">
-          {FAQS.map((f) => (
-            <div key={f.q} className="relative flex flex-col gap-4 border-r border-b border-line p-6 md:p-7">
-              <Corner />
-              <h3 className="text-[21px] leading-snug font-light tracking-tight">{f.q}</h3>
-              {f.a.map((p) => (
-                <p key={p} className="text-[14px] leading-relaxed wrap-anywhere text-ink-dim">
-                  {p}
-                </p>
-              ))}
-            </div>
-          ))}
-        </div>
+        <FaqGrid faqs={FAQS} columns={3} />
       </Rail>
     </section>
+  );
+}
+
+export function FaqGrid({ faqs, columns }: { faqs: Faq[]; columns: 2 | 3 }) {
+  return (
+    <div className={cn("grid border-t border-l border-line md:grid-cols-2", columns === 3 && "lg:grid-cols-3")}>
+      {faqs.map((f) => (
+        <div key={f.q} className="relative flex flex-col gap-4 border-r border-b border-line p-6 md:p-7">
+          <Corner />
+          <h3 className="text-[21px] leading-snug font-light tracking-tight">{f.q}</h3>
+          {f.a.map((p) => (
+            <p key={p} className="text-[14px] leading-relaxed wrap-anywhere text-ink-dim">
+              {p}
+            </p>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -403,6 +274,7 @@ export function Footer() {
       root: "try it",
       hue: "good",
       links: [
+        ...GUIDES.map((g): [string, string] => [g.label, asset(`${g.path}/`)]),
         ["ParCAD web", WEB],
         ["Homebrew", `${GH}#install-it`],
         ["Hosted server", HOSTED_HOME],

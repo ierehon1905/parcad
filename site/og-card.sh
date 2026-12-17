@@ -1,33 +1,23 @@
 #!/usr/bin/env bash
 # Draw public/og.png, the 1200×630 card a shared link unfurls as.
 #
-# The part is a kernel render, like every picture on the page: the running
-# host's evaluate_part draws examples/bracket.js with regions: true. Only the
-# two lines of type are set here, in Geist from Google Fonts — the face the page
-# loads. Rerun this; never edit the PNG.
+# The picture is pictures/desk-knob.jpg: a desk knob modelled in ParCAD, its
+# exported meshes rendered in Blender. Only the two lines of type are set here,
+# in Geist from Google Fonts — the face the page loads. Rerun this; never edit
+# the PNG.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-for tool in parcad rsvg-convert python3 curl; do
+for tool in rsvg-convert python3 curl; do
   command -v "$tool" >/dev/null || {
-    echo "need $tool. parcad: brew install parcad; rsvg-convert: brew install librsvg" >&2
+    echo "need $tool. rsvg-convert: brew install librsvg" >&2
     exit 1
   }
 done
 python3 -c "import PIL" 2>/dev/null || { echo "need Pillow: python3 -m pip install pillow" >&2; exit 1; }
 
-# With no host on the port, `parcad call` hosts one itself, on the user's own projects folder.
-PORT=${PARCAD_HTTP_PORT:-4242}
-curl -sf -o /dev/null "http://127.0.0.1:$PORT/" || {
-  echo "nothing serves parcad on 127.0.0.1:$PORT: open the app or run \`parcad serve\` first" >&2
-  exit 1
-}
-
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-
-parcad call evaluate_part '{"views": ["iso"], "regions": true, "image_size": 1024}' \
-  --set script=@../examples/bracket.js --out "$WORK" >/dev/null
 
 mkdir "$WORK/fonts"
 curl -sf "https://fonts.googleapis.com/css2?family=Geist:wght@300;500" \
@@ -40,15 +30,17 @@ cat > "$WORK/fonts.conf" <<EOF
 <fontconfig><dir>$WORK/fonts</dir><cachedir>$WORK/fonts-cache</cachedir></fontconfig>
 EOF
 
-python3 - "$WORK/evaluate_part-0.png" "$WORK/part.png" <<'PY'
+python3 - pictures/desk-knob.jpg "$WORK/part.jpg" <<'PY'
 import sys
-from PIL import Image, ImageChops
+from PIL import Image
 
-render = Image.open(sys.argv[1]).convert("RGB")
-# The view is the square on the left; the regions legend sits to its right.
-view = render.crop((0, 0, render.height, render.height))
-field = Image.new("RGB", view.size, view.getpixel((0, 0)))
-view.crop(ImageChops.difference(view, field).getbbox()).save(sys.argv[2])
+picture = Image.open(sys.argv[1]).convert("RGB")
+# The knob with air around it, in the proportions of the card's right half.
+height = picture.height * 0.86
+width = height * 600 / 630
+left = picture.width * 0.525 - width / 2
+top = picture.height * 0.54 - height / 2
+picture.crop((int(left), int(top), int(left + width), int(top + height))).resize((1200, 1260), Image.LANCZOS).save(sys.argv[2], quality=92)
 PY
 
 cp public/favicon.svg "$WORK/mark.svg"
@@ -56,9 +48,7 @@ cp public/favicon.svg "$WORK/mark.svg"
 cat > "$WORK/card.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <rect width="1200" height="630" fill="#000000"/>
-  <rect x="600" width="600" height="630" fill="#16181c"/>
-  <rect x="600" width="1" height="630" fill="#ffffff" fill-opacity="0.1"/>
-  <image x="648" y="56" width="504" height="518" preserveAspectRatio="xMidYMid meet" href="part.png"/>
+  <image x="600" y="0" width="600" height="630" href="part.jpg"/>
   <image x="60" y="60" width="52" height="52" href="mark.svg"/>
   <text x="124" y="96" font-family="Geist" font-weight="500" font-size="30" letter-spacing="-0.4" fill="#eef1f5">ParCAD</text>
   <text font-family="Geist" font-weight="300" font-size="64" letter-spacing="-1.6" fill="#eef1f5">

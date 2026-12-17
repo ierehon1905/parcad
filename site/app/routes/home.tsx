@@ -1,32 +1,13 @@
 import type { Route } from "./+types/home";
 import { Divider, Rails } from "../components/frame";
-import { Hero, Nav } from "../components/hero";
-import { Agents, Case, Examples, FAQ, Footer, GetIt, Operations, Plans } from "../components/sections";
+import { Features } from "../components/features";
+import { CARD, socialCard } from "../components/head";
+import { Hero, InCode, Nav } from "../components/hero";
+import { Agents, Examples, FAQ, Footer, Operations, Plans } from "../components/sections";
 import { DESCRIPTION, FAQS, GH, HOSTED, LICENCE, RELEASES, SITE, TITLE, WEB } from "../content";
 
-// Crawlers fetch the card from an absolute URL, so it names the deployed site rather than BASE_URL.
-const CARD = `${SITE}og.png`;
-const CARD_ALT =
-  "ParCAD: open-source CAD your AI can check. The example bracket, rendered by ParCAD's kernel with each face coloured by the feature that built it.";
-
 export const meta: Route.MetaFunction = () => [
-  { title: TITLE },
-  { name: "description", content: DESCRIPTION },
-  { property: "og:type", content: "website" },
-  { property: "og:site_name", content: "ParCAD" },
-  { property: "og:locale", content: "en_US" },
-  { property: "og:url", content: SITE },
-  { property: "og:title", content: TITLE },
-  { property: "og:description", content: DESCRIPTION },
-  { property: "og:image", content: CARD },
-  { property: "og:image:type", content: "image/png" },
-  { property: "og:image:width", content: "1200" },
-  { property: "og:image:height", content: "630" },
-  { property: "og:image:alt", content: CARD_ALT },
-  { name: "twitter:card", content: "summary_large_image" },
-  { name: "twitter:image", content: CARD },
-  { name: "twitter:image:alt", content: CARD_ALT },
-  { tagName: "link", rel: "canonical", href: SITE },
+  ...socialCard({ title: TITLE, description: DESCRIPTION, url: SITE }),
   { tagName: "link", rel: "alternate", type: "text/markdown", href: `${SITE}index.html.md` },
   {
     "script:ld+json": {
@@ -55,7 +36,9 @@ export const meta: Route.MetaFunction = () => [
             `A hosted MCP server at ${HOSTED} with GitHub or Google sign-in`,
             "Works with Claude, ChatGPT, Cursor, Codex and other MCP clients",
             "Parts written in JavaScript and built on an exact OpenCASCADE B-rep kernel",
+            "A print check on every build: walls, overhangs, bridges, loose pieces and bed contact",
             "Measured reports: size, volume, wall thickness, fit, and clearance of moving parts",
+            "One part in several versions, each checked before it is saved",
             "STEP, 3MF and STL export",
             "Runs in the browser, as a desktop app, or headless",
           ],
@@ -82,17 +65,17 @@ export default function Home() {
       <Nav />
       <main className="relative overflow-x-clip">
         <Hero />
-        <GetIt />
-        <Divider hue="gold" />
-        <Case />
-        <Divider hue="tag" />
-        <Agents />
-        <Divider hue="cut" />
-        <Plans />
-        <Divider hue="accent" />
-        <Operations />
+        <Divider hue="gold" className="mt-20 md:mt-28" />
+        <Features />
         <Divider hue="good" />
         <Examples />
+        <Divider hue="tag" />
+        <Agents />
+        <Divider hue="accent" />
+        <InCode />
+        <Operations />
+        <Divider hue="cut" />
+        <Plans />
         <Divider hue="accent" />
         <FAQ />
         <Divider hue="tag" />
