@@ -13,9 +13,13 @@ controls. The results and their limits are on
 
 ParCAD's authors wrote the requests and ran it. Two of the six, the beads and
 the retainer, are cases ParCAD patches OpenCASCADE for, and the boss rewards a
-refusal ParCAD has.
+refusal ParCAD has. The retainer's volume has no closed form, so its reference
+is ParCAD's own export; Opus and Sonnet working in build123d matched it to
+0.003 mm³.
+
+Put the STEP file beside `grade.py`, then:
 
 ```bash
 docker build -t h2h-grade eval/head-to-head
-python grade.py plate plate.step        # inside it
+docker run --rm -v "$PWD/eval/head-to-head:/work" h2h-grade python grade.py plate plate.step
 ```

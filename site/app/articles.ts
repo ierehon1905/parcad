@@ -193,6 +193,7 @@ export const ARTICLES: Article[] = [
         kind: "list",
         items: [
           "Two of the six requests, the beads and the retainer, are shapes standard OpenCASCADE gets wrong and ParCAD patches.",
+          "The retainer has no formula for its volume, so the script compared it with ParCAD's own part. Opus and Sonnet, working in build123d, matched that volume to 0.003 mm³.",
           "A third, the thin-walled boss, rewards a refusal that ParCAD has built in.",
           "On the other three with Haiku 4.5: ParCAD 12 of 12, text-to-cad 5, build123d 3, kernelCAD 1.",
           "Six small parts are too easy to separate strong models. Four tries each is a small sample.",
