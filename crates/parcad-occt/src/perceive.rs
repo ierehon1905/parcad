@@ -1355,7 +1355,8 @@ fn thread_of<'b>(body: &'b Body, face: usize) -> Option<(f64, &'b Vec<u32>)> {
     body.made_by.get(face)?.iter().find_map(|chain| {
         let depth = body.thread_depths.get(chain.first()?)?;
         let scaled: f64 = chain.iter().filter_map(|node| body.scales.get(node)).product();
-        Some((depth * scaled, chain))
+        // A thread scaled unevenly has no one tooth depth: its readings are plain walls.
+        scaled.is_finite().then_some((depth * scaled, chain))
     })
 }
 

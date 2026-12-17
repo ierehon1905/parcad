@@ -3746,7 +3746,7 @@ pub struct NamedFaces {
     pub outranked_by: HashMap<String, HashSet<String>>,
     /// Every screw thread by its node: its tooth's depth, mm.
     pub thread_depths: HashMap<u32, f64>,
-    /// Every uniform scale by its node: its factor.
+    /// Every scale by its node: its factor, NaN for one that is not uniform.
     pub scales: HashMap<u32, f64>,
 }
 
@@ -3777,7 +3777,8 @@ impl NamedFaces {
                     thread_depths.insert(id, form.depth());
                 }
                 Op::Scale { by, .. } => {
-                    scales.insert(id, by.x.abs());
+                    let uniform = by.x.abs() == by.y.abs() && by.y.abs() == by.z.abs();
+                    scales.insert(id, if uniform { by.x.abs() } else { f64::NAN });
                 }
                 _ => {}
             }
