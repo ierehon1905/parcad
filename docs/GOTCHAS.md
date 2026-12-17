@@ -1129,6 +1129,43 @@ mate only a whole number of pitches apart (or turned by 360° × offset / pitch)
 `c` on each part is `c` across the flanks, shortened by the lead angle to
 `c (2/√3) / √(4/3 + (P / 2πr)²)`.
 
+### Threads: how an end is finished
+
+Squared off, a thread's 30° flank meets the flat at a knife edge, and the print
+check fails every size. `chamfer` on `threadedRod` and `threadedHole` takes a
+45° cone off that end (`ThreadEnd` in `graph.rs`), which leaves 75° there. The
+cone stops `P/16` inside the root, or `P/16` past a hole's major diameter: on
+the root itself it would meet the core along the end's own edge.
+
+**It is an option, and square stays the default.** CadQuery's and build123d's
+`IsoThread`, BOSL2's `threaded_rod` and FreeCAD's threaded rod finish an end
+unasked, and ISO 4753 draws the chamfered one down to the minor diameter. But
+parcad's commonest rod is a bolt with a head on one end, and there the cone is a
+groove at the joint: on an M8 with 0.2 mm of clearance, 29.1 mm² in place of
+36.9. Nothing in the reply would say so, and every saved part would change. A
+square free end fails loudly, and the failure names the option.
+
+**The countersunk cutter's cones are part of its core**, one turned solid the
+tooth is fused to once. Two other constructions were measured:
+
+| construction | result |
+|---|---|
+| each cone fused onto the threaded core | the cutter right to 2e-5, and every through hole it cut left a surface that did not close |
+| one turned core, its seam at +X | left-handed, whole turns, both ends open: 1–38% wrong at every one of 15 sizes, caught by the volume gate |
+| one turned core, its seam at −X | 1050 of 1050 rods and nuts, M2 to M40 × 3, 1 to 13.7 turns, both hands |
+
+The tooth's faces join at +X once a turn, so a seam there runs through the same
+points.
+
+**A tooth is not a thin wall.** Its flanks enclose 60° less the lead angle, a
+hair under the 60° from which the thickness sweep reads an edge, so every
+thread under M10 failed the print check on its own crest, √3·P/8 across.
+`ThreadReading::Tooth` marks that reading, and `ToothCrest` in `print.rs` judges
+it by how much of the tooth stands narrower than the 0.3 mm floor: nothing said
+where the crest is wider, flagged while at least half the tooth is laid, failed
+past that. M4 × 0.7 loses 0.184 of 0.379 mm and is flagged; M3 × 0.5 loses 0.206
+of 0.271 and fails.
+
 ### The volume integral misreads a wavy B-spline wall
 
 `Shape::signed_volume` — `BRepGProp::VolumeProperties` with the adaptive

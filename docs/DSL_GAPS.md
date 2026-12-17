@@ -58,8 +58,8 @@ impossible, check the layer that would implement it, not the layer above.
   cylinder's side, not the boolean, and a guard added on main for another part
   had already fixed it when the helix landed (docs/GOTCHAS.md, "A helix cut
   through its own cylinder"); `helical-groove` holds it to a closed form.
-- **a screw thread** — `threadedRod(size, length, { clearance, hand, pitch })`
-  and `threadedHole(size, depth, { through, clearance, hand, pitch })`, lowered
+- **a screw thread** — `threadedRod(size, length, { clearance, chamfer, hand, pitch })`
+  and `threadedHole(size, depth, { through, clearance, chamfer, hand, pitch })`, lowered
   to `Op::Thread`: the ISO 68-1 basic 60° profile, a size from
   `METRIC_FASTENERS` (which now carries the ISO 261 coarse pitch) or
   `{ diameter, pitch }` for anything else of that profile — a 1/4"-20 tripod
@@ -68,10 +68,14 @@ impossible, check the layer that would implement it, not the layer above.
   and squared off by cutting two boxes; every build is measured against the
   slab closed form and refused past 2e-5. Five cases hold it — M8 at 3, 8 and
   20 turns in both hands, a bolt and nut pair at a 0.2 mm clearance read back
-  as 0.200 between them, and the seeded `examples/screw-top-jar.js`. Not
-  here: rounded roots (ISO's d3), tolerance classes (6g/6H are a clearance
-  here), end chamfers or a thread run-out, tapered pipe threads, and any
-  profile but 60°. `holeFor(size, depth, { tapped: true })` stays the drawing
+  as 0.200 between them, and the seeded `examples/screw-top-jar.js`.
+  `chamfer` finishes an end since 2026-12-17: 45°, to just inside a rod's root
+  or just past a hole's major diameter, the cone in the closed form too
+  (`thread-ends`, `thread-ends-sizes`). Square stays the default, since a rod
+  cannot tell the end a head joins from a free one, and the print check fails a
+  square free end by name (docs/GOTCHAS.md, "Threads: how an end is finished").
+  Not here: rounded roots (ISO's d3), tolerance classes (6g/6H are a clearance
+  here), a thread run-out, tapered pipe threads, and any profile but 60°. `holeFor(size, depth, { tapped: true })` stays the drawing
   of a hole a machinist will tap.
 - **several bodies that stay several** — `return { base, lid }`, an object of
   named shapes in place of one, lowered to a root-only `Op::Bodies`. The cheap

@@ -14,7 +14,7 @@
 use crate::backend::{face_key, BuiltPart, FaceKey, HoleRim, NamedFaces};
 use crate::protocol::{
     FaceSummary, HoleMeasure, Perceive, Perceived, PointResult, PointWhere, RayHitResult, RayLine, RayResult,
-    TagBounds, ThicknessResult, ThicknessSample, ThicknessSpec, ThinKind, DrawnCorner, CORNER_TIP_SEARCH_MM,
+    TagBounds, ThicknessResult, ThicknessSample, ThicknessSpec, ThinKind, DrawnCorner, ThreadReading, CORNER_TIP_SEARCH_MM,
     CORNER_TIP_WIDTH_MM,
 };
 use anyhow::{bail, Result};
@@ -55,6 +55,9 @@ pub struct Body<'a> {
     pub face_tags: Vec<Vec<String>>,
     /// Per face, in the same order: [`NamedFaces::made_by`].
     pub made_by: &'a [Vec<Vec<u32>>],
+    /// [`NamedFaces::thread_depths`] and [`NamedFaces::scales`].
+    thread_depths: &'a HashMap<u32, f64>,
+    scales: &'a HashMap<u32, f64>,
     /// The body's faces alone, for distances. `BRepExtrema` reads a solid as
     /// a volume, so a point inside one is 0 from it; the distance a probe
     /// reports is to the boundary.
@@ -73,6 +76,8 @@ impl<'a> Body<'a> {
             shape,
             face_tags: face_tags(shape, names),
             made_by: &names.made_by,
+            thread_depths: &names.thread_depths,
+            scales: &names.scales,
             boundary: Compound::from_shapes(shape.faces().map(Shape::from)).into(),
             surface: crate::backend::kind_of(shape).is_ok_and(|k| k == crate::backend::Kind::Surface),
             described: None,
@@ -95,6 +100,8 @@ impl<'a> Body<'a> {
             shape,
             face_tags: self.face_tags.clone(),
             made_by: self.made_by,
+            thread_depths: self.thread_depths,
+            scales: self.scales,
             boundary: Compound::from_shapes(shape.faces().map(Shape::from)).into(),
             surface: self.surface,
             described: self.described.clone(),
@@ -1042,6 +1049,10 @@ fn thickness(bodies: &[Body], spec: &ThicknessSpec, diagonal: f64) -> ThicknessR
         s.corner = drawn.get(&(s.body.clone(), s.faces.0.min(s.faces.1), s.faces.0.max(s.faces.1))).copied();
     }
     drawn_tips(&bodies, &mut samples);
+    for s in samples.iter_mut().filter(|s| s.corner.is_none()) {
+        let b = bodies.iter().position(|body| body.name.map(str::to_owned) == s.body).unwrap_or(0);
+        s.thread = thread_reading(&bodies[b], &faces[b], s);
+    }
 
     samples.sort_by(|a, b| a.thickness_mm.total_cmp(&b.thickness_mm));
     let (edges, rest): (Vec<&ThicknessSample>, Vec<&ThicknessSample>) =
@@ -1281,6 +1292,7 @@ fn measure_within(
         extent_mm: None,
         span: None,
         corner: None,
+        thread: None,
     })
 }
 
@@ -1322,6 +1334,7 @@ fn feathers(body: &Body, nearest: &mut NearestBoundary, spacing: f64) -> (Vec<Th
             extent_mm: None,
             span: Some((lo.to_array(), hi.to_array())),
             corner,
+            thread: None,
         });
     }
     (seams, by_edge.len())
@@ -1334,6 +1347,45 @@ fn feathers(body: &Body, nearest: &mut NearestBoundary, spacing: f64) -> (Vec<Th
 fn one_outline(body: &Body, faces: (usize, usize)) -> bool {
     let (Some(a), Some(b)) = (body.made_by.get(faces.0), body.made_by.get(faces.1)) else { return false };
     a.iter().any(|chain| !chain.is_empty() && b.contains(chain))
+}
+
+/// The tooth depth, as finished, of the thread that drew this face, and the
+/// chain of makers it came by.
+fn thread_of<'b>(body: &'b Body, face: usize) -> Option<(f64, &'b Vec<u32>)> {
+    body.made_by.get(face)?.iter().find_map(|chain| {
+        let depth = body.thread_depths.get(chain.first()?)?;
+        let scaled: f64 = chain.iter().filter_map(|node| body.scales.get(node)).product();
+        Some((depth * scaled, chain))
+    })
+}
+
+/// The least wedge a tooth reads: its flanks enclose 60° less what the lead
+/// angle takes, up to 3° on a thread as coarse for its size as a lead screw's.
+const TOOTH_MIN_WEDGE_DEG: f64 = 55.0;
+
+/// The least wedge a squared-off end reads: 30° along the flank, more where
+/// the tooth's side runs out on the root.
+const THREAD_END_MIN_WEDGE_DEG: f64 = 20.0;
+
+/// What a thin reading with a thread's flank on one side is: the tooth when
+/// the other flank is the same thread's, the squared-off end when it is a
+/// plane that cuts the thread off at a slant.
+fn thread_reading(body: &Body, faces: &FacesOf, s: &ThicknessSample) -> Option<ThreadReading> {
+    if s.kind == ThinKind::Edge {
+        return None;
+    }
+    let wedge = s.wedge_deg?;
+    let (a, b) = (thread_of(body, s.faces.0), thread_of(body, s.faces.1));
+    let plane = |face: usize| faces.summaries.get(face).is_some_and(|f| f.surface.kind == "plane");
+    let flat_end = plane(s.faces.0) != plane(s.faces.1);
+    match (a, b) {
+        (Some((depth_mm, one)), Some((_, other))) if wedge >= TOOTH_MIN_WEDGE_DEG && !flat_end && one == other => Some(ThreadReading::Tooth { depth_mm }),
+        _ if wedge >= THREAD_END_MIN_WEDGE_DEG && flat_end => {
+            let flank = if plane(s.faces.0) { b } else { a };
+            flank.map(|_| ThreadReading::End)
+        }
+        _ => None,
+    }
 }
 
 /// How finely a drawn tip's width is walked along it.
@@ -2100,7 +2152,7 @@ fn places(sorted: &[&ThicknessSample], threshold: f64, link: f64) -> Vec<Thickne
             let Some(indices) = grid.get(&near) else { continue };
             for &j in indices {
                 let other = thin[j];
-                if j <= i || other.body != s.body || other.kind != s.kind || other.corner.is_some() != s.corner.is_some() {
+                if j <= i || other.body != s.body || other.kind != s.kind || other.corner.is_some() != s.corner.is_some() || other.thread != s.thread {
                     continue;
                 }
                 if (DVec3::from_array(other.at) - DVec3::from_array(s.at)).length() <= link {
@@ -2124,6 +2176,19 @@ fn places(sorted: &[&ThicknessSample], threshold: f64, link: f64) -> Vec<Thickne
         let first = *first_on_seam.entry(seam).or_insert(i);
         let (ra, rb) = (root(&mut parent, first), root(&mut parent, i));
         parent[ra.max(rb)] = ra.min(rb);
+    }
+
+    // One thread's tooth is one place from end to end.
+    let mut teeth: Vec<(Option<&str>, ThreadReading, usize)> = Vec::new();
+    for (i, s) in thin.iter().enumerate() {
+        let Some(tooth @ ThreadReading::Tooth { .. }) = s.thread else { continue };
+        match teeth.iter().find(|(body, t, _)| *body == s.body.as_deref() && *t == tooth) {
+            Some(&(_, _, first)) => {
+                let (ra, rb) = (root(&mut parent, first), root(&mut parent, i));
+                parent[ra.max(rb)] = ra.min(rb);
+            }
+            None => teeth.push((s.body.as_deref(), tooth, i)),
+        }
     }
 
     let mut groups: Vec<(usize, usize, DVec3, DVec3)> = Vec::new();

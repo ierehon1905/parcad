@@ -15,7 +15,7 @@ use crate::{round_mm, round_point, ChecksReport, Collision, EvaluationSnapshot};
 use parcad_core::mesh::Tessellation;
 use parcad_core::brief::OverhangAngle;
 use parcad_core::graph::{js_string, Doc, Op};
-use parcad_occt::protocol::{DrawnCorner, FaceSummary, Overhang, ThicknessResult, ThicknessSample, ThinKind};
+use parcad_occt::protocol::{DrawnCorner, FaceSummary, Overhang, ThicknessResult, ThicknessSample, ThinKind, ThreadReading};
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
 
@@ -628,7 +628,7 @@ pub struct PrintFinding {
     /// The named body it is in, for a part in several.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
-    /// For `thin`: the wall's thickness, and `feather`, `wall`, `edge` or `corner` (a point an outline drew, which a slicer leaves off).
+    /// For `thin`: the wall's thickness, and `feather`, `wall`, `edge`, `corner` (a point an outline drew, which a slicer leaves off) or `thread` (a screw thread's own crest).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thickness_mm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -891,6 +891,7 @@ impl PrintFinding {
         let b = name(&sample.opposite_tags, &sample.opposite_surface);
         let at = round_point(sample.at);
         let body = sample.body.as_deref().map(|b| format!(" in body `{b}`")).unwrap_or_default();
+        let cut_square = (sample.thread == Some(ThreadReading::End)).then_some(THREAD_END_FIX);
         let (thin_kind, what, fix) = match sample.kind {
             ThinKind::Feather => (
                 "feather",
@@ -919,7 +920,7 @@ impl PrintFinding {
         Self {
             kind: "thin",
             what,
-            fix: fix.into(),
+            fix: cut_square.unwrap_or(fix).into(),
             body: sample.body.clone(),
             thickness_mm: Some(round_mm(sample.thickness_mm)),
             thin_kind: Some(thin_kind),
@@ -951,6 +952,28 @@ impl PrintFinding {
         );
         finding.fix = "nothing to change unless a point matters; round it in the outline to print it whole".into();
         finding.thin_kind = Some("corner");
+        finding
+    }
+
+    /// A screw thread's own tooth, whose crest is narrower than a nozzle lays.
+    fn tooth(sample: &ThicknessSample, crest: ToothCrest, snapshot: &EvaluationSnapshot) -> Self {
+        let mut finding = Self::thin(sample, snapshot);
+        let at = finding.at.unwrap_or_default();
+        let body = sample.body.as_deref().map(|b| format!(" in body `{b}`")).unwrap_or_default();
+        finding.what = format!(
+            "a screw thread's crest{body} is {} mm wide, under the {FLOOR_MM} mm a nozzle lays: up to {} of its tooth's {} mm is left off, at [{}, {}, {}]",
+            round_mm(crest.width_mm),
+            round_mm(crest.lost_mm),
+            round_mm(crest.depth_mm),
+            at[0], at[1], at[2],
+        );
+        finding.fix = if crest.holds() {
+            "nothing to change: over half the tooth prints; a coarser pitch keeps more of it"
+        } else {
+            "under half the tooth prints, too little to hold: use a coarser pitch (M4 x 0.7 is the finest standard size that keeps half), or a bought screw in holeFor(size, depth, { fit: \"self-tap\" })"
+        }
+        .into();
+        finding.thin_kind = Some("thread");
         finding
     }
 
@@ -1090,6 +1113,33 @@ fn corner_in_plan(sample: &ThicknessSample, overhang: &[Overhang]) -> Option<Dra
     (along.abs() >= CORNER_UP_DEG.to_radians().cos()).then_some(corner)
 }
 
+/// What a thread's square end is told: the ends that are not.
+const THREAD_END_FIX: &str = "the thread is cut square here, so its tooth runs out to a knife edge: chamfer that end in the call that made it, threadedRod(size, length, { chamfer: \"top\" }), \"bottom\", or true for both; threadedHole(size, depth, { chamfer: true }) opens the mouth the same way. Where a later cut took the end off, finish the thread short of that cut";
+
+/// A thread's crest against the nozzle: how much of the tooth it leaves off.
+#[derive(Debug, Clone, Copy)]
+struct ToothCrest {
+    width_mm: f64,
+    lost_mm: f64,
+    depth_mm: f64,
+}
+
+impl ToothCrest {
+    /// `None` for a reading that is not a tooth's. The flanks lean 30°, so the
+    /// tooth is [`FLOOR_MM`] wide `(floor - crest) / (2 tan 30°)` below its crest.
+    fn of(sample: &ThicknessSample) -> Option<Self> {
+        let Some(ThreadReading::Tooth { depth_mm }) = sample.thread else { return None };
+        let width_mm = sample.thickness_mm / 3f64.sqrt();
+        let lost_mm = ((FLOOR_MM - width_mm) * 3f64.sqrt() / 2.0).clamp(0.0, depth_mm);
+        Some(Self { width_mm, lost_mm, depth_mm })
+    }
+
+    /// Whether at least half the tooth's depth is laid.
+    fn holds(&self) -> bool {
+        self.lost_mm <= self.depth_mm / 2.0
+    }
+}
+
 /// Whether a feather is the outline of the first layer: its seam is on the
 /// bed where it is sharpest and one of its faces lies on the bed there, as
 /// under a cone standing on its base. The nozzle lays that line whole and the
@@ -1129,6 +1179,7 @@ pub fn judge(
         Some(holding) => holding.fails(sample),
     };
     let mut corners: Vec<(&ThicknessSample, DrawnCorner)> = Vec::new();
+    let mut teeth: Vec<PrintFinding> = Vec::new();
     for sample in result.thin_spots.iter().chain(result.min.iter()) {
         if sample.kind == ThinKind::Edge || sample.thickness_mm >= MINIMUM_MM || seen.contains(&sample.at) || !judged(sample) {
             continue;
@@ -1136,6 +1187,13 @@ pub fn judge(
         seen.push(sample.at);
         if let Some(corner) = corner_in_plan(sample, overhang).filter(|_| Holding::of(snapshot, sample.body.as_deref()).is_none()) {
             corners.push((sample, corner));
+            continue;
+        }
+        if let Some(crest) = ToothCrest::of(sample).filter(|_| Holding::of(snapshot, sample.body.as_deref()).is_none()) {
+            if crest.lost_mm > 0.0 {
+                let finding = PrintFinding::tooth(sample, crest, snapshot);
+                if crest.holds() { teeth.push(finding) } else { failed.push(finding) }
+            }
             continue;
         }
         let finding = PrintFinding::thin(sample, snapshot);
@@ -1152,7 +1210,7 @@ pub fn judge(
             .min
             .as_ref()
             .filter(|m| {
-                m.kind != ThinKind::Edge && Holding::of(snapshot, m.body.as_deref()).is_none() && !outlines_first_layer(m, overhang) && corner_in_plan(m, overhang).is_none()
+                m.kind != ThinKind::Edge && Holding::of(snapshot, m.body.as_deref()).is_none() && !outlines_first_layer(m, overhang) && corner_in_plan(m, overhang).is_none() && ToothCrest::of(m).is_none()
             })
             .map(|m| PrintFinding::thin(m, snapshot))
     });
@@ -1166,8 +1224,9 @@ pub fn judge(
     }
     let corner_lines: Vec<PrintFinding> = by_body.iter().map(|(_, list)| PrintFinding::corners(list, snapshot)).collect();
     // The thinnest is a wall when there is one, and the corners when they are all there is.
-    let thinnest = thinnest.or_else(|| corner_lines.first().cloned());
+    let thinnest = thinnest.or_else(|| corner_lines.first().or(teeth.first()).cloned());
     flagged.extend(corner_lines);
+    flagged.extend(teeth);
     // A part in pieces is read before anything about its walls: first in
     // each list.
     let mut split = Vec::new();
@@ -1373,6 +1432,7 @@ mod tests {
             extent_mm: None,
             span: None,
             corner: None,
+            thread: None,
         }
     }
 
@@ -1406,6 +1466,43 @@ mod tests {
             body: None,
         }];
         s
+    }
+
+    /// M8's crest is P/8 = 0.156 mm wide and most of the tooth under it
+    /// prints; under M3's 0.0625 mm crest most of it does not; M40 x 3's is
+    /// wider than a nozzle's line and says nothing. A real wall still fails.
+    #[test]
+    fn a_threads_tooth_is_judged_by_how_much_of_it_is_laid() {
+        let tooth = |pitch: f64| ThicknessSample {
+            wedge_deg: Some(59.9),
+            thread: Some(ThreadReading::Tooth { depth_mm: 0.541266 * pitch }),
+            ..sample(ThinKind::Wall, 3f64.sqrt() * pitch / 8.0, ("bolt", "bolt"), None)
+        };
+        let judged = |s: ThicknessSample| {
+            let mut snapshot = snapshot();
+            snapshot.collisions.clear();
+            judge(&snapshot, OverhangAngle::DEFAULT, &[], &[], &mut sweep_of(vec![s])).unwrap().unwrap()
+        };
+        let m8 = judged(tooth(1.25));
+        assert_eq!((m8.verdict, m8.flagged.len(), m8.flagged[0].thin_kind), ("flagged", 1, Some("thread")));
+        assert!(m8.flagged[0].what.contains("0.156 mm wide") && m8.flagged[0].what.contains("up to 0.124 of its tooth's 0.677 mm"), "{}", m8.flagged[0].what);
+        let m4 = judged(tooth(0.7));
+        assert_eq!(m4.verdict, "flagged");
+        let m3 = judged(tooth(0.5));
+        assert_eq!(m3.verdict, "failed");
+        assert!(m3.failed[0].fix.contains("M4 x 0.7"), "{}", m3.failed[0].fix);
+        let jar = judged(tooth(3.0));
+        assert_eq!((jar.verdict, jar.thinnest.is_none()), ("passed", true));
+        let wall = judged(ThicknessSample { thread: None, ..tooth(1.25) });
+        assert_eq!((wall.verdict, wall.failed[0].thin_kind), ("failed", Some("wall")));
+    }
+
+    #[test]
+    fn a_thread_cut_square_is_told_to_chamfer_the_end() {
+        let end = ThicknessSample { wedge_deg: Some(30.1), thread: Some(ThreadReading::End), ..sample(ThinKind::Feather, 0.0, ("rod", "rod"), None) };
+        let check = judge(&snapshot(), OverhangAngle::DEFAULT, &[], &[], &mut sweep_of(vec![end])).unwrap().unwrap();
+        assert_eq!(check.verdict, "failed");
+        assert!(check.failed[0].fix.contains("{ chamfer: \"top\" }") && check.failed[0].fix.contains("threadedHole"), "{}", check.failed[0].fix);
     }
 
     /// A cone standing on its base: the rim of the base encloses 51° of

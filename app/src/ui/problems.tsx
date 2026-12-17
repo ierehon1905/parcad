@@ -442,6 +442,7 @@ function FindingText({ finding: f, pieces, named, printed }: { finding: PrintFin
   const where = named && f.body ? ` in ${f.body}` : "";
   switch (f.kind) {
     case "thin":
+      if (f.thin_kind === "thread") return <>Thread crest narrower than a nozzle lays{where}</>;
       return (
         <>
           {f.thin_kind === "feather" ? "Feather edge" : "Thin wall"} <Strong>{fmt(f.thickness_mm ?? 0)}</Strong> mm

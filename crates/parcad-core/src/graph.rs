@@ -548,6 +548,47 @@ mod tests {
         assert_eq!(m8.sweep_span(-8.5, 0.5), (-10.0, 10));
     }
 
+    /// Held to a plain sum over radius, which knows nothing of the kinks.
+    #[test]
+    fn a_thread_end_agrees_with_its_independent_closed_form() {
+        use ThreadEnd::{Chamfer, Countersink, Square};
+        let bolt = ThreadForm { diameter: 8.0, pitch: 1.25, shift: -0.2, hand: Hand::Right };
+        let quadrature = |from: f64, to: f64, bottom: ThreadEnd, top: ThreadEnd, form: ThreadForm| {
+            let n = 400_000;
+            let reach = form.mouth_radius() + 1.0;
+            let dr = reach / f64::from(n);
+            (0..n)
+                .map(|i| {
+                    let r = (f64::from(i) + 0.5) * dr;
+                    let one = |end: ThreadEnd, at: f64| match end {
+                        Square => 0.0,
+                        Chamfer => (r - form.land_radius()).max(0.0),
+                        Countersink { face } => (form.mouth_radius() + (at - face).abs() - r).max(0.0),
+                    };
+                    let cones = (one(bottom, from) + one(top, to)).min(to - from);
+                    let opened = [bottom, top].iter().any(|e| matches!(e, Countersink { .. }));
+                    let share = if opened { form.filled(r) - 1.0 } else { form.filled(r) };
+                    -2.0 * std::f64::consts::PI * r * cones * share * dr
+                })
+                .sum::<f64>()
+        };
+        let nut = ThreadForm { shift: 0.2, ..bolt };
+        for (form, from, to, bottom, top) in [
+            (bolt, -10.0, 10.0, Square, Chamfer),
+            (bolt, -10.0, 10.0, Chamfer, Chamfer),
+            (bolt, -0.5, 0.5, Chamfer, Chamfer),
+            (nut, -8.5, 0.5, Countersink { face: -8.0 }, Countersink { face: 0.0 }),
+            (nut, -8.0, 0.5, Square, Countersink { face: 0.0 }),
+            (nut, -1.0, 0.5, Countersink { face: -0.5 }, Countersink { face: 0.0 }),
+        ] {
+            let closed = form.ends_volume(from, to, bottom, top);
+            let summed = quadrature(from, to, bottom, top, form);
+            assert!((closed - summed).abs() < 1e-4, "{bottom:?} {top:?}: {closed} against {summed}");
+        }
+        assert_eq!(bolt.ends_volume(-10.0, 10.0, Square, Square), 0.0);
+        assert!(bolt.validate_ends(-10.0, 10.0, Chamfer, Countersink { face: 0.0 }).is_err());
+    }
+
     #[test]
     fn a_thread_refuses_what_would_not_hold_and_names_the_limit() {
         let m8 = ThreadForm { diameter: 8.0, pitch: 1.25, shift: -0.4, hand: Hand::Right };
@@ -887,6 +928,12 @@ pub enum Op {
         /// cutter of an internal one.
         #[serde(default, skip_serializing_if = "is_zero")]
         shift: f64,
+        /// How the thread ends at `from`.
+        #[serde(default, skip_serializing_if = "ThreadEnd::is_square")]
+        bottom: ThreadEnd,
+        /// How the thread ends at `to`.
+        #[serde(default, skip_serializing_if = "ThreadEnd::is_square")]
+        top: ThreadEnd,
     },
 
     /// Union. `blend` > 0 rounds the join by that radius.
@@ -1489,6 +1536,27 @@ impl Hand {
     }
 }
 
+/// How an [`Op::Thread`] ends. Squared off, the tooth's 30° flank meets the
+/// flat at a knife edge. Both cones are 45°, which leaves 75° there.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ThreadEnd {
+    #[default]
+    Square,
+    /// An external thread's end turned down to [`ThreadForm::land_radius`],
+    /// just inside the root, as ISO 4753 draws a chamfered end.
+    Chamfer,
+    /// An internal thread's mouth opened to [`ThreadForm::mouth_radius`] at
+    /// the height `face`, the cone running on past it to the cutter's end.
+    Countersink { face: f64 },
+}
+
+impl ThreadEnd {
+    pub fn is_square(&self) -> bool {
+        *self == ThreadEnd::Square
+    }
+}
+
 /// The ISO 68-1 basic profile of an [`Op::Thread`], as the kernel sweeps it.
 ///
 /// `H = √3/2 · P` is the fundamental triangle's height. The basic minor
@@ -1526,6 +1594,17 @@ impl ThreadForm {
         self.diameter / 2.0 + self.shift
     }
 
+    /// Radius of the flat a chamfered end leaves: `P/16` inside the root, so
+    /// the cone never meets the core along the end's own edge.
+    pub fn land_radius(&self) -> f64 {
+        self.minor_radius() - self.pitch / 16.0
+    }
+
+    /// Radius a countersunk mouth opens to at its face, `P/16` past the major.
+    pub fn mouth_radius(&self) -> f64 {
+        self.major_radius() + self.pitch / 16.0
+    }
+
     /// Radius of the swept tooth's inner face, inside the core.
     pub fn tooth_root_radius(&self) -> f64 {
         self.minor_radius() - self.pitch / 8.0
@@ -1560,6 +1639,91 @@ impl ThreadForm {
         let k = (b2 - b1) / h;
         let moment = a * b1 * h + a * k * h * h / 2.0 + b1 * h * h / 2.0 + k * h * h * h / 3.0;
         std::f64::consts::PI * a * a * length + 2.0 * std::f64::consts::PI * moment * length / self.pitch
+    }
+
+    /// The tooth's width at radius `r` as a share of the pitch: how much of a
+    /// circle of that radius is material, at any height. 1 inside the root.
+    fn filled(&self, r: f64) -> f64 {
+        let (root, crest) = (self.minor_radius(), self.major_radius());
+        if r <= root {
+            1.0
+        } else if r >= crest {
+            0.0
+        } else {
+            0.75 + (r - root) / (crest - root) * (0.125 - 0.75)
+        }
+    }
+
+    /// What its two ends add to or take from [`Self::volume`], in closed form.
+    ///
+    /// A 45° cone crosses a vertical line at radius `r` over a length linear in
+    /// `r`, and round that circle the thread fills the same share at every
+    /// height, so each end is `2π ∫ r ℓ(r) f(r) dr`, `f` being [`Self::filled`]
+    /// for a chamfer and what it leaves empty for a countersink. Cones that
+    /// meet in a short thread share the line, so `ℓ` stops at the whole length.
+    pub fn ends_volume(&self, from: f64, to: f64, bottom: ThreadEnd, top: ThreadEnd) -> f64 {
+        let length = to - from;
+        let (land, mouth) = (self.land_radius(), self.mouth_radius());
+        let past_face = |end: ThreadEnd, at: f64| match end {
+            ThreadEnd::Countersink { face } => (at - face).abs(),
+            _ => 0.0,
+        };
+        let ends = [(bottom, past_face(bottom, from)), (top, past_face(top, to))];
+        let opens = ends.iter().any(|(end, _)| matches!(end, ThreadEnd::Countersink { .. }));
+        let cones_at = |r: f64| -> f64 {
+            let one = |(end, past): &(ThreadEnd, f64)| match end {
+                ThreadEnd::Square => 0.0,
+                ThreadEnd::Chamfer => (r - land).max(0.0),
+                ThreadEnd::Countersink { .. } => (mouth + past - r).max(0.0),
+            };
+            ends.iter().map(one).sum()
+        };
+        let moment = |r: f64| {
+            let share = if opens { self.filled(r) - 1.0 } else { self.filled(r) };
+            r * cones_at(r).min(length) * share
+        };
+
+        let mut kinks = vec![if opens { self.minor_radius() } else { land }, self.minor_radius(), self.major_radius()];
+        if opens {
+            kinks.extend(ends.iter().map(|(_, past)| mouth + past));
+        }
+        kinks.sort_by(f64::total_cmp);
+        let meeting: Vec<f64> = kinks
+            .windows(2)
+            .filter_map(|w| {
+                let (a, b) = (cones_at(w[0]) - length, cones_at(w[1]) - length);
+                (a * b < 0.0).then(|| w[0] + (w[1] - w[0]) * a / (a - b))
+            })
+            .collect();
+        kinks.extend(meeting);
+        kinks.sort_by(f64::total_cmp);
+        // Between two kinks the moment is a cubic, which two-point Gauss
+        // integrates exactly, and from inside: the tooth's width jumps at the kinks.
+        let total: f64 = kinks
+            .windows(2)
+            .map(|w| {
+                let (middle, half) = ((w[0] + w[1]) / 2.0, (w[1] - w[0]) / 2.0);
+                let aside = half / 3f64.sqrt();
+                half * (moment(middle - aside) + moment(middle + aside))
+            })
+            .sum();
+        -2.0 * std::f64::consts::PI * total
+    }
+
+    /// Check how an [`Op::Thread`] ends against the thread it ends.
+    pub fn validate_ends(&self, from: f64, to: f64, bottom: ThreadEnd, top: ThreadEnd) -> anyhow::Result<()> {
+        let ends = [bottom, top];
+        if ends.contains(&ThreadEnd::Chamfer) && ends.iter().any(|e| matches!(e, ThreadEnd::Countersink { .. })) {
+            anyhow::bail!("a thread is a rod, whose ends are a chamfer, or a hole's cutter, whose ends are a countersink; this one has one of each");
+        }
+        for (end, name) in [(bottom, "bottom"), (top, "top")] {
+            if let ThreadEnd::Countersink { face } = end {
+                if !face.is_finite() || face < from || face > to {
+                    anyhow::bail!("a thread's {name} countersink opens at z = {face}, outside the thread's own z = {from} to {to}");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Check an [`Op::Thread`]'s fields together.

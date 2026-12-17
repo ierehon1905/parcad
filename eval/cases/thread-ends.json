@@ -1,0 +1,83 @@
+{
+  "name": "thread-ends",
+  "script": "eval/scripts/thread-ends.js",
+  "why": "The M8 pair of thread-bolt-and-nut with both of the bolt's ends chamfered and both of the nut's mouths countersunk. Closed forms, derived in the script: bolt 734.279643 mm3, nut 977.093030 mm3, each the squared-off volume less 2 pi times the integral of r l(r) f(r), the length of a vertical line inside the cone times the share of the circle the thread fills there. The kernel holds the thread itself to that form within 2e-5 on every build. The flanks between the ends are untouched: the pair still reads 0.200 mm clear.",
+  "brep": {
+    "size": [
+      13.0,
+      13.0,
+      25.0
+    ],
+    "volume_mm3": 1711.372,
+    "area_mm2": 1705.471,
+    "triangles": 11516,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 29.071,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 106,
+    "edges": 460,
+    "curves": 140,
+    "tangent_curves": 0,
+    "named_bodies": {
+      "bolt": {
+        "size": [
+          7.597,
+          7.598,
+          20.0
+        ],
+        "volume_mm3": 734.279,
+        "faces": 71,
+        "edges": 286,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "nut": {
+        "size": [
+          13.0,
+          13.0,
+          8.0
+        ],
+        "volume_mm3": 977.093,
+        "faces": 35,
+        "edges": 174,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "bolt/nut": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "bolt": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 260.382,
+        "bed_mm2": 29.071,
+        "faces": 17,
+        "bridges": 0
+      },
+      "nut": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 109.008,
+        "bed_mm2": 111.591,
+        "faces": 7,
+        "bridges": 0
+      }
+    }
+  }
+}

@@ -50,7 +50,7 @@ export interface PrintFinding {
   fix: string;
   body?: string;
   thickness_mm?: number;
-  thin_kind?: "feather" | "wall" | "edge";
+  thin_kind?: "feather" | "wall" | "edge" | "corner" | "thread";
   removed_mm3?: number;
   unsupported_mm2?: number;
   at?: [number, number, number];

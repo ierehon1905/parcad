@@ -27,6 +27,7 @@ import {
   tapDrill,
   threadedHole,
   threadedRod,
+  type ThreadOptions,
   torus,
   union,
   vesaPattern,
@@ -320,6 +321,25 @@ describe("fasteners", () => {
     const tripod = build(threadedRod({ diameter: 6.35, pitch: 25.4 / 20 }, 9)).nodes[0];
     expect(tripod.pitch).toBe(1.27);
     expect(build(threadedRod("M8", 10, { pitch: 1 })).nodes[0].pitch).toBe(1);
+  });
+
+  test("chamfer finishes the ends it names: a rod's turned down, a hole's opened at the faces", () => {
+    const rod = (chamfer?: boolean | "top" | "bottom") => build(threadedRod("M8", 20, { chamfer })).nodes[0];
+    const square = { op: "thread", diameter: 8, pitch: 1.25, from: -10, to: 10 };
+    expect(rod()).toEqual(square);
+    expect(rod(false)).toEqual(square);
+    expect(rod(true)).toEqual({ ...square, bottom: "chamfer", top: "chamfer" });
+    expect(rod("top")).toEqual({ ...square, top: "chamfer" });
+    expect(rod("bottom")).toEqual({ ...square, bottom: "chamfer" });
+    const hole = (options: ThreadOptions & { through?: boolean }) => build(threadedHole("M8", 10, options)).nodes[0];
+    const mouth = { countersink: { face: 0 } };
+    expect(hole({ chamfer: true, through: true })).toMatchObject({ from: -10.5, top: mouth, bottom: { countersink: { face: -10 } } });
+    expect(hole({ chamfer: "top", through: true }).bottom).toBeUndefined();
+    const blind = hole({ chamfer: true });
+    expect(blind.top).toEqual(mouth);
+    expect(blind.bottom).toBeUndefined();
+    expect(() => threadedHole("M8", 10, { chamfer: "bottom" })).toThrow("this one is blind");
+    expect(() => threadedRod("M8", 10, { chamfer: 0.5 as never })).toThrow("Its size follows the thread");
   });
 
   test("a thread refuses a size it cannot read", () => {

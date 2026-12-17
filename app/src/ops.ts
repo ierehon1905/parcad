@@ -356,18 +356,18 @@ export const OP_GROUPS: OpGroup[] = [
       {
         name: "threadedHole",
         icon: "thread",
-        signature: "threadedHole(size, depth, { through, clearance, hand })",
+        signature: "threadedHole(size, depth, { through, clearance, chamfer, hand })",
         detail:
           "A modelled ISO internal thread, for a part that is printed or must show its thread. Cut it. For a hole a machinist taps, holeFor with { tapped: true }.",
-        snippet: 'threadedHole("M8", 10, { through: true, clearance: 0.2 })',
+        snippet: 'threadedHole("M8", 10, { through: true, clearance: 0.2, chamfer: true })',
       },
       {
         name: "threadedRod",
         icon: "thread",
-        signature: "threadedRod(size, length, { clearance, hand })",
+        signature: "threadedRod(size, length, { clearance, chamfer, hand })",
         detail:
           "A modelled ISO external thread along Z, centred like a cylinder: a bolt, a stud, a jar neck. Mates with a threadedHole a whole number of pitches away.",
-        snippet: 'threadedRod("M8", 20, { clearance: 0.2 })',
+        snippet: 'threadedRod("M8", 20, { clearance: 0.2, chamfer: true })',
       },
       {
         name: "counterbore",
