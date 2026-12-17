@@ -5937,6 +5937,19 @@ export interface ThreadOptions {
   clearance?: number;
   /** A fine pitch in place of the coarse one a named size carries: `{ pitch: 1 }` on "M8". */
   pitch?: number;
+  /**
+   * The ends finished with a 45° cone, as a bought screw's is: `true` for
+   * both, or `"top"` or `"bottom"` for one. Cut square, an end is a knife edge
+   * and the print check fails it.
+   */
+  chamfer?: boolean | "top" | "bottom";
+}
+
+/** Which of a thread's two ends `chamfer` finishes. */
+function finishedEnds(chamfer: ThreadOptions["chamfer"], fn: string): { top: boolean; bottom: boolean } {
+  if (chamfer === undefined || typeof chamfer === "boolean") return { top: chamfer === true, bottom: chamfer === true };
+  if (chamfer === "top" || chamfer === "bottom") return { top: chamfer === "top", bottom: chamfer === "bottom" };
+  throw new Error(`${fn} chamfer says which ends, true, "top" or "bottom"; got ${JSON.stringify(chamfer)}. Its size follows the thread: 45°, from just inside the root`);
 }
 
 function threadForm(size: ThreadSize, options: ThreadOptions, fn: string) {
@@ -5966,10 +5979,13 @@ function threadForm(size: ThreadSize, options: ThreadOptions, fn: string) {
 }
 
 /**
- * An external ISO 68-1 thread along Z, centred on the origin like `cylinder`,
- * squared off at both ends; union a head or shank onto it. `size` is `"M8"`
- * (coarse pitch) or `{ diameter, pitch }`.
+ * An external ISO 68-1 thread along Z, centred on the origin like `cylinder`;
+ * union a head or shank onto it. `size` is `"M8"` (coarse pitch) or
+ * `{ diameter, pitch }`.
  *
+ * - `chamfer` every free end: `"top"` with a head on the bottom, `true` for a
+ *   stud. Cut square, the default, an end fails the print check.
+ * - Leave the end a head joins square: a chamfer there is a groove.
  * - The tooth crosses +X at z = 0 of the rod's own frame. A rod and a
  *   `threadedHole` of the same size mate only when their frames are a whole
  *   number of pitches apart along Z.
@@ -5977,9 +5993,10 @@ function threadForm(size: ThreadSize, options: ThreadOptions, fn: string) {
  *   its hole stops short (place the hole's frame on the face it enters).
  *
  * @example
- *     const bolt = threadedRod("M6", 20, { clearance: 0.2 });   // frame at z = 0
+ *     const bolt = threadedRod("M6", 20, { clearance: 0.2, chamfer: "top" })  // frame at z = 0
+ *       .union(cylinder(5, 4).at(0, 0, -12));                   // a head on the bottom end
  *     const nut = box(10, 10, 5).at(0, 0, 2.5)                  // z 0 to 5
- *       .cut(threadedHole("M6", 5, { through: true, clearance: 0.2 }).at(0, 0, 5));
+ *       .cut(threadedHole("M6", 5, { through: true, clearance: 0.2, chamfer: true }).at(0, 0, 5));
  *     return { bolt, nut };                                      // 5 mm = 5 pitches: in phase
  *
  * @remarks
@@ -5990,11 +6007,16 @@ function threadForm(size: ThreadSize, options: ThreadOptions, fn: string) {
  * cutter spans z = +0.5 down to −depth (−depth − 0.5 with `through`); moving a
  * nut off the thread fixes neither mistake. `between_bodies` reads a good pair
  * clear by the clearance across the flanks. The kernel measures every thread
- * against its closed-form volume and refuses one more than 2e-5 off.
+ * against its closed-form volume, the cones included, and refuses one more
+ * than 2e-5 off. A chamfer leaves a flat P/16 inside the root, as ISO 4753
+ * draws a chamfered end, and takes 0.6 of a pitch off the full thread there.
+ * Square is the default because the thread cannot tell an end a head joins
+ * from a free one, and a groove under a head would be found by breaking it.
  */
 export function threadedRod(size: ThreadSize, length: number, options: ThreadOptions = {}): Shape {
   if (!(length > 0)) throw new Error("threadedRod length must be positive");
   const t = threadForm(size, options, "threadedRod");
+  const finished = finishedEnds(options.chamfer, "threadedRod");
   return new Shape(() => ({
     op: "thread",
     diameter: t.diameter,
@@ -6003,6 +6025,8 @@ export function threadedRod(size: ThreadSize, length: number, options: ThreadOpt
     to: length / 2,
     ...(t.hand === "left" ? { hand: "left" } : {}),
     ...(t.clearance > 0 ? { shift: -t.clearance } : {}),
+    ...(finished.bottom ? { bottom: "chamfer" } : {}),
+    ...(finished.top ? { top: "chamfer" } : {}),
   }), []);
 }
 
@@ -6013,11 +6037,17 @@ export function threadedRod(size: ThreadSize, length: number, options: ThreadOpt
  * number of pitches away along Z. A hole a machinist will tap is
  * `holeFor(size, depth, { tapped: true })`.
  *
- * @example box(20, 20, 10).cut(threadedHole("M8", 10, { through: true }).at(0, 0, 5))  // a nut
+ * - `chamfer: true` opens the mouth with a 45° cone, and the far face too with
+ *   `through`; `"top"` is the mouth alone. A square mouth is a knife edge, and
+ *   fails the print check wherever it is not the face on the bed.
+ *
+ * @example box(20, 20, 10).cut(threadedHole("M8", 10, { through: true, chamfer: true }).at(0, 0, 5))  // a nut
  *
  * @remarks
  * It cuts a bore at the minor diameter and the thread out to the major, and
- * overshoots the entry face by 0.5 mm (and the far face with `through`).
+ * overshoots the entry face by 0.5 mm (and the far face with `through`). The
+ * cone opens to the major diameter plus P/8 at the face: for `"bottom"`, at
+ * exactly `depth`, so give a through hole the depth of what it goes through.
  */
 export function threadedHole(
   size: ThreadSize,
@@ -6028,6 +6058,10 @@ export function threadedHole(
   const t = threadForm(size, options, "threadedHole");
   const over = 0.5;
   const past = options.through ? over : 0;
+  const finished = finishedEnds(options.chamfer, "threadedHole");
+  if (options.chamfer === "bottom" && !options.through) {
+    throw new Error('threadedHole chamfer: "bottom" opens the face a through hole leaves by, and this one is blind; its mouth is "top", or give it through: true');
+  }
   return new Shape(() => ({
     op: "thread",
     diameter: t.diameter,
@@ -6036,6 +6070,8 @@ export function threadedHole(
     to: over,
     ...(t.hand === "left" ? { hand: "left" } : {}),
     ...(t.clearance > 0 ? { shift: t.clearance } : {}),
+    ...(finished.bottom && options.through ? { bottom: { countersink: { face: -depth } } } : {}),
+    ...(finished.top ? { top: { countersink: { face: 0 } } } : {}),
   }), []);
 }
 

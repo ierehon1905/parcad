@@ -1,0 +1,164 @@
+{
+  "name": "thread-ends-sizes",
+  "script": "eval/scripts/thread-ends-sizes.js",
+  "why": "Chamfered rods of M4, M12 and M40 x 3 standing on an end, and a left-handed nut of exactly six turns opened at both faces, which a core flared with its seam at +X built 1-38% wrong at every size before the seam was turned away. Closed-form volumes are in the script. The thickness reading is the point of the chamfer: with an end left square the thinnest place is a 0 mm feather where the tooth's 30 degree flank meets the flat; with every end finished it is the M4 tooth itself, sqrt(3) P / 8 = 0.1516 mm across under its crest.",
+  "brep": {
+    "size": [
+      93.75,
+      39.5,
+      14.0
+    ],
+    "volume_mm3": 12729.608,
+    "area_mm2": 5845.389,
+    "triangles": 15768,
+    "bodies": 4,
+    "voids": 0,
+    "stands_on_mm2": 1286.135,
+    "stands_on_patches": 4,
+    "watertight": true,
+    "faces": 131,
+    "edges": 562,
+    "curves": 176,
+    "tangent_curves": 0,
+    "named_bodies": {
+      "leftNut": {
+        "size": [
+          16.0,
+          16.0,
+          7.5
+        ],
+        "volume_mm3": 1568.11,
+        "faces": 32,
+        "edges": 160,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "m12": {
+        "size": [
+          11.599,
+          11.599,
+          14.0
+        ],
+        "volume_mm3": 1212.362,
+        "faces": 39,
+        "edges": 158,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "m4": {
+        "size": [
+          3.697,
+          3.698,
+          5.6
+        ],
+        "volume_mm3": 46.825,
+        "faces": 39,
+        "edges": 158,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "m40": {
+        "size": [
+          39.5,
+          39.5,
+          9.0
+        ],
+        "volume_mm3": 9902.31,
+        "faces": 21,
+        "edges": 86,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "m12/leftNut": {
+        "verdict": "clear",
+        "clearance_mm": 17.2,
+        "interference_mm3": 0.0
+      },
+      "m12/m40": {
+        "verdict": "clear",
+        "clearance_mm": 9.452,
+        "interference_mm3": 0.0
+      },
+      "m4/leftNut": {
+        "verdict": "clear",
+        "clearance_mm": 6.15,
+        "interference_mm3": 0.0
+      },
+      "m4/m12": {
+        "verdict": "clear",
+        "clearance_mm": 7.35,
+        "interference_mm3": 0.0
+      },
+      "m4/m40": {
+        "verdict": "clear",
+        "clearance_mm": 28.4,
+        "interference_mm3": 0.0
+      },
+      "m40/leftNut": {
+        "verdict": "clear",
+        "clearance_mm": 38.25,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "leftNut": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 101.421,
+        "bed_mm2": 198.591,
+        "faces": 6,
+        "bridges": 0
+      },
+      "m12": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 267.995,
+        "bed_mm2": 70.588,
+        "faces": 9,
+        "bridges": 0
+      },
+      "m4": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 33.384,
+        "bed_mm2": 6.371,
+        "faces": 9,
+        "bridges": 0
+      },
+      "m40": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 518.983,
+        "bed_mm2": 1010.585,
+        "faces": 4,
+        "bridges": 0
+      }
+    },
+    "perception": {
+      "thickness": {
+        "min_mm": 0.1516,
+        "tolerance_mm": 0.002,
+        "threshold_mm": 0.8,
+        "kind": "wall"
+      }
+    }
+  }
+}

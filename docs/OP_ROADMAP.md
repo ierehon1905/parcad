@@ -39,7 +39,7 @@ are marked *hold* with a reason instead of a plan.
 | Loft | ✅ `loft(sections, { smooth })` | §4 |
 | Section view | ✅ viewport plane, `section` on `evaluate_part` | §8 |
 | Coil | ✅ `pipe({ helix }, dia)`, `sweep(profile, { helix })` | §5 |
-| Thread | ✅ `threadedRod` `threadedHole` | ISO 68-1 basic 60° profile, named sizes or `{ diameter, pitch }`, a clearance for printing; measured against its closed form — §5 |
+| Thread | ✅ `threadedRod` `threadedHole` | ISO 68-1 basic 60° profile, named sizes or `{ diameter, pitch }`, a clearance for printing, ends chamfered on request; measured against its closed form — §5 |
 | **Rib / Web** | ❌ | sugar over what exists — §6 |
 | Split face | ✅ `.split(tool)` on a surface | pieces stay joined along the cut; §9 |
 | **Split body** | ❌ | two intersections returned as two bodies; §8 |

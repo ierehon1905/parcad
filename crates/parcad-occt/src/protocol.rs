@@ -749,6 +749,21 @@ pub struct ThicknessSample {
     /// sharp corner of an outline rather than a cut that grazed a feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corner: Option<DrawnCorner>,
+    /// Where the reading is a screw thread's own shape, what of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadReading>,
+}
+
+/// What a thin reading on a screw thread's flank is.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadReading {
+    /// Across one tooth, between its two flanks, `depth_mm` from crest to
+    /// root. The flanks enclose 60° less the lead angle, and the largest ball
+    /// between them under the crest is √3 times the crest's width.
+    Tooth { depth_mm: f64 },
+    /// Between a flank and the flat a squared-off end leaves.
+    End,
 }
 
 /// The width at which a drawn corner's point is measured: the print check's

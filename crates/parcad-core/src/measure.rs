@@ -3,7 +3,7 @@
 //! An agent should not have to squint at a render to learn a dimension. Anything
 //! that can be answered as a number is answered as a number.
 
-use crate::graph::{loft_extent, Doc, NodeId, Op, SweepSpine, ThreadForm, V3};
+use crate::graph::{loft_extent, Doc, NodeId, Op, SweepSpine, ThreadEnd, ThreadForm, V3};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -292,11 +292,16 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         // Conservative for a partial sweep: an arc is inside the whole ring,
         // and a box that is too large is the error this function is allowed to
         // make.
-        // The squared-off solid reaches the major radius, from `from` to `to`.
-        Op::Thread { diameter, pitch, from, to, hand, shift } => {
+        // The solid reaches the major radius, or a countersink's, from `from` to `to`.
+        Op::Thread { diameter, pitch, from, to, hand, shift, bottom, top } => {
             let form = ThreadForm { diameter: *diameter, pitch: *pitch, shift: *shift, hand: *hand };
             form.validate(*from, *to)?;
-            let r = form.major_radius();
+            form.validate_ends(*from, *to, *bottom, *top)?;
+            let opened = |end: ThreadEnd, at: f64| match end {
+                ThreadEnd::Countersink { face } => form.mouth_radius() + (at - face).abs(),
+                _ => form.major_radius(),
+            };
+            let r = opened(*bottom, *from).max(opened(*top, *to));
             Aabb { min: V3::new(-r, -r, *from), max: V3::new(r, r, *to) }
         }
 
