@@ -317,11 +317,15 @@ pub fn overhang(
     let support_mm3 = (face_count > 0 && face_count <= SUPPORT_FACES && all_planar)
         .then(|| support_volume(body.shape, &body_faces, &hits.iter().map(|h| (h.face, h.top)).collect::<Vec<_>>(), up, bed));
 
+    // The trials below are cut from a copy: a piece keeps the faces its cut missed, and meshing the piece would
+    // re-mesh them on the body. docs/GOTCHAS.md, "A kept face met a neighbour meshed finer".
+    let trial = std::cell::LazyCell::new(|| body.shape.private_copy().unwrap_or_else(|_| body.shape.clone()));
+
     // Cut at a ceiling's plane, what lies in that plane stops facing down: it is the bed of the pieces over the cut.
     let flat = |hit: &Hit| hit.exact && hit.angle <= CEILING_DEG && hit.top - hit.bottom <= BED_TOLERANCE_MM;
     let split = hits.first().filter(|hit| flat(hit) && !largest_bridges_whole).and_then(|ceiling| {
         let top = mesh.vertices.iter().map(|v| height(*v)).fold(f64::NEG_INFINITY, f64::max);
-        let cut = cut_at(body.shape, [u, v, up], (foot_lo, foot_hi), (bed, top), ceiling.bottom, threshold_deg)?;
+        let cut = cut_at(&trial, [u, v, up], (foot_lo, foot_hi), (bed, top), ceiling.bottom, threshold_deg)?;
         let whole = body.shape.signed_volume().abs();
         let pieces: Vec<&Piece> = cut.lower.iter().chain(&cut.upper).collect();
         let sound = cut.lost_mm3.abs() <= 1e-6 * whole + 1e-4 && !cut.lower.is_empty() && !cut.upper.is_empty();
@@ -359,7 +363,7 @@ pub fn overhang(
     let lying = |face: &FaceSummary| face.surface.kind == "cylinder" && face.surface.direction.is_some_and(|d| DVec3::from(d).dot(up).abs() <= 1e-9);
     let roofs = hits.iter().any(|hit| faces.get(hit.face).is_some_and(lying));
     let down: Vec<(usize, f64)> = hits.iter().map(|hit| (hit.face, hit.area)).collect();
-    let teardrop = roofs.then(|| teardropped(body.shape, &body.face_tags, &down, up, threshold_deg)).flatten();
+    let teardrop = roofs.then(|| teardropped(&trial, &body.face_tags, &down, up, threshold_deg)).flatten();
 
     Overhang {
         body: body.name.map(str::to_owned),

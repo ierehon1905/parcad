@@ -797,6 +797,16 @@ off, `BRepMesh_Deflection::IsConsistent`), so a coarse request after a fine one
 costs nothing and a fine one after a coarse one re-meshes only what is coarse.
 A mesher that reports not done is an error rather than a panic.
 
+Each face is judged alone there, so two faces that meet can both keep a mesh
+and carry different points along the edge between them: shapes that share faces
+were meshed at different finenesses in between. `parcad_mesh` compares the
+polygons the faces put on each shared edge once it is done
+(`parcad_meshes_part_at_an_edge`), and where two differ it drops every
+triangulation of the shape and meshes from nothing. A shape that carried no
+mesh is not compared. `Shape::triangulate` is that call without the read, and
+`Mesher::new` and `Shape::write_stl` go through it, so no mesh parcad reads or
+writes skips the comparison.
+
 `Mesh::read(shape)` is `Mesher::mesh`'s reading of the triangulation already on
 a shape, now callable without meshing; `Shape::clear_mesh` is
 `BRepTools::Clean`, for measuring a setting from nothing

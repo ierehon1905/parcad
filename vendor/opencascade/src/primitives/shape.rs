@@ -1,7 +1,7 @@
 use crate::{
     adhoc::AdHocShape,
     history::ffi as history,
-    mesh::{Mesh, Mesher},
+    mesh::{Mesh, MeshSettings, Mesher},
     primitives::{
         make_dir, make_point, make_vec, BooleanShape, Compound, Edge, EdgeIterator, Face,
         FaceIterator, ShapeType, Solid, Vertex, Wire,
@@ -521,12 +521,11 @@ impl Shape {
     /// meshed at least that finely. A shape the caller has already meshed at
     /// this tolerance is written as it stands; a finer request re-meshes it.
     pub fn write_stl<P: AsRef<Path>>(&self, path: P, deflection: f64) -> Result<(), Error> {
+        self.triangulate(&MeshSettings { deflection, ..Default::default() }).map_err(|_| Error::StlWriteFailed)?;
         let mut stl_writer = ffi::StlAPI_Writer_ctor();
-        let triangulation =
-            ffi::BRepMesh_IncrementalMesh_ctor_full(&self.inner, deflection, false, 0.5, true);
         let success = ffi::write_stl(
             stl_writer.pin_mut(),
-            triangulation.Shape(),
+            &self.inner,
             path.as_ref().to_string_lossy().to_string(),
         );
 
