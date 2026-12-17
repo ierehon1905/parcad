@@ -304,7 +304,7 @@ export function Footer() {
                 {t.links.map(([label, href]) => (
                   <li key={label} className="relative flex items-center pt-2.5">
                     <span className={cn("h-px w-5", HUE[t.hue].bg, "opacity-50")} />
-                    <a href={href} target="_blank" rel="noreferrer" className="border border-line px-2 py-1 text-ink-dim transition-colors hover:border-line-strong hover:text-ink">
+                    <a href={href} {...(href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})} className="border border-line px-2 py-1 text-ink-dim transition-colors hover:border-line-strong hover:text-ink">
                       {label}
                     </a>
                   </li>
