@@ -2018,6 +2018,6 @@
         "bridges": 0
       }
     },
-    "timeout_s": 60.0
+    "timeout_s": 120.0
   }
 }

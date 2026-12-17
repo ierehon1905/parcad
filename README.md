@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="#use-it-from-an-agent"><img alt="Add to Claude: mcp.parcad.dev" src="https://img.shields.io/badge/Add_to_Claude-mcp.parcad.dev-1f2328?style=for-the-badge"></a>
+  <a href="https://claude.ai/customize/plugins/id/e19acf47-0fdd-4672-9187-24df2ddd174d%40anthropic-plugin-directory?via=directory"><img alt="Add to Claude, from its plugin directory" src="https://img.shields.io/badge/Add_to_Claude-plugin-1f2328?style=for-the-badge"></a>
   <a href="https://parcad.dev/app/"><img alt="Try it in your browser" src="https://img.shields.io/badge/Try_it-in_your_browser-2f81f7?style=for-the-badge"></a>
   <a href="#install-it"><img alt="macOS and Linux: Homebrew" src="https://img.shields.io/badge/macOS_%26_Linux-Homebrew-fbb040?style=for-the-badge&logo=homebrew&logoColor=white"></a>
   <a href="https://github.com/ierehon1905/parcad/releases/latest"><img alt="Windows and Linux downloads" src="https://img.shields.io/badge/Windows_%26_Linux-download-57606a?style=for-the-badge"></a>
@@ -182,8 +182,9 @@ download the parts you want to keep.
 
 - **ChatGPT:** install [ParCAD from the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6afa3e76a9a481919a4854e2446d5801)
   and sign in. The part shows up in 3D right in the chat.
-- **Claude** (web and desktop): Customize → Connectors → Add custom
-  connector, paste the URL. In Claude the part shows up in 3D right in the chat.
+- **Claude** (web and desktop): open [ParCAD in the plugin directory](https://claude.ai/customize/plugins/id/e19acf47-0fdd-4672-9187-24df2ddd174d%40anthropic-plugin-directory?via=directory)
+  and press Add. On the same page, connect it under Connectors and sign in. The
+  part shows up in 3D right in the chat.
 - **Claude Code:**
 
   ```bash

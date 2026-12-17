@@ -1,3 +1,10 @@
-import { type RouteConfig, index } from "@react-router/dev/routes";
+import { type RouteConfig, index, route } from "@react-router/dev/routes";
 
-export default [index("routes/home.tsx")] satisfies RouteConfig;
+export default [
+  index("routes/home.tsx"),
+  route("chatgpt", "routes/chatgpt.tsx"),
+  route("claude", "routes/claude.tsx"),
+  route("3d-printing", "routes/3d-printing.tsx"),
+  route("ai-cad-tools", "routes/ai-cad-tools.tsx"),
+  route("ai-cad-benchmark", "routes/ai-cad-benchmark.tsx"),
+] satisfies RouteConfig;

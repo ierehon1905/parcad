@@ -15,6 +15,8 @@ export const PRIVACY = "https://mcp.parcad.dev/privacy";
 export const TERMS = "https://mcp.parcad.dev/terms";
 /** ParCAD's listing in ChatGPT's plugin directory: installs the hosted server with no URL to paste. */
 export const CHATGPT = "https://chatgpt.com/plugins/plugin_asdk_app_6afa3e76a9a481919a4854e2446d5801";
+/** ParCAD's plugin in Claude's directory: the hosted server and its skills, with no URL to paste. */
+export const ADD_TO_CLAUDE = "https://claude.ai/customize/plugins/id/e19acf47-0fdd-4672-9187-24df2ddd174d%40anthropic-plugin-directory?via=directory";
 /** The hosted server on Glama, which checks its health; awesome-remote-mcp-servers lists only servers whose site links here. */
 export const GLAMA = "https://glama.ai/mcp/connectors/dev.parcad/parcad";
 
@@ -22,24 +24,25 @@ export const LICENCE = "AGPL-3.0";
 
 export const TITLE = "ParCAD: open source CAD MCP server for Claude, ChatGPT and Cursor";
 export const DESCRIPTION =
-  "Open source CAD your AI drives over MCP. Add mcp.parcad.dev/mcp to Claude, ChatGPT or Cursor, or run it on your own machine. Parts are JavaScript on an OpenCASCADE kernel, measured and checked, and exported as STEP, 3MF or STL for 3D printing.";
+  "Ask ChatGPT or Claude for a part. ParCAD builds it on an exact CAD kernel, measures it and finds what won't print. Export STEP, 3MF or STL. Free and open source.";
 
 export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}`;
 
-export type GetItOption = { os: string; label: string; copy?: string; href?: string; wide?: boolean };
+export type GetItOption = { os: string; label: string; copy?: string; href?: string };
 
 export const GET_IT: GetItOption[] = [
-  { os: "ChatGPT · nothing to install", label: "Install ParCAD in ChatGPT", href: CHATGPT, wide: true },
-  { os: "Your AI · nothing to install", label: "mcp.parcad.dev/mcp", copy: HOSTED },
+  { os: "ChatGPT · nothing to install", label: "Add ParCAD to ChatGPT", href: CHATGPT },
+  { os: "Claude · nothing to install", label: "Add ParCAD to Claude", href: ADD_TO_CLAUDE },
+  { os: "Cursor, Codex, any MCP client", label: "mcp.parcad.dev/mcp", copy: HOSTED },
   { os: "macOS · Linux", label: "brew install parcad", copy: "brew tap ierehon1905/parcad && brew install parcad" },
   { os: "Desktop app · Windows, macOS, Linux", label: "Download from Releases", href: RELEASES },
-  { os: "Browser · nothing to install", label: "Open ParCAD web", href: WEB },
+  { os: "Browser · no account", label: "Open ParCAD web", href: WEB },
 ];
 
 /** How each client connects to the hosted server, for llms.txt and the page's Markdown. */
 export const CONNECT: { client: string; how: string; code?: string }[] = [
   { client: "ChatGPT", how: `Install ParCAD from the plugin directory (${CHATGPT}) and sign in with GitHub or Google. The part shows up in 3D right in the chat.` },
-  { client: "Claude (web and desktop)", how: "Customize, then Connectors, then Add custom connector. Paste the URL and sign in with GitHub or Google." },
+  { client: "Claude (web and desktop)", how: `Open ParCAD in Claude's plugin directory (${ADD_TO_CLAUDE}) and press Add. Under Connectors on the same page, connect it and sign in with GitHub or Google.` },
   { client: "Claude Code", how: "One line, then sign in when /mcp asks.", code: `claude mcp add --transport http parcad ${HOSTED}` },
   { client: "Codex", how: "Add it, then sign in.", code: `codex mcp add parcad --url ${HOSTED} && codex mcp login parcad` },
   { client: "Cursor and other clients", how: "Add a remote MCP server with the URL. The client opens the sign-in page itself." },
@@ -57,11 +60,11 @@ export const HUE: Record<Hue, { bg: string; text: string; border: string; tint: 
 };
 
 export const NAV: { label: string; href: string; hue: Hue }[] = [
-  { label: "Features", href: "#features", hue: "gold" },
-  { label: "Agents", href: "#agents", hue: "tag" },
-  { label: "Examples", href: "#examples", hue: "good" },
-  { label: "Install", href: "#install", hue: "cut" },
-  { label: "FAQ", href: "#faq", hue: "accent" },
+  { label: "ChatGPT", href: "chatgpt/", hue: "good" },
+  { label: "Claude", href: "claude/", hue: "cut" },
+  { label: "3D printing", href: "3d-printing/", hue: "gold" },
+  { label: "Examples", href: "#examples", hue: "tag" },
+  { label: "Install", href: "#install", hue: "accent" },
 ];
 
 export type Visual = { kind: "stl"; src: string } | { kind: "image"; src: string; alt: string };
@@ -242,38 +245,54 @@ or expectation. The edges matched, shortest first:
   18.84 mm arc at (18.00, -20.00, 4.00), convex 90°
   18.84 mm arc at (18.00, 20.00, 4.00), convex 90°`;
 
-export type CaseItem = { title: string; body: string; hue: Hue; media: { kind: "image"; src: string; alt: string } | { kind: "refusal" } };
+/** A muted loop under public/media: the recording, and the frame shown until it plays. */
+export type Clip = { kind: "clip"; name: string; alt: string; square?: boolean };
+export type Media = Clip | { kind: "image"; src: string; alt: string; square?: boolean };
 
-export const CASE: CaseItem[] = [
+export type Feature = { id: string; title: string; body: string; hue: Hue; media: Media };
+
+/** A desk knob drawn in ParCAD, opened in ChatGPT: one live take, its waits cut. */
+export const HERO_CLIP: Clip = {
+  kind: "clip",
+  name: "chatgpt-knob",
+  alt: "A desk knob with three keys, modelled in ParCAD, opened in 3D inside a ChatGPT conversation. The keys press one after another.",
+};
+
+export const FEATURES: Feature[] = [
   {
-    title: "Select edges by description",
-    body: "Write what you mean: the circular rims that open onto the top face, the seam where the arm meets the hub. The description keeps matching after you move a hole or add three more.",
-    hue: "gold",
-    media: { kind: "image", src: "renders/bracket.webp", alt: "The example bracket, rendered by the kernel" },
-  },
-  {
-    title: "A drifted selector stops the build",
-    body: "Add .expect({ count: 4 }) to a selector. If an edit changes what it matches, the build stops and lists every edge it found, with its length and position, so you know what to change.",
+    id: "print-check",
+    title: "It finds what won't print",
+    body: "ParCAD measures walls, overhangs and loose pieces on every build. Here 108 mm² of a ceiling had nothing under it. Claude split the part at that ceiling, and 0.8 mm² is left hanging.",
     hue: "bad",
-    media: { kind: "refusal" },
+    media: { kind: "clip", name: "split-for-print", square: true, alt: "A conversation beside a part: ParCAD marks 108 square millimetres hanging in the air, Claude splits the part in two, and three screws hold the pieces together" },
   },
   {
-    title: "One OpenCASCADE model",
-    body: "Your script builds a small graph, and OpenCASCADE turns it into faces and edges. The viewport, the measurements and the STEP file all come from that one solid.",
-    hue: "accent",
-    media: { kind: "image", src: "renders/features.webp", alt: "Fillet, chamfer, blended union, intersect, loft, sweep, helix, revolve, shell, draft, polar pattern and mirror" },
-  },
-  {
-    title: "Every number is measured",
-    body: "Reports read volume, wall thickness, whether two bores meet and the gap between a lid and its base off the built solid. The jar and cap in the picture sit 0.25 mm apart on the thread.",
+    id: "motion",
+    title: "Moving parts are checked through the whole swing",
+    body: "This lid prints in place. ParCAD turned it through its whole range and found 0.4 mm of air at the tightest point. Then it checked that the added latch catches, by 0.52 mm.",
     hue: "good",
-    media: { kind: "image", src: "renders/screw-top-jar.webp", alt: "A screw-top jar and its cap, 0.25 mm apart on the thread" },
+    media: { kind: "clip", name: "latch", alt: "Claude adds a snap latch to a hinged box while ParCAD swings the lid shut and measures the gap and the bite" },
   },
   {
-    title: "See inside the part",
-    body: "Cut any part on a plane to check that bores meet and walls keep their thickness. An agent gets the same section views over MCP.",
-    hue: "cut",
-    media: { kind: "image", src: "renders/manifold-section.webp", alt: "A manifold block in section" },
+    id: "versions",
+    title: "One part, several versions",
+    body: "Flat keys, long keys and a smaller body are one part here. Pick a version and it rebuilds. Fix something once and every version gets it, each checked before you save.",
+    hue: "tag",
+    media: { kind: "clip", name: "versions", alt: "The desk knob switching between flat keys, long keys and a smaller body in ParCAD" },
+  },
+  {
+    id: "code",
+    title: "Point at a face, see the line that made it",
+    body: "Hold ⌘ over the part and its code lights up. Point at a line and the faces it made light up. A long script your AI wrote becomes something you can find your way around.",
+    hue: "accent",
+    media: { kind: "clip", name: "code-to-part", alt: "The pointer moves over the desk knob and the line of code behind each face lights up, then the other way round" },
+  },
+  {
+    id: "holes",
+    title: "Holes that fit your screws",
+    body: "Printers make holes tighter than drawn. Print this coupon once, tell your AI which hole fitted, and it draws the holes in your parts to match your printer.",
+    hue: "gold",
+    media: { kind: "image", src: "renders/hole-coupon.webp", square: true, alt: "A test plate with rows of holes for M2 and M3 screws, each row in steps of 0.1 mm, upright and on its side" },
   },
 ];
 
@@ -282,7 +301,7 @@ export type AgentCard = { title: string; body: string; hue: Hue; cta: string; hr
 export const AGENT_CARDS: AgentCard[] = [
   {
     title: "One URL, nothing to install",
-    body: "Install ParCAD in ChatGPT, or add mcp.parcad.dev/mcp to Claude, Cursor or Codex, and sign in with GitHub or Google. In ChatGPT and Claude the part shows up in 3D right in the chat.",
+    body: "Install ParCAD in ChatGPT or Claude, or add mcp.parcad.dev/mcp to Cursor, Codex or any MCP client, and sign in with GitHub or Google. In ChatGPT and Claude the part shows up in 3D right in the chat.",
     hue: "accent",
     code: `claude mcp add --transport http parcad ${HOSTED}`,
     cta: "How to connect",
@@ -324,7 +343,7 @@ export const PLANS: Plan[] = [
     cta: { label: "Copy the URL", copy: HOSTED },
     features: [
       "Claude, ChatGPT, Cursor, Codex or any MCP client",
-      "In Claude, the part in 3D right in the chat",
+      "In ChatGPT and Claude, the part in 3D right in the chat",
       "Your parts in your own account",
       "Limits on builds and storage per account",
       "A part unused for 30 days is deleted, so download what you keep",
@@ -378,16 +397,16 @@ export const PLANS: Plan[] = [
 export type Example = { file: string; name: string; why: string; stat: string };
 
 export const EXAMPLES: Example[] = [
+  { file: "pleated-shade", name: "Pleated lampshade", why: "A loft surface through fitted sections, thickened into a wall", stat: "192 × 181 × 199 mm" },
+  { file: "screw-top-jar", name: "Screw-top jar, M40 × 3", why: "A modelled thread on the neck and in the cap, in three heights that share one cap", stat: "0.25 mm thread clearance" },
+  { file: "twisted-planter", name: "Twisted star planter", why: "A ruled loft through nine star sections, hollowed along the same twist", stat: "2 mm wall" },
+  { file: "plate-stand", name: "Stand for eight plates", why: "A redesign of a print whose pegs broke: each peg is a cone blended into the base", stat: "passes the print check" },
   { file: "flange", name: "ASME B16.5 slip-on flange", why: "A bolt circle, and one cut whose provenance reaches five rims", stat: "296 023.409 mm³" },
   { file: "spur-gears", name: "Spur gear pair, module 2", why: "Involute flanks checked against the formula, meshed at their centre distance", stat: "0.094 mm flank gap" },
-  { file: "twisted-planter", name: "Twisted star planter", why: "A ruled loft through nine star sections, hollowed along the same twist", stat: "2 bodies, touching" },
   { file: "manifold-block", name: "Hydraulic manifold", why: "Cross-drilled galleries that have to actually intersect", stat: "145 263.889 mm³" },
-  { file: "screw-top-jar", name: "Screw-top jar, M40 × 3", why: "A modelled thread on the neck and in the cap", stat: "0.25 mm thread clearance" },
   { file: "pipe-tee", name: "Socket-weld pipe tee", why: "A saddle intersection curve, blended inside and out", stat: "134 874.458 mm³" },
-  { file: "pleated-shade", name: "Pleated lampshade", why: "A loft surface through fitted sections, thickened into a wall", stat: "192 × 181 × 199 mm" },
   { file: "wash-bottle", name: "Wash bottle", why: "A spline shoulder, and a spout bored along its own spline", stat: "52 922.598 mm³" },
   { file: "knurled-knob", name: "Knurled knob, D-bore", why: "A D-bore by intersection and 24 flutes", stat: "9 285.196 mm³" },
-  { file: "clevis", name: "Rod-end clevis", why: "One fork arm authored, the other mirrored", stat: "27 615.040 mm³" },
   { file: "hydraulic-line", name: "Bent hydraulic line", why: "Straight runs and real bend radii, bored along the same route", stat: "19 057.366 mm³" },
   { file: "heat-sink", name: "Extruded heat sink", why: "One fin shape placed nine times from a single graph node", stat: "44 907.727 mm³" },
 ];
@@ -398,7 +417,7 @@ export const FAQS: Faq[] = [
   {
     q: "How do I connect ParCAD to Claude or ChatGPT?",
     a: [
-      `In ChatGPT, install ParCAD from the plugin directory (${CHATGPT}). Elsewhere, add ${HOSTED} as a connector and sign in with GitHub or Google. In Claude that's Customize, then Connectors, then Add custom connector. Claude Code and Codex take it in one line, shown under Agents above.`,
+      `Press Add to ChatGPT or Add to Claude at the top of this page and sign in with GitHub or Google. Claude Code and Codex take one line, and any other client takes the address ${HOSTED}.`,
       "Nothing to install. Your parts live in your own account.",
     ],
   },
@@ -450,6 +469,149 @@ export const FAQS: Faq[] = [
       "Free. The app, the CLI, ParCAD web and the hosted server cost nothing. The hosted server has limits on builds and storage per account.",
       "GNU AGPL-3.0 or later. The parts you make are yours: part scripts and everything ParCAD exports from them can be licensed however you like, and the seed parts are MIT. Releases through v0.0.9 stay MIT or Apache-2.0.",
       "OpenCASCADE and its bindings are LGPL-2.1, so redistributing a binary carries obligations; NOTICE.md spells them out.",
+    ],
+  },
+];
+
+export type Step = { title: string; body: string; code?: string };
+export type Guide = {
+  /** The page's path under the site's root, and its file in the build. */
+  path: string;
+  title: string;
+  description: string;
+  label: string;
+  /** What the footer calls the page, beside the links that install ParCAD. */
+  footer: string;
+  hue: Hue;
+  heading: string;
+  lead: string;
+  actions: { label: string; href?: string; copy?: string }[];
+  clip: Clip;
+  /** What the clip shows, under it. */
+  caption: string;
+  stepsTitle: string;
+  steps: Step[];
+  prompts: string[];
+  /** The features from the front page this reader came for, by id, the first one first; the clip above already shows its own. */
+  features: string[];
+  rules?: { title: string; rows: [string, string][]; note: string };
+  faqs: Faq[];
+};
+
+const featureClip = (id: string) => FEATURES.find((f) => f.id === id)!.media as Clip;
+
+export const GUIDES: Guide[] = [
+  {
+    path: "chatgpt",
+    title: "CAD in ChatGPT: design 3D-printable parts with ParCAD",
+    description:
+      "Add ParCAD to ChatGPT and ask for a part in plain words. It opens in 3D in the chat, measured and checked for printing. Download STL, 3MF or STEP. Free.",
+    label: "ParCAD in ChatGPT",
+    footer: "Guide: ChatGPT",
+    hue: "good",
+    heading: "Design 3D-printable parts in ChatGPT",
+    lead: "Ask for a part in plain words. It opens in 3D right in the chat, measured and checked for printing, and you download the file for your slicer.",
+    actions: [{ label: "Add to ChatGPT", href: CHATGPT }],
+    clip: HERO_CLIP,
+    caption: "A desk knob drawn in ParCAD, opened in ChatGPT. Its keys press.",
+    stepsTitle: "Three steps, nothing to install on your computer",
+    steps: [
+      { title: "Add ParCAD", body: "Open ParCAD in ChatGPT's plugin directory and press Install." },
+      { title: "Sign in", body: "Use GitHub or Google. Your parts are saved in your own account." },
+      { title: "Ask for a part", body: "Say what it's for and the sizes you know. Turn it around in the chat, ask for changes, then ask for the file." },
+    ],
+    prompts: [
+      "I need a little box for my SD cards, 60 by 40 and 20 tall, with a lid on a hinge that prints in place",
+      "make a hook for a 30 mm towel rail that prints without supports",
+      "show me the manifold block, I want to see where the drilled holes meet inside",
+    ],
+    features: ["print-check", "motion", "holes"],
+    faqs: [
+      { q: "Can ChatGPT make an STL file?", a: ["With ParCAD it can. ChatGPT writes the part, ParCAD builds it as an exact solid and exports STL, 3MF or STEP. Each export comes with its measured size and volume."] },
+      { q: "Can I change a part later?", a: ["Yes. Parts are saved in your account, so ask ChatGPT to open one by name and change it. The same part opens in ParCAD web when you sign in there.", "A part unused for 30 days is deleted, so download what you keep."] },
+      { q: "Will it print?", a: ["ParCAD measures wall thickness, overhangs and loose pieces on every build and says what may fail, with ways to fix it. Your slicer still decides supports and settings."] },
+      { q: "What does it cost?", a: ["Nothing. ParCAD is free and open source. The hosted server has limits on builds and storage per account."] },
+    ],
+  },
+  {
+    path: "claude",
+    title: "CAD for Claude and Claude Code: the ParCAD MCP server",
+    description:
+      "Connect Claude to open source CAD with one URL. Claude writes the part, ParCAD builds and measures it, and it shows up in 3D in the chat. STEP, 3MF and STL.",
+    label: "ParCAD for Claude",
+    footer: "Guide: Claude",
+    hue: "cut",
+    heading: "CAD for Claude and Claude Code",
+    lead: "Add ParCAD to Claude and ask for a part. Claude writes it, ParCAD builds it on an exact kernel, measures it and shows it in 3D in the chat.",
+    actions: [
+      { label: "Add to Claude", href: ADD_TO_CLAUDE },
+      { label: "mcp.parcad.dev/mcp", copy: HOSTED },
+    ],
+    clip: featureClip("motion"),
+    caption: "Claude adds a latch to a box whose lid prints in place. ParCAD swings the lid shut: 0.4 mm of air at the tightest point, and the latch catches by 0.52 mm.",
+    stepsTitle: "Pick where you use Claude",
+    steps: [
+      { title: "Claude on the web or desktop", body: "Press Add to Claude, then Add on ParCAD's page in the directory. On the same page, connect it under Connectors and sign in with GitHub or Google." },
+      { title: "Claude Code", body: "One line, then /mcp to sign in.", code: `claude mcp add --transport http parcad ${HOSTED}` },
+      { title: "Claude Code, on your own machine", body: "No account and no limits. Install ParCAD with Homebrew, then add it. Your parts are files in a folder, and you watch Claude work at 127.0.0.1:4242.", code: "claude mcp add parcad -- parcad mcp" },
+    ],
+    prompts: [
+      "I need a little box for my SD cards, 60 by 40 and 20 tall, with a lid that prints in place. make sure the lid opens all the way",
+      "add a latch so the lid clicks closed, and check it actually catches",
+      "split this so both halves print without supports, held by the screws that are already there",
+    ],
+    features: ["print-check", "code", "versions"],
+    faqs: [
+      { q: "Does it work on Claude's free plan?", a: ["Yes. Claude's plugin directory is open on every plan, and ParCAD is free."] },
+      { q: "What can Claude do with it?", a: ["Read the language, write a part, build it, look at it from any side or cut open, measure walls and gaps, check a hinge or a drawer over its whole travel, save it and export STEP, 3MF or STL."] },
+      { q: "How is this different from asking Claude for OpenSCAD?", a: ["Claude gets measurements back on every build: sizes, walls, clearances, what hangs in the air. When a part misses what you asked for, the reply says where, and Claude fixes it before you see it."] },
+      { q: "Where do my parts live?", a: ["On the hosted server, in your own account, and a part unused for 30 days is deleted. On your own machine, in a folder of plain .js files."] },
+    ],
+  },
+  {
+    path: "3d-printing",
+    title: "AI CAD for 3D printing: parts checked before you print | ParCAD",
+    description:
+      "Your AI designs the part, ParCAD checks it for thin walls, overhangs, loose pieces and holes that fit your screws. Opens in Bambu Studio, OrcaSlicer and Cura.",
+    label: "For 3D printing",
+    footer: "Guide: 3D printing",
+    hue: "gold",
+    heading: "AI CAD that checks the part before you print it",
+    lead: "Tell your AI what you need. ParCAD measures every build for thin walls, overhangs and loose pieces, and your AI fixes them while it's still a file.",
+    actions: [
+      { label: "Add to ChatGPT", href: CHATGPT },
+      { label: "Add to Claude", href: ADD_TO_CLAUDE },
+    ],
+    clip: featureClip("print-check"),
+    caption: "108 mm² of this ceiling had nothing under it. Claude split the part there, and 0.8 mm² is left hanging.",
+    stepsTitle: "From a sentence to the slicer",
+    steps: [
+      { title: "Ask for the part", body: "Name your printer and filament, the thing it holds and the screws you have." },
+      { title: "Choose how to fix what hangs", body: "ParCAD builds and measures each way out: turn the part, split it, step the bridge, point a sideways hole. You pick one." },
+      { title: "Open the 3MF", body: "Each body is a separate named object in Bambu Studio, OrcaSlicer, PrusaSlicer or Cura." },
+    ],
+    prompts: [
+      "a wall hook for a 30 mm towel rail, two M4 screws, has to print in PETG with no supports",
+      "my printer makes holes too tight. give me something to print so you know what size to draw",
+      "this bracket needs supports. show me what it would take to print without them",
+    ],
+    features: ["holes", "motion", "versions"],
+    rules: {
+      title: "What the print check measures",
+      rows: [
+        ["Walls", "Under 0.3 mm fails, under 0.8 mm is flagged, with the spot and the measured thickness"],
+        ["Overhangs", "Faces under 45° from the bed, or the angle you say your printer can do, in mm²"],
+        ["Bridges", "How far each ceiling spans, and what hangs where a hole cuts it"],
+        ["Loose pieces", "A body that came out in several pieces, with the size of each"],
+        ["Bed contact", "How much of the part touches the bed"],
+      ],
+      note: "A failed check blocks the export until you say you want the file anyway. Layer settings and supports stay with your slicer.",
+    },
+    faqs: [
+      { q: "Can AI design parts I can print?", a: ["Yes. The weak spot is usually the part nobody measured: a wall too thin, a ceiling with nothing under it, a hole too tight for its screw. ParCAD measures those on every build and tells your AI what to fix."] },
+      { q: "Which slicers does it work with?", a: ["Any that opens 3MF or STL. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura all do."] },
+      { q: "Why are my printed holes too small?", a: ["Most printers draw holes tighter than the file. Print ParCAD's test plate, see which hole fits your screw, and tell your AI. It sizes the holes it draws for you from then on in that part."] },
+      { q: "Does it know my printer?", a: ["It knows what you tell it. Say what angle your printer does without support, or which test hole fitted, and the checks use your number."] },
     ],
   },
 ];

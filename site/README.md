@@ -1,10 +1,24 @@
 # The ParCAD landing page
 
-A single prerendered page: React Router in SPA mode with `prerender: ["/"]`,
-Tailwind v4, and three.js for the hero's viewport, imported only once the page
-has painted. Its structure follows plasticity.xyz — hero with a tabbed viewport,
-install strip, a sticky "case for" list, tinted cards, plans, a tools grid, a
-gallery, an FAQ grid and a sitemap footer.
+The front page, and one page each for a reader who came for
+[ChatGPT](https://parcad.dev/chatgpt/), [Claude](https://parcad.dev/claude/) or
+[3D printing](https://parcad.dev/3d-printing/). React Router in SPA mode with
+Tailwind v4, and three.js for the viewport in "Under the hood", imported only
+once the page has painted.
+
+Every word is in `app/content.ts`. A page of the second kind is one entry in
+`GUIDES`, a route file beside `app/routes/chatgpt.tsx`, a line in `routes.ts`
+and its path in `react-router.config.ts`'s `prerender`; the sitemap, `llms.txt`,
+the footer and the links between the pages follow from the entry. Give a page a
+question of its own to answer: two pages on one question compete in search.
+
+Two more pages answer questions people put to an AI:
+[which CAD tool to use](https://parcad.dev/ai-cad-tools/) and
+[the benchmark](https://parcad.dev/ai-cad-benchmark/). They are entries in
+`app/articles.ts`, each opening on its short answer and also written as Markdown.
+A row about somebody else's tool comes from that project's own page, with the
+date it was checked; the benchmark's requests and grader are in
+`eval/head-to-head/`. After a deploy, `./indexnow.sh` tells Bing what changed.
 
 ```bash
 bun install --frozen-lockfile
@@ -18,7 +32,7 @@ bun run typecheck
 `bun run build` ends with `llms.ts`, which writes beside the page:
 [`llms.txt`](https://llmstxt.org), the page as `index.html.md`, every
 `read_docs` topic as `docs/<topic>.md`, all of it in `llms-full.txt`, and
-`sitemap.xml`. The page's words come from `app/content.ts` and the topics from
+`sitemap.xml`, which lists only the pages a person lands on. The page's words come from `app/content.ts` and the topics from
 `cargo run -p parcad-host --example docs_pages`, the same Rust that serves the
 tool, so the build needs the Rust toolchain. It also writes `robots.txt`, which
 names the sitemap; parcad.dev's root is this page, so crawlers find both.
@@ -49,20 +63,34 @@ each old address to the same path here.
 
 ## Where every picture and number came from
 
-Nothing on the page is drawn or typed by hand. With the app running, each was
-produced by the MCP tools on `127.0.0.1:4242` from the scripts in `examples/`:
+Nothing on the page is drawn by hand: every part was built by ParCAD, and every
+number is one it measured.
 
-| file | tool | notes |
-|---|---|---|
-| `public/parts/*.stl` | `export_part`, `format: "stl"` | `bracket.stl` is the README's short bracket, not `examples/bracket.js` |
-| `public/renders/<example>.webp` | `evaluate_part`, `views: ["iso"]`, `image_size: 768` | PNG → `cwebp -q 82` |
-| `renders/bracket-regions.webp` | the same, `regions: true` | |
-| `renders/manifold-section.webp` | the same, `section: { axis: "y" }` | |
-| `renders/features.webp`, `agent-view.webp` | `docs/images/*.png` | |
-| `public/og.png`, the link preview | `evaluate_part` on `examples/bracket.js`, `views: ["iso"]`, `regions: true`, `image_size: 1024` | `./og-card.sh` makes the call, trims the render and sets "ParCAD" and "Open-source CAD your AI can check" beside it in Geist; rerun it, never edit the PNG |
+| file | how it was made |
+|---|---|
+| `public/renders/<example>.webp`, the gallery | `pictures/shoot.ts`: the meshes `export_part` wrote, one STL per body, drawn in headless Chrome. `pictures/parts.ts` holds the colours and where each body sits; the jar's cap is raised 26 mm to show the thread |
+| `renders/hole-coupon.webp` | the same, from `eval/scripts/hole-coupon.js` |
+| `public/media/chatgpt-knob.mp4` | one live take of ParCAD in ChatGPT, its waits cut |
+| `media/split-for-print.mp4` | drawn from the meshes of the stem before and after the split; every bubble is quoted from one session |
+| `media/latch.mp4` | a recorded Claude session, its waits cut |
+| `media/versions.mp4`, `media/code-to-part.mp4` | the app's own window, frame by frame |
+| `public/parts/*.stl` | `export_part`, `format: "stl"`; `bracket.stl` is the README's short bracket, not `examples/bracket.js` |
+| `renders/bracket-regions.webp` | `evaluate_part`, `views: ["iso"]`, `regions: true` |
+| `renders/manifold-section.webp` | the same, `section: { axis: "y" }` |
+| `renders/features.webp`, `agent-view.webp` | `docs/images/*.png` |
+| `public/og.png`, the link preview | `./og-card.sh`, from `pictures/desk-knob.jpg`; rerun it, never edit the PNG |
+
+Each clip has a still beside it under the same name, shown until it plays. To
+redraw the gallery, export each body from a running ParCAD to
+`<example>[-<body>].stl` in one folder, then:
+
+```bash
+bun pictures/shoot.ts <that folder> /tmp/gallery
+for f in /tmp/gallery/*.png; do cwebp -q 84 "$f" -o public/renders/$(basename "${f%.png}").webp; done
+```
 
 The readouts and gallery figures in `app/content.ts` are the `measured` block
-of those same replies, and the refusal text is a real one: the README bracket
-with `.expect({ count: 3 })`. When an example or the kernel changes, regenerate
-the asset and copy the new numbers — a stale figure here is the same defect as a
-stale graph in `examples/`.
+of the tools' own replies, and the refusal text is a real one: the README
+bracket with `.expect({ count: 3 })`. When an example or the kernel changes,
+redraw the picture and copy the new numbers: a stale figure here is the same
+defect as a stale graph in `examples/`.
