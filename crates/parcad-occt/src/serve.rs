@@ -1799,6 +1799,79 @@ mod tests {
         assert_eq!(overview(&ball, &mut BuildCache::default()), fresh(&ball), "an analytic body is meshed as finely either way");
     }
 
+    /// The jar of `examples/screw-top-jar.js` at its usual height, standing on
+    /// `floor` mm and bored to `bore_r`; its neck's top edge cut at 45° with
+    /// `lead_in`, and a hole through its floor with `drained`.
+    fn jar(floor: f64, bore_r: f64, lead_in: bool, drained: bool) -> serde_json::Value {
+        let (height, wall) = (45.0, 2.0);
+        let mut nodes: Vec<serde_json::Value> = Vec::new();
+        let add = |nodes: &mut Vec<serde_json::Value>, node: serde_json::Value| {
+            nodes.push(node);
+            nodes.len() - 1
+        };
+        let raised = |nodes: &mut Vec<serde_json::Value>, node: serde_json::Value, z: f64| {
+            let child = add(nodes, node);
+            add(nodes, serde_json::json!({"op":"translate","child":child,"by":{"x":0,"y":0,"z":z}}))
+        };
+        let cylinder = |r: f64, h: f64| serde_json::json!({"op":"cylinder","r":r,"h":h});
+        let cut = |base: usize, tool: usize| serde_json::json!({"op":"difference","base":base,"tools":[tool],"blend":0});
+
+        let body = raised(&mut nodes, cylinder(25.0, height), height / 2.0);
+        let thread = serde_json::json!({"op":"thread","diameter":40,"pitch":3,"from":-4.5,"to":4.5,"shift":-0.25});
+        let neck = raised(&mut nodes, thread, height + 3.0);
+        let mut jar = add(&mut nodes, serde_json::json!({"op":"union","children":[body, neck],"blend":0}));
+        let bore = raised(&mut nodes, cylinder(bore_r, 13.0), height + 3.5);
+        jar = add(&mut nodes, cut(jar, bore));
+        let cavity_h = height - floor - wall;
+        let cavity = raised(&mut nodes, cylinder(25.0 - wall, cavity_h), floor + cavity_h / 2.0);
+        jar = add(&mut nodes, cut(jar, cavity));
+        if lead_in {
+            let around = raised(&mut nodes, cylinder(24.0, 4.0), height + 8.0);
+            let cone = serde_json::json!({"op":"revolve","profile":[[0,-3],[21,-3],[15,3],[0,3]]});
+            let kept = raised(&mut nodes, cone, height + 8.0);
+            let ring = add(&mut nodes, cut(around, kept));
+            jar = add(&mut nodes, cut(jar, ring));
+        }
+        if drained {
+            let drain = add(&mut nodes, cylinder(3.0, 10.0));
+            jar = add(&mut nodes, cut(jar, drain));
+        }
+        let root = add(&mut nodes, serde_json::json!({"op":"bodies","bodies":[{"name":"jar","child":jar}]}));
+        serde_json::json!({"units":"mm","root":root,"nodes":nodes})
+    }
+
+    /// An edit keeps the faces it does not touch, and the mesh on them: the
+    /// part edited closes, and reads as a fresh worker reads it, whatever the
+    /// overhang check cut the part before it into. See docs/GOTCHAS.md, "A
+    /// kept face met a neighbour meshed finer".
+    #[test]
+    fn an_edited_jar_is_meshed_as_a_fresh_worker_meshes_it() {
+        let as_drawn = jar(2.0, 17.0, false, false);
+        for (what, edited) in [
+            ("a 3 mm floor", jar(3.0, 17.0, false, false)),
+            ("a 16.5 mm bore", jar(2.0, 16.5, false, false)),
+            ("a lead-in on the neck", jar(2.0, 17.0, true, false)),
+        ] {
+            for (before, after, way) in [(&as_drawn, &edited, "to"), (&edited, &as_drawn, "from")] {
+                let mut cache = BuildCache::default();
+                overview(before, &mut cache);
+                assert!(overview(after, &mut cache) == overview(after, &mut BuildCache::default()), "{way} {what}: the warm reply is not the fresh one");
+            }
+        }
+    }
+
+    /// The window asks for a finer mesh than a reply does, of the same worker:
+    /// a part drawn finely between two overviews leaves some of the faces they
+    /// share finer than their neighbours, and the second overview still closes.
+    #[test]
+    fn faces_kept_at_two_finenesses_are_meshed_to_meet() {
+        let mut cache = BuildCache::default();
+        overview(&jar(2.0, 17.0, false, false), &mut cache);
+        reply(&jar(2.0, 17.0, false, true), &mut cache, false);
+        let edited = jar(3.0, 17.0, false, false);
+        assert!(overview(&edited, &mut cache) == overview(&edited, &mut BuildCache::default()), "the warm reply is not the fresh one");
+    }
+
     #[test]
     fn a_deflection_outside_what_the_worker_meshes_at_is_refused() {
         let doc = serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"sphere","r":1}]});

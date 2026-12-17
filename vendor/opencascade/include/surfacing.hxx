@@ -1325,9 +1325,57 @@ inline std::unique_ptr<TopoDS_Shape> parcad_offset(const TopoDS_Shape& shape, do
   });
 }
 
+// PARCAD: whether two faces that meet along an edge carry different points on
+// it: each triangulation is sound, and the two leave a crack between them.
+inline bool parcad_meshes_part_at_an_edge(const TopoDS_Shape &shape) {
+  NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> faces_of;
+  TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces_of);
+  for (int i = 1; i <= faces_of.Extent(); ++i) {
+    const TopoDS_Edge &edge = TopoDS::Edge(faces_of.FindKey(i));
+    if (BRep_Tool::Degenerated(edge)) {
+      continue;
+    }
+    occ::handle<Poly_Triangulation> first_mesh;
+    occ::handle<Poly_PolygonOnTriangulation> first;
+    gp_Trsf first_placed;
+    for (NCollection_List<TopoDS_Shape>::Iterator it(faces_of.FindFromIndex(i)); it.More(); it.Next()) {
+      TopLoc_Location location;
+      const occ::handle<Poly_Triangulation> mesh = BRep_Tool::Triangulation(TopoDS::Face(it.Value()), location);
+      if (mesh.IsNull() || mesh == first_mesh) {
+        continue;
+      }
+      const occ::handle<Poly_PolygonOnTriangulation> polygon = BRep_Tool::PolygonOnTriangulation(edge, mesh, location);
+      if (polygon.IsNull()) {
+        continue;
+      }
+      const gp_Trsf placed = location.Transformation();
+      if (first.IsNull()) {
+        first_mesh = mesh;
+        first = polygon;
+        first_placed = placed;
+        continue;
+      }
+      if (polygon->NbNodes() != first->NbNodes()) {
+        return true;
+      }
+      for (int k = 1; k <= polygon->NbNodes(); ++k) {
+        const gp_Pnt a = first_mesh->Node(first->Node(k)).Transformed(first_placed);
+        const gp_Pnt b = mesh->Node(polygon->Node(k)).Transformed(placed);
+        if (!a.IsEqual(b, Precision::Confusion())) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 // PARCAD: BRepMesh with the IMeshTools_Parameters fields parcad sets, packed
 // in the order `MeshSettings::packed` writes them. A face already meshed at
-// least as finely is left as it is (AllowQualityDecrease off). Returns IsDone.
+// least as finely is left as it is (AllowQualityDecrease off), unless what
+// was left does not meet its neighbours: BRepMesh judges each face alone, so
+// two kept at different finenesses stay apart, and then the shape is meshed
+// from nothing. Returns IsDone.
 inline bool parcad_mesh(const TopoDS_Shape &shape, rust::Slice<const double> p) {
   if (p.size() != 14) {
     throw Standard_Failure("parcad_mesh: 14 parameters expected");
@@ -1347,8 +1395,17 @@ inline bool parcad_mesh(const TopoDS_Shape &shape, rust::Slice<const double> p) 
   params.ForceFaceDeflection = p[11] != 0.0;
   params.AllowQualityDecrease = p[12] != 0.0;
   params.MeshAlgo = p[13] != 0.0 ? IMeshTools_MeshAlgoType_Delabella : IMeshTools_MeshAlgoType_DEFAULT;
-  BRepMesh_IncrementalMesh mesher(shape, params);
-  return mesher.IsDone();
+  bool carried = false;
+  for (TopExp_Explorer it(shape, TopAbs_FACE); it.More() && !carried; it.Next()) {
+    TopLoc_Location location;
+    carried = !BRep_Tool::Triangulation(TopoDS::Face(it.Current()), location).IsNull();
+  }
+  const bool done = BRepMesh_IncrementalMesh(shape, params).IsDone();
+  if (!carried || !parcad_meshes_part_at_an_edge(shape)) {
+    return done;
+  }
+  BRepTools::Clean(shape);
+  return BRepMesh_IncrementalMesh(shape, params).IsDone();
 }
 
 // PARCAD: the shape's topology copied, its geometry shared and no mesh: a

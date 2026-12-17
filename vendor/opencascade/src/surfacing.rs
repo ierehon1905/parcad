@@ -193,13 +193,19 @@ impl Shape {
         Ok(v.chunks_exact(3).map(|c| (c[0] as usize, c[1], c[2])).collect())
     }
 
-    /// Triangulate every face not already meshed at least this finely, and
-    /// read the mesh back. See [`MeshSettings`].
-    pub fn mesh_with(&self, settings: &MeshSettings) -> Result<Mesh, String> {
+    /// Triangulate every face not already meshed at least this finely; every
+    /// face, from nothing, where the meshes kept do not meet. See [`MeshSettings`].
+    pub fn triangulate(&self, settings: &MeshSettings) -> Result<(), String> {
         let done = ffi::parcad_mesh(&self.inner, &settings.packed()).map_err(|e| e.what().to_string())?;
         if !done {
             return Err("BRepMesh reported the mesh not done".into());
         }
+        Ok(())
+    }
+
+    /// [`Shape::triangulate`], and read the mesh back.
+    pub fn mesh_with(&self, settings: &MeshSettings) -> Result<Mesh, String> {
+        self.triangulate(settings)?;
         Ok(Mesh::read(self))
     }
 

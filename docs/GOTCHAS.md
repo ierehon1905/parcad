@@ -633,8 +633,7 @@ tangency, side to circle, is inside one extruded wire. What it cost:
   `.teardropHoles({ on: "axle_bore" })` finds every hole the same way and
   keeps those a face of which carries the tag, the cutter's tag followed
   through the cuts. So the seats beside the bore stay round wherever they
-  are cut, and the order of cut and call stops being a rule the next editor
-  has to know. A hole on its side the tag names is never skipped quietly:
+  are cut, whatever the order of cut and call. A hole on its side the tag names is never skipped quietly:
   one too near the surface for the point is refused, offering `flat`, and
   so is one with no whole roof. Under `on` the tool is cut carrying the
   hole's tags, so the pointed sides are the hole's too, for `print_check`,
@@ -1504,6 +1503,41 @@ ocp-vscode 0.1 % of it — 0.15 to 0.7 mm on this shade, coarser than the
 the mesh's size either: on `pleated-shade-box-cut` it reads 3.97 mm past the
 mesh, since `AddOptimal` bounds a trimmed face by its parameter rectangle, not
 its wires.
+
+### A kept face met a neighbour meshed finer
+
+Found 2026-12-17 in 0.0.58. `examples/screw-top-jar.js`, its floor changed from
+2 to 3 mm, was refused by the worker that had just built it, "566 of its 14808
+mesh edges border one face instead of two", and built on every fresh one.
+
+An edit keeps the faces it does not touch, and their triangles. `BRepMesh`
+decides face by face whether those are fine enough, and never asks whether two
+kept faces put the same points on the edge between them. The jar's outer wall
+carried 126 nodes round each rim and the shoulder and floor it meets 159:
+2 × 125 + 2 × 158 = 566 open edges.
+
+The finer ones came from the overhang check. An overview meshes this jar at
+0.016 mm; the check cuts it at a ceiling to price a split, and each piece keeps
+the faces the cut missed as the same `TShape`s. Meshing the pieces at 0.01 mm
+re-meshed the shoulder and floor on the body itself, and left the wall, which
+the cut went through. At the window's 0.01 mm nothing differs, so it took an
+agent's overview of a free-form body large enough to be meshed coarser.
+
+Two changes, each with a test that fails without it:
+
+- **Trials are cut from a `Shape::private_copy`** (`overhang.rs`), so pricing
+  one writes nothing on the body
+  (`an_edited_jar_is_meshed_as_a_fresh_worker_meshes_it`).
+- **`parcad_mesh` compares neighbours when it is done** and, where two differ
+  along an edge, meshes the shape from nothing. The trials were not the only
+  way in: with them on a copy, a window drawing the jar at 0.01 mm between two
+  overviews still left 283 edges open
+  (`faces_kept_at_two_finenesses_are_meshed_to_meet`).
+
+Warm edits cost what they did: the jar 84 ms and 85, plate-rack 2.13 s both,
+and at worst 291 ms against 301 (`board-case`, the copy). Over 3284 meshes of
+the examples and corpus the comparison took 0.14 % of the meshing and found a
+gap in one part, which is refused either way.
 
 ### A fitted curve is wider than its points
 
@@ -2640,7 +2674,8 @@ cache, and older than it: both are on `f61a307b`.
 Volume, bounds, topology, verdicts and every clearance agree, which is what
 docs/ARCHITECTURE.md claims for the cache. The likely cause is that a boolean
 adds p-curves and widens tolerances on the operands it is given, which the
-cache then hands to the next build; it is not confirmed. A comparison of a
+cache then hands to the next build. Cutting the overhang trials from a copy
+(2026-12-17) moved the named pair on `hinged-box` and no clearance, which fits. A comparison of a
 warm reply against a fresh one has to allow for both. The measurement cache
 makes the second one rarer rather than commoner: a pair neither of whose
 bodies changed is no longer measured again.

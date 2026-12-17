@@ -1,5 +1,4 @@
 use crate::primitives::{FaceOrientation, Shape};
-use cxx::UniquePtr;
 use glam::{dvec2, dvec3, DVec2, DVec3};
 use opencascade_sys::ffi;
 
@@ -99,24 +98,21 @@ impl MeshSettings {
 }
 
 pub struct Mesher {
-    inner: UniquePtr<ffi::BRepMesh_IncrementalMesh>,
+    shape: Shape,
 }
 
 impl Mesher {
     pub fn new(shape: &Shape) -> Self {
-        let inner = ffi::BRepMesh_IncrementalMesh_ctor_full(&shape.inner, 0.01, false, 0.5, true);
-
-        if !inner.IsDone() {
+        if let Err(why) = shape.triangulate(&MeshSettings::default()) {
             // TODO(bschwind) - Add proper Error type and return Result.
-            panic!("Call to ffi::BRepMesh_IncrementalMesh_ctor failed");
+            panic!("{why}");
         }
 
-        Self { inner }
+        Self { shape: shape.clone() }
     }
 
-    pub fn mesh(mut self) -> Mesh {
-        let triangulated_shape = ffi::TopoDS_Shape_to_owned(self.inner.pin_mut().Shape());
-        Mesh::read(&Shape { inner: triangulated_shape })
+    pub fn mesh(self) -> Mesh {
+        Mesh::read(&self.shape)
     }
 }
 
