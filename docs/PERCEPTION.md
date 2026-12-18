@@ -2816,3 +2816,27 @@ that is missing.
 [brepllm]: https://arxiv.org/html/2512.16413v2
 [pointercad]: https://arxiv.org/pdf/2603.04337
 [agentscad]: https://arxiv.org/html/2607.02448v2
+
+## 40. A flat part seen edge-on — a view that says where the face is
+
+A model making a four-colour keychain in ChatGPT drew 44 views of it in an
+hour, every one `front`, `back`, `iso` or `bottom`, and never saw the face its
+colours were on: `front` of a part lying flat is its 5 mm edge. A decal it had
+placed 10 mm past the outline went unseen (docs/NEXT.md, "A flat part in
+several colours, from a picture"). Since 2026-12-18 a view looking across a
+part whose thinnest extent is at most a fifth of the next carries `edge_on`:
+"this view sees only the 5 mm edge of a flat part 94 x 60 mm across; `top` or
+`bottom` sees its face" (`service::edge_on`). A section view never does.
+
+Measured 2026-12-18, `eval/field/does-the-stripe-stay-on-the-tag.md`, Haiku
+5.5, 4 trials per arm: on 0.0.58, 3/4 SOUND thinking off and 3/4 with 8000;
+with `edge_on`, 4/4 and 4/4. The difference is not the field's: 15 of the 16
+trials asked for `top` in their first evaluate_part, before and after, and the
+two misses before were a trial that measured with probe_part alone and one
+that left out the verdict line. A Claude model looks at a flat part from
+above unprompted; the misreading belongs to the ChatGPT session, long and on
+a part the model drew itself, which the rig does not reproduce. The case
+stays as the guard that a flat part's face is looked at.
+
+**Not measured:** ChatGPT itself, where the failure was seen (developer mode
+behind `eval/field/as-the-edge.ts`, as §37 did).

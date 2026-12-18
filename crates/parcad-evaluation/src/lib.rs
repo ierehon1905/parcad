@@ -1151,6 +1151,10 @@ pub struct RenderedView {
     /// the part, and that grey seen through it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framing: Option<String>,
+    /// Present when this view looks across a flat part and sees only its
+    /// edge, naming the views that see its face.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_on: Option<String>,
     /// The same image as a PNG file, for a person to open or a caller to
     /// attach. Set by the transport that kept it; the pixels ride inline too.
     #[serde(skip_serializing_if = "Option::is_none")]

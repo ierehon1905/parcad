@@ -439,6 +439,7 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
                     framed_on: has_references.then(|| framed_on.clone()),
                     references_out_of_view,
                     framing: has_references.then(|| parcad_evaluation::REFERENCE_FRAMING.to_string()),
+                    edge_on: if section.is_some() { None } else { edge_on(*view, bounds) },
                     path: None,
                     url: None,
                     markdown: None,
@@ -448,6 +449,38 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
         })
         .collect::<Result<Vec<_>, String>>()
         .map(|views| Renders { views })
+}
+
+/// A part is flat when its thinnest extent is at most this share of the next.
+const FLAT_SHARE: f64 = 0.2;
+
+/// What a view says when it looks across a flat part: a keychain seen from
+/// `front` is a 5 mm sliver, and a model asked for it believing `front` was
+/// the face (docs/PERCEPTION.md §2 is the same misreading).
+fn edge_on(view: parcad_core::view::View, bounds: parcad_core::measure::Aabb) -> Option<String> {
+    let size = [bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z];
+    let mut by_size = [0, 1, 2];
+    by_size.sort_by(|&a, &b| size[a].total_cmp(&size[b]));
+    let [thin, middle, wide] = by_size;
+    if !(size[thin] <= FLAT_SHARE * size[middle]) {
+        return None;
+    }
+    let (_, _, looking) = view.axes();
+    let looks_along = [looking.x, looking.y, looking.z].iter().position(|c| c.abs() > 0.99)?;
+    if looks_along == thin {
+        return None;
+    }
+    let (one, other) = match thin {
+        0 => ("left", "right"),
+        1 => ("front", "back"),
+        _ => ("top", "bottom"),
+    };
+    Some(format!(
+        "this view sees only the {} mm edge of a flat part {} x {} mm across; `{one}` or `{other}` sees its face",
+        round_mm(size[thin]),
+        round_mm(size[wide]),
+        round_mm(size[middle]),
+    ))
 }
 
 fn axes_of(view: parcad_core::view::View) -> ViewAxes {
@@ -3319,6 +3352,27 @@ pub fn read_docs(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A keychain 60 x 94 x 5 mm: `front` is its edge, `top` its face.
+    #[test]
+    fn a_view_across_a_flat_part_names_the_views_that_see_its_face() {
+        use parcad_core::graph::V3;
+        use parcad_core::view::View;
+        let keychain = parcad_core::measure::Aabb { min: V3 { x: -30.0, y: -47.0, z: -1.6 }, max: V3 { x: 30.0, y: 47.0, z: 3.4 } };
+        assert_eq!(
+            edge_on(View::Front, keychain).as_deref(),
+            Some("this view sees only the 5 mm edge of a flat part 94 x 60 mm across; `top` or `bottom` sees its face")
+        );
+        assert!(edge_on(View::Right, keychain).is_some());
+        assert_eq!(edge_on(View::Top, keychain), None, "the face");
+        assert_eq!(edge_on(View::Bottom, keychain), None, "the face from below");
+        assert_eq!(edge_on(View::Iso, keychain), None, "iso sees the face too");
+        let bracket = parcad_core::measure::Aabb { min: V3 { x: 0.0, y: 0.0, z: 0.0 }, max: V3 { x: 40.0, y: 30.0, z: 20.0 } };
+        assert_eq!(edge_on(View::Front, bracket), None, "not flat");
+        let standing = parcad_core::measure::Aabb { min: V3 { x: 0.0, y: 0.0, z: 0.0 }, max: V3 { x: 60.0, y: 4.0, z: 90.0 } };
+        assert_eq!(edge_on(View::Front, standing), None, "a plate standing up faces front");
+        assert!(edge_on(View::Top, standing).unwrap().ends_with("`front` or `back` sees its face"));
+    }
 
     /// A file written over a failing verdict says so itself: three bench
     /// models exported a part print_check refused with a reason they wrote.
