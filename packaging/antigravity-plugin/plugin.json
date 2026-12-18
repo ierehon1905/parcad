@@ -1,0 +1,29 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "parcad",
+  "displayName": "ParCAD",
+  "version": "0.0.59",
+  "description": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL.",
+  "logo": "assets/icon.png",
+  "suggestedPrompts": [
+    "Design a box for a deck of cards with a hinged lid",
+    "Make a stand that holds my phone at 60°",
+    "Make a 30 mm knurled knob for a 6 mm D-shaped shaft"
+  ],
+  "author": {
+    "name": "Leon Minasian",
+    "email": "contact@parcad.dev",
+    "url": "https://parcad.dev"
+  },
+  "homepage": "https://parcad.dev",
+  "repository": "https://github.com/ierehon1905/parcad",
+  "license": "AGPL-3.0-or-later",
+  "keywords": [
+    "cad",
+    "3d-printing",
+    "step",
+    "3mf",
+    "stl",
+    "parametric"
+  ]
+}

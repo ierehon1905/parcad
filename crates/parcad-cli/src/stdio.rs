@@ -302,6 +302,7 @@ mod tests {
             "plugin/.claude-plugin/plugin.json",
             "plugin/.codex-plugin/plugin.json",
             "claude-plugin/.claude-plugin/plugin.json",
+            "antigravity-plugin/plugin.json",
             "mcpb/manifest.json",
         ] {
             let text = std::fs::read_to_string(format!("{root}/{manifest}")).unwrap();
@@ -319,7 +320,7 @@ mod tests {
     #[test]
     fn the_directory_plugins_carry_the_local_plugins_shared_skills() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging");
-        for plugin in ["claude-plugin", "chatgpt-plugin"] {
+        for plugin in ["claude-plugin", "chatgpt-plugin", "antigravity-plugin"] {
             for skill in ["field-instrument"] {
                 let read = |plugin: &str| std::fs::read_to_string(format!("{root}/{plugin}/skills/{skill}/SKILL.md")).unwrap();
                 assert_eq!(

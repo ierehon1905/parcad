@@ -11,6 +11,7 @@ one costs something every release.
 | winget | `winget/*.yaml.in` | `publish.yml`: the first version is submitted from these manifests; later ones are `komac update` | `WINGET_TOKEN`: classic token with `public_repo` (Komac cannot open the PR with a fine-grained one) |
 | MCP Registry | `mcpb/server.json.in` | `publish.yml`, GitHub OIDC | none |
 | Claude Code / Codex plugin | `plugin/` | the repository itself; see `plugin/README.md` | none |
+| Antigravity plugin | `antigravity-plugin/` | the repository itself: `agy plugin install` takes its GitHub URL | none |
 | Claude Desktop extension | `mcpb/manifest.json` | `release.yml` packs it per platform | none |
 | the desktop app's updater | `updater-manifest.py` | `release.yml`'s draft job signs each bundle and attaches `latest.json` | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
 | the hosted server's image, `ghcr.io/ierehon1905/parcad` | `docker/` | `release.yml` builds `<version>` from the tag's Linux archive and pushes it once that build passes, before the draft exists; `publish.yml` points `latest` at it | none: the workflow's own token; the package is made public once, by hand |

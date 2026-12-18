@@ -52,5 +52,11 @@ The marketplaces that list it are at the repository root:
   README says how to submit it. This plugin still installs in Codex from this
   repository: `codex plugin marketplace add ierehon1905/parcad` and
   `codex plugin add parcad@parcad`.
+- **Antigravity**: `packaging/antigravity-plugin/`, the same skills as the
+  ChatGPT plugin in Antigravity's own manifest, with the server pointed at
+  `https://mcp.parcad.dev/mcp`. It installs straight from this repository
+  with `agy plugin install`; its marketplace lists only Google's plugins and
+  partners', through Google's partner form. Check it with
+  `agy plugin validate --strict packaging/antigravity-plugin`.
 - **MCP Registry**: listed from the release's `.mcpb` bundle, not from this
   plugin; `packaging/mcpb/README.md` says how.
