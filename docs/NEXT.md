@@ -632,6 +632,59 @@ point by point (GOTCHAS, "Every outline with an inward corner"). Left:
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
 
+### A flat part in several colours, from a picture (2026-12-18)
+
+Asked for: a 60 mm keychain matching a picture, in four colours for an AMS,
+as a 3MF. The model traced the picture by eye into `svgPath` strings, then
+placed each of eleven paths with a hand-worked `.at()`: its own drawing put
+the racket's handle inside the outline, and the placement moved it 10 mm out
+into the air. It drew 44 views in an hour, every one `front`, `back`, `iso`
+or `bottom`, so it never saw the face. The print check judged each colour
+body as if printed alone (`above_bed_mm` 0), so a decal past the edge, decals
+0.2 mm above the face and eight overlapping pairs raised nothing, while
+"`brand` is 10 separate pieces" (a word's letters) came first. The 3MF held
+12 objects and no colour. The run line was retold to the user as "ParCAD
+stopped further builds".
+
+The whole chain, and where ParCAD stood: the picture never reaches the server;
+pixels to outlines is done by eye; each `svgPath` is centred on itself; colour
+layers are stacked by hand; the print check has no notion of layers of one
+print; views are the model's guess; the 3MF loses colour. "Picture to keychain"
+on its own is already solved by the printer's maker (MakerLab's Image to
+Keychain; Bambu Studio's "Import SVG as color regions", merged 2026-12-03),
+so ParCAD's reason to do it is a picture on a part with a function, edited in
+words afterwards and measured.
+
+**Landed the same day:** a view that looks across a flat part (thinnest
+extent at most a fifth of the next) carries `edge_on`, naming the views that
+see its face; `svgPath(d, h, { viewBox, width })` centres a path on the
+drawing's viewBox, so paths traced from one picture line up as drawn; the run
+line opens "3 builds in a row were refused, and building still works"
+(docs/PERCEPTION.md §37).
+
+**Left, in order.**
+1. *A body that is colour regions of one print, or a part printed apart.*
+   Today both are a named body, and the 3MF and the print check need to know
+   which: layers of one keychain belong in one 3MF object with a part per
+   colour, judged for support and overlap together; a lid belongs in an object
+   of its own, on its own bed. Decide the DSL's word for it before 2 and 3.
+2. *Colour in the 3MF* (docs/INTEGRATIONS.md item 4, never done after
+   `materials` landed). Bambu Studio's importer (master) reads core
+   `basematerials` and `m:colorgroup` and numbers filaments in order of first
+   appearance; OrcaSlicer reads only `m:colorgroup`; both drop each build item
+   to the bed, and keep parts of one object where they stand. Open the result
+   in both before calling it done.
+3. *The print check across layers:* a colour region with nothing under it, two
+   regions that overlap, a region narrower than two lines (about 0.9 mm), a
+   light colour thinner than 0.6 mm over a dark one. A word's letters in
+   pieces is no finding for a layer.
+4. *A picture in, traced.* ChatGPT passes a file the user uploaded to a tool
+   that lists it in `_meta["openai/fileParams"]`; Claude does only for
+   directory connectors, in beta. vtracer (Rust, MIT, colour, wasm) traces on
+   the server into colour layers in one viewBox, written beside part.js and
+   counted in the account's storage; the privacy page then names a picture
+   given to trace. A field case in four colours holds it.
+
 ### Holes sized for the printer (2026-12-15, landed)
 
 **Landed:** `holeDiameter(thread, kind)` and every hole helper sized by
