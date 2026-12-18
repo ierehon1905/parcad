@@ -3281,8 +3281,9 @@ fn stuck(
     };
     offered();
     result.content.insert(0, rmcp::model::ContentBlock::text(format!(
-        "{in_a_row} builds in a row were refused. Tell the user they can send parcad's developer a message about \
-         what they were making, in their own words: send_feedback carries it once they agree."
+        "{in_a_row} builds in a row were refused, and building still works. Tell the user they can send parcad's \
+         developer a message about what they were making, in their own words: send_feedback carries it once they \
+         agree."
     )));
     Ok(result.into())
 }

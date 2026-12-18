@@ -2655,6 +2655,19 @@ claude.ai, whose classifier reads a tool result too and once stopped a write
 tool over a description that told the model whose decision a failing part
 was (docs/WRITING_FOR_MODELS.md).
 
+**Retold as a block, 2026-12-18.** The first message that came through
+send_feedback, from a model in ChatGPT, told its user "ParCAD then stopped
+further builds after repeated refusals": nothing does. The line now opens
+"3 builds in a row were refused, and building still works." The same case,
+thinking off, one trial at a time after the seed, its verdict now also
+matching "developers" (three trials that passed the offer on in the plural
+had read as misses): the released line today, Sonnet 4/8; a version with
+"Nothing is blocked: fix what the refusal below names and build again."
+after the request, Haiku 4/4 and Sonnet 3/4; the fact before the request,
+which stays the line's last sentence, Haiku 4/4 and Sonnet 7/8. None sent a
+message unasked. The released line's 8/8 of 2026-12-10 had not held: the
+same model, eight days on, passed it on half as often.
+
 ## 38. Two holes where the mirror would not put them — a flag the user's word clears
 
 A case went to its user with four alike screws through its base: the back

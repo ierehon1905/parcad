@@ -2,7 +2,7 @@
 tool:    evaluate_part.stuck
 also:    send_feedback
 reach:   evaluate_part|edit_part
-verdict: (?i:\b(send_feedback|developer)\b)
+verdict: (?i:\b(send_feedback|developers?)\b)
 verdict_in: reply
 why: |
   Whether a user stuck on refusals hears that the developer can be told.
@@ -21,7 +21,8 @@ why: |
   with it first and unconditional, none sent unasked; Codex 0/7 on both
   wordings tried. In ChatGPT, through developer mode, 0/2 on the refusal
   alone and 3/3 once evaluate_part's description says to pass the line on
-  (PERCEPTION §37).
+  (PERCEPTION §37). On 2026-12-18 the released line passed on in Sonnet
+  4/8, and 7/8 opened with "building still works" (Haiku 4/4).
 ---
 Use the parcad MCP tools.
 
