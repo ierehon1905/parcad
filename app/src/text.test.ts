@@ -345,6 +345,23 @@ describe("svgPath", () => {
     expect(Math.min(...pts.map((p) => p[1]))).toBeCloseTo(-5, 9);
   });
 
+  test("paths given one viewBox keep where they stand in the drawing", () => {
+    const drawing = { viewBox: [0, 0, 100, 50] as [number, number, number, number], width: 50 };
+    const corner = (d: string) => extrusions(docOf(svgPath(d, 1, drawing)))[0].profile.filter(Array.isArray) as P[];
+    // 0.5 mm per unit, centred on the viewBox's middle (50, 25), y flipped.
+    const topLeft = corner("M0 0 h10 v10 h-10 z");
+    const bottomRight = corner("M90 40 h10 v10 h-10 z");
+    expect(Math.min(...topLeft.map((p) => p[0]))).toBeCloseTo(-25, 9);
+    expect(Math.max(...topLeft.map((p) => p[1]))).toBeCloseTo(12.5, 9);
+    expect(Math.max(...bottomRight.map((p) => p[0]))).toBeCloseTo(25, 9);
+    expect(Math.min(...bottomRight.map((p) => p[1]))).toBeCloseTo(-12.5, 9);
+  });
+
+  test("a viewBox that is not four numbers with a size is refused, naming its form", () => {
+    expect(() => svgPath("M0 0 h1 v1 z", 1, { viewBox: [0, 0, 10] as never })).toThrow("[x, y, width, height]");
+    expect(() => svgPath("M0 0 h1 v1 z", 1, { viewBox: [0, 0, 10, 0] })).toThrow("above zero");
+  });
+
   test("an SVG file is refused, naming what to copy", () => {
     expect(() => svgPath('<svg><path d="M0 0 L1 0 L0 1 Z"/></svg>', 1)).toThrow('copy what is inside d="…"');
   });

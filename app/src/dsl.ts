@@ -7482,28 +7482,30 @@ function glyphSection(points: GlyphPoint[], at: (x: number, y: number) => [numbe
 }
 
 /**
- * An SVG path as a solid: an icon, a logo, an outline drawn elsewhere. Lies
- * flat in XY as an SVG viewer shows it, seen from above, centred on its
- * outline in X and Y and on its thickness in Z; `.cut()` or `.union()` it
- * like `text`.
+ * An SVG path as a solid, for an icon, a logo or an outline drawn elsewhere:
+ * flat in XY as a viewer shows it from above, centred on its outline and on
+ * its thickness; `.cut()` or `.union()` it like `text`.
  *
- * - `d` is a `<path>`'s `d` attribute, or a list of them for several paths;
- *   a whole `<svg>` file is refused (transforms and other elements are not
- *   read).
- * - One SVG unit is `scale` mm (1 by default); `width` sets the outline's
- *   width in mm instead.
- * - `height` is the full thickness along Z, placed like `text`'s.
- * - Filled by `fillRule`, `"nonzero"` (SVG's default) or `"evenodd"`.
- *   Subpaths may nest but not cross.
+ * - `d` is a `<path>`'s `d`, or a list of them; a whole `<svg>` file is refused.
+ * - One SVG unit is `scale` mm (1 by default), or `width` sets the width in mm.
+ * - `viewBox: [x, y, w, h]` centres it on the drawing's viewBox instead, and
+ *   `width` is then the viewBox's: paths given the same `viewBox` and `width`
+ *   line up as drawn.
+ * - `height` is the full thickness along Z.
+ * - Filled by `fillRule`, `"nonzero"` (SVG's default) or `"evenodd"`;
+ *   subpaths may nest but not cross.
  *
  * @example
- *     // a 24-unit heart icon, 20 mm wide, raised 1 mm on a 3 mm plate
- *     const heart = svgPath("M12 21 L3.5 12.5 A5 5 0 0 1 12 6 A5 5 0 0 1 20.5 12.5 Z", 1, { width: 20 });
- *     return box(30, 30, 3).at(0, 0, 1.5).union(heart.at(0, 0, 3.5));
+ *     // a 24-unit heart icon, 20 mm wide, raised 1 mm on a 3 mm plate, with a dot of a second colour on it
+ *     const drawing = { viewBox: [0, 0, 24, 24], width: 20 };
+ *     const heart = svgPath("M12 21 L3.5 12.5 A5 5 0 0 1 12 6 A5 5 0 0 1 20.5 12.5 Z", 1, drawing);
+ *     const dot = svgPath("M10 11 A2 2 0 1 0 14 11 A2 2 0 1 0 10 11 Z", 1, drawing);
+ *     return { plate: box(30, 30, 3).at(0, 0, 1.5).union(heart.at(0, 0, 3.5)), dot: dot.at(0, 0, 4.5) };
  *
  * @remarks
- * Lines, quadratic and cubic Béziers are built exactly as section entries;
- * a circular arc is an exact arc, and an elliptical one a `curve` entry
+ * A whole `<svg>` file is refused because its transforms and other elements
+ * are not read. Lines, quadratic and cubic Béziers are built exactly as
+ * section entries; a circular arc is an exact arc, and an elliptical one a `curve` entry
  * certified within 0.001 mm. A stroke's width is not read: only the filled
  * outline is built, so a line icon must be converted to outlines first
  * (Inkscape: Path › Stroke to Path).
@@ -7518,7 +7520,7 @@ export function svgPath(d: string | string[], height: number, options: SvgOption
     throw new Error(`svgPath takes the d attribute of each <path>, not the SVG file: copy what is inside d="…". Transforms, <circle> and <rect> are not read; Inkscape's Path › Object to Path makes everything a path.`);
   }
   requireSizes("svgPath", 'svgPath takes a path d string, then a thickness in mm above zero: svgPath("M0 0 L10 0 L5 8 Z", 2)', [height], "above zero");
-  if (!isObject(options)) throw new Error("svgPath's third argument is an options object, { scale, width, fillRule, on }");
+  if (!isObject(options)) throw new Error("svgPath's third argument is an options object, { scale, width, viewBox, fillRule, on }");
   const unknown = unknownKeys(options as Record<string, unknown>, SVG_KEYS, (key) => (key === "size" ? "width" : undefined));
   if (unknown) throw new Error(`svgPath's options ${unknown}; it takes ${list(SVG_KEYS.map((k) => `\`${k}\``))}`);
   const fillRule = options.fillRule ?? "nonzero";
@@ -7527,7 +7529,7 @@ export function svgPath(d: string | string[], height: number, options: SvgOption
 
   const subpaths = paths.flatMap((p) => parseSvgPath(p));
   if (!subpaths.length) throw new Error(`svgPath found no closed outline in ${call}; a path starts with M`);
-  const box = svgBounds(subpaths);
+  const box = options.viewBox === undefined ? svgBounds(subpaths) : viewBoxBounds(options.viewBox);
   const drawnWidth = box.maxX - box.minX;
   let scale = options.scale ?? 1;
   if (options.width !== undefined) {
@@ -7564,19 +7566,31 @@ export function svgPath(d: string | string[], height: number, options: SvgOption
   return placePieces([piece], options.on === undefined ? undefined : checkPlacement(options.on, "svgPath"), height, call, "center");
 }
 
+/** A `viewBox` as the box `svgPath` centres on, refused unless it is four numbers with a width and height above zero. */
+function viewBoxBounds(viewBox: unknown): { minX: number; maxX: number; minY: number; maxY: number } {
+  const numbers = Array.isArray(viewBox) && viewBox.length === 4 && viewBox.every((n) => typeof n === "number" && Number.isFinite(n));
+  if (!numbers || !(viewBox[2] > 0 && viewBox[3] > 0)) {
+    throw new Error(`svgPath viewBox is [x, y, width, height] in SVG units, as the <svg> tag writes it, width and height above zero: { viewBox: [0, 0, 600, 900] }; got ${describeArgument(viewBox)}`);
+  }
+  const [x, y, w, h] = viewBox as number[];
+  return { minX: x, maxX: x + w, minY: y, maxY: y + h };
+}
+
 /** How `svgPath` reads its path. */
 export interface SvgOptions {
   /** Millimetres per SVG unit; 1 by default. */
   scale?: number;
-  /** The outline's width in mm, which sets the scale. */
+  /** The outline's width in mm, which sets the scale; the viewBox's width when there is one. */
   width?: number;
+  /** The drawing's `viewBox`, `[x, y, w, h]`: the path is centred on it, not on itself, so paths sharing it line up as drawn. */
+  viewBox?: [number, number, number, number];
   /** Which regions are filled: `"nonzero"` (SVG's default) or `"evenodd"`. */
   fillRule?: "nonzero" | "evenodd";
   /** Along a circle or a curve, or wrapped round a cylinder, cone or sphere: see `TextPlacement`. */
   on?: TextPlacement;
 }
 
-const SVG_KEYS = ["scale", "width", "fillRule", "on"];
+const SVG_KEYS = ["scale", "width", "viewBox", "fillRule", "on"];
 
 type SvgPoint = [number, number];
 type SvgSegment =
