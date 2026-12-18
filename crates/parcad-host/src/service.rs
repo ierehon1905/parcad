@@ -439,7 +439,7 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
                     framed_on: has_references.then(|| framed_on.clone()),
                     references_out_of_view,
                     framing: has_references.then(|| parcad_evaluation::REFERENCE_FRAMING.to_string()),
-                    edge_on: if section.is_some() { None } else { edge_on(*view, bounds) },
+                    edge_on: if section.is_some() || regions { None } else { edge_on(*view, bounds) },
                     path: None,
                     url: None,
                     markdown: None,
@@ -462,7 +462,7 @@ fn edge_on(view: parcad_core::view::View, bounds: parcad_core::measure::Aabb) ->
     let mut by_size = [0, 1, 2];
     by_size.sort_by(|&a, &b| size[a].total_cmp(&size[b]));
     let [thin, middle, wide] = by_size;
-    if !(size[thin] <= FLAT_SHARE * size[middle]) {
+    if !(size[middle] > 0.0 && size[thin] <= FLAT_SHARE * size[middle]) {
         return None;
     }
     let (_, _, looking) = view.axes();
@@ -3372,6 +3372,8 @@ pub(crate) mod tests {
         let standing = parcad_core::measure::Aabb { min: V3 { x: 0.0, y: 0.0, z: 0.0 }, max: V3 { x: 60.0, y: 4.0, z: 90.0 } };
         assert_eq!(edge_on(View::Front, standing), None, "a plate standing up faces front");
         assert!(edge_on(View::Top, standing).unwrap().ends_with("`front` or `back` sees its face"));
+        let point = parcad_core::measure::Aabb { min: V3 { x: 1.0, y: 0.0, z: 0.0 }, max: V3 { x: 1.0, y: 0.0, z: 0.0 } };
+        assert_eq!(edge_on(View::Front, point), None, "nothing to see an edge of");
     }
 
     /// A file written over a failing verdict says so itself: three bench

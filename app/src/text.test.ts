@@ -360,6 +360,7 @@ describe("svgPath", () => {
   test("a viewBox that is not four numbers with a size is refused, naming its form", () => {
     expect(() => svgPath("M0 0 h1 v1 z", 1, { viewBox: [0, 0, 10] as never })).toThrow("[x, y, width, height]");
     expect(() => svgPath("M0 0 h1 v1 z", 1, { viewBox: [0, 0, 10, 0] })).toThrow("above zero");
+    expect(() => svgPath("M0 0 h1 v1 z", 1, { viewBox: [0, 0, 10, 10], on: { circle: 20 } })).toThrow("viewBox or on, not both");
   });
 
   test("an SVG file is refused, naming what to copy", () => {

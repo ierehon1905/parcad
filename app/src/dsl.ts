@@ -7526,6 +7526,9 @@ export function svgPath(d: string | string[], height: number, options: SvgOption
   const fillRule = options.fillRule ?? "nonzero";
   if (fillRule !== "nonzero" && fillRule !== "evenodd") throw new Error(`svgPath fillRule is "nonzero" or "evenodd"; got ${describeArgument(fillRule)}`);
   if (options.scale !== undefined && options.width !== undefined) throw new Error("svgPath takes scale or width, not both: width sets the scale");
+  if (options.viewBox !== undefined && options.on !== undefined) {
+    throw new Error("svgPath takes viewBox or on, not both: viewBox places a path where the drawing has it, on places it along a curve or surface. Drop viewBox and give the one path its own width");
+  }
 
   const subpaths = paths.flatMap((p) => parseSvgPath(p));
   if (!subpaths.length) throw new Error(`svgPath found no closed outline in ${call}; a path starts with M`);
