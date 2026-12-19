@@ -120,6 +120,11 @@ const VIEWER_URI: &str = "ui://parcad/viewer";
 const VIEWER_MIME: &str = "text/html;profile=mcp-app";
 /// The largest mesh `view_part` sends through a chat client.
 const VIEWER_MAX_TRIANGLES: usize = 300_000;
+/// Maximum serialized byte size of `open_project`'s inline viewer payload
+/// plus structured reply before omitting `_meta["parcad/viewer"]` so the
+/// viewer fetches via `view_part` instead. Leaves headroom under hosts that
+/// cap stored `CallToolResult` records at 1 MiB (e.g. Antigravity).
+const VIEWER_INLINE_MAX_BYTES: usize = 768 * 1024;
 
 /// The tool surface, with each title written once.
 ///
@@ -1985,7 +1990,7 @@ impl Parcad {
         name = "open_project",
         annotations(title = "Show a part to the user in 3D", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("open_project"),
-        description = "Opens a saved project for the user to see: in the parcad app or the ParCAD web page, in every open window, and in a chat client that renders MCP Apps (claude.ai, the Claude apps, ChatGPT) as a 3D view beside the reply that the user can turn. A hosted parcad has no window; there the chat view is where the part appears. Takes a path from list_projects. A part that has only been built has no path until save_project writes it under a name of its own; the part that was open stays as it was. Reply fields: `shown_in_chat` is true when the reply included the part for the chat to draw, and absent when the client draws nothing or the part did not build. `viewers` lists each window with the revision it showed and whether it built; one with no report for 30 seconds is `stale`, and one silent for 300 seconds is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. get_session says which part is open; set_script changes that part only. The reply waits up to `wait_s` for a window to report."
+        description = "Opens a saved project for the user to see: in the parcad app or the ParCAD web page, in every open window, and in a chat client that renders MCP Apps as a 3D view beside the reply that the user can turn. A hosted parcad has no window; there the chat view is where the part appears. Takes a path from list_projects. A part that has only been built has no path until save_project writes it under a name of its own; the part that was open stays as it was. Reply fields: `shown_in_chat` is true when the reply included the part inline for the chat to draw, and absent when the client draws nothing, the part did not build, or the mesh exceeded the inline size limit. `viewers` lists each window with the revision it showed and whether it built; one with no report for 30 seconds is `stale`, and one silent for 300 seconds is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. get_session says which part is open; set_script changes that part only. The reply waits up to `wait_s` for a window to report."
     )]
     async fn open_project(
         &self,
@@ -2006,9 +2011,18 @@ impl Parcad {
             Ok(mesh) => mesh,
             Err(refused) => serde_json::json!({ "error": refused.message }),
         });
-        let carried = viewer.as_ref().is_some_and(|viewer| viewer.get("error").is_none());
-        let reply = serde_json::to_value(OnScreen { shown_in_chat: carried, ..shown })
+        let mut reply = serde_json::to_value(OnScreen { shown_in_chat: true, ..shown })
             .map_err(|e| ErrorData::internal_error(format!("serialising the session: {e}"), None))?;
+        let viewer = viewer.filter(|viewer| {
+            // Errors are tiny and must always reach the viewer inline.
+            viewer.get("error").is_some() || inline_viewer_fits(&reply, viewer)
+        });
+        let carried = viewer.as_ref().is_some_and(|viewer| viewer.get("error").is_none());
+        if !carried {
+            if let Some(obj) = reply.as_object_mut() {
+                obj.remove("shown_in_chat");
+            }
+        }
         Ok(rmcp::model::CallToolResult::structured(reply)
             .with_meta(viewer.map(|viewer| rmcp::model::MetaObject(meta(serde_json::json!({ VIEWER_META: viewer }))))))
     }
@@ -3328,6 +3342,45 @@ const VIEWER_ZSTD_LEVEL: i32 = 3;
 /// Speed 4 measured smallest on every mesh `draco-core` was tried on.
 const VIEWER_DRACO_SPEED: i32 = 4;
 const VIEWER_FORMAT: &str = "parcad-mesh/2";
+/// Zero-allocation byte counter for serialized JSON sizing.
+struct ByteCount(usize);
+
+impl std::io::Write for ByteCount {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_byte_len(value: &serde_json::Value) -> usize {
+    let mut counter = ByteCount(0);
+    if serde_json::to_writer(&mut counter, value).is_ok() {
+        counter.0
+    } else {
+        usize::MAX
+    }
+}
+
+/// Whether `reply` and `_meta[VIEWER_META]` fit inside the inline budget.
+/// `CallToolResult::structured` also sends `reply` JSON-encoded inside
+/// `content[0].text`, so measure both the object and its escaped string copy
+/// plus envelope headroom without allocating temporary buffers.
+fn inline_viewer_fits(reply: &serde_json::Value, viewer: &serde_json::Value) -> bool {
+    let reply_bytes = json_byte_len(reply);
+    let viewer_bytes = json_byte_len(viewer);
+    let escaped_text_bytes = serde_json::to_string(reply)
+        .ok()
+        .map_or(usize::MAX, |text| json_byte_len(&serde_json::Value::String(text)));
+    reply_bytes
+        .saturating_add(escaped_text_bytes)
+        .saturating_add(viewer_bytes)
+        .saturating_add(256)
+        <= VIEWER_INLINE_MAX_BYTES
+}
+
 /// Where open_project's reply carries the packed part, or `{ error }`, to the
 /// viewer: `_meta` reaches the page and not the model, and a host that does
 /// not proxy the page's own tool calls (Claude's Code tab) still draws it.
@@ -4271,6 +4324,37 @@ mod tests {
         assert!(view["properties"].get("project").is_some(), "the viewer names the project, not the text");
         assert_eq!(meta_of("view_part")["ui"]["visibility"], serde_json::json!(["app"]));
         assert!(meta_of("read_docs").is_null());
+    }
+
+    #[test]
+    fn inline_viewer_fits_respects_budget_and_counts_escaped_reply() {
+        let reply = serde_json::json!({ "name": "planter", "shown_in_chat": true });
+        let small = serde_json::json!({
+            "format": VIEWER_FORMAT,
+            "header": "h",
+            "draco": "a".repeat(1024),
+            "script_sha256": "0123456789ab",
+        });
+        assert!(inline_viewer_fits(&reply, &small));
+
+        // Exact boundary: calculate overhead with an empty `draco` string.
+        let base_viewer = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "" });
+        let reply_bytes = json_byte_len(&reply);
+        let escaped_bytes = json_byte_len(&serde_json::Value::String(serde_json::to_string(&reply).unwrap()));
+        let base_bytes = json_byte_len(&base_viewer);
+        let exact_pad = VIEWER_INLINE_MAX_BYTES - reply_bytes - escaped_bytes - base_bytes - 256;
+        let at_limit = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "a".repeat(exact_pad) });
+        let over_limit = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "a".repeat(exact_pad + 1) });
+        assert!(inline_viewer_fits(&reply, &at_limit));
+        assert!(!inline_viewer_fits(&reply, &over_limit));
+
+        // Escaped quotes/newlines inside `script` expand when placed in `content[0].text`.
+        let noisy_reply = serde_json::json!({
+            "name": "big",
+            "shown_in_chat": true,
+            "script": "\"\n".repeat(VIEWER_INLINE_MAX_BYTES / 6),
+        });
+        assert!(!inline_viewer_fits(&noisy_reply, &small));
     }
 
     /// Every triangle and vertex survives, each vertex keeps its face, and no
