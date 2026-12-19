@@ -692,6 +692,37 @@ mod tests {
     }
 
     #[test]
+    fn bodies_printed_together_are_two_or_more_printed_bodies_one_way_up() {
+        let doc = two_bodies(2);
+        fn bodies(doc: &mut Doc) -> &mut Vec<NamedBody> {
+            let Op::Bodies { bodies } = &mut doc.nodes[2].op else { unreachable!() };
+            bodies
+        }
+        let err = |doc: &Doc| doc.topo_order().unwrap_err().to_string();
+        let mut together = doc.clone();
+        for body in bodies(&mut together).iter_mut() {
+            body.printed_together = Some("tag".into());
+        }
+        together.topo_order().unwrap();
+
+        let mut alone = doc.clone();
+        bodies(&mut alone)[0].printed_together = Some("tag".into());
+        assert!(err(&alone).contains("prints only body"), "{}", err(&alone));
+
+        let mut turned = together.clone();
+        bodies(&mut turned)[1].printed_up = Some(V3::new(0.0, 0.0, -1.0));
+        assert!(err(&turned).contains("face different ways up"), "{}", err(&turned));
+        let mut both_turned = turned.clone();
+        bodies(&mut both_turned)[0].printed_up = Some(V3::new(0.0, 0.0, -1.0));
+        both_turned.topo_order().unwrap();
+
+        let mut reference = together.clone();
+        bodies(&mut reference)[1].reference = true;
+        assert!(err(&reference).contains("but is a reference"), "{}", err(&reference));
+
+    }
+
+    #[test]
     fn vertex_target_preserves_the_authored_corner_intent() {
         let op: Op = serde_json::from_str(
             r#"{"op":"fillet","child":0,"radius":2,"vertices":">X and >Y and >Z","expect":{"count":1}}"#,
@@ -1343,6 +1374,11 @@ pub struct NamedBody {
     /// never judged as a print. Written by `.bought()`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bought: Option<String>,
+    /// The object this body prints in with the other bodies naming it: a
+    /// keychain's colour layers, one 3MF object whose parts keep their
+    /// places. Absent is an object of its own. Written by `printedTogether()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed_together: Option<String>,
 }
 
 impl NamedBody {
@@ -3238,6 +3274,7 @@ impl Doc {
                     );
                 }
             }
+            Self::validate_printed_together(bodies)?;
             let mut seen = std::collections::HashSet::new();
             for body in bodies {
                 if body.name.trim().is_empty() {
@@ -3252,6 +3289,63 @@ impl Doc {
                         body.name
                     );
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Bodies printed together are printed: each object holds two or more of
+    /// them, and they share one way up, since the slicer lays the object down whole.
+    fn validate_printed_together(bodies: &[NamedBody]) -> anyhow::Result<()> {
+        let mut objects: Vec<(&str, Vec<&NamedBody>)> = Vec::new();
+        for body in bodies {
+            let Some(object) = body.printed_together.as_deref() else { continue };
+            if object.trim().is_empty() {
+                anyhow::bail!(
+                    "body {:?} prints together in an object with an empty name; name the object: \
+                     `return {{ keychain: printedTogether({{ base, logo }}) }}`",
+                    body.name
+                );
+            }
+            if body.reference || body.made.is_some() || body.bought.is_some() {
+                anyhow::bail!(
+                    "body {:?} prints together in {object:?} but is {}; only printed bodies go in \
+                     printedTogether, so return it beside the object",
+                    body.name,
+                    if body.reference { "a reference" } else if body.made.is_some() { "made another way" } else { "bought" }
+                );
+            }
+            match objects.iter_mut().find(|(name, _)| *name == object) {
+                Some((_, members)) => members.push(body),
+                None => objects.push((object, vec![body])),
+            }
+        }
+        for (object, members) in &objects {
+            if members.len() < 2 {
+                anyhow::bail!(
+                    "object {object:?} prints only body {:?}; printedTogether is for two or more \
+                     bodies printed as one object, so return a lone body by itself",
+                    members[0].name
+                );
+            }
+            let up = |b: &NamedBody| b.printed_up.unwrap_or(V3 { x: 0.0, y: 0.0, z: 1.0 });
+            if let Some(other) = members.iter().find(|b| {
+                let (a, b) = (up(members[0]), up(b));
+                (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs() > 1e-9
+            }) {
+                anyhow::bail!(
+                    "bodies {:?} and {:?} print together in {object:?} but face different ways up; \
+                     an object is laid on the bed whole, so give every body in it the same \
+                     .printedUp(), or none",
+                    members[0].name,
+                    other.name
+                );
+            }
+            if bodies.iter().any(|b| b.name == *object && b.printed_together.as_deref() != Some(*object)) {
+                anyhow::bail!(
+                    "object {object:?} has the name of a body outside it; name the object something \
+                     no body is called"
+                );
             }
         }
         Ok(())

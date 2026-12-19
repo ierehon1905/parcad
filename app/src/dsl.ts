@@ -1242,7 +1242,7 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
  * an anchor on whichever body has it; not enumerable, so they are never bodies.
  */
 function withBodyAnchors(part: string, object: Record<string, unknown>): void {
-  const bodies = () => Object.entries(object).filter((entry): entry is [string, Shape] => !PART_KEYS.includes(entry[0]) && entry[1] instanceof Shape);
+  const bodies = () => returnedBodies(object).flatMap(({ name, value }): [string, Shape][] => (value instanceof Shape ? [[name, value]] : []));
   const holding = (anchor: string) => bodies().filter(([, body]) => Shape.anchorNamesOf(body).includes(anchor));
   const anchor = (anchorName: string, ...rest: unknown[]): Frame => {
     if (rest.length > 0) {
@@ -9418,6 +9418,12 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     uses: (n) => n.op === "bodies" && Array.isArray(n.bodies) && n.bodies.some((b) => (b as GraphNode)?.printed_up !== undefined),
   },
   {
+    feature: "printed-together",
+    after: "0.0.59",
+    what: "bodies printed together as one object (printedTogether({ base, logo }))",
+    uses: (n) => n.op === "bodies" && Array.isArray(n.bodies) && n.bodies.some((b) => (b as GraphNode)?.printed_together !== undefined),
+  },
+  {
     feature: "body-process",
     after: "0.0.24",
     what: "bodies made another way or bought (.made(sheet(18)), .bought())",
@@ -10161,6 +10167,52 @@ function bodiesNamedBy(check: Record<string, unknown>): string[] {
 
 // The runners (engine.ts, tools/run.ts, script.rs) say the same thing when a
 // script returns neither; not exported, because every export is a name every part sees.
+/** @internal What `printedTogether` returns: bodies that go in the returned object under one object's name. */
+export class PrintedTogether {
+  constructor(readonly bodies: Record<string, Shape>) {}
+}
+
+/**
+ * Bodies that print as one object in several colours, such as a keychain's
+ * base and the colour layers on it: a 3MF gets one object whose parts keep
+ * their places, each in its body's `.material({ color })`.
+ *
+ * - Return it under the object's name: `return { keychain: printedTogether({ base, logo }), lid }`;
+ *   the bodies inside keep their own names for checks.
+ * - Two or more printed bodies; a `.reference()`, `.made()` or `.bought()` body stays outside.
+ * - Without it each body is an object of its own, which a slicer lays on the
+ *   bed apart: right for a lid printed beside its box, wrong for colours
+ *   stacked on a base.
+ *
+ * @example
+ *     const base = box(40, 20, 3).at(0, 0, 1.5).material({ color: "#202020" });
+ *     const stripe = box(30, 4, 0.6).at(0, 0, 3.3).material({ color: "#3cb043" });
+ *     return { tag: printedTogether({ base, stripe }) };
+ */
+export function printedTogether(bodies: Record<string, Shape>): PrintedTogether {
+  if (!isObject(bodies) || bodies instanceof Shape) {
+    throw new Error(`printedTogether takes the bodies as an object naming each, as printedTogether({ base, logo }); got ${describeArgument(bodies)}`);
+  }
+  const entries = Object.entries(bodies);
+  const notShape = entries.find(([, shape]) => !(shape instanceof Shape));
+  if (notShape) {
+    throw new Error(`printedTogether's body "${notShape[0]}" is not a shape (it is ${describe(notShape[1])}); every value in it must be one`);
+  }
+  if (entries.length < 2) {
+    throw new Error("printedTogether is for two or more bodies printed as one object; return a lone body by itself: return { base }");
+  }
+  return new PrintedTogether(bodies);
+}
+
+/** A returned object's bodies by name, those inside a `printedTogether` one by one with the object they print in. */
+function returnedBodies(object: Record<string, unknown>): { name: string; value: unknown; object?: string }[] {
+  return Object.entries(object)
+    .filter(([name]) => !PART_KEYS.includes(name))
+    .flatMap(([name, value]) =>
+      value instanceof PrintedTogether ? Object.entries(value.bodies).map(([inner, shape]) => ({ name: inner, value: shape as unknown, object: name })) : [{ name, value }],
+    );
+}
+
 const RETURN_HINT =
   "the script must return a shape, or an object of named shapes for a part in several bodies.\n" +
   "End it with something like:  return body.cut(hole)   or   return { base, lid }";
@@ -10260,7 +10312,7 @@ export function build(
     );
   }
   if (typeof root !== "object" || root === null) throw new Error(RETURN_HINT);
-  const entries = Object.entries(root).filter(([name]) => !PART_KEYS.includes(name));
+  const entries = returnedBodies(root);
   const checks = checksOf(root);
   if (entries.length === 0) {
     throw new Error(
@@ -10269,10 +10321,16 @@ export function build(
         : "the script returned checks and no bodies; name each body beside them: return { base, lid, checks }",
     );
   }
-  const bodies = entries.map(([name, shape]) => {
+  const objectOf = new Map<string, string | undefined>();
+  const bodies = entries.map(({ name, value: shape, object }) => {
+    if (objectOf.has(name)) {
+      const inside = object ?? objectOf.get(name);
+      throw new Error(`two bodies are both named "${name}"${inside ? `, one inside printedTogether "${inside}"` : ""}; give each body its own name`);
+    }
+    objectOf.set(name, object);
     if (!(shape instanceof Shape)) {
       throw new Error(
-        `body "${name}" is not a shape (it is ${describe(shape)}); every value in the returned object must be one`,
+        `body "${name}" is not a shape (it is ${describe(shape)}); every value in the returned object must be one, or a printedTogether({ … })`,
       );
     }
     if (!name.trim()) throw new Error("a body has an empty name; name each body: return { base, lid }");
@@ -10280,6 +10338,10 @@ export function build(
       throw new Error(
         `body "${name}" is a reference and has a print orientation; a reference is never printed, so leave .printedUp() off it`,
       );
+    }
+    if (object && (shape.referenceBody || shape.madeProcess || shape.boughtName)) {
+      const what = shape.referenceBody ? "a reference" : shape.madeProcess ? "made another way" : "bought";
+      throw new Error(`body "${name}" prints together in "${object}" but is ${what}; only printed bodies go in printedTogether, so return it beside the object`);
     }
     const marks = [shape.referenceBody && ".reference()", shape.madeProcess && ".made()", shape.boughtName && ".bought()"].filter(Boolean);
     if (marks.length > 1) {
@@ -10300,6 +10362,7 @@ export function build(
       ...(shape.printedUpDirection && { printed_up: { x: shape.printedUpDirection[0], y: shape.printedUpDirection[1], z: shape.printedUpDirection[2] } }),
       ...(made && { made: { kind: made.kind, thickness_mm: made.thickness, ...(made.material !== undefined && { material: made.material }) } }),
       ...(shape.boughtName && { bought: shape.boughtName }),
+      ...(object && { printed_together: object }),
     };
   });
   if (bodies.every((body) => body.reference)) {
@@ -10331,7 +10394,7 @@ export function build(
         'mechanism: { lever: { turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] } } } (read_docs dsl, Mechanism)',
     );
   }
-  const anchors = bodies.flatMap((body, index) => Shape.graphAnchors(entries[index][1] as Shape, body.name));
+  const anchors = bodies.flatMap((body, index) => Shape.graphAnchors(entries[index].value as Shape, body.name));
   return stamped({ units: "mm", root: rootId, nodes, ...(judged && { checks: judged }), ...(mechanism && { mechanism }), ...(anchors.length && { anchors }) });
 }
 

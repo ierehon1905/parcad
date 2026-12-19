@@ -1168,6 +1168,10 @@ mod tests {
                 "return box(20, 20, 8).at(0, 0, 4).cut(cylinder(3.25, 3.5).at(0, 0, 1.75), cylinder(1.7, 10).at(0, 0, 4).tag(\"bolt\")).bridgeHoles({ on: \"bolt\" });".to_owned(),
             ),
             ("anchors", "const b = box(10, 10, 10); return b.anchor(\"top\", b.face(\"+z\"));".to_owned()),
+            (
+                "printed-together",
+                "return { keychain: printedTogether({ base: box(20, 20, 2), logo: box(8, 8, 1).at(0, 0, 1.5) }) };".to_owned(),
+            ),
         ];
         let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
         assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

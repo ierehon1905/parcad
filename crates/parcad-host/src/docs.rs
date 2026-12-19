@@ -994,7 +994,7 @@ mod tests {
     // treatment locator, the block a part runs in, the proof of which builtin
     // a script shadowed or which `checks:` it wrote as a label — named so that
     // no part would reach for them.
-    const NOT_IN_THE_LANGUAGE: [&str; 22] = [
+    const NOT_IN_THE_LANGUAGE: [&str; 23] = [
         "__parcadTreatmentSource",
         "__parcadPartBody",
         "__parcadShadowedBuiltins",
@@ -1021,6 +1021,9 @@ mod tests {
         "__parcadRunsAgain",
         "__parcadTakeHoles",
         "__parcadTakeVariants",
+        // What printedTogether returns, read by the graph builder; a script
+        // only ever passes it into the returned object.
+        "PrintedTogether",
     ];
 
     /// Members the classes carry for the editor rather than for a script.

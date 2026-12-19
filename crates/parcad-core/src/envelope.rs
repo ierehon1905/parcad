@@ -63,6 +63,7 @@ pub const FEATURES: &[&str] = &[
     "teardrop-holes-on",
     "bridge-holes-on",
     "anchors",
+    "printed-together",
 ];
 
 /// The version of parcad reading the graph.

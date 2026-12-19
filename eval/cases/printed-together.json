@@ -1,0 +1,68 @@
+{
+  "name": "printed-together",
+  "script": "eval/scripts/printed-together.js",
+  "why": "Bodies in one printedTogether are still bodies: each is built and measured alone, the base at 40 x 20 x 3 = 2400 mm³ and the stripe at 30 x 4 x 0.6 = 72 mm³, the part 40 x 20 x 3.6 and 2472 mm³, and the check that names the two by their own names passes. The graph carries the object's name on each body, so a host that cannot read it refuses the part rather than splitting the object; the 3MF it writes is held by threemf.rs's tests.",
+  "brep": {
+    "size": [
+      40.0,
+      20.0,
+      3.6
+    ],
+    "volume_mm3": 2472.0,
+    "area_mm2": 2240.8,
+    "triangles": 24,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 800.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 12,
+    "edges": 48,
+    "curves": 24,
+    "tangent_curves": 0,
+    "requires": [
+      "part-checks",
+      "printed-together"
+    ],
+    "named_bodies": {
+      "base": {
+        "size": [
+          40.0,
+          20.0,
+          3.0
+        ],
+        "volume_mm3": 2400.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "stripe": {
+        "size": [
+          30.0,
+          4.0,
+          0.6
+        ],
+        "volume_mm3": 72.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "base/stripe": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 120.0,
+        "contact_patches": 1
+      }
+    },
+    "checks": {
+      "passed": 1
+    }
+  }
+}
