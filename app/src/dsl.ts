@@ -7681,14 +7681,21 @@ export function svg(source: string, height: number, options: { width?: number; s
       minY: Math.min(...placed.map((p) => p[1])),
       maxY: Math.max(...placed.map((p) => p[1])),
     };
-    return { color: shape.color, solid: outlineSolid(contours, height, `${call} ${shape.element}`), bounds };
+    // An axis-aligned rectangle's bounds are the shape itself, so it covers whatever they hold.
+    const rectangle = subpaths.length === 1 && placed.length === 4 && subpaths[0].every((s) => s.kind === "line") &&
+      placed.every(([x, y]) => (Math.abs(x - bounds.minX) < 1e-9 || Math.abs(x - bounds.maxX) < 1e-9) && (Math.abs(y - bounds.minY) < 1e-9 || Math.abs(y - bounds.maxY) < 1e-9));
+    return { color: shape.color, solid: outlineSolid(contours, height, `${call} ${shape.element}`), bounds, rectangle };
   });
   const overlap = (a: { minX: number; maxX: number; minY: number; maxY: number }, b: typeof a) =>
     a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
+  const inside = (a: { minX: number; maxX: number; minY: number; maxY: number }, b: typeof a) =>
+    a.minX >= b.minX && a.maxX <= b.maxX && a.minY >= b.minY && a.maxY <= b.maxY;
   const layers: Record<string, Shape[]> = {};
   drawn.forEach((shape, i) => {
     if (!shape) return;
     const covering = drawn.slice(i + 1).filter((later): later is NonNullable<typeof later> => !!later && later.color !== shape.color && overlap(shape.bounds, later.bounds));
+    // A later rectangle over all of it leaves nothing, and a kernel told to keep nothing says so in its own words.
+    if (covering.some((later) => later.rectangle && inside(shape.bounds, later.bounds))) return;
     const shown = covering.length ? shape.solid.cut(...covering.map((later) => later.solid)) : shape.solid;
     (layers[shape.color] ??= []).push(shown);
   });

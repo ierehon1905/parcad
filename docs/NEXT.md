@@ -701,7 +701,9 @@ refused naming the editor's fix. Held by `eval/cases/svg-colour-layers.json`
 (a stretched circle, a mirrored polygon, a class colour, each volume in
 closed form) and `app/src/svg.test.ts`. Left: an SVG file beside part.js
 (the text is pasted into the script today), and the cost of hundreds of
-traced paths, each cut by every later one it overlaps.
+traced paths, each cut by every later one it overlaps. A shape wholly under a
+later rectangle is dropped before the cut; one wholly under any other shape
+still reaches the kernel as an empty cut and fails in the kernel's words.
 
 ### Holes sized for the printer (2026-12-15, landed)
 

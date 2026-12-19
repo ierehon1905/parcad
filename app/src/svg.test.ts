@@ -86,6 +86,16 @@ describe("svg()", () => {
     expect(doc.nodes.filter((n) => n.op === "difference")).toHaveLength(1);
   });
 
+  test("a shape a later rectangle covers whole leaves no layer, rather than an empty cut", () => {
+    const covered = `<svg viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" fill="red"/><rect width="20" height="20" fill="blue"/></svg>`;
+    expect(Object.keys(svg(covered, 1))).toEqual(["#0000ff"]);
+  });
+
+  test("an attribute without quotes and a transform svg does not read are refused", () => {
+    expect(() => svg(`<svg viewBox="0 0 1 1"><rect width=1 height=1/></svg>`, 1)).toThrow("needs quotes");
+    expect(() => svg(`<svg viewBox="0 0 1 1"><rect width="1" height="1" transform="translate(1 0) perspective(3)"/></svg>`, 1)).toThrow("skewY only");
+  });
+
   test("one path's d, an empty drawing and a bad option are refused with the fix", () => {
     expect(() => svg("M0 0 L1 0 L0 1 Z", 1)).toThrow("for one path's d, use svgPath");
     expect(() => svg(`<svg viewBox="0 0 1 1"><rect width="1" height="1" fill="none"/></svg>`, 1)).toThrow("no filled shape");

@@ -76,12 +76,14 @@ function decode(text: string): string {
 function parseXml(source: string): Element {
   const root: Element = { name: "#document", attributes: {}, children: [], text: "", ordinal: 1 };
   const stack: Element[] = [root];
-  const tag = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<![^>]*>|<\?[\s\S]*?\?>|<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+  const tag = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<![^>]*>|<\?[\s\S]*?\?>|<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)|(<[^>]*>?)/g;
   const attribute = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   for (const match of source.matchAll(tag)) {
-    const [whole, cdata, closing, name, attrs, selfClosing, text] = match;
+    const [whole, cdata, closing, name, attrs, selfClosing, text, unread] = match;
     const top = stack[stack.length - 1];
-    if (cdata !== undefined) {
+    if (unread !== undefined) {
+      throw new Error(`svg could not read the tag ${JSON.stringify(unread.slice(0, 60))}; every attribute needs quotes, as fill="#202020"`);
+    } else if (cdata !== undefined) {
       top.text += cdata;
     } else if (text !== undefined) {
       top.text += decode(text);
@@ -171,8 +173,9 @@ function readTransform(value: string, where: string): Affine {
     else throw new Error(`${where} has transform ${JSON.stringify(whole)}, which takes other arguments`);
     m = multiply(m, t);
   }
-  if (value.replace(/[\s,]/g, "").length > 0 && read === 0) {
-    throw new Error(`${where} has transform ${JSON.stringify(value)}, which svg does not read`);
+  const left = value.replace(call, "").replace(/[\s,]/g, "");
+  if (left.length > 0 || (read === 0 && value.trim().length > 0)) {
+    throw new Error(`${where} has transform ${JSON.stringify(value)}, and svg reads matrix, translate, scale, rotate, skewX and skewY only`);
   }
   return m;
 }
