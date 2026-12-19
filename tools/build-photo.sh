@@ -38,9 +38,9 @@ esac
 
 if [ -z "${PARCAD_OSPRAY_DIR:-}" ]; then
   # Open Image Denoise's build turns its weights into C++ with Python.
-  for tool in cmake ninja python3 curl; do
+  for tool in cmake ninja python3 curl $([ "$(uname -s)" = Linux ] && echo patchelf); do
     command -v "$tool" >/dev/null ||
-      { echo "building OSPRay needs $tool: install it (apt install cmake ninja-build python3 curl; brew install cmake ninja)" >&2; exit 1; }
+      { echo "building OSPRay needs $tool: install it (apt install cmake ninja-build python3 curl patchelf; brew install cmake ninja)" >&2; exit 1; }
   done
   stamp=$(printf '%s %s %s' "$version" "$source_sha" "$options" | shasum -a 256 | cut -c1-12)
   root="$PWD/target/ospray"
@@ -93,6 +93,11 @@ install_into() {
   mkdir -p "$dir/ospray"
   [ "$(cd "$dir" && pwd)/parcad-photo" -ef "$built" ] || cp -f "$built" "$dir/parcad-photo"
   libraries | while read -r lib; do cp -fP "$lib" "$dir/ospray/"; done
+  # Linux looks a library's own dependencies up by its RUNPATH alone, never the binary's: OSPRay's
+  # denoiser found Open Image Denoise and not the core library beside it until each lib said $ORIGIN.
+  if [ "$(uname -s)" = Linux ]; then
+    find "$dir/ospray" -maxdepth 1 -type f -name 'lib*.so*' -exec patchelf --set-rpath '$ORIGIN' {} \;
+  fi
   [ -d "$PARCAD_OSPRAY_DIR/licenses" ] && { mkdir -p "$dir/licenses/ospray"; cp -f "$PARCAD_OSPRAY_DIR"/licenses/* "$dir/licenses/ospray/"; }
   echo "installed:        $dir/parcad-photo"
 }
