@@ -88,17 +88,25 @@ impl Material {
     }
 }
 
-/// Where the camera looks from: degrees round from the part's front (−Y,
-/// positive towards +X) and up from the bed.
+/// Where the camera looks from — degrees round from the part's front (−Y,
+/// positive towards +X) and up from the bed — and the lens: a focal length on
+/// a full-frame sensor, and an f-number for depth of field, which the part
+/// being real size in millimetres makes the real lens's.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct View {
     pub azimuth_deg: f32,
     pub elevation_deg: f32,
+    pub focal_length_mm: f32,
+    /// Absent: everything sharp.
+    pub f_number: Option<f32>,
 }
+
+/// A product lens: long enough not to distort, short enough to frame a desk part.
+pub const DEFAULT_FOCAL_LENGTH_MM: f32 = 75.0;
 
 impl Default for View {
     fn default() -> Self {
-        View { azimuth_deg: 35.0, elevation_deg: 22.0 }
+        View { azimuth_deg: 35.0, elevation_deg: 22.0, focal_length_mm: DEFAULT_FOCAL_LENGTH_MM, f_number: None }
     }
 }
 
@@ -191,6 +199,18 @@ impl Photo {
             return Err(PhotoError::Refused(format!(
                 "the camera's elevation is {MIN_ELEVATION_DEG}° to 89° above the bed, which is an opaque floor; {}° was asked for",
                 self.view.elevation_deg
+            )));
+        }
+        if !(12.0..=400.0).contains(&self.view.focal_length_mm) {
+            return Err(PhotoError::Refused(format!(
+                "the focal length is 12 to 400 mm on a full-frame sensor; {} mm was asked for",
+                self.view.focal_length_mm
+            )));
+        }
+        if self.view.f_number.is_some_and(|n| !(1.0..=64.0).contains(&n)) {
+            return Err(PhotoError::Refused(format!(
+                "the f-number is 1 to 64, or none for everything sharp; f/{} was asked for",
+                self.view.f_number.unwrap_or_default()
             )));
         }
         if self.bodies.iter().all(|b| b.indices.is_empty()) {

@@ -5,6 +5,9 @@ use crate::scene::{self, Bounds, Light, Principled};
 use crate::{Photo, Timings};
 use std::time::Instant;
 
+/// From this many samples a photo is a final one, denoised at the best quality.
+pub const FINAL_SAMPLES: u32 = 32;
+
 /// The finished picture, sRGB, rows from the top.
 pub struct Picture {
     pub width: u32,
@@ -58,6 +61,8 @@ pub fn render(photo: &Photo) -> Result<(Picture, Timings), String> {
         .vec3("position", view.position)
         .vec3("direction", view.direction)
         .vec3("up", view.up)
+        .float("apertureRadius", view.aperture_radius)
+        .float("focusDistance", view.focus_distance)
         .commit();
 
     let renderer = osp::renderer("pathtracer")?;
@@ -71,8 +76,10 @@ pub fn render(photo: &Photo) -> Result<(Picture, Timings), String> {
         .commit();
 
     let denoiser = osp::image_operation("denoiser")?;
-    // LOW looked the same as MEDIUM on the corpus parts and is the faster on the server; HIGH cost 4×.
-    denoiser.uint("quality", osp::DENOISER_QUALITY_LOW).commit();
+    // LOW looked the same as MEDIUM at 4 samples and is the faster on the server; a photo asked
+    // for at 32 or more is a final one, worth HIGH's 4×.
+    let quality = if photo.samples >= FINAL_SAMPLES { osp::DENOISER_QUALITY_HIGH } else { osp::DENOISER_QUALITY_LOW };
+    denoiser.uint("quality", quality).commit();
     let fb = osp::frame_buffer(photo.width, photo.height, osp::FB_RGBA32F, osp::FB_COLOR | osp::FB_ACCUM | osp::FB_ALBEDO | osp::FB_NORMAL)?;
     fb.object("imageOperation", osp::DATA, &osp::objects(&[&denoiser], osp::IMAGE_OPERATION)?).commit();
     let setup_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -176,3 +183,4 @@ pub fn png(picture: &Picture) -> Result<Vec<u8>, String> {
     writer.finish().map_err(|e| e.to_string())?;
     Ok(out)
 }
+

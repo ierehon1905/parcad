@@ -31,6 +31,7 @@ pub const FB_NORMAL: u32 = 1 << 4;
 pub const FB_ALBEDO: u32 = 1 << 5;
 pub const TEXTURE_RGB32F: u32 = 5;
 pub const DENOISER_QUALITY_LOW: u32 = 4;
+pub const DENOISER_QUALITY_HIGH: u32 = 6;
 const TASK_FINISHED: u32 = 100_000;
 
 extern "C" {
