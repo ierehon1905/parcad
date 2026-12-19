@@ -65,8 +65,9 @@ jobs:
           sudo apt-get update
           # WebKitGTK for the window; libclang for rquickjs's bindgen.
           # squashfs-tools reads the AppImage's file modes in "Collect the bundles".
+          # ninja for OSPRay's superbuild, which the photo renderer links.
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev patchelf libclang-dev squashfs-tools
+            librsvg2-dev patchelf libclang-dev squashfs-tools ninja-build
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -85,6 +86,15 @@ jobs:
       - name: Point the build at the cached install
         if: steps.occt.outputs.cache-hit == 'true'
         run: echo "PARCAD_OCCT_PREBUILT=$PWD/occt-prebuilt" >> "$GITHUB_ENV"
+
+      # OSPRay is built from source once per change to how it is built: the
+      # install is under target/ospray, named for the version and options.
+      - name: Restore the OSPRay install
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: target/ospray/install-*
+          key: ospray-${{ matrix.triple }}-${{ hashFiles('tools/build-photo.sh') }}
 
       - name: bun install
         run: cd app && bun install --frozen-lockfile
@@ -174,6 +184,11 @@ jobs:
           # Its own folder: this LICENSE and ParCAD's share a name.
           mkdir -p "$out/licenses/opencascade-rs"
           cp vendor/opencascade/LICENSE "$out/licenses/opencascade-rs/"
+          # The photo renderer and the OSPRay libraries it loads ride in the
+          # Linux archive alone: the hosted server is built from it.
+          if [ "$RUNNER_OS" = Linux ]; then
+            tools/build-photo.sh --into "$out"
+          fi
           if [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip "$out.zip" "$out" > /dev/null
           else
@@ -196,6 +211,12 @@ jobs:
             ./parcad$exe call evaluate_part --set script=@examples/bracket.js > reply.json
           jq '{volume_mm3, faces, watertight, backend}' reply.json
           jq -e '.backend == "brep" and .faces == 22 and .watertight and (.volume_mm3 - 55074.791 | fabs) < 30' reply.json > /dev/null
+          # The photo renderer loads OSPRay from the archive's ospray/, nowhere else.
+          if [ "$RUNNER_OS" = Linux ]; then
+            PARCAD_PROJECTS_DIR="$away/projects" PARCAD_HTTP_PORT=4390 \
+              ./parcad call photograph_part --set script=@examples/bracket.js --set width:=160 --set height:=90 --set samples:=1 > photo.json
+            jq -e '.width == 160 and (.bodies | length) == 1' photo.json > /dev/null
+          fi
 
       # The same files as the tarball plus the plugin's launcher, as an MCP
       # bundle: what Claude Desktop installs and what the MCP Registry lists. The

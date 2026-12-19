@@ -31,7 +31,7 @@ RUN set -eu; \
 
 # `docker build --build-arg PARCAD_SOURCE=local --build-context archive=<dir>`,
 # the directory being the unpacked archive: parcad, parcad-occt-worker,
-# examples/ and licenses/ at its top.
+# parcad-photo and ospray/, examples/ and licenses/ at its top.
 FROM scratch AS local
 COPY --from=archive / /opt/parcad
 
@@ -44,8 +44,9 @@ LABEL org.opencontainers.image.title="parcad" \
       org.opencontainers.image.source="https://github.com/ierehon1905/parcad" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
-# What ldd names for the two binaries beyond libc and libm: libgcc_s for both,
-# libstdc++ for the worker.
+# What ldd names for the binaries beyond libc and libm: libgcc_s for all,
+# libstdc++ for the worker and the photo renderer, whose OSPRay libraries sit in
+# /opt/parcad/ospray beside it, found through its rpath.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libstdc++6 libgcc-s1 ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
@@ -57,7 +58,8 @@ COPY --from=parcad /opt/parcad /opt/parcad
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/parcad-entrypoint
 RUN ln -s /opt/parcad/parcad /usr/local/bin/parcad \
  && mkdir /opt/parcad/no-seed \
- && test -x /opt/parcad/parcad -a -x /opt/parcad/parcad-occt-worker -a -d /opt/parcad/examples
+ && test -x /opt/parcad/parcad -a -x /opt/parcad/parcad-occt-worker -a -d /opt/parcad/examples \
+ && test -x /opt/parcad/parcad-photo -a -d /opt/parcad/ospray
 
 # The seed folder is named because a CLI looks for its examples in
 # ../Resources, a bundle's layout. Each account is seeded from it on its first

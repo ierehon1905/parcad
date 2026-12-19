@@ -119,6 +119,13 @@ say "  $status in ${took}s: $(jq -c '{error, backend, faces, volume_mm3, waterti
 [ "$status" = 200 ] || fail "evaluate_part is not 200"
 jq -e '.faces == 22 and ((.volume_mm3 - 55072.58) | fabs) < 30' <<<"$built" >/dev/null || fail "the bracket did not measure as recorded"
 
+say "-- POST /mcp tools/call photograph_part (small, one sample)"
+mcp tools/call "$(jq -cn --arg s "$bracket" '{name: "photograph_part", arguments: {script: $s, width: 320, height: 180, samples: 1}}')"
+photo=$(result <<<"$reply")
+say "  $status in ${took}s: $(jq -c '{error, url, width, height, seconds, bodies}' <<<"$photo")"
+[ "$status" = 200 ] || fail "photograph_part is not 200"
+jq -e '.width == 320 and (.url | type == "string")' <<<"$photo" >/dev/null || fail "the photo was not taken"
+
 say "-- POST /mcp tools/call export_part 3mf"
 mcp tools/call "$(jq -cn --arg s "$bracket" '{name: "export_part", arguments: {script: $s, format: "3mf", filename: "smoke-bracket.3mf"}}')"
 exported=$(result <<<"$reply")
