@@ -82,7 +82,7 @@ function CopyAddress() {
   const [copied, setCopied] = useState(false);
   return (
     <p className="mt-5 text-[13.5px] text-ink-dim">
-      Cursor, Codex and any MCP client:{" "}
+      Cursor, Codex, Antigravity and any MCP client:{" "}
       <button
         type="button"
         className="font-mono text-[12.5px] text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"

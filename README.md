@@ -197,6 +197,13 @@ download the parts you want to keep.
   codex mcp add parcad --url https://mcp.parcad.dev/mcp && codex mcp login parcad
   ```
 
+- **Antigravity:** install the plugin (server and skills) and sign in. The part
+  shows up in 3D right in the chat.
+
+  ```bash
+  agy plugin install https://github.com/ierehon1905/parcad/tree/main/packaging/antigravity-plugin
+  ```
+
 - **Cursor and other clients:** add a remote MCP server with the URL.
   The client opens the sign-in page itself.
 

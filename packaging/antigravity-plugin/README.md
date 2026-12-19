@@ -22,7 +22,8 @@ agy mcp add parcad https://mcp.parcad.dev/mcp
 ## What this plugin adds
 
 - **The ParCAD MCP server**, `https://mcp.parcad.dev/mcp`, the same server
-  ParCAD's Claude and ChatGPT apps use.
+  ParCAD's Claude and ChatGPT apps use. Opening a saved part draws it in 3D
+  right in the chat.
 - **Two skills.** `parcad` tells the agent to model parts with ParCAD's tools,
   read its docs first and quote measured numbers. `field-instrument` is an
   optional style for parts that look like a precise hand-held instrument.

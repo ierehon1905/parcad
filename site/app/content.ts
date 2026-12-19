@@ -33,7 +33,7 @@ export type GetItOption = { os: string; label: string; copy?: string; href?: str
 export const GET_IT: GetItOption[] = [
   { os: "ChatGPT · nothing to install", label: "Add ParCAD to ChatGPT", href: CHATGPT },
   { os: "Claude · nothing to install", label: "Add ParCAD to Claude", href: ADD_TO_CLAUDE },
-  { os: "Cursor, Codex, any MCP client", label: "mcp.parcad.dev/mcp", copy: HOSTED },
+  { os: "Cursor, Codex, Antigravity, any MCP client", label: "mcp.parcad.dev/mcp", copy: HOSTED },
   { os: "macOS · Linux", label: "brew install parcad", copy: "brew tap ierehon1905/parcad && brew install parcad" },
   { os: "Desktop app · Windows, macOS, Linux", label: "Download from Releases", href: RELEASES },
   { os: "Browser · no account", label: "Open ParCAD web", href: WEB },
@@ -45,6 +45,7 @@ export const CONNECT: { client: string; how: string; code?: string }[] = [
   { client: "Claude (web and desktop)", how: `Open ParCAD in Claude's plugin directory (${ADD_TO_CLAUDE}) and press Add. Under Connectors on the same page, connect it and sign in with GitHub or Google.` },
   { client: "Claude Code", how: "One line, then sign in when /mcp asks.", code: `claude mcp add --transport http parcad ${HOSTED}` },
   { client: "Codex", how: "Add it, then sign in.", code: `codex mcp add parcad --url ${HOSTED} && codex mcp login parcad` },
+  { client: "Antigravity", how: "Install the plugin (server and skills), then sign in with GitHub or Google. The part shows up in 3D right in the chat.", code: `agy plugin install ${GH}/tree/main/packaging/antigravity-plugin` },
   { client: "Cursor and other clients", how: "Add a remote MCP server with the URL. The client opens the sign-in page itself." },
 ];
 
@@ -301,7 +302,7 @@ export type AgentCard = { title: string; body: string; hue: Hue; cta: string; hr
 export const AGENT_CARDS: AgentCard[] = [
   {
     title: "One URL, nothing to install",
-    body: "Install ParCAD in ChatGPT or Claude, or add mcp.parcad.dev/mcp to Cursor, Codex or any MCP client, and sign in with GitHub or Google. In ChatGPT and Claude the part shows up in 3D right in the chat.",
+    body: "Install ParCAD in ChatGPT, Claude or Antigravity, or add mcp.parcad.dev/mcp to Cursor, Codex or any MCP client, and sign in with GitHub or Google. In ChatGPT, Claude and Antigravity the part shows up in 3D right in the chat.",
     hue: "accent",
     code: `claude mcp add --transport http parcad ${HOSTED}`,
     cta: "How to connect",
@@ -342,8 +343,8 @@ export const PLANS: Plan[] = [
     blurb: "Add one URL to your AI client and it can build parts. Nothing to install.",
     cta: { label: "Copy the URL", copy: HOSTED },
     features: [
-      "Claude, ChatGPT, Cursor, Codex or any MCP client",
-      "In ChatGPT and Claude, the part in 3D right in the chat",
+      "Claude, ChatGPT, Cursor, Codex, Antigravity or any MCP client",
+      "In ChatGPT, Claude and Antigravity, the part in 3D right in the chat",
       "Your parts in your own account",
       "Limits on builds and storage per account",
       "A part unused for 30 days is deleted, so download what you keep",
@@ -417,7 +418,7 @@ export const FAQS: Faq[] = [
   {
     q: "How do I connect ParCAD to Claude or ChatGPT?",
     a: [
-      `Press Add to ChatGPT or Add to Claude at the top of this page and sign in with GitHub or Google. Claude Code and Codex take one line, and any other client takes the address ${HOSTED}.`,
+      `Press Add to ChatGPT or Add to Claude at the top of this page and sign in with GitHub or Google. Claude Code, Codex and Antigravity take one line, and any other client takes the address ${HOSTED}.`,
       "Nothing to install. Your parts live in your own account.",
     ],
   },
@@ -454,7 +455,7 @@ export const FAQS: Faq[] = [
   {
     q: "Which agents can use it?",
     a: [
-      "Any MCP client. The hosted server works with Claude, ChatGPT, Cursor, Codex or anything that connects to a URL. On your own machine, parcad mcp works with Claude Code, Codex, Cursor, VS Code and Claude Desktop. Start the agent on read_docs, which returns the whole language in one call.",
+      "Any MCP client. The hosted server works with Claude, ChatGPT, Cursor, Codex, Antigravity or anything that connects to a URL. On your own machine, parcad mcp works with Claude Code, Codex, Cursor, VS Code and Claude Desktop. Start the agent on read_docs, which returns the whole language in one call.",
     ],
   },
   {

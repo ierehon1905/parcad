@@ -57,6 +57,6 @@ The marketplaces that list it are at the repository root:
   `https://mcp.parcad.dev/mcp`. It installs straight from this repository
   with `agy plugin install`; its marketplace lists only Google's plugins and
   partners', through Google's partner form. Check it with
-  `agy plugin validate --strict packaging/antigravity-plugin`.
+  `agy plugin validate packaging/antigravity-plugin`.
 - **MCP Registry**: listed from the release's `.mcpb` bundle, not from this
   plugin; `packaging/mcpb/README.md` says how.
