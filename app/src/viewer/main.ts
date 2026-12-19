@@ -10,14 +10,14 @@
  * client, which is all the iframe's default policy allows.
  */
 
-import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
+import { App, type McpUiDisplayMode } from "@modelcontextprotocol/ext-apps/app-with-deps";
 import { decompress } from "fzstd";
 
 import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
 import type { EvaluationSnapshot, Pending } from "../state";
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial, type FaceRun } from "../viewport";
-import { mountControls, showPart } from "./controls";
+import { mountControls, setDisplayMode, showPart } from "./controls";
 import { bodyColors, studio } from "./look";
 
 /** Defined by the Draco decoder script vite.viewer.config.ts loads ahead of this one. */
@@ -63,7 +63,6 @@ const loadingText = document.getElementById("loading-text")!;
 const spinner = document.getElementById("spinner")!;
 const viewport = new Viewport(document.getElementById("viewport")!, {}, true, studio());
 const palette = bodyColors();
-mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!);
 const draco = DracoDecoderModule({});
 /** What `view_part` builds from: the project opened, or a script when the reply carried one. */
 type Source = { project: string } | { script: string };
@@ -284,7 +283,33 @@ async function show(key: string, load: () => Promise<Packed | undefined>) {
   tell(`drew ${partName()} for the user: ${size} mm${volume}.`);
 }
 
-const app = new App({ name: "ParCAD viewer", version: __PARCAD_VERSION__ });
+const SUPPORTED_DISPLAY_MODES: McpUiDisplayMode[] = ["inline", "fullscreen"];
+function isDisplayMode(value: unknown): value is McpUiDisplayMode {
+  return value === "inline" || value === "fullscreen" || value === "pip";
+}
+const app = new App({ name: "ParCAD viewer", version: __PARCAD_VERSION__ }, { availableDisplayModes: SUPPORTED_DISPLAY_MODES });
+let modeRequestSeq = 0;
+function syncDisplayMode() {
+  modeRequestSeq += 1;
+  const ctx = app.getHostContext();
+  const current = isDisplayMode(ctx?.displayMode) ? ctx.displayMode : undefined;
+  const available = ctx?.availableDisplayModes?.filter(isDisplayMode);
+  setDisplayMode(current, available);
+}
+mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, (mode) => {
+  const seq = ++modeRequestSeq;
+  app
+    .requestDisplayMode({ mode })
+    .then((result) => {
+      if (seq === modeRequestSeq && isDisplayMode(result.mode)) {
+        setDisplayMode(result.mode, undefined);
+      }
+    })
+    .catch((err: unknown) => {
+      console.warn("ParCAD viewer display-mode request failed:", err);
+    });
+});
+app.addEventListener("hostcontextchanged", syncDisplayMode);
 app.addEventListener("toolinput", (input) => {
   const name = input.arguments?.name;
   if (typeof name === "string") requested = name;
@@ -331,4 +356,7 @@ function replyText(content: { type: string; text?: string }[] | undefined): unkn
   return undefined;
 }
 progress("Waiting for the part…");
-app.connect().catch((e: unknown) => fail(`Could not reach the chat client: ${e}`));
+app
+  .connect()
+  .then(syncDisplayMode)
+  .catch((e: unknown) => fail(`Could not reach the chat client: ${e}`));
