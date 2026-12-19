@@ -1818,11 +1818,16 @@ pub fn printed_apart(doc: &Doc, fits: &[BodyFit]) -> Option<String> {
         (_, 0) => shown.join(", "),
         _ => format!("{} and {more} more", shown.join(", ")),
     };
-    let call = largest.iter().take(NAMED).copied().collect::<Vec<_>>().join(", ");
+    let object_of = |name: &str| declared.iter().find(|d| d.name == name).and_then(|d| d.printed_together.as_deref());
+    let existing = largest.iter().find_map(|n| object_of(n));
+    let how = match existing {
+        Some(object) => format!("add the others to printedTogether {object:?} beside the bodies already in it"),
+        None => format!("return them all in one {{ name: printedTogether({{ {} }}) }}", largest.join(", ")),
+    };
     Some(format!(
         "{names} touch and wear different colours, and a 3MF makes each its own object, which a slicer lays on \
-         the bed apart. If they print as one object in several colours, return them as \
-         {{ name: printedTogether({{ {call} }}) }}; a lid printed beside its box stays apart."
+         the bed apart. If they print as one object in several colours, {how}; a lid printed beside its box \
+         stays apart."
     ))
 }
 
