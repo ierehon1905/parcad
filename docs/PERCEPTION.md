@@ -2853,3 +2853,24 @@ stays as the guard that a flat part's face is looked at.
 
 **Not measured:** ChatGPT itself, where the failure was seen (developer mode
 behind `eval/field/as-the-edge.ts`, as §37 did).
+
+## 41. Colours of one print — a word the model finds, and a reply that names it
+
+A model making a four-colour keychain exported twelve objects and no colour,
+which a slicer lays on the bed apart. Since 2026-12-19 `printedTogether({ … })`
+gathers bodies into one 3MF object of coloured parts, and a reply whose
+bodies touch, differ in colour and are not gathered carries `printed_apart`,
+naming them and the call (`parcad_evaluation::printed_apart`).
+
+Measured 2026-12-19, `eval/field/a-keychain-in-two-colours.md`, Haiku 5.5,
+4 trials per arm: 4/4 SOUND thinking off, 3/4 with 8000; the LUCKY trial
+gathered its colours too and cited the docs' example as its source. All
+eight exported a 3MF of one object in two colours. Six found the word in
+read_docs before their first build; two built the colours apart first, read
+`printed_apart` in the reply, and gathered them in the next script. A first
+grading read 2/8: the case looked for the word in the export's arguments,
+and six trials saved the part and exported it by name, which carries no
+script.
+
+**Not measured:** ChatGPT, where the failure was seen; a part where the
+colours are not stacked on one base, such as an inlay cut flush.
