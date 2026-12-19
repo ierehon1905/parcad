@@ -8,8 +8,8 @@
   <!-- The part inside a chat client, built into one file by vite.viewer.config.ts
        and served by the MCP server as the resource ui://parcad/viewer. -->
   <!-- Sized by its content, not the frame: the client sizes the frame from what this page reports. -->
-  <body class="m-0 h-auto bg-bg text-ink font-sans">
-    <div class="relative h-[400px] w-full touch-none bg-stage">
+  <body class="group/root m-0 h-auto bg-bg text-ink font-sans data-[display-mode=fullscreen]:flex data-[display-mode=fullscreen]:h-screen data-[display-mode=fullscreen]:flex-col" data-display-mode="inline">
+    <div class="relative h-[400px] w-full touch-none bg-stage group-data-[display-mode=fullscreen]/root:h-auto group-data-[display-mode=fullscreen]/root:min-h-0 group-data-[display-mode=fullscreen]/root:flex-1">
       <div id="viewport" class="h-full w-full"></div>
       <!-- See-through and the view presets, drawn by controls.tsx once there is a part. -->
       <div id="on-view"></div>
