@@ -955,6 +955,7 @@ pub(crate) mod tests {
             holes_note: None,
             collisions: Vec::new(),
             materials: 0,
+            printed_apart: None,
             treatments: Vec::new(),
             uneven_finish: Vec::new(),
             unused_nodes: 0,
