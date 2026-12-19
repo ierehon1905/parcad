@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 pub const MAX_SIDE_PX: u32 = 2560;
 pub const MAX_SAMPLES: u32 = 64;
 pub const DEFAULT_SAMPLES: u32 = 4;
+/// Lower, the camera stands under the floor and photographs its underside.
+pub const MIN_ELEVATION_DEG: f32 = 2.0;
 
 /// Where the part stands and how it is lit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -185,9 +187,9 @@ impl Photo {
                 self.samples
             )));
         }
-        if !(-10.0..=89.0).contains(&self.view.elevation_deg) {
+        if !(MIN_ELEVATION_DEG..=89.0).contains(&self.view.elevation_deg) {
             return Err(PhotoError::Refused(format!(
-                "the camera's elevation is -10° to 89° above the bed; {}° was asked for",
+                "the camera's elevation is {MIN_ELEVATION_DEG}° to 89° above the bed, which is an opaque floor; {}° was asked for",
                 self.view.elevation_deg
             )));
         }
@@ -425,6 +427,13 @@ mod tests {
         let mut p = photo();
         p.bodies[0].indices[2] = 99;
         assert!(p.check().unwrap_err().to_string().contains("malformed"));
+    }
+
+    #[test]
+    fn a_camera_under_the_floor_is_refused() {
+        let mut p = photo();
+        p.view.elevation_deg = -5.0;
+        assert!(p.check().unwrap_err().to_string().contains("floor"));
     }
 
     #[test]

@@ -673,7 +673,7 @@ pub struct PhotographRequest {
     /// Degrees round from the part's front (−Y) towards +X; default 35.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub azimuth_deg: Option<f64>,
-    /// Degrees up from the bed, −10 to 89; default 22.
+    /// Degrees up from the bed, 2 to 89; default 22.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub elevation_deg: Option<f64>,
     /// Pixels; default 1280 × 720, at most 2560 a side.

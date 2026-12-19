@@ -1222,8 +1222,8 @@ export async function runPhoto() {
   const viewport = S.viewportRef.current;
   if (!graph || !viewport) return;
   const looking = viewport.lookingFrom();
-  // A camera below the floor would photograph the floor's underside.
-  const view = { azimuthDeg: looking.azimuthDeg, elevationDeg: Math.min(89, Math.max(-10, looking.elevationDeg)) };
+  // A camera below the floor would photograph the floor's underside (MIN_ELEVATION_DEG in parcad-photo).
+  const view = { azimuthDeg: looking.azimuthDeg, elevationDeg: Math.min(89, Math.max(2, looking.elevationDeg)) };
   const leaf = S.openPath.value?.split("/").pop()?.replace(/\.(parcad|js)$/, "") || "part";
   S.setStatus("taking a photo", "busy");
   try {
