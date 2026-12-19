@@ -106,6 +106,17 @@ repository does. Do not move code between it and the AGPL files.
 all MPL-2.0 on the same terms. No dependency of this project is GPL, AGPL or
 SSPL.
 
+## OSPRay, for photos — Apache-2.0
+
+The hosted server's photo renderer (`parcad-photo`, `crates/parcad-photo`) links
+[OSPRay](https://github.com/RenderKit/ospray) 3.2 and ships the libraries it
+loads beside it in `ospray/`: OSPRay, Embree, Open Image Denoise, Open VKL,
+rkcommon and oneTBB, each under the **Apache License 2.0**. `tools/build-photo.sh` builds
+them from their sources, unchanged, with OSPRay's own superbuild; Intel's
+prebuilt releases are not used, being under a different, binary licence. The
+Linux archive carries each project's licence in `licenses/ospray/`. No other
+build of ParCAD contains them.
+
 ## What this means for a binary you ship
 
 Building and running ParCAD for yourself is unencumbered. Redistributing a

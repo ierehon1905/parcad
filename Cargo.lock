@@ -3011,6 +3011,7 @@ dependencies = [
  "parcad-evaluation",
  "parcad-font",
  "parcad-occt",
+ "parcad-photo",
  "png 0.18.1",
  "ring",
  "rmcp",
@@ -3035,6 +3036,16 @@ dependencies = [
  "libc",
  "opencascade",
  "parcad-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "parcad-photo"
+version = "0.0.59"
+dependencies = [
+ "glam 0.30.10",
+ "png 0.18.1",
  "serde",
  "serde_json",
 ]

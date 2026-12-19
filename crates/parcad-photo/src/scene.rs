@@ -1,0 +1,463 @@
+//! What a photo looks like, as numbers: the surfaces, the stage each scene
+//! puts a part on, and the camera. Every value here was tuned by eye on parts
+//! from the corpus; docs/notes on the server render record which.
+
+use crate::{Body, Finish, Material, Scene, View};
+use glam::Vec3;
+
+/// OSPRay's principled material, the parameters this crate sets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Principled {
+    pub base_colour: Vec3,
+    pub metallic: f32,
+    pub roughness: f32,
+    pub specular: f32,
+    /// The principled default is 1, which gives a dielectric no reflection at all.
+    pub ior: f32,
+    /// Scaled by `specular` too: a clear body at the plastic's 0.5 lost half its light.
+    pub transmission: f32,
+    pub transmission_colour: Vec3,
+    pub transmission_depth: f32,
+    pub sheen: f32,
+    pub sheen_roughness: f32,
+    pub coat: f32,
+    pub emissive: Vec3,
+}
+
+impl Principled {
+    fn plastic(colour: Vec3, roughness: f32) -> Self {
+        Principled {
+            base_colour: colour,
+            metallic: 0.0,
+            roughness,
+            specular: 0.5,
+            ior: 1.5,
+            transmission: 0.0,
+            transmission_colour: Vec3::ONE,
+            transmission_depth: 1.0,
+            sheen: 0.0,
+            sheen_roughness: 0.2,
+            coat: 0.0,
+            emissive: Vec3::ZERO,
+        }
+    }
+
+    /// `specular` weighs the metal's reflection too: at the plastic's 0.5 every metal came out grey.
+    fn metal(colour: Vec3, roughness: f32) -> Self {
+        Principled { metallic: 1.0, specular: 1.0, ..Self::plastic(colour, roughness) }
+    }
+
+    pub fn transmissive(&self) -> bool {
+        self.transmission > 0.0
+    }
+}
+
+/// What a body is made of, as the renderer sets it. `radius` is half the
+/// part's diagonal: a clear body tints by how much of it light crosses.
+pub fn surface(finish: &Finish, scene: Scene, radius: f32) -> Principled {
+    if scene == Scene::Clay {
+        return Principled { specular: 0.3, ..Principled::plastic(Vec3::splat(0.65), 0.7) };
+    }
+    match *finish {
+        Finish::Preset { material, colour } => preset(material, Vec3::from(colour), radius),
+        Finish::Drawn { colour, roughness, metalness, opacity, emissive, clearcoat } => {
+            // glTF has no specular weight: its dielectric is ior 1.5 at full strength.
+            let mut s = Principled { specular: 1.0, ..Principled::plastic(Vec3::from(colour), roughness.clamp(0.0, 1.0)) };
+            s.metallic = metalness.clamp(0.0, 1.0);
+            s.coat = clearcoat.clamp(0.0, 1.0);
+            s.emissive = emissive.map(Vec3::from).unwrap_or(Vec3::ZERO);
+            if opacity < 1.0 {
+                // A see-through body is a window or a lens, not a cut-out: it refracts.
+                s.transmission = (1.0 - opacity).clamp(0.0, 1.0);
+                s.transmission_colour = tint(s.base_colour);
+                s.transmission_depth = radius;
+                s.specular = 1.0;
+                s.base_colour = Vec3::ONE;
+            }
+            s
+        }
+    }
+}
+
+/// A clear body's colour is what a thick piece of it looks like; light that
+/// crosses a thin wall is tinted far less (the square root, tuned by eye: the
+/// colour itself turned a blue planter black).
+fn tint(colour: Vec3) -> Vec3 {
+    colour.clamp(Vec3::ZERO, Vec3::ONE).powf(0.5)
+}
+
+fn preset(material: Material, colour: Vec3, radius: f32) -> Principled {
+    match material {
+        Material::Pla => Principled { specular: 0.6, ..Principled::plastic(colour, 0.45) },
+        Material::SilkPla => Principled { metallic: 0.55, ..Principled::plastic(colour, 0.25) },
+        Material::Petg => Principled { ior: 1.57, ..Principled::plastic(colour, 0.10) },
+        Material::ClearPetg => Principled {
+            base_colour: Vec3::ONE,
+            transmission: 1.0,
+            transmission_colour: tint(colour),
+            transmission_depth: radius,
+            ior: 1.57,
+            specular: 1.0,
+            ..Principled::plastic(Vec3::ONE, 0.04)
+        },
+        Material::Tpu => Principled { specular: 0.4, sheen: 0.4, sheen_roughness: 0.5, ..Principled::plastic(colour, 0.75) },
+        Material::Resin => Principled { ior: 1.52, ..Principled::plastic(colour, 0.22) },
+        Material::AnodisedAluminium => Principled::metal(colour, 0.32),
+        Material::MatteAnodised => Principled::metal(colour, 0.42),
+        Material::BlackAnodised => Principled::metal(Vec3::new(0.09, 0.09, 0.095), 0.38),
+        Material::BlastedAluminium => Principled::metal(Vec3::new(0.80, 0.81, 0.82), 0.62),
+        Material::SatinSteel => Principled::metal(Vec3::new(0.55, 0.56, 0.57), 0.36),
+        Material::Steel => Principled::metal(Vec3::new(0.56, 0.57, 0.58), 0.18),
+        Material::Brass => Principled::metal(Vec3::new(0.91, 0.72, 0.38), 0.22),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Bounds {
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+impl Bounds {
+    pub fn of(bodies: &[Body]) -> Option<Bounds> {
+        let mut points = bodies.iter().flat_map(|b| b.positions.chunks_exact(3)).map(|p| Vec3::new(p[0], p[1], p[2]));
+        let first = points.next()?;
+        Some(points.fold(Bounds { lo: first, hi: first }, |b, p| Bounds { lo: b.lo.min(p), hi: b.hi.max(p) }))
+    }
+
+    pub fn centre(&self) -> Vec3 {
+        (self.lo + self.hi) * 0.5
+    }
+
+    /// Half the diagonal, never zero: a flat part still has a size to light.
+    pub fn radius(&self) -> f32 {
+        ((self.hi - self.lo).length() * 0.5).max(1e-3)
+    }
+
+    fn corners(&self) -> impl Iterator<Item = Vec3> + '_ {
+        (0..8).map(move |k| {
+            Vec3::new(
+                if k & 1 == 0 { self.lo.x } else { self.hi.x },
+                if k & 2 == 0 { self.lo.y } else { self.hi.y },
+                if k & 4 == 0 { self.lo.z } else { self.hi.z },
+            )
+        })
+    }
+}
+
+/// A direction from the part, `azimuth` round from its front (−Y) towards +X,
+/// `elevation` up from the bed.
+pub fn from(azimuth_deg: f32, elevation_deg: f32) -> Vec3 {
+    let (a, e) = (azimuth_deg.to_radians(), elevation_deg.to_radians());
+    Vec3::new(a.sin() * e.cos(), -a.cos() * e.cos(), e.sin())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Light {
+    /// A one-sided rectangle, lit towards `edge1 × edge2`, unseen by the camera.
+    Quad { position: Vec3, edge1: Vec3, edge2: Vec3, radiance: f32 },
+    Ambient { intensity: f32 },
+    SunSky { towards_sun: Vec3, turbidity: f32, intensity: f32 },
+    /// [`environment`], seen only in reflections, turned so its azimuth 0 is
+    /// `facing`: the way from the part to the camera, level.
+    Environment { kind: Surroundings, strength: f32, facing: Vec3 },
+}
+
+/// A `w × h` soft box `dist` from `target` along `dir`, facing it.
+fn softbox(target: Vec3, dir: Vec3, dist: f32, w: f32, h: f32, radiance: f32) -> Light {
+    let toward = -dir.normalize();
+    let u = Vec3::Z.cross(toward).normalize();
+    let v = toward.cross(u);
+    let centre = target + dir.normalize() * dist;
+    Light::Quad { position: centre - u * (w / 2.0) - v * (h / 2.0), edge1: u * w, edge2: v * h, radiance }
+}
+
+pub struct Stage {
+    pub floor: Principled,
+    /// The colour of a camera ray that meets nothing.
+    pub background: Vec3,
+    pub lights: Vec<Light>,
+}
+
+pub fn stage(scene: Scene, bounds: &Bounds, view: View) -> Stage {
+    let facing = from(view.azimuth_deg, 0.0);
+    let c = bounds.centre();
+    let r = bounds.radius();
+    let d = r * 6.0;
+    let floor = |grey: Vec3, roughness: f32| Principled {
+        specular: if roughness < 0.5 { 0.5 } else { 0.2 },
+        ..Principled::plastic(grey, roughness)
+    };
+    match scene {
+        Scene::Studio => Stage {
+            floor: floor(Vec3::new(0.80, 0.80, 0.81), 0.9),
+            background: Vec3::new(0.78, 0.78, 0.79),
+            lights: vec![
+                softbox(c, from(-45.0, 50.0), d, r * 5.0, r * 5.0, 5.5),
+                softbox(c, from(70.0, 20.0), d, r * 6.0, r * 6.0, 1.4),
+                softbox(c, from(165.0, 35.0), d, r * 4.0, r * 2.0, 4.0),
+                Light::Environment { kind: Surroundings::Studio, strength: 0.25, facing },
+            ],
+        },
+        Scene::Clay => Stage {
+            floor: floor(Vec3::splat(0.62), 1.0),
+            background: Vec3::splat(0.60),
+            lights: vec![
+                softbox(c, from(-40.0, 55.0), d, r * 7.0, r * 7.0, 3.6),
+                softbox(c, from(80.0, 15.0), d, r * 7.0, r * 7.0, 0.6),
+                Light::Ambient { intensity: 0.18 },
+            ],
+        },
+        Scene::Dark => Stage {
+            floor: floor(Vec3::new(0.03, 0.03, 0.035), 0.6),
+            background: Vec3::new(0.010, 0.010, 0.012),
+            lights: vec![
+                softbox(c, from(-125.0, 32.0), r * 4.0, r * 0.5, r * 4.0, 40.0),
+                softbox(c, from(140.0, 32.0), r * 4.0, r * 0.5, r * 4.0, 40.0),
+                softbox(c, from(-35.0, 60.0), d, r * 4.0, r * 4.0, 4.5),
+                Light::Environment { kind: Surroundings::Dark, strength: 0.3, facing },
+            ],
+        },
+        Scene::Outdoor => Stage {
+            floor: floor(Vec3::new(0.58, 0.55, 0.50), 0.95),
+            background: Vec3::ZERO,
+            lights: vec![Light::SunSky { towards_sun: from(-60.0, 45.0), turbidity: 4.0, intensity: 0.045 }],
+        },
+    }
+}
+
+/// How many bounces a path may take: a clear body needs light to cross it.
+pub fn max_path_length(surfaces: &[Principled]) -> i32 {
+    if surfaces.iter().any(Principled::transmissive) {
+        10
+    } else {
+        4
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Camera {
+    pub position: Vec3,
+    pub direction: Vec3,
+    pub up: Vec3,
+    pub fovy_deg: f32,
+}
+
+/// About a 75 mm lens on full frame: long enough not to distort a product.
+pub const FOVY_DEG: f32 = 18.0;
+/// The share of the frame the part's box may fill, each way.
+const FILL: f32 = 0.80;
+
+/// Looks at the part's box from `view`, as close as keeps every corner inside
+/// [`FILL`] of the frame, and aimed so the box's picture is centred: in
+/// perspective its near corners loom, so its centre is not the picture's.
+pub fn camera(view: View, bounds: &Bounds, aspect: f32) -> Camera {
+    let back = from(view.azimuth_deg, view.elevation_deg);
+    let right = (-back).cross(Vec3::Z).normalize();
+    let up = right.cross(-back);
+    let tv = (FOVY_DEG.to_radians() / 2.0).tan();
+    let th = tv * aspect;
+    let mut aim = bounds.centre();
+    let mut dist = 0.0;
+    for _ in 0..4 {
+        dist = bounds
+            .corners()
+            .map(|p| {
+                let r = p - aim;
+                let depth = r.dot(back);
+                (depth + r.dot(right).abs() / (th * FILL)).max(depth + r.dot(up).abs() / (tv * FILL))
+            })
+            .fold(0.0, f32::max);
+        let eye = aim + back * dist;
+        let (mut lo, mut hi) = (glam::Vec2::splat(f32::MAX), glam::Vec2::splat(f32::MIN));
+        for p in bounds.corners() {
+            let r = p - eye;
+            let z = r.dot(-back);
+            let at = glam::Vec2::new(r.dot(right) / (z * th), r.dot(up) / (z * tv));
+            lo = lo.min(at);
+            hi = hi.max(at);
+        }
+        let off = (lo + hi) * 0.5;
+        aim += (right * off.x * th + up * off.y * tv) * dist;
+    }
+    Camera { position: aim + back * dist, direction: -back, up: Vec3::Z, fovy_deg: FOVY_DEG }
+}
+
+/// What a shiny surface reflects. In a studio a flat top seen from 22° up
+/// mirrors the room at 22° behind the part, so a big lit panel stands there,
+/// as a product photographer's scrim does; the dark set is black but for its
+/// strips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surroundings {
+    Studio,
+    Dark,
+}
+
+/// The surroundings as a lat/long map, azimuth 0 towards the camera. Row 0 is
+/// the nadir: that is where OSPRay puts it (measured, flipped it put the
+/// overhead box under the floor).
+pub fn environment(kind: Surroundings) -> (usize, usize, Vec<f32>) {
+    const W: usize = 512;
+    const H: usize = 256;
+    let mut texels = vec![0.0; W * H * 3];
+    for j in 0..H {
+        let elevation = (j as f32 + 0.5) * 180.0 / H as f32 - 90.0;
+        for i in 0..W {
+            let azimuth = (i as f32 + 0.5) * 360.0 / W as f32 - 180.0;
+            let near = |centre: f32, half: f32| ((azimuth - centre + 540.0).rem_euclid(360.0) - 180.0).abs() < half;
+            let between = |lo: f32, hi: f32| elevation > lo && elevation < hi;
+            let e = match kind {
+                Surroundings::Studio => {
+                    if between(62.0, 91.0) {
+                        4.0
+                    } else if between(6.0, 45.0) && near(180.0, 70.0) {
+                        2.6
+                    } else if between(20.0, 55.0) && near(-40.0, 18.0) {
+                        2.5
+                    } else if between(5.0, 55.0) && (near(110.0, 5.0) || near(-110.0, 5.0)) {
+                        3.0
+                    } else if elevation > 0.0 {
+                        0.30 + 0.40 * elevation.to_radians().sin()
+                    } else {
+                        0.12
+                    }
+                }
+                Surroundings::Dark => {
+                    if between(10.0, 50.0) && (near(125.0, 4.0) || near(-125.0, 4.0)) {
+                        6.0
+                    } else if between(15.0, 35.0) && near(180.0, 45.0) {
+                        1.5
+                    } else if between(70.0, 91.0) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+            };
+            texels[3 * (j * W + i)..3 * (j * W + i) + 3].fill(e);
+        }
+    }
+    (W, H, texels)
+}
+
+/// Khronos PBR Neutral: a base colour keeps its hue and saturation; only what
+/// nears white is compressed.
+pub fn pbr_neutral(c: Vec3) -> Vec3 {
+    const START: f32 = 0.8 - 0.04;
+    const DESATURATION: f32 = 0.15;
+    let x = c.min_element();
+    let offset = if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
+    let c = c - Vec3::splat(offset);
+    let peak = c.max_element();
+    if peak < START {
+        return c;
+    }
+    let d = 1.0 - START;
+    let new_peak = 1.0 - d * d / (peak + d - START);
+    let c = c * (new_peak / peak);
+    let g = 1.0 - 1.0 / (DESATURATION * (peak - new_peak) + 1.0);
+    c.lerp(Vec3::splat(new_peak), g)
+}
+
+pub fn srgb8(v: f32) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let v = if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (v * 255.0).round() as u8
+}
+
+/// `#rrggbb` (sRGB) as linear RGB.
+pub fn linear_from_hex(hex: &str) -> Option<[f32; 3]> {
+    let h = hex.strip_prefix('#')?;
+    if h.len() != 6 {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    let lin = |b: u8| {
+        let v = b as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Some([lin(byte(0)?), lin(byte(2)?), lin(byte(4)?)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds() -> Bounds {
+        Bounds { lo: Vec3::new(-22.0, -15.0, -4.0), hi: Vec3::new(82.0, 15.0, 4.0) }
+    }
+
+    #[test]
+    fn every_corner_of_the_box_is_inside_the_frame() {
+        let b = bounds();
+        for view in [View::default(), View { azimuth_deg: -120.0, elevation_deg: 60.0 }, View { azimuth_deg: 0.0, elevation_deg: 0.0 }] {
+            let cam = camera(view, &b, 16.0 / 9.0);
+            let fwd = cam.direction.normalize();
+            let right = fwd.cross(Vec3::Z).normalize();
+            let up = right.cross(fwd);
+            let tv = (cam.fovy_deg.to_radians() / 2.0).tan();
+            let mut widest: f32 = 0.0;
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for p in b.corners() {
+                let r = p - cam.position;
+                let z = r.dot(fwd);
+                assert!(z > 0.0, "a corner is behind the camera");
+                let x = r.dot(right) / z / (tv * 16.0 / 9.0);
+                let y = r.dot(up) / z / tv;
+                assert!(x.abs() <= FILL + 1e-3 && y.abs() <= FILL + 1e-3, "{view:?}: corner at ({x}, {y})");
+                widest = widest.max(x.abs()).max(y.abs());
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+            assert!(widest > FILL - 0.05, "{view:?}: the part fills only {widest} of the frame");
+            assert!((lo + hi).abs() < 0.02, "{view:?}: the picture is off centre, {lo} to {hi}");
+        }
+    }
+
+    #[test]
+    fn the_studio_is_lit_overhead_and_behind_the_part() {
+        let (w, h, t) = environment(Surroundings::Studio);
+        let at = |row: usize, col: usize| t[3 * (row * w + col)];
+        assert_eq!(at(h - 1, w / 2), 4.0, "the zenith is the soft box");
+        assert!(at(0, w / 2) < 0.2, "the nadir is dark");
+        let twenty_up = h / 2 + h * 20 / 180;
+        assert_eq!(at(twenty_up, 0), 2.6, "behind the part, opposite the camera, is the scrim");
+        assert!(at(twenty_up, w / 2) < 1.0, "behind the camera is not");
+    }
+
+    #[test]
+    fn the_tone_map_keeps_a_mid_colour_and_never_clips() {
+        let orange = Vec3::new(0.6, 0.2, 0.05);
+        assert!((pbr_neutral(orange) - orange).abs().max_element() < 0.05);
+        let bright = pbr_neutral(Vec3::splat(8.0));
+        assert!(bright.max_element() < 1.0 && bright.max_element() > 0.95);
+    }
+
+    #[test]
+    fn clay_greys_every_body_whatever_it_is_made_of() {
+        let brass = Finish::Preset { material: Material::Brass, colour: [1.0, 0.0, 0.0] };
+        assert_eq!(surface(&brass, Scene::Clay, 10.0).base_colour, Vec3::splat(0.65));
+        assert_eq!(surface(&brass, Scene::Studio, 10.0).metallic, 1.0);
+    }
+
+    #[test]
+    fn a_see_through_drawn_body_refracts() {
+        let glass = Finish::Drawn { colour: [0.2, 0.4, 0.9], roughness: 0.05, metalness: 0.0, opacity: 0.3, emissive: None, clearcoat: 0.0 };
+        let s = surface(&glass, Scene::Studio, 10.0);
+        assert!(s.transmissive());
+        assert_eq!(max_path_length(&[s]), 10);
+    }
+
+    #[test]
+    fn hex_reads_as_linear() {
+        let [r, g, b] = linear_from_hex("#ff8000").unwrap();
+        assert_eq!(r, 1.0);
+        assert!((g - 0.2159).abs() < 1e-3);
+        assert_eq!(b, 0.0);
+        assert!(linear_from_hex("ff8000").is_none());
+    }
+}

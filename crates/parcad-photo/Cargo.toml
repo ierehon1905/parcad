@@ -1,0 +1,24 @@
+[package]
+name = "parcad-photo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A built part path traced in a studio, in a child process"
+
+# The host half — describe a photo, start the renderer, read its PNG — links
+# nothing native. Only the renderer binary links OSPRay (Apache-2.0, a prebuilt
+# release), found through PARCAD_OSPRAY_DIR; tools/build-photo.sh fetches it.
+[features]
+default = []
+renderer = ["dep:png"]
+
+[[bin]]
+name = "parcad-photo"
+path = "src/bin/parcad-photo.rs"
+required-features = ["renderer"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+glam.workspace = true
+png = { version = "0.18", optional = true }
