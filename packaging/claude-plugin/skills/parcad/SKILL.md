@@ -16,7 +16,8 @@ raw mesh code instead.
    volume, what the part stands on — never the script's.
 4. A refusal names its fix. Change the script; do not work around the kernel.
 5. To show the user a part, `save_project` it and `open_project` it: the chat
-   draws it in 3D beside your reply. Give them `export_part`'s link for a file.
+   draws it in 3D beside your reply. Give them `export_part`'s link for a file, and
+   `photograph_part`'s for a photo to keep or share.
 
 If no `parcad` tools are available, ParCAD is not connected or not signed in.
 Ask the user to connect ParCAD and sign in with Google or GitHub.
