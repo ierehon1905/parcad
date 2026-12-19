@@ -98,7 +98,8 @@ SENTENCE_SPLIT_RE = re.compile(r"(?:\n\s*\n|(?<=[.!?;])\s+)")
 
 def read_utf8(path: pathlib.Path, errors: list[str], label: str) -> str | None:
     try:
-        return path.read_text(encoding="utf-8", newline="")
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            return handle.read()
     except (OSError, UnicodeDecodeError) as exc:
         errors.append(f"could not read {label}: {exc}")
         return None
@@ -382,7 +383,8 @@ def check_runtime_gated_tool_mentions(
         gated = local_gated if plugin == LOCAL_PLUGIN else hosted_gated
         for skill_file in sorted(skills_dir.rglob("SKILL.md")):
             try:
-                text = skill_file.read_text(encoding="utf-8", newline="")
+                with skill_file.open("r", encoding="utf-8", newline="") as handle:
+                    text = handle.read()
             except (OSError, UnicodeDecodeError) as exc:
                 warnings.append(f"could not read {skill_file.relative_to(REPO)}: {exc}")
                 continue
