@@ -3649,6 +3649,24 @@ Don't silence it by writing `Metadata/project_settings.config`. That is
 Bambu's undocumented project format, which `threemf.rs` stays out of on
 purpose, and a non-empty config is one Bambu goes on to load as settings.
 
+### How slicers read a 3MF's colours and objects
+
+Measured 2026-12-19 on three coloured bodies in one `printedTogether` and a
+lid beside them, from `export_part`:
+
+- **Bambu Studio 02.09.02.65** asks to "simplify colours", reads all four,
+  maps each to a filament slot, and loads two objects: the tag of three
+  parts in their places, and the lid.
+- **OrcaSlicer 2.5.4** loads the same two objects and a filament per colour,
+  but colours a whole object only: `bbs_3mf.cpp` keeps one colour per
+  `m:colorgroup`, the last, and sets an object's extruder from its `pid`, so
+  parts come in uncoloured. Hence a group per colour in `threemf.rs`; one
+  group of four gave every object the fourth.
+
+Both drop each build item to the bed alone, so stacked colours must be one
+object of parts. Per-part colour in Orca would need Bambu's
+`model_settings.config`, which `threemf.rs` stays out of (above).
+
 ## A smoothed three-edge corner is not even tangent
 
 `smooth()` is a fillet with a different cross-section, built inside

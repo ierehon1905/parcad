@@ -177,7 +177,8 @@ fn refuse_surfaces(s: &parcad_occt::Success, format: &str) -> Result<(), String>
 
 /// A part as 3MF, measured as [`stl`] is: the same welded triangles as
 /// [`stl`], with each named body its own object so a slicer can place it
-/// apart. A one-solid part is one object called `name`.
+/// apart, bodies in one `printedTogether` one object of several parts, each in
+/// its body's colour. A one-solid part is one object called `name`.
 pub fn three_mf(
     doc: &Doc,
     s: &parcad_occt::Success,
@@ -188,14 +189,44 @@ pub fn three_mf(
     refuse_surfaces(s, "3MF")?;
     let (report, tess) = measure_brep(doc, s)?;
     let bodies = parcad_occt::body_meshes(s);
-    let objects: Vec<(&str, &Tessellation)> = if bodies.is_empty() {
-        vec![(name, &tess)]
-    } else {
-        bodies.iter().map(|(name, mesh)| (name.as_str(), mesh)).collect()
-    };
+    let objects = file_objects(doc, name, &tess, &bodies);
     let bytes = parcad_core::threemf::write_3mf(&objects, description).map_err(|e| format!("writing 3MF: {e:#}"))?;
-    let measured = ExportMeasured::of(&report, s, body_reports(s), Some(report.mesh.resolution_mm), reused);
+    let mut measured = ExportMeasured::of(&report, s, body_reports(s), Some(report.mesh.resolution_mm), reused);
+    measured.printed_apart = printed_apart(doc, &measured.between_bodies);
     Ok((bytes, measured))
+}
+
+/// The 3MF's objects: each body alone, or gathered under the object its
+/// `printedTogether` names, in the order the script returned them.
+fn file_objects<'a>(
+    doc: &'a Doc,
+    name: &'a str,
+    whole: &'a Tessellation,
+    bodies: &'a [(String, Tessellation)],
+) -> Vec<parcad_core::threemf::Object<'a>> {
+    use parcad_core::threemf::{Object, Part};
+    let declared = doc.bodies().unwrap_or_default();
+    let materials = doc.body_materials();
+    let color_of = |body: &str| {
+        let at = declared.iter().position(|b| b.name == body)?;
+        materials.get(at).copied().flatten().and_then(|m| m.rgb())
+    };
+    if bodies.is_empty() {
+        return vec![Object { name, parts: vec![Part { name, mesh: whole, color: materials.first().copied().flatten().and_then(|m| m.rgb()) }] }];
+    }
+    let mut objects: Vec<Object<'a>> = Vec::new();
+    for (body, mesh) in bodies {
+        let together = declared.iter().find(|b| b.name == *body).and_then(|b| b.printed_together.as_deref());
+        let part = Part { name: body.as_str(), mesh, color: color_of(body) };
+        match together {
+            Some(object) => match objects.iter_mut().find(|o| o.name == object) {
+                Some(existing) => existing.parts.push(part),
+                None => objects.push(Object { name: object, parts: vec![part] }),
+            },
+            None => objects.push(Object { name: body.as_str(), parts: vec![part] }),
+        }
+    }
+    objects
 }
 
 /// Geometry in the layout three.js wants, plus the description of what it is.
@@ -661,6 +692,11 @@ pub struct EvaluationSnapshot {
     /// see them.
     #[serde(skip_serializing_if = "is_zero")]
     pub materials: usize,
+    /// Bodies that touch, wear different colours and are each an object of
+    /// their own, which a slicer lays on the bed apart: the sentence naming
+    /// them and `printedTogether`. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub printed_apart: Option<String>,
     /// Edge treatments the finished part actually depends on.
     pub treatments: Vec<Treatment>,
     /// Where a body's edge finish is not carried through: one of a set of
@@ -1356,6 +1392,7 @@ pub fn describe(
     } else {
         centroid
     };
+    let apart = printed_apart(doc, &between_bodies);
     EvaluationSnapshot {
         verdicts: Verdicts {
             form: FormReport::of(s.edge_finish),
@@ -1423,6 +1460,7 @@ pub fn describe(
         holes_note: None,
         collisions: s.collisions.iter().map(Collision::from).collect(),
         materials: authored_materials(doc),
+        printed_apart: apart,
         treatments: treatments(doc, &s.treatment_edges),
         uneven_finish: s.uneven_finish.iter().map(FinishFinding::of).collect(),
         unused_nodes: report.total_nodes.saturating_sub(report.live_nodes),
@@ -1701,6 +1739,10 @@ pub struct ExportMeasured {
     pub deflection_mm: Option<f64>,
     /// True when the file came from a build already made for this graph.
     pub reused_build: bool,
+    /// In a 3MF, bodies that touch, wear different colours and are each an
+    /// object of their own, as `evaluate_part`'s `printed_apart` says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub printed_apart: Option<String>,
 }
 
 impl ExportMeasured {
@@ -1732,8 +1774,56 @@ impl ExportMeasured {
             between_bodies,
             deflection_mm: deflection_mm.map(round_mm),
             reused_build,
+            printed_apart: None,
         }
     }
+}
+
+/// Bodies a slicer would lay on the bed apart though they look like colours
+/// of one print: they touch or overlap, wear different colours, and no one
+/// `printedTogether` holds both. A lid on its box touches too, so this names
+/// them and the word rather than gathering them.
+pub fn printed_apart(doc: &Doc, fits: &[BodyFit]) -> Option<String> {
+    let declared = doc.bodies()?;
+    let materials = doc.body_materials();
+    let look = |name: &str| {
+        let at = declared.iter().position(|b| b.name == name)?;
+        let body = &declared[at];
+        let printed = !body.reference && body.made.is_none() && body.bought.is_none();
+        let color = materials.get(at).copied().flatten().and_then(|m| m.rgb())?;
+        printed.then_some((color, body.printed_together.as_deref()))
+    };
+    let mut groups: Vec<Vec<&str>> = Vec::new();
+    for fit in fits.iter().filter(|f| f.verdict != "clear") {
+        let (Some((color_a, object_a)), Some((color_b, object_b))) = (look(&fit.a), look(&fit.b)) else { continue };
+        if color_a == color_b || (object_a.is_some() && object_a == object_b) {
+            continue;
+        }
+        let (a, b) = (fit.a.as_str(), fit.b.as_str());
+        let holding: Vec<usize> = groups.iter().enumerate().filter(|(_, g)| g.contains(&a) || g.contains(&b)).map(|(i, _)| i).collect();
+        let mut merged: Vec<&str> = vec![a, b];
+        for &i in holding.iter().rev() {
+            merged.extend(groups.remove(i));
+        }
+        merged.sort_by_key(|name| declared.iter().position(|d| d.name == *name));
+        merged.dedup();
+        groups.push(merged);
+    }
+    let largest = groups.into_iter().max_by_key(Vec::len)?;
+    const NAMED: usize = 6;
+    let shown: Vec<String> = largest.iter().take(NAMED).map(|n| format!("`{n}`")).collect();
+    let more = largest.len().saturating_sub(NAMED);
+    let names = match (shown.split_last(), more) {
+        (Some((last, rest)), 0) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        (_, 0) => shown.join(", "),
+        _ => format!("{} and {more} more", shown.join(", ")),
+    };
+    let call = largest.iter().take(NAMED).copied().collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "{names} touch and wear different colours, and a 3MF makes each its own object, which a slicer lays on \
+         the bed apart. If they print as one object in several colours, return them as \
+         {{ name: printedTogether({{ {call} }}) }}; a lid printed beside its box stays apart."
+    ))
 }
 
 /// Measure a B-rep result off its welded mesh, and hand back that surface.

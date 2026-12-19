@@ -22,51 +22,117 @@ const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 const RELATIONSHIPS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>"#;
 
-/// Write named meshes as one 3MF package, one object and one build item each.
+/// One object of the file: a body alone, or bodies printed together, which a
+/// slicer lays on the bed as one thing with their places kept.
+pub struct Object<'a> {
+    pub name: &'a str,
+    pub parts: Vec<Part<'a>>,
+}
+
+/// One body's mesh in an object, and the colour it prints in.
+pub struct Part<'a> {
+    pub name: &'a str,
+    pub mesh: &'a Tessellation,
+    /// sRGB, from the body's `.material({ color })`.
+    pub color: Option<[u8; 3]>,
+}
+
+/// The materials extension's namespace, for `m:colorgroup`: the one colour
+/// record both Bambu Studio and OrcaSlicer read from a file they did not write.
+/// OrcaSlicer 2.5.4 keeps one colour per group, the last, and colours a whole
+/// object by its group, so each colour is a group of its own.
+const MATERIALS: &str = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02";
+
+/// Write objects as one 3MF package, one build item each.
 ///
 /// Vertices keep the part's own coordinates, with no build transform, so the
-/// bodies arrive where the script put them relative to each other. Every
-/// triangle must use three distinct vertices — the spec rejects anything else,
-/// which [`Tessellation::weld`] already guarantees.
-/// `description` becomes the model's `Description`, one of the metadata names
-/// the core specification defines, which a slicer may show.
-pub fn write_3mf(objects: &[(&str, &Tessellation)], description: Option<&str>) -> Result<Vec<u8>> {
+/// bodies arrive where the script put them relative to each other. An object
+/// of several parts is a mesh object per part gathered by `<components>`,
+/// which slicers read as one object of several parts. Each colour is an
+/// `m:colorgroup` of its own, in order of first use, since Bambu Studio
+/// numbers filaments in that order. Every triangle must use three distinct vertices
+/// — the spec rejects anything else, which [`Tessellation::weld`] already
+/// guarantees. `description` becomes the model's `Description`, one of the
+/// metadata names the core specification defines, which a slicer may show.
+pub fn write_3mf(objects: &[Object], description: Option<&str>) -> Result<Vec<u8>> {
     if objects.is_empty() {
         bail!("a 3MF needs at least one object, and the part has no bodies");
+    }
+    let mut colors: Vec<[u8; 3]> = Vec::new();
+    for color in objects.iter().flat_map(|o| &o.parts).filter_map(|p| p.color) {
+        if !colors.contains(&color) {
+            colors.push(color);
+        }
     }
     let mut model = String::new();
     model.push_str(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <model unit=\"millimeter\" xml:lang=\"en-US\" \
-         xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n\
-         <metadata name=\"Application\">ParCAD</metadata>\n",
+         xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"",
     );
+    if !colors.is_empty() {
+        write!(model, " xmlns:m=\"{MATERIALS}\"")?;
+    }
+    model.push_str(">\n<metadata name=\"Application\">ParCAD</metadata>\n");
     if let Some(description) = description {
         writeln!(model, "<metadata name=\"Description\">{}</metadata>", escape(description))?;
     }
     model.push_str("<resources>\n");
-    for (i, (name, tess)) in objects.iter().enumerate() {
-        if tess.triangles.is_empty() {
-            bail!("body {name:?} has no triangles, and a 3MF object must have at least one");
+    for (i, [r, g, b]) in colors.iter().enumerate() {
+        writeln!(model, "<m:colorgroup id=\"{}\"><m:color color=\"#{r:02X}{g:02X}{b:02X}\"/></m:colorgroup>", i + 1)?;
+    }
+    let mut next_id = colors.len() + 1;
+    let mut build = Vec::new();
+    for object in objects {
+        if object.parts.is_empty() {
+            bail!("object {:?} has no bodies", object.name);
         }
-        if let Some(t) = tess.triangles.iter().find(|t| t[0] == t[1] || t[1] == t[2] || t[2] == t[0]) {
-            bail!("body {name:?} has a triangle with a repeated vertex {t:?}; weld the mesh before writing it");
+        let mut part_ids = Vec::new();
+        for part in &object.parts {
+            let tess = part.mesh;
+            let name = part.name;
+            if tess.triangles.is_empty() {
+                bail!("body {name:?} has no triangles, and a 3MF object must have at least one");
+            }
+            if let Some(t) = tess.triangles.iter().find(|t| t[0] == t[1] || t[1] == t[2] || t[2] == t[0]) {
+                bail!("body {name:?} has a triangle with a repeated vertex {t:?}; weld the mesh before writing it");
+            }
+            let id = next_id;
+            next_id += 1;
+            part_ids.push(id);
+            write!(model, "<object id=\"{id}\" type=\"model\" name=\"{}\"", escape(name))?;
+            if let Some(color) = part.color {
+                let group = colors.iter().position(|c| *c == color).expect("every colour has its group") + 1;
+                write!(model, " pid=\"{group}\" pindex=\"0\"")?;
+            }
+            // f32's Display is the shortest decimal that reads back to the same
+            // f32, so vertices welded together stay bit-identical in the file.
+            model.push_str("><mesh><vertices>");
+            for v in &tess.vertices {
+                write!(model, "<vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", v[0], v[1], v[2])?;
+            }
+            model.push_str("</vertices><triangles>");
+            for t in &tess.triangles {
+                write!(model, "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", t[0], t[1], t[2])?;
+            }
+            model.push_str("</triangles></mesh></object>\n");
         }
-        // f32's Display is the shortest decimal that reads back to the same
-        // f32, so vertices welded together stay bit-identical in the file.
-        write!(model, "<object id=\"{}\" type=\"model\" name=\"{}\"><mesh><vertices>", i + 1, escape(name))?;
-        for v in &tess.vertices {
-            write!(model, "<vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", v[0], v[1], v[2])?;
+        if let [only] = part_ids[..] {
+            build.push(only);
+            continue;
         }
-        model.push_str("</vertices><triangles>");
-        for t in &tess.triangles {
-            write!(model, "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", t[0], t[1], t[2])?;
+        let id = next_id;
+        next_id += 1;
+        write!(model, "<object id=\"{id}\" type=\"model\" name=\"{}\"><components>", escape(object.name))?;
+        for part in &part_ids {
+            write!(model, "<component objectid=\"{part}\"/>")?;
         }
-        model.push_str("</triangles></mesh></object>\n");
+        model.push_str("</components></object>\n");
+        build.push(id);
     }
     model.push_str("</resources>\n<build>");
-    for i in 0..objects.len() {
-        write!(model, "<item objectid=\"{}\"/>", i + 1)?;
+    for id in build {
+        write!(model, "<item objectid=\"{id}\"/>")?;
     }
     model.push_str("</build>\n</model>\n");
 
@@ -205,6 +271,10 @@ mod tests {
             .collect()
     }
 
+    fn alone<'a>(name: &'a str, mesh: &'a Tessellation) -> Object<'a> {
+        Object { name, parts: vec![Part { name, mesh, color: None }] }
+    }
+
     fn attr(tag: &str, name: &str) -> String {
         let tag = format!(" {tag}");
         let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
@@ -214,7 +284,7 @@ mod tests {
     #[test]
     fn two_bodies_read_back_as_two_named_objects_with_their_own_volume() {
         let (left, right) = (cube(10.0, -20.0), cube(4.0, 20.0));
-        let bytes = write_3mf(&[("base & <lid>", &left), ("lid", &right)], None).unwrap();
+        let bytes = write_3mf(&[alone("base & <lid>", &left), alone("lid", &right)], None).unwrap();
 
         let entries = unzip(&bytes);
         let names: Vec<_> = entries.iter().map(|(n, _)| n.as_str()).collect();
@@ -249,16 +319,52 @@ mod tests {
     #[test]
     fn the_same_meshes_write_the_same_bytes() {
         let a = cube(3.0, 0.0);
-        assert_eq!(write_3mf(&[("a", &a)], None).unwrap(), write_3mf(&[("a", &a)], None).unwrap());
-        let described = write_3mf(&[("a", &a)], Some("written over <checks> & a reason")).unwrap();
-        assert_ne!(described, write_3mf(&[("a", &a)], None).unwrap(), "the description is in the package");
+        assert_eq!(write_3mf(&[alone("a", &a)], None).unwrap(), write_3mf(&[alone("a", &a)], None).unwrap());
+        let described = write_3mf(&[alone("a", &a)], Some("written over <checks> & a reason")).unwrap();
+        assert_ne!(described, write_3mf(&[alone("a", &a)], None).unwrap(), "the description is in the package");
+    }
+
+    /// A keychain's base and its stripe print as one object, a lid as another;
+    /// each part names its colour, and two parts of one colour share it.
+    #[test]
+    fn bodies_printed_together_are_one_object_of_coloured_parts() {
+        let (base, stripe, logo, lid) = (cube(10.0, 0.0), cube(2.0, 0.0), cube(1.0, 3.0), cube(4.0, 20.0));
+        let black = Some([0x20, 0x20, 0x20]);
+        let green = Some([0x3c, 0xb0, 0x43]);
+        let tag = Object {
+            name: "tag",
+            parts: vec![
+                Part { name: "base", mesh: &base, color: black },
+                Part { name: "stripe", mesh: &stripe, color: green },
+                Part { name: "logo", mesh: &logo, color: green },
+            ],
+        };
+        let bytes = write_3mf(&[tag, alone("lid", &lid)], None).unwrap();
+        let model = String::from_utf8(unzip(&bytes)[2].1.clone()).unwrap();
+
+        assert!(model.contains(&format!("xmlns:m=\"{MATERIALS}\"")));
+        assert!(model.contains("<m:colorgroup id=\"1\"><m:color color=\"#202020\"/></m:colorgroup>\n<m:colorgroup id=\"2\"><m:color color=\"#3CB043\"/></m:colorgroup>"), "{model}");
+        let objects: Vec<&str> = model.split("<object ").skip(1).collect();
+        let names: Vec<String> = objects.iter().map(|o| attr(o, "name")).collect();
+        assert_eq!(names, ["base", "stripe", "logo", "tag", "lid"]);
+        assert_eq!([attr(objects[0], "pid"), attr(objects[1], "pid"), attr(objects[2], "pid")], ["1", "2", "2"]);
+        assert!(!objects[4].contains("pid="), "a body with no colour names none");
+        assert!(objects[3].contains("<components><component objectid=\"3\"/><component objectid=\"4\"/><component objectid=\"5\"/></components>"));
+        assert!(model.contains("<build><item objectid=\"6\"/><item objectid=\"7\"/></build>"), "the parts are reached through their object only");
+    }
+
+    #[test]
+    fn a_file_with_no_colour_names_no_materials_extension() {
+        let a = cube(3.0, 0.0);
+        let model = String::from_utf8(unzip(&write_3mf(&[alone("a", &a)], None).unwrap())[2].1.clone()).unwrap();
+        assert!(!model.contains("xmlns:m=") && !model.contains("colorgroup"));
     }
 
     #[test]
     fn a_collapsed_triangle_is_refused_by_name() {
         let mut a = cube(3.0, 0.0);
         a.triangles[0] = [1, 1, 2];
-        let err = write_3mf(&[("peg", &a)], None).unwrap_err().to_string();
+        let err = write_3mf(&[alone("peg", &a)], None).unwrap_err().to_string();
         assert!(err.contains("\"peg\"") && err.contains("weld"), "{err}");
     }
 }
