@@ -662,23 +662,26 @@ drawing's viewBox, so paths traced from one picture line up as drawn; the run
 line opens "3 builds in a row were refused, and building still works"
 (docs/PERCEPTION.md §37).
 
+**Landed 2026-12-19:** `printedTogether({ base, logo })` under an object's
+name in the returned object (`NamedBody::printed_together`, feature
+`printed-together`); the 3MF writes such bodies as one object of parts and
+every body's `.material({ color })` as an `m:colorgroup` of its own
+(`threemf.rs`); bodies that touch, differ in
+colour and are not gathered get `printed_apart` in evaluate_part's and
+export_part's replies, naming them and the call. Opened in Bambu Studio
+02.09.02.65: two objects, four colours mapped to slots; in OrcaSlicer 2.5.4
+the parts of an object come in uncoloured (docs/GOTCHAS.md, "How slicers
+read a 3MF's colours and objects").
+
 **Left, in order.**
-1. *A body that is colour regions of one print, or a part printed apart.*
-   Today both are a named body, and the 3MF and the print check need to know
-   which: layers of one keychain belong in one 3MF object with a part per
-   colour, judged for support and overlap together; a lid belongs in an object
-   of its own, on its own bed. Decide the DSL's word for it before 2 and 3.
-2. *Colour in the 3MF* (docs/INTEGRATIONS.md item 4, never done after
-   `materials` landed). Bambu Studio's importer (master) reads core
-   `basematerials` and `m:colorgroup` and numbers filaments in order of first
-   appearance; OrcaSlicer reads only `m:colorgroup`; both drop each build item
-   to the bed, and keep parts of one object where they stand. Open the result
-   in both before calling it done.
-3. *The print check across layers:* a colour region with nothing under it, two
+1. *OrcaSlicer's parts.* Orca colours only whole objects from a 3MF it did
+   not write; a part's filament would need Bambu's `model_settings.config`.
+   Revisit if Orca users ask, or if Orca reads `pid` on component objects.
+2. *The print check across layers:* a colour region with nothing under it, two
    regions that overlap, a region narrower than two lines (about 0.9 mm), a
    light colour thinner than 0.6 mm over a dark one. A word's letters in
    pieces is no finding for a layer.
-4. *A picture in, traced.* ChatGPT passes a file the user uploaded to a tool
+3. *A picture in, traced.* ChatGPT passes a file the user uploaded to a tool
    that lists it in `_meta["openai/fileParams"]`; Claude does only for
    directory connectors, in beta. vtracer (Rust, MIT, colour, wasm) traces on
    the server into colour layers in one viewBox, written beside part.js and
