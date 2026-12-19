@@ -3042,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "parcad-photo"
-version = "0.0.59"
+version = "0.0.60"
 dependencies = [
  "glam 0.30.10",
  "png 0.18.1",

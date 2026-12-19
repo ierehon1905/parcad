@@ -37,6 +37,11 @@ case "${1:-}" in
 esac
 
 if [ -z "${PARCAD_OSPRAY_DIR:-}" ]; then
+  # Open Image Denoise's build turns its weights into C++ with Python.
+  for tool in cmake ninja python3 curl; do
+    command -v "$tool" >/dev/null ||
+      { echo "building OSPRay needs $tool: install it (apt install cmake ninja-build python3 curl; brew install cmake ninja)" >&2; exit 1; }
+  done
   stamp=$(printf '%s %s %s' "$version" "$source_sha" "$options" | shasum -a 256 | cut -c1-12)
   root="$PWD/target/ospray"
   install="$root/install-$version-$(uname -s)-$(uname -m)-$stamp"
