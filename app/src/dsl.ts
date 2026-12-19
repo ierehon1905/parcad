@@ -3059,9 +3059,10 @@ export class Shape {
   }
 
   /**
-   * How this body looks in the window. Visual only: nothing measured reads it,
-   * and an agent's render shows it only with `materials: true`. Changes this
-   * shape in place and returns it.
+   * How this body looks in the window, and the colour a 3MF gives it for a
+   * printer with several filaments. Nothing measured reads it, and an agent's
+   * render shows it only with `materials: true`. Changes this shape in place
+   * and returns it.
    *
    * - One material per solid: a body wears the outermost one in it, a union
    *   the first operand's, a cutter's never. Two colours are two bodies.
