@@ -2874,3 +2874,22 @@ script.
 
 **Not measured:** ChatGPT, where the failure was seen; a part where the
 colours are not stacked on one base, such as an inlay cut flush.
+
+## 42. A logo given as SVG — read whole, not copied path by path
+
+The four-colour keychain went 10 mm off its own drawing because the model
+copied each path's `d` into `svgPath` and worked out every `.at()` by hand.
+Since 2026-12-19 `svg(text, height, { width })` reads a whole drawing into a
+body per colour, where each shows, in the drawing's own frame.
+
+Measured 2026-12-19, `eval/field/a-keychain-from-my-logo.md`, Haiku 5.5,
+4 trials per arm, the logo pasted into the prompt as SVG of three colours
+(a rounded rectangle, a circle and a star under a group's transform): 3/4
+SOUND thinking off and 3/4 with 8000. Seven of the eight read the logo with
+`svg()` inside `printedTogether` and exported a 3MF; one LUCKY among them
+cited the docs' example as its source. The eighth, thinking on, copied the
+paths into `svgPath` and placed them itself. A saved result, looked at from
+above: the rectangle, circle and star in the logo's own proportions and
+places, moved over to leave room for the ring's hole.
+
+**Not measured:** a traced drawing of hundreds of paths, and ChatGPT.
