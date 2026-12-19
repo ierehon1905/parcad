@@ -680,11 +680,6 @@ pub struct PhotographRequest {
     /// stands closer and exaggerates depth, longer flattens it.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub focal_length_mm: Option<f64>,
-    /// The lens's f-number for depth of field, 1 to 64; omit for everything
-    /// sharp. The part is real size, so the depth is a real lens's: a desk
-    /// part stays sharp only from about f/11.
-    #[serde(default, deserialize_with = "crate::arguments::numeric")]
-    pub f_number: Option<f64>,
     /// Pixels; default 1280 × 720, at most 2560 a side.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub width: Option<f64>,
@@ -1676,7 +1671,7 @@ impl Parcad {
         name = "photograph_part",
         annotations(title = "Photograph a part", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("photograph_part"),
-        description = "Photographs a part for the user: path traced, lit and denoised, as a PNG to keep or share. Use when the user wants a picture of the part, not to check it: evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. `focal_length_mm` (default 75) and `f_number` (depth of field, a real lens's: f/11 and up keeps a desk part sharp) are the lens; `samples` 32 or more is a final photo, slower. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
+        description = "Photographs a part for the user: path traced, lit and denoised, as a PNG to keep or share. Use when the user wants a picture of the part, not to check it: evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. `focal_length_mm` (default 75) is the lens; `samples` 32 or more is a final photo, slower. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
     )]
     async fn photograph_part(
         &self,
@@ -1691,7 +1686,6 @@ impl Parcad {
                 azimuth_deg: request.azimuth_deg.map_or(parcad_photo::View::default().azimuth_deg, |v| v as f32),
                 elevation_deg: request.elevation_deg.map_or(parcad_photo::View::default().elevation_deg, |v| v as f32),
                 focal_length_mm: request.focal_length_mm.map_or(parcad_photo::DEFAULT_FOCAL_LENGTH_MM, |v| v as f32),
-                f_number: request.f_number.map(|v| v as f32),
             },
             width: whole(request.width, 1280),
             height: whole(request.height, 720),

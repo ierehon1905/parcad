@@ -241,10 +241,8 @@ pub struct Camera {
     pub direction: Vec3,
     pub up: Vec3,
     pub fovy_deg: f32,
-    /// Half the lens's opening, in the part's millimetres; 0 is a pinhole.
-    pub aperture_radius: f32,
-    /// From the camera to the box's centre, where it is sharpest.
-    pub focus_distance: f32,
+    /// From the camera to the box's centre.
+    pub distance: f32,
 }
 
 /// The height of a full-frame sensor, which a focal length is quoted against.
@@ -289,8 +287,7 @@ pub fn camera(view: View, bounds: &Bounds, aspect: f32) -> Camera {
         let off = (lo + hi) * 0.5;
         aim += (right * off.x * th + up * off.y * tv) * dist;
     }
-    let aperture_radius = view.f_number.map_or(0.0, |n| view.focal_length_mm / n / 2.0);
-    Camera { position: aim + back * dist, direction: -back, up: Vec3::Z, fovy_deg: fovy, aperture_radius, focus_distance: dist }
+    Camera { position: aim + back * dist, direction: -back, up: Vec3::Z, fovy_deg: fovy, distance: dist }
 }
 
 /// What a shiny surface reflects. In a studio a flat top seen from 22° up
@@ -404,7 +401,7 @@ mod tests {
     #[test]
     fn every_corner_of_the_box_is_inside_the_frame() {
         let b = bounds();
-        let lens = |azimuth_deg, elevation_deg, focal_length_mm| View { azimuth_deg, elevation_deg, focal_length_mm, f_number: None };
+        let lens = |azimuth_deg, elevation_deg, focal_length_mm| View { azimuth_deg, elevation_deg, focal_length_mm };
         for view in [View::default(), lens(-120.0, 60.0, 35.0), lens(0.0, 0.0, 200.0)] {
             let cam = camera(view, &b, 16.0 / 9.0);
             let fwd = cam.direction.normalize();
@@ -435,7 +432,7 @@ mod tests {
         assert!((fovy_deg(75.0) - 18.18).abs() < 0.01);
         let wide = camera(View { focal_length_mm: 24.0, ..View::default() }, &bounds(), 1.5);
         let long = camera(View { focal_length_mm: 200.0, ..View::default() }, &bounds(), 1.5);
-        assert!(long.focus_distance > 6.0 * wide.focus_distance, "a long lens stands back to frame the same part");
+        assert!(long.distance > 6.0 * wide.distance, "a long lens stands back to frame the same part");
     }
 
     #[test]

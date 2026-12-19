@@ -61,8 +61,6 @@ pub fn render(photo: &Photo) -> Result<(Picture, Timings), String> {
         .vec3("position", view.position)
         .vec3("direction", view.direction)
         .vec3("up", view.up)
-        .float("apertureRadius", view.aperture_radius)
-        .float("focusDistance", view.focus_distance)
         .commit();
 
     let renderer = osp::renderer("pathtracer")?;

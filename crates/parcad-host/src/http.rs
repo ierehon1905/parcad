@@ -93,8 +93,6 @@ struct PhotoRequest {
     #[serde(default)]
     focal_length_mm: Option<f32>,
     #[serde(default)]
-    f_number: Option<f32>,
-    #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
@@ -693,7 +691,6 @@ async fn photo(Json(request): Json<PhotoRequest>) -> Result<Response, Failed> {
             azimuth_deg: request.azimuth_deg.unwrap_or(view.azimuth_deg),
             elevation_deg: request.elevation_deg.unwrap_or(view.elevation_deg),
             focal_length_mm: request.focal_length_mm.unwrap_or(view.focal_length_mm),
-            f_number: request.f_number,
         },
         width: request.width.unwrap_or(1280),
         height: request.height.unwrap_or(720),
