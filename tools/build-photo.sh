@@ -54,7 +54,9 @@ if [ -z "${PARCAD_OSPRAY_DIR:-}" ]; then
     rm -rf "$root/ospray-$version" "$root/build-$stamp"
     tar -xzf "$tarball" -C "$root"
     mkdir -p "$root/build-$stamp"
-    jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+    # Embree's curve kernels take gigabytes each to compile: a container with 14 jobs and 8 GB
+    # was killed. PARCAD_OSPRAY_JOBS caps them.
+    jobs=${PARCAD_OSPRAY_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
     # Open VKL 2.0.1 asks for a CMake older than 3.5, which CMake 4 refuses.
     export CMAKE_POLICY_VERSION_MINIMUM=3.5
     # shellcheck disable=SC2086
