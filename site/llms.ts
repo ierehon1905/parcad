@@ -83,7 +83,7 @@ const page = [
 
 const llms = [
   "# ParCAD",
-  `> ParCAD is open source CAD that AI agents drive over MCP. Connect Claude, ChatGPT, Cursor or Codex to ${HOSTED} and sign in with GitHub or Google, or run it on your own machine. Parts are JavaScript on an exact OpenCASCADE B-rep kernel, measured and checked on every build, and exported as STEP, 3MF or STL.`,
+  `> ParCAD is open source CAD that AI agents drive over MCP. Connect Claude, ChatGPT, Cursor, Codex or Antigravity to ${HOSTED} and sign in with GitHub or Google, or run it on your own machine. Parts are JavaScript on an exact OpenCASCADE B-rep kernel, measured and checked on every build, and exported as STEP, 3MF or STL.`,
   [
     [
       "- What it is: a parametric CAD app and an MCP server, for people and their AI agents",
@@ -108,7 +108,7 @@ const llms = [
   [
     `- [Hosted MCP server](${HOSTED_HOME}): what it is, how to connect, what it keeps`,
     `- [ParCAD web](${WEB}): the editor and kernel in a browser tab; Connect your AI gives an MCP link`,
-    `- [Install and connect an agent](${GH}#use-it-from-an-agent): the hosted server, Homebrew, the desktop app, the Claude Code and Codex plugin, Cursor and VS Code`,
+    `- [Install and connect an agent](${GH}#use-it-from-an-agent): the hosted server, Homebrew, the desktop app, the Claude Code and Codex plugin, the Antigravity plugin, Cursor and VS Code`,
     `- [Getting started](${RAW}/docs/GETTING_STARTED.md): five minutes, from the browser to your own agent`,
     `- [What an agent sees](${RAW}/docs/PERCEPTION.md): views, sections, regions and probes, and what to ask for instead of a picture`,
     `- [Privacy notice](${PRIVACY}) and [terms](${TERMS}) of the hosted server`,

@@ -34,7 +34,7 @@ export const meta: Route.MetaFunction = () => [
           keywords: "CAD MCP server, AI CAD, text to CAD, parametric CAD, JavaScript CAD, OpenCASCADE, 3D printing, STEP, 3MF",
           featureList: [
             `A hosted MCP server at ${HOSTED} with GitHub or Google sign-in`,
-            "Works with Claude, ChatGPT, Cursor, Codex and other MCP clients",
+            "Works with Claude, ChatGPT, Cursor, Codex, Antigravity and other MCP clients",
             "Parts written in JavaScript and built on an exact OpenCASCADE B-rep kernel",
             "A print check on every build: walls, overhangs, bridges, loose pieces and bed contact",
             "Measured reports: size, volume, wall thickness, fit, and clearance of moving parts",
