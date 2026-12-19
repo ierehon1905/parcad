@@ -41,6 +41,7 @@ const MARKER: &str = "// Written by parcad. Delete it and the next launch writes
 const DSL: &str = include_str!("../../../app/src/dsl.ts");
 const SELECTORS: &str = include_str!("../../../app/src/selectors.ts");
 const GLYPHS: &str = include_str!("../../../app/src/glyphs.ts");
+const SVG_FILE: &str = include_str!("../../../app/src/svg-file.ts");
 
 /// Put the declarations beside the parts, or say why not.
 pub fn ensure(root: &Path) -> Result<(), String> {
@@ -51,6 +52,7 @@ pub fn ensure(root: &Path) -> Result<(), String> {
     put(&types.join("dsl.ts"), DSL)?;
     put(&types.join("selectors.ts"), SELECTORS)?;
     put(&types.join("glyphs.ts"), GLYPHS)?;
+    put(&types.join("svg-file.ts"), SVG_FILE)?;
     put(&types.join("parcad-globals.d.ts"), &globals(&names))?;
 
     let config = root.join("jsconfig.json");

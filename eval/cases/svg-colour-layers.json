@@ -1,0 +1,95 @@
+{
+  "name": "svg-colour-layers",
+  "script": "eval/scripts/svg-colour-layers.js",
+  "why": "svg() reads a drawing into one body per colour, each where it shows: the black field less what is painted over it, a circle stretched by scale(2 1) into an ellipse, and a triangle mirrored by scale(-1 1) and coloured through a <style> class. At one unit per mm and 1 mm thick each volume is an area in closed form: white 200\u03c0 = 628.319, green 200, black 5000 less both = 4171.681; the ellipse is a curve held within 0.001 mm, which moves the white and black by 0.003 mm\u00b3 either way. A stretched arc built as a circle, a mirrored contour built inside out, or a colour painted under another instead of cut from it moves these first.",
+  "brep": {
+    "size": [
+      100.0,
+      50.0,
+      1.0
+    ],
+    "volume_mm3": 5000.0,
+    "area_mm2": 10625.0,
+    "triangles": 1012,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 5000.0,
+    "stands_on_patches": 1,
+    "watertight": false,
+    "faces": 20,
+    "edges": 84,
+    "curves": 38,
+    "tangent_curves": 0,
+    "deviation_mm": 0.0001,
+    "requires": [
+      "printed-together",
+      "section-curves",
+      "bspline-knots",
+      "held-curves"
+    ],
+    "curve_bound_mm": 0.00010948063209050678,
+    "curve_bound": "certified",
+    "named_bodies": {
+      "#202020": {
+        "size": [
+          100.0,
+          50.0,
+          1.0
+        ],
+        "volume_mm3": 4171.684,
+        "faces": 11,
+        "edges": 54,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#3cb043": {
+        "size": [
+          20.0,
+          20.0,
+          1.0
+        ],
+        "volume_mm3": 200.0,
+        "faces": 5,
+        "edges": 18,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#ffffff": {
+        "size": [
+          40.0,
+          19.999,
+          1.0
+        ],
+        "volume_mm3": 628.316,
+        "faces": 4,
+        "edges": 12,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "#202020/#3cb043": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 65.616,
+        "contact_patches": 1
+      },
+      "#202020/#ffffff": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 96.884,
+        "contact_patches": 1
+      },
+      "#ffffff/#3cb043": {
+        "verdict": "clear",
+        "clearance_mm": 17.339,
+        "interference_mm3": 0.0
+      }
+    }
+  }
+}

@@ -22,7 +22,7 @@ fn bundle_dsl() {
     // The DSL's own imports are followed by the bundler; these are the files it
     // reaches today, and a new one shows up as a stale build rather than a
     // silent miss only if it is listed. Watch each of them explicitly.
-    for file in ["dsl.ts", "selectors.ts", "glyphs.ts"] {
+    for file in ["dsl.ts", "selectors.ts", "glyphs.ts", "svg-file.ts"] {
         println!("cargo:rerun-if-changed={}", app_src.join(file).display());
     }
 

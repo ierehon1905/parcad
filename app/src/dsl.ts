@@ -34,6 +34,7 @@
  */
 
 import { FONT, GLYPHS, KERNING, MISSING } from "./glyphs";
+import { apply as applyAffine, isSimilarity, readSvg } from "./svg-file";
 import { isObject, list, normalize, parseEdgeSelector, parseVertexSelector, queryShapeError, render, spelled, unknownKeys } from "./selectors";
 
 export type Vec3 = { x: number; y: number; z: number };
@@ -7546,14 +7547,7 @@ export function svgPath(d: string | string[], height: number, options: SvgOption
   const cy = (box.minY + box.maxY) / 2;
   const polys = subpaths.map(svgFlatten);
   svgCrossings(polys);
-  const fills = subpaths.map((_, i) => {
-    const depth = polys.filter((other, j) => j !== i && pointInPolygon(polys[i][0], other)).length;
-    if (fillRule === "evenodd") return { depth, solid: depth % 2 === 0 };
-    const outside = polys.reduce((w, other, j) => (j !== i && pointInPolygon(polys[i][0], other) ? w + Math.sign(polygonArea(other)) : w), 0);
-    const inside = outside + Math.sign(polygonArea(polys[i]));
-    // A contour with fill on both sides, or neither, draws no edge at all.
-    return { depth, solid: (outside === 0) !== (inside === 0) ? inside !== 0 : undefined };
-  });
+  const fills = svgFills(polys, fillRule);
   const piece: Piece = {
     // SVG's y points down the page; flipped, the outline reads as drawn when seen from +Z.
     contours: (at) =>
@@ -7578,6 +7572,129 @@ function viewBoxBounds(viewBox: unknown): { minX: number; maxX: number; minY: nu
   }
   const [x, y, w, h] = viewBox as number[];
   return { minX: x, maxX: x + w, minY: y, maxY: y + h };
+}
+
+/** How deep each subpath nests and whether it is material, by the fill rule; `solid` undefined draws no edge at all. */
+function svgFills(polys: SvgPoint[][], fillRule: "nonzero" | "evenodd"): { depth: number; solid: boolean | undefined }[] {
+  return polys.map((poly, i) => {
+    const depth = polys.filter((other, j) => j !== i && pointInPolygon(poly[0], other)).length;
+    if (fillRule === "evenodd") return { depth, solid: depth % 2 === 0 };
+    const outside = polys.reduce((w, other, j) => (j !== i && pointInPolygon(poly[0], other) ? w + Math.sign(polygonArea(other)) : w), 0);
+    const inside = outside + Math.sign(polygonArea(poly));
+    // A contour with fill on both sides, or neither, draws no edge at all.
+    return { depth, solid: (outside === 0) !== (inside === 0) ? inside !== 0 : undefined };
+  });
+}
+
+/**
+ * A whole SVG drawing as one solid per colour, each where it shows: a
+ * logo, an icon or traced art in several colours, for `printedTogether`.
+ * Returns `{ "#rrggbb": Shape }`, each wearing its colour.
+ *
+ * - `source` is the file's text, from `<svg` to `</svg>`; paste it in a template string.
+ * - Later shapes cover earlier ones, as a viewer paints them; colours never overlap.
+ * - Reads `<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<polygon>`, groups,
+ *   `transform`, `fill` and `fill-rule`; text, clones, gradients and strokes
+ *   are refused with the fix.
+ * - Centred on the `viewBox`, `height` thick; `width` is the drawing's width
+ *   in mm, else its own mm, else one unit per mm.
+ *
+ * @example
+ *     const logo = `<svg viewBox="0 0 40 20"><rect width="40" height="20" fill="#202020"/><circle cx="20" cy="10" r="6" fill="#f2f2ef"/></svg>`;
+ *     const layers = svg(logo, 0.6, { width: 50 });
+ *     const base = box(54, 29, 3).at(0, 0, 1.5);
+ *     const on = Object.fromEntries(Object.entries(layers).map(([c, s]) => [c, s.at(0, 0, 3.3)]));
+ *     return { tag: printedTogether({ base, ...on }) };
+ *
+ * @remarks
+ * Fill opacity is ignored unless it is 0, and a stroke on a filled shape is
+ * not built. Each colour is the union of its shapes less every later shape of
+ * another colour, so a drawing of hundreds of overlapping traced paths builds
+ * slowly. Arcs under a transform that stretches or mirrors them stay exact:
+ * an ellipse is a certified curve entry, as `svgPath` builds one.
+ */
+export function svg(source: string, height: number, options: { width?: number; scale?: number } = {}): Record<string, Shape> {
+  if (typeof source !== "string" || !source.includes("<svg")) {
+    throw new Error("svg takes the SVG file's whole text, from <svg to </svg>, then a thickness in mm: svg(`<svg viewBox=\"0 0 40 20\">…</svg>`, 0.6); for one path's d, use svgPath");
+  }
+  requireSizes("svg", "svg takes the file's text, then a thickness in mm above zero: svg(text, 0.6)", [height], "above zero");
+  if (!isObject(options)) throw new Error("svg's third argument is an options object, { width } or { scale }");
+  const unknown = unknownKeys(options as Record<string, unknown>, ["width", "scale"], (key) => (key === "size" ? "width" : undefined));
+  if (unknown) throw new Error(`svg's options ${unknown}; it takes \`width\` or \`scale\``);
+  if (options.scale !== undefined && options.width !== undefined) throw new Error("svg takes scale or width, not both: width sets the scale");
+  const drawing = readSvg(source);
+  if (!drawing.shapes.length) throw new Error("svg found no filled shape in the file: every element is hidden, unfilled or a definition");
+  const parsed = drawing.shapes.map((shape) => {
+    let subpaths: SvgSegment[][];
+    try {
+      subpaths = parseSvgPath(shape.d);
+    } catch (e) {
+      throw new Error(`svg could not read ${shape.element}: ${(e as Error).message}`);
+    }
+    const polys = subpaths.map(svgFlatten);
+    try {
+      svgCrossings(polys);
+    } catch (e) {
+      throw new Error(`svg could not read ${shape.element}: ${(e as Error).message}`);
+    }
+    return { shape, subpaths, polys };
+  });
+  const corners = parsed.flatMap(({ shape, polys }) => polys.flat().map(([x, y]) => applyAffine(shape.transform, x, y)));
+  const box = drawing.viewBox
+    ? { minX: drawing.viewBox[0], minY: drawing.viewBox[1], maxX: drawing.viewBox[0] + drawing.viewBox[2], maxY: drawing.viewBox[1] + drawing.viewBox[3] }
+    : drawing.size
+      ? { minX: 0, minY: 0, maxX: drawing.size[0], maxY: drawing.size[1] }
+      : {
+          minX: Math.min(...corners.map((p) => p[0])),
+          minY: Math.min(...corners.map((p) => p[1])),
+          maxX: Math.max(...corners.map((p) => p[0])),
+          maxY: Math.max(...corners.map((p) => p[1])),
+        };
+  const drawnWidth = box.maxX - box.minX;
+  let scale = options.scale ?? drawing.mmPerUnit ?? 1;
+  if (options.width !== undefined) {
+    if (!(typeof options.width === "number" && options.width > 0)) throw new Error(`svg width is mm, above zero; got ${describeArgument(options.width)}`);
+    scale = options.width / drawnWidth;
+  }
+  if (!(typeof scale === "number" && scale > 0 && Number.isFinite(scale))) throw new Error(`svg scale is mm per SVG unit, above zero; got ${describeArgument(scale)}`);
+  const cx = (box.minX + box.maxX) / 2;
+  const cy = (box.minY + box.maxY) / 2;
+  const call = "svg(…)";
+  const drawn = parsed.map(({ shape, subpaths, polys }) => {
+    const m = shape.transform;
+    const at = (x: number, y: number): [number, number] => {
+      const [u, v] = applyAffine(m, x, y);
+      // SVG's y points down the page; flipped, the drawing reads as seen from +Z.
+      return [(u - cx) * scale, (cy - v) * scale];
+    };
+    const affine = { similar: isSimilarity(m), mirrored: m[0] * m[3] - m[1] * m[2] < 0 };
+    const fills = svgFills(polys, shape.fillRule);
+    const contours = subpaths.flatMap((segments, i) => {
+      const { depth, solid } = fills[i];
+      return solid === undefined ? [] : [{ depth, solid, entries: svgSection(segments, polys[i], at, affine) }];
+    });
+    if (!contours.some((c) => c.solid)) return undefined;
+    const placed = polys.flat().map(([x, y]) => at(x, y));
+    const bounds = {
+      minX: Math.min(...placed.map((p) => p[0])),
+      maxX: Math.max(...placed.map((p) => p[0])),
+      minY: Math.min(...placed.map((p) => p[1])),
+      maxY: Math.max(...placed.map((p) => p[1])),
+    };
+    return { color: shape.color, solid: outlineSolid(contours, height, `${call} ${shape.element}`), bounds };
+  });
+  const overlap = (a: { minX: number; maxX: number; minY: number; maxY: number }, b: typeof a) =>
+    a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
+  const layers: Record<string, Shape[]> = {};
+  drawn.forEach((shape, i) => {
+    if (!shape) return;
+    const covering = drawn.slice(i + 1).filter((later): later is NonNullable<typeof later> => !!later && later.color !== shape.color && overlap(shape.bounds, later.bounds));
+    const shown = covering.length ? shape.solid.cut(...covering.map((later) => later.solid)) : shape.solid;
+    (layers[shape.color] ??= []).push(shown);
+  });
+  return Object.fromEntries(
+    Object.entries(layers).map(([color, shapes]) => [color, (shapes.length === 1 ? shapes[0] : union(...shapes)).material({ color })]),
+  );
 }
 
 /** How `svgPath` reads its path. */
@@ -7890,9 +8007,14 @@ function svgCrossings(polys: SvgPoint[][]): void {
 }
 
 /** A subpath as an anticlockwise section, in mm. */
-function svgSection(segments: SvgSegment[], poly: SvgPoint[], at: (x: number, y: number) => [number, number]): SectionEntry[] {
-  // The y flip in `at` turns an SVG anticlockwise subpath clockwise.
-  const reversed = polygonArea(poly) > 0;
+function svgSection(
+  segments: SvgSegment[],
+  poly: SvgPoint[],
+  at: (x: number, y: number) => [number, number],
+  affine: { similar: boolean; mirrored: boolean } = { similar: true, mirrored: false },
+): SectionEntry[] {
+  // The y flip in `at` turns an SVG anticlockwise subpath clockwise, and a mirror in it turns it back.
+  const reversed = polygonArea(poly) > 0 !== affine.mirrored;
   const ordered: SvgSegment[] = reversed
     ? segments
         .slice()
@@ -7907,8 +8029,8 @@ function svgSection(segments: SvgSegment[], poly: SvgPoint[], at: (x: number, y:
     : segments;
   const entries: SectionEntry[] = [];
   for (const segment of ordered) {
-    if (segment.kind === "arc" && Math.abs(segment.rx - segment.ry) > 1e-9 * Math.max(segment.rx, segment.ry)) {
-      // An ellipse: a curve entry whose ends are the arc's own, so no corner before it.
+    if (segment.kind === "arc" && (!affine.similar || Math.abs(segment.rx - segment.ry) > 1e-9 * Math.max(segment.rx, segment.ry))) {
+      // An ellipse, or a circle `at` stretches into one: a curve entry whose ends are the arc's own, so no corner before it.
       const { cx, cy, rx, ry, phi } = segment;
       const c = Math.cos(phi);
       const s = Math.sin(phi);
