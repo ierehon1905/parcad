@@ -28,6 +28,7 @@ pub mod limits;
 pub mod http;
 pub mod mcp;
 pub mod page;
+pub mod photo;
 mod png_text;
 pub mod projects;
 pub mod reply_budget;

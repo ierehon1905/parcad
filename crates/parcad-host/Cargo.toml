@@ -16,6 +16,8 @@ parcad-occt = { path = "../parcad-occt" }
 parcad-evaluation = { path = "../parcad-evaluation" }
 # A part's own font, read into the glyph table text() lays out.
 parcad-font = { path = "../parcad-font" }
+# The host half only: describe a photo, start the renderer, read its PNG.
+parcad-photo = { path = "../parcad-photo" }
 # `rt` is for `spawn_blocking`; `sync` is for the session broadcast channel.
 tokio = { version = "1", default-features = false, features = ["sync", "rt", "time"] }
 serde.workspace = true

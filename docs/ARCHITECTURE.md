@@ -1234,6 +1234,75 @@ To try it without a chat client, run the reference host from
 a `parcad serve` on a spare port. It connects from the browser, and `/mcp`
 sends no CORS headers, so put a proxy that adds them in between.
 
+### A photo for a person
+
+`photograph_part` and the window's `POST /api/photo` path trace a built part
+for someone to keep or share; `evaluate_part`'s views stay the pictures that
+measure. The renderer is OSPRay, in `crates/parcad-photo`, split like
+`parcad-occt`: by default the crate is the host half (describe a `Photo`,
+start `parcad-photo`, read its PNG back from a file the host chose), and the
+`renderer` feature links OSPRay and builds the binary. It runs in a child
+process for the kernel's reason — a native library that crashes or spins
+costs one process, not the host serving every account — and it is not the
+worker: the host already holds the built mesh (`build_exact`), so a photo
+needs no new worker request, and OSPRay's own libraries and threads stay out
+of the process OCCT runs in.
+
+`crates/parcad-host/src/photo.rs` splits the build into bodies, leaves
+references out, and dresses each: the script's `.material()` as it stands, a
+material the request names over it, else the window's body colour in matte
+PLA. What a scene and a material look like is `parcad_photo::scene`, plain
+numbers with tests: three soft boxes and a generated studio for reflections,
+turned with the camera so a lit panel always stands behind the part; a long
+lens framed on the projected box; four samples, one light sampled per bounce,
+Open Image Denoise at its fastest quality, and Khronos PBR Neutral to tone map
+so a plastic keeps its colour. A hosted server lets the renderer have half its
+cores, under the build slot the call holds.
+
+Only the Linux archive, and so the server image, carries the renderer and its
+`ospray/` folder; `tools/build-photo.sh` builds OSPRay from source with its
+superbuild (below, "Intel's prebuilt OSPRay is not ours to ship").
+A host with no renderer beside it lists no `photograph_part`, and
+`GET /api/photo` answers `available: false`, so the window shows no control.
+docs/notes on the server render hold the measurements: about a second a frame
+on the hosted box at 1280 × 720.
+
+#### Intel's prebuilt OSPRay is not ours to ship
+
+OSPRay, Embree, Open Image Denoise, Open VKL, rkcommon and oneTBB are
+Apache-2.0 as source. The binary release on OSPRay's GitHub page is not: its `LICENSE.txt`
+is Intel's "Binary Software License Agreement", which allows redistribution
+only under an end-user agreement protecting Intel, with an indemnity, and
+forbids linking it so that it "becomes subject to the license requirements of
+Reciprocal Open Source Software" and making it "available for the use or
+benefit of third parties". The first prototype used it, which is internal
+use and allowed; shipping it in an AGPL archive, or serving accounts with it,
+is not. `tools/build-photo.sh` therefore builds everything from source with
+OSPRay's superbuild, with each `BUILD_*_FROM_SOURCE` on — the superbuild's
+defaults download Intel's prebuilt Embree, Open Image Denoise, Open VKL and
+oneTBB. Open VKL is built though no photo draws a volume: without it OSPRay
+3.2's ISA list comes out empty and falls back to AVX2 alone, which ISPC
+refuses on ARM.
+
+#### OSPRay's defaults that cost a photo
+
+Each found by a picture that came out wrong, and each now set or measured in
+`crates/parcad-photo`:
+
+- **A `plane`'s coefficients put it at z = d**, not at ax + by + cz + d = 0:
+  `-lo.z` laid the floor on the part's top face, which then showed only as a
+  ghost.
+- **An HDRI map's row 0 is the nadir.** Written top row first, the studio's
+  overhead box lit the underside of the floor, and every flat metal top
+  reflected black.
+- **The principled material's `ior` defaults to 1**, which gives a dielectric
+  no reflection at all, and **`specular` weighs a metal's reflection and a
+  clear body's transmission too**: at the 0.5 a plastic wants, every metal came
+  out grey and a clear PETG half-dark.
+- **A flat top seen from 22° up reflects what is 22° up behind the part**, not
+  the overhead box: the generated studio puts a lit panel there and turns with
+  the camera (`scene::environment`).
+
 ### Scripts from a model run in QuickJS
 
 The editor builds a graph with `new Function` in the webview, which is fine for a

@@ -69,6 +69,9 @@ impl Parcad {
                 }
             }
         }
+        if !parcad_photo::available() {
+            self.tool_router.map.remove("photograph_part");
+        }
         if !capability.courier {
             for tool in ONLY_BEHIND_AN_EDGE {
                 self.tool_router.map.remove(*tool);
@@ -259,6 +262,7 @@ fn reply_schema(tool: &str) -> std::sync::Arc<rmcp::model::JsonObject> {
         "measure_wall_thickness" => of::<Sourced<service::ThicknessReport>>(),
         "check_selector" => of::<SelectorCheck>(),
         "export_part" => of::<Sourced<Exported>>(),
+        "photograph_part" => of::<Sourced<Photographed>>(),
         "list_projects" => of::<ProjectList>(),
         "read_project" => of::<Project>(),
         "save_project" => of::<Saved>(),
@@ -637,6 +641,54 @@ pub struct ExportRequest {
     pub allow_failing: Option<String>,
 }
 
+/// A part to photograph, and how.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PhotographRequest {
+    /// A parcad DSL script. Give this or `project`.
+    #[serde(default)]
+    pub script: Option<String>,
+    /// The part as saved, as list_projects spells it, or "@session" for the
+    /// one on the user's screen.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Changes to build it with, each { old, new }; nothing is written back.
+    #[serde(default)]
+    pub edits: Vec<service::Edit>,
+    /// The variant to build, for a part that declares them.
+    #[serde(default)]
+    pub variant: Option<String>,
+    /// `studio` (default), `clay`, `dark` or `outdoor`.
+    #[serde(default)]
+    pub scene: Option<String>,
+    /// Every body in one material, over the script's `.material()`.
+    #[serde(default)]
+    pub material: Option<String>,
+    /// `#rrggbb` for every body, over the script's and the default colours.
+    #[serde(default)]
+    pub colour: Option<String>,
+    /// One body alone, by name.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Degrees round from the part's front (−Y) towards +X; default 35.
+    #[serde(default, deserialize_with = "crate::arguments::numeric")]
+    pub azimuth_deg: Option<f64>,
+    /// Degrees up from the bed, −10 to 89; default 22.
+    #[serde(default, deserialize_with = "crate::arguments::numeric")]
+    pub elevation_deg: Option<f64>,
+    /// Pixels; default 1280 × 720, at most 2560 a side.
+    #[serde(default, deserialize_with = "crate::arguments::numeric")]
+    pub width: Option<f64>,
+    #[serde(default, deserialize_with = "crate::arguments::numeric")]
+    pub height: Option<f64>,
+    /// Samples per pixel before denoising, 1 to 64; default 4.
+    #[serde(default, deserialize_with = "crate::arguments::numeric")]
+    pub samples: Option<f64>,
+    /// Seconds the kernel may take, 1 to 600; defaults to 20.
+    #[serde(default, deserialize_with = "crate::arguments::numeric")]
+    pub timeout_s: Option<f64>,
+}
+
 /// Two scripts: the part, and the object it is meant to hold.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1002,6 +1054,26 @@ const COURIER_META: &str = "parcad/courier";
 const FEEDBACK_MESSAGE_CHARS: usize = 2000;
 const FEEDBACK_CONTACT_CHARS: usize = 200;
 const FEEDBACK_CONTEXT_CHARS: usize = 1000;
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct Photographed {
+    /// The photo in the account's export folder, as the account sees it.
+    path: String,
+    /// On a hosted parcad, a signed link to the PNG that needs no token until it expires.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    /// The photo as a Markdown image, for a chat that renders Markdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    markdown: Option<String>,
+    width: u32,
+    height: u32,
+    samples: u32,
+    scene: String,
+    /// What each body was photographed as.
+    bodies: Vec<crate::photo::Dressed>,
+    /// Seconds the renderer took, building excluded.
+    seconds: f64,
+}
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct Exported {
@@ -1590,6 +1662,68 @@ impl Parcad {
         Ok(rmcp::handler::server::wrapper::Json(exported))
     }
 
+    /// A path-traced photo of a part, for the user to keep or share.
+    #[tool(
+        name = "photograph_part",
+        annotations(title = "Photograph a part", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
+        output_schema = reply_schema("photograph_part"),
+        description = "Photographs a part for the user: path traced, lit and denoised, as a PNG to keep or share. Use when the user wants a picture of the part, not to check it: evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
+    )]
+    async fn photograph_part(
+        &self,
+        Parameters(Args(request)): Parameters<Args<PhotographRequest>>,
+    ) -> Result<rmcp::model::CallToolResult, ErrorData> {
+        let whole = |v: Option<f64>, default: u32| v.map_or(default, |v| v.round().clamp(0.0, u32::MAX as f64) as u32);
+        let asked = crate::photo::Asked {
+            scene: request.scene.as_deref().map(crate::photo::scene_named).transpose().map_err(invalid)?.unwrap_or_default(),
+            material: request.material.as_deref().map(crate::photo::material_named).transpose().map_err(invalid)?,
+            colour: request.colour.clone(),
+            view: parcad_photo::View {
+                azimuth_deg: request.azimuth_deg.map_or(parcad_photo::View::default().azimuth_deg, |v| v as f32),
+                elevation_deg: request.elevation_deg.map_or(parcad_photo::View::default().elevation_deg, |v| v as f32),
+            },
+            width: whole(request.width, 1280),
+            height: whole(request.height, 720),
+            samples: whole(request.samples, parcad_photo::DEFAULT_SAMPLES),
+            body: request.body.clone(),
+        };
+        let markdown = !the_chat_draws_the_part();
+        let (reply, preview) = blocking(move || {
+            let budget = service::budget(request.timeout_s);
+            let source = service::resolve_script(request.script.as_deref(), request.project.as_deref(), &request.edits, None)?.in_variant(request.variant.clone())?;
+            let built = source.build(budget.script)?;
+            let doc = service::parse_graph(built.graph.clone())?;
+            // The drawing alone: a photo measures nothing, and a 66-body part spent 90 s on what it would not read.
+            let evaluated = service::evaluate_first(&doc, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?;
+            let taken = crate::photo::take(&evaluated, &asked, budget.kernel.max(std::time::Duration::from_secs(30)))?;
+            let stem = service::export_name(&source, asked.body.as_deref(), "png");
+            let name = format!("{}-{}.png", stem.trim_end_matches(".png"), crate::photo::scene_word(asked.scene));
+            let kept = service::keep_export(&name, &taken.png)?;
+            let preview = crate::photo::preview(&taken.png, 640);
+            let photographed = Photographed {
+                markdown: markdown.then(|| markdown_image("photo", kept.reference()).replacen("photo view", "photo", 1)),
+                path: kept.path,
+                url: kept.url,
+                width: asked.width,
+                height: asked.height,
+                samples: asked.samples,
+                scene: crate::photo::scene_word(asked.scene).to_string(),
+                bodies: taken.dressed,
+                seconds: ((taken.timings.setup_ms + taken.timings.frame_ms) / 100.0).round() / 10.0,
+            };
+            let reply = serde_json::to_value(Sourced::of(photographed, &source, &built)).map_err(|e| e.to_string())?;
+            Ok::<_, String>((reply, preview))
+        })
+        .await?;
+        let mut content = vec![rmcp::model::ContentBlock::text(reply.to_string())];
+        if let Some(webp) = preview {
+            content.push(rmcp::model::ContentBlock::image(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, webp), "image/webp"));
+        }
+        let mut result = rmcp::model::CallToolResult::success(content);
+        result.structured_content = Some(reply);
+        Ok(result)
+    }
+
     /// Measure a foreign STEP export so a recreation has numbers to hit.
     #[tool(
         name = "probe_step_export",
@@ -1962,15 +2096,15 @@ name and open_project it. Read before you write.";
 /// In place of [`SCREEN`] on a hosted account, which has no window: a chat that
 /// renders MCP Apps draws open_project's part, and any other client fetches a URL.
 const HOSTED_SHOWS: &str = "To show a part in \
-3D, save_project and open_project it: a chat that renders MCP Apps draws it beside your reply. Or \
-paste a view's `markdown` from evaluate_part, or export_part's `url`: signed links needing no \
-token.";
+3D, save_project and open_project it: a chat that renders MCP Apps draws it. Or \
+paste `markdown` from evaluate_part, or export_part's `url`: signed links needing no \
+token. A photo: photograph_part.";
 const HOSTED_KEEPS: &str = "Unused parts expire (list_projects): the user keeps a copy.";
 
 /// What a hosted account's model is told about showing a part and keeping it,
 /// with the page the user opens their parts in when the operator named one.
 fn hosted(window: Option<&str>) -> String {
-    // The page takes the place of "no screen" rather than a sentence of its own: the text is 34 characters under what a client keeps.
+    // The page takes the place of "no screen" rather than a sentence of its own: the text is 15 characters under what a client keeps.
     let screen = match window {
         None => "This parcad is hosted and shares no screen with the user.".to_string(),
         Some(url) => format!("This parcad is hosted; the user edits saved parts at {url}."),
@@ -3701,6 +3835,7 @@ mod tests {
         assert!(text.contains("save_project and open_project it") && text.contains("renders MCP Apps"), "{text}");
         assert!(text.contains("`markdown` from evaluate_part") && text.contains("export_part's `url`"));
         assert!(text.contains("signed links needing no token"), "a pasted link needs no bearer: {text}");
+        assert!(text.contains("photograph_part"), "a deferred tool is found only by its name in the instructions: {text}");
         assert!(text.contains("Unused parts expire (list_projects): the user keeps a copy"), "no backups are promised: {text}");
         assert!(text.contains(PEOPLE), "a hosted chat is told how to talk to someone new to CAD: {text}");
 
@@ -3831,7 +3966,7 @@ mod tests {
         let wire = serde_json::to_value(&listed).unwrap();
         assert_eq!(wire["ttlMs"], serde_json::json!(TOOL_LIST_TTL_MS));
         assert_eq!(wire["cacheScope"], serde_json::json!("public"));
-        assert_eq!(wire["tools"].as_array().unwrap().len(), 21);
+        assert_eq!(wire["tools"].as_array().unwrap().len(), 22);
     }
 
     /// OpenCode logged "unknown format uint ignored" for every count on each
@@ -4307,7 +4442,7 @@ mod tests {
             refuses_bogus::<StepProbeRequest>(), refuses_bogus::<DocsRequest>(), refuses_bogus::<ProjectRequest>(),
             refuses_bogus::<SetScriptRequest>(), refuses_bogus::<RestoreRequest>(), refuses_bogus::<OpenRequest>(),
             refuses_bogus::<SaveRequest>(), refuses_bogus::<SectionRequest>(), refuses_bogus::<EditRequest>(),
-            refuses_bogus::<FeedbackRequest>(),
+            refuses_bogus::<FeedbackRequest>(), refuses_bogus::<PhotographRequest>(),
         ];
         assert!(refusals.iter().all(|r| *r), "{refusals:?}");
         let with_arguments = Parcad::new()
@@ -4316,10 +4451,10 @@ mod tests {
             .iter()
             .filter(|tool| serde_json::to_value(&tool.input_schema).unwrap()["properties"].as_object().is_some_and(|p| !p.is_empty()))
             .count();
-        // Nineteen tools take arguments over eighteen request types (read_project
+        // Twenty tools take arguments over nineteen request types (read_project
         // and list_snapshots share one), plus the nested section.
-        assert_eq!(with_arguments, 19, "a tool was added; add its request type to this list");
-        assert_eq!(refusals.len(), 19);
+        assert_eq!(with_arguments, 20, "a tool was added; add its request type to this list");
+        assert_eq!(refusals.len(), 20);
     }
 
     /// The tool functions are async; the tests run them to completion here.

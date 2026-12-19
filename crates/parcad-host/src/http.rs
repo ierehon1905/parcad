@@ -76,6 +76,28 @@ struct EvaluateRequest {
     measure_later: bool,
 }
 
+/// A photo of the part the window shows, and how to take it.
+#[derive(Deserialize)]
+struct PhotoRequest {
+    graph: serde_json::Value,
+    #[serde(default)]
+    scene: Option<String>,
+    #[serde(default)]
+    material: Option<String>,
+    #[serde(default)]
+    colour: Option<String>,
+    #[serde(default)]
+    azimuth_deg: Option<f32>,
+    #[serde(default)]
+    elevation_deg: Option<f32>,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    #[serde(default)]
+    samples: Option<u32>,
+}
+
 #[derive(Deserialize)]
 struct InspectRequest {
     graph: serde_json::Value,
@@ -286,6 +308,8 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/export/stl", post(export_stl))
         .route("/api/export/3mf", post(export_3mf))
         .route("/api/export/step", post(export_step))
+        // A path-traced photo, where the host has the renderer; GET says whether it has.
+        .route("/api/photo", get(photo_offered).post(photo))
         // What export_part and a reply's `markdown` wrote, back as a download:
         // the only way a file in a hosted account's folder reaches its client.
         .route("/api/exports/{*name}", get(export_file))
@@ -323,7 +347,7 @@ async fn admitted(request: Request, next: Next) -> Response {
     if tenant.mode != tenant::Mode::Hosted || route.starts_with("/api/exports/") {
         return next.run(request).await;
     }
-    let builds = ["/api/evaluate", "/api/measure", "/api/beside-each-other", "/api/built/", "/api/inspect-edge-target", "/api/export/"]
+    let builds = ["/api/evaluate", "/api/measure", "/api/beside-each-other", "/api/built/", "/api/inspect-edge-target", "/api/export/", "/api/photo"]
         .iter()
         .any(|prefix| route.starts_with(prefix));
     // The pattern, for the totals: the path can hold a part's name.
@@ -648,6 +672,36 @@ async fn export_step(Json(request): Json<StepRequest>) -> Result<Response, Faile
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let export = blocking(move || counted(service::export_step(&doc)?)).await?;
     Ok(download(export.filename, export.content_type, export.bytes))
+}
+
+async fn photo_offered() -> Json<serde_json::Value> {
+    Json(crate::photo::offered())
+}
+
+async fn photo(Json(request): Json<PhotoRequest>) -> Result<Response, Failed> {
+    let doc = service::parse_graph(request.graph).map_err(Failed)?;
+    let view = parcad_photo::View::default();
+    let asked = crate::photo::Asked {
+        scene: request.scene.as_deref().map(crate::photo::scene_named).transpose().map_err(Failed)?.unwrap_or_default(),
+        material: request.material.as_deref().map(crate::photo::material_named).transpose().map_err(Failed)?,
+        colour: request.colour,
+        view: parcad_photo::View {
+            azimuth_deg: request.azimuth_deg.unwrap_or(view.azimuth_deg),
+            elevation_deg: request.elevation_deg.unwrap_or(view.elevation_deg),
+        },
+        width: request.width.unwrap_or(1280),
+        height: request.height.unwrap_or(720),
+        samples: request.samples.unwrap_or(parcad_photo::DEFAULT_SAMPLES),
+        body: None,
+    };
+    let png = blocking(move || {
+        let evaluated = service::evaluate_first(&doc, None)?;
+        let taken = crate::photo::take(&evaluated, &asked, std::time::Duration::from_secs(60))?;
+        crate::limits::exported("photo.png", taken.png.len())?;
+        Ok::<_, String>(taken.png)
+    })
+    .await?;
+    Ok(([(header::CONTENT_TYPE, "image/png")], png).into_response())
 }
 
 /// An export handed back whole, counted as one of the account's exports.

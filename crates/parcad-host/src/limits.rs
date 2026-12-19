@@ -375,6 +375,7 @@ pub const BUILD_TOOLS: &[&str] = &[
     "probe_part",
     "measure_wall_thickness",
     "export_part",
+    "photograph_part",
     "probe_step_export",
     "check_fit",
     "save_project",
