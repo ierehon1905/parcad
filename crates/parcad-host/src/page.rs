@@ -417,6 +417,10 @@ impl Assets for PageAssets {
             })
     }
 
+    fn contains(&self, path: &str) -> bool {
+        path == "viewer.html" && VIEWER.with(|viewer| viewer.borrow().is_some())
+    }
+
     fn how_to_embed(&self) -> String {
         "The page had not handed its host the viewer yet; reload the tab.".into()
     }

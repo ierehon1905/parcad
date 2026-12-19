@@ -2631,6 +2631,14 @@ pub struct Capability {
     pub hosted: bool,
     /// What this build carries, hosted or not: [`FEATURES`].
     pub features: &'static [&'static str],
+    /// Whether this host found a photo renderer (`parcad-photo`) when it started.
+    pub photo: bool,
+    /// Whether this host serves the MCP Apps 3D viewer (`viewer.html`).
+    pub viewer: bool,
+    /// Optional build identifier (for example a git SHA injected via
+    /// `PARCAD_BUILD_SHA` at compile time).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build: Option<&'static str>,
     /// Whether an edge stands in front of this host and can carry a message
     /// to the developer, which the host itself has no network to send.
     #[serde(skip)]
@@ -2653,6 +2661,9 @@ pub fn capability(hosted: bool) -> Capability {
     Capability {
         hosted,
         features: FEATURES,
+        photo: parcad_photo::available(),
+        viewer: false,
+        build: option_env!("PARCAD_BUILD_SHA").filter(|sha| !sha.trim().is_empty()),
         courier: false,
         window: None,
     }
@@ -2668,6 +2679,12 @@ impl Capability {
     /// The same hosted server with a page its accounts' users open their parts in, or without.
     pub fn with_window(mut self, window: Option<&'static str>) -> Capability {
         self.window = window.filter(|_| self.hosted);
+        self
+    }
+
+    /// Whether this host embeds the MCP Apps viewer (`viewer.html`).
+    pub fn with_viewer(mut self, viewer: bool) -> Capability {
+        self.viewer = viewer;
         self
     }
 }
@@ -3630,13 +3647,25 @@ pub(crate) mod tests {
 
     #[test]
     fn the_capability_names_what_this_build_carries_once() {
-        assert_eq!(capability(false).features, FEATURES);
-        assert!(!capability(false).hosted);
-        assert!(capability(true).hosted);
-        assert_eq!(
-            serde_json::to_value(capability(true)).unwrap(),
-            serde_json::json!({ "hosted": true, "features": ["tenants", "bearer-auth", "export-download", "signed-links", "limits"] })
-        );
+        let local = capability(false);
+        let hosted = capability(true);
+        let with_viewer = hosted.with_viewer(true);
+        assert_eq!(local.features, FEATURES);
+        assert!(!local.hosted);
+        assert!(hosted.hosted);
+        assert_eq!(hosted.photo, parcad_photo::available());
+        assert!(!hosted.viewer);
+        assert!(with_viewer.viewer);
+        let mut expected = serde_json::json!({
+            "hosted": true,
+            "features": ["tenants", "bearer-auth", "export-download", "signed-links", "limits"],
+            "photo": hosted.photo,
+            "viewer": true,
+        });
+        if let Some(build) = hosted.build {
+            expected["build"] = serde_json::json!(build);
+        }
+        assert_eq!(serde_json::to_value(with_viewer).unwrap(), expected);
     }
 
     /// The door refuses naming every failing check with its measurement and

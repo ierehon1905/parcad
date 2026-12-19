@@ -154,6 +154,8 @@ jobs:
       # No signing key here: this step runs every build script and bundler
       # plugin. The draft job signs the updater bundles on a clean runner.
       - name: Bundle the app
+        env:
+          PARCAD_BUILD_SHA: ${{ github.sha }}
         run: |
           cd app && bun run tauri build --bundles ${{ matrix.bundles }} \
             --config '{"build":{"beforeBuildCommand":"bun run build"}}' \
@@ -163,6 +165,7 @@ jobs:
       - name: Check the headless CLI was built with its UI
         run: |
           test -f app/dist/index.html || { echo "app/dist is missing; parcad serve would carry no UI" >&2; exit 1; }
+          test -f app/dist/viewer.html || { echo "app/dist/viewer.html is missing; MCP Apps viewer would not load" >&2; exit 1; }
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           test -f "target/release/parcad$exe" || { echo "tauri build did not build parcad-cli" >&2; exit 1; }
 

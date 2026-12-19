@@ -8,6 +8,10 @@
 /// serve a different bundle from the other's.
 pub trait Assets: Send + Sync + 'static {
     fn get(&self, path: &str) -> Option<Asset>;
+    /// Whether `path` exists without copying its bytes.
+    fn contains(&self, path: &str) -> bool {
+        self.get(path).is_some()
+    }
     /// What to do when `get` has nothing. The fix differs by host — a dev
     /// server to open, or a binary to rebuild — so the host says it.
     fn how_to_embed(&self) -> String;
