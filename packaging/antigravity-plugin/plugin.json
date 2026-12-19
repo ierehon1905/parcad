@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "parcad",
   "displayName": "ParCAD",
-  "version": "0.0.60",
+  "version": "0.0.61",
   "description": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL.",
   "logo": "assets/icon.png",
   "suggestedPrompts": [
