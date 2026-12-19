@@ -45,7 +45,7 @@ export const CONNECT: { client: string; how: string; code?: string }[] = [
   { client: "Claude (web and desktop)", how: `Open ParCAD in Claude's plugin directory (${ADD_TO_CLAUDE}) and press Add. Under Connectors on the same page, connect it and sign in with GitHub or Google.` },
   { client: "Claude Code", how: "One line, then sign in when /mcp asks.", code: `claude mcp add --transport http parcad ${HOSTED}` },
   { client: "Codex", how: "Add it, then sign in.", code: `codex mcp add parcad --url ${HOSTED} && codex mcp login parcad` },
-  { client: "Antigravity", how: "Install the plugin (server and skills), then sign in with GitHub or Google.", code: `agy plugin install ${GH}/tree/main/packaging/antigravity-plugin` },
+  { client: "Antigravity", how: "Install the plugin (server and skills), then sign in with GitHub or Google. The part shows up in 3D right in the chat.", code: `agy plugin install ${GH}/tree/main/packaging/antigravity-plugin` },
   { client: "Cursor and other clients", how: "Add a remote MCP server with the URL. The client opens the sign-in page itself." },
 ];
 
@@ -302,7 +302,7 @@ export type AgentCard = { title: string; body: string; hue: Hue; cta: string; hr
 export const AGENT_CARDS: AgentCard[] = [
   {
     title: "One URL, nothing to install",
-    body: "Install ParCAD in ChatGPT, Claude or Antigravity, or add mcp.parcad.dev/mcp to Cursor, Codex or any MCP client, and sign in with GitHub or Google. In ChatGPT and Claude the part shows up in 3D right in the chat.",
+    body: "Install ParCAD in ChatGPT, Claude or Antigravity, or add mcp.parcad.dev/mcp to Cursor, Codex or any MCP client, and sign in with GitHub or Google. In ChatGPT, Claude and Antigravity the part shows up in 3D right in the chat.",
     hue: "accent",
     code: `claude mcp add --transport http parcad ${HOSTED}`,
     cta: "How to connect",
@@ -344,7 +344,7 @@ export const PLANS: Plan[] = [
     cta: { label: "Copy the URL", copy: HOSTED },
     features: [
       "Claude, ChatGPT, Cursor, Codex, Antigravity or any MCP client",
-      "In ChatGPT and Claude, the part in 3D right in the chat",
+      "In ChatGPT, Claude and Antigravity, the part in 3D right in the chat",
       "Your parts in your own account",
       "Limits on builds and storage per account",
       "A part unused for 30 days is deleted, so download what you keep",
