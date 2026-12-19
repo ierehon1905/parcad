@@ -1252,6 +1252,34 @@ small model reads SOUND. What is left, in the order it would pay:
    **The first tier landed 2026-12-13** ("Placing one shape against another",
    below); frames read off built faces are still this item.
 
+## Tool calls answered as errors — measured 2026-12-19
+
+The Claude directory's health card flags any MCP server whose tool results
+come back `isError` more than 5 % of the time; ParCAD read 20.8 % over its
+first 144 calls, data through 2026-12-17. The hosted totals (`parcad stats`)
+split the 148 errors of 2026-12-17 to 19 (1,294 calls):
+
+- **32 meshing backstops** (`no_node_meshing`): 14, 16, then 2 a day, against
+  1 in the 27 days before. The warm worker's open mesh ("Close the mesh of a
+  part edited on a warm worker"), deployed with 0.0.59 on 2026-12-18. The 2
+  left on 0.0.59 and later say only "meshing": the stats name no backstop, so
+  the next step is a cause per backstop (open, inside out, faces missing,
+  volume off) in `refused_under`, then whatever it shows.
+- **12 builds stopped at the time limit**, measuring and overhang: kernel time,
+  the ranking below.
+- **5 `read_docs` topics that do not exist.** Which names a model reaches for
+  is not recorded; the closed set of causes should say whether it was a
+  document or an entry, and the miss answered with the nearest.
+- **The rest is the model's own input refused with the fix**: 45 kernel
+  refusals of its geometry, 23 script errors, 15 saves and edits the verdicts
+  refused, edits whose `old` text was not there. These stay `isError`: that is
+  how a client tells a model to correct itself, and claude.ai shows a JSON-RPC
+  error only as "unavailable" (GOTCHAS). Fewer of them comes from docs and
+  examples a model gets right first time, never from relabelling.
+
+2026-12-19 alone, every client: 17 of 373, 4.6 %. Read the card again once its
+data passes 2026-12-19.
+
 ## Kernel time — measured 2026-12-13
 
 Asked for as an open hunt: where building and measuring a part spends its
