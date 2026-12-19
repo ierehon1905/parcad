@@ -101,7 +101,7 @@ export function setDisplayMode(current: McpUiDisplayMode | undefined, available:
 }
 
 const MODE_BUTTON =
-  "flex h-10 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-panel-2/90 px-3.5 text-small text-ink shadow-sm backdrop-blur cursor-pointer hover:bg-panel-2";
+  "flex h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-glass/86 px-3.5 text-small text-ink backdrop-blur-lg cursor-pointer hover:border-accent";
 
 // Along the top, where an iso view leaves sky: at the bottom the strip covered the part's near corner.
 function OnView({

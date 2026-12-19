@@ -537,13 +537,17 @@ fn described(challenge: &str, message: &str) -> header::HeaderValue {
 }
 
 fn health(capability: service::Capability) -> Json<serde_json::Value> {
-    let mut body = serde_json::to_value(capability).unwrap_or_else(|_| json!({}));
-    if let serde_json::Value::Object(map) = &mut body {
-        map.insert("app".into(), json!("parcad"));
-        map.insert("version".into(), json!(env!("CARGO_PKG_VERSION")));
+    let mut body = json!({
+        "app": "parcad",
+        "version": env!("CARGO_PKG_VERSION"),
         // The frontend reads this to confirm it is talking to a real host
         // before it decides it has a backend at all.
-        map.insert("transport".into(), json!("http"));
+        "transport": "http",
+    });
+    if let (serde_json::Value::Object(map), Ok(serde_json::Value::Object(cap))) =
+        (&mut body, serde_json::to_value(capability))
+    {
+        map.extend(cap);
     }
     Json(body)
 }

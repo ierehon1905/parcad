@@ -54,6 +54,7 @@ jobs:
     env: &bundle-env
       # linuxdeploy is itself an AppImage, and a runner has no FUSE to mount it.
       APPIMAGE_EXTRACT_AND_RUN: '1'
+      PARCAD_BUILD_SHA: ${{ github.sha }}
     steps: &bundle-steps
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -154,8 +155,6 @@ jobs:
       # No signing key here: this step runs every build script and bundler
       # plugin. The draft job signs the updater bundles on a clean runner.
       - name: Bundle the app
-        env:
-          PARCAD_BUILD_SHA: ${{ github.sha }}
         run: |
           cd app && bun run tauri build --bundles ${{ matrix.bundles }} \
             --config '{"build":{"beforeBuildCommand":"bun run build"}}' \

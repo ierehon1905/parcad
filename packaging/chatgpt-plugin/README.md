@@ -8,7 +8,7 @@ layout OpenAI's portal reads. Nothing in it runs on the user's computer.
 |---|---|
 | `plugin.json` | name, version, the listing (`extensions.com.openai.interface`), and the review's test cases and release notes |
 | `mcp.json` | the server, signed in with OAuth. ChatGPT identifies itself with its Client ID Metadata Document, which the edge accepts (`edge/`); no client id or secret is in the package |
-| `skills/parcad` | how to model with the tools on the hosted server (client-neutral; shared with `packaging/antigravity-plugin/`) |
+| `skills/parcad` | how to model with the tools on the hosted server (client-neutral; shared across the hosted plugins) |
 | `skills/field-instrument` | the optional style, a copy of `packaging/plugin`'s, held equal by a test |
 | `assets/icon.png` | a link to `app/public/icon-512.png`, the 512 px mark |
 

@@ -58,7 +58,7 @@ impl Parcad {
         self
     }
 
-    pub fn with_capability(mut self, capability: service::Capability) -> Self {
+    pub fn with_capability(mut self, mut capability: service::Capability) -> Self {
         if capability.hosted {
             for tool in ONLY_ON_YOUR_MACHINE {
                 self.tool_router.map.remove(*tool);
@@ -80,6 +80,7 @@ impl Parcad {
         } else if let Some(description) = self.tool_router.map.get_mut("evaluate_part").and_then(|route| route.attr.description.as_mut()) {
             *description = format!("{description}{STUCK_IN_A_DESCRIPTION}").into();
         }
+        capability.viewer = self.assets.as_ref().is_some_and(|a| a.contains("viewer.html"));
         self.capability = capability;
         self
     }
@@ -1990,7 +1991,7 @@ impl Parcad {
         name = "open_project",
         annotations(title = "Show a part to the user in 3D", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("open_project"),
-        description = "Opens a saved project for the user to see: in the parcad app or the ParCAD web page, in every open window, and in a chat client that renders MCP Apps as a 3D view beside the reply that the user can turn. A hosted parcad has no window; there the chat view is where the part appears. Takes a path from list_projects. A part that has only been built has no path until save_project writes it under a name of its own; the part that was open stays as it was. Reply fields: `shown_in_chat` is true when the reply included the part inline for the chat to draw, and absent when the client draws nothing, the part did not build, or the mesh exceeded the inline size limit. `viewers` lists each window with the revision it showed and whether it built; one with no report for 30 seconds is `stale`, and one silent for 300 seconds is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. get_session says which part is open; set_script changes that part only. The reply waits up to `wait_s` for a window to report."
+        description = "Opens a saved project for the user to see: in the parcad app, ParCAD web, every open window, and any MCP Apps chat client as a 3D view beside the reply. A hosted parcad has no window; there the chat view is where the part appears. Takes a path from list_projects. A part that has only been built has no path until save_project writes it under a name of its own; the part that was open stays as it was. Reply fields: `shown_in_chat` is true when the reply carried the part inline for the chat to draw, and absent when the client draws nothing, the part did not build, or it exceeded the inline size limit. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. get_session says which part is open; set_script changes that part only. Waits up to `wait_s` for a window to report."
     )]
     async fn open_project(
         &self,
@@ -3364,6 +3365,35 @@ fn json_byte_len(value: &serde_json::Value) -> usize {
     }
 }
 
+/// Zero-allocation byte counter for a JSON value serialized inside a JSON string literal.
+struct EscapedByteCount(usize);
+
+impl std::io::Write for EscapedByteCount {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        for &byte in buf {
+            let extra = match byte {
+                b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 2,
+                0x00..=0x1f => 6,
+                _ => 1,
+            };
+            self.0 = self.0.saturating_add(extra);
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_escaped_string_byte_len(value: &serde_json::Value) -> usize {
+    let mut counter = EscapedByteCount(2);
+    if serde_json::to_writer(&mut counter, value).is_ok() {
+        counter.0
+    } else {
+        usize::MAX
+    }
+}
+
 /// Whether `reply` and `_meta[VIEWER_META]` fit inside the inline budget.
 /// `CallToolResult::structured` also sends `reply` JSON-encoded inside
 /// `content[0].text`, so measure both the object and its escaped string copy
@@ -3371,9 +3401,7 @@ fn json_byte_len(value: &serde_json::Value) -> usize {
 fn inline_viewer_fits(reply: &serde_json::Value, viewer: &serde_json::Value) -> bool {
     let reply_bytes = json_byte_len(reply);
     let viewer_bytes = json_byte_len(viewer);
-    let escaped_text_bytes = serde_json::to_string(reply)
-        .ok()
-        .map_or(usize::MAX, |text| json_byte_len(&serde_json::Value::String(text)));
+    let escaped_text_bytes = json_escaped_string_byte_len(reply);
     reply_bytes
         .saturating_add(escaped_text_bytes)
         .saturating_add(viewer_bytes)
@@ -4348,7 +4376,17 @@ mod tests {
         assert!(inline_viewer_fits(&reply, &at_limit));
         assert!(!inline_viewer_fits(&reply, &over_limit));
 
-        // Escaped quotes/newlines inside `script` expand when placed in `content[0].text`.
+        // Escaped quotes/newlines/control chars expand identically to serde_json string encoding.
+        let tricky = serde_json::json!({
+            "quotes": "\"\\\n\r\t",
+            "controls": "\u{0000}\u{0008}\u{000c}\u{001f}",
+            "unicode": "mm³ × °",
+        });
+        assert_eq!(
+            json_escaped_string_byte_len(&tricky),
+            json_byte_len(&serde_json::Value::String(serde_json::to_string(&tricky).unwrap()))
+        );
+
         let noisy_reply = serde_json::json!({
             "name": "big",
             "shown_in_chat": true,

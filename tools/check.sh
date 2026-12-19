@@ -87,6 +87,9 @@ if [ "$fast" = 1 ]; then
   step "field/selftest.py"
   field/selftest.py
 
+  step "packaging/check_plugins.py --strict"
+  packaging/check_plugins.py --strict
+
   # No worker here. Building it recompiles parcad-occt under `--features kernel`
   # and relinks 26 MB of statically-bound OpenCASCADE, which is most of a
   # kernel-edit iteration — and nothing in this path runs geometry. The corpus
@@ -165,6 +168,9 @@ light_lane() {
 
   lane_step "field/selftest.py"
   field/selftest.py
+
+  lane_step "packaging/check_plugins.py --strict"
+  packaging/check_plugins.py --strict
 
   # Nothing else here compiles the browser host, where a cfg can hide a module another still names.
   emsdk="${EMSDK:-$PWD/../emsdk}"

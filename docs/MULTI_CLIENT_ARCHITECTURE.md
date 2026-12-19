@@ -228,18 +228,21 @@ Do **not** add a duplicate `/healthz` endpoint. Extend what already exists:
 
 ## Rollout plan (small, independently verifiable PRs)
 
-1. **PR A (this PR):** This RFC + `packaging/check_plugins.py` audit script
-   (zero OCCT build; touches only new files, zero conflict with open PR #4).
-2. **PR B (after PR #4 merges):** Align `claude-plugin/skills/parcad/SKILL.md`
-   with the client-neutral hosted copy, fix `photograph_part` wording across all
-   hosted plugins (and `Dockerfile` license label), and wire
-   `packaging/check_plugins.py --strict` into `tools/check.sh`.
-3. **PR C:** Measure corpus viewer payloads (raw, base64, full
-   `CallToolResult`), fix the `0.35 MB` vs `0.53 MB` doc drift, add the
-   serialized inline budget guard + `view_part` fallback in `open_project`, and
-   decide empirically whether Step 2 (out-of-band binary blob URL) is warranted.
-4. **PR D:** SEP-1865 `availableDisplayModes: ["inline", "fullscreen", "pip"]`
-   in `app/src/viewer/main.ts` + dedicated `open_workspace` tool (reusing
-   `ui://parcad/viewer`) + scoped Antigravity `aux_pane` adapter.
-5. **PR E:** Extend `/api/health` and `service::Capability` (`photo`, `viewer`,
-   build SHA) + post-deploy verification against `mcp.parcad.dev`.
+1. **PR A (landed):** This RFC + `packaging/check_plugins.py` audit script.
+2. **PR B (landed):** Aligned all three hosted `skills/parcad/SKILL.md` files
+   with conditional `photograph_part` wording, fixed `Dockerfile`'s
+   `AGPL-3.0-or-later` label, and wired `packaging/check_plugins.py --strict`
+   into `tools/check.sh`.
+3. **PR C (step 1 landed; measurements pending):** Added the 768 KiB serialized
+   inline budget guard + `view_part` fallback in `open_project` and
+   protocol-neutral `open_project` description. Still open: measure corpus
+   viewer payloads (raw, base64, full `CallToolResult`), reconcile the
+   `0.35 MB` vs `0.53 MB` doc drift, and decide empirically whether Step 2
+   (out-of-band binary blob URL) is warranted.
+4. **PR D (display modes landed; workspace pending):** Added SEP-1865
+   `availableDisplayModes: ["inline", "fullscreen"]` negotiation and fullscreen
+   layout in `app/src/viewer/`. Still open: dedicated `open_workspace` tool
+   (reusing `ui://parcad/viewer`) + scoped Antigravity `aux_pane` adapter.
+5. **PR E (landed):** Extended `/api/health` and `service::Capability` with
+   `photo`, `viewer`, and compile-time `PARCAD_BUILD_SHA`, and updated
+   `packaging/docker/smoke.sh` and `edge/test/edge.test.ts`.

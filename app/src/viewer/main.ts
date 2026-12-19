@@ -289,8 +289,8 @@ function isDisplayMode(value: unknown): value is McpUiDisplayMode {
 }
 const app = new App({ name: "ParCAD viewer", version: __PARCAD_VERSION__ }, { availableDisplayModes: SUPPORTED_DISPLAY_MODES });
 let modeRequestSeq = 0;
-function syncDisplayMode() {
-  modeRequestSeq += 1;
+function syncDisplayMode(bumpSeq = true) {
+  if (bumpSeq) modeRequestSeq += 1;
   const ctx = app.getHostContext();
   const current = isDisplayMode(ctx?.displayMode) ? ctx.displayMode : undefined;
   const available = ctx?.availableDisplayModes?.filter(isDisplayMode);
@@ -309,7 +309,9 @@ mountControls(viewport, document.getElementById("on-view")!, document.getElement
       console.warn("ParCAD viewer display-mode request failed:", err);
     });
 });
-app.addEventListener("hostcontextchanged", syncDisplayMode);
+app.addEventListener("hostcontextchanged", (params) => {
+  syncDisplayMode(params.displayMode !== undefined);
+});
 app.addEventListener("toolinput", (input) => {
   const name = input.arguments?.name;
   if (typeof name === "string") requested = name;
@@ -358,5 +360,5 @@ function replyText(content: { type: string; text?: string }[] | undefined): unkn
 progress("Waiting for the part…");
 app
   .connect()
-  .then(syncDisplayMode)
+  .then(() => syncDisplayMode(true))
   .catch((e: unknown) => fail(`Could not reach the chat client: ${e}`));
