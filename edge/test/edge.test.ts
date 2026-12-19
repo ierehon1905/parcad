@@ -587,8 +587,18 @@ test("the code page leads back to a sign-in page for the same client, and nowher
 });
 
 test("the host's health and front page pass through", async () => {
-  const health = (await (await fetch(`${EDGE}/api/health`)).json()) as { hosted: boolean };
+  const health = (await (await fetch(`${EDGE}/api/health`)).json()) as {
+    hosted: boolean;
+    photo: boolean;
+    viewer: boolean;
+    build?: string;
+  };
   expect(health.hosted).toBe(true);
+  expect(typeof health.photo).toBe("boolean");
+  expect(typeof health.viewer).toBe("boolean");
+  if (health.build !== undefined) {
+    expect(health.build.trim().length).toBeGreaterThan(0);
+  }
   expect((await fetch(`${EDGE}/`)).status).toBe(200);
   expect((await fetch(`${EDGE}/somewhere-else`)).status).toBe(404);
 });

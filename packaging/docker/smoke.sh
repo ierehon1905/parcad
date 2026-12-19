@@ -91,12 +91,20 @@ status=$(curl -sS -o "$work/health" -w '%{http_code}' "$base/api/health")
 say "  $status $(jq -c . "$work/health" 2>/dev/null || cat "$work/health")"
 [ "$status" = 200 ] || fail "health is not 200"
 jq -e '.hosted == true and (.features | index("signed-links"))' "$work/health" >/dev/null || fail "health does not say hosted with signed-links"
+if jq -e 'has("photo") and has("viewer")' "$work/health" >/dev/null; then
+  jq -e '.photo == true and .viewer == true' "$work/health" >/dev/null || fail "health does not report photo=true and viewer=true"
+else
+  say "  (older host without photo/viewer fields in /api/health)"
+fi
 
 say "-- POST /mcp initialize"
 mcp initialize "$(jq -cn --arg v "$PROTOCOL" '{protocolVersion: $v, capabilities: {}, clientInfo: {name: "parcad-smoke", version: "1"}}')"
 say "  $status in ${took}s: $(jq -c '.result | {protocolVersion, serverInfo, parcad: .capabilities.experimental.parcad}' <<<"$reply" 2>/dev/null || echo "$reply")"
 [ "$status" = 200 ] || fail "initialize is not 200"
 jq -e '.result.capabilities.experimental.parcad.hosted == true' <<<"$reply" >/dev/null || fail "initialize does not say hosted"
+if jq -e 'has("photo") and has("viewer")' "$work/health" >/dev/null; then
+  jq -e '.result.capabilities.experimental.parcad.photo == true and .result.capabilities.experimental.parcad.viewer == true' <<<"$reply" >/dev/null || fail "initialize does not match health photo=true and viewer=true"
+fi
 
 say "-- POST /mcp notifications/initialized"
 mcp notifications/initialized '{}' notify

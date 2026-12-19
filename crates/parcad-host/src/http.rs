@@ -149,7 +149,11 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
 
 fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router {
     let capability = service::capability(accounts.is_some());
-    let health = move || std::future::ready(health(capability));
+    let health_assets = assets.clone();
+    let health = move || {
+        let cap = capability.with_viewer(health_assets.contains("viewer.html"));
+        std::future::ready(health(cap))
+    };
     let Some(accounts) = accounts else {
         return Router::new()
             .route("/api/health", get(health))
@@ -533,17 +537,15 @@ fn described(challenge: &str, message: &str) -> header::HeaderValue {
 }
 
 fn health(capability: service::Capability) -> Json<serde_json::Value> {
-    Json(json!({
-        "app": "parcad",
-        "version": env!("CARGO_PKG_VERSION"),
+    let mut body = serde_json::to_value(capability).unwrap_or_else(|_| json!({}));
+    if let serde_json::Value::Object(map) = &mut body {
+        map.insert("app".into(), json!("parcad"));
+        map.insert("version".into(), json!(env!("CARGO_PKG_VERSION")));
         // The frontend reads this to confirm it is talking to a real host
         // before it decides it has a backend at all.
-        "transport": "http",
-        // What a client switches on, since a binary built from a branch
-        // carries the last release's version.
-        "hosted": capability.hosted,
-        "features": capability.features,
-    }))
+        map.insert("transport".into(), json!("http"));
+    }
+    Json(body)
 }
 
 async fn mcp_status() -> impl IntoResponse {
@@ -1994,19 +1996,48 @@ mod tests {
         assert_eq!(health["hosted"], false, "{health}");
         assert_eq!(health["features"], features, "{health}");
         assert_eq!(health["transport"], "http");
+        assert!(health["photo"].is_boolean(), "{health}");
+        assert_eq!(health["viewer"], false, "{health}");
         let reply = handshake(local, &[]);
-        assert_eq!(reply["result"]["capabilities"]["experimental"]["parcad"]["hosted"], false, "{reply}");
+        let local_parcad = &reply["result"]["capabilities"]["experimental"]["parcad"];
+        assert_eq!(local_parcad["hosted"], false, "{reply}");
+        assert_eq!(local_parcad["photo"], health["photo"], "{reply}");
+        assert_eq!(local_parcad["viewer"], health["viewer"], "{reply}");
+        assert_eq!(local_parcad.get("build"), health.get("build"), "{reply}");
         let instructions = reply["result"]["instructions"].as_str().expect("instructions");
         assert!(instructions.contains("You share the parcad app's screen"), "{instructions}");
+
+        struct ViewerOnly;
+        impl Assets for ViewerOnly {
+            fn get(&self, path: &str) -> Option<Asset> {
+                (path == "viewer.html").then(|| Asset {
+                    mime_type: "text/html".into(),
+                    bytes: Vec::new(),
+                })
+            }
+            fn how_to_embed(&self) -> String {
+                String::new()
+            }
+        }
+        let with_viewer = serving(Arc::new(ViewerOnly), None);
+        let viewer_health: serde_json::Value = serde_json::from_str(&exchange(with_viewer, "GET", "/api/health", &[], "").body).unwrap();
+        assert_eq!(viewer_health["viewer"], true, "{viewer_health}");
+        let viewer_reply = handshake(with_viewer, &[]);
+        assert_eq!(viewer_reply["result"]["capabilities"]["experimental"]["parcad"]["viewer"], true, "{viewer_reply}");
 
         let (dir, acme, _, port) = two_accounts();
         let health: serde_json::Value = serde_json::from_str(&exchange(port, "GET", "/api/health", &[], "").body).unwrap();
         assert_eq!(health["hosted"], true, "{health}");
         assert_eq!(health["features"], features, "{health}");
+        assert!(health["photo"].is_boolean(), "{health}");
+        assert_eq!(health["viewer"], false, "{health}");
         let reply = handshake(port, &[("Host", PUBLIC_HOST), ("Authorization", &bearer(&acme))]);
         let parcad = &reply["result"]["capabilities"]["experimental"]["parcad"];
         assert_eq!(parcad["hosted"], true, "{reply}");
         assert_eq!(parcad["features"], features, "{reply}");
+        assert_eq!(parcad["photo"], health["photo"], "{reply}");
+        assert_eq!(parcad["viewer"], health["viewer"], "{reply}");
+        assert_eq!(parcad.get("build"), health.get("build"), "{reply}");
         assert_eq!(reply["result"]["serverInfo"]["name"], "parcad");
         let instructions = reply["result"]["instructions"].as_str().expect("instructions");
         assert!(instructions.contains("shares no screen with the user"), "{instructions}");

@@ -53,6 +53,7 @@ impl Parcad {
     }
 
     pub fn with_assets(mut self, assets: Arc<dyn Assets>) -> Self {
+        self.capability.viewer = assets.contains("viewer.html");
         self.assets = Some(assets);
         self
     }
@@ -69,7 +70,7 @@ impl Parcad {
                 }
             }
         }
-        if !parcad_photo::available() {
+        if !capability.photo {
             self.tool_router.map.remove("photograph_part");
         }
         if !capability.courier {
@@ -2356,8 +2357,11 @@ impl ServerHandler for Parcad {
         server_info.version = env!("CARGO_PKG_VERSION").into();
 
         // What this host can do beyond its version, under the name a client
-        // switches on: `capabilities.experimental.parcad`.
-        let serde_json::Value::Object(capability) = serde_json::to_value(self.capability).unwrap_or_default() else {
+        // switches on: `capabilities.experimental.parcad`. Evaluate `viewer`
+        // live so a browser-tab host reports true once `viewer.html` loads.
+        let mut effective = self.capability;
+        effective.viewer = self.assets.as_ref().is_some_and(|a| a.contains("viewer.html"));
+        let serde_json::Value::Object(capability) = serde_json::to_value(effective).unwrap_or_default() else {
             unreachable!("a struct serialises as an object")
         };
         let mut info = ServerInfo::default();
