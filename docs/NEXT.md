@@ -681,12 +681,27 @@ read a 3MF's colours and objects").
    regions that overlap, a region narrower than two lines (about 0.9 mm), a
    light colour thinner than 0.6 mm over a dark one. A word's letters in
    pieces is no finding for a layer.
-3. *A picture in, traced.* ChatGPT passes a file the user uploaded to a tool
-   that lists it in `_meta["openai/fileParams"]`; Claude does only for
-   directory connectors, in beta. vtracer (Rust, MIT, colour, wasm) traces on
-   the server into colour layers in one viewBox, written beside part.js and
-   counted in the account's storage; the privacy page then names a picture
-   given to trace. A field case in four colours holds it.
+3. *A picture in, traced.* `svg(text, height)` reads a drawing into a body
+   per colour since 2026-12-19 (below), so a trace only has to produce SVG.
+   ChatGPT passes a file the user uploaded to a tool that lists it in
+   `_meta["openai/fileParams"]`; Claude does only for directory connectors,
+   in beta. vtracer (Rust, MIT, colour, wasm) traces on the server into an
+   SVG written beside part.js and counted in the account's storage; the
+   privacy page then names a picture given to trace. A field case in four
+   colours holds it.
+
+**Landed 2026-12-19, an SVG drawing by colour.** `svg(text, height, { width })`
+in `dsl.ts` over `app/src/svg-file.ts`: paths, rectangles, circles, ellipses,
+polygons, groups, `transform`, `fill`, `fill-rule`, `<style>` class and
+element rules, `currentColor`; a body per colour where it shows, later
+shapes cut from earlier ones of another colour, each wearing its colour and
+centred on the viewBox. A clip to the whole frame (every Figma export) is
+passed over; text, clones, images, gradients, strokes and other clips are
+refused naming the editor's fix. Held by `eval/cases/svg-colour-layers.json`
+(a stretched circle, a mirrored polygon, a class colour, each volume in
+closed form) and `app/src/svg.test.ts`. Left: an SVG file beside part.js
+(the text is pasted into the script today), and the cost of hundreds of
+traced paths, each cut by every later one it overlaps.
 
 ### Holes sized for the printer (2026-12-15, landed)
 
@@ -1422,8 +1437,8 @@ plus a sphere.
    and indistinguishable while a letter is small against the radius; bending
    needs curves on the surface built in the kernel.
 3. *An SVG file from the project folder*, read before the kernel the way
-   `importPart` reads a part: `<path>`, `<rect>`, `<circle>`, `<polygon>` and
-   `transform`, refusing what it does not read. Inline `d` already works.
+   `importPart` reads a part. The file's text already works, pasted into
+   `svg()` (2026-12-19, "A flat part in several colours, from a picture").
 4. *On a built face*: on a primitive's face it works since 2026-12-13,
    `text(…, { on: plate.face("+z") })` ("Placing one shape against another",
    below); on a face after a boolean it waits for frames read off built faces.
