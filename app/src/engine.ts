@@ -1214,6 +1214,30 @@ export async function runExport(format: keyof typeof EXPORTERS) {
 }
 
 /**
+ * Photograph the part on screen from where the camera looks, in the studio,
+ * each body in what its script says it is made of.
+ */
+export async function runPhoto() {
+  const graph = S.lastGraph.value;
+  const viewport = S.viewportRef.current;
+  if (!graph || !viewport) return;
+  const looking = viewport.lookingFrom();
+  // A camera below the floor would photograph the floor's underside.
+  const view = { azimuthDeg: looking.azimuthDeg, elevationDeg: Math.min(89, Math.max(-10, looking.elevationDeg)) };
+  const leaf = S.openPath.value?.split("/").pop()?.replace(/\.(parcad|js)$/, "") || "part";
+  S.setStatus("taking a photo", "busy");
+  try {
+    const name = await backend.photograph(graph, view, `${leaf}-photo`);
+    S.setStatus(`photo saved as ${name}`);
+    clearError();
+  } catch (err) {
+    showError(err);
+    S.setStatus("photo failed", "failed");
+  }
+}
+
+/**
+ * Hand the open part's source to the user's own editor./**
  * Hand the open part's source to the user's own editor.
  *
  * The file on disk is what opens, so a window with unsaved changes says so

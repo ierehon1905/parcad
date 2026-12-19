@@ -849,6 +849,27 @@ export async function inspectEdgeTarget<T>(graph: unknown, node: number): Promis
  * from the project folder. It has to: this window knows which part is open and
  * not where that folder lives.
  */
+/**
+ * Whether this host takes photos. Only a host with the renderer beside it
+ * does — the hosted server — so a tab and the desktop window say no, and a
+ * local host answers `available: false`.
+ */
+export async function photosOffered(): Promise<boolean> {
+  if (inTauri || inTab) return false;
+  try {
+    return (await get<{ available?: unknown }>("photo")).available === true;
+  } catch {
+    return false;
+  }
+}
+
+/** A studio photo of the part on screen, from where the camera looks, as a download. */
+export async function photograph(graph: unknown, view: { azimuthDeg: number; elevationDeg: number }, name: string): Promise<string> {
+  const filename = `${name}.png`;
+  save(await download("photo", { graph, azimuth_deg: view.azimuthDeg, elevation_deg: view.elevationDeg }), filename);
+  return filename;
+}
+
 export async function exportStl(graph: unknown, project: string | undefined, variant?: string): Promise<string> {
   if (inTauri && project) {
     return invoke<string>("export_stl", { graph, project, variant });

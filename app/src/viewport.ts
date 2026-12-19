@@ -362,6 +362,18 @@ export class Viewport {
   /** Set by the ResizeObserver; applied by the frame that then draws. */
   private pendingResize = false;
 
+  /**
+   * Where the camera looks from, as a photo takes it: degrees round from the
+   * part's front (−Y) towards +X, and up from the bed.
+   */
+  lookingFrom(): { azimuthDeg: number; elevationDeg: number } {
+    const d = this.camera.position.clone().sub(this.controls.target).normalize();
+    return {
+      azimuthDeg: THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.y)),
+      elevationDeg: THREE.MathUtils.radToDeg(Math.asin(d.z)),
+    };
+  }
+
   constructor(
     private readonly container: HTMLElement,
     private readonly edgeCallbacks: EdgeCallbacks = {},

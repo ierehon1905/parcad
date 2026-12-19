@@ -20,7 +20,7 @@
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 
-import { accountDoor, editor as findEditor, mcpThroughRelay, onTheWeb, partsAreFiles, type Editor, type McpStatus } from "../backend";
+import { accountDoor, editor as findEditor, mcpThroughRelay, onTheWeb, partsAreFiles, photosOffered, type Editor, type McpStatus } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
 import { Account } from "./account";
@@ -155,11 +155,50 @@ const EXPORTS: { format: "3mf" | "stl" | "step"; icon: IconName; label: string; 
     },
   ];
 
+/** One thing the export menu writes: its drawing, its name and key, and what it is for. */
+function ExportEntry(props: { icon: IconName; label: string; keys?: string; detail: string; onPress: () => void }) {
+  return (
+    <button
+      type="button"
+      // Nothing has evaluated cleanly, so there is no graph to write
+      // out. Say so by being unpressable rather than by failing after
+      // the press.
+      disabled={!S.lastGraph.value}
+      class="flex w-full items-start gap-2.5 px-2 py-1.5 text-left rounded-lg cursor-pointer
+             border border-transparent text-ink-dim
+             hover:border-accent-edge hover:bg-accent-deep/35
+             disabled:opacity-45 disabled:cursor-default
+             disabled:hover:border-transparent disabled:hover:bg-transparent"
+      onClick={props.onPress}
+    >
+      <Icon name={props.icon} class="size-6 shrink-0 text-ink" />
+      <span class="min-w-0 flex-1">
+        <span class="flex items-baseline gap-2 text-ink text-small">
+          <span>{props.label}</span>
+          <span class="ml-auto font-mono text-ink-dim text-[10.5px]">{props.keys}</span>
+        </span>
+        <span class="block text-tiny leading-[1.45] mt-0.5">{props.detail}</span>
+      </span>
+    </button>
+  );
+}
+
+/** The fourth entry, where the host has a renderer: a picture, not the part. */
+const PHOTO = {
+  label: "Photo of this view",
+  detail:
+    "Path traced in a white studio from where you are looking, each body in the material its script gives it. A PNG to keep or share, in about a second.",
+};
+
 function Export() {
   const open = useSignal(false);
+  const photos = useSignal(false);
   const host = useRef<HTMLDivElement>(null);
 
   useDismiss(host, () => (open.value = false));
+  useEffect(() => {
+    void photosOffered().then((offered) => (photos.value = offered));
+  }, []);
 
   return (
     <div ref={host} class="relative">
@@ -185,33 +224,29 @@ function Export() {
                   max-md:fixed max-md:top-12 max-md:inset-x-2 max-md:w-auto"
         >
           {EXPORTS.map((entry) => (
-            <button
+            <ExportEntry
               key={entry.format}
-              type="button"
-              // Nothing has evaluated cleanly, so there is no graph to write
-              // out. Say so by being unpressable rather than by failing after
-              // the press.
-              disabled={!S.lastGraph.value}
-              class="flex w-full items-start gap-2.5 px-2 py-1.5 text-left rounded-lg cursor-pointer
-                     border border-transparent text-ink-dim
-                     hover:border-accent-edge hover:bg-accent-deep/35
-                     disabled:opacity-45 disabled:cursor-default
-                     disabled:hover:border-transparent disabled:hover:bg-transparent"
-              onClick={() => {
+              icon={entry.icon}
+              label={entry.label}
+              keys={entry.key}
+              detail={entry.detail}
+              onPress={() => {
                 open.value = false;
                 void engine.runExport(entry.format);
               }}
-            >
-              <Icon name={entry.icon} class="size-6 shrink-0 text-ink" />
-              <span class="min-w-0 flex-1">
-                <span class="flex items-baseline gap-2 text-ink text-small">
-                  <span>{entry.label}</span>
-                  <span class="ml-auto font-mono text-ink-dim text-[10.5px]">{entry.key}</span>
-                </span>
-                <span class="block text-tiny leading-[1.45] mt-0.5">{entry.detail}</span>
-              </span>
-            </button>
+            />
           ))}
+          {photos.value && (
+            <ExportEntry
+              icon="photo"
+              label={PHOTO.label}
+              detail={PHOTO.detail}
+              onPress={() => {
+                open.value = false;
+                void engine.runPhoto();
+              }}
+            />
+          )}
         </Glass>
       )}
     </div>
