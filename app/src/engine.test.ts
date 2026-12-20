@@ -201,6 +201,21 @@ test("what a person typed while the host was asked is not written over by what i
   expect(S.isDirty.value).toBe(true);
 });
 
+test("of two reads of the saved part that overlap, the newer text ends on screen", async () => {
+  const view = editable(SOURCE);
+  const first = engine.settleSaved();
+  const early = await waitFor("read_project");
+  const second = engine.settleSaved();
+  const late = await waitFor("read_project");
+  early.answer({ script: SOURCE.replace("5, 5", "8, 8"), files: {} });
+  await first;
+  late.answer({ script: SOURCE.replace("5, 5", "9, 9"), files: {} });
+  (await waitFor("read_project")).answer({ script: SOURCE.replace("5, 5", "9, 9"), files: {} });
+  await second;
+  expect(view.state.doc.toString()).toContain("box(9, 9, p.h)");
+  expect(S.isDirty.value).toBe(false);
+});
+
 test("a request about the part on screen puts the session on that part first", async () => {
   editable(SOURCE);
   const pushed: Push[] = [];

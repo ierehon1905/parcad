@@ -84,7 +84,28 @@ async function refresh() {
   const first = state.peek() === undefined;
   if (said !== null || first) state.value = said;
   if (said !== null && first) S.openOnAssistant();
-  if (said !== null) await restore();
+  if (said === null) return;
+  await restore();
+  const starting = exchanges.peek().some((exchange) => exchange.doing !== undefined);
+  const left = unfinished();
+  if (watched && !starting && working.peek() === undefined && left !== undefined) void pickUp(left);
+}
+
+/** Whether `watch` has looked for a job to pick up: from then on `refresh` does, for a log that comes back late. */
+let watched = false;
+
+/** The job of the newest request kept without its end: running still, or ended since this page stopped following it. */
+function unfinished(): string | undefined {
+  return exchanges.peek().filter((exchange) => !ended(exchange) && exchange.job !== undefined).at(-1)?.job;
+}
+
+/** Follow `job` again from its first event, as the last exchange. */
+async function pickUp(job: string) {
+  since.value = Date.now();
+  const asked = exchanges.peek().find((exchange) => exchange.job === job);
+  const others = exchanges.peek().filter((exchange) => exchange.job !== job);
+  exchanges.value = [...others, { prompt: asked?.prompt ?? "", job, steps: [], text: "", doing: { label: "Starting" } }];
+  await follow(job);
 }
 
 /** Follow `job` to its end, into the last exchange. */
@@ -180,20 +201,18 @@ export function watch() {
         draft.value = typed;
         if (!now) S.setStatus("the assistant is not answering: what you typed was not built", "failed");
       }
+      watched = true;
       if (working.peek() !== undefined) return;
-      // The request this page was following when it was loaded again, running still or ended since.
-      const left = exchanges.peek().filter((exchange) => !ended(exchange) && exchange.job !== undefined).at(-1)?.job;
-      const job = (now?.state === "ready" ? now.job : undefined) ?? left;
-      if (job) {
-        since.value = Date.now();
-        const asked = exchanges.peek().find((exchange) => exchange.job === job);
-        const others = exchanges.peek().filter((exchange) => exchange.job !== job);
-        exchanges.value = [...others, { prompt: asked?.prompt ?? "", job, steps: [], text: "", doing: { label: "Starting" } }];
-        void follow(job);
-        return;
+      const running = now?.state === "ready" ? now.job : undefined;
+      const left = running ?? unfinished();
+      const toBuild = typed && now?.state === "ready" && !busy;
+      if (left !== undefined) {
+        // What was typed is built after it: one request is followed at a time, as the last one.
+        if (toBuild) exchanges.value = exchanges.peek().slice(0, -1);
+        await pickUp(left);
+        if (toBuild) begin(typed);
       }
-      if (now?.state !== "ready") return;
-      if (!typed) return;
+      if (!toBuild) return;
       await partOpen();
       void send(typed);
     });

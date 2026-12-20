@@ -1004,16 +1004,18 @@ export async function openProject(path: string) {
  * lands there only while the session is on this part: with another window on
  * another part, or a stream a phone's sleep cut, the file moves on and the
  * view stays. An editor with nothing unsaved takes the saved text, as an edit;
- * a keystroke, or a save, since the question was asked leaves it as it is.
+ * a keystroke since the question was asked leaves it as it is.
  */
-export async function settleSaved() {
+export async function settleSaved(): Promise<void> {
   const path = S.openPath.peek();
   if (!path) return;
   const before = { source: S.savedSource.peek(), files: S.savedFiles.peek() };
   const { script: source, files } = await backend.readProjectFiles(path);
   if (S.openPath.peek() !== path) return;
-  const untouched = !S.isDirty.peek() && S.savedSource.peek() === before.source && S.savedFiles.peek() === before.files;
-  if (untouched && (source !== before.source || !projectFiles.sameFiles(before.files, files))) {
+  const clean = !S.isDirty.peek();
+  // Another answer, or a save, landed first: which of the two is newer only the host can say.
+  if (clean && (S.savedSource.peek() !== before.source || S.savedFiles.peek() !== before.files)) return settleSaved();
+  if (clean && (source !== before.source || !projectFiles.sameFiles(before.files, files))) {
     S.savedSource.value = source;
     if (!projectFiles.sameFiles(before.files, files)) projectFiles.applyRemote(files);
     projectFiles.markSaved(files);
