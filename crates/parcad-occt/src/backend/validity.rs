@@ -361,15 +361,11 @@ pub(in crate::backend) fn seam_observation(reason: &str, seam: &[Edge]) -> Strin
             .into();
     }
     let mut incident: BTreeMap<[i64; 3], (usize, DVec3)> = BTreeMap::new();
-    let mut seen = HashSet::new();
-    for edge in seam {
-        let Some(described) = describe_edge(edge.clone()) else {
+    for edge in unique_edges(seam.to_vec()) {
+        let Some(info) = edge.curve_info() else {
             continue;
         };
-        if !seen.insert(described.key) {
-            continue;
-        }
-        let (start, end) = (edge.start_point(), edge.end_point());
+        let (start, end) = (info.start, info.end);
         if (end - start).length_squared() <= 1e-16 {
             continue;
         }
@@ -492,6 +488,7 @@ pub(in crate::backend) fn through_observation(seam: &[Edge]) -> String {
 /// blended union dropped its lineage, so `plate` and `wall` had no faces
 /// left on the bracket and every tag extent on it read as unlocated.
 pub(in crate::backend) fn blend_seam(
+    doc: &Doc,
     joined: &Shape,
     seam: &[Edge],
     lineage: EdgeLineage,
@@ -547,7 +544,7 @@ pub(in crate::backend) fn blend_seam(
             )
         );
     }
-    let lineage = lineage.through_treatment(&mut treatment, &built, None);
+    let lineage = lineage.through_treatment(doc, joined, &mut treatment, &built, None);
     Ok((built, lineage))
 }
 

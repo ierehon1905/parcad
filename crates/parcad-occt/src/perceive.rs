@@ -11,7 +11,7 @@
 //! lie near the surface and are projected onto it, and its triangles give the
 //! middle of a face the mesher never puts a node in.
 
-use crate::backend::{face_key, BuiltPart, FaceKey, HoleRim, NamedFaces};
+use crate::backend::{BuiltPart, HoleRim, NamedFaces};
 use crate::protocol::{
     FaceSummary, HoleMeasure, Perceive, Perceived, PointResult, PointWhere, RayHitResult, RayLine, RayResult,
     TagBounds, ThicknessResult, ThicknessSample, ThicknessSpec, ThinKind, DrawnCorner, ThreadReading, CORNER_TIP_SEARCH_MM,
@@ -135,29 +135,13 @@ pub fn describe_faces(shape: &Shape) -> Vec<FaceSummary> {
 /// is innermost first, except that a tag outranked on that face (see
 /// [`NamedFaces::outranked_by`]) follows the tags that outrank it.
 ///
-/// The lineage's faces are the result's own sub-shapes, so the map lookup
-/// answers for nearly all of them; a face the map does not know — one a
-/// history handed back as a copy — is matched by its boundary geometry instead,
-/// which is slower and never wrong.
+/// Matches faces purely by OCCT `TShape` identity (`Shape::face_map()` / `IsSame`).
 pub fn face_tags(shape: &Shape, names: &NamedFaces) -> Vec<Vec<String>> {
     let map = shape.face_map();
     let mut tags: Vec<Vec<String>> = vec![Vec::new(); map.len()];
-    let mut by_key: Option<HashMap<FaceKey, usize>> = None;
     for (tag, faces) in &names.tags {
         for face in faces {
-            let index = map.index_of(face).or_else(|| {
-                by_key
-                    .get_or_insert_with(|| {
-                        shape
-                            .faces()
-                            .enumerate()
-                            .map(|(i, f)| (face_key(&f), i))
-                            .collect()
-                    })
-                    .get(&face_key(face))
-                    .copied()
-            });
-            if let Some(index) = index {
+            if let Some(index) = map.index_of(face) {
                 if !tags[index].iter().any(|t| t == tag) {
                     tags[index].push(tag.clone());
                 }
@@ -438,8 +422,9 @@ pub fn gap_beside_contact(a: &Shape, b: &Shape) -> Option<(f64, DVec3, DVec3)> {
 /// How many separate patches these faces make: two that share an edge are one
 /// patch, so a lid seated on one face is 1 and a lid on two bosses is 2.
 fn patches(shape: &Shape) -> usize {
-    let faces: Vec<FaceKey> = shape.faces().map(|face| face_key(&face)).collect();
-    let mut owner: Vec<usize> = (0..faces.len()).collect();
+    let map = shape.edge_face_map();
+    let n = map.face_count();
+    let mut owner: Vec<usize> = (0..n).collect();
     fn root(owner: &mut [usize], mut i: usize) -> usize {
         while owner[i] != i {
             owner[i] = owner[owner[i]];
@@ -447,16 +432,16 @@ fn patches(shape: &Shape) -> usize {
         }
         i
     }
-    let mut along: HashMap<Vec<[i64; 3]>, usize> = HashMap::new();
-    for (i, face) in faces.iter().enumerate() {
-        for edge in face {
-            if let Some(j) = along.insert(edge.clone(), i) {
-                let (a, b) = (root(&mut owner, i), root(&mut owner, j));
+    for edge_idx in 0..map.edge_count() {
+        let faces = map.face_indices_at(edge_idx);
+        if let Some((&first, rest)) = faces.split_first() {
+            for &other in rest {
+                let (a, b) = (root(&mut owner, first), root(&mut owner, other));
                 owner[a] = b;
             }
         }
     }
-    (0..faces.len()).map(|i| root(&mut owner, i)).collect::<HashSet<_>>().len()
+    (0..n).map(|i| root(&mut owner, i)).collect::<HashSet<_>>().len()
 }
 
 /// Answer every question in `spec` against these bodies.

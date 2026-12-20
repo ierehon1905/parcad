@@ -116,7 +116,7 @@ Because every new API had to appear in `read_docs` and editor hover/autocomplete
 
 ---
 
-### Phase 1: Exact OCCT Inspection + Unified Lineage Engine
+### Phase 1: Exact OCCT Inspection + Unified Lineage Engine — **DONE (2026-12-20)**
 **Goal:** Replace heuristic polyline reverse-engineering and duplicate `FaceKey` geometric hashing with exact OCCT kernel queries and one lineage system.
 
 #### 1A. Bind exact OCCT curve/surface/adjacency APIs in `vendor/opencascade`

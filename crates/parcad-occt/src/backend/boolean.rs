@@ -494,6 +494,7 @@ pub(in crate::backend) fn cut_node(
             "fillet {blend} mm on edges created by cut at node {id} ({label})"
         ));
         let (shape, lineage) = blend_seam(
+            doc,
             &cut.shape,
             &cut.seam,
             cut.lineage,

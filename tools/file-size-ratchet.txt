@@ -6,7 +6,7 @@
   3798  crates/parcad-host/src/service.rs
   2615  crates/parcad-core/src/graph.rs
   2315  crates/parcad-occt/src/serve.rs
-  2259  crates/parcad-occt/src/perceive.rs
+  2247  crates/parcad-occt/src/perceive.rs
   2098  crates/parcad-core/src/section.rs
   2086  crates/parcad-occt/src/motion.rs
   1781  crates/parcad-evaluation/src/print.rs
@@ -26,7 +26,7 @@
   1142  crates/parcad-core/src/checks.rs
   1128  crates/parcad-cli/src/main.rs
   1083  app/src/engine.ts
-  1009  crates/parcad-occt/src/surfaces.rs
+   998  crates/parcad-occt/src/surfaces.rs
    979  crates/parcad-occt/src/overhang.rs
    978  app/src/dsl.test.ts
    970  crates/parcad-occt/src/host.rs

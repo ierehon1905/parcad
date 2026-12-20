@@ -835,3 +835,26 @@ normal from one `BRepGProp_Face`: the same projection and the same normal,
 to the bit, for every point (the grid is built once and nothing else a point
 computes is left for the next). Used for an edge's two faces wherever parcad
 lists a shape's edges with their faces.
+
+## `Edge::curve_info`, `Face::surface_info`, `Shape::edge_face_map` (`inspect.rs` / `inspect.hxx`)
+
+Exact B-rep curve, surface, and edge-to-face adjacency inspection without
+polyline sampling or micron-rounded geometric hashing (Core v2 Phase 1A):
+
+- `Edge::curve_info()` wraps `BRepAdaptor_Curve` and `GCPnts_AbscissaPoint`,
+  returning the exact `GeomAbs_CurveType` (`Line`, `Circle`, `Ellipse`,
+  `BSpline`, `Bezier`, `Other`), exact `gp_Circ` (`center`, `axis`, `radius`,
+  `closed`), exact `gp_Lin` direction (plus exact convex-hull straightness for
+  collinear B-spline/Bezier edges from ruled lofts and non-uniform scales),
+  exact arc length, exact midpoint at arc-length `0.5`, and tangents.
+- `Face::surface_info()` wraps `BRepAdaptor_Surface(face, false)`, returning
+  the exact `GeomAbs_SurfaceType` (`Plane`, `Cylinder`, `Cone`, `Sphere`,
+  `Torus`, `BSpline`, `Other`) and analytic parameters (`origin`, outward
+  `normal` for planes respecting face orientation and transform handedness,
+  `axis`, `radius`, `minor_radius`, `semi_angle`, `reversed`).
+- `Shape::edge_face_map()` wraps `TopExp::MapShapes(shape, TopAbs_FACE, ...)`
+  and `TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, ...)`,
+  keying lookups by OCCT `TShape` identity (`IsSame`) and sampling outward
+  normals and wire tangents at the edge's arc-length midpoint (with pcurve fast
+  path, plane fast path, projection fallback, and parameter fallback if
+  degenerate).

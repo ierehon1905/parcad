@@ -4,6 +4,7 @@ pub mod adhoc;
 pub mod angle;
 pub mod curve;
 pub(crate) mod history;
+pub mod inspect;
 pub mod mesh;
 pub mod primitives;
 pub mod skin;

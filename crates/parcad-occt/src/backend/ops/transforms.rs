@@ -35,6 +35,7 @@ pub(in crate::backend) fn lower_mirror(doc: &Doc, node: &parcad_core::graph::Nod
         }
     };
 
+    let input_shape = inner.shape.clone();
     let shape = place(reflect(inner.shape));
     let features = TreatmentFeatures {
         generated: inner
@@ -47,7 +48,7 @@ pub(in crate::backend) fn lower_mirror(doc: &Doc, node: &parcad_core::graph::Nod
     };
     let lineage = inner
         .lineage
-        .through_transform(&shape, |shape| place(reflect(shape)));
+        .through_transform(&input_shape, &shape, |shape| place(reflect(shape)));
     let collisions = moved_collisions(inner.collisions, &|p| p - 2.0 * n.dot(p) * n + offset);
     BuiltShape {
         shape,
@@ -73,6 +74,7 @@ pub(in crate::backend) fn lower_rotate(doc: &Doc, node: &parcad_core::graph::Nod
         "rotate node {id} ({label}) {degrees}° about ({}, {}, {})",
         axis.x, axis.y, axis.z
     ));
+    let input_shape = inner.shape.clone();
     let turned = inner
         .shape
         .rotated(DVec3::ZERO, dir.normalize(), degrees.to_radians());
@@ -91,7 +93,7 @@ pub(in crate::backend) fn lower_rotate(doc: &Doc, node: &parcad_core::graph::Nod
     };
     let axis_dir = dir.normalize();
     let radians = degrees.to_radians();
-    let lineage = inner.lineage.through_transform(&shape, |shape| {
+    let lineage = inner.lineage.through_transform(&input_shape, &shape, |shape| {
         let turned = shape.rotated(DVec3::ZERO, axis_dir, radians);
         if offset == DVec3::ZERO {
             turned
@@ -170,7 +172,7 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
         };
         let lineage = inner
             .lineage
-            .through_transform(&shape, |part| stretch(part.clone()).unwrap_or(part));
+            .through_transform(&inner.shape, &shape, |part| stretch(part.clone()).unwrap_or(part));
         let collisions = moved_collisions(inner.collisions, &|p| p * factors + offset);
         return Ok(BuiltShape {
             shape,
@@ -182,6 +184,7 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
     }
     let inner = build_node(doc, *child, DVec3::ZERO)?;
     breadcrumb(&format!("scale node {id} ({label}) by {uniform}"));
+    let input_shape = inner.shape.clone();
     let scaled = inner.shape.scaled_uniform(DVec3::ZERO, uniform);
     let shape = if offset == DVec3::ZERO {
         scaled
@@ -194,7 +197,7 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
     } else {
         features.translated(offset)
     };
-    let lineage = inner.lineage.through_transform(&shape, |shape| {
+    let lineage = inner.lineage.through_transform(&input_shape, &shape, |shape| {
         let scaled = shape.scaled_uniform(DVec3::ZERO, uniform);
         if offset == DVec3::ZERO {
             scaled
@@ -209,6 +212,7 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
         features,
         collisions,
     }
+    .named(node.tag.as_deref())
     })
 }
 
@@ -432,8 +436,19 @@ pub(in crate::backend) fn lower_shell(doc: &Doc, node: &parcad_core::graph::Node
 
     breadcrumb(&format!("hollow node {id} ({label})"));
     let hollowed = solid.shape.subtract(&cavity);
-    // The cavity's faces come from an offset with no history, so the shell made them.
+    // Outer faces keep their makers (and tags) through the subtraction;
+    // newly created cavity faces have no prior maker, so sealing at `id`
+    // attributes them solely to this shell node (and its own tag).
     let makers = FaceMakers::through([&solid.lineage.makers], |face| evolved_face(face, &hollowed));
+    let by_source = solid
+        .lineage
+        .by_source
+        .into_iter()
+        .filter_map(|(source, edges)| {
+            let evolved = evolve_edges(edges, &hollowed);
+            (!evolved.is_empty()).then_some((source, evolved))
+        })
+        .collect();
     let hollow = hollowed.shape;
     // The cavity lies inside the part, so the hollow part holds the
     // difference of the two volumes, to the volume integral's own noise:
@@ -452,7 +467,12 @@ pub(in crate::backend) fn lower_shell(doc: &Doc, node: &parcad_core::graph::Node
     }
     BuiltShape {
         shape: hollow,
-        lineage: EdgeLineage { makers, ..EdgeLineage::default() },
+        lineage: EdgeLineage {
+            by_source,
+            solids_by_source: BTreeMap::new(),
+            makers,
+        }
+        .unique(),
         features: solid.features,
         collisions: solid.collisions,
     }

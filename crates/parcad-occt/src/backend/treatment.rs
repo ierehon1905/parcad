@@ -96,28 +96,35 @@ pub(in crate::backend) struct ChamferSides {
 impl ChamferSides {
     /// Each edge's two faces, told apart by `legs.face`: exactly one of them
     /// must be the face it names, or the chamfer is refused in `what`'s words.
-    pub(in crate::backend) fn resolve(solid: &BuiltShape, edges: &[Edge], legs: &ChamferLegs, what: &str) -> Result<Self> {
+    pub(in crate::backend) fn resolve(
+        doc: &Doc,
+        solid: &BuiltShape,
+        edges: &[Edge],
+        legs: &ChamferLegs,
+        what: &str,
+    ) -> Result<Self> {
         let tags = match &legs.face {
             ChamferFace::Normal(_) => None,
             ChamferFace::Tagged { on } => {
-                if !solid.lineage.faces_by_source.contains_key(on) {
-                    let known: Vec<&str> = solid.lineage.faces_by_source.keys().map(String::as_str).collect();
+                let (by_face, live) = solid.lineage.makers.face_tags_by_index(doc, &solid.shape);
+                if !live.contains(on) {
+                    let known: Vec<&str> = live.iter().map(String::as_str).collect();
                     bail!(
                         "{what}, and no face here carries the tag {on:?}. A tag names the faces of the node \
-                         it is on; they survive booleans, fillets, chamfers and rigid motions, not an offset, \
-                         a shell or an intersection. Tags with faces at this point: {}. Name one of them, or \
+                         it is on; they survive booleans, fillets, chamfers, shells (outer faces) and rigid motions, \
+                         not an offset. Tags with faces at this point: {}. Name one of them, or \
                          the face by its outward normal: face: \"-z\"",
                         if known.is_empty() { "none".to_owned() } else { known.join(", ") }
                     );
                 }
-                Some(solid.lineage.face_tags())
+                Some(by_face)
             }
         };
         let named = |side: &AdjacentFaceInfo| match &legs.face {
             ChamferFace::Normal(direction) => side.normal.dot(axis_direction_vector(*direction)) >= PARALLEL_TOLERANCE,
             ChamferFace::Tagged { on } => tags
                 .as_ref()
-                .and_then(|tags| tags.get(&side.face_key))
+                .and_then(|tags| tags.get(side.face))
                 .is_some_and(|names| names.iter().any(|name| name == on)),
         };
         // Rounded first, so a normal along an axis reads 0.00 and never -0.00.
@@ -126,15 +133,19 @@ impl ChamferSides {
             format!("({:.2}, {:.2}, {:.2})", n.x, n.y, n.z)
         };
         let face = legs.face.written();
-        let by_edge = faces_by_edge(&solid.shape);
-        let faces: Vec<Face> = solid.shape.faces().collect();
+        let by_edge = solid.shape.edge_face_map();
         let mut sides = Vec::with_capacity(edges.len());
         for edge in edges {
-            let middle = edge.middle().0;
+            let middle = edge.curve_info().map_or_else(|| edge.middle().0, |c| c.midpoint);
             let at = format!("({:.2}, {:.2}, {:.2})", middle.x, middle.y, middle.z);
-            let between = describe_edge(edge.clone()).and_then(|described| by_edge.get(&described.key));
-            let Some([a, b]) = between.map(Vec::as_slice).filter(|sides| matches!(sides, [a, b] if a.face != b.face)) else {
-                bail!("{what}, and the edge at {at} does not lie between two faces, so it has no face for the distance to lie on. Select edges where two faces meet");
+            let between: Vec<AdjacentFaceInfo> = by_edge
+                .adjacent_faces(edge)
+                .into_iter()
+                .map(AdjacentFaceInfo::from)
+                .collect();
+            let [a, b] = match between.as_slice() {
+                [a, b] if a.face != b.face => [a, b],
+                _ => bail!("{what}, and the edge at {at} does not lie between two faces, so it has no face for the distance to lie on. Select edges where two faces meet"),
             };
             let (on, across) = match (named(a), named(b)) {
                 (true, false) => (a, b),
@@ -171,7 +182,7 @@ impl ChamferSides {
                     );
                 }
             }
-            sides.push((edge.clone(), faces[on.face].clone(), faces[across.face].clone()));
+            sides.push((edge.clone(), by_edge.face(on.face), by_edge.face(across.face)));
         }
         Ok(Self { sides })
     }
@@ -190,9 +201,6 @@ impl ChamferSides {
         let placed: Vec<Face> = result.faces().collect();
         let as_placed: HashMap<Identity, &Face> = placed.iter().map(|face| (face.identity(), face)).collect();
         let outward = |face: &Face, at: DVec3| as_placed.get(&face.identity())?.normal_at(at).try_normalize();
-        let keys = |face: &Face| -> HashSet<Vec<[i64; 3]>> {
-            face.edges().filter_map(|edge| describe_edge(edge).map(|described| described.key)).collect()
-        };
         let bevels: Vec<Vec<Face>> = treatment
             .generated
             .iter()
@@ -203,13 +211,16 @@ impl ChamferSides {
             .zip(bevels)
             .map(|((edge, on, across), bevels)| {
                 let line = Shape::from(edge.clone());
-                let bevel_keys: Vec<HashSet<Vec<[i64; 3]>>> = bevels.iter().map(keys).collect();
+                let bevel_edges: Vec<Vec<Edge>> = bevels.iter().map(|b| b.edges().collect()).collect();
+                let bevel_ids: Vec<HashSet<Identity<'_>>> = bevel_edges
+                    .iter()
+                    .map(|edges| edges.iter().map(Edge::identity).collect())
+                    .collect();
                 let mut leg = |face: &Face| {
                     let mut least: Option<(f64, DVec3, Face, usize)> = None;
                     for image in treatment.modified_face(face) {
                         for rail in image.edges() {
-                            let Some(described) = describe_edge(rail.clone()) else { continue };
-                            let Some(bevel) = bevel_keys.iter().position(|keys| keys.contains(&described.key)) else { continue };
+                            let Some(bevel) = bevel_ids.iter().position(|ids| ids.contains(&rail.identity())) else { continue };
                             for point in rail.approximation_segments().chain([rail.middle().0]) {
                                 let Some((gap, _)) = line.distance_to_point(point) else { continue };
                                 if least.as_ref().is_none_or(|(best, ..)| gap < *best) {
@@ -325,6 +336,7 @@ impl TreatmentKind<'_> {
 /// runs into another. The lineage follows the treatment and `tag` names the
 /// result.
 pub(in crate::backend) fn apply_treatment(
+    doc: &Doc,
     tag: Option<&str>,
     id: NodeId,
     label: &str,
@@ -343,7 +355,7 @@ pub(in crate::backend) fn apply_treatment(
     let input = solid.shape.clone();
     let unequal = match kind {
         TreatmentKind::Chamfer(distance, Some(legs)) => Some((
-            ChamferSides::resolve(&solid, &selected.edges, legs, &format!("node {id} ({label}) {verb} {count} edge(s) by {amount}"))?,
+            ChamferSides::resolve(doc, &solid, &selected.edges, legs, &format!("node {id} ({label}) {verb} {count} edge(s) by {amount}"))?,
             UnequalLegs::of(legs, distance),
         )),
         _ => None,
@@ -457,7 +469,7 @@ pub(in crate::backend) fn apply_treatment(
             ..Measured::default()
         });
     }
-    let lineage = std::mem::take(&mut solid.lineage).through_treatment(&mut treatment, &solid.shape, tag);
+    let lineage = std::mem::take(&mut solid.lineage).through_treatment(doc, &input, &mut treatment, &solid.shape, tag);
     solid.features.add_generated(
         id,
         treatment
@@ -533,7 +545,7 @@ pub(in crate::backend) fn treat_before_cuts(
     if surfaces::require_solid(doc, id, label, kind.verb(), origin, &base).is_err() {
         return Ok(None);
     }
-    let Ok(found) = select_edges(&base.shape, selector, &base.lineage, id, label) else {
+    let Ok(found) = select_edges(doc, &base.shape, selector, &base.lineage, id, label) else {
         return Ok(None);
     };
     let asked_smooth = matches!(selector, EdgeSelector::Query(query) if query.dihedral == Some(Dihedral::Smooth));
@@ -607,7 +619,7 @@ pub(in crate::backend) fn treat_before_cuts(
         vertices: Vec::new(),
         report: selected.report.clone(),
     };
-    let mut acc = apply_treatment(None, id, label, kind, base, &on_origin)?;
+    let mut acc = apply_treatment(doc, None, id, label, kind, base, &on_origin)?;
     acc.lineage.makers = acc.lineage.makers.completed_by(id, &acc.shape);
     for (cut, cutters) in cuts {
         let cut_node_ref = doc.node(cut)?;

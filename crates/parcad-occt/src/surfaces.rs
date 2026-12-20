@@ -307,13 +307,9 @@ fn fitted_curves<'a>(sections: &[CurveSection], resolved: &'a [Section]) -> Opti
 
 /// The names each input face carried, moved onto the faces `history` says
 /// it became. `input` is the shape the history was taken on.
-fn through_history(parts: Vec<EdgeLineage>, input: &Shape, history: &FaceHistory, result: &Shape) -> EdgeLineage {
+fn through_history(doc: &Doc, parts: Vec<EdgeLineage>, input: &Shape, history: &FaceHistory, result: &Shape) -> EdgeLineage {
     let map = input.face_map();
     let faces: Vec<Face> = result.faces().collect();
-    let mut images: HashMap<usize, Vec<usize>> = HashMap::new();
-    for &(from, to) in history.all() {
-        images.entry(from).or_default().push(to);
-    }
     // A side wall is named after the face whose edge it grew from, and made by the op that grew it.
     let mut own: HashMap<usize, Vec<usize>> = HashMap::new();
     for &(from, to) in &history.images {
@@ -323,30 +319,23 @@ fn through_history(parts: Vec<EdgeLineage>, input: &Shape, history: &FaceHistory
         let became = map.index_of(face).and_then(|i| own.get(&i));
         became.into_iter().flatten().filter_map(|&j| faces.get(j).cloned()).collect()
     });
-    let mut named: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for part in parts {
-        for (source, list) in part.faces_by_source {
-            for face in list {
-                let Some(i) = map.index_of(&face) else { continue };
-                let entry = named.entry(source.clone()).or_default();
-                for &j in images.get(&i).into_iter().flatten() {
-                    if !entry.contains(&j) {
-                        entry.push(j);
-                    }
-                }
-            }
+    let makers = if history.lateral.is_empty() {
+        makers
+    } else {
+        let mut lateral: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &(from, to) in &history.lateral {
+            lateral.entry(from).or_default().push(to);
         }
-    }
-    EdgeLineage {
-        makers,
-        by_source: BTreeMap::new(),
-        solids_by_source: BTreeMap::new(),
-        faces_by_source: named
-            .into_iter()
-            .filter(|(_, js)| !js.is_empty())
-            .map(|(source, js)| (source, js.into_iter().filter_map(|j| faces.get(j).cloned()).collect()))
-            .collect(),
-    }
+        let mut extras: Vec<(Face, Vec<String>)> = Vec::new();
+        for record in parts.iter().flat_map(|part| part.makers.faces.iter()) {
+            let Some(targets) = map.index_of(&record.face).and_then(|i| lateral.get(&i)) else { continue };
+            let tags = record_tags(doc, record);
+            if tags.is_empty() { continue; }
+            extras.extend(targets.iter().filter_map(|&j| faces.get(j).map(|f| (f.clone(), tags.clone()))));
+        }
+        makers.merge_extra_tags(extras)
+    };
+    EdgeLineage { makers, by_source: BTreeMap::new(), solids_by_source: BTreeMap::new() }
 }
 
 /// A few free edges, the way a person would point at them.
@@ -564,7 +553,7 @@ pub(super) fn patch(
     let label = node.tag.as_deref().unwrap_or("untagged");
     let base = build_node(doc, child, offset)?;
     require_surface(id, label, "patches", child, &base, "A solid has no open boundary to patch")?;
-    let selected = select_edges(&base.shape, selector, &base.lineage, id, label)?;
+    let selected = select_edges(doc, &base.shape, selector, &base.lineage, id, label)?;
     let (free, bordered): (Vec<SelectableEdge>, Vec<SelectableEdge>) = selected.into_iter().partition(|e| e.free);
     if !bordered.is_empty() {
         bail!(
@@ -647,7 +636,7 @@ pub(super) fn stitch(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, children
         features.extend(part.features);
         lineages.push(part.lineage);
     }
-    let lineage = through_history(lineages, &compound, &history, &sewn);
+    let lineage = through_history(doc, lineages, &compound, &history, &sewn);
     let census = sewn.census().map_err(kernel(id, label))?;
     breadcrumb(&format!(
         "stitch node {id}: {} faces, {} shell(s), {} free edge(s) {:.3} mm long",
@@ -750,7 +739,7 @@ pub(super) fn trim(
             lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, t0.x, t1.x, t0.y, t1.y, t0.z, t1.z
         );
     }
-    let lineage = through_history(vec![base.lineage], &base.shape, &history, &split);
+    let lineage = through_history(doc, vec![base.lineage], &base.shape, &history, &split);
     if keep == TrimKeep::Both {
         return Ok(BuiltShape { shape: split, lineage, features: base.features, collisions: base.collisions }.named(node.tag.as_deref()));
     }
@@ -821,7 +810,7 @@ pub(super) fn trim(
     }
     let pieces: Shape = Compound::from_shapes(kept.into_iter().map(Shape::from)).into();
     let (shape, sew_history, _) = pieces.sewn(1e-7).map_err(kernel(id, label))?;
-    let lineage = through_history(vec![lineage], &pieces, &sew_history, &shape);
+    let lineage = through_history(doc, vec![lineage], &pieces, &sew_history, &shape);
     Ok(BuiltShape { shape, lineage, features: base.features, collisions: base.collisions }.named(node.tag.as_deref()))
 }
 
@@ -904,22 +893,22 @@ pub(super) fn thicken(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, child: 
     let (solid, lineage, lateral) = match side {
         ThickenSide::Out => {
             let (solid, history) = base.shape.offset_shells(thickness, true).map_err(failed)?;
-            let lineage = through_history(vec![base.lineage], &base.shape, &history, &solid);
+            let lineage = through_history(doc, vec![base.lineage], &base.shape, &history, &solid);
             (solid, lineage, history.lateral)
         }
         ThickenSide::In => {
             let turned = base.shape.reversed();
             let (solid, history) = turned.offset_shells(thickness, true).map_err(failed)?;
-            let lineage = through_history(vec![base.lineage], &turned, &history, &solid);
+            let lineage = through_history(doc, vec![base.lineage], &turned, &history, &solid);
             (solid, lineage, history.lateral)
         }
         ThickenSide::Both => {
             let (mid, first) = base.shape.offset_shells(-against, false).map_err(failed)?;
             breadcrumb(&format!("thicken node {id}: surface moved to the wall's back"));
-            let lineage = through_history(vec![base.lineage], &base.shape, &first, &mid);
+            let lineage = through_history(doc, vec![base.lineage], &base.shape, &first, &mid);
             let (solid, second) = mid.offset_shells(thickness, true).map_err(failed)?;
             breadcrumb(&format!("thicken node {id}: wall built"));
-            let lineage = through_history(vec![lineage], &mid, &second, &solid);
+            let lineage = through_history(doc, vec![lineage], &mid, &second, &solid);
             (solid, lineage, second.lateral)
         }
     };
@@ -1022,7 +1011,7 @@ pub(super) fn offset_surface(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, 
         }
     }
     record(Measured { offset_mm: Some([lo, hi]), ..Measured::default() });
-    let lineage = through_history(vec![base.lineage], &base.shape, &history, &moved);
+    let lineage = through_history(doc, vec![base.lineage], &base.shape, &history, &moved);
     Ok(BuiltShape { shape: moved, lineage, features: base.features, collisions: base.collisions }.named(node.tag.as_deref()))
 }
 

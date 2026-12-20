@@ -12,7 +12,7 @@ fn corner_vertex_expands_to_its_three_incident_box_edges() {
         expect: Some(EdgeExpectation { count: Some(1), ..Default::default() }),
     };
 
-    let selected = select_edge_target(&shape, &target, &EdgeLineage::default(), 0, "body")
+    let selected = select_edge_target(&empty_doc(), &shape, &target, &EdgeLineage::default(), 0, "body")
         .unwrap();
     assert_eq!(selected.edges.len(), 3);
     assert_eq!(selected.vertices, [DVec3::new(5.0, 5.0, 5.0)]);
@@ -68,10 +68,7 @@ fn a_fillet_ending_on_a_hole_rim_builds_valid_with_the_touch_as_a_vertex() {
                 (p.x.abs() - 1.5).abs() < 1e-6 && (p.z - 5.0).abs() < 1e-6 && p.y.abs() < 1e-6
             })
             .collect();
-        let unique: Vec<Edge> = {
-            let mut seen = HashSet::new();
-            roots.into_iter().filter(|e| describe_edge(e.clone()).is_some_and(|d| seen.insert(d.key))).collect()
-        };
+        let unique = unique_edges(roots);
         assert_eq!(unique.len(), 2, "the fin's two root edges");
         cut.fillet_edges_with_history(2.0, &unique, BlendContinuity::Tangent).expect("the fillet builds");
         cut
@@ -115,15 +112,14 @@ fn a_foot_touching_the_plates_edge_builds_valid_wherever_it_touches() {
         let mut part = unified(plate.union(&post_shape).shape).rotated(DVec3::ZERO, turn_axis, turn_deg.to_radians());
         let turned = glam::DQuat::from_axis_angle(turn_axis, turn_deg.to_radians());
         let root_centre = turned * DVec3::new(post.x, post.y, 10.0);
-        let mut seen = HashSet::new();
-        let root: Vec<Edge> = part
-            .edges()
-            .filter(|e| {
-                describe_edge(e.clone()).is_some_and(|d| {
-                    (DVec3::from(d.centre) - root_centre).length() < 1e-6 && seen.insert(d.key)
+        let root: Vec<Edge> = unique_edges(
+            part.edges()
+                .filter(|e| {
+                    describe_edge(e.clone())
+                        .is_some_and(|d| (DVec3::from(d.centre) - root_centre).length() < 1e-6)
                 })
-            })
-            .collect();
+                .collect(),
+        );
         assert_eq!(root.len(), 1, "the post's root edge");
         if chamfer {
             part.chamfer_edges_with_history(blend, &root).expect("the chamfer builds");

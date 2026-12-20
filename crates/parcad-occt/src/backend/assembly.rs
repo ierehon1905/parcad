@@ -62,21 +62,13 @@ pub struct NamedFaces {
 
 impl NamedFaces {
     pub(in crate::backend) fn of(doc: &Doc, lineage: &EdgeLineage) -> Self {
+        let mut by_tag = lineage.makers.faces_by_tag(doc);
         let mut seen = HashSet::new();
         let tags = doc
             .tags()
             .into_iter()
             .filter(|(_, name)| seen.insert(name.to_string()))
-            .map(|(_, name)| {
-                (
-                    name.to_owned(),
-                    lineage
-                        .faces_by_source
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_default(),
-                )
-            })
+            .map(|(_, name)| (name.to_owned(), by_tag.remove(name).unwrap_or_default()))
             .collect();
         let mut thread_depths = HashMap::new();
         let mut scales = HashMap::new();
@@ -245,14 +237,11 @@ impl BuiltShape {
     /// that only passed its child through lost every name authored that way.
     pub(in crate::backend) fn named(mut self, tag: Option<&str>) -> Self {
         if let Some(tag) = tag {
-            self.lineage.by_source.entry(tag.to_owned()).or_default().extend(
-                kernel_edges(&self.shape),
-            );
             self.lineage
-                .faces_by_source
+                .by_source
                 .entry(tag.to_owned())
                 .or_default()
-                .extend(self.shape.faces());
+                .extend(kernel_edges(&self.shape));
             self.lineage.solids_by_source.insert(tag.to_owned(), self.shape.clone());
             self.lineage = std::mem::take(&mut self.lineage).unique();
         }
@@ -265,8 +254,16 @@ impl BuiltShape {
     /// what it cuts is still that hole's.
     pub(in crate::backend) fn tool(shape: Shape, tags: &[String]) -> Self {
         let mut built = Self::primitive(shape, None);
-        for tag in tags {
-            built = built.named(Some(tag));
+        if !tags.is_empty() {
+            let owned = tags.to_vec();
+            built.lineage.makers = FaceMakers::with_extra_tags(
+                unique_faces(built.shape.faces().collect())
+                    .into_iter()
+                    .map(|face| (face, owned.clone())),
+            );
+            for tag in tags {
+                built = built.named(Some(tag));
+            }
         }
         built
     }
@@ -275,24 +272,35 @@ impl BuiltShape {
 /// Every face's tags, in the shape's own face order and nearest first;
 /// empty when nothing is tagged.
 pub(in crate::backend) fn face_tags_in_order(doc: &Doc, built: &BuiltShape) -> Vec<Vec<String>> {
-    if built.lineage.faces_by_source.is_empty() {
+    if built.lineage.makers.live_tag_names(doc).is_empty() {
         return Vec::new();
     }
     crate::perceive::face_tags(&built.shape, &NamedFaces::of(doc, &built.lineage))
 }
 
 /// Refuses a print trick's `on` naming a tag no face carries, listing those that do.
-pub(in crate::backend) fn refuse_unknown_trick_tags(id: NodeId, label: &str, call: &str, on: &[String], solid: &BuiltShape) -> Result<()> {
+pub(in crate::backend) fn refuse_unknown_trick_tags(
+    doc: &Doc,
+    id: NodeId,
+    label: &str,
+    call: &str,
+    on: &[String],
+    solid: &BuiltShape,
+) -> Result<()> {
+    if on.is_empty() {
+        return Ok(());
+    }
+    let live = solid.lineage.makers.live_tag_names(doc);
     for tag in on {
         if tag.is_empty() {
             bail!("node {id} ({label}) {call} names a tag with no name; on names the tags on the holes' cutters");
         }
-        if !solid.lineage.faces_by_source.contains_key(tag) {
-            let known: Vec<&str> = solid.lineage.faces_by_source.keys().map(String::as_str).collect();
+        if !live.contains(tag) {
+            let known: Vec<&str> = live.iter().map(String::as_str).collect();
             bail!(
                 "node {id} ({label}) {call} names {}, and no face here carries that tag. A tag names the faces of \
-                 the node it is on; they survive booleans, fillets, chamfers and rigid motions, not an offset, a shell \
-                 or an intersection. Tags with faces at this point: {}. Tag the hole's cutter where it is made: \
+                 the node it is on; they survive booleans, fillets, chamfers, shells (outer faces) and rigid motions, \
+                 not an offset. Tags with faces at this point: {}. Tag the hole's cutter where it is made: \
                  holeFor(\"M4\", 14, {{ through: true }}).tag({})",
                 js_string(tag),
                 if known.is_empty() { "none".to_owned() } else { known.join(", ") },

@@ -147,6 +147,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 // The edges a boolean creates are exactly the seam, which is
                 // what `blend` names in the graph.
                 let (shape, lineage) = blend_seam(
+                    doc,
                     &joined.shape,
                     &joined.seam,
                     joined.lineage,

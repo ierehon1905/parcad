@@ -404,9 +404,10 @@ fn a_chamfer_through_the_wall_behind_it_is_refused_with_a_size_that_builds() {
     .0;
     let tray = unified(block.subtract(&pocket).shape);
     let target = EdgeTarget::Edges { selector: EdgeSelector::Directional("<Z".to_owned()), expect: None };
-    let selected = select_edge_target(&tray, &target, &EdgeLineage::default(), 4, "tray").unwrap();
+    let doc = empty_doc();
+    let selected = select_edge_target(&doc, &tray, &target, &EdgeLineage::default(), 4, "tray").unwrap();
     assert_eq!(selected.report.edges, 4);
-    let err = apply_treatment(None, 4, "tray", TreatmentKind::Chamfer(5.41, None), BuiltShape::untracked(tray), &selected)
+    let err = apply_treatment(&doc, None, 4, "tray", TreatmentKind::Chamfer(5.41, None), BuiltShape::untracked(tray), &selected)
         .err()
         .map(|e| format!("{e:#}"))
         .expect("the kernel's own chamfer is refused");
@@ -714,7 +715,15 @@ fn a_moved_copy_lists_its_faces_in_the_originals_order() {
         assert_eq!(copies.len(), originals.len(), "{name}");
         for (i, (original, copy)) in originals.iter().zip(&copies).enumerate() {
             let alone = Face::from_shape(&moved(&Shape::from(original.clone())));
-            assert_eq!(face_key(copy), face_key(&alone), "{name}: face {i}");
+            assert!(
+                copy.center_of_mass().distance(alone.center_of_mass()) < 1e-5,
+                "{name}: face {i} centroid"
+            );
+            assert_eq!(
+                copy.surface_info().map(|s| s.kind),
+                alone.surface_info().map(|s| s.kind),
+                "{name}: face {i} surface kind"
+            );
         }
     }
 }

@@ -116,6 +116,7 @@ pub(crate) fn hole_rims(shape: &Shape) -> Result<Vec<HoleRim>> {
 }
 
 pub(in crate::backend) fn select_edges(
+    doc: &Doc,
     shape: &Shape,
     selector: &EdgeSelector,
     lineage: &EdgeLineage,
@@ -163,37 +164,37 @@ pub(in crate::backend) fn select_edges(
                 );
             }
             query.validate().map_err(|e| anyhow::anyhow!("node {id} ({label}) {e}"))?;
-            let generated_by = query
+            let generated_by: Option<HashSet<Identity<'_>>> = query
                 .generated_by
                 .as_deref()
-                .map(|source| lineage.keys(source))
+                .map(|source| Ok::<_, anyhow::Error>(lineage.edges_of(source)?.iter().map(Edge::identity).collect()))
                 .transpose()?;
-            let not_generated_by = query
+            let not_generated_by: Option<HashSet<Identity<'_>>> = query
                 .not
                 .as_ref()
                 .and_then(|not| not.generated_by.as_deref())
-                .map(|source| lineage.keys(source))
+                .map(|source| Ok::<_, anyhow::Error>(lineage.edges_of(source)?.iter().map(Edge::identity).collect()))
                 .transpose()?;
             let named = query.named_features();
             let face_tags = if named.is_empty() {
                 None
             } else {
+                let (tags, live) = lineage.makers.face_tags_by_index(doc, shape);
                 for name in &named {
-                    if !lineage.faces_by_source.contains_key(*name) {
-                        let known: Vec<&str> =
-                            lineage.faces_by_source.keys().map(String::as_str).collect();
+                    if !live.contains(*name) {
+                        let known: Vec<&str> = live.iter().map(String::as_str).collect();
                         bail!(
                             "node {id} ({label}) selector names the feature {name:?}, which has no \
                              live faces here. A tag names the faces of the node it is on; they \
-                             survive booleans, fillets, chamfers and rigid motions, and a name \
-                             carried into an offset, a shell or an intersection is lost there, \
+                             survive booleans, fillets, chamfers, shells (outer faces) and rigid \
+                             motions, and a name carried into an offset is lost there, \
                              though that node's own tag still names its result. Features with \
                              faces at this point: {}",
                             if known.is_empty() { "none".to_owned() } else { known.join(", ") }
                         );
                     }
                 }
-                Some(lineage.face_tags())
+                Some(tags)
             };
             select_query(
                 edges,
@@ -202,7 +203,7 @@ pub(in crate::backend) fn select_edges(
                 maxima,
                 generated_by.as_ref(),
                 not_generated_by.as_ref(),
-                face_tags.as_ref(),
+                face_tags.as_deref(),
             )
         }
     };
@@ -229,9 +230,9 @@ pub(in crate::backend) fn select_query(
     query: &EdgeQuery,
     minima: [f64; 3],
     maxima: [f64; 3],
-    generated_by: Option<&HashSet<Vec<[i64; 3]>>>,
-    not_generated_by: Option<&HashSet<Vec<[i64; 3]>>>,
-    face_tags: Option<&HashMap<FaceKey, Vec<String>>>,
+    generated_by: Option<&HashSet<Identity<'_>>>,
+    not_generated_by: Option<&HashSet<Identity<'_>>>,
+    face_tags: Option<&[Vec<String>]>,
 ) -> Vec<SelectableEdge> {
     let kept = matches_query(&edges, query, minima, maxima, generated_by, not_generated_by, face_tags);
     edges.into_iter().zip(kept).filter(|(_, keep)| *keep).map(|(edge, _)| edge).collect()
@@ -247,13 +248,13 @@ pub(in crate::backend) fn matches_query(
     query: &EdgeQuery,
     minima: [f64; 3],
     maxima: [f64; 3],
-    generated_by: Option<&HashSet<Vec<[i64; 3]>>>,
-    not_generated_by: Option<&HashSet<Vec<[i64; 3]>>>,
-    face_tags: Option<&HashMap<FaceKey, Vec<String>>>,
+    generated_by: Option<&HashSet<Identity<'_>>>,
+    not_generated_by: Option<&HashSet<Identity<'_>>>,
+    face_tags: Option<&[Vec<String>]>,
 ) -> Vec<bool> {
     let tags_of = |face: &AdjacentFaceInfo| -> &[String] {
         face_tags
-            .and_then(|tags| tags.get(&face.face_key))
+            .and_then(|tags| tags.get(face.face))
             .map_or(&[], Vec::as_slice)
     };
     // Everything but the extrema first: with `on`, the extremes are the
@@ -323,7 +324,7 @@ pub(in crate::backend) fn matches_query(
             .as_ref()
             .is_none_or(|at| matches_extrema(edge, at, minima, maxima));
         let provenance_matches = generated_by
-            .is_none_or(|keys| edge.piece_keys.iter().all(|key| keys.contains(key)));
+            .is_none_or(|ids| edge.edges.iter().all(|piece| ids.contains(&piece.identity())));
         let dihedral_matches = query
             .dihedral
             .is_none_or(|wanted| edge.dihedral == Some(wanted));
@@ -445,6 +446,7 @@ pub(in crate::backend) fn check_vertex_expectation(
 }
 
 pub(in crate::backend) fn select_edge_target(
+    doc: &Doc,
     shape: &Shape,
     target: &EdgeTarget,
     lineage: &EdgeLineage,
@@ -453,7 +455,7 @@ pub(in crate::backend) fn select_edge_target(
 ) -> Result<ResolvedEdgeTarget> {
     match target {
         EdgeTarget::Edges { selector, expect } => {
-            let selected = select_edges(shape, selector, lineage, id, label)?;
+            let selected = select_edges(doc, shape, selector, lineage, id, label)?;
             // A tangent-continuous edge is the boundary an earlier fillet
             // left: the faces already meet without a corner, and a rolling
             // ball has nothing to build on there. It
@@ -502,24 +504,19 @@ pub(in crate::backend) fn select_edge_target(
             }
             // What `.vertices(…).expect({ count })` counts, so the count can be pasted into it.
             let corners = selected.len();
-            let mut seen = HashSet::new();
             let vertices = selected.iter().map(|vertex| vertex.point).collect();
-            let edges: Vec<Edge> = selected
-                .into_iter()
-                .flat_map(|vertex| vertex.incident)
-                .filter(|edge| {
-                    describe_edge(edge.clone())
-                        .is_some_and(|described| seen.insert(described.key))
-                })
-                .collect();
+            let edges = unique_edges(selected.into_iter().flat_map(|vertex| vertex.incident).collect());
             // Each incident edge's kind, off the logical edge it is a piece of, so a corner
             // where a seam meets an outside edge carries `mixed_corners` as an edge selection does.
             let logical = selectable_edges(shape)?;
-            let mut kinds: HashMap<Vec<[i64; 3]>, Option<Dihedral>> = HashMap::new();
+            let mut kinds: HashMap<usize, Option<Dihedral>> = HashMap::new();
             for edge in &edges {
-                let Some(piece) = describe_edge(edge.clone()) else { continue };
-                if let Some(whole) = logical.iter().find(|whole| whole.piece_keys.contains(&piece.key)) {
-                    kinds.insert(whole.key.clone(), whole.dihedral);
+                if let Some((idx, whole)) = logical
+                    .iter()
+                    .enumerate()
+                    .find(|(_, whole)| whole.edges.iter().any(|piece| piece.identity() == edge.identity()))
+                {
+                    kinds.insert(idx, whole.dihedral);
                 }
             }
             let kind = |wanted| kinds.values().filter(|kind| **kind == Some(wanted)).count();
@@ -562,7 +559,7 @@ pub fn inspect_edge_target(doc: &Doc, id: NodeId) -> Result<TargetGeometry> {
     };
 
     let solid = build_node(doc, *child, DVec3::ZERO)?;
-    let selected = select_edge_target(&solid.shape, target, &solid.lineage, id, label)?;
+    let selected = select_edge_target(doc, &solid.shape, target, &solid.lineage, id, label)?;
     let transforms = target_transforms(doc, id)?;
     let several_instances = transforms.len() > 1;
     let mut edges = Vec::new();

@@ -3,6 +3,7 @@ use super::*;
 mod part1;
 mod part2;
 mod part3;
+mod phase1;
 
 fn polygon_wire(points: &[[f64; 2]]) -> Wire {
     let edges: Vec<Edge> = points
@@ -96,6 +97,10 @@ fn made_by(part: &BuiltPart) -> Vec<(String, Vec<Vec<u32>>)> {
 
 fn graph(json: serde_json::Value) -> Doc {
     serde_json::from_value(json).unwrap()
+}
+
+fn empty_doc() -> Doc {
+    graph(serde_json::json!({"units":"mm","root":0,"nodes":[]}))
 }
 
 /// A 40 × 40 × 10 plate (node 0) less a cylinder (1) moved 5 mm along x (2).

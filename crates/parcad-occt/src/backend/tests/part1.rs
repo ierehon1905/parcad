@@ -208,7 +208,7 @@ fn composed_selector_finds_one_physical_box_edge() {
     // The explorer reaches an edge through both of its neighbouring faces.
     // The selector must pass the physical edge once to the fillet builder.
     let selector = EdgeSelector::Directional(">Z and >Y and |X".to_owned());
-    let selected = select_edges(&shape, &selector, &EdgeLineage::default(), 0, "body").unwrap();
+    let selected = select_edges(&empty_doc(), &shape, &selector, &EdgeLineage::default(), 0, "body").unwrap();
     assert_eq!(selected.len(), 1);
 }
 
@@ -228,12 +228,13 @@ fn a_not_takes_its_edges_out_before_the_extrema_are_taken() {
             ..Default::default()
         })
     };
-    let all = select_edges(&shape, &query(None), &EdgeLineage::default(), 0, "body").unwrap();
+    let all = select_edges(&empty_doc(), &shape, &query(None), &EdgeLineage::default(), 0, "body").unwrap();
     assert_eq!(all.len(), 12, "a box has twelve edges and every one is convex");
 
     // Every outside edge except the four upright ones: the doc comment's
     // own example, and the eight that are left are the two rectangles.
     let without_uprights = select_edges(
+        &empty_doc(),
         &shape,
         &query(Some(EdgeQuery { parallel: Some(Axis::Z), ..Default::default() })),
         &EdgeLineage::default(),
@@ -250,7 +251,7 @@ fn a_not_takes_its_edges_out_before_the_extrema_are_taken() {
         at: Some(EdgeExtrema { z: Some(parcad_core::selectors::Extreme::Max), ..Default::default() }),
         ..Default::default()
     });
-    let untouched = select_edges(&shape, &top, &EdgeLineage::default(), 0, "body").unwrap();
+    let untouched = select_edges(&empty_doc(), &shape, &top, &EdgeLineage::default(), 0, "body").unwrap();
     assert_eq!(untouched.len(), 4);
     let EdgeSelector::Query(mut with_not) = top else { unreachable!() };
     with_not.not = Some(Box::new(EdgeQuery {
@@ -258,7 +259,7 @@ fn a_not_takes_its_edges_out_before_the_extrema_are_taken() {
         parallel: Some(Axis::X),
         ..Default::default()
     }));
-    let rest = select_edges(&shape, &EdgeSelector::Query(with_not), &EdgeLineage::default(), 0, "body").unwrap();
+    let rest = select_edges(&empty_doc(), &shape, &EdgeSelector::Query(with_not), &EdgeLineage::default(), 0, "body").unwrap();
     assert_eq!(rest.len(), 2, "the top four less the two running along x");
 }
 
@@ -283,7 +284,7 @@ fn circular_edges_adjacent_to_top_face_select_only_top_hole_rim() {
     });
 
     let selected =
-        select_edges(&shape, &selector, &EdgeLineage::default(), 0, "drilled").unwrap();
+        select_edges(&empty_doc(), &shape, &selector, &EdgeLineage::default(), 0, "drilled").unwrap();
     assert_eq!(selected.len(), 1);
 }
 
@@ -316,7 +317,7 @@ fn provenance_keeps_the_first_hole_after_a_later_cut() {
         ..Default::default()
     });
 
-    let selected = select_edges(&later_cut.shape, &selector, &lineage, 0, "later_cut").unwrap();
+    let selected = select_edges(&empty_doc(), &later_cut.shape, &selector, &lineage, 0, "later_cut").unwrap();
     assert_eq!(selected.len(), 1);
 }
 
@@ -345,12 +346,13 @@ fn a_tag_is_equivalent_only_when_it_selects_exactly_the_same_edges() {
             ..Default::default()
         })
     };
-    let both = select_edges(&cut.shape, &rim_query(None), &lineage, 0, "drilled").unwrap();
+    let both = select_edges(&empty_doc(), &cut.shape, &rim_query(None), &lineage, 0, "drilled").unwrap();
     assert_eq!(both.len(), 2);
     let both: Vec<Edge> = both.into_iter().flat_map(|edge| edge.edges).collect();
     assert_eq!(lineage.equivalent_sources(&both), ["hole"]);
 
     let top = select_edges(
+        &empty_doc(),
         &cut.shape,
         &rim_query(Some(parcad_core::selectors::AdjacentFace {
             face_normal: AxisDirection::PosZ,
@@ -378,7 +380,7 @@ fn edge_expectation_reports_a_topology_change_and_lists_the_edges() {
         curve: Some(CurveKind::Line),
         ..Default::default()
     });
-    let matched = select_edges(&shape, &selector, &EdgeLineage::default(), 0, "box").unwrap();
+    let matched = select_edges(&empty_doc(), &shape, &selector, &EdgeLineage::default(), 0, "box").unwrap();
     let error = check_edge_expectation(
         EdgeExpectation { count: Some(4), ..Default::default() },
         &matched,

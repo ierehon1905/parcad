@@ -1,16 +1,15 @@
 use super::*;
+use opencascade::inspect::{EdgeAdjacentFace, EdgeFaceMap};
 
-/// A kernel edge plus the geometry the selector language can reason about.
+/// A kernel edge plus the exact geometry the selector language can reason about.
 ///
-/// This is intentionally computed from the real edge, not from the viewport
-/// mesh: selectors must keep meaning the same when tessellation tolerance or
-/// display resolution changes.
+/// Computed from the exact B-rep via `BRepAdaptor_Curve` and
+/// `TopExp::MapShapesAndAncestors`, never from viewport tessellation or
+/// polyline circle fits.
 pub(crate) struct SelectableEdge {
     /// The kernel edges this edge is made of, more than one where a hidden
     /// seam or split cut one curve; see [`logical_edges`].
     pub(crate) edges: Vec<Edge>,
-    /// Each kernel edge's own key, as lineage records them.
-    pub(in crate::backend) piece_keys: Vec<Vec<[i64; 3]>>,
     /// Where the edge starts and ends, one point for a closed curve.
     pub(crate) ends: [DVec3; 2],
     pub(crate) centre: DVec3,
@@ -18,19 +17,13 @@ pub(crate) struct SelectableEdge {
     pub(crate) curve: EdgeCurveKind,
     pub(crate) circle: Option<CircleInfo>,
     pub(crate) adjacent_faces: Vec<AdjacentFaceInfo>,
-    /// Along the curve's own parameter direction at its first point; a face
-    /// that traverses the edge backwards negates it.
-    pub(in crate::backend) start_tangent: DVec3,
-    /// Along the sampled curve, in mm.
+    /// Exact arc length, in mm.
     pub(crate) length: f64,
     /// How the two faces meet here, once the adjacent faces are known.
     pub(crate) dihedral: Option<Dihedral>,
     /// The turn between the two outward normals, in degrees: 0 is flat, 90 a
     /// box edge, whichever way it turns.
     pub(crate) angle_deg: f64,
-    /// A direction-independent key. OCCT's explorer can visit the same edge
-    /// through both adjacent faces; a fillet builder must receive it once.
-    pub(in crate::backend) key: Vec<[i64; 3]>,
     /// Bordered by one face only: the edge of a surface.
     pub(in crate::backend) free: bool,
 }
@@ -63,8 +56,7 @@ pub(crate) enum EdgeCurveKind {
     Other,
 }
 
-/// The geometry we need to distinguish an inner circular loop from an outside
-/// circular edge. The circle is fitted only from samples of the B-rep curve.
+/// Exact circle geometry of a circular edge from `BRepAdaptor_Curve::Circle()`.
 #[derive(Clone, Copy)]
 pub(crate) struct CircleInfo {
     pub(crate) centre: DVec3,
@@ -73,35 +65,29 @@ pub(crate) struct CircleInfo {
     pub(crate) closed: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct AdjacentFaceInfo {
     pub(crate) normal: DVec3,
-    /// A point on both the edge and this face, at which `normal` was measured.
+    /// Point on both the edge and this face where `normal` and `along` were
+    /// measured (arc-length midpoint of the edge, with fallback if degenerate).
     pub(crate) at: DVec3,
     /// The edge's direction of travel in this face's wire, at `at`. With the
     /// outward normal it says which side of the edge the face lies on:
     /// `normal × along` points into the face.
     pub(crate) along: DVec3,
-    /// Which face this is, by its boundary: see [`face_key`].
-    pub(in crate::backend) face_key: FaceKey,
-    /// And by its place in the shape's own face order.
+    /// Canonical 0-based face index in `Shape::face_map()` order.
     pub(crate) face: usize,
 }
 
-/// A face named by the sorted keys of its edges. Faces are matched across
-/// operations by geometry, like edges, so a tracked face still finds itself
-/// after a transform has copied it; two faces of one valid solid never share
-/// a whole boundary.
-pub(crate) type FaceKey = Vec<Vec<[i64; 3]>>;
-
-pub(crate) fn face_key(face: &Face) -> FaceKey {
-    let mut keys: Vec<Vec<[i64; 3]>> = face
-        .edges()
-        .filter_map(|edge| describe_edge(edge).map(|described| described.key))
-        .collect();
-    keys.sort();
-    keys.dedup();
-    keys
+impl From<EdgeAdjacentFace> for AdjacentFaceInfo {
+    fn from(adj: EdgeAdjacentFace) -> Self {
+        Self {
+            normal: adj.normal,
+            at: adj.at,
+            along: adj.along,
+            face: adj.face,
+        }
+    }
 }
 
 /// Two faces within a degree of each other are one surface as far as a
@@ -164,17 +150,14 @@ pub(in crate::backend) fn list_edges(edges: &[SelectableEdge], limit: usize) -> 
 /// The same listing for edges already handed to a builder, described against
 /// the shape they came from. Only computed on a failure.
 pub(in crate::backend) fn selection_listing(shape: &Shape, edges: &[Edge]) -> String {
-    let keys: HashSet<Vec<[i64; 3]>> = edges
-        .iter()
-        .filter_map(|edge| describe_edge(edge.clone()).map(|described| described.key))
-        .collect();
+    let ids: HashSet<Identity<'_>> = edges.iter().map(Edge::identity).collect();
     match selectable_edges(shape) {
-        Ok(edges) => {
-            let described: Vec<SelectableEdge> = edges
+        Ok(described) => {
+            let matched: Vec<SelectableEdge> = described
                 .into_iter()
-                .filter(|edge| edge.piece_keys.iter().any(|key| keys.contains(key)))
+                .filter(|edge| edge.edges.iter().any(|piece| ids.contains(&piece.identity())))
                 .collect();
-            format!(" The edges, shortest first:{}", list_edges(&described, 6))
+            format!(" The edges, shortest first:{}", list_edges(&matched, 6))
         }
         Err(e) => format!(" The edges could not be listed: {e}"),
     }
@@ -207,127 +190,40 @@ pub(in crate::backend) fn component(v: DVec3, axis: Axis) -> f64 {
     }
 }
 
+/// Describe one kernel edge from exact `BRepAdaptor_Curve` geometry.
 pub(in crate::backend) fn describe_edge(edge: Edge) -> Option<SelectableEdge> {
-    let points: Vec<DVec3> = edge.approximation_segments().collect();
-    describe_samples(&points, vec![edge])
-}
-
-pub(in crate::backend) fn describe_samples(points: &[DVec3], edges: Vec<Edge>) -> Option<SelectableEdge> {
-    let (start, end) = (*points.first()?, *points.last()?);
-    let key = edge_key(points);
-    let circle = is_circular(points);
-    let length: f64 = points.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-    let start_tangent = points
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .find(|step| step.length_squared() > 1e-16)
-        .map_or(DVec3::X, |step| step.normalize());
-    let chord = end - start;
-    if chord.length_squared() < 1e-16 {
-        // A closed curve such as a circular rim has no one direction, but can
-        // still be selected by its centre with >X, <Y, and so on.
-        return Some(SelectableEdge {
-            piece_keys: vec![key.clone()],
-            edges,
-            ends: [start, end],
-            centre: circle.as_ref().map_or_else(
-                || points.iter().copied().sum::<DVec3>() / points.len() as f64,
-                |c| c.centre,
-            ),
-            direction: None,
-            curve: if circle.is_some() {
-                EdgeCurveKind::Circle
-            } else {
-                EdgeCurveKind::Other
-            },
-            circle,
-            adjacent_faces: Vec::new(),
-            start_tangent,
-            length,
-            dihedral: None,
-            angle_deg: 0.0,
-            key,
-            free: false,
-        });
-    }
-
-    // Approximation emits two points for a line. Keep the slightly more
-    // defensive collinearity check so a future change in that sampler cannot
-    // accidentally call an arc "parallel to X".
-    let direction = chord.normalize();
-    let line_tolerance = chord.length() * 1e-6;
-    let straight = points
-        .iter()
-        .all(|p| ((*p - start).cross(chord)).length() <= line_tolerance);
-
+    let info = edge.curve_info()?;
+    let circle = info.circle.map(|c| CircleInfo {
+        centre: c.center,
+        normal: c.axis,
+        radius: c.radius,
+        closed: c.closed,
+    });
+    let curve = if info.is_straight {
+        EdgeCurveKind::Line
+    } else if circle.is_some() {
+        EdgeCurveKind::Circle
+    } else {
+        EdgeCurveKind::Other
+    };
     Some(SelectableEdge {
-        piece_keys: vec![key.clone()],
-        edges,
-        ends: [start, end],
-        centre: points.iter().copied().sum::<DVec3>() / points.len() as f64,
-        direction: straight.then_some(direction),
-        curve: if straight {
-            EdgeCurveKind::Line
-        } else if circle.is_some() {
-            EdgeCurveKind::Circle
-        } else {
-            EdgeCurveKind::Other
-        },
+        edges: vec![edge],
+        ends: [info.start, info.end],
+        centre: info.centroid,
+        direction: info.line_direction,
+        curve,
         circle,
         adjacent_faces: Vec::new(),
-        start_tangent,
-        length,
+        length: info.length,
         dihedral: None,
         angle_deg: 0.0,
-        key,
         free: false,
     })
 }
 
-/// Recognise circles and circular arcs from samples of the B-rep curve.
-///
-/// The wrapper does not expose OCCT's curve enum. Fitting against the kernel's
-/// own tangential-deflection samples still distinguishes the cases that matter
-/// to selection (hole rims and round fillets) without consulting display mesh
-/// triangles. A non-circular spline has to satisfy one plane and one radius at
-/// every sample to be admitted.
-pub(in crate::backend) fn is_circular(points: &[DVec3]) -> Option<CircleInfo> {
-    if points.len() < 4 {
-        return None;
-    }
-    let a = points[0];
-    let b = points[points.len() / 3];
-    let c = points[(points.len() * 2) / 3];
-    let u = b - a;
-    let v = c - a;
-    let normal = u.cross(v);
-    let denominator = 2.0 * normal.length_squared();
-    if denominator < 1e-18 {
-        return None;
-    }
-    let centre = a
-        + (v.cross(normal) * u.length_squared() + normal.cross(u) * v.length_squared())
-            / denominator;
-    let radius = (a - centre).length();
-    if radius < 1e-8 {
-        return None;
-    }
-    let unit_normal = normal.normalize();
-    let tolerance = (radius * 1e-4).max(1e-5);
-    points
-        .iter()
-        .all(|point| {
-            ((*point - centre).length() - radius).abs() <= tolerance
-                && ((*point - a).dot(unit_normal)).abs() <= tolerance
-        })
-        .then_some(CircleInfo {
-            centre,
-            normal: unit_normal,
-            radius,
-            closed: (points[0] - points[points.len() - 1]).length() <= tolerance,
-        })
-}
-
+/// Direction-independent polyline key used solely by `TreatmentFeatures::edge_owners`
+/// to match rendered viewport edge polylines in `serve.rs`. Never used for topology
+/// or lineage inside the kernel.
 pub(in crate::backend) fn edge_key(points: &[DVec3]) -> Vec<[i64; 3]> {
     let forward: Vec<[i64; 3]> = points
         .iter()
@@ -343,13 +239,135 @@ pub(in crate::backend) fn edge_key(points: &[DVec3]) -> Vec<[i64; 3]> {
     forward.min(backward)
 }
 
+fn polyline_midpoint(points: &[DVec3]) -> DVec3 {
+    let total: f64 = points.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    if total <= 1e-12 {
+        return points[points.len() / 2];
+    }
+    let half = 0.5 * total;
+    let mut acc = 0.0;
+    for w in points.windows(2) {
+        let seg = (w[1] - w[0]).length();
+        if acc + seg >= half && seg > 1e-12 {
+            return w[0].lerp(w[1], (half - acc) / seg);
+        }
+        acc += seg;
+    }
+    *points.last().unwrap()
+}
+
+fn polyline_centroid(points: &[DVec3]) -> DVec3 {
+    let mut sum = DVec3::ZERO;
+    let mut total = 0.0;
+    for w in points.windows(2) {
+        let seg = (w[1] - w[0]).length();
+        sum += 0.5 * (w[0] + w[1]) * seg;
+        total += seg;
+    }
+    if total > 1e-12 {
+        sum / total
+    } else {
+        points[0]
+    }
+}
+
+fn join_pieces(pieces: Vec<SelectableEdge>, points: Option<&[DVec3]>) -> Option<SelectableEdge> {
+    if pieces.len() == 1 {
+        return pieces.into_iter().next();
+    }
+    let pts = points.filter(|p| p.len() >= 2)?;
+    let ends = [pts[0], *pts.last()?];
+    let length: f64 = pieces.iter().map(|p| p.length).sum();
+    let edges: Vec<Edge> = pieces.iter().flat_map(|p| p.edges.iter().cloned()).collect();
+
+    let same_line = pieces[0].direction.and_then(|first_dir| {
+        let all_match = pieces[1..].iter().all(|p| {
+            p.curve == EdgeCurveKind::Line
+                && p.direction.is_some_and(|d| d.dot(first_dir).abs() >= 1.0 - 1e-6)
+        });
+        all_match.then(|| {
+            let chord = ends[1] - ends[0];
+            if chord.length_squared() > 1e-16 {
+                chord.normalize()
+            } else {
+                first_dir
+            }
+        })
+    });
+
+    let same_circle = pieces[0].circle.and_then(|first| {
+        let tol = (first.radius * 1e-4).max(1e-5);
+        let all_match = pieces[1..].iter().all(|p| {
+            p.circle.is_some_and(|c| {
+                (c.radius - first.radius).abs() <= tol
+                    && c.centre.distance(first.centre) <= tol
+                    && c.normal.dot(first.normal).abs() >= 1.0 - 1e-5
+            })
+        });
+        all_match.then(|| {
+            let closed = (first.radius > 1e-8 && length / first.radius >= std::f64::consts::TAU - 1e-4)
+                || ends[0].distance(ends[1]) <= tol;
+            CircleInfo {
+                centre: first.centre,
+                normal: first.normal,
+                radius: first.radius,
+                closed,
+            }
+        })
+    });
+
+    let (curve, direction, circle, centre) = if let Some(dir) = same_line {
+        (EdgeCurveKind::Line, Some(dir), None, 0.5 * (ends[0] + ends[1]))
+    } else if let Some(c) = same_circle {
+        let centre = if c.closed {
+            c.centre
+        } else {
+            let p = polyline_midpoint(pts);
+            let radial = p - c.centre;
+            let in_plane = radial - c.normal * radial.dot(c.normal);
+            if in_plane.length_squared() > 1e-16 {
+                c.centre + in_plane.normalize() * c.radius
+            } else {
+                p
+            }
+        };
+        (EdgeCurveKind::Circle, None, Some(c), centre)
+    } else {
+        let closed = ends[0].distance_squared(ends[1]) <= 1e-10;
+        let centre = if closed { polyline_centroid(pts) } else { polyline_midpoint(pts) };
+        (EdgeCurveKind::Other, None, None, centre)
+    };
+
+    let mut adjacent_faces: Vec<AdjacentFaceInfo> = Vec::new();
+    for face in pieces.iter().flat_map(|p| &p.adjacent_faces) {
+        if !adjacent_faces.iter().any(|seen| seen.face == face.face) {
+            adjacent_faces.push(*face);
+        }
+    }
+    let free = pieces.iter().all(|p| p.free);
+    let first = &pieces[0];
+    let (dihedral, angle_deg) = if pieces.iter().all(|p| p.dihedral == first.dihedral) {
+        (first.dihedral, first.angle_deg)
+    } else {
+        (None, 0.0)
+    };
+
+    Some(SelectableEdge {
+        edges,
+        ends,
+        centre,
+        direction,
+        curve,
+        circle,
+        adjacent_faces,
+        length,
+        dihedral,
+        angle_deg,
+        free,
+    })
+}
+
 /// Resolve an authored selector against the *current* exact shape.
-///
-/// Terms use the whole incoming edge set as their reference. Thus `>Z and >Y`
-/// means "at the global top and global positive-Y extreme", independent of the
-/// spelling order, rather than a fragile sequence of filters. A selection that
-/// becomes empty after an edit refuses with the selector in the error; it never
-/// falls back to an edge index.
 pub(crate) fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
     Ok(edges_shown_and_split(shape, false)?.0)
 }
@@ -358,7 +376,10 @@ pub(crate) fn selectable_edges(shape: &Shape) -> Result<Vec<SelectableEdge>> {
 /// between two faces: a curvature-continuous blend meets a flat with no
 /// change of bend, so no one counts an edge there, and whoever reads which
 /// faces a blend joins still has to cross it.
-pub(crate) fn edges_shown_and_split(shape: &Shape, splits: bool) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
+pub(crate) fn edges_shown_and_split(
+    shape: &Shape,
+    splits: bool,
+) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
     edges_shown_and_split_of(shape, splits, &logical_edges(shape)?)
 }
 
@@ -368,100 +389,62 @@ pub(crate) fn edges_shown_and_split_of(
     splits: bool,
     logical: &[LogicalEdge],
 ) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
-    edges_with_faces(shape, splits, faces_by_edge(shape), logical)
+    edges_with_faces(&shape.edge_face_map(), splits, logical)
 }
 
-/// Every kernel edge's faces, by the edge's key: one record for each face
-/// whose boundary holds the edge.
-pub(in crate::backend) fn faces_by_edge(shape: &Shape) -> HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>> {
-    let mut adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>> = HashMap::new();
-    for (index, face) in shape.faces().enumerate() {
-        let key = face_key(&face);
-        let mut normals = face.normals();
-        for edge in face.edges() {
-            // `normal_at_center` is not defined for every curved OCCT face.
-            // This point is on both the face and its edge, so it is also the
-            // right normal for an edge-to-face relationship.
-            let at = edge.start_point();
-            let normal = normals.at(at);
-            if normal.length_squared() < 1e-16 {
-                continue;
-            }
-            let reversed = edge.is_reversed();
-            let Some(edge) = describe_edge(edge) else {
-                continue;
-            };
-            adjacent_faces
-                .entry(edge.key)
-                .or_default()
-                .push(AdjacentFaceInfo {
-                    normal: normal.normalize(),
-                    at,
-                    along: if reversed { -edge.start_tangent } else { edge.start_tangent },
-                    face_key: key.clone(),
-                    face: index,
-                });
-        }
-    }
-    adjacent_faces
-}
-
-/// The rest of [`edges_shown_and_split`], split from the face walk above it.
+/// Build [`SelectableEdge`]s from the exact topological [`EdgeFaceMap`] and
+/// [`logical_edges`].
 pub(in crate::backend) fn edges_with_faces(
-    shape: &Shape,
+    map: &EdgeFaceMap,
     splits: bool,
-    adjacent_faces: HashMap<Vec<[i64; 3]>, Vec<AdjacentFaceInfo>>,
     logical: &[LogicalEdge],
 ) -> Result<(Vec<SelectableEdge>, Vec<SelectableEdge>)> {
-    let free: HashSet<Vec<[i64; 3]>> = shape
-        .free_edges()
-        .map(|edges| edges.edges().filter_map(|e| describe_edge(e).map(|d| d.key)).collect())
-        .unwrap_or_default();
     let shown: Vec<SelectableEdge> = logical
         .iter()
         .filter_map(|logical| {
-            let mut pieces: Vec<SelectableEdge> = logical
+            let pieces: Vec<SelectableEdge> = logical
                 .pieces
                 .iter()
-                .filter_map(|edge| describe_edge(edge.clone()))
-                .map(|mut piece| {
-                    piece.free = free.contains(&piece.key);
-                    piece.adjacent_faces = adjacent_faces.get(&piece.key).cloned().unwrap_or_default();
+                .filter_map(|edge| {
+                    let mut piece = describe_edge(edge.clone())?;
+                    piece.free = map.is_free(edge);
+                    piece.adjacent_faces = map
+                        .adjacent_faces(edge)
+                        .into_iter()
+                        .map(AdjacentFaceInfo::from)
+                        .collect();
                     piece.classify();
-                    piece
+                    Some(piece)
                 })
                 .collect();
-            if pieces.len() == 1 {
-                return pieces.pop();
+            if pieces.is_empty() {
+                return None;
             }
-            let mut joined = describe_samples(logical.points.as_ref()?, logical.pieces.clone())?;
-            joined.piece_keys = pieces.iter().map(|piece| piece.key.clone()).collect();
-            joined.free = pieces.iter().all(|piece| piece.free);
-            for face in pieces.iter().flat_map(|piece| &piece.adjacent_faces) {
-                if !joined.adjacent_faces.iter().any(|seen| seen.face_key == face.face_key) {
-                    joined.adjacent_faces.push(face.clone());
-                }
-            }
-            let first = &pieces[0];
-            if pieces.iter().all(|piece| piece.dihedral == first.dihedral) {
-                joined.dihedral = first.dihedral;
-                joined.angle_deg = first.angle_deg;
-            }
-            Some(joined)
+            join_pieces(pieces, logical.points.as_deref())
         })
         .collect();
     if !splits {
         return Ok((shown, Vec::new()));
     }
-    let counted: HashSet<&Vec<[i64; 3]>> = shown.iter().flat_map(|edge| &edge.piece_keys).collect();
-    let split = kernel_edges(shape)
-        .into_iter()
-        .filter_map(describe_edge)
-        .filter(|edge| !counted.contains(&edge.key))
-        .filter_map(|mut edge| {
-            edge.adjacent_faces = adjacent_faces.get(&edge.key).cloned()?;
-            edge.classify();
-            matches!(edge.adjacent_faces.as_slice(), [a, b] if a.face != b.face).then_some(edge)
+    let counted: HashSet<Identity<'_>> = shown
+        .iter()
+        .flat_map(|edge| edge.edges.iter().map(Edge::identity))
+        .collect();
+    let split = (0..map.edge_count())
+        .filter_map(|idx| {
+            let edge = map.edge(idx);
+            if counted.contains(&edge.identity()) {
+                return None;
+            }
+            let mut described = describe_edge(edge)?;
+            described.adjacent_faces = map
+                .adjacent_faces_at(idx)
+                .into_iter()
+                .map(AdjacentFaceInfo::from)
+                .collect();
+            described.classify();
+            matches!(described.adjacent_faces.as_slice(), [a, b] if a.face != b.face)
+                .then_some(described)
         })
         .collect();
     Ok((shown, split))
@@ -479,10 +462,6 @@ pub struct LogicalEdge {
 /// The edges a person counts, for selection and for the viewer alike: no
 /// seam, no split between faces of one surface, and one edge where only such
 /// a line cut a curve in two — the rim of a bead a sphere's seam runs into.
-/// See docs/GOTCHAS.md, "A seam cut the rim of a bead in two". Two faces are
-/// one surface where they meet as closely as a `smooth()` is held to, so a
-/// blend the build accepted as curvature-continuous has no edge of its own;
-/// see docs/GOTCHAS.md, "A smooth blend drew half of its boundaries".
 pub fn logical_edges(shape: &Shape) -> Result<Vec<LogicalEdge>> {
     let groups = shape
         .logical_edges(SMOOTH_COS.acos(), SMOOTH_TANGENT_TOLERANCE_DEG.to_radians(), SMOOTH_CURVATURE_TOLERANCE)
@@ -534,14 +513,10 @@ pub(crate) fn joined_end_to_end(mut runs: Vec<Vec<DVec3>>) -> Option<Vec<DVec3>>
     Some(chain)
 }
 
-/// Every kernel edge once, seams included: what a tag records and lineage
-/// follows, below the edges selection counts.
+/// Every kernel edge once by OCCT `IsSame` identity, seams included: what a tag
+/// records and lineage follows, below the edges selection counts.
 pub(in crate::backend) fn kernel_edges(shape: &Shape) -> Vec<Edge> {
-    let mut seen = HashSet::new();
-    shape
-        .edges()
-        .filter(|edge| describe_edge(edge.clone()).is_some_and(|described| seen.insert(described.key)))
-        .collect()
+    unique_edges(shape.edges().collect())
 }
 
 /// `items` with every repeat of an earlier one dropped, by sub-shape identity
@@ -564,10 +539,7 @@ pub(in crate::backend) fn unique_edges(edges: Vec<Edge>) -> Vec<Edge> {
 
 /// Group the endpoints of the current logical edges into selectable vertices.
 ///
-/// The wrapper exposes reliable endpoint coordinates but not a vertex explorer.
-/// These coordinates are exact B-rep values; the micro-millimetre key only
-/// reconciles tiny representation noise between incident edge endpoints. Closed
-/// curve seams do not make a geometric corner, so they are not a vertex target.
+/// Closed curve seams do not make a geometric corner, so they are not a vertex target.
 pub(in crate::backend) fn selectable_vertices(shape: &Shape) -> Result<Vec<SelectableVertex>> {
     let mut vertices = BTreeMap::<[i64; 3], SelectableVertex>::new();
     for selectable in selectable_edges(shape)? {
@@ -602,4 +574,3 @@ pub(in crate::backend) fn vertex_key(point: DVec3) -> [i64; 3] {
         (point.z * 1_000_000.0).round() as i64,
     ]
 }
-

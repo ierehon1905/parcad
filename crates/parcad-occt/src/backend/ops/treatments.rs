@@ -16,7 +16,7 @@ pub(in crate::backend) fn lower_bridge_holes(doc: &Doc, node: &parcad_core::grap
     let call = node.op.print_trick_call().unwrap_or_default();
     let solid = build_node(doc, *child, offset)?;
     surfaces::require_solid(doc, id, label, "bridges the holes of", *child, &solid)?;
-    refuse_unknown_trick_tags(id, label, &call, on, &solid)?;
+    refuse_unknown_trick_tags(doc, id, label, &call, on, &solid)?;
     breadcrumb(&format!("find the ceilings node {id} ({label}) steps over"));
     let tags = face_tags_in_order(doc, &solid);
     let steps = crate::stepped::steps(&solid.shape, up, *layer, &tags, on);
@@ -116,7 +116,7 @@ pub(in crate::backend) fn lower_teardrop_holes(doc: &Doc, node: &parcad_core::gr
     let call = node.op.print_trick_call().unwrap_or_default();
     let solid = build_node(doc, *child, offset)?;
     surfaces::require_solid(doc, id, label, "points the holes of", *child, &solid)?;
-    refuse_unknown_trick_tags(id, label, &call, on, &solid)?;
+    refuse_unknown_trick_tags(doc, id, label, &call, on, &solid)?;
     breadcrumb(&format!("find the holes node {id} ({label}) points the roofs of"));
     let tags = face_tags_in_order(doc, &solid);
     let holes = crate::teardrop::holes(&solid.shape, up, *flat, &tags);
@@ -249,7 +249,7 @@ pub(in crate::backend) fn lower_piece(doc: &Doc, node: &parcad_core::graph::Node
         ka[0].total_cmp(&kb[0]).then(ka[1].total_cmp(&kb[1])).then(ka[2].total_cmp(&kb[2]))
     });
     let shape = solids.swap_remove(*index).1;
-    let lineage = whole.lineage.through_transform(&shape, |sub| sub);
+    let lineage = whole.lineage.restricted_to(&shape);
     BuiltShape { shape, lineage, features: whole.features, collisions: whole.collisions }.named(node.tag.as_deref())
     })
 }
@@ -271,7 +271,7 @@ pub(in crate::backend) fn lower_fillet(doc: &Doc, node: &parcad_core::graph::Nod
     };
     let mut solid = build_node(doc, *child, offset)?;
     surfaces::require_solid(doc, id, label, verb, *child, &solid)?;
-    let selected = select_edge_target(&solid.shape, target, &solid.lineage, id, label)?;
+    let selected = select_edge_target(doc, &solid.shape, target, &solid.lineage, id, label)?;
     let count = selected.report.edges;
     solid.features.add_resolved(selected.report.clone());
     if continuity == BlendContinuity::Curvature {
@@ -292,7 +292,7 @@ pub(in crate::backend) fn lower_fillet(doc: &Doc, node: &parcad_core::graph::Nod
     if let Some(built) = treat_before_cuts(doc, node, id, label, *child, kind, target, &selected, offset)? {
         return Ok(built);
     }
-    apply_treatment(node.tag.as_deref(), id, label, kind, solid, &selected)?
+    apply_treatment(doc, node.tag.as_deref(), id, label, kind, solid, &selected)?
     })
 }
 
@@ -330,7 +330,7 @@ pub(in crate::backend) fn lower_chamfer(doc: &Doc, node: &parcad_core::graph::No
     }
     let mut solid = build_node(doc, *child, offset)?;
     surfaces::require_solid(doc, id, label, "chamfers", *child, &solid)?;
-    let selected = select_edge_target(&solid.shape, target, &solid.lineage, id, label)?;
+    let selected = select_edge_target(doc, &solid.shape, target, &solid.lineage, id, label)?;
     let count = selected.report.edges;
     solid.features.add_resolved(selected.report.clone());
     breadcrumb(&format!(
@@ -340,7 +340,7 @@ pub(in crate::backend) fn lower_chamfer(doc: &Doc, node: &parcad_core::graph::No
     if let Some(built) = treat_before_cuts(doc, node, id, label, *child, kind, target, &selected, offset)? {
         return Ok(built);
     }
-    apply_treatment(node.tag.as_deref(), id, label, kind, solid, &selected)?
+    apply_treatment(doc, node.tag.as_deref(), id, label, kind, solid, &selected)?
     })
 }
 

@@ -71,8 +71,8 @@ pub use validity::check_finished;
 pub(crate) use fit::box_gap;
 pub(crate) use selectors::{hole_rims, HoleRim};
 pub(crate) use topology::{
-    edges_shown_and_split_of, face_key, joined_end_to_end, selectable_edges,
-    AdjacentFaceInfo, EdgeCurveKind, FaceKey, SelectableEdge,
+    edges_shown_and_split_of, joined_end_to_end, selectable_edges,
+    AdjacentFaceInfo, EdgeCurveKind, SelectableEdge,
 };
 
 #[allow(unused_imports)]
