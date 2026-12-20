@@ -340,7 +340,7 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | what another editor needs to read a part | `crates/parcad-host/src/editor_types.rs` — `jsconfig.json` and `.types/` beside the parts, from `script::surface()`; docs/GOTCHAS.md has the three things it gets wrong if you change it |
 | what a treatment hover says, and offers to edit | `app/src/treatment-info.ts` (content), `treatment-hover.tsx` (the extension) |
 | the window's layout, and the keys | `app/src/app.tsx` |
-| the window as narrow as a phone | `max-md:` on the panes in `app/src/app.tsx` (the part above the editor pane, the sidebar over both) and on the titlebar, which keeps the part, its file and the account; `state.narrow` for what a class cannot say; under a phone's keyboard the window is laid out in what stays visible (`state.watchVisibleHeight`), the titlebar waits (`keyboardUp`) and the assistant's pane is its field and button (`askingOnPhone`) |
+| the window as narrow as a phone | `max-md:` on the panes in `app/src/app.tsx` (the part above the editor pane, the sidebar over both) and on the titlebar, which keeps the part, its file and the account; `state.narrow` for what a class cannot say; under a phone's keyboard the window is laid out in what stays visible (`state.watchVisibleHeight`, steadied by `visible-height.ts`), the titlebar waits (`keyboardUp`) and the assistant's pane is its field and button (`askingOnPhone`) |
 | the evaluation cycle, saving, the live session | `app/src/engine.ts` — machinery, not components |
 | what the whole window shares | `app/src/state.ts` — signals; nothing there derives a measurement |
 | the icon for an operation | `app/src/ui/icons.tsx` — one drawing per name, one frame for all of them |

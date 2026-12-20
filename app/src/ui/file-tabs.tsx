@@ -147,7 +147,7 @@ function NameField({
       value={typed.name}
       size={Math.max(8, typed.name.length + 1)}
       aria-invalid={!!fault}
-      class={`self-center mx-1 px-1.5 h-6 rounded bg-panel text-small text-ink outline-none border ${fault ? "border-bad" : "border-accent-edge"}`}
+      class={`self-center mx-1 px-1.5 h-6 rounded bg-panel text-small max-md:text-field text-ink outline-none border ${fault ? "border-bad" : "border-accent-edge"}`}
       onInput={(event) => (naming.value = { ...typed, name: (event.target as HTMLInputElement).value })}
       onKeyDown={(event) => {
         if (event.key === "Enter") commit();

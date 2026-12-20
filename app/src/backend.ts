@@ -79,6 +79,9 @@ const sending = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+/** Nothing answered: the host is away or the network is, and asking again later may do. */
+export class NotAnswering extends Error {}
+
 /**
  * Ask the host over HTTP.
  *
@@ -96,13 +99,13 @@ async function request(route: string, init: RequestInit, refused: string): Promi
     } catch (failed) {
       // `fetch` rejects with a TypeError when nothing answered; anything else already names its fix.
       if (!(failed instanceof TypeError)) throw failed;
-      throw new Error(`${account.host} is not answering. Your parts there are as you left them: try again in a moment.`);
+      throw new NotAnswering(`${account.host} is not answering. Your parts there are as you left them: try again in a moment.`);
     }
   } else {
     try {
       response = await fetch(`/api/${route}`, init);
     } catch {
-      throw new Error(NOT_ANSWERING);
+      throw new NotAnswering(NOT_ANSWERING);
     }
   }
   if (!response.ok) {
@@ -622,6 +625,9 @@ export async function askAssistant(prompt: string, open: string | undefined): Pr
   return (await post<{ id: string }>("assistant/jobs", { prompt, open })).id;
 }
 
+/** How many times running a job's events are asked for with nothing heard, about a minute in all: a phone's network takes a while to wake. */
+const ASKED_AGAIN = 10;
+
 /**
  * Every event of a job, from its first, until it ends. A connection that
  * drops is opened again where it stopped; `signal` gives up on it.
@@ -646,9 +652,10 @@ export async function followAssistant(job: string, onEvent: (event: AssistantEve
       });
     } catch (failed) {
       // A refusal names its fix; only a connection that went away is worth opening again.
-      if (signal.aborted || !(failed instanceof TypeError) || ++dropped > 5) throw failed;
+      const away = failed instanceof TypeError || failed instanceof NotAnswering;
+      if (signal.aborted || !away || ++dropped > ASKED_AGAIN) throw failed;
     }
-    if (!ended) await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (!ended) await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** Math.max(0, dropped - 1), 8000)));
   }
 }
 

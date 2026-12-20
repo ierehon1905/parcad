@@ -15,7 +15,7 @@
 
 import { effect, signal } from "@preact/signals";
 
-import { applied, type Exchange, keptLog, restoredLog } from "./assistant-log";
+import { applied, ended, type Exchange, keptLog, NO_ADDRESS, restoredLog, whoseLog } from "./assistant-log";
 import { KEPT_WITH_IT as KEPT } from "./account";
 import * as backend from "./backend";
 import type { AssistantState } from "./backend";
@@ -41,16 +41,22 @@ const last = (change: (exchange: Exchange) => Exchange) => {
 /** Whose requests this browser is keeping; null keeps none. */
 let keptFor: string | null = null;
 
-/** Bring back what this person asked here before the page was loaded again. Anybody else's is dropped. */
+/**
+ * Bring back what this person asked here before the page was loaded again.
+ * Somebody else's is dropped; while nothing can say who is signed in, what is
+ * kept is neither shown nor touched, and `refresh` asks again.
+ */
 async function restore() {
   const door = backend.accountDoor;
-  if (typeof localStorage === "undefined" || !door?.signedIn) return;
-  // A sign-in that carries no address is still one person's until it ends, which empties what was kept with it.
-  const who = (await door.who().catch(() => null)) ?? "the account signed in";
-  const before = restoredLog(localStorage.getItem(KEPT), who);
-  if (before.length === 0) localStorage.removeItem(KEPT);
-  else if (exchanges.peek().length === 0) exchanges.value = before;
-  keptFor = who;
+  if (keptFor !== null || typeof localStorage === "undefined" || !door?.signedIn) return;
+  const who = await door.who().catch(() => undefined);
+  if (who === undefined) return;
+  const text = localStorage.getItem(KEPT);
+  const whose = whoseLog(text, who);
+  if (whose === "unknown") return;
+  if (whose === "another") localStorage.removeItem(KEPT);
+  keptFor = who ?? NO_ADDRESS;
+  exchanges.value = [...restoredLog(text, keptFor), ...exchanges.peek()];
 }
 
 effect(() => {
@@ -62,9 +68,14 @@ effect(() => {
   } catch {}
 });
 
-/** Put the part a job wrote in this window. An edit to the part already open arrives with the session, as any agent's does. */
+/**
+ * Put the part a job wrote in this window. An edit to the part already open
+ * arrives with the session too, but only while the session is on that part:
+ * what the host saved is read either way.
+ */
 function show(project: string) {
-  if (S.openPath.peek() !== project) void engine.openProject(project).catch(() => {});
+  const shown = S.openPath.peek() === project ? engine.settleSaved() : engine.openProject(project);
+  void shown.catch(() => {});
 }
 
 /** Ask the host again. Once it has said it has an assistant, a later answer that fails takes nothing away: the tab stays for the page's life. */
@@ -73,6 +84,7 @@ async function refresh() {
   const first = state.peek() === undefined;
   if (said !== null || first) state.value = said;
   if (said !== null && first) S.openOnAssistant();
+  if (said !== null) await restore();
 }
 
 /** Follow `job` to its end, into the last exchange. */
@@ -117,16 +129,16 @@ export async function ask(prompt: string) {
 /** Hand the last exchange's request to the host and follow what comes of it. */
 async function send(prompt: string) {
   S.assistantMet.value = true;
-  if (S.isDirty.peek()) await engine.saveOpenPart();
   let job: string;
   try {
-    job = await backend.askAssistant(prompt, S.openPath.peek());
+    job = await backend.askAssistant(prompt, await engine.holdOpenPart());
   } catch (failed) {
     last((exchange) => ({ ...exchange, doing: undefined, error: (failed as Error).message }));
     // A refusal is the allowance run out or the region closed, which the panel shows in place of the field.
     void refresh();
     return;
   }
+  last((exchange) => ({ ...exchange, job }));
   await follow(job);
 }
 
@@ -168,13 +180,19 @@ export function watch() {
         draft.value = typed;
         if (!now) S.setStatus("the assistant is not answering: what you typed was not built", "failed");
       }
-      if (now?.state !== "ready" || working.peek() !== undefined) return;
-      if (now.job) {
+      if (working.peek() !== undefined) return;
+      // The request this page was following when it was loaded again, running still or ended since.
+      const left = exchanges.peek().filter((exchange) => !ended(exchange) && exchange.job !== undefined).at(-1)?.job;
+      const job = (now?.state === "ready" ? now.job : undefined) ?? left;
+      if (job) {
         since.value = Date.now();
-        exchanges.value = [...exchanges.peek(), { prompt: "", steps: [], text: "" }];
-        void follow(now.job);
+        const asked = exchanges.peek().find((exchange) => exchange.job === job);
+        const others = exchanges.peek().filter((exchange) => exchange.job !== job);
+        exchanges.value = [...others, { prompt: asked?.prompt ?? "", job, steps: [], text: "", doing: { label: "Starting" } }];
+        void follow(job);
         return;
       }
+      if (now?.state !== "ready") return;
       if (!typed) return;
       await partOpen();
       void send(typed);

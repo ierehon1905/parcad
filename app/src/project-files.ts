@@ -9,7 +9,8 @@
  * `ui/file-tabs.tsx`.
  */
 
-import { EditorState, type Extension } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
+import { EditorState, type Extension, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
 import * as languageService from "./intellisense/service";
@@ -126,6 +127,57 @@ export function applyRemote(files: Record<string, string>): void {
   }
   S.fileTexts.value = { ...files };
   S.fileNames.value = tabOrder(names);
+}
+
+/**
+ * Put part.js as somebody else wrote it in the editor; false when it is what the editor holds.
+ *
+ * An ordinary edit, deliberately: dispatched like typing, it lands in the
+ * normal undo history and Cmd-Z takes an agent's change back exactly like
+ * the user's own. Only the differing span is replaced, so a cursor outside
+ * it stays put while the user keeps typing. The dispatch triggers the same
+ * docChanged path as a keystroke — titlebar, debounce, push — and the push
+ * of an applied change is a no-op on the host, which ends the ripple.
+ *
+ * `isolateHistory` is what makes "one Cmd-Z" true rather than usually
+ * true. CodeMirror joins changes that land within half a second of each
+ * other into a single undo group, so an agent edit arriving hard on the
+ * heels of your own typing would be reverted *together with your typing*
+ * by one undo. That used to be hidden by a slow round trip and surfaced
+ * the moment the debounce dropped to 120 ms — `session.e2e.mjs` caught
+ * it. An edit by another author is a separate action whoever is quick;
+ * this says so instead of relying on them being slow.
+ */
+export function takePart(script: string, opened = false): boolean {
+  const current = partText();
+  if (current === script) return false;
+  // part.js is not shown: it takes the edit in its own history, kept for its tab.
+  if (S.activeFile.peek() !== ENTRY) show(ENTRY);
+  S.editor().dispatch({
+    changes: differingSpan(current, script),
+    // Another part opened is not an edit of this one: nothing to undo back into.
+    annotations: opened ? Transaction.addToHistory.of(false) : isolateHistory.of("full"),
+  });
+  return true;
+}
+
+/** The one change that turns `current` into `next`, trimmed to the span where they differ. */
+export function differingSpan(current: string, next: string) {
+  let from = 0;
+  while (from < current.length && from < next.length && current[from] === next[from]) from++;
+  let toCurrent = current.length;
+  let toNext = next.length;
+  while (toCurrent > from && toNext > from && current[toCurrent - 1] === next[toNext - 1]) {
+    toCurrent--;
+    toNext--;
+  }
+  return { from, to: toCurrent, insert: next.slice(from, toNext) };
+}
+
+/** Whether two sets of files hold the same paths with the same texts. */
+export function sameFiles(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
 
 const FILE_NAME = /^[A-Za-z0-9_][\w.-]*(\/[A-Za-z0-9_][\w.-]*)*\.js$/;
