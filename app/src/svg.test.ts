@@ -86,12 +86,12 @@ describe("svg()", () => {
     expect(doc.nodes.filter((n) => n.op === "difference")).toHaveLength(1);
   });
 
-  test("only a later shape that covers some of it cuts a colour: a box overlapping its box, or an outline shared with it, does not", () => {
+  test("no colour is cut from another, whatever their outlines share: each is extruded from its own region", () => {
     const cuts = (body: string) => build({ art: printedTogether(svg(`<svg viewBox="0 0 60 40">${body}</svg>`, 1)) } as never).nodes.filter((n) => n.op === "difference").length;
     const circle = `<circle cx="15" cy="15" r="10" fill="red"/>`;
     expect(cuts(`${circle}<path d="M24 29 L29 24 L29 29 Z" fill="blue"/>`)).toBe(0);
     expect(cuts(`<path d="M0 0 H10 C12 4 8 6 10 10 H0 Z" fill="red"/><path d="M10 0 C12 4 8 6 10 10 H20 V0 Z" fill="blue"/>`)).toBe(0);
-    expect(cuts(`${circle}<rect x="24.9" y="10" width="10" height="10" fill="blue"/>`)).toBe(1);
+    expect(cuts(`${circle}<rect x="24.9" y="10" width="10" height="10" fill="blue"/>`)).toBe(0);
     const frame = `<path fill-rule="evenodd" d="M0 0 H30 V30 H0 Z M5 5 H25 V25 H5 Z" fill="red"/>`;
     expect(cuts(`${frame}<circle cx="15" cy="15" r="8" fill="blue"/>`)).toBe(cuts(frame + circle.replace("cx=\"15\"", "cx=\"50\"").replace("red", "blue")));
   });

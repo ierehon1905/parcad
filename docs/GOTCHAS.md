@@ -4056,3 +4056,44 @@ layers), a 0.2 mm fin (a wall), and the crossing pockets of two copies.
 `eval/cases/drawn-corner-tip` holds the point to its closed form, 0.15 / tan 20°
 = 0.4121 mm for a 40° corner; `grazing-cut-is-not-drawn` and
 `engraved-notch-is-drawn` hold the two sides of the rule.
+
+## A drawing is settled first
+
+`svg()` used to build each colour as its shapes cut by every later shape over
+them. The kernel refuses, or quietly loses, such a cut wherever two outlines
+lie on each other, and drawn art is full of that: a beak that ends exactly on a
+circle's rim, a border drawn twice with coordinates rounded to a hundredth.
+Two more things in drawn art are no solid at all: a colour that touches itself
+at a single point, and a tip whose two edges leave the corner the same way.
+
+Since 2026-12-20 `app/src/svg-regions.ts` makes the drawing one map first, and
+each colour is extruded from its own regions, with no cut between colours:
+- every curve is split where it meets another; corners, crossings and the ends
+  of shared runs within 0.01 mm of each other become one place, and two pieces
+  between the same places become one border. Neighbours take the very same
+  curve, so they touch and never interfere;
+- the regions are walked over what is left, each asked once which shape is on
+  top of it;
+- a tip or a notch is squared off where it is 0.02 mm wide, a colour that comes
+  to one place twice is parted there, and a seam under 0.05 mm wide is dropped;
+- a run of straight edges that turns by less than 0.0003 rad is put on one
+  line. The kernel welds faces that turn by less than 0.0001 and then reports
+  the union as having lost one.
+
+Moving a border for one colour and not its neighbour is the mistake to avoid:
+half a micron of overlap reads as two bodies interfering. Every move is made on
+the shared piece, before any colour takes it.
+
+Looked at first: `path-bool` 1.0.5 (TypeScript) and `linesweeper` 0.5.0 (Rust)
+both cut curved outlines, quickly and correctly, but keep outlines a few
+microns apart as two, and leave points and tips as drawn. Through the same
+kernel they built 7 and 3 of 17 bird drawings whole; this builds all 17.
+
+### A control on a corner read as a crossing *(fixed 2026-12-20)*
+
+Editors write a smooth corner as a cubic whose first control lies on the corner
+itself. Such a curve sets off so slowly that, halved until its neighbour's
+pieces are under the resolution, the piece after the corner's starts on the
+corner to the last bit, and `section_crossing` took the two for a contact. Only
+some coordinates do it. A contact within the resolution of a shared corner is
+now that corner.
