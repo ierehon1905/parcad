@@ -1,5 +1,7 @@
-import { runState } from "./state";
+import { type Frame } from "./frames";
+import { type FaceSelection } from "./selections";
 import { Shape } from "./shape";
+import { runState } from "./state";
 
 export type Vec3 = { x: number; y: number; z: number };
 
@@ -17,95 +19,168 @@ export interface BoolOptions {
   blend?: number;
 }
 
-/** The outward normal of a face, as `adjacentTo` spells it. */
+/** A cardinal outward normal: `"+x"`, `"-x"`, `"+y"`, `"-y"`, `"+z"`, or `"-z"`. */
 export type AxisDirection = "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
 
 /**
- * A topology-aware alternative to the compact directional selector string.
- * Any other key is refused, naming the one it most likely meant.
+ * An oriented direction in a selector: a signed axis (`"+z"`), face word
+ * (`"top"`, `"front"`), or a 3D unit vector such as `deck.z` or `[0, -0.208, 0.978]`.
  */
-export interface EdgeQuery {
-  /** Match edges created by this named Boolean operation. */
-  generatedBy?: string;
-  /**
-   * `"line"`, `"circle"` (any circular arc) or `"spline"` (anything else:
-   * section curves, and the ellipses and intersection curves booleans leave).
-   */
-  curve?: "line" | "circle" | "spline";
-  /**
-   * `"hole"`: a circular hole rim, not the rim of an outside boss.
-   * `"boundary"`: a free edge, where a surface ends (one face on it); what
-   * `.patch()` fills and what a surface report measures as open. A closed
-   * solid has none.
-   */
-  role?: "hole" | "boundary";
-  /** Match an edge touching a face with this outward normal. */
-  adjacentTo?: { faceNormal: AxisDirection };
-  /** Match edge centres at the requested document extrema. */
-  at?: Partial<Record<"x" | "y" | "z", "min" | "max">>;
-  /**
-   * `convex` (an outside corner), `concave` (inside) or `smooth` (no corner:
-   * a fillet's boundary). Fillets and chamfers skip smooth edges unless asked
-   * for them.
-   */
-  dihedral?: "convex" | "concave" | "smooth";
-  /** A straight edge parallel to this axis: the object form of `|Z`. */
-  parallel?: "x" | "y" | "z";
-  /** Only edges at least this long, in mm: what keeps a sliver out of a cosmetic pass. */
-  longerThan?: number;
-  /**
-   * Only edges of these tagged features. `{ on: "lip", at: { z: "max" } }` is
-   * the lip's own top rim: `at` is then measured among the lip's edges. Tags
-   * survive booleans, fillets, chamfers and moves, not offset, shell or
-   * intersect.
-   */
+export type DirectionRef =
+  | AxisDirection
+  | "top"
+  | "bottom"
+  | "front"
+  | "back"
+  | "left"
+  | "right"
+  | [number, number, number];
+
+/**
+ * An undirected axis for `parallel`: `"x"`, `"y"`, `"z"`, a signed cardinal
+ * axis, or a 3D vector such as `deck.x`.
+ */
+export type AxisRef = "x" | "y" | "z" | DirectionRef;
+
+/** Exact B-rep surface kind matched by `faces({ surface })`. */
+export type SurfaceKind = "plane" | "cylinder" | "cone" | "sphere" | "torus" | "bspline";
+
+/** Coordinate ranges `[min, max]` in mm along X, Y, and/or Z (world, or local with `in`). */
+export type AxisBands = Partial<Record<"x" | "y" | "z", [number, number]>>;
+
+/**
+ * A composable query over B-rep faces.
+ *
+ * Filters (`surface`, `facing`, `parallel`, `on`) and set algebra (`any`,
+ * `not`) run first; reductions (`band`, `at`, `nearest`) always measure over
+ * the surviving faces, in `in`'s coordinate frame when given.
+ */
+export interface FaceQuery {
+  /** Exact surface kind: `"plane"`, `"cylinder"`, `"cone"`, `"sphere"`, `"torus"`, or `"bspline"`. */
+  surface?: SurfaceKind;
+  /** Outward normal direction: `"+z"`, `"top"`, or a vector such as `deck.z`. */
+  facing?: DirectionRef;
+  /** Symmetry axis direction for cylindrical, conical, or toroidal faces (`"z"`, `deck.z`). */
+  parallel?: AxisRef;
+  /** Only faces belonging to these tagged features. */
   on?: string | string[];
-  /** Only edges with one face from each of two features: the seam where one meets the other. */
-  between?: [string, string];
+  /** Extrema of the surviving faces' centres (scoped to `in` when given). */
+  at?: Partial<Record<"x" | "y" | "z", "min" | "max">>;
+  /** Keep faces whose centre falls within `[min, max]` mm along an axis (scoped to `in`). */
+  band?: AxisBands;
+  /** Keep the surviving face(s) nearest to `[x, y, z]` mm (local to `in` when given). */
+  nearest?: [number, number, number];
+  /** Scope `at`, `band`, `nearest`, and cardinal `facing`/`parallel` into this `Frame`. */
+  in?: Frame;
+  /** Union (OR) of face sub-queries, e.g. both ends of a tube. */
+  any?: FaceQuery[];
+  /** Subtract faces matching this sub-query before `band`/`at`/`nearest` run. */
+  not?: FaceQuery;
+}
+
+/** A query over B-rep faces, resolved anew on every build. */
+export type FaceSelector = FaceQuery;
+
+/** Options for `Shape.shell`: faces to open and how inside corners meet. */
+export interface ShellOptions {
   /**
-   * Every edge the rest of this query matches, except those this sub-query
-   * matches. `{ dihedral: "convex", not: { parallel: "z" } }` is every
-   * outside edge but the upright ones.
-   *
-   * - Taken away before `at` picks extrema, so an extremum is the highest of
-   *   what is left rather than the highest edge if it survives.
-   * - One level: a `not` inside a `not` is refused, and so is an empty one.
-   * - Prefer a positive term where there is one — `{ dihedral: "convex" }`
-   *   says more than `{ not: { dihedral: "concave" } }`.
+   * Face(s) to open, removing them to make an open-top enclosure or hollow
+   * tube via `BRepOffsetAPI_MakeThickSolid`. Pass a selection from the same
+   * shape: `box.faces({ facing: "+z" }).expect({ count: 1 })`.
    */
-  not?: EdgeQuery;
+  open?: FaceSelection | FaceQuery;
+  /**
+   * How the inner cavity handles inside corners: `"round"` (default, constant
+   * wall thickness everywhere) or `"sharp"` (extends inner walls to meet).
+   */
+  corners?: "round" | "sharp";
 }
 
 /**
- * A string query or an `EdgeQuery`, resolved anew on every build. `>Z` is
- * furthest in +Z, `<Y` furthest in -Y, `|X` parallel to X, joined by `and`:
- * `>Z and >Y and |X` is the top edge at +Y running along X.
+ * A composable query over B-rep edges.
+ *
+ * Filters and set algebra (`any`, `not`) run first; reductions (`band`, `at`,
+ * `nearest`) always measure over the surviving edges, in `in`'s coordinate
+ * frame when given.
+ */
+export interface EdgeQuery {
+  /** Match edges bordering at least one face facing this direction (`"+z"`, `"top"`, `deck.z`). */
+  facing?: DirectionRef;
+  /** Straight edge parallel to this axis or vector (`"z"`, `deck.x`, `[1, 0, 0]`). */
+  parallel?: AxisRef;
+  /** `"line"`, `"circle"` (any circular arc), or `"spline"` (any other curve). */
+  curve?: "line" | "circle" | "spline";
+  /** `"hole"` (circular hole rim) or `"boundary"` (free edge of an open surface). */
+  role?: "hole" | "boundary";
+  /** `"convex"` (outside corner), `"concave"` (inside), or `"smooth"` (tangent-continuous). */
+  dihedral?: "convex" | "concave" | "smooth";
+  /** Only edges at least this long, in mm. */
+  longerThan?: number;
+  /** Only edges of these tagged features. */
+  on?: string | string[];
+  /** Only edges lying between one face from each of two tagged features (the seam). */
+  between?: [string, string];
+  /** Match edges created by this named Boolean or treatment operation. */
+  generatedBy?: string;
+  /** Extrema of the surviving edges' centres (scoped to `in` when given). */
+  at?: Partial<Record<"x" | "y" | "z", "min" | "max">>;
+  /** Keep edges whose centre lies within `[min, max]` mm along an axis (scoped to `in`). */
+  band?: AxisBands;
+  /** Keep the surviving edge(s) nearest to `[x, y, z]` mm (local to `in` when given). */
+  nearest?: [number, number, number];
+  /** Scope `at`, `band`, `nearest`, and cardinal `facing`/`parallel` into this `Frame`. */
+  in?: Frame;
+  /** Union (OR) of edge sub-queries so multiple edge groups treat in one pass with a shared corner patch. */
+  any?: EdgeQuery[];
+  /** Subtract edges matching this sub-query before `band`/`at`/`nearest` run. */
+  not?: EdgeQuery;
+  /**
+   * Match an edge touching a face with this outward normal.
+   *
+   * @remarks
+   * Legacy v1 spelling of `facing`; prefer `facing: "+z"` in new scripts.
+   */
+  adjacentTo?: { faceNormal: AxisDirection };
+}
+
+/**
+ * An `EdgeQuery` object (recommended) or a compact directional string such as
+ * `">Z and |X"`, resolved anew on every build.
  */
 export type EdgeSelector = string | EdgeQuery;
 
 /** A positional query over B-rep vertices for a corner treatment. */
 export interface VertexQuery {
-  /** Match vertices at the requested document extrema. */
+  /** Match surviving vertices at the requested extrema (scoped to `in` when given). */
   at?: Partial<Record<"x" | "y" | "z", "min" | "max">>;
+  /** Keep vertices within `[min, max]` mm along an axis (scoped to `in`). */
+  band?: AxisBands;
+  /** Keep the surviving vertex/vertices nearest to `[x, y, z]` mm. */
+  nearest?: [number, number, number];
+  /** Scope `at`, `band`, and `nearest` into this `Frame`. */
+  in?: Frame;
+  /** Union (OR) of vertex sub-queries. */
+  any?: VertexQuery[];
+  /** Subtract vertices matching this sub-query before reductions run. */
+  not?: VertexQuery;
 }
 
-/** A compact vertex selector such as `>X and >Y and >Z`, or a vertex query. */
+/** A vertex query object or compact directional string such as `">X and >Y and >Z"`. */
 export type VertexSelector = string | VertexQuery;
 
 /**
- * What a selector must resolve to, checked on the shape the treatment runs
- * against, so a selector that drifts fails aloud instead of treating other
- * edges. At least one field.
+ * What a selector must resolve to, checked on the shape the operation runs
+ * against, so a selector that drifts fails aloud instead of changing other
+ * geometry. At least one field.
  *
- * - `count` is the number `edges` in an evaluate_part reply's `treatments`
- *   reports for that treatment: paste it from a reply, never count by hand.
- * - `atLeast` and `atMost` are for an expectation written before the count is
- *   known: `{ atLeast: 1 }` says the selector must find something.
+ * - `count` is the exact entity count (`edges` in an `evaluate_part` reply for
+ *   treatments, or the face count on `.faces(...)`).
+ * - `atLeast` and `atMost` bound a count written before it is known.
  *
- * @example box(40, 20, 10).edges("|Z").expect({ count: 4 }).fillet(2)
+ * @example box(40, 20, 10).edges({ parallel: "z" }).expect({ count: 4 }).fillet(2)
  */
 export interface EdgeExpectation {
-  /** The exact number of selected edges or vertices the selector must match. */
+  /** The exact number of selected faces, edges, or vertices the selector must match. */
   count?: number;
   /** The fewest the selector may match. */
   atLeast?: number;

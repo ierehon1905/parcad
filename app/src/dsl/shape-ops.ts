@@ -4,11 +4,11 @@ import { printTrickTags, type PrintAxis } from "./build";
 import { ANCHOR_NAME, CARRYING_OPS, DROPPING_OPS, FACE_WORDS, Frame, MOVES_SURFACES, WORLD_SITE, add3, anchorSides, anchorsInWorld, anchorsOwnTo, axisNamed, byNearness, column, dot3, faceFrame, hullReach, inverse3, isLocalFrame, isPoint, moveHull, moveSite, mulMV, outlineOf, reflectionMatrix, rotationMatrix, sub3, times3, type FaceDirection, type LocalAnchor, type M3, type Site } from "./frames";
 import { type ImportedPart } from "./imports";
 import { requireSizes, split } from "./primitives";
-import { assertChamferOptions, assertEdgeExpectation, assertFilletOptions, assertTreatmentSelector, assertVertexSelector, axisVector, chamferFields, describeArgument, fullHex, isChamferOptions, sizeFirst, treatmentSource } from "./selections";
+import { FaceSelection, assertChamferOptions, assertEdgeExpectation, assertFilletOptions, assertTreatmentSelector, assertVertexSelector, axisVector, chamferFields, describeArgument, faceSelectionData, fullHex, isChamferOptions, normalizeFaceSelector, sizeFirst, treatmentSource } from "./selections";
 import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
 import { cross3, orient, type V3, unit3 } from "./text-layout";
-import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type Material, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
+import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type Material, type ShellOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
 import { Shape } from "./shape";
 
 interface ShapeState {
@@ -426,14 +426,42 @@ function faceless(shape: Shape): string {
     );
   }
 
-function shape_shell(self: Shape, thickness: number, options: { corners?: "round" | "sharp" } = {}): Shape {
+function shape_shell(self: Shape, thickness: number, options: ShellOptions = {}): Shape {
+    if (!isObject(options)) {
+      throw new Error(`shell options are an object { open?, corners? }, got ${describeArgument(options)}`);
+    }
+    const extra = Object.keys(options).filter((k) => k !== "corners" && k !== "open");
+    if (extra.length > 0) {
+      throw new Error(`shell options have no key ${extra.map((k) => JSON.stringify(k)).join(", ")}; they are open and corners`);
+    }
     const corners = options.corners ?? "round";
     if (corners !== "round" && corners !== "sharp") {
       throw new Error(`shell's corners is "round" or "sharp", got ${JSON.stringify(options.corners)}`);
     }
     requireSizes(".shell", "shell takes the wall thickness in mm, above zero: .shell(1.2)", [thickness], "above zero");
+    let open: { selector: unknown; expect?: EdgeExpectation } | undefined;
+    if (options.open !== undefined) {
+      if (options.open instanceof FaceSelection) {
+        const data = faceSelectionData(options.open);
+        if (data.owner !== self) {
+          throw new Error("shell's open face selection must come from the shape being shelled (shape.faces(...)), not another shape");
+        }
+        open = { selector: data.selector, ...(data.expectation ? { expect: data.expectation } : {}) };
+      } else {
+        open = { selector: normalizeFaceSelector(options.open as never, "shell({ open })") };
+      }
+    }
     return Shape.keepingAnchors(
-      new Shape(([child]) => (corners === "round" ? { op: "shell", child, thickness } : { op: "shell", child, thickness, corners }), [self]),
+      new Shape(
+        ([child]) => ({
+          op: "shell",
+          child,
+          thickness,
+          ...(corners !== "round" ? { corners } : {}),
+          ...(open ? { open } : {}),
+        }),
+        [self],
+      ),
       self,
     );
   }
@@ -548,8 +576,8 @@ function shape_trim(self: Shape, tool: Shape | { plane: { point: PathPoint; norm
   }
 
 function shape_fillet(self: Shape, first: number | EdgeSelector, second: EdgeSelector | number, expectation?: EdgeExpectation, options?: FilletOptions, source = treatmentSource("fillet")): Shape {
-    const [radius, selector] = sizeFirst(first, second);
-    assertTreatmentSelector(selector, "fillet", radius);
+    const [radius, raw] = sizeFirst(first, second);
+    const selector = assertTreatmentSelector(raw, "fillet", radius);
     if (expectation) assertEdgeExpectation(expectation);
     assertFilletOptions(options);
     return new Shape(
@@ -562,8 +590,8 @@ function shape_fillet(self: Shape, first: number | EdgeSelector, second: EdgeSel
   }
 
 function shape_chamfer(self: Shape, first: number | EdgeSelector, second: EdgeSelector | number, third?: EdgeExpectation | ChamferOptions, fourth?: ChamferOptions, source = treatmentSource("chamfer")): Shape {
-    const [distance, selector] = sizeFirst(first, second);
-    assertTreatmentSelector(selector, "chamfer", distance);
+    const [distance, raw] = sizeFirst(first, second);
+    const selector = assertTreatmentSelector(raw, "chamfer", distance);
     const [expectation, options] =
       fourth === undefined && isChamferOptions(third) ? [undefined, third] : [third as EdgeExpectation | undefined, fourth];
     if (expectation) assertEdgeExpectation(expectation);
@@ -577,8 +605,8 @@ function shape_chamfer(self: Shape, first: number | EdgeSelector, second: EdgeSe
     );
   }
 
-function shape_filletVertices(self: Shape, radius: number, vertices: VertexSelector, expectation?: EdgeExpectation, options?: FilletOptions, source = treatmentSource("fillet")): Shape {
-    assertVertexSelector(vertices);
+function shape_filletVertices(self: Shape, radius: number, rawVertices: VertexSelector, expectation?: EdgeExpectation, options?: FilletOptions, source = treatmentSource("fillet")): Shape {
+    const vertices = assertVertexSelector(rawVertices);
     if (expectation) assertEdgeExpectation(expectation);
     assertFilletOptions(options);
     return new Shape(
@@ -590,8 +618,8 @@ function shape_filletVertices(self: Shape, radius: number, vertices: VertexSelec
     );
   }
 
-function shape_chamferVertices(self: Shape, distance: number, vertices: VertexSelector, expectation?: EdgeExpectation, options?: ChamferOptions, source = treatmentSource("chamfer")): Shape {
-    assertVertexSelector(vertices);
+function shape_chamferVertices(self: Shape, distance: number, rawVertices: VertexSelector, expectation?: EdgeExpectation, options?: ChamferOptions, source = treatmentSource("chamfer")): Shape {
+    const vertices = assertVertexSelector(rawVertices);
     if (expectation) assertEdgeExpectation(expectation);
     assertChamferOptions(options);
     return new Shape(

@@ -1,6 +1,7 @@
 use crate::backend::*;
 
 mod shapes;
+mod shell;
 mod transforms;
 mod treatments;
 
@@ -260,7 +261,9 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         Op::Rotate { child, axis, degrees } => transforms::lower_rotate(doc, node, id, label, offset, child, axis, degrees)?,
         Op::Scale { child, by } => transforms::lower_scale(doc, node, id, label, offset, child, by)?,
         Op::Offset { child, distance } => transforms::lower_offset(doc, node, id, label, offset, child, distance)?,
-        Op::Shell { child, thickness, corners } => transforms::lower_shell(doc, node, id, label, offset, child, thickness, corners)?,
+        Op::Shell { child, thickness, corners, open } => {
+            shell::lower_shell(doc, node, id, label, offset, child, thickness, corners, open)?
+        }
         Op::BridgeHoles { child, layer, up, on } => treatments::lower_bridge_holes(doc, node, id, label, offset, child, layer, up, on)?,
         Op::TeardropHoles { child, flat, up, on } => treatments::lower_teardrop_holes(doc, node, id, label, offset, child, flat, up, on)?,
         Op::SplitAt { child, level, over, up } => treatments::lower_split_at(doc, node, id, label, offset, child, level, over, up)?,

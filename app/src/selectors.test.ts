@@ -68,10 +68,15 @@ test("agrees with the shared query corpus", () => {
     query: Record<string, unknown>;
     edge: { error: string | null };
     vertex: { error: string | null };
+    face?: { error: string | null };
   }>) {
     for (const kind of ["edge", "vertex"] as const) {
       const at = `${kind} ${JSON.stringify(testCase.query)} (${testCase.why})`;
       expect([at, queryShapeError(testCase.query, kind) ?? null]).toEqual([at, testCase[kind].error]);
+    }
+    if (testCase.face !== undefined) {
+      const at = `face ${JSON.stringify(testCase.query)} (${testCase.why})`;
+      expect([at, queryShapeError(testCase.query, "face") ?? null]).toEqual([at, testCase.face.error]);
     }
   }
 });

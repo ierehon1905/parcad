@@ -164,6 +164,7 @@ export {
   revolve,
 } from "./dsl/section";
 export {
+  FaceSelection,
   EdgeSelection,
   VertexSelection,
 } from "./dsl/selections";
@@ -215,6 +216,13 @@ export {
   type Vec3,
   type BoolOptions,
   type AxisDirection,
+  type DirectionRef,
+  type AxisRef,
+  type SurfaceKind,
+  type AxisBands,
+  type FaceQuery,
+  type FaceSelector,
+  type ShellOptions,
   type EdgeQuery,
   type EdgeSelector,
   type VertexQuery,

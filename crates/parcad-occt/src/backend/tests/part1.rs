@@ -236,7 +236,7 @@ fn a_not_takes_its_edges_out_before_the_extrema_are_taken() {
     let without_uprights = select_edges(
         &empty_doc(),
         &shape,
-        &query(Some(EdgeQuery { parallel: Some(Axis::Z), ..Default::default() })),
+        &query(Some(EdgeQuery { parallel: Some(AxisRef::Axis(Axis::Z)), ..Default::default() })),
         &EdgeLineage::default(),
         0,
         "body",
@@ -256,7 +256,7 @@ fn a_not_takes_its_edges_out_before_the_extrema_are_taken() {
     let EdgeSelector::Query(mut with_not) = top else { unreachable!() };
     with_not.not = Some(Box::new(EdgeQuery {
         at: Some(EdgeExtrema { z: Some(parcad_core::selectors::Extreme::Max), ..Default::default() }),
-        parallel: Some(Axis::X),
+        parallel: Some(AxisRef::Axis(Axis::X)),
         ..Default::default()
     }));
     let rest = select_edges(&empty_doc(), &shape, &EdgeSelector::Query(with_not), &EdgeLineage::default(), 0, "body").unwrap();

@@ -20,6 +20,7 @@ use opencascade::{
     sweep::{Helix as SweptHelix, HelixByTurn, SweepFrame},
 };
 use parcad_core::{
+    compat,
     graph::{
         loft_extent, ChamferCorner, ChamferFace, ChamferLegs, Doc, EdgeTarget, FilletContinuity, FilletCorner, Hand, NodeId, Op, ShellCorners,
         js_string, tightest_bend, SpinePiece, SweepSection, SweepSpine, ThreadEnd, ThreadForm, V3,
@@ -27,9 +28,9 @@ use parcad_core::{
     section::{Section, Segment},
     spine_contact::{spine_approach, Approach},
     selectors::{
-        parse_edge_selector, parse_vertex_selector, Axis, AxisDirection, CurveKind,
-        EdgeExpectation, EdgeExtrema, EdgeQuery, EdgeRole, EdgeSelector, EdgeSelectorTerm,
-        Extreme, VertexQuery, VertexSelector,
+        AxisDirection, AxisExtreme, CurveKind, DirectionRef, EdgeExpectation, EdgeRole,
+        EdgeSelector, EntityKind, Extreme, FaceSelector, FaceTarget, Predicate, ReduceOp,
+        SelectorExpr, SurfaceKind, Traversal, VertexSelector,
     },
 };
 
@@ -50,6 +51,7 @@ mod lineage;
 mod measure;
 mod ops;
 mod section;
+mod selector_eval;
 mod selectors;
 mod thread;
 mod topology;
@@ -91,6 +93,8 @@ use measure::*;
 use ops::*;
 #[allow(unused_imports)]
 use section::*;
+#[allow(unused_imports)]
+use selector_eval::*;
 #[allow(unused_imports)]
 use selectors::*;
 #[allow(unused_imports)]

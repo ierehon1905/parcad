@@ -99,6 +99,10 @@ pub(in crate::backend) struct FaceMakers {
 impl FaceMakers {
     /// Merge records that share the same OCCT `Face::identity()` (`IsSame`),
     /// preserving first-seen order and deduplicating `chains` and `extra_tags`.
+    pub(in crate::backend) fn from_records(records: Vec<FaceRecord>) -> Self {
+        Self::merged(records)
+    }
+
     fn merged(records: Vec<FaceRecord>) -> Self {
         let first: Vec<usize> = {
             let mut seen: HashMap<Identity, usize> = HashMap::new();

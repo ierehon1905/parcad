@@ -11,6 +11,7 @@
 
 pub mod brief;
 pub mod checks;
+pub mod compat;
 pub mod envelope;
 pub mod font;
 pub mod graph;
@@ -26,6 +27,8 @@ pub mod render;
 pub mod section;
 pub mod section_crossing;
 pub mod spine_contact;
+mod selector_expr;
+mod selector_validate;
 pub mod selectors;
 pub mod skin;
 pub mod skin_crossing;

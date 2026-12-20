@@ -288,11 +288,15 @@ inline void MakeThickSolidByJoin(BRepOffsetAPI_MakeThickSolid &make_thick_solid,
 // MakeThickSolidByJoin with the join chosen. Where offset faces part, `sharp`
 // extends them until they meet (GeomAbs_Intersection) instead of filling the
 // gap with a pipe or a sphere of the offset's radius (GeomAbs_Arc, the default).
+// Catches Standard_Failure so callers can check IsDone() rather than aborting.
 inline void MakeThickSolidByJoinSharp(BRepOffsetAPI_MakeThickSolid &make_thick_solid, const TopoDS_Shape &shape,
                                       const ListOfShape &closing_faces, const double offset,
                                       const double tolerance, const bool sharp) {
-  make_thick_solid.MakeThickSolidByJoin(shape, closing_faces, offset, tolerance, BRepOffset_Skin, false, false,
-                                        sharp ? GeomAbs_Intersection : GeomAbs_Arc);
+  try {
+    make_thick_solid.MakeThickSolidByJoin(shape, closing_faces, offset, tolerance, BRepOffset_Skin, false, false,
+                                          sharp ? GeomAbs_Intersection : GeomAbs_Arc);
+  } catch (const Standard_Failure &) {
+  }
 }
 
 // Geometric processing

@@ -1,0 +1,39 @@
+{
+  "name": "shell-open-tube",
+  "script": "eval/scripts/shell-open-tube.js",
+  "why": "Open-both-ends tube via `any` face selector removing both +Z and -Z caps of a cylinder (r=20, h=30, wall=2). Closed-form volume is π*(20²-18²)*30 = 2280π = 7162.831 mm³, area is 2432π = 7640.353 mm², 4 faces, 0 voids. A +Z ray down the centerline has 0 crossings (open bore), while a +X ray crosses both 2 mm walls (4 crossings, 4 mm solid).",
+  "brep": {
+    "size": [40.0, 40.0, 30.0],
+    "volume_mm3": 7162.831,
+    "area_mm2": 7640.353,
+    "triangles": 1100,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 4,
+    "edges": 12,
+    "curves": 4,
+    "requires": ["selector-v2", "face-selectors", "shell-open-faces"],
+    "perception": {
+      "rays": [
+        {
+          "origin": [0, 0, -50],
+          "direction": [0, 0, 1],
+          "crossings": 0,
+          "solid_mm": 0.0
+        },
+        {
+          "origin": [-50, 0, 0],
+          "direction": [1, 0, 0],
+          "crossings": 4,
+          "first_solid_mm": 2.0,
+          "solid_mm": 4.0
+        }
+      ],
+      "thickness": {
+        "min_mm": 2.0,
+        "tolerance_mm": 0.001
+      }
+    }
+  }
+}

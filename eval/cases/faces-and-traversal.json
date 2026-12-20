@@ -1,0 +1,18 @@
+{
+  "name": "faces-and-traversal",
+  "script": "eval/scripts/faces-and-traversal.js",
+  "why": "First-class face selection (`faces({ facing: \"+z\", surface: \"plane\" })`) plus face-to-edge traversal (`.edges({ curve: \"circle\", role: \"hole\" })`). Only the top circular rim of the r=4 through-hole is filleted at r=1.5; closed-form Pappus volume is 16000 - 160π - 2π*(2.25*4.75 - (π*2.25/4)*5.5 + 3.375/3) = 15484.193 mm³.",
+  "brep": {
+    "size": [40.0, 40.0, 10.0],
+    "volume_mm3": 15484.193,
+    "area_mm2": 4935.617,
+    "triangles": 2220,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 8,
+    "edges": 34,
+    "curves": 15,
+    "requires": ["selector-v2", "face-selectors"]
+  }
+}

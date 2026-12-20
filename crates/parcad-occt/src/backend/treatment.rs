@@ -548,7 +548,8 @@ pub(in crate::backend) fn treat_before_cuts(
     let Ok(found) = select_edges(doc, &base.shape, selector, &base.lineage, id, label) else {
         return Ok(None);
     };
-    let asked_smooth = matches!(selector, EdgeSelector::Query(query) if query.dihedral == Some(Dihedral::Smooth));
+    let asked_smooth = compat::lower_edge_selector(selector)
+        .is_ok_and(|expr| expr.asks_smooth());
     let found: Vec<SelectableEdge> = found
         .into_iter()
         .filter(|edge| asked_smooth || edge.dihedral != Some(Dihedral::Smooth))

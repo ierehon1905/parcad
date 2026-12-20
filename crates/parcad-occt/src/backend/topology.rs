@@ -1,5 +1,5 @@
 use super::*;
-use opencascade::inspect::{EdgeAdjacentFace, EdgeFaceMap};
+use opencascade::inspect::{EdgeAdjacentFace, EdgeFaceMap, SurfaceType};
 
 /// A kernel edge plus the exact geometry the selector language can reason about.
 ///
@@ -163,14 +163,6 @@ pub(in crate::backend) fn selection_listing(shape: &Shape, edges: &[Edge]) -> St
     }
 }
 
-pub(in crate::backend) fn axis_vector(axis: Axis) -> DVec3 {
-    match axis {
-        Axis::X => DVec3::X,
-        Axis::Y => DVec3::Y,
-        Axis::Z => DVec3::Z,
-    }
-}
-
 pub(in crate::backend) fn axis_direction_vector(direction: AxisDirection) -> DVec3 {
     match direction {
         AxisDirection::PosX => DVec3::X,
@@ -179,14 +171,6 @@ pub(in crate::backend) fn axis_direction_vector(direction: AxisDirection) -> DVe
         AxisDirection::NegY => DVec3::NEG_Y,
         AxisDirection::PosZ => DVec3::Z,
         AxisDirection::NegZ => DVec3::NEG_Z,
-    }
-}
-
-pub(in crate::backend) fn component(v: DVec3, axis: Axis) -> f64 {
-    match axis {
-        Axis::X => v.x,
-        Axis::Y => v.y,
-        Axis::Z => v.z,
     }
 }
 
@@ -537,12 +521,106 @@ pub(in crate::backend) fn unique_edges(edges: Vec<Edge>) -> Vec<Edge> {
     unique_by_identity(edges, Edge::identity)
 }
 
-/// Group the endpoints of the current logical edges into selectable vertices.
+/// A kernel face plus the exact surface geometry the selector language reasons about.
+///
+/// Computed from the exact B-rep via `BRepAdaptor_Surface` and `BRepGProp`,
+/// indexed in `Shape::edge_face_map()` / `Shape::face_map()` order.
+pub(crate) struct SelectableFace {
+    pub(crate) index: usize,
+    pub(crate) face: Face,
+    pub(crate) centre: DVec3,
+    pub(crate) surface_kind: Option<SurfaceKind>,
+    /// Outward unit normal for planar faces (`SurfaceType::Plane`, or flat B-spline).
+    pub(crate) normal: Option<DVec3>,
+    /// Symmetry axis unit direction for `Cylinder`, `Cone`, and `Torus`.
+    pub(crate) axis: Option<DVec3>,
+}
+
+/// Build [`SelectableFace`]s in canonical `map` face index order from exact
+/// `BRepAdaptor_Surface` bindings.
+pub(in crate::backend) fn selectable_faces_of(map: &EdgeFaceMap) -> Vec<SelectableFace> {
+    (0..map.face_count())
+        .map(|index| {
+            let face = map.face(index);
+            let centre = face.center_of_mass();
+            let info = face.surface_info();
+            let surface_kind = info.and_then(|s| match s.kind {
+                SurfaceType::Plane => Some(SurfaceKind::Plane),
+                SurfaceType::Cylinder => Some(SurfaceKind::Cylinder),
+                SurfaceType::Cone => Some(SurfaceKind::Cone),
+                SurfaceType::Sphere => Some(SurfaceKind::Sphere),
+                SurfaceType::Torus => Some(SurfaceKind::Torus),
+                SurfaceType::BSpline => Some(SurfaceKind::Bspline),
+                SurfaceType::Other => None,
+            });
+            let normal = info.and_then(|s| s.normal).or_else(|| {
+                // Non-uniform scaling turns planes into flat B-splines; detect
+                // flat non-analytic faces by checking sample normal agreement.
+                if matches!(surface_kind, Some(SurfaceKind::Bspline) | None) {
+                    let pts = Shape::from(face.clone()).face_grid(2);
+                    let normals: Vec<DVec3> = pts
+                        .into_iter()
+                        .filter_map(|p| face.normal_at(p).try_normalize())
+                        .collect();
+                    let first = *normals.first()?;
+                    normals
+                        .iter()
+                        .all(|n| n.dot(first) >= PARALLEL_TOLERANCE)
+                        .then_some(first)
+                } else {
+                    None
+                }
+            });
+            let axis = info.and_then(|s| s.axis);
+            SelectableFace {
+                index,
+                face,
+                centre,
+                surface_kind,
+                normal,
+                axis,
+            }
+        })
+        .collect()
+}
+
+/// Human-readable listing of faces for selection refusals and expectation failures.
+pub(in crate::backend) fn list_faces(faces: &[SelectableFace], limit: usize) -> String {
+    let mut out = String::new();
+    for face in faces.iter().take(limit) {
+        let kind = match face.surface_kind {
+            Some(SurfaceKind::Plane) => "plane",
+            Some(SurfaceKind::Cylinder) => "cylinder",
+            Some(SurfaceKind::Cone) => "cone",
+            Some(SurfaceKind::Sphere) => "sphere",
+            Some(SurfaceKind::Torus) => "torus",
+            Some(SurfaceKind::Bspline) => "bspline",
+            None => "surface",
+        };
+        let orient = if let Some(n) = face.normal {
+            format!(" facing ({:.2}, {:.2}, {:.2})", n.x, n.y, n.z)
+        } else if let Some(a) = face.axis {
+            format!(" axis ({:.2}, {:.2}, {:.2})", a.x, a.y, a.z)
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "\n  {kind} at ({:.2}, {:.2}, {:.2}){orient}",
+            face.centre.x, face.centre.y, face.centre.z
+        ));
+    }
+    if faces.len() > limit {
+        out.push_str(&format!("\n  … and {} more", faces.len() - limit));
+    }
+    out
+}
+
+/// Group the endpoints of the given logical edges into selectable vertices.
 ///
 /// Closed curve seams do not make a geometric corner, so they are not a vertex target.
-pub(in crate::backend) fn selectable_vertices(shape: &Shape) -> Result<Vec<SelectableVertex>> {
+pub(in crate::backend) fn selectable_vertices_of(edges: &[SelectableEdge]) -> Vec<SelectableVertex> {
     let mut vertices = BTreeMap::<[i64; 3], SelectableVertex>::new();
-    for selectable in selectable_edges(shape)? {
+    for selectable in edges {
         let [start, end] = selectable.ends;
         if (end - start).length_squared() <= 1e-16 {
             continue;
@@ -562,9 +640,14 @@ pub(in crate::backend) fn selectable_vertices(shape: &Shape) -> Result<Vec<Selec
                 incident: Vec::new(),
             })
             .incident
-            .extend(selectable.edges);
+            .extend(selectable.edges.iter().cloned());
     }
-    Ok(vertices.into_values().collect())
+    vertices.into_values().collect()
+}
+
+#[cfg(test)]
+pub(in crate::backend) fn selectable_vertices(shape: &Shape) -> Result<Vec<SelectableVertex>> {
+    Ok(selectable_vertices_of(&selectable_edges(shape)?))
 }
 
 pub(in crate::backend) fn vertex_key(point: DVec3) -> [i64; 3] {

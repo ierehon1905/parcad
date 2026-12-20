@@ -1,7 +1,20 @@
 import { parseEdgeSelector, parseVertexSelector, queryShapeError } from "../selectors";
-import { runState } from "./state";
+import { Frame, isLocalFrame } from "./frames";
 import { Shape } from "./shape";
-import { type ChamferOptions, type EdgeExpectation, type EdgeSelector, type FilletOptions, type SourceLocation, type Vec3, type VertexSelector } from "./types";
+import { runState } from "./state";
+import {
+  type ChamferOptions,
+  type EdgeExpectation,
+  type EdgeQuery,
+  type EdgeSelector,
+  type FaceQuery,
+  type FaceSelector,
+  type FilletOptions,
+  type SourceLocation,
+  type Vec3,
+  type VertexQuery,
+  type VertexSelector,
+} from "./types";
 
 function treatmentSource(method: SourceLocation["method"]): SourceLocation | undefined {
   if (runState.importing.length) return undefined;
@@ -11,16 +24,16 @@ function treatmentSource(method: SourceLocation["method"]): SourceLocation | und
     .map((frame) => frame.match(/parcad-editor\.js:(\d+):(\d+)/))
     .find((match): match is RegExpMatchArray => match !== null);
   if (!line) return undefined;
-  // Two lines `new Function` puts above the body, and the one the part's block opens.
   return { line: Number(line[1]) - 3, column: Number(line[2]), method };
 }
 
-function isQuery(value: unknown): value is object {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Shape);
+function isQuery(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Shape) && !(value instanceof Frame);
 }
 
 function describeValue(value: unknown): string {
   if (value instanceof Shape) return "a shape";
+  if (value instanceof Frame) return "a frame";
   if (Array.isArray(value)) return "an array";
   return typeof value === "function" ? "a function" : String(value);
 }
@@ -53,7 +66,7 @@ function axisVector(axis: unknown): Vec3 | undefined {
   return { x: x as number, y: y as number, z: z as number };
 }
 
-function refuseSelector(value: unknown, call: string, entity: "edge" | "corner", examples: string): never {
+function refuseSelector(value: unknown, call: string, entity: "edge" | "corner" | "face", examples: string): never {
   const why =
     value === undefined
       ? `needs a selector; leaving it out does not select every ${entity}`
@@ -61,23 +74,98 @@ function refuseSelector(value: unknown, call: string, entity: "edge" | "corner",
   throw new Error(`${call} ${why}. Write ${examples}.`);
 }
 
-function assertEdgeSelector(selector: EdgeSelector, call: string, write: (selector: string) => string) {
+/** Strip Frame's private `outline` field and reject LocalFrame when serializing `in`. */
+function normalizeFrameValue(value: unknown): unknown {
+  if (value instanceof Frame) {
+    return { origin: [...value.origin], x: [...value.x], y: [...value.y], z: [...value.z] };
+  }
+  if (isLocalFrame(value)) return value;
+  return value;
+}
+
+/** Shallow-copy a query object with any `Frame` in `in` (and recursively in `any`/`not`) normalized for JSON. */
+function normalizeQueryObject(query: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(query)) {
+    if (val === undefined) continue;
+    if (key === "in") {
+      out[key] = normalizeFrameValue(val);
+    } else if (key === "not" && isQuery(val)) {
+      out[key] = normalizeQueryObject(val);
+    } else if (key === "any" && Array.isArray(val)) {
+      out[key] = val.map((item) => (isQuery(item) ? normalizeQueryObject(item) : item));
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function hasAnyValue(obj: unknown): boolean {
+  return isQuery(obj) && Object.values(obj).some((v) => v !== undefined && v !== null);
+}
+
+function validateEdgeQueryFields(q: EdgeQuery) {
+  const names = [
+    ...(q.on === undefined ? [] : Array.isArray(q.on) ? q.on : [q.on]),
+    ...(q.between ?? []),
+  ];
+  if (names.some((name) => typeof name !== "string" || !name.trim())) {
+    throw new Error("on and between must name tagged features");
+  }
+  if (q.between !== undefined && q.between.length !== 2) {
+    throw new Error('between takes exactly two feature names, e.g. between: ["arm", "hub"]');
+  }
+  if (q.generatedBy !== undefined && (typeof q.generatedBy !== "string" || !q.generatedBy.trim())) {
+    throw new Error("generatedBy must name a tagged operation");
+  }
+  if (q.curve !== undefined && !["line", "circle", "spline"].includes(q.curve)) {
+    throw new Error(`curve must be "line", "circle" or "spline", not ${JSON.stringify(q.curve)}`);
+  }
+  if (q.role !== undefined && !["hole", "boundary"].includes(q.role)) {
+    throw new Error(`role must be "hole" or "boundary", not ${JSON.stringify(q.role)}`);
+  }
+  if (q.dihedral !== undefined && !["convex", "concave", "smooth"].includes(q.dihedral)) {
+    throw new Error(`dihedral must be "convex", "concave" or "smooth", not ${JSON.stringify(q.dihedral)}`);
+  }
+  if (q.longerThan !== undefined && !(typeof q.longerThan === "number" && Number.isFinite(q.longerThan) && q.longerThan > 0)) {
+    throw new Error("longerThan must be a length in mm greater than zero");
+  }
+  if (q.any) q.any.forEach(validateEdgeQueryFields);
+  if (q.not) validateEdgeQueryFields(q.not);
+}
+
+function isEmptyEdgeQuery(q: EdgeQuery): boolean {
+  return (
+    !q.generatedBy &&
+    !q.curve &&
+    !q.role &&
+    !q.facing &&
+    !q.adjacentTo &&
+    !q.dihedral &&
+    !q.parallel &&
+    q.longerThan === undefined &&
+    !q.on &&
+    !q.between &&
+    !q.nearest &&
+    !q.any?.length &&
+    !q.not &&
+    !hasAnyValue(q.at) &&
+    !hasAnyValue(q.band)
+  );
+}
+
+function normalizeEdgeSelector(selector: EdgeSelector, call: string, write: (selector: string) => string): EdgeSelector {
   if (typeof selector === "string") {
-    // The full grammar, not just a non-empty check: this used to accept any
-    // non-blank string and let `>Q` survive until the kernel parsed it.
     try {
       parseEdgeSelector(selector);
     } catch (e) {
-      // An error is read at the moment of need, where a tool description
-      // was read once at the start: the refusal names the tool that parses
-      // a selector without building anything. Only where that tool exists —
-      // the sandbox agents' scripts run in — and not in the editor.
       if (e instanceof Error && "__parcadNative" in globalThis) {
         e.message += `. check_selector with selector: ${JSON.stringify(selector)} parses one without building anything.`;
       }
       throw e;
     }
-    return;
+    return selector;
   }
   if (!isQuery(selector)) {
     refuseSelector(
@@ -87,71 +175,83 @@ function assertEdgeSelector(selector: EdgeSelector, call: string, write: (select
       `${write('">Z"')} for the edges furthest in +Z, or ${write('{ dihedral: "convex" }')} for every outside edge`,
     );
   }
-  const shape = queryShapeError(selector as Record<string, unknown>, "edge");
+  // Pass through already-constructed face-traversal edge selectors cleanly.
+  if ("faces" in selector) return selector as unknown as EdgeSelector;
+  const normalized = normalizeQueryObject(selector);
+  const shape = queryShapeError(normalized, "edge");
   if (shape) throw new Error(shape);
-  if (
-    !selector.generatedBy &&
-    !selector.curve &&
-    !selector.role &&
-    !selector.adjacentTo &&
-    !selector.dihedral &&
-    !selector.parallel &&
-    selector.longerThan === undefined &&
-    !selector.on &&
-    !selector.between &&
-    (!selector.at || !Object.values(selector.at).some(Boolean))
-  ) {
+  const typed = normalized as unknown as EdgeQuery;
+  if (isEmptyEdgeQuery(typed)) {
     throw new Error(
-      "edge query is empty; specify generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, or between",
+      "edge query is empty; specify facing, parallel, curve, role, dihedral, longerThan, on, between, generatedBy, at, band, nearest, any, or not",
     );
   }
-  const names = [
-    ...(selector.on === undefined ? [] : Array.isArray(selector.on) ? selector.on : [selector.on]),
-    ...(selector.between ?? []),
-  ];
-  if (names.some((name) => typeof name !== "string" || !name.trim())) {
-    throw new Error("on and between must name tagged features");
-  }
-  if (selector.between !== undefined && selector.between.length !== 2) {
-    throw new Error("between takes exactly two feature names, e.g. between: [\"arm\", \"hub\"]");
-  }
-  if (selector.generatedBy !== undefined && !selector.generatedBy.trim()) {
-    throw new Error("generatedBy must name a tagged operation");
-  }
-  if (selector.curve !== undefined && !["line", "circle", "spline"].includes(selector.curve)) {
-    throw new Error(`curve must be "line", "circle" or "spline", not ${JSON.stringify(selector.curve)}`);
-  }
-  if (selector.role !== undefined && !["hole", "boundary"].includes(selector.role)) {
-    throw new Error(`role must be "hole" or "boundary", not ${JSON.stringify(selector.role)}`);
-  }
-  if (selector.dihedral !== undefined && !["convex", "concave", "smooth"].includes(selector.dihedral)) {
-    throw new Error(`dihedral must be "convex", "concave" or "smooth", not ${JSON.stringify(selector.dihedral)}`);
-  }
-  if (selector.parallel !== undefined && !["x", "y", "z"].includes(selector.parallel)) {
-    throw new Error(`parallel must be "x", "y" or "z", not ${JSON.stringify(selector.parallel)}`);
-  }
-  if (selector.longerThan !== undefined && !(selector.longerThan > 0)) {
-    throw new Error("longerThan must be a length in mm greater than zero");
-  }
+  validateEdgeQueryFields(typed);
+  return typed;
 }
 
-/** `shape.fillet(2)` with no selector: the fix is a second argument, in the call as written. */
-/** A treatment's size and selector in either order: a number and a selector say which is which. */
+function assertEdgeSelector(selector: EdgeSelector, call: string, write: (selector: string) => string): EdgeSelector {
+  return normalizeEdgeSelector(selector, call, write);
+}
+
+function validateFaceQueryFields(q: FaceQuery) {
+  const names = q.on === undefined ? [] : Array.isArray(q.on) ? q.on : [q.on];
+  if (names.some((name) => typeof name !== "string" || !name.trim())) {
+    throw new Error("on must name tagged features");
+  }
+  if (q.any) q.any.forEach(validateFaceQueryFields);
+  if (q.not) validateFaceQueryFields(q.not);
+}
+
+function isEmptyFaceQuery(q: FaceQuery): boolean {
+  return (
+    !q.surface &&
+    !q.facing &&
+    !q.parallel &&
+    !q.on &&
+    !q.nearest &&
+    !q.any?.length &&
+    !q.not &&
+    !hasAnyValue(q.at) &&
+    !hasAnyValue(q.band)
+  );
+}
+
+function normalizeFaceSelector(selector: FaceSelector, call = "faces()"): FaceSelector {
+  if (!isQuery(selector)) {
+    refuseSelector(
+      selector,
+      call,
+      "face",
+      '.faces({ facing: "+z" }) for upward faces, or .faces({ surface: "cylinder" }) for cylindrical walls',
+    );
+  }
+  const normalized = normalizeQueryObject(selector);
+  const shape = queryShapeError(normalized, "face");
+  if (shape) throw new Error(shape);
+  const typed = normalized as unknown as FaceQuery;
+  if (isEmptyFaceQuery(typed)) {
+    throw new Error(
+      "face query is empty; specify surface, facing, parallel, on, at, band, nearest, any, or not",
+    );
+  }
+  validateFaceQueryFields(typed);
+  return typed;
+}
+
 function sizeFirst(first: number | EdgeSelector, second: EdgeSelector | number): [number, EdgeSelector] {
   return typeof first !== "number" && typeof second === "number" ? [second, first] : [first as number, second as EdgeSelector];
 }
 
-function assertTreatmentSelector(selector: EdgeSelector, method: "fillet" | "chamfer", size: unknown) {
+function assertTreatmentSelector(selector: EdgeSelector, method: "fillet" | "chamfer", size: unknown): EdgeSelector {
   const args = typeof size === "number" ? String(size) : method === "fillet" ? "radius" : "distance";
-  assertEdgeSelector(selector, `${method}(${args})`, (s) => `.${method}(${args}, ${s})`);
+  return normalizeEdgeSelector(selector, `${method}(${args})`, (s) => `.${method}(${args}, ${s})`);
 }
 
-function assertVertexSelector(selector: VertexSelector) {
+function normalizeVertexSelector(selector: VertexSelector): VertexSelector {
   if (typeof selector === "string") {
-    // Previously a regex that collapsed every syntax mistake into the one
-    // message about `|X`. The shared parser names the actual fault instead.
     parseVertexSelector(selector);
-    return;
+    return selector;
   }
   if (!isQuery(selector)) {
     refuseSelector(
@@ -161,14 +261,21 @@ function assertVertexSelector(selector: VertexSelector) {
       '.vertices(">X and >Y and >Z") for the corner furthest in +X, +Y and +Z, or .edges({ dihedral: "convex" }) for every outside edge',
     );
   }
-  const shape = queryShapeError(selector as Record<string, unknown>, "vertex");
+  const normalized = normalizeQueryObject(selector);
+  const shape = queryShapeError(normalized, "vertex");
   if (shape) throw new Error(shape);
-  if (!selector.at || !Object.values(selector.at).some(Boolean)) {
-    throw new Error("vertex query is empty; specify at");
+  const typed = normalized as unknown as VertexQuery;
+  if (!hasAnyValue(typed.at) && !hasAnyValue(typed.band) && !typed.nearest && !typed.any?.length && !typed.not) {
+    throw new Error("vertex query is empty; specify at, band, nearest, any, or not");
   }
+  return typed;
 }
 
-function assertEdgeExpectation(expectation: EdgeExpectation) {
+function assertVertexSelector(selector: VertexSelector): VertexSelector {
+  return normalizeVertexSelector(selector);
+}
+
+function assertEdgeExpectation(expectation: EdgeExpectation, what: "edge" | "face" = "edge") {
   const { count, atLeast, atMost } = expectation ?? {};
   const given = [count, atLeast, atMost].filter((n) => n !== undefined);
   if (!isQuery(expectation) || given.length === 0) {
@@ -184,7 +291,11 @@ function assertEdgeExpectation(expectation: EdgeExpectation) {
     }
   }
   if (count === 0 || atMost === 0) {
-    throw new Error("expect of zero can never hold: an edge treatment must select at least one edge");
+    throw new Error(
+      what === "face"
+        ? "expect of zero can never hold: a face selection must select at least one face"
+        : "expect of zero can never hold: an edge treatment must select at least one edge",
+    );
   }
   if (atLeast !== undefined && atMost !== undefined && atLeast > atMost) {
     throw new Error(`expect atLeast ${atLeast} is above atMost ${atMost}, which nothing can satisfy`);
@@ -205,7 +316,6 @@ function assertFilletOptions(options?: FilletOptions) {
 }
 
 const CHAMFER_FACES = ["+x", "-x", "+y", "-y", "+z", "-z"];
-
 const UNEQUAL_CHAMFER = 'chamfer(1.2, { face: "-z", other: 0.4 })';
 
 function assertChamferOptions(options?: ChamferOptions) {
@@ -222,12 +332,7 @@ function assertChamferOptions(options?: ChamferOptions) {
         `They are face, other and angle, as in ${UNEQUAL_CHAMFER}: 1.2 mm on the face facing -z, 0.4 mm on each edge's other face.`,
     );
   }
-  if (
-    options.corner &&
-    options.corner !== "chamfer" &&
-    options.corner !== "miter" &&
-    options.corner !== "blend"
-  ) {
+  if (options.corner && options.corner !== "chamfer" && options.corner !== "miter" && options.corner !== "blend") {
     throw new Error('chamfer corner must be "chamfer", "miter", or "blend"');
   }
   const { face, other, angle } = options;
@@ -264,7 +369,6 @@ function assertChamferOptions(options?: ChamferOptions) {
   }
 }
 
-/** A chamfer's options as the node carries them: the corner in `recipe`, the legs in `unequal`. */
 function chamferFields(options?: ChamferOptions): { recipe?: { corner: string }; unequal?: Omit<ChamferOptions, "corner"> } {
   if (!options) return {};
   const { corner, ...legs } = options;
@@ -274,9 +378,69 @@ function chamferFields(options?: ChamferOptions): { recipe?: { corner: string };
   };
 }
 
-/** Whether `value` is chamfer options written where the expectation goes: `.chamfer(1.2, "<Z", { face: "-z", other: 0.4 })`. */
 function isChamferOptions(value: unknown): value is ChamferOptions {
-  return isQuery(value) && ["corner", "face", "other", "angle"].some((key) => key in (value as object));
+  return isQuery(value) && ["corner", "face", "other", "angle"].some((key) => key in value);
+}
+
+interface FaceSelectionState {
+  owner: Shape;
+  selector: FaceSelector;
+  expectation?: EdgeExpectation;
+}
+
+const faceStates = new WeakMap<FaceSelection, FaceSelectionState>();
+
+function faceSelectionData(selection: FaceSelection): FaceSelectionState {
+  return faceStates.get(selection)!;
+}
+
+/**
+ * A selected set of B-rep faces, ready to open in `.shell(t, { open })` or
+ * traverse to its bordering edges with `.edges(...)`.
+ */
+export class FaceSelection {
+  /** @internal */
+  constructor(owner: Shape, selector: FaceSelector, expectation?: EdgeExpectation) {
+    faceStates.set(this, { owner, selector, expectation });
+  }
+
+  /**
+   * Require this face selector to resolve to `count` (or `atLeast`/`atMost`)
+   * faces, failing aloud if the part's topology changes.
+   */
+  expect(expectation: EdgeExpectation): FaceSelection {
+    assertEdgeExpectation(expectation, "face");
+    const state = faceStates.get(this)!;
+    return new FaceSelection(state.owner, state.selector, expectation);
+  }
+
+  /**
+   * Traverse from the selected face(s) to their bordering logical edges,
+   * optionally narrowed by an edge query.
+   *
+   * - Omit the argument to select every edge bordering the selected face(s).
+   * - Pass an `EdgeQuery` to filter or reduce among those edges (e.g.
+   *   `{ curve: "circle", role: "hole" }` for hole rims on that face).
+   * - Any `.expect(...)` on this face selection is still checked on the build.
+   *
+   * @example
+   *     const deck = frame(0, 0, 10).tilt(12, "-y");
+   *     const slab = box(40, 30, 6).in(deck, "bottom").tag("deck");
+   *     return slab.faces({ on: "deck", facing: deck.z }).expect({ count: 1 }).edges().expect({ count: 4 }).chamfer(0.5);
+   */
+  edges(selector?: EdgeSelector): EdgeSelection {
+    const state = faceStates.get(this)!;
+    const edgeFilter =
+      selector === undefined
+        ? undefined
+        : normalizeEdgeSelector(selector, "faces().edges()", (s) => `.edges(${s})`);
+    const wire: Record<string, unknown> = {
+      faces: state.selector,
+      ...(state.expectation ? { expectFaces: state.expectation } : {}),
+      ...(edgeFilter !== undefined ? { edges: edgeFilter } : {}),
+    };
+    return new EdgeSelection(state.owner, wire as unknown as EdgeSelector);
+  }
 }
 
 /** A selected edge set, ready for an edge-specific operation. */
@@ -289,10 +453,10 @@ export class EdgeSelection {
   ) {}
 
   /**
-   * Require this selector to resolve to exactly `count` edges.
+   * Require this selector to resolve to `count` (or `atLeast`/`atMost`) edges.
    *
-   * This turns a topology edit that changes the target set into a clear build
-   * error instead of silently filleting a different number of edges.
+   * Turns a topology edit that changes the target set into a clear build error
+   * instead of silently treating a different set of edges.
    */
   expect(expectation: EdgeExpectation): EdgeSelection {
     assertEdgeExpectation(expectation);
@@ -302,83 +466,46 @@ export class EdgeSelection {
   /**
    * Round the selected logical edges by `radius` millimetres.
    *
+   * - Combine multiple edge groups with `{ any: [...] }` to fillet them in one
+   *   rolling-ball pass with a shared corner patch.
    * - A fillet whose stripe runs over a hole cut before it is built before
-   *   that cut, and the cut made again through it: the hole stays through.
-   *   The reply's treatment lists the cuts as `before_cuts`.
-   * - The default recipe is tangent, rolling-ball. Other valid recipes are
-   *   kept in the intent graph but the exact backend refuses them until it
-   *   can produce that geometry exactly.
+   *   that cut, and the cut made again through it.
    */
   fillet(radius: number, options?: FilletOptions): Shape {
-    return this.owner.fillet(
-      radius,
-      this.selector,
-      this.expectation,
-      options,
-      treatmentSource("fillet"),
-    );
+    return this.owner.fillet(radius, this.selector, this.expectation, options, treatmentSource("fillet"));
   }
 
   /**
    * Bevel the selected edges: `distance` mm back along both faces of each,
-   * or with `{ face, other }` by two different distances.
+   * or with `{ face, other }` / `{ face, angle }` for unequal legs.
    *
    * - `{ face: "-z", other: 0.4 }`: `distance` lies on the face whose outward
-   *   normal is -z, 0.4 mm on each edge's other face. `{ face, angle: 30 }`
-   *   gives the bevel's angle to `face` in degrees instead of `other`.
-   * - `face` may be `{ on: tag }`, a face carrying that tag.
-   * - Every selected edge must have exactly one such face, or the build is
-   *   refused: an upright edge has no `"-z"` face.
-   * - A chamfer that runs over a hole cut before it is built before that cut,
-   *   and the cut made again through it, as a fillet is.
+   *   normal is `-z`, `0.4` mm on each edge's other face.
+   * - `face` may be `{ on: tag }` for a tagged face.
    *
    * @example
-   *     // a 40 × 30 × 10 block with its four bed edges relieved 1.2 mm across the bed and 0.4 mm up the walls:
-   *     // 12000 − 0.24·(2·40 + 2·30) + (4/3)·1.2²·0.4 = 11,967.168 mm³, standing on 37.6 × 27.6 mm
-   *     return box(40, 30, 10).edges("<Z").chamfer(1.2, { face: "-z", other: 0.4 });
+   *     return box(40, 30, 10).edges({ facing: "-z" }).chamfer(1.2, { face: "-z", other: 0.4 });
    *
    * @remarks
-   * Both legs are measured on the built solid and a bevel that is not the
-   * one asked for is refused. OpenCASCADE gives a chain of edges that meet
-   * without a corner one bevel, so `face` must name the same side of the
-   * whole chain.
+   * Both legs are measured on the built solid and a bevel that is not the one
+   * asked for is refused. OpenCASCADE gives a chain of tangent edges one bevel,
+   * so `face` must name the same side of the whole chain.
    */
   chamfer(distance: number, options?: ChamferOptions): Shape {
-    return this.owner.chamfer(
-      distance,
-      this.selector,
-      this.expectation,
-      options,
-      treatmentSource("chamfer"),
-    );
+    return this.owner.chamfer(distance, this.selector, this.expectation, options, treatmentSource("chamfer"));
   }
 
   /**
-   * Round the selected edges with a blend that is curvature-continuous (G2)
-   * to the faces it joins: no crease and no change in curvature where it
-   * meets them, where a `fillet()` leaves a kink in the reflection.
+   * Round the selected edges with a curvature-continuous (G2) blend.
    *
-   * - It meets the faces along the same lines as `fillet(radius)`, at the
-   *   same depth, so the two are interchangeable.
    * - Every edge must run face to face: three or more selected edges meeting
-   *   at a corner are refused, naming the corner. `fillet()` those.
-   * - The reply's `curvature_jump_per_mm` is the step in curvature measured
-   *   where the blend meets the part: 0 here, 1/radius for a fillet.
+   *   at a corner are refused; `fillet()` those.
    *
-   * @example return box(40, 30, 10).edges("|Z").expect({ count: 4 }).smooth(4);
+   * @example return box(40, 30, 10).edges({ parallel: "z" }).expect({ count: 4 }).smooth(4);
    *
    * @remarks
-   * The section is a quintic through the rolling ball's contact points,
-   * leaving each face along the circle's tangent with the face's own normal
-   * curvature in that direction (zero on a plane, 1/r across a cylinder),
-   * and passing through the circle's midpoint. Two surfaces tangent along a
-   * curve are G2 when their normal curvatures agree in one transverse
-   * direction (Pegna and Wolter), which is what the kernel measures at 33
-   * points of every rail after building. The blend is a vendored kernel
-   * patch, vendor/occt-sys/patches/0006, inside OpenCASCADE's own fillet
-   * machinery; a three-edge corner has no G2 patch there yet, which is why
-   * it is refused rather than built G1. `.vertices()` has no `smooth()` for
-   * the same reason: every corner vertex of a solid is such a corner.
+   * The section is a quintic through the rolling ball's contact points whose
+   * normal curvature matches each adjacent face along every rail.
    */
   smooth(radius: number, options?: Omit<FilletOptions, "continuity">): Shape {
     return this.owner.fillet(
@@ -391,10 +518,9 @@ export class EdgeSelection {
   }
 
   /**
-   * The same blend as {@link smooth}, under the name a "squircle" corner is
-   * asked for; a true squircle is a 2D superellipse, this is a 3D blend.
+   * Alias for {@link smooth}, for G2 "squircle" corners in 3D.
    *
-   * @example return box(40, 30, 10).edges("|Z").squircle(4);
+   * @example return box(40, 30, 10).edges({ parallel: "z" }).squircle(4);
    */
   squircle(radius: number, options?: Omit<FilletOptions, "continuity">): Shape {
     return this.owner.fillet(
@@ -407,17 +533,13 @@ export class EdgeSelection {
   }
 
   /**
-   * A new surface filling the closed loop of free edges selected: Fusion's
-   * Patch.
+   * A new surface filling the closed loop of free edges selected: Fusion's Patch.
    *
-   * - Select with `{ role: "boundary" }`, narrowed by `at` or `on`. Every
-   *   selected edge must be a free edge, and together they must close.
-   * - Returns the patch alone. `stitchSurfaces(surface, patch)` joins it.
+   * - Select with `{ role: "boundary" }`, narrowed by `at`, `band`, or `on`.
+   * - Returns the patch alone; `stitchSurfaces(surface, patch)` joins it.
    * - `tangent: true` makes the fill meet its neighbours smoothly.
-   * - A fill more than 0.01 mm off its edges, or 1° off tangent, is refused.
    *
    * @example
-   *     // a radius-20 tube 30 tall, patched at both ends: a 37,699 mm³ cylinder
    *     const tube = surfaceExtrude([[20, 0], { through: [0, 20] }, [-20, 0], { through: [0, -20] }], 30, { closed: true });
    *     const lid = tube.edges({ role: "boundary", at: { z: "max" } }).patch();
    *     const floor = tube.edges({ role: "boundary", at: { z: "min" } }).patch();
@@ -449,7 +571,7 @@ export class VertexSelection {
     private readonly expectation?: EdgeExpectation,
   ) {}
 
-  /** Require this selector to resolve to exactly `count` corner vertices. */
+  /** Require this selector to resolve to `count` (or `atLeast`/`atMost`) corner vertices. */
   expect(expectation: EdgeExpectation): VertexSelection {
     assertEdgeExpectation(expectation);
     return new VertexSelection(this.owner, this.selector, expectation);
@@ -457,26 +579,13 @@ export class VertexSelection {
 
   /** Round every incident edge at the selected corner vertices. */
   fillet(radius: number, options?: FilletOptions): Shape {
-    return this.owner.filletVertices(
-      radius,
-      this.selector,
-      this.expectation,
-      options,
-      treatmentSource("fillet"),
-    );
+    return this.owner.filletVertices(radius, this.selector, this.expectation, options, treatmentSource("fillet"));
   }
 
   /** Bevel every incident edge at the selected corner vertices. */
   chamfer(distance: number, options?: ChamferOptions): Shape {
-    return this.owner.chamferVertices(
-      distance,
-      this.selector,
-      this.expectation,
-      options,
-      treatmentSource("chamfer"),
-    );
+    return this.owner.chamferVertices(distance, this.selector, this.expectation, options, treatmentSource("chamfer"));
   }
-
 }
 
 function fullHex(name: string, color: string | undefined): string {
@@ -487,4 +596,20 @@ function fullHex(name: string, color: string | undefined): string {
   return `#${(hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex).toLowerCase()}`;
 }
 
-export { assertChamferOptions, assertEdgeExpectation, assertEdgeSelector, assertFilletOptions, assertTreatmentSelector, assertVertexSelector, axisVector, chamferFields, describeArgument, fullHex, isChamferOptions, sizeFirst, treatmentSource };
+export {
+  assertChamferOptions,
+  assertEdgeExpectation,
+  assertEdgeSelector,
+  assertFilletOptions,
+  assertTreatmentSelector,
+  assertVertexSelector,
+  axisVector,
+  chamferFields,
+  describeArgument,
+  faceSelectionData,
+  fullHex,
+  isChamferOptions,
+  normalizeFaceSelector,
+  sizeFirst,
+  treatmentSource,
+};

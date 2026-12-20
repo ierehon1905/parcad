@@ -5,11 +5,11 @@ import { type GraphAnchor, type PrintAxis } from "./build";
 import { Frame, WORLD_SITE, anchorsInWorld, mergedAnchors, moveHull, type FaceDirection, type HullPart, type LocalFace } from "./frames";
 import { type ImportedPart } from "./imports";
 import { intersect, requireSizes, union } from "./primitives";
-import { EdgeSelection, VertexSelection, assertEdgeSelector, assertVertexSelector, describeArgument, treatmentSource } from "./selections";
+import { EdgeSelection, FaceSelection, VertexSelection, assertEdgeSelector, assertVertexSelector, describeArgument, normalizeFaceSelector, treatmentSource } from "./selections";
 import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
 import { type V3, unit3 } from "./text-layout";
-import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type Material, type SourceLocation, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
+import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FaceSelector, type FilletOptions, type Material, type ShellOptions, type SourceLocation, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
 import { cutting, type ShapeState, upOnThePrinter, shape_material, shape_translate, shape_rotate, shape_mirror, shape_scale, shape_face, shape_frame, shape_in, shape_anchor, shape_anchors, shape_mate, shape_shell, shape_bridgeHoles, shape_teardropHoles, shape_splitAt, shape_pieces, shape_thicken, shape_trim, shape_fillet, shape_chamfer, shape_filletVertices, shape_chamferVertices, shape_expect, shape_cut } from "./shape-ops";
 
 /**
@@ -526,28 +526,26 @@ export class Shape {
   /**
    * Hollow this out, leaving a wall of `thickness` inside the current surface.
    *
-   * - `corners` is what the cavity does at an inside corner of the part:
-   *   `"round"` (default) rounds it by `thickness`, so the wall is
-   *   `thickness` everywhere; `"sharp"` extends the walls until they meet,
-   *   so the wall thickens into the corner, as Fusion's Shell does.
-   * - A step or lobe narrower than the wall leaves a round no room; it
-   *   shells only with `corners: "sharp"`.
-   * - A turned part hollows exactly with `revolve`'s `wall`; a lofted one
-   *   with `loft`'s.
+   * - `open`: face(s) to remove for an open enclosure or tube — pass
+   *   `shape.faces(...)` (with `.expect(...)`), or a `FaceQuery`. Omit `open`
+   *   for a closed internal cavity.
+   * - `corners`: `"round"` (default, constant wall thickness everywhere) or
+   *   `"sharp"` (extends inner walls to meet, as Fusion's Shell does).
+   * - Outer faces keep their tags through the shell; inner cavity and rim
+   *   faces carry the shell's own tag.
    *
-   * @example extrude([[0, 0], [20, 0], [20, 5], [5, 5], [5, 20], [0, 20]], 10).shell(1, { corners: "sharp" })
+   * @example
+   *     const block = box(40, 30, 20);
+   *     return block.shell(2, { open: block.faces({ facing: "+z", at: { z: "max" } }).expect({ count: 1 }) });
    *
    * @remarks
-   * The cavity is the part's inward offset, subtracted. It is measured
-   * before the cut: samples over its faces must lie inside the part and no
-   * nearer its boundary than `thickness`, and with round corners no further
-   * either, so a fold or a dropped body is refused by name and place. Over
-   * every corpus and seed part shelled by 1 mm, sharp corners built three
-   * that round could not (two a fillet the round has no room on) and lost
-   * nine that round builds (docs/GOTCHAS.md, "A sharp shell"), which is why
-   * round is the default.
+   * Closed shells subtract the inward offset; open shells call OpenCASCADE's
+   * `BRepOffsetAPI_MakeThickSolid` and measure every inner wall face against
+   * the kept outer faces, refusing any wall thinner than `thickness` or
+   * self-crossing. A turned part also hollows with `revolve`'s `wall`, and a
+   * lofted one with `loft`'s.
    */
-  shell(thickness: number, options: { corners?: "round" | "sharp" } = {}): Shape {
+  shell(thickness: number, options: ShellOptions = {}): Shape {
     return shape_shell(this, thickness, options);
   }
 
@@ -786,29 +784,46 @@ export class Shape {
   }
 
   /**
-   * The edges a selector matches, for a fillet, chamfer or patch to act on.
+   * The B-rep faces a `FaceQuery` matches, for open-face `.shell(t, { open })`
+   * or traversal to their bordering edges via `.edges(...)`.
    *
-   * - The selector is required: `.edges()` alone is refused, not read as
-   *   every edge. `{ dihedral: "convex" }` is every outside edge.
-   * - A string measures against the whole part: `>Z` is the edges furthest
-   *   in +Z, `|Z` the straight edges parallel to Z, joined by `and`.
-   * - An `EdgeQuery` object narrows by feature (`on`, `between`), corner
-   *   angle, curve kind or length.
-   * - `.expect({ count })` turns a change in how many edges match into a
-   *   build error.
+   * - Match exact surface kind (`"plane"`, `"cylinder"`, `"cone"`, `"sphere"`,
+   *   `"torus"`, `"bspline"`), normal (`facing`), symmetry axis (`parallel`),
+   *   feature tag (`on`), or frame-scoped reductions (`in`, `at`, `band`, `nearest`).
+   * - Combine branches with `any: [...]` (OR) or subtract with `not: {...}`.
+   * - `.expect({ count })` verifies the exact face count on every build.
+   *
+   * @example
+   *     const b = box(40, 30, 10);
+   *     return b.faces({ facing: "+z" }).expect({ count: 1 }).edges().expect({ count: 4 }).fillet(2);
+   */
+  faces(selector: FaceSelector): FaceSelection {
+    return new FaceSelection(this, normalizeFaceSelector(selector, "faces()"));
+  }
+
+  /**
+   * The edges a selector matches, for a fillet, chamfer, smooth, or patch.
+   *
+   * - The selector is required: `.edges()` alone is refused.
+   * - Query by face normal (`facing: "+z"` or `deck.z`), direction (`parallel`),
+   *   feature tag (`on`, `between`), angle (`dihedral`), curve kind, length,
+   *   set algebra (`any`, `not`), and scoped reductions (`in`, `at`, `band`, `nearest`).
+   * - `at`, `band`, and `nearest` always measure over the edges that survive
+   *   filters, `any`, and `not`.
+   * - `.expect({ count })` turns a topology change into a clear build error.
    *
    * @example
    *     // a 20 mm cube with all 12 edges rounded 2 mm: 16³ + 6·16²·2 + 3π·2²·16 + (4/3)π·2³ = 7,805 mm³
    *     return box(20, 20, 20).edges({ dihedral: "convex" }).expect({ count: 12 }).fillet(2);
    *
    * @remarks
-   * The selector is intentionally source-facing and is resolved anew on every
-   * build. The viewport's `edge@…` IDs are useful for inspection during one
-   * evaluation, but are never a durable script reference.
+   * Legacy v1 compact strings (`">Z and |X"`) and `adjacentTo: { faceNormal }`
+   * remain supported for existing scripts; prefer `EdgeQuery` objects with
+   * `facing`, `any`, and `in` in new parts.
    */
   edges(selector: EdgeSelector): EdgeSelection {
-    assertEdgeSelector(selector, "edges()", (s) => `.edges(${s})`);
-    return new EdgeSelection(this, selector);
+    const normalized = assertEdgeSelector(selector, "edges()", (s) => `.edges(${s})`);
+    return new EdgeSelection(this, normalized);
   }
 
   /**
@@ -818,20 +833,20 @@ export class Shape {
    * - The selector is required: `.vertices()` alone is refused, not read as
    *   every corner. To round every outside edge, use
    *   `.edges({ dihedral: "convex" })`.
-   * - `>X and >Y and >Z` is the corner furthest in +X, +Y and +Z. Vertex
-   *   strings take only `>` and `<` terms.
+   * - Match with `{ at: { x: "max", y: "max", z: "max" } }`, optionally scoped
+   *   with `in: frame`, `band`, `nearest`, `any`, or `not`.
    *
    * @example
    *     // one corner of a 20 mm cube rounded 2 mm: 8000 − 3·18·(4 − π) − (8 − (4/3)π) = 7,950 mm³
-   *     return box(20, 20, 20).vertices(">X and >Y and >Z").fillet(2);
+   *     return box(20, 20, 20).vertices({ at: { x: "max", y: "max", z: "max" } }).fillet(2);
    *
    * @remarks
-   * The exact backend expands each selected vertex to its incident edge set;
-   * it never stores a transient viewport vertex ID in the graph.
+   * Compact vertex strings (`">X and >Y and >Z"`) remain supported. The exact
+   * backend expands each selected vertex to its incident edge set.
    */
   vertices(selector: VertexSelector): VertexSelection {
-    assertVertexSelector(selector);
-    return new VertexSelection(this, selector);
+    const normalized = assertVertexSelector(selector);
+    return new VertexSelection(this, normalized);
   }
 
   /** Round the edges matched by an authored selector. Either order: `.fillet(">Z", 2)` is `.fillet(2, ">Z")`. */

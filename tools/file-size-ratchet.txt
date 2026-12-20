@@ -4,7 +4,7 @@
 # Run: tools/check-file-sizes.sh --update-ratchet
   4097  crates/parcad-host/src/mcp.rs
   3798  crates/parcad-host/src/service.rs
-  2615  crates/parcad-core/src/graph.rs
+  2601  crates/parcad-core/src/graph.rs
   2315  crates/parcad-occt/src/serve.rs
   2247  crates/parcad-occt/src/perceive.rs
   2098  crates/parcad-core/src/section.rs
@@ -17,10 +17,8 @@
   1497  crates/parcad-host/src/projects.rs
   1495  crates/parcad-evaluation/src/lib.rs
   1431  crates/parcad-core/src/render.rs
-  1384  crates/parcad-host/src/script.rs
   1317  crates/parcad-host/src/limits.rs
   1268  crates/parcad-evaluation/src/checks.rs
-  1205  crates/parcad-host/src/docs.rs
   1204  crates/parcad-host/src/variants.rs
   1175  crates/parcad-host/src/page.rs
   1142  crates/parcad-core/src/checks.rs
@@ -32,7 +30,7 @@
    970  crates/parcad-occt/src/host.rs
    960  crates/parcad-host/src/reply_budget.rs
    920  crates/parcad-host/src/tenant.rs
-   883  crates/parcad-core/src/selectors.rs
    822  crates/parcad-occt/src/skinned.rs
-   755  crates/parcad-core/src/envelope.rs
+   811  crates/parcad-host/src/script.rs
+   782  crates/parcad-host/src/docs.rs
    669  crates/parcad-core/src/skin.rs

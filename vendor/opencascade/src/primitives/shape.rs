@@ -868,23 +868,45 @@ impl Shape {
         self.hollow(offset, faces_to_remove)
     }
 
+    /// Hollow `self` by removing `faces_to_remove` and offsetting every
+    /// remaining face by `offset` (negative for inward walls), with `join`
+    /// choosing `OffsetJoin::Arc` (rolling-ball pipe/sphere at parting corners)
+    /// or `OffsetJoin::Intersection` (extended sharp corners). Returns `None`
+    /// when the kernel cannot build the thick solid instead of aborting.
+    /// Added for parcad; see PARCAD-CHANGES.md.
+    pub fn hollow_joined<T: AsRef<Face>>(
+        &self,
+        offset: f64,
+        faces_to_remove: impl IntoIterator<Item = T>,
+        join: OffsetJoin,
+    ) -> Option<Self> {
+        let mut faces_list = ffi::new_list_of_shape();
+        for face in faces_to_remove.into_iter() {
+            ffi::shape_list_append_face(faces_list.pin_mut(), &face.as_ref().inner);
+        }
+        let mut solid_maker = ffi::BRepOffsetAPI_MakeThickSolid_ctor();
+        ffi::MakeThickSolidByJoinSharp(
+            solid_maker.pin_mut(),
+            &self.inner,
+            &faces_list,
+            offset,
+            0.001,
+            join == OffsetJoin::Intersection,
+        );
+        if !solid_maker.IsDone() {
+            return None;
+        }
+        let inner = ffi::TopoDS_Shape_to_owned(solid_maker.pin_mut().Shape());
+        Some(Self { inner })
+    }
+
     /// [`Self::offset_surface`] with the join chosen: where two offset faces
     /// part, `OffsetJoin::Arc` fills the gap with a pipe or a sphere of the
     /// offset's radius and `OffsetJoin::Intersection` extends the faces until
     /// they meet. Added for parcad; see PARCAD-CHANGES.md.
     pub fn offset_surface_joined(self, offset: f64, join: OffsetJoin) -> Self {
-        let faces = ffi::new_list_of_shape();
-        let mut solid_maker = ffi::BRepOffsetAPI_MakeThickSolid_ctor();
-        ffi::MakeThickSolidByJoinSharp(
-            solid_maker.pin_mut(),
-            &self.inner,
-            &faces,
-            offset,
-            0.001,
-            join == OffsetJoin::Intersection,
-        );
-        let inner = ffi::TopoDS_Shape_to_owned(solid_maker.pin_mut().Shape());
-        Self { inner }
+        self.hollow_joined(offset, std::iter::empty::<&Face>(), join)
+            .unwrap_or_else(|| Shape::from(Compound::from_shapes(std::iter::empty::<&Shape>())))
     }
 
     /// The one solid this shape is or bounds: a single solid as it is, or a

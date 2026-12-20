@@ -6,7 +6,7 @@
 //! the only one, without invalidating a single script.
 
 use crate::section::{self, BSpline, Section, SectionEntry};
-use crate::selectors::{AxisDirection, EdgeExpectation, EdgeSelector, VertexSelector};
+use crate::selectors::{AxisDirection, EdgeExpectation, EdgeSelector, FaceTarget, VertexSelector};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -1027,13 +1027,15 @@ pub enum Op {
         distance: f64,
     },
     /// Hollow the shape, leaving a wall of `thickness` lying inside the original
-    /// surface. The outer surface is unchanged, which is what you want for a
-    /// printable enclosure.
+    /// surface. When `open` is absent, the shell stays closed; when `open` is
+    /// given, the selected face(s) are opened via `BRepOffsetAPI_MakeThickSolid`.
     Shell {
         child: NodeId,
         thickness: f64,
         #[serde(default, skip_serializing_if = "ShellCorners::is_round")]
         corners: ShellCorners,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        open: Option<FaceTarget>,
     },
     /// Step the material over every hole that opens up out of a flat ceiling
     /// facing down as printed, so each layer over it bridges: one layer up, a
@@ -3511,23 +3513,5 @@ impl Doc {
 }
 
 #[cfg(test)]
-mod anchors_measured_tests {
-    use super::*;
-
-    /// At most twelve of a body's anchors are measured, in the order written, the rest counted.
-    #[test]
-    fn a_body_s_anchors_past_twelve_are_counted_not_measured() {
-        let anchor = |body: &str, i: usize| Anchor {
-            name: format!("a{i}"),
-            body: Some(body.to_string()),
-            origin: V3::new(i as f64, 0.0, 0.0),
-            z: V3::new(0.0, 0.0, 1.0),
-        };
-        let mut doc: Doc = serde_json::from_value(serde_json::json!({ "units": "mm", "root": 0, "nodes": [{ "op": "sphere", "r": 1 }] })).unwrap();
-        doc.anchors = (0..20).map(|i| anchor("plate", i)).chain((0..3).map(|i| anchor("lid", i))).collect();
-        let (measured, left) = doc.anchors_measured();
-        assert_eq!((measured.len(), left), (ANCHORS_MEASURED_PER_BODY + 3, 20 - ANCHORS_MEASURED_PER_BODY));
-        assert_eq!(measured[ANCHORS_MEASURED_PER_BODY - 1].name, format!("a{}", ANCHORS_MEASURED_PER_BODY - 1));
-        assert_eq!(measured[ANCHORS_MEASURED_PER_BODY].body.as_deref(), Some("lid"));
-    }
-}
+#[path = "graph_tests.rs"]
+mod anchors_measured_tests;

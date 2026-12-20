@@ -389,7 +389,7 @@
   ],
   "queries": [
     {
-      "why": "a face normal written beside the query, not inside adjacentTo, is named with where it goes",
+      "why": "a face normal written beside the query points at facing",
       "query": {
         "at": {
           "z": "max"
@@ -397,22 +397,28 @@
         "faceNormal": "+z"
       },
       "edge": {
-        "error": "an edge query has no key \"faceNormal\" (write adjacentTo: { faceNormal: \"+z\" } instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": "an edge query has no key \"faceNormal\" (write facing: \"+z\" instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
       },
       "vertex": {
-        "error": "a vertex query has no key \"faceNormal\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"faceNormal\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": "a face query has no key \"faceNormal\" (write facing: \"+z\" instead). Its keys are surface, facing, parallel, on, at, band, nearest, in, any and not."
       }
     },
     {
-      "why": "the future spelling from docs/SELECTORS.md points at today's, keeping the direction written",
+      "why": "facing is a first-class v2 direction key on edge and face queries (not vertex)",
       "query": {
         "facing": "-y"
       },
       "edge": {
-        "error": "an edge query has no key \"facing\" (write adjacentTo: { faceNormal: \"-y\" } instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": null
       },
       "vertex": {
-        "error": "a vertex query has no key \"facing\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"facing\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": null
       }
     },
     {
@@ -421,10 +427,10 @@
         "generated_by": "spine"
       },
       "edge": {
-        "error": "an edge query has no key \"generated_by\" (write generatedBy: \"spine\" instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": "an edge query has no key \"generated_by\" (write generatedBy: \"spine\" instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
       },
       "vertex": {
-        "error": "a vertex query has no key \"generated_by\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"generated_by\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -433,10 +439,10 @@
         "z": "min"
       },
       "edge": {
-        "error": "an edge query has no key \"z\" (write at: { z: \"min\" } instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": "an edge query has no key \"z\" (write at: { z: \"min\" } instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
       },
       "vertex": {
-        "error": "a vertex query has no key \"z\" (write at: { z: \"min\" } instead). Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"z\" (write at: { z: \"min\" } instead). Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -445,10 +451,10 @@
         "top": true
       },
       "edge": {
-        "error": "an edge query has no key \"top\" (write at: { z: \"max\" } instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": "an edge query has no key \"top\" (write at: { z: \"max\" } instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
       },
       "vertex": {
-        "error": "a vertex query has no key \"top\" (write at: { z: \"max\" } instead). Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"top\" (write at: { z: \"max\" } instead). Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -460,10 +466,10 @@
         "count": 4
       },
       "edge": {
-        "error": "an edge query has no key \"count\" (write .expect({ count: 4 }) on the selection instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": "an edge query has no key \"count\" (write .expect({ count: 4 }) on the selection instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
       },
       "vertex": {
-        "error": "a vertex query has no key \"count\" (write .expect({ count: 4 }) on the selection instead). Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"count\" (write .expect({ count: 4 }) on the selection instead). Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -472,10 +478,10 @@
         "tag": "lip"
       },
       "edge": {
-        "error": "an edge query has no key \"tag\" (write on: \"lip\" instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": "an edge query has no key \"tag\" (write on: \"lip\" instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
       },
       "vertex": {
-        "error": "a vertex query has no key \"tag\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"tag\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -489,7 +495,7 @@
         "error": null
       },
       "vertex": {
-        "error": "a vertex query has no keys \"dihedral\", \"longerThan\" and \"parallel\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no keys \"dihedral\", \"longerThan\" and \"parallel\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -499,10 +505,10 @@
         "parallel": "z"
       },
       "edge": {
-        "error": "an edge query has no key \"length\" (write longerThan: 3 instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": "an edge query has no key \"length\" (write longerThan: 3 instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
       },
       "vertex": {
-        "error": "a vertex query has no keys \"length\" and \"parallel\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no keys \"length\" and \"parallel\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -514,10 +520,10 @@
         "colour": "red"
       },
       "edge": {
-        "error": "an edge query has no key \"colour\". Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": "an edge query has no key \"colour\". Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
       },
       "vertex": {
-        "error": "a vertex query has no key \"colour\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"colour\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -615,7 +621,7 @@
         "error": "adjacentTo.faceNormal must be \"+x\", \"-x\", \"+y\", \"-y\", \"+z\" or \"-z\", not \"up\"."
       },
       "vertex": {
-        "error": "a vertex query has no key \"adjacentTo\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"adjacentTo\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -629,7 +635,7 @@
         "error": "adjacentTo.faceNormal must be \"+x\", \"-x\", \"+y\", \"-y\", \"+z\" or \"-z\", not \"+Z\" (write \"+z\" instead)."
       },
       "vertex": {
-        "error": "a vertex query has no key \"adjacentTo\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"adjacentTo\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -643,7 +649,7 @@
         "error": "adjacentTo.faceNormal must be \"+x\", \"-x\", \"+y\", \"-y\", \"+z\" or \"-z\", not \"z\" (write \"+z\" instead)."
       },
       "vertex": {
-        "error": "a vertex query has no key \"adjacentTo\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"adjacentTo\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -657,7 +663,7 @@
         "error": "adjacentTo has no key \"normal\" (write faceNormal: \"+z\" instead). Its only key is faceNormal, e.g. adjacentTo: { faceNormal: \"+z\" }."
       },
       "vertex": {
-        "error": "a vertex query has no key \"adjacentTo\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"adjacentTo\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -669,7 +675,7 @@
         "error": "adjacentTo needs faceNormal, e.g. adjacentTo: { faceNormal: \"+z\" }."
       },
       "vertex": {
-        "error": "a vertex query has no key \"adjacentTo\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"adjacentTo\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -681,7 +687,7 @@
         "error": "adjacentTo is an object, e.g. adjacentTo: { faceNormal: \"-x\" }, not \"-x\"."
       },
       "vertex": {
-        "error": "a vertex query has no key \"adjacentTo\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"adjacentTo\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -696,7 +702,7 @@
         "error": null
       },
       "vertex": {
-        "error": "a vertex query has no key \"on\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"on\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -727,7 +733,7 @@
         "error": null
       },
       "vertex": {
-        "error": "a vertex query has no keys \"adjacentTo\", \"between\", \"curve\", \"dihedral\", \"generatedBy\", \"longerThan\", \"on\", \"parallel\" and \"role\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no keys \"adjacentTo\", \"between\", \"curve\", \"dihedral\", \"generatedBy\", \"longerThan\", \"on\", \"parallel\" and \"role\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -742,7 +748,7 @@
         "error": null
       },
       "vertex": {
-        "error": "a vertex query has no keys \"dihedral\" and \"not\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"dihedral\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
@@ -758,7 +764,10 @@
         "error": "an edge query's not holds another not; one level is all there is, and two negations are a positive term — say that instead"
       },
       "vertex": {
-        "error": "a vertex query has no key \"not\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query's not holds another not; one level is all there is, and two negations are a positive term — say that instead"
+      },
+      "face": {
+        "error": "a face query's not holds another not; one level is all there is, and two negations are a positive term — say that instead"
       }
     },
     {
@@ -771,21 +780,280 @@
         "error": "an edge query's not is empty, so it would take nothing away; give it a term, e.g. not: { parallel: \"z\" }"
       },
       "vertex": {
-        "error": "a vertex query has no keys \"dihedral\" and \"not\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"dihedral\". Its keys are at, band, nearest, in, any and not."
       }
     },
     {
-      "why": "a key the language does not have is named inside a not too",
+      "why": "facing inside not reads cleanly on edge and face queries, and is refused on vertex queries",
       "query": {
         "not": {
           "facing": "-y"
         }
       },
       "edge": {
-        "error": "an edge query has no key \"facing\" (write adjacentTo: { faceNormal: \"-y\" } instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not."
+        "error": null
       },
       "vertex": {
-        "error": "a vertex query has no key \"not\". Its only key is at, e.g. { at: { z: \"max\" } }."
+        "error": "a vertex query has no key \"facing\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": null
+      }
+    },
+    {
+      "why": "first-class face query with surface kind and frame-relative facing",
+      "query": {
+        "surface": "plane",
+        "facing": [
+          0,
+          -0.20791169,
+          0.9781476
+        ],
+        "in": {
+          "origin": [
+            0,
+            0,
+            20
+          ],
+          "x": [
+            1,
+            0,
+            0
+          ],
+          "y": [
+            0,
+            0.9781476,
+            0.20791169
+          ],
+          "z": [
+            0,
+            -0.20791169,
+            0.9781476
+          ]
+        },
+        "at": {
+          "z": "max"
+        }
+      },
+      "edge": {
+        "error": "an edge query has no key \"surface\". Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
+      },
+      "vertex": {
+        "error": "a vertex query has no keys \"facing\" and \"surface\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": null
+      }
+    },
+    {
+      "why": "surface typo hints at the exact BRepAdaptor_Surface kind name",
+      "query": {
+        "surface": "flat"
+      },
+      "edge": {
+        "error": "an edge query has no key \"surface\". Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
+      },
+      "vertex": {
+        "error": "a vertex query has no key \"surface\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": "surface must be \"plane\", \"cylinder\", \"cone\", \"sphere\", \"torus\" or \"bspline\", not \"flat\" (write \"plane\" instead)."
+      }
+    },
+    {
+      "why": "kind on a face query hints at surface, while on an edge query it hints at curve",
+      "query": {
+        "kind": "cylinder"
+      },
+      "edge": {
+        "error": "an edge query has no key \"kind\" (write curve: \"cylinder\" instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not."
+      },
+      "vertex": {
+        "error": "a vertex query has no key \"kind\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": "a face query has no key \"kind\" (write surface: \"cylinder\" instead). Its keys are surface, facing, parallel, on, at, band, nearest, in, any and not."
+      }
+    },
+    {
+      "why": "any (OR) accepts a non-empty list of valid branch queries",
+      "query": {
+        "any": [
+          {
+            "facing": "+z"
+          },
+          {
+            "facing": "-z"
+          }
+        ]
+      },
+      "edge": {
+        "error": null
+      },
+      "vertex": {
+        "error": "a vertex query has no key \"facing\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": null
+      }
+    },
+    {
+      "why": "an empty any list is refused across every entity kind",
+      "query": {
+        "any": []
+      },
+      "edge": {
+        "error": "an edge query's any is empty; give at least one branch query, e.g. any: [{ parallel: \"x\" }, { parallel: \"y\" }]"
+      },
+      "vertex": {
+        "error": "a vertex query's any is empty; give at least one branch query, e.g. any: [{ at: { z: \"max\" } }, { at: { z: \"min\" } }]"
+      },
+      "face": {
+        "error": "a face query's any is empty; give at least one branch query, e.g. any: [{ facing: \"+z\" }, { facing: \"-z\" }]"
+      }
+    },
+    {
+      "why": "zero-length direction vectors are refused for facing and parallel",
+      "query": {
+        "facing": [
+          0,
+          0,
+          0
+        ]
+      },
+      "edge": {
+        "error": "facing vector must be three finite numbers [x, y, z] with non-zero length, not [0,0,0]."
+      },
+      "vertex": {
+        "error": "a vertex query has no key \"facing\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": "facing vector must be three finite numbers [x, y, z] with non-zero length, not [0,0,0]."
+      }
+    },
+    {
+      "why": "parallel accepts vectors and signed axes, and refuses non-axes",
+      "query": {
+        "parallel": [
+          0,
+          0.9781476,
+          0.20791169
+        ]
+      },
+      "edge": {
+        "error": null
+      },
+      "vertex": {
+        "error": "a vertex query has no key \"parallel\". Its keys are at, band, nearest, in, any and not."
+      },
+      "face": {
+        "error": null
+      }
+    },
+    {
+      "why": "band requires min <= max and nearest requires a 3D point",
+      "query": {
+        "band": {
+          "z": [
+            10,
+            0
+          ]
+        }
+      },
+      "edge": {
+        "error": "band.z has min 10 above max 0; write [0, 10] instead."
+      },
+      "vertex": {
+        "error": "band.z has min 10 above max 0; write [0, 10] instead."
+      },
+      "face": {
+        "error": "band.z has min 10 above max 0; write [0, 10] instead."
+      }
+    },
+    {
+      "why": "valid band, nearest, and in frame read across edge, face, and vertex queries",
+      "query": {
+        "in": {
+          "origin": [
+            0,
+            0,
+            20
+          ],
+          "x": [
+            1,
+            0,
+            0
+          ],
+          "y": [
+            0,
+            0.9781476,
+            0.20791169
+          ],
+          "z": [
+            0,
+            -0.20791169,
+            0.9781476
+          ]
+        },
+        "band": {
+          "z": [
+            -1,
+            5
+          ]
+        },
+        "nearest": [
+          0,
+          10,
+          0
+        ]
+      },
+      "edge": {
+        "error": null
+      },
+      "vertex": {
+        "error": null
+      },
+      "face": {
+        "error": null
+      }
+    },
+    {
+      "why": "non-orthonormal in frame is refused cleanly",
+      "query": {
+        "in": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x": [
+            1,
+            0,
+            0
+          ],
+          "y": [
+            1,
+            0,
+            0
+          ],
+          "z": [
+            0,
+            0,
+            1
+          ]
+        },
+        "at": {
+          "z": "max"
+        }
+      },
+      "edge": {
+        "error": "in must be an orthonormal Frame with unit x, y and z axes."
+      },
+      "vertex": {
+        "error": "in must be an orthonormal Frame with unit x, y and z axes."
+      },
+      "face": {
+        "error": "in must be an orthonormal Frame with unit x, y and z axes."
       }
     }
   ]

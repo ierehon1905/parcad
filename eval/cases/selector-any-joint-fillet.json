@@ -1,0 +1,18 @@
+{
+  "name": "selector-any-joint-fillet",
+  "script": "eval/scripts/selector-any-joint-fillet.js",
+  "why": "Set union (`any`) passes all three mutually perpendicular edges meeting at (+20, +15, +10) into one OCCT rolling-ball fillet pass at r=4, producing 6 planes + 3 cylinders + 1 shared spherical corner patch = 10 faces and exact closed-form volume 24000 - ((36+26+16)*16*(1-π/4) + 64*(1-π/6)) = 23701.687 mm³.",
+  "brep": {
+    "size": [40.0, 30.0, 20.0],
+    "volume_mm3": 23701.687,
+    "area_mm2": 5032.92,
+    "triangles": 668,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 10,
+    "edges": 43,
+    "curves": 21,
+    "requires": ["selector-v2"]
+  }
+}

@@ -75,6 +75,21 @@ function entryHas(node: GraphNode, key: string): boolean {
   return sectionEntriesOf(node).some((e) => !!e && typeof e === "object" && !Array.isArray(e) && key in e);
 }
 
+function usesSelectorV2(value: unknown, isVertex = false): boolean {
+  if (!isObject(value)) return false;
+  if ("op" in value || "faces" in value) return true;
+  if ("facing" in value || "any" in value || "in" in value || "band" in value || "nearest" in value) return true;
+  if (isVertex && "not" in value) return true;
+  if ("parallel" in value && !["x", "y", "z"].includes(String(value.parallel))) return true;
+  if (isObject(value.not) && usesSelectorV2(value.not, isVertex)) return true;
+  return false;
+}
+
+function hasRangedExpect(expect: unknown): boolean {
+  if (!isObject(expect)) return false;
+  return expect.atLeast !== undefined || expect.atMost !== undefined;
+}
+
 /**
  * Every graph feature a host released before it cannot read, and how to spot
  * it in a node. A host refuses a graph that requires an id it does not know,
@@ -239,10 +254,10 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     feature: "expect-range",
     after: "0.0.9",
     what: "ranged expectations (.expect({ atLeast, atMost }))",
-    uses: (n) => {
-      const expect = (n as { expect?: { atLeast?: number; atMost?: number } }).expect;
-      return expect !== undefined && (expect.atLeast !== undefined || expect.atMost !== undefined);
-    },
+    uses: (n) =>
+      hasRangedExpect(n.expect) ||
+      hasRangedExpect((n.open as GraphNode | undefined)?.expect) ||
+      hasRangedExpect((n.selector as GraphNode | undefined)?.expectFaces),
   },
   {
     feature: "sweep-spline",
@@ -271,6 +286,29 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     uses: (n) =>
       SURFACE_OPS.includes(n.op as string) ||
       (!!n.selector && typeof n.selector === "object" && (n.selector as GraphNode).role === "boundary"),
+  },
+  {
+    feature: "selector-v2",
+    after: "0.0.62",
+    what: "v2 selectors (facing, any, in frame, band, nearest, vector directions, face-to-edge traversal)",
+    uses: (n) =>
+      usesSelectorV2(n.selector, false) ||
+      usesSelectorV2(n.vertices, true) ||
+      usesSelectorV2((n.open as GraphNode | undefined)?.selector, false),
+  },
+  {
+    feature: "face-selectors",
+    after: "0.0.62",
+    what: "first-class face selectors (.faces(...), .faces(...).edges(...))",
+    uses: (n) =>
+      (n.op === "shell" && n.open !== undefined) ||
+      (isObject(n.selector) && "faces" in n.selector),
+  },
+  {
+    feature: "shell-open-faces",
+    after: "0.0.62",
+    what: "open-face shelling (.shell(t, { open }))",
+    uses: (n) => n.op === "shell" && n.open !== undefined,
   },
 ];
 

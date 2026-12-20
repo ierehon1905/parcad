@@ -156,7 +156,7 @@ flowchart TB
 
 ---
 
-### Phase 2: Unified Selector Algebra + First-Class Faces + Relative Frames
+### Phase 2: Unified Selector Algebra + First-Class Faces + Relative Frames — **DONE (2026-12-20)**
 **Goal:** Replace the flat 11-key edge bag + separate string parser with one composable, frame-aware query language over Faces, Edges, and Vertices.
 
 #### 2A. Unified AST (`SelectorExpr`)

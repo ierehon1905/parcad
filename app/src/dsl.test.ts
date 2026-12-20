@@ -799,7 +799,7 @@ describe("selector arguments", () => {
 
   test("a query key the language does not have is refused with where it goes, and the fix builds", () => {
     expect(refusal(() => loose.edges({ at: { z: "max" }, faceNormal: "+z" })).message).toBe(
-      'an edge query has no key "faceNormal" (write adjacentTo: { faceNormal: "+z" } instead). Its keys are generatedBy, curve, role, adjacentTo, at, dihedral, parallel, longerThan, on, between and not.',
+      'an edge query has no key "faceNormal" (write facing: "+z" instead). Its keys are generatedBy, curve, role, facing, adjacentTo, at, band, nearest, in, dihedral, parallel, longerThan, on, between, any and not.',
     );
     build(part.edges({ at: { z: "max" }, adjacentTo: { faceNormal: "+z" } }).fillet(1));
 
@@ -809,7 +809,7 @@ describe("selector arguments", () => {
     build(part.edges({ at: { z: "max" } }).expect({ count: 4 }).fillet(1));
 
     expect(refusal(() => loose.vertices({ at: { z: "max" }, dihedral: "convex" })).message).toBe(
-      'a vertex query has no key "dihedral". Its only key is at, e.g. { at: { z: "max" } }.',
+      'a vertex query has no key "dihedral". Its keys are at, band, nearest, in, any and not.',
     );
   });
 

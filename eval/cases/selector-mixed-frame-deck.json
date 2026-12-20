@@ -1,0 +1,18 @@
+{
+  "name": "selector-mixed-frame-deck",
+  "script": "eval/scripts/selector-mixed-frame-deck.js",
+  "why": "Mixed-frame solid (FK01 pattern): a 12°-tilted deck with a hole perpendicular to the deck, sliced flat on its high nose by a world horizontal plane at z=27.5. Exercises arbitrary vector `facing: deck.z`, frame-scoped `in: deck` with `parallel` + `at`, and world `facing: \"+z\"` on the same solid, every step guarded by `.expect({ count: 1 })`.",
+  "brep": {
+    "size": [40.0, 60.768, 18.628],
+    "volume_mm3": 22110.086,
+    "area_mm2": 6669.18,
+    "triangles": 1832,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 11,
+    "edges": 52,
+    "curves": 24,
+    "requires": ["selector-v2", "face-selectors"]
+  }
+}

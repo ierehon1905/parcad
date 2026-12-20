@@ -1,0 +1,42 @@
+{
+  "name": "shell-open-top",
+  "script": "eval/scripts/shell-open-top.js",
+  "why": "True open-face shelling via OCCT BRepOffsetAPI_MakeThickSolid removing the +Z face of a 40×30×20 box with a 2 mm wall. Closed-form volume is 40*30*20 - 36*26*18 = 7152.0 mm³, area is 7432.0 mm², 11 faces, 0 internal voids. The +Z ray enters only the 2 mm floor (2 crossings, 2 mm solid) proving the top is genuinely open, while the +X ray crosses both 2 mm side walls (4 crossings, 4 mm solid).",
+  "brep": {
+    "size": [40.0, 30.0, 20.0],
+    "volume_mm3": 7152.0,
+    "area_mm2": 7432.0,
+    "triangles": 28,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1200.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 11,
+    "edges": 48,
+    "curves": 24,
+    "requires": ["selector-v2", "face-selectors", "shell-open-faces"],
+    "perception": {
+      "rays": [
+        {
+          "origin": [0, 0, -50],
+          "direction": [0, 0, 1],
+          "crossings": 2,
+          "first_solid_mm": 2.0,
+          "solid_mm": 2.0
+        },
+        {
+          "origin": [-50, 0, 0],
+          "direction": [1, 0, 0],
+          "crossings": 4,
+          "first_solid_mm": 2.0,
+          "solid_mm": 4.0
+        }
+      ],
+      "thickness": {
+        "min_mm": 2.0,
+        "tolerance_mm": 0.001
+      }
+    }
+  }
+}
