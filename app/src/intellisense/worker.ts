@@ -42,9 +42,28 @@ for (const [path, text] of Object.entries(raw)) {
   if (!name.includes(".full.")) libs[name] = text;
 }
 
+const dslSubmodules = import.meta.glob("../dsl/*.ts", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
+
+const dslModules: Record<string, string> = {};
+for (const [path, text] of Object.entries(dslSubmodules)) {
+  if (!path.endsWith(".test.ts")) {
+    dslModules[`/dsl/${path.slice(path.lastIndexOf("/") + 1)}`] = text;
+  }
+}
+
 const analyzer = createAnalyzer({
   libs,
-  modules: { "/dsl.ts": dslSource, "/selectors.ts": selectorsSource, "/glyphs.ts": glyphsSource, "/svg-file.ts": svgFileSource },
+  modules: {
+    "/dsl.ts": dslSource,
+    ...dslModules,
+    "/selectors.ts": selectorsSource,
+    "/glyphs.ts": glyphsSource,
+    "/svg-file.ts": svgFileSource,
+  },
   // The same list `engine.ts` binds as parameters, read from the same module,
   // so a name cannot be offered here and missing there.
   names: Object.keys(dsl),

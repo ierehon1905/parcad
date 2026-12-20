@@ -357,9 +357,10 @@ export function createAnalyzer(sources: AnalyzerSources) {
     if (!module) return undefined;
     const symbol = checker.getExportsOfModule(module).find((one) => one.name === name);
     if (!symbol) return undefined;
+    const resolved = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     return {
-      documentation: symbol.getDocumentationComment(checker),
-      tags: symbol.getJsDocTags(checker),
+      documentation: resolved.getDocumentationComment(checker),
+      tags: resolved.getJsDocTags(checker),
     };
   }
 

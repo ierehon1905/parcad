@@ -19,12 +19,83 @@ fn bundle_dsl() {
     let app_src = manifest.join("../../app/src");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
 
-    // The DSL's own imports are followed by the bundler; these are the files it
-    // reaches today, and a new one shows up as a stale build rather than a
-    // silent miss only if it is listed. Watch each of them explicitly.
-    for file in ["dsl.ts", "selectors.ts", "glyphs.ts", "svg-file.ts"] {
-        println!("cargo:rerun-if-changed={}", app_src.join(file).display());
+    // The DSL's own imports are followed by the bundler; watch the entry files
+    // and every module inside app/src/dsl/ so new submodules trigger rebuilds
+    // and feed docs.rs + editor_types.rs without hardcoding a single monolith.
+    let mut dsl_submodules: Vec<String> = Vec::new();
+    let dsl_dir = app_src.join("dsl");
+    println!("cargo:rerun-if-changed={}", dsl_dir.display());
+    if dsl_dir.is_dir() {
+        for entry in std::fs::read_dir(&dsl_dir).expect("reading app/src/dsl") {
+            let path = entry.expect("reading app/src/dsl entry").path();
+            if path.extension().and_then(|s| s.to_str()) == Some("ts") {
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if !name.ends_with(".test.ts") {
+                    dsl_submodules.push(format!("dsl/{name}"));
+                }
+            }
+        }
+        // Keep core primitives first in the generated reference, with any newly
+        // added dsl/*.ts module included automatically in alphabetical order.
+        const DOC_ORDER: &[&str] = &[
+            "dsl/primitives.ts",
+            "dsl/section.ts",
+            "dsl/geometry2d.ts",
+            "dsl/sweeps.ts",
+            "dsl/surfaces.ts",
+            "dsl/holes.ts",
+            "dsl/threads.ts",
+            "dsl/gears.ts",
+            "dsl/text.ts",
+            "dsl/svg.ts",
+            "dsl/frames.ts",
+            "dsl/shape.ts",
+            "dsl/selections.ts",
+            "dsl/brief.ts",
+            "dsl/checks.ts",
+            "dsl/imports.ts",
+            "dsl/generative.ts",
+            "dsl/build.ts",
+        ];
+        dsl_submodules.sort_by(|a, b| {
+            let pos = |s: &str| DOC_ORDER.iter().position(|&x| x == s).unwrap_or(usize::MAX);
+            pos(a).cmp(&pos(b)).then_with(|| a.cmp(b))
+        });
     }
+
+    let mut type_files: Vec<String> = vec!["dsl.ts".to_string()];
+    type_files.extend(dsl_submodules.iter().cloned());
+    for file in ["selectors.ts", "glyphs.ts", "svg-file.ts"] {
+        type_files.push(file.to_string());
+    }
+    for rel in &type_files {
+        println!("cargo:rerun-if-changed={}", app_src.join(rel).display());
+    }
+
+    // Generate compile-time source tables for docs.rs and editor_types.rs so
+    // both automatically see app/src/dsl.ts and every app/src/dsl/*.ts module.
+    let mut generated = String::new();
+    generated.push_str("#[allow(dead_code)]\npub const DSL_TYPE_FILES: &[(&str, &str)] = &[\n");
+    for rel in &type_files {
+        let abs = std::fs::canonicalize(app_src.join(rel))
+            .unwrap_or_else(|_| app_src.join(rel));
+        generated.push_str(&format!(
+            "    ({}, include_str!({})),\n",
+            serde_json::to_string(rel).unwrap(),
+            serde_json::to_string(&abs.to_string_lossy().to_string()).unwrap(),
+        ));
+    }
+    generated.push_str("];\n\npub const DSL_DOC_SOURCE: &str = concat!(\n");
+    for rel in std::iter::once("dsl.ts").chain(dsl_submodules.iter().map(String::as_str)) {
+        let abs = std::fs::canonicalize(app_src.join(rel))
+            .unwrap_or_else(|_| app_src.join(rel));
+        generated.push_str(&format!(
+            "    include_str!({}), \"\\n\",\n",
+            serde_json::to_string(&abs.to_string_lossy().to_string()).unwrap(),
+        ));
+    }
+    generated.push_str(");\n");
+    std::fs::write(out.join("dsl_sources.rs"), generated).expect("writing dsl_sources.rs");
 
     // An IIFE rather than a module: the sandbox evaluates one script and then
     // reads one global, with no module resolver to implement and no loader to

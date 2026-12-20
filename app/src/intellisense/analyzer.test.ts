@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 import * as dsl from "../dsl";
@@ -21,6 +21,14 @@ import { globalsFor, toCompiler, toDocument } from "./part-file";
 
 const root = resolve(import.meta.dir, "../../..");
 const libDir = resolve(root, "app/node_modules/typescript/lib");
+const dslDir = resolve(root, "app/src/dsl");
+const dslSubmodules: Record<string, string> = existsSync(dslDir)
+  ? Object.fromEntries(
+      readdirSync(dslDir)
+        .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+        .map((name) => [`/dsl/${name}`, readFileSync(resolve(dslDir, name), "utf8")]),
+    )
+  : {};
 
 const sources: AnalyzerSources = {
   libs: Object.fromEntries(
@@ -30,6 +38,7 @@ const sources: AnalyzerSources = {
   ),
   modules: {
     "/dsl.ts": readFileSync(resolve(root, "app/src/dsl.ts"), "utf8"),
+    ...dslSubmodules,
     "/selectors.ts": readFileSync(resolve(root, "app/src/selectors.ts"), "utf8"),
     "/glyphs.ts": readFileSync(resolve(root, "app/src/glyphs.ts"), "utf8"),
     "/svg-file.ts": readFileSync(resolve(root, "app/src/svg-file.ts"), "utf8"),

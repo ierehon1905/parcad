@@ -1,0 +1,623 @@
+import { isObject, list, normalize, render, spelled, unknownKeys } from "../selectors";
+import { runState } from "./state";
+import { describe, motionsThroughFrames, type PrintAxis } from "./build";
+import { Frame } from "./frames";
+import { Shape } from "./shape";
+
+/**
+ * What a script may return: one shape, or an object naming each body of a
+ * part that stays in several — `return { base, lid }` — where two keys are
+ * not bodies: `checks`, a list of {@link Check}s, and `mechanism`, a
+ * {@link Mechanism}.
+ */
+export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
+
+/**
+ * One rule the built part must hold, written as `checks: [...]` beside the
+ * bodies. Judged on every build and reported first: a verdict, then each
+ * failure, measured and located.
+ *
+ * - Before modelling, write the request's numbers as checks — size, holes,
+ *   where features sit — so the verdict says the part is what was asked.
+ * - One head key per check: `size`, `holes`, `feature`, `clear`,
+ *   `interferes`, `touching`, `turns`, `slides`, `moves`, `pushes`, `wall`,
+ *   `standsOn`, `bodies`, `watertight`, `sameInEvery`; the rest qualify it.
+ *   Held to 0.01 mm.
+ * - evaluate_part reports a failure; export_part and save_project refuse
+ *   without `allow_failing: "<reason>"`.
+ *
+ * @example
+ *     // "80 × 50 × 6, four Ø6 holes 10 mm in, a 10 × 8 notch on a long edge"
+ *     const at = [[-30, -15], [30, -15], [-30, 15], [30, 15]];
+ *     const notch = box(10, 10, 10).at(0, 22, 0).tag("notch");
+ *     let plate = box(80, 50, 6).cut(notch);
+ *     for (const [x, y] of at) plate = plate.cut(cylinder(3, 10).at(x, y, 0));
+ *     return { plate, checks: [
+ *       { size: { is: [80, 50, 6] } },
+ *       { holes: { diameter: 6, through: true, at } },
+ *       { feature: { tag: "notch", size: [10, 8, 6], center: [0, 21, 0] } },
+ *     ] };
+ *
+ * @remarks
+ * A check makes the verdict say the part is what was asked, not just that it
+ * prints. A request's numbers are the commonest thing a model gets wrong
+ * while every other verdict passes: a Ø6 read as a radius, a notch on the
+ * short edge (research_notes/hands-on/h2h). A hole is found by its circular rims —
+ * the closed circles `role: "hole"` selects — so rims of one diameter on one
+ * axis line are one hole, and a hole whose ends both leave through slanted
+ * or curved faces has no rim to find. `through` tests just past each
+ * outermost rim, near the wall, so a counterbore reads as a blind hole above
+ * a through one. `feature` reads `tag_extents`: the faces carrying the tag in
+ * the finished part, which for a cutter are the walls it cut.
+ *
+ * A catch is designed to a depth and a seat is an area, so `deeperThan` and
+ * `contactAtLeast` are the qualifiers to reach for there: `atLeast` on
+ * `interferes` is a shared volume, which 0.002 mm³ along a coin's rim
+ * satisfies at a bite of two microns (docs/COIN_HOLDER_REVIEW.md §2.3).
+ * Checks are a key of the returned object rather than new globals, so
+ * `assert`, `check` and `clear` stay free for a part's own names. The one
+ * thing lost is a body named
+ * `checks`, refused in a sentence. The kernel already measures every pair
+ * and the snapshot already carries size, bed contact, piece count and
+ * watertightness; only `wall` costs anything, the thickness sweep at the
+ * check's own threshold. docs/COIN_HOLDER_REVIEW.md B2 is why a check lives
+ * in the part: a check in a throwaway script is one that stops being re-run.
+ */
+export interface Check {
+  /** The two never touch, by `atLeast` mm. */
+  clear?: [string, string];
+  /** The two overlap: a catch. */
+  interferes?: [string, string];
+  /** The two touch: no gap, no overlap. */
+  touching?: [string, string];
+  turns?: TurnCheck;
+  slides?: SlideCheck;
+  /** For a motion: bodies to clear; default all. */
+  clearOf?: string | string[];
+  /** For a motion: the body to bite into. */
+  catches?: string;
+  /** Over the {@link Mechanism}, these bodies or "all" stay `atLeast` clear. */
+  moves?: "all" | string[];
+  /** Over the {@link Mechanism}, the two stay `within` mm of contact. */
+  pushes?: [string, string];
+  /** For `pushes`, mm of gap or overlap. */
+  within?: number;
+  /** Nothing is thinner than `min` mm. */
+  wall?: { min: number };
+  /** The part is `is` [x, y, z] mm, or fits in `max`. */
+  size?: { is?: number[]; max?: number[] };
+  /** Round holes of Ø`diameter` along `axis` (default z): `count`, `through`, one per `at` [x, y]. */
+  holes?: { diameter: number; count?: number; through?: boolean; at?: number[][]; axis?: "x" | "y" | "z" };
+  /** The faces tagged `tag` span `size` centred at `center`; tag the cutter. */
+  feature?: { tag: string; size?: number[]; center?: number[] };
+  /** This fraction of the footprint is on the bed, 0 to 1. */
+  standsOn?: { atLeast: number };
+  /** This many free-standing pieces. */
+  bodies?: number;
+  /** The mesh closes; `true` only. */
+  watertight?: true;
+  /** One shape in every variant, wherever it stands. */
+  sameInEvery?: string | string[];
+  /** For `sameInEvery`: and in one place. */
+  inPlace?: true;
+  /** For `clear` the least gap, mm; for `interferes` least shared mm³. */
+  atLeast?: number;
+  /** For `interferes`, `catches`: least overlap depth, mm. */
+  deeperThan?: number;
+  /** For `touching`: least shared surface, mm²; a graze is 0. */
+  contactAtLeast?: number;
+  /** For `touching`: least gap beside the contact, mm. */
+  gapAtLeast?: number;
+  /** And the most. */
+  gapAtMost?: number;
+  /** For `wall`: tags left out, or `"feather"`/`"edge"`. */
+  ignore?: string[];
+  /** For `wall`: only material on these tags. */
+  on?: string[];
+  /** Echoed on failure. */
+  why?: string;
+}
+
+/**
+ * A body turned about an axis, for a `turns` check: a print-in-place hinge
+ * proven clear at every angle of its swing on the exact solids.
+ *
+ * - `about` is the axis, `at` a point on it (the pin); right-handed, the
+ *   sign `.rotate("x", d)` gives, 0° as drawn, at most one revolution.
+ * - Draw the hinge open and flat, the pin of one body through the other's
+ *   knuckles with a 0.4 mm gap, and let the check fold it; never draw the
+ *   lid shut and `.printedUp()` it.
+ * - A lid is two checks: `clearOf` up to where the latch bites, `catches`
+ *   with `deeperThan` over the last degrees.
+ * - The reply's `checks.motions` has the least clearance and its pose, or
+ *   where the bodies first meet.
+ *
+ * @example
+ *     // a box with a lid on a print-in-place hinge, drawn open and flat
+ *     const AY = -28;                              // the hinge axis
+ *     const AZ = 10.2;
+ *     const base = box(60, 40, 10).at(0, 0, 5).cut(box(56, 36, 9).at(0, 0, 6))
+ *       .union(cylinder(4, 20).rotate("y", 90).at(0, AY, AZ).cut(cylinder(1.9, 22).rotate("y", 90).at(0, AY, AZ)));
+ *     const lid = box(60, 40, 10).at(0, -56, 5).cut(box(56, 36, 9).at(0, -56, 6))
+ *       .union(cylinder(4, 18).rotate("y", 90).at(-19.5, AY, AZ), cylinder(4, 18).rotate("y", 90).at(19.5, AY, AZ))
+ *       .union(cylinder(1.5, 58).rotate("y", 90).at(0, AY, AZ));
+ *     return { base, lid, checks: [
+ *       { turns: { body: "lid", about: "x", at: [0, AY, AZ], degrees: [0, -180] }, clearOf: ["base"], atLeast: 0.3 },
+ *     ] };
+ */
+export interface TurnCheck {
+  /** The named body that turns. */
+  body: string;
+  /** The axis: `"x"`, `"-y"`, `"+z"`, a direction `[x, y, z]`, or a frame, a hinge an anchor names: its z through its origin. */
+  about: PrintAxis | [number, number, number] | Frame;
+  /** A point the axis passes through, mm; left out when `about` is a frame. */
+  at?: [number, number, number];
+  /** From and to, degrees, in the order the motion runs; 0 is as drawn. */
+  degrees: [number, number];
+}
+
+/**
+ * A body slid along a direction, for a `slides` check: a drawer in its
+ * frame, a phone into its sleeve, checked over the whole travel.
+ *
+ * - `along` is the direction, `mm` the travel from the body as drawn (0).
+ * - A `.reference()` body may be the one that slides: "does the phone go
+ *   in" is `slides: { body: "phone", ... }, clearOf: ["sleeve"]`.
+ * - The reply's `checks.motions` carries the least clearance and where it
+ *   is, or where the bodies first meet.
+ *
+ * @example
+ *     const frame = box(60, 80, 40).at(0, 0, 20).cut(box(50, 82, 30).at(0, 0, 20));
+ *     const drawer = box(49.4, 70, 29.4).at(0, 0, 20).cut(box(45, 66, 26).at(0, 0, 22));
+ *     return { frame, drawer, checks: [
+ *       { slides: { body: "drawer", along: "y", mm: [0, 60] }, clearOf: ["frame"], atLeast: 0.25 },
+ *     ] };
+ */
+export interface SlideCheck {
+  /** The named body that slides. */
+  body: string;
+  /** The direction: `"x"`, `"-y"`, `"+z"`, `[x, y, z]`, or a frame, a rail an anchor names: along its z. */
+  along: PrintAxis | [number, number, number] | Frame;
+  /** From and to, mm along `along`, in the order the motion runs; 0 is as drawn. */
+  mm: [number, number];
+}
+
+/**
+ * Bodies that move together on one drive, as `mechanism: {...}` beside the
+ * bodies: a lever pushing a slider, a rack and its pinion. One slider plays it
+ * in the chat.
+ *
+ * - `drive: [from, to]` is the one input, default [0, 1].
+ * - Each other key is a moving body: `turns: { about, at, degrees }` or
+ *   `slides: { along, mm }`, as in a turns/slides check without `body`.
+ * - A law is `[from, to]`, straight in the drive, or a function `t => value`.
+ * - `on: "b"` beside a joint moves the body on b; `{ on: "b" }` alone rides b.
+ *   0 is the body as drawn.
+ * - Check it with `{ moves: "all", atLeast }` and `{ pushes: [a, b], within }`.
+ *
+ * @example
+ *     // a lever on a pin pushes a slider along x as it drops 18°
+ *     const PIN = [0, 0, 40];
+ *     const base = box(90, 30, 4).at(0, 0, 2);
+ *     const lever = box(6, 10, 30).at(0, 0, 25);
+ *     const slider = box(20, 10, 8).at(13.1, 0, 14);
+ *     // how far the lever's lower corner, 3 mm right of the pin and 30 below, has moved in x
+ *     const push = (t) => {
+ *       const a = (18 * t * Math.PI) / 180;
+ *       return 30 * Math.sin(a) + 3 * (Math.cos(a) - 1);
+ *     };
+ *     return { base, lever, slider,
+ *       mechanism: {
+ *         lever: { turns: { about: "y", at: PIN, degrees: [0, -18] } },
+ *         slider: { slides: { along: "x", mm: push } },
+ *       },
+ *       checks: [{ moves: "all", atLeast: 0.3 }, { pushes: ["lever", "slider"], within: 0.15 }] };
+ *
+ * @remarks
+ * No mate solver: a part is drawn as it prints, and a mechanism says how its
+ * bodies move from there, as `turns` and `slides` checks do for one body. A
+ * range is a ratio, which is what a gear pair or a rack is. A function is
+ * sampled into straight pieces within 0.005 of it, in the script, so the
+ * kernel certifies the motion it is given rather than one it guesses; the
+ * reply says how many knots each law became. Clearance says nothing about
+ * jamming.
+ */
+export interface Mechanism {
+  /** The drive's range, which every law reads; default [0, 1]. */
+  drive?: [number, number];
+  [body: string]: Joint | [number, number] | undefined;
+}
+
+/** How one body of a {@link Mechanism} moves with the drive. */
+export interface Joint {
+  /** A turn about an axis through `at`, `degrees` from as drawn. */
+  turns?: { about: PrintAxis | [number, number, number] | Frame; at?: [number, number, number]; degrees: Law };
+  /** A slide along a direction, `mm` from as drawn; a frame slides along its z. */
+  slides?: { along: PrintAxis | [number, number, number] | Frame; mm: Law };
+  /** The body this one is carried by: its joint moves with that body's. */
+  on?: string;
+}
+
+/** A joint's value against the drive: from and to, straight, or a function of the drive. */
+export type Law = [number, number] | ((t: number) => number);
+
+/** @internal A {@link Mechanism} as the graph carries it: every law as knots. */
+export interface GraphMechanism {
+  drive: [number, number];
+  joints: GraphJoint[];
+}
+
+/** @internal One joint, its law as `[t, value]` knots, straight between them. */
+export interface GraphJoint {
+  body: string;
+  turns?: { about: PrintAxis | [number, number, number]; at: [number, number, number] };
+  slides?: { along: PrintAxis | [number, number, number] };
+  on?: string;
+  knots?: [number, number][];
+}
+
+const JOINT_KEYS = ["turns", "slides", "on"];
+
+const JOINT_SYNONYMS: Record<string, string> = {
+  turn: "turns",
+  rotate: "turns",
+  rotates: "turns",
+  hinge: "turns",
+  swings: "turns",
+  slide: "slides",
+  translate: "slides",
+  translates: "slides",
+  moves: "slides",
+  parent: "on",
+  rides: "on",
+  follows: "on",
+  with: "on",
+  attached: "on",
+};
+
+const DRIVE_SYNONYMS = ["input", "range", "t", "travel"];
+
+/** How close a sampled law stays to its function, in degrees or mm. */
+const LAW_TOLERANCE = 0.005;
+
+/** The most straight pieces one law becomes. */
+const LAW_PIECES = 1024;
+
+/** The `mechanism` of a returned object, validated and sampled, or `undefined` when there is none. */
+function mechanismOf(root: Record<string, unknown>, bodies: string[]): GraphMechanism | undefined {
+  if (!("mechanism" in root)) return undefined;
+  const declared = root.mechanism;
+  const form = 'mechanism: { lever: { turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] } } }';
+  if (declared instanceof Shape) {
+    throw new Error('a body cannot be named "mechanism": that key says how the bodies move (read_docs dsl, Mechanism); rename the body');
+  }
+  if (!isObject(declared)) throw new Error(`mechanism is ${describe(declared)}, not an object naming each moving body: ${form}`);
+  let drive: [number, number] = [0, 1];
+  const joints: GraphJoint[] = [];
+  const read: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(declared)) {
+    if (key === "drive") {
+      if (!Array.isArray(value) || value.length !== 2 || !value.every((v) => typeof v === "number" && Number.isFinite(v)) || !(value[0] < value[1])) {
+        throw new Error(`mechanism.drive is the drive's range, low to high, such as [0, 1] or [0, 28], not ${render(value)}`);
+      }
+      drive = value as [number, number];
+      continue;
+    }
+    if (DRIVE_SYNONYMS.includes(normalize(key))) throw new Error(`mechanism has no key "${key}"; the drive's range is drive: ${render(value)}`);
+    if (!bodies.includes(key)) {
+      throw new Error(`mechanism names a body "${key}" the returned object does not have; its bodies are ${list(bodies.map((n) => `"${n}"`))}`);
+    }
+    const joint = motionsThroughFrames(value, `mechanism.${key}`);
+    read[key] = joint;
+    joints.push(jointOf(key, joint, bodies));
+  }
+  if (joints.length === 0) throw new Error(`mechanism moves no body; name each one that moves and how: ${form}`);
+  return { drive, joints: joints.map((joint) => sampled(joint, read[joint.body] as Record<string, unknown>, drive)) };
+}
+
+/** One body's joint, its keys and shape checked; laws still as written until {@link sampled}. */
+function jointOf(body: string, value: unknown, bodies: string[]): GraphJoint {
+  const at = `mechanism.${body}`;
+  const turnForm = 'turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] }';
+  const slideForm = 'slides: { along: "x", mm: [0, 12] }';
+  if (!isObject(value) || value instanceof Shape) {
+    throw new Error(`${at} is ${describe(value)}, not a joint such as { ${turnForm} } or { on: "lift" }`);
+  }
+  const named = unknownKeys(value, JOINT_KEYS, (key, v) => {
+    const synonym = JOINT_SYNONYMS[normalize(key)];
+    return synonym === undefined ? undefined : spelled(synonym, v);
+  });
+  if (named) throw new Error(`${at} ${named}; a joint's keys are ${list(JOINT_KEYS)}`);
+  if (value.turns !== undefined && value.slides !== undefined) {
+    throw new Error(`${at} both turns and slides; a joint is one of them — carry a second motion on another body with on`);
+  }
+  if (value.on !== undefined && (typeof value.on !== "string" || !bodies.includes(value.on) || value.on === body)) {
+    throw new Error(`${at}.on names the body that carries this one, another of ${list(bodies.filter((n) => n !== body).map((n) => `"${n}"`))}, not ${render(value.on)}`);
+  }
+  if (value.turns === undefined && value.slides === undefined && value.on === undefined) {
+    throw new Error(`${at} says nothing about how it moves; give it ${turnForm}, ${slideForm}, or on: "<the body that carries it>"`);
+  }
+  const isNumbers = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every((x) => typeof x === "number" && Number.isFinite(x));
+  const isDirection = (v: unknown) => (typeof v === "string" && v.length > 0) || isNumbers(v, 3);
+  const isLaw = (v: unknown) => typeof v === "function" || isNumbers(v, 2);
+  const joint: GraphJoint = { body, ...(typeof value.on === "string" && { on: value.on }) };
+  if (value.turns !== undefined) {
+    const turn = value.turns;
+    if (!isObject(turn) || !isDirection(turn.about) || !isNumbers(turn.at, 3) || !isLaw(turn.degrees)) {
+      throw new Error(`${at}.turns is ${turnForm}: an axis, a point on it, and degrees as [from, to] or a function of the drive, not ${render(turn)}`);
+    }
+    joint.turns = { about: turn.about as PrintAxis, at: turn.at as [number, number, number] };
+  }
+  if (value.slides !== undefined) {
+    const slide = value.slides;
+    if (!isObject(slide) || !isDirection(slide.along) || !isLaw(slide.mm)) {
+      throw new Error(`${at}.slides is ${slideForm}: a direction, and mm as [from, to] or a function of the drive, not ${render(slide)}`);
+    }
+    joint.slides = { along: slide.along as PrintAxis };
+  }
+  return joint;
+}
+
+/** A joint with its law as knots: a range is two, a function as many as stay within {@link LAW_TOLERANCE} of it. */
+function sampled(joint: GraphJoint, written: Record<string, unknown>, drive: [number, number]): GraphJoint {
+  const motion = (written.turns ?? written.slides) as Record<string, unknown> | undefined;
+  if (motion === undefined) return joint;
+  const law = (motion.degrees ?? motion.mm) as Law;
+  const unit = written.turns !== undefined ? "degrees" : "mm";
+  const knots = knotsOf(law, drive, `mechanism.${joint.body}.${written.turns !== undefined ? "turns.degrees" : "slides.mm"}`, unit);
+  if (knots.every(([, v]) => v === knots[0][1])) {
+    throw new Error(
+      `mechanism.${joint.body} never moves: its law is ${knots[0][1]} ${unit} all along the drive; ` +
+        `a body that only rides another is { on: "<that body>" }, and one that stays still is left out of the mechanism`,
+    );
+  }
+  return { ...joint, knots };
+}
+
+/** A law as `[t, value]` knots over the drive, straight between them. */
+function knotsOf(law: Law, drive: [number, number], at: string, unit = "mm"): [number, number][] {
+  if (typeof law !== "function") return [[drive[0], law[0]], [drive[1], law[1]]];
+  const value = (t: number) => {
+    const v = law(t);
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      throw new Error(`${at} gave ${typeof v === "number" ? String(v) : render(v)} at drive ${t}; a law is a function of the drive that returns ${unit}, a finite number`);
+    }
+    return v;
+  };
+  const knots: [number, number][] = [];
+  const straight = (t0: number, v0: number, t1: number, v1: number, depth: number) => {
+    // Three points inside each piece, so a bump between two knots is not missed.
+    const inside = [0.25, 0.5, 0.75].map((f) => {
+      const t = t0 + (t1 - t0) * f;
+      return { t, off: Math.abs(value(t) - (v0 + (v1 - v0) * f)) };
+    });
+    if (depth < 20 && inside.some(({ off }) => off > LAW_TOLERANCE)) {
+      const tm = (t0 + t1) / 2;
+      const vm = value(tm);
+      straight(t0, v0, tm, vm, depth + 1);
+      straight(tm, vm, t1, v1, depth + 1);
+      return;
+    }
+    if (knots.length > LAW_PIECES) {
+      throw new Error(
+        `${at} needs more than ${LAW_PIECES} straight pieces to stay within ${LAW_TOLERANCE} ${unit} of the function; ` +
+          "smooth the law, or write it as [from, to] if it is a ratio",
+      );
+    }
+    knots.push([t1, v1]);
+  };
+  const start = 16;
+  let t0 = drive[0];
+  let v0 = value(t0);
+  knots.push([t0, v0]);
+  for (let i = 1; i <= start; i++) {
+    const t1 = drive[0] + ((drive[1] - drive[0]) * i) / start;
+    const v1 = value(t1);
+    straight(t0, v0, t1, v1, 0);
+    t0 = t1;
+    v0 = v1;
+  }
+  return knots;
+}
+
+/** The keys a check may carry, and the key an author might write for one. */
+const CHECK_KEYS = ["clear", "interferes", "touching", "turns", "slides", "moves", "pushes", "wall", "size", "holes", "feature", "standsOn", "bodies", "watertight", "sameInEvery", "clearOf", "catches", "atLeast", "deeperThan", "contactAtLeast", "gapAtLeast", "gapAtMost", "within", "ignore", "on", "inPlace", "why"];
+
+const CHECK_HEADS = CHECK_KEYS.slice(0, 15);
+
+const CHECK_SYNONYMS: Record<string, string> = {
+  turn: "turns",
+  rotate: "turns",
+  rotates: "turns",
+  swing: "turns",
+  swings: "turns",
+  hinge: "turns",
+  hinges: "turns",
+  slide: "slides",
+  translate: "slides",
+  translates: "slides",
+  moving: "moves",
+  during: "moves",
+  motion: "moves",
+  push: "pushes",
+  pushing: "pushes",
+  drives: "pushes",
+  contacts: "pushes",
+  tolerance: "within",
+  clears: "clearOf",
+  avoids: "clearOf",
+  against: "clearOf",
+  latches: "catches",
+  holds: "catches",
+  snaps: "catches",
+  depth: "deeperThan",
+  depthmm: "deeperThan",
+  deeper: "deeperThan",
+  bite: "deeperThan",
+  contact: "contactAtLeast",
+  contactmm2: "contactAtLeast",
+  clearance: "atLeast",
+  clearancemm: "atLeast",
+  gap: "atLeast",
+  min: "atLeast",
+  minimum: "atLeast",
+  atmost: "atLeast",
+  thickness: "wall",
+  thin: "wall",
+  wallthickness: "wall",
+  interfere: "interferes",
+  interference: "interferes",
+  overlap: "interferes",
+  overlaps: "interferes",
+  touch: "touching",
+  touches: "touching",
+  envelope: "size",
+  fits: "size",
+  dimensions: "size",
+  hole: "holes",
+  bore: "holes",
+  bores: "holes",
+  tag: "feature",
+  tagextent: "feature",
+  stands: "standsOn",
+  footprint: "standsOn",
+  bed: "standsOn",
+  reason: "why",
+  because: "why",
+  except: "ignore",
+  only: "on",
+  same: "sameInEvery",
+  sameineveryvariant: "sameInEvery",
+  invariant: "sameInEvery",
+};
+
+/**
+ * Why a check cannot be read, naming what to write instead, or `undefined`
+ * when it can. The shape only — which bodies exist is checked by `build`,
+ * and the numbers by the host (`Check::validate` in `parcad-core`).
+ */
+function checkShapeError(check: unknown, index: number): string | undefined {
+  const at = `check ${index + 1}`;
+  if (!isObject(check)) {
+    return `${at} is ${Array.isArray(check) ? "an array" : `a ${typeof check}`}, not an object such as { clear: ["top", "stacks"], atLeast: 0.2 }`;
+  }
+  const named = unknownKeys(check, CHECK_KEYS, (key, value) => {
+    const normal = key.replace(/[_\- ]/g, "").toLowerCase();
+    const own = CHECK_KEYS.find((known) => known.toLowerCase() === normal);
+    if (own !== undefined) return spelled(own, value);
+    const synonym = CHECK_SYNONYMS[normal];
+    return synonym === undefined ? undefined : spelled(synonym, value);
+  });
+  if (named) return `${at} ${named}. A check's keys are ${list(CHECK_KEYS)}.`;
+  const heads = CHECK_HEADS.filter((key) => check[key] !== undefined);
+  if (heads.length === 0) return `${at} names nothing to check; one of ${list(CHECK_HEADS)} says what it reads.`;
+  if (heads.length > 1) return `${at} carries ${list(heads)} at once; a check reads one thing, so write one check per key.`;
+  for (const key of ["clear", "interferes", "touching"]) {
+    const pair = check[key];
+    if (pair === undefined) continue;
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every((name) => typeof name === "string")) {
+      return `${at}: ${key} is a pair of body names, e.g. ${key}: ["top", "stacks"], not ${render(pair)}.`;
+    }
+  }
+  const motion = motionShapeError(check, at);
+  if (motion !== undefined) return motion;
+  if (check.moves !== undefined && check.moves !== "all" && !(Array.isArray(check.moves) && check.moves.length > 0 && check.moves.every((name) => typeof name === "string"))) {
+    return `${at}: moves is "all" or a list of the bodies to watch, e.g. moves: ["lever"], not ${render(check.moves)}.`;
+  }
+  if (check.pushes !== undefined) {
+    const pair = check.pushes;
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every((name) => typeof name === "string")) {
+      return `${at}: pushes is the pair of bodies in contact, the one that pushes first, e.g. pushes: ["lever", "slider"], not ${render(pair)}.`;
+    }
+    if (typeof check.within !== "number" || !(check.within >= 0)) {
+      return `${at}: a pushes check says how far the two may open apart or overlap: within: 0.15 (mm).`;
+    }
+  }
+  const same = check.sameInEvery;
+  if (same !== undefined && !(typeof same === "string" && same.trim()) && !(Array.isArray(same) && same.length > 0 && same.every((name) => typeof name === "string"))) {
+    return `${at}: sameInEvery is a body name or a list of them, e.g. sameInEvery: ["motor"], not ${render(same)}.`;
+  }
+  if (check.inPlace !== undefined && (same === undefined || check.inPlace !== true)) {
+    return `${at}: inPlace: true goes beside sameInEvery, for bodies that stand in the same place in every variant too.`;
+  }
+  return undefined;
+}
+
+/** Why a `turns` or `slides` check cannot be read, naming the shape to write. */
+function motionShapeError(check: Record<string, unknown>, at: string): string | undefined {
+  const turnForm = 'turns: { body: "lid", about: "x", at: [0, -28, 16.2], degrees: [0, -170] }';
+  const slideForm = 'slides: { body: "drawer", along: "y", mm: [0, 60] }';
+  const isNumbers = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every((x) => typeof x === "number" && Number.isFinite(x));
+  const isDirection = (v: unknown) => (typeof v === "string" && v.length > 0) || isNumbers(v, 3);
+  for (const [key, form, direction, range, unit] of [
+    ["turns", turnForm, "about", "degrees", "degrees"],
+    ["slides", slideForm, "along", "mm", "mm"],
+  ] as const) {
+    const motion = check[key];
+    if (motion === undefined) continue;
+    if (!isObject(motion)) return `${at}: ${key} is an object naming the body and its motion — ${form} — not ${render(motion)}.`;
+    const keys = key === "turns" ? ["body", "about", "at", "degrees"] : ["body", "along", "mm"];
+    const unknown = Object.keys(motion).filter((k) => !keys.includes(k));
+    if (unknown.length > 0) return `${at}: ${key} has no key ${list(unknown.map((k) => `"${k}"`))}; its keys are ${list(keys)} — ${form}.`;
+    if (typeof motion.body !== "string" || !motion.body.trim()) return `${at}: ${key}.body is the name of the body that moves, as the returned object names it — ${form}.`;
+    if (!isDirection(motion[direction])) return `${at}: ${key}.${direction} is an axis — "x", "-y", "+z" — or a direction [x, y, z], not ${render(motion[direction])}.`;
+    if (key === "turns" && !isNumbers(motion.at, 3)) return `${at}: turns.at is a point on the axis, [x, y, z] in mm — where the pin is — not ${render(motion.at)}.`;
+    if (!isNumbers(motion[range], 2)) return `${at}: ${key}.${range} is [from, to] in ${unit}, from the body as drawn at 0, not ${render(motion[range])}.`;
+  }
+  const clearOf = check.clearOf;
+  if (clearOf !== undefined && typeof clearOf !== "string" && !(Array.isArray(clearOf) && clearOf.every((n) => typeof n === "string"))) {
+    return `${at}: clearOf is a body name or a list of them, e.g. clearOf: ["base"], not ${render(clearOf)}.`;
+  }
+  if (check.catches !== undefined && typeof check.catches !== "string") {
+    return `${at}: catches is the name of the one body the moving one must bite into, e.g. catches: "base", not ${render(check.catches)}.`;
+  }
+  return undefined;
+}
+
+/** The bodies a `sameInEvery` check names. */
+function sameBodies(check: Record<string, unknown>): string[] {
+  const same = check.sameInEvery;
+  return typeof same === "string" ? [same] : Array.isArray(same) ? (same as string[]) : [];
+}
+
+/**
+ * `checks` less its `sameInEvery` ones, which no single build can judge: they
+ * go to the host beside the graph, with the variants they compare.
+ */
+function judgedInOneBuild(checks: Check[]): Check[] | undefined {
+  const across = checks.filter((check) => check.sameInEvery !== undefined);
+  if (across.length === 0) return checks;
+  if (!runState.declaredVariants) {
+    throw new Error(
+      `check ${checks.indexOf(across[0]) + 1}: sameInEvery compares the part's variants, and this part declares none; ` +
+        "declare them beside its parameters, partParams({ width: 80 }, { variants: { small: { width: 50 } } }), or leave the check out",
+    );
+  }
+  runState.declaredVariants.same_in_every = across.flatMap((check) =>
+    sameBodies(check as Record<string, unknown>).map((body) => ({ body, in_place: check.inPlace === true, ...(check.why !== undefined && { why: check.why }) })),
+  );
+  const rest = checks.filter((check) => check.sameInEvery === undefined);
+  return rest.length ? rest : undefined;
+}
+
+/** Every body name a check refers to, for `build` to hold against the bodies returned. */
+function bodiesNamedBy(check: Record<string, unknown>): string[] {
+  const names: string[] = [];
+  for (const key of ["clear", "interferes", "touching"]) {
+    const pair = check[key];
+    if (Array.isArray(pair)) names.push(...(pair as string[]));
+  }
+  for (const key of ["turns", "slides"]) {
+    const motion = check[key];
+    if (isObject(motion) && typeof motion.body === "string") names.push(motion.body);
+  }
+  if (typeof check.clearOf === "string") names.push(check.clearOf);
+  if (Array.isArray(check.clearOf)) names.push(...(check.clearOf as string[]));
+  if (typeof check.catches === "string") names.push(check.catches);
+  if (Array.isArray(check.pushes)) names.push(...(check.pushes as string[]));
+  if (Array.isArray(check.moves)) names.push(...(check.moves as string[]));
+  names.push(...sameBodies(check));
+  return names;
+}
+
+export { bodiesNamedBy, checkShapeError, judgedInOneBuild, mechanismOf };

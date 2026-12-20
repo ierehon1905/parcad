@@ -20,9 +20,10 @@
 
 use serde::Serialize;
 
-/// The authoring layer itself. Every name a script can call is in here, and so
-/// is the JSDoc that says what it means.
-const DSL_SOURCE: &str = include_str!("../../../app/src/dsl.ts");
+/// The authoring layer itself (`app/src/dsl.ts` plus every `app/src/dsl/*.ts`
+/// module, gathered by `build.rs`). Every name a script can call is in here,
+/// and so is the JSDoc that says what it means.
+const DSL_SOURCE: &str = crate::dsl_sources::DSL_DOC_SOURCE;
 
 /// A number the language states, `const NAME = 32;`, so a limit the host holds
 /// too is written once.

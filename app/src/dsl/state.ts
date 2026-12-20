@@ -1,0 +1,70 @@
+import { type Brief } from "./brief";
+import { type HoleAsked, type HoleCalibration, type RoundPrimitive, type SizedHole, type Sizing } from "./holes";
+import { type DeclaredVariants, type FontReader, type ImportFrame, type PartReader } from "./imports";
+import { type FileHost, type LoadedFile, NO_FILES } from "./modules";
+import { Typeface } from "./text";
+import { type SourceLocation } from "./types";
+
+interface RunState {
+  activeTreatmentSource: SourceLocation | undefined;
+  declaredBrief: Brief | undefined;
+  notes: { label: string; value: number | string | number[] }[];
+  notesChars: number;
+  notesDropped: number;
+  partReader: PartReader | undefined;
+  partApi: Record<string, unknown> | undefined;
+  fontReader: FontReader | undefined;
+  importRuns: number;
+  importing: ImportFrame[];
+  importCallStack: string | undefined;
+  topLevelDeclared: boolean;
+  askedVariant: string | undefined;
+  declaredVariants: DeclaredVariants | undefined;
+  fileHost: FileHost;
+  fileHeader: number | undefined | null;
+  loadedFiles: Map<string, LoadedFile>;
+  filesRunning: string[];
+  fileSources: Map<string, string>;
+  holesAsked: HoleAsked[];
+  holesAskedAt: Map<string, number>;
+  sizings: Map<string, Sizing>;
+  roundPrimitives: RoundPrimitive[];
+  briefHoles: HoleCalibration | undefined;
+  seededHoles: HoleCalibration | undefined;
+  tracingHoles: boolean;
+  builtHoles: SizedHole[];
+  builtIn: Typeface | undefined;
+}
+
+const runState: RunState = {
+  activeTreatmentSource: undefined,
+  declaredBrief: undefined,
+  notes: [],
+  notesChars: 0,
+  notesDropped: 0,
+  partReader: undefined,
+  partApi: undefined,
+  fontReader: undefined,
+  importRuns: 0,
+  importing: [],
+  importCallStack: undefined,
+  topLevelDeclared: false,
+  askedVariant: undefined,
+  declaredVariants: undefined,
+  fileHost: NO_FILES,
+  fileHeader: null,
+  loadedFiles: new Map<string, LoadedFile>(),
+  filesRunning: [],
+  fileSources: new Map<string, string>(),
+  holesAsked: [],
+  holesAskedAt: new Map<string, number>(),
+  sizings: new Map<string, Sizing>(),
+  roundPrimitives: [],
+  briefHoles: undefined,
+  seededHoles: undefined,
+  tracingHoles: false,
+  builtHoles: [],
+  builtIn: undefined,
+};
+
+export { runState };

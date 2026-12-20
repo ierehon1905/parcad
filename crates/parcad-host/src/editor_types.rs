@@ -38,21 +38,20 @@ const TYPES: &str = ".types";
 /// possible at all. A file without it belongs to the user and is left alone.
 const MARKER: &str = "// Written by parcad. Delete it and the next launch writes it again.";
 
-const DSL: &str = include_str!("../../../app/src/dsl.ts");
-const SELECTORS: &str = include_str!("../../../app/src/selectors.ts");
-const GLYPHS: &str = include_str!("../../../app/src/glyphs.ts");
-const SVG_FILE: &str = include_str!("../../../app/src/svg-file.ts");
-
 /// Put the declarations beside the parts, or say why not.
 pub fn ensure(root: &Path) -> Result<(), String> {
     let names = crate::script::surface()?.exports;
     let types = root.join(TYPES);
     std::fs::create_dir_all(&types).map_err(|e| format!("creating {}: {e}", types.display()))?;
 
-    put(&types.join("dsl.ts"), DSL)?;
-    put(&types.join("selectors.ts"), SELECTORS)?;
-    put(&types.join("glyphs.ts"), GLYPHS)?;
-    put(&types.join("svg-file.ts"), SVG_FILE)?;
+    for (rel, contents) in crate::dsl_sources::DSL_TYPE_FILES {
+        let dest = types.join(rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("creating {}: {e}", parent.display()))?;
+        }
+        put(&dest, contents)?;
+    }
     put(&types.join("parcad-globals.d.ts"), &globals(&names))?;
 
     let config = root.join("jsconfig.json");
