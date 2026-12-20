@@ -19,6 +19,9 @@ use parcad_occt::protocol::{DrawnCorner, FaceSummary, Overhang, ThicknessResult,
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
 
+mod drawn;
+use drawn::{corner_in_plan, in_object, InObject};
+
 /// Below this nothing prints: a 0.4 mm nozzle lays no wall under it, and a
 /// feather is always under it. A `failed` verdict, which the door refuses.
 pub const FLOOR_MM: f64 = 0.3;
@@ -28,9 +31,6 @@ pub const MINIMUM_MM: f64 = 0.8;
 /// The most of a drawn corner's point a slicer may leave off for the corner
 /// to be flagged rather than failed: past it the point lost is a feature.
 pub const CORNER_MAX_TIP_MM: f64 = 1.0;
-/// How far from the way up a drawn corner's edge may lean and still put the
-/// same point in every layer.
-const CORNER_UP_DEG: f64 = 1.0;
 /// The sweep the check runs at. Every feather and every wall between two
 /// faces that do not meet is found whatever the count; a thin pin across one
 /// curved face is found only where it is wider than the sample spacing, and
@@ -628,7 +628,7 @@ pub struct PrintFinding {
     /// The named body it is in, for a part in several.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
-    /// For `thin`: the wall's thickness, and `feather`, `wall`, `edge`, `corner` (a point an outline drew, which a slicer leaves off) or `thread` (a screw thread's own crest).
+    /// For `thin`: the wall's thickness, and `feather`, `wall`, `edge`, `corner` (a point an outline drew, which a slicer leaves off), `colour` (a colour running out against one printed with it) or `thread` (a screw thread's own crest).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thickness_mm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -934,27 +934,6 @@ impl PrintFinding {
         }
     }
 
-    /// A body's drawn corners in plan, as one line: how many, how much of a
-    /// point the slicer leaves off at most, and the sharpest of them.
-    fn corners(list: &[(&ThicknessSample, DrawnCorner)], snapshot: &EvaluationSnapshot) -> Self {
-        let (sharpest, _) = list.iter().min_by(|a, b| a.0.wedge_deg.unwrap_or(0.0).total_cmp(&b.0.wedge_deg.unwrap_or(0.0))).expect("one corner at least");
-        let most = list.iter().map(|(_, c)| c.tip_mm).fold(0.0, f64::max);
-        let mut finding = Self::thin(sharpest, snapshot);
-        let [a, b] = finding.between.clone().unwrap_or_default();
-        let at = finding.at.unwrap_or_default();
-        let body = sharpest.body.as_deref().map(|b| format!(" of body `{b}`")).unwrap_or_default();
-        let count = if list.len() == 1 { "a corner".to_string() } else { format!("{} corners", list.len()) };
-        finding.what = format!(
-            "{count}{body} drawn sharper than a nozzle lays: in every layer the slicer stops up to {} mm short of the point, the sharpest {}° where {a} meets {b} at [{}, {}, {}]",
-            round_mm(most),
-            sharpest.wedge_deg.map(|d| format!("{d:.1}")).unwrap_or_else(|| "?".into()),
-            at[0], at[1], at[2],
-        );
-        finding.fix = "nothing to change unless a point matters; round it in the outline to print it whole".into();
-        finding.thin_kind = Some("corner");
-        finding
-    }
-
     /// A screw thread's own tooth, whose crest is narrower than a nozzle lays.
     fn tooth(sample: &ThicknessSample, crest: ToothCrest, snapshot: &EvaluationSnapshot) -> Self {
         let mut finding = Self::thin(sample, snapshot);
@@ -1100,19 +1079,6 @@ fn not_printed(snapshot: &EvaluationSnapshot) -> Option<String> {
     ))
 }
 
-/// A feather, or a sliver at the point of a wedge, that is a corner one
-/// outline drew, standing the way the part prints, whose point a slicer
-/// leaves off by at most [`CORNER_MAX_TIP_MM`]:
-/// every layer has the same point and stops that far short of it, nothing
-/// comes loose and no two spaces join. A cut that grazed a feature joins
-/// faces of two makers and is never one (`DrawnCorner`).
-fn corner_in_plan(sample: &ThicknessSample, overhang: &[Overhang]) -> Option<DrawnCorner> {
-    let corner = sample.corner.filter(|c| sample.kind != ThinKind::Edge && c.tip_mm <= CORNER_MAX_TIP_MM)?;
-    let up = overhang.iter().find(|o| o.body == sample.body)?.up;
-    let along: f64 = (0..3).map(|i| corner.along[i] * up[i]).sum();
-    (along.abs() >= CORNER_UP_DEG.to_radians().cos()).then_some(corner)
-}
-
 /// What a thread's square end is told: the ends that are not.
 const THREAD_END_FIX: &str = "the thread is cut square here, so its tooth runs out to a knife edge: chamfer that end in the call that made it, threadedRod(size, length, { chamfer: \"top\" }), \"bottom\", or true for both; threadedHole(size, depth, { chamfer: true }) opens the mouth the same way. Where a later cut took the end off, finish the thread short of that cut";
 
@@ -1180,11 +1146,16 @@ pub fn judge(
     };
     let mut corners: Vec<(&ThicknessSample, DrawnCorner)> = Vec::new();
     let mut teeth: Vec<PrintFinding> = Vec::new();
+    let mut unlaid: Vec<&ThicknessSample> = Vec::new();
     for sample in result.thin_spots.iter().chain(result.min.iter()) {
         if sample.kind == ThinKind::Edge || sample.thickness_mm >= MINIMUM_MM || seen.contains(&sample.at) || !judged(sample) {
             continue;
         }
         seen.push(sample.at);
+        if let Some(in_object) = in_object(sample) {
+            unlaid.extend((in_object == InObject::Unlaid).then_some(sample));
+            continue;
+        }
         if let Some(corner) = corner_in_plan(sample, overhang).filter(|_| Holding::of(snapshot, sample.body.as_deref()).is_none()) {
             corners.push((sample, corner));
             continue;
@@ -1210,7 +1181,7 @@ pub fn judge(
             .min
             .as_ref()
             .filter(|m| {
-                m.kind != ThinKind::Edge && Holding::of(snapshot, m.body.as_deref()).is_none() && !outlines_first_layer(m, overhang) && corner_in_plan(m, overhang).is_none() && ToothCrest::of(m).is_none()
+                m.kind != ThinKind::Edge && m.beside.is_none() && Holding::of(snapshot, m.body.as_deref()).is_none() && !outlines_first_layer(m, overhang) && corner_in_plan(m, overhang).is_none() && ToothCrest::of(m).is_none()
             })
             .map(|m| PrintFinding::thin(m, snapshot))
     });
@@ -1226,6 +1197,7 @@ pub fn judge(
     // The thinnest is a wall when there is one, and the corners when they are all there is.
     let thinnest = thinnest.or_else(|| corner_lines.first().or(teeth.first()).cloned());
     flagged.extend(corner_lines);
+    flagged.extend((!unlaid.is_empty()).then(|| PrintFinding::unlaid(&unlaid, snapshot)));
     flagged.extend(teeth);
     // A part in pieces is read before anything about its walls: first in
     // each list.
@@ -1414,7 +1386,7 @@ mod tests {
     use super::*;
     use crate::FailedCheck;
 
-    fn sample(kind: ThinKind, thickness_mm: f64, tags: (&str, &str), body: Option<&str>) -> ThicknessSample {
+    pub(super) fn sample(kind: ThinKind, thickness_mm: f64, tags: (&str, &str), body: Option<&str>) -> ThicknessSample {
         ThicknessSample {
             thickness_mm,
             at: [thickness_mm, 2.0, 3.0],
@@ -1431,12 +1403,14 @@ mod tests {
             samples: 1,
             extent_mm: None,
             span: None,
+            seam: Vec::new(),
             corner: None,
             thread: None,
+            beside: None,
         }
     }
 
-    fn sweep_of(spots: Vec<ThicknessSample>) -> impl FnMut(f64, usize) -> Result<ThicknessResult, String> {
+    pub(super) fn sweep_of(spots: Vec<ThicknessSample>) -> impl FnMut(f64, usize) -> Result<ThicknessResult, String> {
         move |threshold, samples| {
             assert_eq!((threshold, samples), (MINIMUM_MM, SAMPLES));
             Ok(ThicknessResult {
@@ -1454,7 +1428,7 @@ mod tests {
         }
     }
 
-    fn snapshot() -> EvaluationSnapshot {
+    pub(super) fn snapshot() -> EvaluationSnapshot {
         let mut s = crate::checks::tests::snapshot(Vec::new());
         s.collisions = vec![Collision {
             cut: "grille".into(),
@@ -1776,7 +1750,7 @@ mod tests {
         .unwrap()
     }
 
-    fn as_drawn() -> Overhang {
+    pub(super) fn as_drawn() -> Overhang {
         Overhang {
             body: None,
             up: [0.0, 0.0, 1.0],

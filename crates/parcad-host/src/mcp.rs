@@ -1617,12 +1617,12 @@ impl Parcad {
             if built.variants.is_some() {
                 variants::remember(&doc, &evaluated);
             }
-            let door = service::Door::of(&evaluated);
+            let (door, alone) = service::Door::of(&evaluated).writing(&doc, request.body.as_deref(), Some(budget.kernel))?;
             // And so do the part's other variants': the project the file comes from is one part made in each.
             let swept = built.variants.clone().map(|declared| variants::sweep(&source, declared, &variants::Which::Every, within)).transpose()?;
             let passed = match &swept {
-                Some(swept) => swept.pass(request.allow_failing.as_deref(), "export_part")?,
-                None => door.pass(request.allow_failing.as_deref(), "export_part")?,
+                Some(swept) if !alone => swept.pass(request.allow_failing.as_deref(), "export_part")?,
+                _ => door.pass(request.allow_failing.as_deref(), "export_part")?,
             };
             // A file written over a failing verdict says so itself, wherever it is opened later.
             let note = passed.allow_failing.as_deref().and_then(|reason| service::written_over(&door.failing(), door.not_measured().as_deref(), reason));

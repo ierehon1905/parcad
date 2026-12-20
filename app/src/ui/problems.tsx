@@ -443,6 +443,7 @@ function FindingText({ finding: f, pieces, named, printed }: { finding: PrintFin
   switch (f.kind) {
     case "thin":
       if (f.thin_kind === "thread") return <>Thread crest narrower than a nozzle lays{where}</>;
+      if (f.thin_kind === "colour") return <>Colour runs out narrower than a nozzle lays, the one beside it fills in{where}</>;
       return (
         <>
           {f.thin_kind === "feather" ? "Feather edge" : "Thin wall"} <Strong>{fmt(f.thickness_mm ?? 0)}</Strong> mm

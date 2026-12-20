@@ -1,0 +1,74 @@
+{
+  "name": "edge-half-carried",
+  "script": "eval/scripts/edge-half-carried.js",
+  "why": "A seam is one reading of 0 mm for a whole edge, so one spot of it must not answer for the rest. This 50° edge is carried by the colour beside it for 7 of its 10 mm, past the middle, and stands in air above. It is asked all along and stays a defect, while the readings lower down are carried.",
+  "brep": {
+    "size": [
+      20.0,
+      20.0,
+      10.0
+    ],
+    "volume_mm3": 2939.892,
+    "area_mm2": 1763.127,
+    "triangles": 32,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 400.0,
+    "stands_on_patches": 1,
+    "watertight": false,
+    "faces": 14,
+    "edges": 60,
+    "curves": 30,
+    "tangent_curves": 0,
+    "requires": [
+      "printed-together"
+    ],
+    "named_bodies": {
+      "blade": {
+        "size": [
+          10.0,
+          9.326,
+          10.0
+        ],
+        "volume_mm3": 466.308,
+        "faces": 5,
+        "edges": 18,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "round": {
+        "size": [
+          20.0,
+          20.0,
+          7.0
+        ],
+        "volume_mm3": 2473.585,
+        "faces": 9,
+        "edges": 42,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "blade/round": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 154.473,
+        "contact_patches": 1
+      }
+    },
+    "perception": {
+      "thickness": {
+        "min_mm": 0.0,
+        "tolerance_mm": 0.01,
+        "threshold_mm": 0.8,
+        "kind": "feather",
+        "wedge_deg": 50.0,
+        "bare": 1
+      }
+    }
+  }
+}
