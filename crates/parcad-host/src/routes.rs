@@ -82,7 +82,7 @@ pub fn read_project(name: &str) -> Result<Value, String> {
 
 pub fn save_project(name: &str, request: SaveRequest) -> Result<Value, String> {
     // Failing to keep a version must not cost the person the save.
-    if let Err(e) = projects::keep_for_user(name, &request.script, &request.files, &request.removed) {
+    if let Err(e) = crate::versions::keep_for_user(name, &request.script, &request.files, &request.removed) {
         eprintln!("parcad: keeping the version before a save: {e}");
     }
     let path = projects::write(name, &request.script)?;

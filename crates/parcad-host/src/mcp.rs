@@ -1385,7 +1385,7 @@ impl Parcad {
             let written = if is_screen {
                 None
             } else {
-                let snapshot = projects::snapshot(&request.project, projects::By::Model)?;
+                let snapshot = crate::versions::snapshot(&request.project, crate::versions::By::Model)?;
                 let path = projects::write_file(&request.project, &source.file, source.edited())?;
                 Some((path, snapshot))
             };
@@ -1879,7 +1879,7 @@ impl Parcad {
                 Some(swept) => swept.pass(request.allow_failing.as_deref(), "save_project")?,
                 None => door.pass(request.allow_failing.as_deref(), "save_project")?,
             };
-            let snapshot = projects::snapshot(&request.name, projects::By::Model)?;
+            let snapshot = crate::versions::snapshot(&request.name, crate::versions::By::Model)?;
             let path = projects::write_file(&request.name, &file, &request.script)?;
             let (built, error) = match built {
                 Ok(_) => (true, None),
@@ -2066,7 +2066,7 @@ impl Parcad {
         Parameters(Args(request)): Parameters<Args<ProjectRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<SnapshotList>, ErrorData> {
         projects::read(&request.name).map_err(invalid)?;
-        let changes = crate::journal::changes(&request.name, projects::now_ms()).map_err(invalid)?;
+        let changes = crate::journal::changes(&request.name, crate::versions::now_ms()).map_err(invalid)?;
         Ok(rmcp::handler::server::wrapper::Json(SnapshotList {
             name: request.name,
             changes,
@@ -2083,8 +2083,8 @@ impl Parcad {
         &self,
         Parameters(Args(request)): Parameters<Args<RestoreRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<session::Told>, ErrorData> {
-        let script = projects::read_snapshot(&request.name, &request.id).map_err(invalid)?;
-        let files = projects::read_snapshot_files(&request.name, &request.id).map_err(invalid)?;
+        let script = crate::versions::read_snapshot(&request.name, &request.id).map_err(invalid)?;
+        let files = crate::versions::read_snapshot_files(&request.name, &request.id).map_err(invalid)?;
         if session::get().name.as_deref() != Some(request.name.as_str()) {
             session::open(&request.name, session::AGENT_ORIGIN).map_err(invalid)?;
         }
@@ -2670,7 +2670,7 @@ fn keep_screen(next: &str) {
     let on_screen = session::get();
     if let Some(name) = on_screen.name {
         if !on_screen.script.is_empty() && on_screen.script != next {
-            let _ = projects::keep_screen(&name, &on_screen.script, &on_screen.files);
+            let _ = crate::versions::keep_screen(&name, &on_screen.script, &on_screen.files);
         }
     }
 }
@@ -3157,7 +3157,7 @@ fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
     let outline = if several && whole { service::outline(&name, OUTLINE_CHARS)? } else { Vec::new() };
     let anchors = if whole { service::declared_anchors(&name)? } else { Vec::new() };
     let variants = if whole { service::declared_variants(&name)? } else { Vec::new() };
-    let last_change = if whole { crate::journal::last_change(&name, projects::now_ms()).unwrap_or_default() } else { None };
+    let last_change = if whole { crate::journal::last_change(&name, crate::versions::now_ms()).unwrap_or_default() } else { None };
     // The note, the name and the keys around the text take the rest.
     let room = READ_CHARS.saturating_sub(serde_json::to_string(&outline).map_or(0, |o| o.len()) + 800).max(2_000);
     let shown_file = (file != "part.js").then(|| file.clone());
@@ -4799,7 +4799,7 @@ mod tests {
                 })))));
                 assert!(refusal.contains("did not parse"), "{refusal}");
                 assert_eq!(projects::read("tray").unwrap(), "return box(1,1,1);");
-                assert!(projects::snapshots("tray").unwrap().is_empty(), "nothing was kept, because nothing was replaced");
+                assert!(crate::versions::snapshots("tray").unwrap().is_empty(), "nothing was kept, because nothing was replaced");
                 // The same through the screen: the revision does not move.
                 let before = session::push(Some("tray".into()), "return box(1,1,1);".into(), "tab-a".into(), None);
                 let refusal = refused(run(Parcad::new().edit_part(edit_request(serde_json::json!({
@@ -4831,7 +4831,7 @@ mod tests {
                 );
                 assert!(refusal.contains("read_project"), "{refusal}");
                 assert_eq!(projects::read("tray").unwrap(), "return box(1,1,1);");
-                assert!(projects::snapshots("tray").unwrap().is_empty());
+                assert!(crate::versions::snapshots("tray").unwrap().is_empty());
                 // A hash too short to mean anything is refused the same way.
                 let refusal = refused(run(Parcad::new().edit_part(edit_request(serde_json::json!({
                     "project": "tray", "expect_sha256": "95be",
@@ -5122,7 +5122,7 @@ mod tests {
                 assert!(measured["path"].as_str().unwrap().ends_with("part.js"));
                 assert!(measured.get("on_screen").is_none(), "not open on screen, so not put there");
                 assert_eq!(projects::read("block").unwrap(), "return box(10, 20, 40);");
-                let kept = projects::snapshots("block").unwrap();
+                let kept = crate::versions::snapshots("block").unwrap();
                 assert_eq!(kept.len(), 1);
                 assert_eq!(std::fs::read_to_string(&kept[0].path).unwrap(), "return box(10, 20, 30);");
                 assert_eq!(measured["snapshot"], kept[0].path);
@@ -5312,7 +5312,7 @@ mod tests {
                 assert_eq!(measured["on_screen"]["script_sha256"], measured["script_sha256"]);
                 assert!(measured.get("path").is_none());
                 assert_eq!(projects::read("block").unwrap(), "return box(10, 20, 30);", "the screen, not the file");
-                let kept = projects::snapshots("block").unwrap();
+                let kept = crate::versions::snapshots("block").unwrap();
                 assert_eq!(std::fs::read_to_string(&kept[0].path).unwrap(), "return box(10, 20, 30);");
                 // Editing the saved part while it is open, and unchanged on
                 // screen, puts the edit on screen too.

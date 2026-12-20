@@ -66,14 +66,6 @@ const BUNDLE: &str = "parcad";
 /// user's own files; losing one to a mis-click in a list is not recoverable,
 /// and a hidden folder they can rummage through is.
 const TRASH: &str = ".trash";
-/// Earlier scripts, kept before something replaced them: `.history/<path>/`,
-/// one file per version named by its Unix time in milliseconds. At the root
-/// rather than in the bundle so a loose `.js` has history too.
-const HISTORY: &str = ".history";
-/// The extension of the [`Stamp`] beside a version.
-const BY: &str = "by";
-/// Versions kept per project; the oldest go first.
-const HISTORY_KEPT: usize = 50;
 /// What has already been seeded, one name per line.
 ///
 /// A list rather than a flag: a parcad that ships a new part should still add
@@ -641,7 +633,7 @@ pub fn files(path: &str) -> Result<Vec<ProjectFile>, String> {
     Ok(found.into_iter().filter_map(|file| describe_file(file.clone(), &folder.join(&file))).collect())
 }
 
-fn collect_files(at: &Path, prefix: &str, depth: usize, into: &mut Vec<String>) {
+pub(crate) fn collect_files(at: &Path, prefix: &str, depth: usize, into: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(at) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
@@ -762,7 +754,7 @@ fn life_of(path: &str) -> Option<crate::people::PartLife> {
     });
     let saved = saved.max()?;
     let made = std::fs::metadata(located.root()).ok().and_then(|meta| seconds(meta.created().ok()?));
-    let oldest_kept = snapshots(path).ok().and_then(|kept| kept.last()?.id.parse::<u64>().ok()).map(|ms| ms / 1000);
+    let oldest_kept = crate::versions::snapshots(path).ok().and_then(|kept| kept.last()?.id.parse::<u64>().ok()).map(|ms| ms / 1000);
     let born = made.into_iter().chain(oldest_kept).min().unwrap_or(saved);
     Some(crate::people::PartLife::new(born.min(saved), saved))
 }
@@ -908,204 +900,6 @@ pub fn preview_path(path: &str) -> Option<String> {
         .in_bundle(PREVIEW)
         .filter(|file| file.is_file())
         .map(|file| file.to_string_lossy().to_string())
-}
-
-/// Why a version was kept: who was about to change the part, and when; or
-/// that it is what stood on screen unsaved, and was never the part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Stamp {
-    /// `None` for a screen never saved.
-    pub by: Option<By>,
-    /// Unix time in milliseconds.
-    pub at: u128,
-}
-
-impl Stamp {
-    fn text(self) -> String {
-        format!("{} {}", self.by.map_or("screen", By::word), self.at)
-    }
-
-    fn read(text: &str) -> Option<Stamp> {
-        let (word, at) = text.trim().split_once(' ')?;
-        let by = By::read(word);
-        (by.is_some() || word == "screen").then_some(())?;
-        Some(Stamp { by, at: at.parse().ok()? })
-    }
-}
-
-/// Who made a change.
-#[derive(serde::Serialize, Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum By {
-    /// A person, saving in a window.
-    User,
-    /// A model, through a tool.
-    Model,
-}
-
-impl By {
-    fn word(self) -> &'static str {
-        match self {
-            By::User => "user",
-            By::Model => "model",
-        }
-    }
-
-    fn read(word: &str) -> Option<By> {
-        [By::User, By::Model].into_iter().find(|by| by.word() == word)
-    }
-}
-
-/// One kept version of a project's script.
-#[derive(Debug, Clone)]
-pub struct Snapshot {
-    /// The id to restore it by: its Unix time in milliseconds.
-    pub id: String,
-    /// The file, which is plain JavaScript.
-    pub path: String,
-    /// `None` on one from before 0.0.65.
-    pub stamp: Option<Stamp>,
-}
-
-fn history_dir(path: &str) -> Result<PathBuf, String> {
-    safe(path)?;
-    Ok(dir().join(HISTORY).join(path))
-}
-
-/// Keep the project's script as it is on disk, before a save replaces it.
-/// `None` when there is nothing yet to keep.
-pub fn snapshot(path: &str, by: By) -> Result<Option<String>, String> {
-    match read(path) {
-        Ok(script) => keep(path, &script, &modules(path).unwrap_or_default(), Some(by)).map(Some),
-        Err(_) => Ok(None),
-    }
-}
-
-/// A window saves whenever the editor loses the caret, so a person's saves
-/// within this of their last kept version are one change.
-const ONE_SITTING_MS: u128 = 10 * 60 * 1000;
-
-/// Keep the project as it is on disk before a window saves `script`, the
-/// `files` beside it and the `removed` ones over it, unless that changes
-/// nothing or carries on the change the person is making.
-pub fn keep_for_user(path: &str, script: &str, files: &BTreeMap<String, String>, removed: &[String]) -> Result<(), String> {
-    let Ok(saved) = read(path) else { return Ok(()) };
-    let modules = modules(path)?;
-    let same = saved == script && files.iter().all(|(file, text)| modules.get(file) == Some(text)) && !removed.iter().any(|file| modules.contains_key(file));
-    if same {
-        return Ok(());
-    }
-    let carries_on = snapshots(path)?
-        .first()
-        .and_then(|newest| newest.stamp)
-        .is_some_and(|stamp| stamp.by == Some(By::User) && now_ms().saturating_sub(stamp.at) < ONE_SITTING_MS);
-    if !carries_on {
-        keep(path, &saved, &modules, Some(By::User))?;
-    }
-    Ok(())
-}
-
-/// Keep what stands on screen before an agent replaces it. Text that is the
-/// saved part's is kept as that, unstamped by anyone's change of it.
-pub fn keep_screen(path: &str, script: &str, files: &BTreeMap<String, String>) -> Result<String, String> {
-    keep(path, script, files, None)
-}
-
-pub fn now_ms() -> u128 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
-}
-
-/// Keep a script as a version of `path`, before `by` changes it, or as a
-/// screen never saved. A script identical to the newest version is not kept
-/// twice: nothing changed since, so whoever changes it now is who it is
-/// stamped with.
-fn keep(path: &str, script: &str, modules: &BTreeMap<String, String>, by: Option<By>) -> Result<String, String> {
-    let dir = history_dir(path)?;
-    let kept = snapshots(path)?;
-    if let Some(newest) = kept.first() {
-        let same_script = std::fs::read_to_string(snapshot_file(&dir, newest)).is_ok_and(|text| text == script);
-        if same_script && read_snapshot_files(path, &newest.id).is_ok_and(|kept| kept == *modules) {
-            if by.is_some() {
-                write_file_at(&dir.join(format!("{}.{BY}", newest.id)), &Stamp { by, at: now_ms() }.text())?;
-            }
-            return Ok(newest.path.clone());
-        }
-    }
-    create_dir(&dir)?;
-    let newest = kept
-        .first()
-        .and_then(|s| s.id.parse::<u128>().ok())
-        .unwrap_or(0);
-    let at = now_ms();
-    let id = at.max(newest + 1);
-    let file = dir.join(format!("{id}.js"));
-    for (name, text) in modules {
-        let at = dir.join(id.to_string()).join(name);
-        if let Some(parent) = at.parent() {
-            create_dir(parent)?;
-        }
-        write_file_at(&at, text)?;
-    }
-    write_file_at(&dir.join(format!("{id}.{BY}")), &Stamp { by, at }.text())?;
-    write_file_at(&file, script)?;
-    for old in kept.iter().skip(HISTORY_KEPT - 1) {
-        let _ = std::fs::remove_file(snapshot_file(&dir, old));
-        let _ = std::fs::remove_file(dir.join(format!("{}.{BY}", old.id)));
-        let _ = std::fs::remove_dir_all(dir.join(&old.id));
-    }
-    Ok(tenant::shown(&file))
-}
-
-/// The other files kept with a version, by path; empty for a project of one file.
-pub fn read_snapshot_files(path: &str, id: &str) -> Result<BTreeMap<String, String>, String> {
-    let folder = history_dir(path)?.join(id);
-    let mut found = Vec::new();
-    collect_files(&folder, "", 0, &mut found);
-    found
-        .into_iter()
-        .map(|file| {
-            std::fs::read_to_string(folder.join(&file))
-                .map(|text| (file.clone(), text))
-                .map_err(|e| format!("reading {file} of snapshot {id}: {e}"))
-        })
-        .collect()
-}
-
-/// Where a kept version is on disk; its `path` is the shown one.
-fn snapshot_file(history: &Path, snapshot: &Snapshot) -> PathBuf {
-    history.join(format!("{}.js", snapshot.id))
-}
-
-/// Every kept version of a project, newest first.
-pub fn snapshots(path: &str) -> Result<Vec<Snapshot>, String> {
-    let dir = history_dir(path)?;
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Ok(Vec::new());
-    };
-    let mut out: Vec<(u128, Snapshot)> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let file = entry.path();
-            let id = file.file_name()?.to_str()?.strip_suffix(".js")?.to_string();
-            let order = id.parse::<u128>().ok()?;
-            let stamp = std::fs::read_to_string(dir.join(format!("{id}.{BY}"))).ok().and_then(|text| Stamp::read(&text));
-            Some((order, Snapshot { id, path: tenant::shown(&file), stamp }))
-        })
-        .collect();
-    out.sort_by(|a, b| b.0.cmp(&a.0));
-    Ok(out.into_iter().map(|(_, s)| s).collect())
-}
-
-/// One kept version's script.
-pub fn read_snapshot(path: &str, id: &str) -> Result<String, String> {
-    let found = snapshots(path)?
-        .into_iter()
-        .find(|s| s.id == id)
-        .ok_or_else(|| {
-            format!("{path:?} has no snapshot {id:?}; list_snapshots gives the ids that exist")
-        })?;
-    std::fs::read_to_string(snapshot_file(&history_dir(path)?, &found))
-        .map_err(|e| format!("reading {}: {e}", found.path))
 }
 
 pub fn preview(path: &str) -> Result<Vec<u8>, String> {
@@ -1255,25 +1049,8 @@ pub fn remove(path: &str) -> Result<String, String> {
         .map_err(|e| format!("moving {} to the trash: {e}", tenant::shown(&source)))?;
     // A hosted trash entry expires counting from now, not from the part's last use.
     crate::storage::touch(&target);
-    trash_history(path, &target);
+    crate::versions::to_trash(path, &target);
     Ok(tenant::shown(&target))
-}
-
-/// The versions of a removed part go with it, beside it in the trash: left
-/// behind, they would be the past of the next part given its name. Best effort,
-/// since the part itself is already there.
-fn trash_history(path: &str, removed: &Path) {
-    let Ok(history) = history_dir(path) else { return };
-    if !history.is_dir() {
-        return;
-    }
-    let mut beside = removed.as_os_str().to_owned();
-    beside.push(HISTORY);
-    let beside = PathBuf::from(beside);
-    match std::fs::rename(&history, &beside) {
-        Ok(()) => crate::storage::touch(&beside),
-        Err(e) => eprintln!("parcad: moving the versions of {path:?} to the trash: {e}"),
-    }
 }
 
 /// Turn a loose `.js` into a project folder, keeping the script byte for byte.
@@ -1335,11 +1112,11 @@ fn seed_readme(stem: &str, script: &str) -> String {
     out
 }
 
-fn create_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn create_dir(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| format!("creating {}: {e}", tenant::shown(path)))
 }
 
-fn write_file_at(path: &Path, contents: &str) -> Result<(), String> {
+pub(crate) fn write_file_at(path: &Path, contents: &str) -> Result<(), String> {
     crate::storage::room_for(path, contents.len() as u64)?;
     std::fs::write(path, contents).map_err(|e| format!("writing {}: {e}", tenant::shown(path)))
 }
@@ -1352,7 +1129,7 @@ fn write_file_at(path: &Path, contents: &str) -> Result<(), String> {
 /// Rejecting separators, dots and extensions outright is checkable in one
 /// place; sanitising toward a valid name would be a guess about what the caller
 /// meant, and a guess is what a traversal bug is made of.
-fn safe(path: &str) -> Result<PathBuf, String> {
+pub(crate) fn safe(path: &str) -> Result<PathBuf, String> {
     let bad = |why: &str| {
         Err(format!(
             "{path:?} is not a project path ({why}). A path is one or more plain names \
@@ -1588,6 +1365,7 @@ fn seed_dir(resources: Option<PathBuf>) -> Option<PathBuf> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::versions::{read_snapshot, read_snapshot_files, snapshot, snapshots, By};
 
     /// Every test here works in a folder of its own, as a tenant of its own:
     /// nothing is shared across the process, so nothing is locked.

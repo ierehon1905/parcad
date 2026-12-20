@@ -2906,7 +2906,9 @@ own change was in the history only when a model's had come after it.
 in, when, and whether the user or a model made it (`journal.rs`, read off the
 kept versions). `read_project` carries the newest as `last_change`, and
 `version` reads the part before any of them. A window's save keeps a version
-too, a sitting's saves as one change.
+too: a person's saves are one change until they pause for ten minutes, or an
+hour is up. Of the fifty versions the newest 25 stay whole, then one a day and
+one a week, so a busy evening does not push out last month (`versions.rs`).
 
 Measured 2026-12-20, four trials each of Haiku 5.5 and Sonnet 5.5, 8000
 tokens of thinking, a host of its own per trial:
@@ -2914,11 +2916,12 @@ tokens of thinking, a host of its own per trial:
 | asked | before | after |
 |---|---|---|
 | what changed, the board no longer fits (`what-changed-in-the-pocket`) | Haiku 0/4, all "unknown"; Sonnet 4/4, each by putting the old part on the screen | 8/8, nothing restored |
+| the same, with three changes made after it | not run | 8/8, nothing restored |
 | put the pocket back, leave the rest (`put-the-pocket-back`) | 8/8 in 6 to 9 calls, the old part on the screen every time | 8/8 in 3 to 5, nothing restored |
 | an edit, with the script from before the user's own change in the chat | 8/8 kept the user's change | 4/4 |
 
 The last row is what the journal does not help with: both models read the
 part again before editing it.
 
-**Not measured:** a history of many changes, a question about a change further
-back than the newest, and ChatGPT.
+**Not measured:** a history of dozens of changes, an old one thinned to a
+change a day, and ChatGPT.

@@ -46,3 +46,4 @@ pub mod stats;
 pub mod storage;
 pub mod tenant;
 pub mod variants;
+pub mod versions;
