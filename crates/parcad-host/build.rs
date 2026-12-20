@@ -65,7 +65,7 @@ fn bundle_dsl() {
 
     let mut type_files: Vec<String> = vec!["dsl.ts".to_string()];
     type_files.extend(dsl_submodules.iter().cloned());
-    for file in ["selectors.ts", "glyphs.ts", "svg-file.ts"] {
+    for file in ["selectors.ts", "glyphs.ts", "svg-file.ts", "svg-regions.ts"] {
         type_files.push(file.to_string());
     }
     for rel in &type_files {

@@ -694,33 +694,30 @@ read a 3MF's colours and objects").
 in `dsl.ts` over `app/src/svg-file.ts`: paths, rectangles, circles, ellipses,
 polygons, groups, `transform`, `fill`, `fill-rule`, `<style>` class and
 element rules, `currentColor`; a body per colour where it shows, later
-shapes cut from earlier ones of another colour, each wearing its colour and
-centred on the viewBox. A clip to the whole frame (every Figma export) is
+shapes over earlier ones, each wearing its colour and centred on the viewBox. A clip to the whole frame (every Figma export) is
 passed over; text, clones, images, gradients, strokes and other clips are
 refused naming the editor's fix. Held by `eval/cases/svg-colour-layers.json`
 (a stretched circle, a mirrored polygon, a class colour, each volume in
 closed form) and `app/src/svg.test.ts`. Left: an SVG file beside part.js
-(the text is pasted into the script today), and the cost of hundreds of
-traced paths.
+(the text is pasted into the script today).
 
-**Real drawings, 2026-12-20.** On 17 flat bird emojis (Fluent, Twemoji; 98
-colour layers at 78 mm) the first version built 62 layers. It cut a colour by
-every later shape whose box overlapped, and the kernel refuses a cut that
-takes nothing. `svgCovering` now asks the outlines whether a later shape
-covers none, part or all of an earlier one, and cutters stand taller than the
-layer, whose ends in one plane lost cuts and left meshes open: 83 layers
-build, each within 5 % of its colour's pixels in a render, the difference
-being the smoothed edge. Asking costs 0.2 s for a 30-shape peacock in the
-sandbox and 1.5 s for 200 shapes. Held by `eval/cases/svg-shapes-apart.json`. The 15
-that still fail, in eleven of the 17 birds:
-- seven meshes left open by a few edges and five cuts read as taking all of the
-  material or none, where two colours share an outline drawn twice with
-  coordinates rounded to a hundredth, so the copies weave across each other;
-- three outlines refused because a curve leaves a corner straight back along
-  the edge before it, a slit of no width that an SVG viewer paints as nothing.
-Merging the cutters first (81) or cutting one at a time (73) built fewer. The
-way past the first kind is to settle the regions in the plane, so that two
-colours share one outline, before anything is extruded.
+**Real drawings, 2026-12-20.** The first version built 3 of 17 flat bird
+emojis whole (Fluent, Twemoji, 78 mm wide); all 17 build now, and
+so do 660 more emojis taken at random from the same two sets, each colour's
+area within 2 % of its painted pixels and no two colours interfering. 260 of
+the 660 were used to find the faults; of the other 400, two failed when first
+tried and were fixed. The birds also build 20 and 200 mm wide. Reading a
+30-shape peacock takes 0.4 s in the sandbox and 200 shapes 2.8 s.
+The drawing is settled in the plane before anything is extruded, so no colour
+is cut from another: docs/GOTCHAS.md, "A drawing is settled first". Held
+by `eval/cases/svg-outlines-that-touch.json`, `svg-shapes-apart.json` and
+`app/src/svg-regions.test.ts`, which paints random drawings on a coarse grid.
+
+**Left:** one ring that sits exactly in its hole was measured as interfering,
+130 mm³ shared, with both bodies built right (a Fluent peacock redrawn with
+round eyes, 200 mm wide, `#00d26a` and `#fff478`; one drawing of 717 builds).
+The fault is in the pair measurement (`fit_measured` in `backend.rs`), where
+the kernel's common solid took the ring for part of the plate.
 
 ### Holes sized for the printer (2026-12-15, landed)
 

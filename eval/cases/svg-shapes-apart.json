@@ -8,17 +8,17 @@
       31.0,
       1.0
     ],
-    "volume_mm3": 624.031,
-    "area_mm2": 1455.363,
-    "triangles": 1168,
+    "volume_mm3": 623.919,
+    "area_mm2": 1453.527,
+    "triangles": 1176,
     "bodies": 4,
     "voids": 0,
-    "stands_on_mm2": 623.643,
+    "stands_on_mm2": 623.527,
     "stands_on_patches": 4,
     "watertight": false,
-    "faces": 27,
-    "edges": 102,
-    "curves": 37,
+    "faces": 35,
+    "edges": 150,
+    "curves": 61,
     "tangent_curves": 6,
     "requires": [
       "printed-together",
@@ -53,13 +53,13 @@
       },
       "#ffa500": {
         "size": [
-          15.0,
+          14.582,
           6.0,
           1.0
         ],
-        "volume_mm3": 72.0,
-        "faces": 6,
-        "edges": 24,
+        "volume_mm3": 71.962,
+        "faces": 10,
+        "edges": 48,
         "watertight": true,
         "pieces": 1,
         "voids": 0
@@ -70,9 +70,9 @@
           6.0,
           1.0
         ],
-        "volume_mm3": 112.274,
-        "faces": 8,
-        "edges": 36,
+        "volume_mm3": 112.201,
+        "faces": 12,
+        "edges": 60,
         "watertight": true,
         "pieces": 1,
         "voids": 0
@@ -119,7 +119,7 @@
       },
       "#ff0000/#ffff00": {
         "verdict": "clear",
-        "clearance_mm": 7.591,
+        "clearance_mm": 7.586,
         "interference_mm3": 0.0
       },
       "#ff0000/#ffffff": {
@@ -131,12 +131,12 @@
         "verdict": "touching",
         "clearance_mm": 0.0,
         "interference_mm3": 0.0,
-        "contact_mm2": 9.425,
+        "contact_mm2": 8.598,
         "contact_patches": 1
       },
       "#ffa500/#ffffff": {
         "verdict": "clear",
-        "clearance_mm": 20.907,
+        "clearance_mm": 21.22,
         "interference_mm3": 0.0
       },
       "#ffff00/#ffffff": {

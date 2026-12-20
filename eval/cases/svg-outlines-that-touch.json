@@ -1,0 +1,236 @@
+{
+  "name": "svg-outlines-that-touch",
+  "script": "eval/scripts/svg-outlines-that-touch.js",
+  "why": "svg() settles the drawing in the plane before anything is extruded. Until 2026-12-20 each colour was cut by the shapes over it, and the kernel lost the cut wherever one outline lay on another: a beak ending on a circle's rim, a border drawn twice microns apart. A colour touching itself at a point, and a tip of no angle, were refused. 11 of 17 bird drawings failed on one of the three. Each volume is an area in closed form, written in the script.",
+  "brep": {
+    "size": [
+      65.29,
+      34.004,
+      1.0
+    ],
+    "volume_mm3": 801.468,
+    "area_mm2": 1978.006,
+    "triangles": 888,
+    "bodies": 5,
+    "voids": 0,
+    "stands_on_mm2": 801.519,
+    "stands_on_patches": 5,
+    "watertight": false,
+    "faces": 55,
+    "edges": 234,
+    "curves": 114,
+    "tangent_curves": 3,
+    "requires": [
+      "printed-together",
+      "section-curves"
+    ],
+    "named_bodies": {
+      "#0000ff": {
+        "size": [
+          10.0,
+          10.0,
+          1.0
+        ],
+        "volume_mm3": 76.93,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#008000": {
+        "size": [
+          9.29,
+          9.29,
+          1.0
+        ],
+        "volume_mm3": 21.448,
+        "faces": 7,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#222222": {
+        "size": [
+          10.0,
+          6.0,
+          1.0
+        ],
+        "volume_mm3": 29.951,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#ee82ee": {
+        "size": [
+          10.863,
+          10.004,
+          1.0
+        ],
+        "volume_mm3": 100.027,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#ff0000": {
+        "size": [
+          20.0,
+          10.0,
+          1.0
+        ],
+        "volume_mm3": 100.0,
+        "faces": 12,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 2,
+        "voids": 0
+      },
+      "#ffa500": {
+        "size": [
+          10.862,
+          10.0,
+          1.0
+        ],
+        "volume_mm3": 99.993,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#ffd700": {
+        "size": [
+          24.0,
+          20.0,
+          1.0
+        ],
+        "volume_mm3": 373.119,
+        "faces": 12,
+        "edges": 60,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "#0000ff/#008000": {
+        "verdict": "clear",
+        "clearance_mm": 39.006,
+        "interference_mm3": 0.0
+      },
+      "#0000ff/#222222": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 4.472,
+        "contact_patches": 1
+      },
+      "#0000ff/#ee82ee": {
+        "verdict": "clear",
+        "clearance_mm": 9.0,
+        "interference_mm3": 0.0
+      },
+      "#0000ff/#ff0000": {
+        "verdict": "clear",
+        "clearance_mm": 13.0,
+        "interference_mm3": 0.0
+      },
+      "#0000ff/#ffa500": {
+        "verdict": "clear",
+        "clearance_mm": 9.22,
+        "interference_mm3": 0.0
+      },
+      "#008000/#ee82ee": {
+        "verdict": "clear",
+        "clearance_mm": 38.89,
+        "interference_mm3": 0.0
+      },
+      "#008000/#ffa500": {
+        "verdict": "clear",
+        "clearance_mm": 48.043,
+        "interference_mm3": 0.0
+      },
+      "#222222/#008000": {
+        "verdict": "clear",
+        "clearance_mm": 44.369,
+        "interference_mm3": 0.0
+      },
+      "#222222/#ee82ee": {
+        "verdict": "clear",
+        "clearance_mm": 8.763,
+        "interference_mm3": 0.0
+      },
+      "#222222/#ff0000": {
+        "verdict": "clear",
+        "clearance_mm": 18.682,
+        "interference_mm3": 0.0
+      },
+      "#222222/#ffa500": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "#ff0000/#008000": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "#ff0000/#ee82ee": {
+        "verdict": "clear",
+        "clearance_mm": 17.205,
+        "interference_mm3": 0.0
+      },
+      "#ff0000/#ffa500": {
+        "verdict": "clear",
+        "clearance_mm": 24.411,
+        "interference_mm3": 0.0
+      },
+      "#ffa500/#ee82ee": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 10.73,
+        "contact_patches": 1
+      },
+      "#ffd700/#0000ff": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 26.776,
+        "contact_patches": 1
+      },
+      "#ffd700/#008000": {
+        "verdict": "clear",
+        "clearance_mm": 32.0,
+        "interference_mm3": 0.0
+      },
+      "#ffd700/#222222": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 22.759,
+        "contact_patches": 1
+      },
+      "#ffd700/#ee82ee": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "#ffd700/#ff0000": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "#ffd700/#ffa500": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      }
+    }
+  }
+}

@@ -19,6 +19,7 @@ import dslSource from "../dsl.ts?raw";
 import selectorsSource from "../selectors.ts?raw";
 import glyphsSource from "../glyphs.ts?raw";
 import svgFileSource from "../svg-file.ts?raw";
+import svgRegionsSource from "../svg-regions.ts?raw";
 import { createAnalyzer } from "./analyzer";
 import type { Reply, Request } from "./protocol";
 
@@ -63,6 +64,7 @@ const analyzer = createAnalyzer({
     "/selectors.ts": selectorsSource,
     "/glyphs.ts": glyphsSource,
     "/svg-file.ts": svgFileSource,
+    "/svg-regions.ts": svgRegionsSource,
   },
   // The same list `engine.ts` binds as parameters, read from the same module,
   // so a name cannot be offered here and missing there.

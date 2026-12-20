@@ -149,6 +149,8 @@ struct Search {
     eps: f64,
     /// Splits left before the search gives the question up to the kernel.
     budget: usize,
+    /// Where the two pieces in hand are joined.
+    corners: Vec<P2>,
 }
 
 /// Which ends of a pair of pieces are one corner: `a`'s end and `b`'s start,
@@ -175,6 +177,11 @@ impl Search {
     /// that grows as the angle shrinks. So neighbours are held to exact hull
     /// overlap and the sub-pair holding the corner is never a contact; what is
     /// left to find is a fold, where they overlap away from the corner.
+    ///
+    /// A curve whose control lies on its end sets off so slowly that, halved
+    /// this far, the sub-piece after the corner's starts where the corner is
+    /// to the last bit. So a contact within the resolution of a shared corner
+    /// is that corner, whichever sub-pair it is found in.
     fn meet(&mut self, a: &Shape, b: &Shape, joints: Joints, neighbours: bool, depth: usize) -> Option<P2> {
         if self.budget == 0 {
             return None;
@@ -190,7 +197,11 @@ impl Search {
             if joints.any() || (neighbours && !small) {
                 return None;
             }
-            return Some(lerp(pa[0], pb[0], 0.5));
+            let near = lerp(pa[0], pb[0], 0.5);
+            if neighbours && self.corners.iter().any(|corner| dist(*corner, near) <= 2.0 * self.eps) {
+                return None;
+            }
+            return Some(near);
         }
         let (a0, a1) = a.split();
         let (b0, b1) = b.split();
@@ -213,6 +224,7 @@ impl Search {
             return None;
         }
         let (a0, a1) = a.split();
+        self.corners = vec![a1.hull()[0]];
         self.meet(&a0, &a1, Joints { ab: true, ba: false }, true, depth + 1)
             .or_else(|| self.meet_itself(&a0, depth + 1))
             .or_else(|| self.meet_itself(&a1, depth + 1))
@@ -308,7 +320,7 @@ pub fn chain_crossing(segments: &[Segment], closed: bool) -> Option<Crossing> {
         .fold(0.0f64, |acc, p| acc.max(p[0].abs()).max(p[1].abs()))
         .max(1.0);
     let eps = RESOLUTION_MM.max(1e-9 * scale);
-    let mut search = Search { eps, budget: 200_000 };
+    let mut search = Search { eps, budget: 200_000, corners: Vec::new() };
     let ends: Vec<(P2, P2)> = pieces
         .iter()
         .map(|p| {
@@ -328,6 +340,9 @@ pub fn chain_crossing(segments: &[Segment], closed: bool) -> Option<Crossing> {
                 ab: j == i + 1 && dist(ends[i].1, ends[j].0) <= eps,
                 ba: closed && i == 0 && j == m - 1 && dist(ends[j].1, ends[i].0) <= eps,
             };
+            search.corners.clear();
+            search.corners.extend(joints.ab.then_some(ends[j].0));
+            search.corners.extend(joints.ba.then_some(ends[i].0));
             if let Some(near) = search.meet(&pieces[i].shape, &pieces[j].shape, joints, joints.any(), 0) {
                 return Some(Crossing { first: pieces[i].owner, second: pieces[j].owner, near });
             }
@@ -456,6 +471,14 @@ mod tests {
         // A half circle leaving [20, 10] straight down the edge it arrived on
         // curves away at once: a cusp, which touches only at the corner.
         assert_eq!(refusal("[[0, -10], [20, -10], [20, 10], { \"through\": [10, 0] }, [0, 10]]"), None);
+    }
+
+    #[test]
+    fn a_curve_whose_control_lies_on_the_corner_it_leaves_smoothly_is_not_a_crossing() {
+        // The rounded corner of a drawn flag: at these coordinates the halved curve starts again on the corner, to the last bit.
+        let edge = "[6.5, -28.166666666666664], [6.5, -10.833333333333332]";
+        let round = "{\"bezier\": [[6.5, -10.833333333333332], [6.5, -10.577767197709212]]}, [6.4122274111175, -10.242180104225973]";
+        assert_eq!(refusal(&format!("[{edge}, {round}, [2, -10], [2, -28]]")), None);
     }
 
     #[test]

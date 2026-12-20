@@ -785,6 +785,9 @@ pub struct ReadRequest {
     /// An exported name, like `mkSlab`: its declaration's lines.
     #[serde(default)]
     pub symbol: Option<String>,
+    /// A `before` from list_snapshots.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -808,7 +811,7 @@ pub struct SetScriptRequest {
 pub struct RestoreRequest {
     /// The project path, as `list_projects` gives it.
     pub name: String,
-    /// The snapshot's `id`, from `list_snapshots`.
+    /// A `before` from list_snapshots.
     pub id: String,
     /// How long to wait for a window to show it, as in `set_script`.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
@@ -939,8 +942,8 @@ impl<T> Sourced<T> {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct SnapshotList {
     name: String,
-    /// Newest first. Each is a plain `.js` file at `path`.
-    snapshots: Vec<projects::Snapshot>,
+    /// Newest first.
+    changes: Vec<crate::journal::Change>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1201,6 +1204,9 @@ pub struct Project {
     /// evaluate_part's `variant` takes by name. Only names written out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     variants: Vec<String>,
+    /// What changed last; list_snapshots has the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_change: Option<crate::journal::Change>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -1379,7 +1385,7 @@ impl Parcad {
             let written = if is_screen {
                 None
             } else {
-                let snapshot = projects::snapshot(&request.project)?;
+                let snapshot = projects::snapshot(&request.project, projects::By::Model)?;
                 let path = projects::write_file(&request.project, &source.file, source.edited())?;
                 Some((path, snapshot))
             };
@@ -1831,7 +1837,7 @@ impl Parcad {
     #[tool(
         name = "read_project",
         annotations(title = "Read a project", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Return the DSL source of one project, its part.js, by the path list_projects gives. The seeded parts are worth reading before writing your own: the eval corpus measures the same files, so they always run.\n\nA project in several files (part.js doing `import { f } from \"./lib.js\"`) also gets an `outline`: each file, its imports, and each module's exports as `signature :line`. `file`, `lines` and `symbol` read one file, numbered lines of one, or one export; a file too long for one reply returns its first lines and a `note`. `anchors` lists the frames a part names for an importer, `usb :14`, read as `importPart(name).anchor(\"usb\")`; `variants` the ones it is made in, `small :12`, for evaluate_part's `variant`."
+        description = "Return the DSL source of one project, its part.js, by the path list_projects gives. The seeded parts are worth reading before writing your own: the eval corpus measures the same files, so they always run.\n\nA project in several files (part.js doing `import { f } from \"./lib.js\"`) also gets an `outline`: each file, its imports, and each module's exports as `signature :line`. `file`, `lines` and `symbol` read one file, numbered lines of one, or one export; a file too long for one reply returns its first lines and a `note`. `anchors` lists the frames a part names for an importer, `usb :14`, read as `importPart(name).anchor(\"usb\")`; `variants` the ones it is made in, `small :12`, for evaluate_part's `variant`. `last_change`: what changed last, and by whom."
     )]
     async fn read_project(
         &self,
@@ -1873,7 +1879,7 @@ impl Parcad {
                 Some(swept) => swept.pass(request.allow_failing.as_deref(), "save_project")?,
                 None => door.pass(request.allow_failing.as_deref(), "save_project")?,
             };
-            let snapshot = projects::snapshot(&request.name)?;
+            let snapshot = projects::snapshot(&request.name, projects::By::Model)?;
             let path = projects::write_file(&request.name, &file, &request.script)?;
             let (built, error) = match built {
                 Ok(_) => (true, None),
@@ -2052,17 +2058,18 @@ impl Parcad {
     /// The versions kept before each replace.
     #[tool(
         name = "list_snapshots",
-        annotations(title = "List a project's earlier versions", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "List the earlier versions of a project's script that parcad kept, newest first: one is kept automatically before save_project overwrites part.js, and one before set_script replaces the script on screen — including text the user typed and never saved. Each has an `id`, the `path` of a plain .js file, its size and its first line. Use restore_snapshot to put one back on screen; the 50 newest are kept per project."
+        annotations(title = "What changed in a part", read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        description = "What changed in a saved part, newest first: the lines each change took out and put in, when, and whether `user` or `model` made it. Use it when a part stopped fitting or should go back. read_project's `version` takes a change's `before` to read the part as it was."
     )]
     async fn list_snapshots(
         &self,
         Parameters(Args(request)): Parameters<Args<ProjectRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<SnapshotList>, ErrorData> {
-        let snapshots = projects::snapshots(&request.name).map_err(invalid)?;
+        projects::read(&request.name).map_err(invalid)?;
+        let changes = crate::journal::changes(&request.name, projects::now_ms()).map_err(invalid)?;
         Ok(rmcp::handler::server::wrapper::Json(SnapshotList {
             name: request.name,
-            snapshots,
+            changes,
         }))
     }
 
@@ -2663,7 +2670,7 @@ fn keep_screen(next: &str) {
     let on_screen = session::get();
     if let Some(name) = on_screen.name {
         if !on_screen.script.is_empty() && on_screen.script != next {
-            let _ = projects::keep(&name, &on_screen.script, &on_screen.files);
+            let _ = projects::keep_screen(&name, &on_screen.script, &on_screen.files);
         }
     }
 }
@@ -3122,7 +3129,14 @@ const OUTLINE_CHARS: usize = 3_500;
 /// for a project in several files the outline that says what else is there.
 fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
     let name = request.name;
-    let files = projects::files(&name)?;
+    let earlier = request.version.as_deref().map(|id| crate::journal::version(&name, id)).transpose()?;
+    if earlier.is_some() && request.symbol.is_some() {
+        return Err("`symbol` is found in the part as it is saved now: read a `version` by `file` and `lines`".to_string());
+    }
+    let files: Vec<String> = match &earlier {
+        Some(files) => files.keys().cloned().collect(),
+        None => projects::files(&name)?.into_iter().map(|file| file.file).collect(),
+    };
     let several = files.len() > 1;
     let (file, range) = match &request.symbol {
         Some(symbol) => {
@@ -3134,12 +3148,16 @@ fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
         }
         None => (request.file.clone().unwrap_or_else(|| "part.js".to_string()), request.lines),
     };
-    let text = projects::read_file(&name, &file)?;
+    let text = match &earlier {
+        Some(files) => files.get(&file).cloned().ok_or_else(|| format!("that version has no {file}; it has {}", files.keys().cloned().collect::<Vec<_>>().join(", ")))?,
+        None => projects::read_file(&name, &file)?,
+    };
     let total = text.lines().count().max(1);
-    let whole = request.file.is_none() && request.symbol.is_none() && request.lines.is_none();
+    let whole = request.file.is_none() && request.symbol.is_none() && request.lines.is_none() && earlier.is_none();
     let outline = if several && whole { service::outline(&name, OUTLINE_CHARS)? } else { Vec::new() };
     let anchors = if whole { service::declared_anchors(&name)? } else { Vec::new() };
     let variants = if whole { service::declared_variants(&name)? } else { Vec::new() };
+    let last_change = if whole { crate::journal::last_change(&name, projects::now_ms()).unwrap_or_default() } else { None };
     // The note, the name and the keys around the text take the rest.
     let room = READ_CHARS.saturating_sub(serde_json::to_string(&outline).map_or(0, |o| o.len()) + 800).max(2_000);
     let shown_file = (file != "part.js").then(|| file.clone());
@@ -3152,6 +3170,7 @@ fn read_project_reply(request: ReadRequest) -> Result<Project, String> {
         outline,
         anchors: anchors.clone(),
         variants: variants.clone(),
+        last_change: last_change.clone(),
     };
     let several_note = several.then(|| {
         format!(

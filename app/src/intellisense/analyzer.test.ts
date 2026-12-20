@@ -42,6 +42,7 @@ const sources: AnalyzerSources = {
     "/selectors.ts": readFileSync(resolve(root, "app/src/selectors.ts"), "utf8"),
     "/glyphs.ts": readFileSync(resolve(root, "app/src/glyphs.ts"), "utf8"),
     "/svg-file.ts": readFileSync(resolve(root, "app/src/svg-file.ts"), "utf8"),
+    "/svg-regions.ts": readFileSync(resolve(root, "app/src/svg-regions.ts"), "utf8"),
   },
   names: Object.keys(dsl),
 };
