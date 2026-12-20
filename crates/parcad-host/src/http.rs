@@ -914,6 +914,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(server_builds))),
             shipped: None,
             stats: None,
+            people: None,
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         (dir, acme, bolt, on_a_spare_port(Some(accounts)))
@@ -1377,10 +1378,10 @@ mod tests {
     }
 
     /// The daily totals count calls by tool, refusals by limit and failures
-    /// by kind, each account once a day, and hold nothing that names an
-    /// account, a token or a part (`stats.rs`).
+    /// by kind, and hold nothing that names an account, a token or a part
+    /// (`stats.rs`).
     #[test]
-    fn the_daily_totals_count_calls_and_accounts_and_name_no_one() {
+    fn the_daily_totals_count_calls_and_name_no_one() {
         let dir = crate::tenant::tests::fresh_root("totals");
         let file = dir.join("tokens");
         let acme = tenant::issue(TenantId::new("acme").unwrap(), &file).unwrap();
@@ -1393,6 +1394,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+            people: None,
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1414,7 +1416,7 @@ mod tests {
         assert_eq!(day.failed["script"], 1, "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
         assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (1, 1, 1), "{day:?}");
-        assert_eq!((day.accounts, day.new_accounts, day.starts), (2, 2, 1), "{day:?}");
+        assert_eq!(day.starts, 1, "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
         for name in ["acme", "bolt", "gizmo", "shelf", &acme, &bolt] {
             assert!(!written.contains(name), "{name:?} is in the totals: {written}");
@@ -1422,12 +1424,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// How far accounts got and what stopped them: who had a part built and
-    /// a file out, each once, and the op the kernel refused, under no name a
-    /// caller wrote.
+    /// What stopped a part: the op the kernel refused, under no name a caller wrote.
     #[test]
     #[ignore = "needs the kernel worker"]
-    fn the_daily_totals_count_who_built_and_exported_and_the_op_refused() {
+    fn the_daily_totals_count_the_op_refused() {
         let dir = crate::tenant::tests::fresh_root("reached");
         let file = dir.join("tokens");
         let acme = tenant::issue(TenantId::new("acme").unwrap(), &file).unwrap();
@@ -1438,6 +1438,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+            people: None,
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1455,7 +1456,7 @@ mod tests {
         assert!(!no_rim.body.contains("EdgeQuery"), "the selector is quoted as the script wrote it: {}", no_rim.body);
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
-        assert_eq!((day.accounts, day.accounts_built, day.accounts_exported), (2, 1, 1), "{day:?}");
+        assert_eq!((day.calls["evaluate_part"], day.calls["export_part"]), (4, 1), "{day:?}");
         assert_eq!(day.failed["refused"], 2, "{day:?}");
         assert_eq!(day.refused_by_op["fillet"], 2, "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
@@ -1537,6 +1538,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+            people: None,
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));

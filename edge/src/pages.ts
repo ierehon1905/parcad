@@ -182,7 +182,7 @@ const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
 const EFFECTIVE = "10 November 2026";
-const PRIVACY_EFFECTIVE = "12 December 2026";
+const PRIVACY_EFFECTIVE = "20 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -210,11 +210,11 @@ ${
   assistant !== "none"
     ? `<li><strong>What you ask the built-in assistant</strong>: when you type a request into the Assistant tab of ParCAD web, we send your words, and the scripts and measurements of the parts the assistant reads and builds for it, to a model provider named below, which writes the part. The request is held in the server's memory while it is built and for about an hour after, and is never written to disk or to a log. ParCAD web keeps the conversation in your browser, on your own device, until you sign out. We keep how much model use your account has had this week, as a sum of money, and the id Anthropic made for your account, both under your account id. The country your request arrives from decides ${elsewhere ? "which provider receives it" : "whether the assistant is offered"}, and is not kept.</li>\n`
     : ""
-}<li><strong>Usage against your limits</strong>: build time and exports per day and month, while your account exists.</li>
+}<li><strong>How your account is used</strong>: a short record of where it stands, such as build time and exports against your limits, when it was last used, how far it has got (a part built, a file exported) and what kind of problem stopped it last. It holds the current state and no log of what you did, and nothing you wrote. Kept while your account exists.</li>
 <li><strong>Network data</strong>: our network provider processes your IP address to deliver traffic and stop attacks. Our server does not log it. Its logs record start-up, errors and maintenance, with an account id at most, and are rotated out as they grow.</li>
-<li><strong>Statistics</strong>: we count daily totals of how the service is used, such as tool calls, builds and their failures, calls a limit refused, new and active accounts, which AI client accounts used (such as ChatGPT or Claude), how long accounts have existed, how new accounts signed in, and the answers to the optional question "Where did you hear about ParCAD?"${
+<li><strong>Statistics</strong>: we count totals of how the service is used, by day or by week, such as tool calls, builds and their failures, calls a limit refused, how many people sign up, come back and get a file, what stops the others, which AI client accounts used (such as ChatGPT or Claude), how new accounts signed in, and the answers to the optional question "Where did you hear about ParCAD?"${
   assistant !== "none" ? ", and of the built-in assistant's requests: how many accounts made one, how many ended in a saved part, how many accounts used up their week's allowance, how many requests were refused and why, and what the model use cost by provider" : ""
-}. Each total is a number for one day under a name from a fixed list. None holds an IP address, email address, account id, anything you wrote or any per-person record, none is combined with data that could identify you, and none reads anything from your device. Totals are added and dropped as the service changes, always within these limits; anything beyond them is a change to this notice (see Changes).</li>
+}. Each total is a number for a day or a week under a name from a fixed list. None holds an IP address, email address, account id, anything you wrote or any per-person record, none is combined with data that could identify you, and none reads anything from your device. Totals are added and dropped as the service changes, always within these limits; anything beyond them is a change to this notice (see Changes).</li>
 </ul>
 <p>Your parts hold whatever you or your AI client put in them, so keep other people's personal data and your own secrets out of them. We look inside a part only to run the service, to deal with abuse or a legal demand, or when you ask us to.</p>
 <h2>Why</h2>

@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 
 /// Where the account keeps what storage does not count: its exports, which
 /// expire on their own clock, and its ledger.
-const NOT_COUNTED: &[&str] = &[".exports", crate::limits::LEDGER];
+const NOT_COUNTED: &[&str] = &[".exports", crate::limits::LEDGER, crate::people::PROGRESS];
 
 /// What an account's folder holds, by the measure its quota is in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

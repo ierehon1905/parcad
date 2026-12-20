@@ -1879,6 +1879,9 @@ impl Parcad {
                 Ok(_) => (true, None),
                 Err(e) => (false, Some(e)),
             };
+            if let Some(person) = tenant::current().person.as_ref().filter(|_| built) {
+                person.saved_a_built_part();
+            }
             Ok(Saved {
                 name: request.name,
                 path,

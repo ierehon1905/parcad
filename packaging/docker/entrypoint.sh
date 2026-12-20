@@ -44,7 +44,7 @@ if [ -n "${PARCAD_REVOKED:-}" ]; then
     edge+=(--revoked /tmp/parcad-revoked)
 fi
 
-# Daily totals on the volume, with no account id in them (crates/parcad-host/src/stats.rs).
+# Counts on the volume, with no account id in them (crates/parcad-host/src/stats.rs, people.rs).
 stats=(--stats-dir "${PARCAD_STATS_DIR:-/data/stats}")
 if [ "${PARCAD_STATS_DIR:-}" = off ]; then
     stats=()

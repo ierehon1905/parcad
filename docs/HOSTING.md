@@ -282,7 +282,7 @@ request by hand.
 
 With `--stats-dir DIR` (the image passes `/data/stats`; `PARCAD_STATS_DIR=off`
 turns it off) the server counts, per UTC day, what tells an operator whether
-the service works and is used, and nothing that names anyone
+the service works, and nothing that names anyone
 (`crates/parcad-host/src/stats.rs`):
 
 - calls by tool name, every `/api` request as one `/api`;
@@ -302,13 +302,7 @@ the service works and is used, and nothing that names anyone
   (`mcp::stopped_at`);
 - refusals by the limit's name, and the same refusals by what was refused:
   the tool, or the `/api` route as the router spells it
-  (`GET /api/built/{*name}`: the pattern, never the path a part's name is in);
-- accounts new that day, accounts that made a call, accounts that had a part
-  built (an `evaluate_part` or `edit_part` answered) and accounts that
-  exported a file. Each counts an account once a day through a day number on
-  its in-memory account, not a list of ids, so a restart forgets it, and an
-  account active on both sides of one counts twice; `starts` says which days
-  that can be.
+  (`GET /api/built/{*name}`: the pattern, never the path a part's name is in).
 
 Integers and those closed sets of names only: no account id, token, address,
 part name or argument is written. A finished day is a line of `YYYY-MM.jsonl`;
@@ -319,8 +313,44 @@ carries on with it. Read them on the box:
 docker exec parcad parcad stats /data/stats --days 30
 ```
 
-The privacy notice at mcp.parcad.dev/privacy names exactly these, under
-"Statistics"; counting anything more means changing it first.
+## How people get on
+
+The same folder holds `people.json` (`crates/parcad-host/src/people.rs`): what
+becomes of the people who sign up, which the daily totals cannot say, because
+a call has no memory of who came before.
+
+```bash
+docker exec parcad parcad people /data/stats          # --json for a page or a chart
+```
+
+- by the week people joined: how many, how many had a part built and a file
+  exported, how many came back one to four weeks later, and what stopped the
+  ones with no file (`not_started`, `script`, `refused`, `timeout`, `checks`,
+  `limited`, `built` for a part built and left, …);
+- by week: how many people used it, on one day, two or three, or four and
+  more, through which client, and how old the parts they saved were;
+- by day: how many people used it.
+
+A person is an account the edge made when somebody signed in, `u-` and ten
+letters (`TenantId::signed_up`). An account an operator named, for a token, a
+test, a reviewer or themselves, is served alike and is nobody who signed up.
+An open tab polls, so only a tool call, or a window building, saving or
+exporting, is somebody using it.
+
+Counting a person once, across restarts, takes a mark in their account's
+folder: `.progress.json`, with the week they joined, the last day used, how
+many days that week, the furthest step and what stopped them last. Each value
+replaces the one before; `people.json` itself names no account. People from
+before the server counted are enrolled when it starts, and a number from
+before then prints as a dash, never as a zero.
+
+## What the privacy notice says of both
+
+The notice at mcp.parcad.dev/privacy bounds these rather than listing them:
+each total a number for a day or a week, under a name from a fixed list, with
+nothing that identifies anyone, and one record per account of where it stands,
+with no log and nothing the person wrote. A count within those bounds needs no
+new notice; anything beyond them changes the notice first.
 
 ## A message to the developer
 

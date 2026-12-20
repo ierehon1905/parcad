@@ -26,7 +26,7 @@ services:
       PARCAD_LIST_WITHOUT_SIGN_IN: ${PARCAD_LIST_WITHOUT_SIGN_IN:-}
       # The page where a user opens their account's parts, e.g. https://parcad.dev/app.
       PARCAD_WINDOW: ${PARCAD_WINDOW:-}
-      # Daily totals, no account id: /data/stats unless set; off keeps none.
+      # Counts, no account id: /data/stats unless set; off keeps none.
       PARCAD_STATS_DIR: ${PARCAD_STATS_DIR:-}
     ports:
       - "127.0.0.1:4242:4242"

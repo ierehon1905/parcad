@@ -72,6 +72,7 @@ test("the privacy page names what is kept and carries Google's Limited Use state
   expect(page).toContain("Your email address");
   expect(page).toContain("Limited Use requirements");
   expect(page).toContain("Messages you send us");
+  expect(page).toContain("How your account is used");
   expect(page).toContain('class="wide"');
   expect(signIn({ ...choices, github: true })).toContain('href="/privacy"');
 });
