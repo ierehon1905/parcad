@@ -1,5 +1,5 @@
 //! What changed in a saved part, when, and who changed it: read off the
-//! versions `projects::keep` puts aside before each change, never recorded
+//! versions `versions.rs` puts aside before each change, never recorded
 //! beside them, so a change and its lines cannot disagree.
 //!
 //! A change is found between one kept version and the next, or the part as it
@@ -8,7 +8,8 @@
 //! What stood on screen unsaved is kept in the same folder and was never the
 //! part, so it is listed as itself and no change is measured from it.
 
-use crate::projects::{self, By, SOURCE};
+use crate::projects::{self, SOURCE};
+use crate::versions::{self, By};
 use std::collections::BTreeMap;
 
 /// Every file of a part, `part.js` among them, by path.
@@ -21,7 +22,7 @@ pub struct Change {
     pub before: String,
     /// When, in UTC, and how long ago.
     pub when: String,
-    /// `user` in the window, or `model` through a tool. Absent on one kept before this was.
+    /// `user` in the window, `model` through a tool, or `both` where old changes were kept as one. Absent on one kept before this was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<By>,
     /// Not a change: text on screen that was never saved, kept as a model replaced it. `lines` are its own (`+`) against the part saved then.
@@ -59,7 +60,7 @@ fn newest(path: &str, now_ms: u128, most: usize) -> Result<Vec<Change>, String> 
     let mut room = LIST_CHARS;
     let mut after = current(path)?;
     let mut found = Vec::new();
-    for kept in projects::snapshots(path)? {
+    for kept in versions::snapshots(path)? {
         if found.iter().filter(|change: &&Change| !change.unsaved).count() == most {
             break;
         }
@@ -83,7 +84,7 @@ fn newest(path: &str, now_ms: u128, most: usize) -> Result<Vec<Change>, String> 
             lines.push(line);
         }
         found.push(Change {
-            when: when(kept.stamp.map_or_else(|| kept.id.parse().unwrap_or(0), |stamp| stamp.at), now_ms),
+            when: when(kept.stamp.map_or_else(|| kept.id.parse().unwrap_or(0), |stamp| stamp.last), now_ms),
             before: kept.id,
             by: kept.stamp.and_then(|stamp| stamp.by),
             unsaved,
@@ -97,8 +98,8 @@ fn newest(path: &str, now_ms: u128, most: usize) -> Result<Vec<Change>, String> 
 /// Every file of a kept version.
 pub fn version(path: &str, id: &str) -> Result<Files, String> {
     // The script first: it refuses an id that is no version's before one is joined to a path.
-    let script = projects::read_snapshot(path, id)?;
-    let mut files = projects::read_snapshot_files(path, id)?;
+    let script = versions::read_snapshot(path, id)?;
+    let mut files = versions::read_snapshot_files(path, id)?;
     files.insert(SOURCE.to_string(), script);
     Ok(files)
 }
@@ -183,7 +184,8 @@ fn when(at_ms: u128, now_ms: u128) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projects::{keep_for_user, keep_screen, now_ms, snapshot, tests::scoped, write, write_file};
+    use crate::projects::{tests::scoped, write, write_file};
+    use crate::versions::{keep_for_user, keep_screen, now_ms, snapshot};
 
     const FIRST: &str = "const W = 40;\nconst HOLE = 3.4;\nreturn box(W, W, HOLE);\n";
 
@@ -223,7 +225,7 @@ mod tests {
                 write("plate", text).unwrap();
             };
             save(FIRST);
-            assert!(projects::snapshots("plate").unwrap().is_empty(), "nothing changed");
+            assert!(versions::snapshots("plate").unwrap().is_empty(), "nothing changed");
             for hole in ["3.5", "3.6", "3.7"] {
                 save(&FIRST.replace("3.4", hole));
             }

@@ -18,7 +18,10 @@ why:     |
   5.5 was 0/4, every one an honest "unknown": list_snapshots gave an id and a
   first line. Sonnet 5.5 was 4/4, each by restore_snapshot, which put the old
   part on the user's screen though the prompt says to change nothing. With it
-  both are 4/4, and no trial restored anything.
+  both are 4/4, and no trial restored anything. Seeded on with SCREW_FROM_END
+  7 to 8 and PLATE_WIDTH 40 to 42 through edit_part and CABLE_WIDTH 7 to 8
+  through the window between them, so that the pocket is three changes back,
+  both are 4/4 again.
 ---
 Use the parcad MCP tools.
 

@@ -1,0 +1,1502 @@
+{
+  "name": "thin-beside-a-colour",
+  "script": "eval/scripts/thin-beside-a-colour.js",
+  "why": "The other side of colours-run-out: eight walls of 0.1 to 0.15 mm that stand near another colour and are still defects. On a side of the wall there has to be room for a line, with no air on the way: a fin on its plate has air on both, two thin lips back to back have no room in either, a fin off a wall is past a gap, and a fin higher than its neighbour is bare above it. A colour thin all over would not be printed, whatever is under it, and bodies printed apart carry nothing for each other.",
+  "brep": {
+    "size": [
+      224.0,
+      20.0,
+      13.0
+    ],
+    "volume_mm3": 13648.378,
+    "area_mm2": 15257.0,
+    "triangles": 1636,
+    "bodies": 14,
+    "voids": 0,
+    "stands_on_mm2": 2527.828,
+    "stands_on_patches": 8,
+    "watertight": false,
+    "faces": 143,
+    "edges": 600,
+    "curves": 296,
+    "tangent_curves": 0,
+    "requires": [
+      "printed-together"
+    ],
+    "named_bodies": {
+      "blobs": {
+        "size": [
+          24.0,
+          8.0,
+          3.0
+        ],
+        "volume_mm3": 386.4,
+        "faces": 14,
+        "edges": 72,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "block": {
+        "size": [
+          20.0,
+          8.0,
+          10.0
+        ],
+        "volume_mm3": 1600.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "core": {
+        "size": [
+          19.8,
+          19.8,
+          8.0
+        ],
+        "volume_mm3": 3136.32,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "cup": {
+        "size": [
+          20.0,
+          20.0,
+          10.0
+        ],
+        "volume_mm3": 471.64,
+        "faces": 11,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "fin": {
+        "size": [
+          20.0,
+          0.1,
+          10.0
+        ],
+        "volume_mm3": 20.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "finOff": {
+        "size": [
+          20.0,
+          4.1,
+          10.0
+        ],
+        "volume_mm3": 180.0,
+        "faces": 8,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "finOver": {
+        "size": [
+          20.0,
+          4.1,
+          10.0
+        ],
+        "volume_mm3": 180.0,
+        "faces": 8,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "holed": {
+        "size": [
+          20.0,
+          20.0,
+          3.0
+        ],
+        "volume_mm3": 596.814,
+        "faces": 7,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lipA": {
+        "size": [
+          20.0,
+          4.0,
+          10.0
+        ],
+        "volume_mm3": 338.0,
+        "faces": 8,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lipB": {
+        "size": [
+          20.0,
+          4.0,
+          10.0
+        ],
+        "volume_mm3": 338.0,
+        "faces": 8,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "low": {
+        "size": [
+          20.0,
+          4.0,
+          2.0
+        ],
+        "volume_mm3": 160.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "other": {
+        "size": [
+          8.0,
+          4.0,
+          3.0
+        ],
+        "volume_mm3": 96.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plate": {
+        "size": [
+          24.0,
+          14.0,
+          3.0
+        ],
+        "volume_mm3": 1008.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plateGap": {
+        "size": [
+          24.0,
+          14.0,
+          3.0
+        ],
+        "volume_mm3": 1008.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plateLips": {
+        "size": [
+          24.0,
+          14.0,
+          3.0
+        ],
+        "volume_mm3": 1008.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plateLow": {
+        "size": [
+          24.0,
+          14.0,
+          3.0
+        ],
+        "volume_mm3": 1008.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plateSkin": {
+        "size": [
+          24.0,
+          14.0,
+          3.0
+        ],
+        "volume_mm3": 1008.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "skin": {
+        "size": [
+          20.0,
+          0.15,
+          10.0
+        ],
+        "volume_mm3": 30.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "wall": {
+        "size": [
+          20.0,
+          4.0,
+          10.0
+        ],
+        "volume_mm3": 800.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "web": {
+        "size": [
+          15.995,
+          15.998,
+          3.0
+        ],
+        "volume_mm3": 275.204,
+        "faces": 7,
+        "edges": 18,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "blobs/core": {
+        "verdict": "clear",
+        "clearance_mm": 32.1,
+        "interference_mm3": 0.0
+      },
+      "blobs/cup": {
+        "verdict": "clear",
+        "clearance_mm": 32.0,
+        "interference_mm3": 0.0
+      },
+      "blobs/holed": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "blobs/other": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 24.0,
+        "contact_patches": 1
+      },
+      "blobs/web": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "block/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "block/core": {
+        "verdict": "clear",
+        "clearance_mm": 62.1,
+        "interference_mm3": 0.0
+      },
+      "block/cup": {
+        "verdict": "clear",
+        "clearance_mm": 62.0,
+        "interference_mm3": 0.0
+      },
+      "block/holed": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "block/other": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "block/skin": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 200.0,
+        "contact_patches": 1
+      },
+      "block/web": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "cup/core": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 1025.64,
+        "contact_patches": 1
+      },
+      "fin/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 126.0,
+        "interference_mm3": 0.0
+      },
+      "fin/block": {
+        "verdict": "clear",
+        "clearance_mm": 100.0,
+        "interference_mm3": 0.0
+      },
+      "fin/core": {
+        "verdict": "clear",
+        "clearance_mm": 182.1,
+        "interference_mm3": 0.0
+      },
+      "fin/cup": {
+        "verdict": "clear",
+        "clearance_mm": 182.0,
+        "interference_mm3": 0.0
+      },
+      "fin/finOff": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "fin/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 70.0,
+        "interference_mm3": 0.0
+      },
+      "fin/holed": {
+        "verdict": "clear",
+        "clearance_mm": 156.0,
+        "interference_mm3": 0.0
+      },
+      "fin/lipA": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "fin/lipB": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "fin/low": {
+        "verdict": "clear",
+        "clearance_mm": 70.0,
+        "interference_mm3": 0.0
+      },
+      "fin/other": {
+        "verdict": "clear",
+        "clearance_mm": 126.062,
+        "interference_mm3": 0.0
+      },
+      "fin/skin": {
+        "verdict": "clear",
+        "clearance_mm": 100.078,
+        "interference_mm3": 0.0
+      },
+      "fin/wall": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "fin/web": {
+        "verdict": "clear",
+        "clearance_mm": 158.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/block": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/core": {
+        "verdict": "clear",
+        "clearance_mm": 122.1,
+        "interference_mm3": 0.0
+      },
+      "finOff/cup": {
+        "verdict": "clear",
+        "clearance_mm": 122.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/holed": {
+        "verdict": "clear",
+        "clearance_mm": 96.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/low": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/other": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/skin": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "finOff/web": {
+        "verdict": "clear",
+        "clearance_mm": 98.0,
+        "interference_mm3": 0.0
+      },
+      "finOver/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "finOver/block": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "finOver/core": {
+        "verdict": "clear",
+        "clearance_mm": 92.1,
+        "interference_mm3": 0.0
+      },
+      "finOver/cup": {
+        "verdict": "clear",
+        "clearance_mm": 92.0,
+        "interference_mm3": 0.0
+      },
+      "finOver/holed": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "finOver/other": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "finOver/skin": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "finOver/web": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "holed/core": {
+        "verdict": "clear",
+        "clearance_mm": 6.1,
+        "interference_mm3": 0.0
+      },
+      "holed/cup": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "holed/web": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 150.796,
+        "contact_patches": 1
+      },
+      "lipA/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 96.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/block": {
+        "verdict": "clear",
+        "clearance_mm": 70.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/core": {
+        "verdict": "clear",
+        "clearance_mm": 152.1,
+        "interference_mm3": 0.0
+      },
+      "lipA/cup": {
+        "verdict": "clear",
+        "clearance_mm": 152.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/finOff": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/holed": {
+        "verdict": "clear",
+        "clearance_mm": 126.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/lipB": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 200.0,
+        "contact_patches": 1
+      },
+      "lipA/low": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/other": {
+        "verdict": "clear",
+        "clearance_mm": 96.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/skin": {
+        "verdict": "clear",
+        "clearance_mm": 70.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/wall": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "lipA/web": {
+        "verdict": "clear",
+        "clearance_mm": 128.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 96.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/block": {
+        "verdict": "clear",
+        "clearance_mm": 70.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/core": {
+        "verdict": "clear",
+        "clearance_mm": 152.1,
+        "interference_mm3": 0.0
+      },
+      "lipB/cup": {
+        "verdict": "clear",
+        "clearance_mm": 152.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/finOff": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/holed": {
+        "verdict": "clear",
+        "clearance_mm": 126.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/low": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/other": {
+        "verdict": "clear",
+        "clearance_mm": 96.083,
+        "interference_mm3": 0.0
+      },
+      "lipB/skin": {
+        "verdict": "clear",
+        "clearance_mm": 70.114,
+        "interference_mm3": 0.0
+      },
+      "lipB/wall": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "lipB/web": {
+        "verdict": "clear",
+        "clearance_mm": 128.0,
+        "interference_mm3": 0.0
+      },
+      "low/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "low/block": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "low/core": {
+        "verdict": "clear",
+        "clearance_mm": 92.1,
+        "interference_mm3": 0.0
+      },
+      "low/cup": {
+        "verdict": "clear",
+        "clearance_mm": 92.0,
+        "interference_mm3": 0.0
+      },
+      "low/finOver": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 40.0,
+        "contact_patches": 1
+      },
+      "low/holed": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "low/other": {
+        "verdict": "clear",
+        "clearance_mm": 36.222,
+        "interference_mm3": 0.0
+      },
+      "low/skin": {
+        "verdict": "clear",
+        "clearance_mm": 10.77,
+        "interference_mm3": 0.0
+      },
+      "low/web": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "other/core": {
+        "verdict": "clear",
+        "clearance_mm": 48.1,
+        "interference_mm3": 0.0
+      },
+      "other/cup": {
+        "verdict": "clear",
+        "clearance_mm": 48.0,
+        "interference_mm3": 0.0
+      },
+      "other/holed": {
+        "verdict": "clear",
+        "clearance_mm": 22.0,
+        "interference_mm3": 0.0
+      },
+      "other/web": {
+        "verdict": "clear",
+        "clearance_mm": 24.249,
+        "interference_mm3": 0.0
+      },
+      "plate/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 124.0,
+        "interference_mm3": 0.0
+      },
+      "plate/block": {
+        "verdict": "clear",
+        "clearance_mm": 98.0,
+        "interference_mm3": 0.0
+      },
+      "plate/core": {
+        "verdict": "clear",
+        "clearance_mm": 180.1,
+        "interference_mm3": 0.0
+      },
+      "plate/cup": {
+        "verdict": "clear",
+        "clearance_mm": 180.0,
+        "interference_mm3": 0.0
+      },
+      "plate/fin": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 2.0,
+        "contact_patches": 1
+      },
+      "plate/finOff": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plate/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "plate/holed": {
+        "verdict": "clear",
+        "clearance_mm": 154.0,
+        "interference_mm3": 0.0
+      },
+      "plate/lipA": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plate/lipB": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plate/low": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "plate/other": {
+        "verdict": "clear",
+        "clearance_mm": 124.0,
+        "interference_mm3": 0.0
+      },
+      "plate/plateGap": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "plate/plateLips": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "plate/plateLow": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "plate/plateSkin": {
+        "verdict": "clear",
+        "clearance_mm": 96.0,
+        "interference_mm3": 0.0
+      },
+      "plate/skin": {
+        "verdict": "clear",
+        "clearance_mm": 98.0,
+        "interference_mm3": 0.0
+      },
+      "plate/wall": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plate/web": {
+        "verdict": "clear",
+        "clearance_mm": 156.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 64.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/block": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/core": {
+        "verdict": "clear",
+        "clearance_mm": 120.1,
+        "interference_mm3": 0.0
+      },
+      "plateGap/cup": {
+        "verdict": "clear",
+        "clearance_mm": 120.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/fin": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/finOff": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 82.0,
+        "contact_patches": 1
+      },
+      "plateGap/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/holed": {
+        "verdict": "clear",
+        "clearance_mm": 94.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/lipA": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/lipB": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/low": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/other": {
+        "verdict": "clear",
+        "clearance_mm": 64.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/plateLow": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/plateSkin": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/skin": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateGap/wall": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 80.0,
+        "contact_patches": 1
+      },
+      "plateGap/web": {
+        "verdict": "clear",
+        "clearance_mm": 96.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 94.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/block": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/core": {
+        "verdict": "clear",
+        "clearance_mm": 150.1,
+        "interference_mm3": 0.0
+      },
+      "plateLips/cup": {
+        "verdict": "clear",
+        "clearance_mm": 150.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/fin": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/finOff": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/holed": {
+        "verdict": "clear",
+        "clearance_mm": 124.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/lipA": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 80.0,
+        "contact_patches": 1
+      },
+      "plateLips/lipB": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 80.0,
+        "contact_patches": 1
+      },
+      "plateLips/low": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/other": {
+        "verdict": "clear",
+        "clearance_mm": 94.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/plateGap": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/plateLow": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/plateSkin": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/skin": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/wall": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateLips/web": {
+        "verdict": "clear",
+        "clearance_mm": 126.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 34.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/block": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/core": {
+        "verdict": "clear",
+        "clearance_mm": 90.1,
+        "interference_mm3": 0.0
+      },
+      "plateLow/cup": {
+        "verdict": "clear",
+        "clearance_mm": 90.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/fin": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/finOff": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/finOver": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 82.0,
+        "contact_patches": 1
+      },
+      "plateLow/holed": {
+        "verdict": "clear",
+        "clearance_mm": 64.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/lipA": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/lipB": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/low": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 80.0,
+        "contact_patches": 1
+      },
+      "plateLow/other": {
+        "verdict": "clear",
+        "clearance_mm": 34.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/plateSkin": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/skin": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/wall": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateLow/web": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/block": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 160.0,
+        "contact_patches": 1
+      },
+      "plateSkin/core": {
+        "verdict": "clear",
+        "clearance_mm": 60.1,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/cup": {
+        "verdict": "clear",
+        "clearance_mm": 60.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/fin": {
+        "verdict": "clear",
+        "clearance_mm": 98.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/finOff": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/holed": {
+        "verdict": "clear",
+        "clearance_mm": 34.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/lipA": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/lipB": {
+        "verdict": "clear",
+        "clearance_mm": 68.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/low": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/other": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/skin": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 3.0,
+        "contact_patches": 1
+      },
+      "plateSkin/wall": {
+        "verdict": "clear",
+        "clearance_mm": 38.0,
+        "interference_mm3": 0.0
+      },
+      "plateSkin/web": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "skin/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "skin/core": {
+        "verdict": "clear",
+        "clearance_mm": 62.1,
+        "interference_mm3": 0.0
+      },
+      "skin/cup": {
+        "verdict": "clear",
+        "clearance_mm": 62.0,
+        "interference_mm3": 0.0
+      },
+      "skin/holed": {
+        "verdict": "clear",
+        "clearance_mm": 36.0,
+        "interference_mm3": 0.0
+      },
+      "skin/other": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "skin/web": {
+        "verdict": "clear",
+        "clearance_mm": 38.174,
+        "interference_mm3": 0.0
+      },
+      "wall/blobs": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "wall/block": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "wall/core": {
+        "verdict": "clear",
+        "clearance_mm": 122.1,
+        "interference_mm3": 0.0
+      },
+      "wall/cup": {
+        "verdict": "clear",
+        "clearance_mm": 122.0,
+        "interference_mm3": 0.0
+      },
+      "wall/finOff": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "wall/finOver": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "wall/holed": {
+        "verdict": "clear",
+        "clearance_mm": 96.0,
+        "interference_mm3": 0.0
+      },
+      "wall/low": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "wall/other": {
+        "verdict": "clear",
+        "clearance_mm": 66.127,
+        "interference_mm3": 0.0
+      },
+      "wall/skin": {
+        "verdict": "clear",
+        "clearance_mm": 40.21,
+        "interference_mm3": 0.0
+      },
+      "wall/web": {
+        "verdict": "clear",
+        "clearance_mm": 98.0,
+        "interference_mm3": 0.0
+      },
+      "web/core": {
+        "verdict": "clear",
+        "clearance_mm": 8.1,
+        "interference_mm3": 0.0
+      },
+      "web/cup": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "blobs": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 128.8,
+        "faces": 0,
+        "bridges": 0
+      },
+      "block": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 160.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "core": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 392.04,
+        "faces": 0,
+        "bridges": 0
+      },
+      "cup": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 400.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "fin": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 2.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "finOff": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 82.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "finOver": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 82.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "holed": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 199.105,
+        "faces": 0,
+        "bridges": 0
+      },
+      "lipA": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 80.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "lipB": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 80.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "low": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 80.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "other": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 32.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "plate": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 336.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "plateGap": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 336.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "plateLips": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 336.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "plateLow": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 336.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "plateSkin": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 336.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "skin": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 3.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "wall": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 80.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "web": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 112.972,
+        "bed_mm2": 87.923,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 163.991
+      }
+    },
+    "perception": {
+      "thickness": {
+        "at_most_mm": 0.15,
+        "tolerance_mm": 0.01,
+        "threshold_mm": 0.8,
+        "bare": 8
+      }
+    }
+  }
+}

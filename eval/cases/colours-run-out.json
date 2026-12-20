@@ -1,0 +1,213 @@
+{
+  "name": "colours-run-out",
+  "script": "eval/scripts/colours-run-out.js",
+  "why": "Where a colour runs out to nothing against another it is printed with, the print is whole: the nozzle lays the other colour there. Until 2026-12-20 each body's walls were judged alone, so the point of a wing failed as a wall of 0 mm and the 3MF was refused: 12 of 19 bird drawings laid on a coaster. Every thin place here is carried by the body beside it, so the thinnest wall nothing carries is the 1.2 mm the colours are high.",
+  "brep": {
+    "size": [
+      40.0,
+      40.0,
+      4.2
+    ],
+    "volume_mm3": 5496.96,
+    "area_mm2": 5264.637,
+    "triangles": 72,
+    "bodies": 4,
+    "voids": 0,
+    "stands_on_mm2": 1600.0,
+    "stands_on_patches": 1,
+    "watertight": false,
+    "faces": 36,
+    "edges": 144,
+    "curves": 72,
+    "tangent_curves": 0,
+    "requires": [
+      "printed-together"
+    ],
+    "named_bodies": {
+      "below": {
+        "size": [
+          34.0,
+          6.0,
+          1.2
+        ],
+        "volume_mm3": 244.8,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "falling": {
+        "size": [
+          30.0,
+          4.0,
+          1.2
+        ],
+        "volume_mm3": 72.0,
+        "faces": 5,
+        "edges": 18,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "field": {
+        "size": [
+          28.0,
+          6.0,
+          1.2
+        ],
+        "volume_mm3": 144.96,
+        "faces": 8,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "over": {
+        "size": [
+          34.0,
+          4.0,
+          1.2
+        ],
+        "volume_mm3": 163.2,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plate": {
+        "size": [
+          40.0,
+          40.0,
+          3.0
+        ],
+        "volume_mm3": 4800.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "rising": {
+        "size": [
+          30.0,
+          4.0,
+          1.2
+        ],
+        "volume_mm3": 72.0,
+        "faces": 5,
+        "edges": 18,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "below/field": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "below/over": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 40.8,
+        "contact_patches": 1
+      },
+      "falling/below": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 0.0,
+        "contact_patches": 0
+      },
+      "falling/field": {
+        "verdict": "clear",
+        "clearance_mm": 10.05,
+        "interference_mm3": 0.0
+      },
+      "falling/over": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "field/over": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 33.6,
+        "contact_patches": 1
+      },
+      "plate/below": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 204.0,
+        "contact_patches": 1
+      },
+      "plate/falling": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 60.0,
+        "contact_patches": 1
+      },
+      "plate/field": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 120.8,
+        "contact_patches": 1
+      },
+      "plate/over": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 136.0,
+        "contact_patches": 1
+      },
+      "plate/rising": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 60.0,
+        "contact_patches": 1
+      },
+      "rising/below": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 36.0,
+        "contact_patches": 1
+      },
+      "rising/falling": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 36.319,
+        "contact_patches": 1
+      },
+      "rising/field": {
+        "verdict": "clear",
+        "clearance_mm": 10.0,
+        "interference_mm3": 0.0
+      },
+      "rising/over": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      }
+    },
+    "perception": {
+      "thickness": {
+        "at_least_mm": 0.8,
+        "tolerance_mm": 0.01,
+        "threshold_mm": 0.8,
+        "places": 3,
+        "bare": 0
+      }
+    }
+  }
+}

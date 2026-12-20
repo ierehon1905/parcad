@@ -4033,7 +4033,7 @@ A slicer prints such a point as drawn, and stops where it narrows under its
 line: nothing comes loose and no two spaces join. So the worker now tells a
 corner one outline drew from two features that met (`ThicknessSample::corner`):
 - *one outline*: some chain of makers from the face to the root is the same
-  for both faces (`one_outline` in `perceive.rs`). The first maker alone is not
+  for both faces (`one_outline` in `perceive/corners.rs`). The first maker alone is not
   enough — two copies of one star cutter share it, and the wedge of plate
   where their pockets cross is an accident (it still fails).
 - *a straight edge along an axis*, the seam's sharp stretch, or for a sliver
@@ -4048,7 +4048,8 @@ corner one outline drew from two features that met (`ThicknessSample::corner`):
 
 The print check flags such a corner, all of a body's in one line, when its
 edge runs the way the body prints (within 1°) and the point lost is at most
-`CORNER_MAX_TIP_MM`, 1 mm (`corner_in_plan` in `print.rs`). Measured after: the
+`CORNER_MAX_TIP_MM`, 1 mm (`corner_in_plan` in
+`print/drawn.rs`). Measured after: the
 star, raised `PUMP 2` and engraved Latin, Cyrillic and digits all flagged;
 still failed: a hole breaking 0.3 mm through a side (two makers), a drawn 6°
 spike (3 mm of point lost), the star lying on its side (edges across the
@@ -4056,6 +4057,41 @@ layers), a 0.2 mm fin (a wall), and the crossing pockets of two copies.
 `eval/cases/drawn-corner-tip` holds the point to its closed form, 0.15 / tan 20°
 = 0.4121 mm for a 40° corner; `grazing-cut-is-not-drawn` and
 `engraved-notch-is-drawn` hold the two sides of the rule.
+
+### A colour running out failed the print check as a wall of 0 mm *(fixed 2026-12-20)*
+
+Each body's walls were judged alone. In a picture printed in colours a wing
+ends in a point against the back, and that read as material thinning to 0 mm:
+12 of 19 bird drawings laid on a coaster failed, and a failed part has no 3MF.
+The nozzle lays the other colour there, so the print is whole.
+
+Judging a `printedTogether` fused into one body would answer it, and the kernel
+refused 6 of 36 such fuses. So `perceive/beside.rs` asks of each thin place:
+going out of one of its two sides, and never into air, is there room for a line
+in another body of the object within 0.6 mm? `ThicknessSample::beside` names
+that body and how thick it is there, looked for up to 0.8 mm. The print check
+(`in_object` in `print/drawn.rs`) passes a place from 0.3 to 0.8 mm beside 0.8,
+flags one under 0.3 mm beside 0.3 or more, and judges any other as before. A
+`wall` check counts a place as thick as what is beside it.
+
+What keeps real defects failing, each found by a part that slipped through:
+- *a side, and not a foot.* A fin has its plate under it. The look out starts
+  0.1 mm clear of the side's rims, and a knife edge is asked all along.
+- *another colour, and not its own*, which is round the corner of any wall's root.
+- *no air on the way*, past 0.06 mm; a slicer closes 0.098 mm itself.
+- *a colour that gets printed.* A piece thin throughout, over 1 mm long, is
+  never excused: none of it would be laid.
+
+One body exported alone is judged alone (`Door::writing`): its file has no other
+colour to fill in.
+
+`eval/cases/colours-run-out`, `thin-beside-a-colour` and `edge-half-carried` hold
+the two sides. A
+colour 0.2 mm high all over, which a printer does lay as one layer, still fails.
+
+`Object::inside_by_face` is why the worst of them costs 0.15 s and not 20: a
+face says which side of the boundary a point is on, and the solid itself,
+0.46 ms a question, is asked only where none can. They agreed on 35 831 points.
 
 ## A drawing is settled first
 
