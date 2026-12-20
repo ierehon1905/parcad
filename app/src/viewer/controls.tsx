@@ -18,6 +18,8 @@ import { Slider } from "../ui/components/Slider";
 import { TOUCH_TROUGH, Toggle } from "../ui/components/Toggle";
 import { VIEWS, type Viewport } from "../viewport";
 
+import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps/app-with-deps";
+
 export interface ShownBody {
   name: string;
   reference: boolean;
@@ -40,6 +42,9 @@ const playing = signal<number | undefined>(undefined);
 /** Whether a part has arrived: a one-body part names no bodies and still gets its controls. */
 const partShown = signal(false);
 
+const displayMode = signal<McpUiDisplayMode>("inline");
+const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
+
 /** One sweep across a mechanism's whole drive, in seconds. */
 const SWEEP_S = 2.2;
 
@@ -51,7 +56,12 @@ const PRESETS: { view: View; label: string }[] = [
 ];
 
 /** Draw the controls: the ones that sit on the view, and the panel under it. */
-export function mountControls(viewport: Viewport, onView: HTMLElement, under: HTMLElement) {
+export function mountControls(
+  viewport: Viewport,
+  onView: HTMLElement,
+  under: HTMLElement,
+  onRequestDisplayMode?: (mode: McpUiDisplayMode) => void,
+) {
   effect(() => viewport.setXray(xray.value));
   effect(() => {
     for (const body of bodies.value) viewport.setBodyHidden(body.name, hidden.value.has(body.name));
@@ -68,7 +78,7 @@ export function mountControls(viewport: Viewport, onView: HTMLElement, under: HT
   stage.addEventListener("pointerdown", (event) => {
     if (onPart(event.target)) view.value = undefined;
   });
-  render(<OnView viewport={viewport} />, onView);
+  render(<OnView viewport={viewport} onRequestDisplayMode={onRequestDisplayMode} />, onView);
   render(<Panel />, under);
 }
 
@@ -83,11 +93,37 @@ export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[]) {
   partShown.value = true;
 }
 
+/** Update the display-mode controls from the host's reported context. */
+export function setDisplayMode(current: McpUiDisplayMode | undefined, available: readonly McpUiDisplayMode[] | undefined) {
+  if (current) displayMode.value = current;
+  if (available) availableDisplayModes.value = available;
+  document.body.dataset.displayMode = displayMode.value;
+}
+
+const MODE_BUTTON =
+  "flex h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-glass/86 px-3.5 text-small text-ink backdrop-blur-lg cursor-pointer hover:border-accent";
+
 // Along the top, where an iso view leaves sky: at the bottom the strip covered the part's near corner.
-function OnView({ viewport }: { viewport: Viewport }) {
+function OnView({
+  viewport,
+  onRequestDisplayMode,
+}: {
+  viewport: Viewport;
+  onRequestDisplayMode?: (mode: McpUiDisplayMode) => void;
+}) {
   if (!partShown.value) return null;
+  const expanded = displayMode.value !== "inline";
+  const target: McpUiDisplayMode | undefined = expanded
+    ? availableDisplayModes.value.includes("inline")
+      ? "inline"
+      : undefined
+    : availableDisplayModes.value.includes("fullscreen")
+      ? "fullscreen"
+      : undefined;
+  const modeLabel =
+    displayMode.value === "fullscreen" ? "Exit fullscreen" : displayMode.value === "pip" ? "Restore" : "Expand";
   return (
-    <div class="pointer-events-none absolute inset-x-2 top-2 flex items-start justify-between gap-2">
+    <div class="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start justify-between gap-2">
       <div class={`${TOUCH_TROUGH} pointer-events-auto text-small`}>
           {PRESETS.map((preset) => (
             <Toggle
@@ -99,14 +135,23 @@ function OnView({ viewport }: { viewport: Viewport }) {
                 viewport.look(VIEWS[preset.view]);
               }}
             >
-              {preset.label}
+              <span class="whitespace-nowrap">{preset.label}</span>
             </Toggle>
           ))}
       </div>
-      <div class="pointer-events-auto text-small">
+      <div class="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-1.5 text-small">
+        {target && onRequestDisplayMode && (
+          <button
+            type="button"
+            class={MODE_BUTTON}
+            onClick={() => onRequestDisplayMode(target)}
+          >
+            {modeLabel}
+          </button>
+        )}
         <Toggle size="touch-pill" pressed={xray.value} onClick={() => (xray.value = !xray.value)}>
           <Icon name="xray" class="size-5" />
-          <span>See through</span>
+          <span class="whitespace-nowrap">See through</span>
         </Toggle>
       </div>
     </div>

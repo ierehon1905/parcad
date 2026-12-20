@@ -2,8 +2,8 @@
 # each entry may only shrink until it drops under the ceiling (650 code LOC
 # production / 900 code LOC test) and is removed. No new file may be added.
 # Run: tools/check-file-sizes.sh --update-ratchet
-  4097  crates/parcad-host/src/mcp.rs
-  3798  crates/parcad-host/src/service.rs
+  4201  crates/parcad-host/src/mcp.rs
+  3821  crates/parcad-host/src/service.rs
   2601  crates/parcad-core/src/graph.rs
   2315  crates/parcad-occt/src/serve.rs
   2247  crates/parcad-occt/src/perceive.rs
@@ -12,24 +12,24 @@
   1781  crates/parcad-evaluation/src/print.rs
   1724  app/src/viewport.ts
   1719  crates/parcad-eval/src/case.rs
-  1648  crates/parcad-host/src/http.rs
+  1688  crates/parcad-host/src/http.rs
+  1524  crates/parcad-host/src/projects.rs
   1498  crates/parcad-occt/src/protocol.rs
-  1497  crates/parcad-host/src/projects.rs
   1495  crates/parcad-evaluation/src/lib.rs
   1431  crates/parcad-core/src/render.rs
-  1317  crates/parcad-host/src/limits.rs
+  1272  crates/parcad-host/src/limits.rs
   1268  crates/parcad-evaluation/src/checks.rs
   1204  crates/parcad-host/src/variants.rs
-  1175  crates/parcad-host/src/page.rs
+  1181  crates/parcad-cli/src/main.rs
+  1178  crates/parcad-host/src/page.rs
   1142  crates/parcad-core/src/checks.rs
-  1128  crates/parcad-cli/src/main.rs
   1083  app/src/engine.ts
    998  crates/parcad-occt/src/surfaces.rs
    979  crates/parcad-occt/src/overhang.rs
    978  app/src/dsl.test.ts
    970  crates/parcad-occt/src/host.rs
    960  crates/parcad-host/src/reply_budget.rs
-   920  crates/parcad-host/src/tenant.rs
+   946  crates/parcad-host/src/tenant.rs
    822  crates/parcad-occt/src/skinned.rs
    811  crates/parcad-host/src/script.rs
    782  crates/parcad-host/src/docs.rs

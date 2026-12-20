@@ -286,8 +286,9 @@ const SERVE_USAGE: &str = "usage: parcad serve [--port N] [--bind ADDR]\n\
                      /mcp with no bearer, so a directory or an agent sees the tools; every call\n\
                      still signs in. Off by default: a client that signs in only when initialize\n\
                      is refused never signs in with it on (docs/HOSTING.md)\n\
-  --stats-dir DIR    keep daily totals there: calls by tool, builds, failures, new and active\n\
-                     accounts, and no account id. `parcad stats DIR` reads them\n\
+  --stats-dir DIR    keep counts there, with no account id: daily totals of calls, builds and\n\
+                     failures (`parcad stats DIR`), and how the people who sign up get on\n\
+                     (`parcad people DIR`)\n\
   --worker-memory-mb N  the memory each kernel worker may allocate (Linux enforces it), or off;\n\
                      PARCAD_WORKER_MEMORY_MB. By default the container's memory, less 1 GB for the\n\
                      host, shared among --builds";
@@ -521,6 +522,10 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     };
     let secret = parcad_host::signing::Secret::load_or_create(&flags.link_secret).map_err(anyhow::Error::msg)?;
     let links = parcad_host::signing::Links::new(flags.public_host, secret, flags.link_lifetime);
+    let people = match &flags.stats {
+        Some(dir) => Some(std::sync::Arc::new(parcad_host::people::People::open(dir).map_err(anyhow::Error::msg)?)),
+        None => None,
+    };
     let policy = parcad_host::tenant::Policy {
         limits: flags.limits,
         server: std::sync::Arc::new(parcad_host::limits::Gate::new(Some(options.builds))),
@@ -529,6 +534,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
             Some(dir) => Some(std::sync::Arc::new(parcad_host::stats::Stats::open(dir).map_err(anyhow::Error::msg)?)),
             None => None,
         },
+        people: people.clone(),
     };
     let mut accounts = parcad_host::tenant::Accounts::read(&flags.tokens, &flags.tenants, links)
         .map_err(anyhow::Error::msg)?
@@ -552,6 +558,9 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     }
     std::fs::create_dir_all(&flags.tenants)
         .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
+    if let Some(people) = &people {
+        people.enrol_existing(&flags.tenants).map_err(anyhow::Error::msg)?;
+    }
     parcad_occt::confine_workers(parcad_occt::WorkerLimits {
         memory_bytes: flags.worker_memory,
         oom_first: true,
@@ -673,8 +682,8 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:<10} {:>8} {:>4} {:>5} {:>8} {:>6} {:>6} {:>8} {:>6} {:>7} {:>6}",
-        "day", "accounts", "new", "built", "exported", "calls", "builds", "build s", "failed", "limited", "starts"
+        "{:<10} {:>6} {:>6} {:>8} {:>6} {:>7} {:>6}",
+        "day", "calls", "builds", "build s", "failed", "limited", "starts"
     );
     let mut tools = std::collections::BTreeMap::<String, u64>::new();
     let mut failures = std::collections::BTreeMap::<String, u64>::new();
@@ -684,28 +693,15 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
     let mut limited = causes.clone();
     let mut times = causes.clone();
-    let mut clients = std::collections::BTreeMap::<String, u64>::new();
-    let mut ages = std::collections::BTreeMap::<String, u64>::new();
-    let mut accounts_shown = 0u64;
     let mut stuck_offers = 0u64;
     let mut written_after_refusal = 0u64;
     for day in shown {
-        for (into, from) in [(&mut clients, &day.accounts_by_client), (&mut ages, &day.active_by_age)] {
-            for (name, count) in from {
-                *into.entry(name.clone()).or_default() += u64::from(*count);
-            }
-        }
-        accounts_shown += u64::from(day.accounts_shown);
         stuck_offers += day.stuck_offers;
         written_after_refusal += day.written_after_refusal;
         let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
         println!(
-            "{:<10} {:>8} {:>4} {:>5} {:>8} {:>6} {:>6} {:>8.0} {:>6} {:>7} {:>6}",
+            "{:<10} {:>6} {:>6} {:>8.0} {:>6} {:>7} {:>6}",
             day.day,
-            day.accounts,
-            day.new_accounts,
-            day.accounts_built,
-            day.accounts_exported,
             sum(&day.calls),
             day.builds,
             day.build_ms as f64 / 1000.0,
@@ -741,10 +737,7 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
         }
     };
     let feedback = tools.get("send_feedback").copied().unwrap_or(0);
-    println!("\nclients:  {}   (accounts a day, by the AI client of their first call)", ranked(clients));
-    println!("age:      {}   (accounts a day, by how long they have had their account)", ranked(ages));
-    println!("shown:    {accounts_shown} account-days with a part shown in 3D");
-    println!("offers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
+    println!("\noffers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
     println!("door:     {written_after_refusal} saves, edits or exports went through after a failing verdict refused one");
     println!("\ncalls:    {}", ranked(tools));
     println!("failed:   {}", ranked(failures));
@@ -763,9 +756,72 @@ fn stats(args: impl Iterator<Item = String>) -> Result<()> {
             println!("  {tool}: {}", line.join(", "));
         }
     }
-    if shown.iter().any(|day| day.starts > 1) {
-        println!("\nOn a day with more than one start an account active on both sides of a restart is counted twice.");
+    Ok(())
+}
+
+/// `parcad people DIR [--json]`: what becomes of the people who sign up to a
+/// hosted server, from the counts in its `--stats-dir DIR` (`people.rs`).
+fn people(args: impl Iterator<Item = String>) -> Result<()> {
+    const USAGE: &str = "usage: parcad people DIR [--json]   # DIR is the server's --stats-dir";
+    let mut dir = None;
+    let mut json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            "-h" | "--help" => {
+                eprintln!("{USAGE}");
+                return Ok(());
+            }
+            other if other.starts_with('-') => anyhow::bail!("unknown argument {other:?}\n{USAGE}"),
+            other => dir = Some(PathBuf::from(other)),
+        }
     }
+    let dir = dir.context(USAGE)?;
+    let report = parcad_host::people::report(&dir, parcad_host::limits::unix_now()).map_err(anyhow::Error::msg)?;
+    if json {
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }
+    let Some(report) = report else {
+        println!("no one counted in {} yet: a server started with --stats-dir {} counts from its first start", dir.display(), dir.display());
+        return Ok(());
+    };
+    // A dash is not a zero: counting began too late to know, or the week is still to come.
+    let cell = |count: Option<u32>| count.map_or("-".to_string(), |count| count.to_string());
+    let list = |counts: &std::collections::BTreeMap<String, u32>| {
+        let mut ranked: Vec<_> = counts.iter().collect();
+        ranked.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
+        ranked.iter().map(|(name, count)| format!("{name} {count}")).collect::<Vec<_>>().join(", ")
+    };
+    println!("people who signed up, counted since {}; a dash is not known\n", report.since);
+    println!("{:<12} {:>6} {:>6} {:>8}   back after 1, 2, 3, 4 weeks   no file yet, stopped at", "joined in", "people", "built", "exported");
+    for joined in &report.joined_in {
+        let back: Vec<String> = joined.back.iter().map(|count| format!("{:>5}", cell(*count))).collect();
+        println!(
+            "{:<12} {:>6} {:>6} {:>8}   {:<27}   {}",
+            joined.week,
+            joined.people,
+            cell(joined.built),
+            cell(joined.exported),
+            back.join(" "),
+            joined.stopped_at.as_ref().map_or("-".to_string(), list)
+        );
+    }
+    println!("\n{:<12} {:>6} {:>6} {:>8} {:>7}   part-days by the part's age: first day, 2-7, later   clients", "week", "people", "1 day", "2-3 days", "4 or +");
+    for week in &report.weeks {
+        let parts = format!("{:>6} {:>6} {:>6}", week.parts.first_day, week.parts.days_2_7, week.parts.later);
+        println!(
+            "{:<12} {:>6} {:>6} {:>8} {:>7}   {parts:<50}   {}",
+            format!("{}{}", week.week, if week.whole { "" } else { " *" }),
+            week.people,
+            week.on_1_day,
+            week.on_2_3_days,
+            week.on_4_or_more,
+            list(&week.clients)
+        );
+    }
+    println!("* counted for part of the week so far");
+    println!("\nby day:      {}", report.days.iter().map(|day| format!("{} {}", &day.day[5..], day.people)).collect::<Vec<_>>().join(", "));
     Ok(())
 }
 
@@ -775,6 +831,7 @@ fn main() -> Result<()> {
         Some("serve") => return serve(args),
         Some("token") => return token(args),
         Some("stats") => return stats(args),
+        Some("people") => return people(args),
         Some("mcp") => return stdio::run(args),
         Some("tools") => return call::tools(args),
         Some("call") => return call::call(args),

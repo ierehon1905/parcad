@@ -663,21 +663,11 @@ pub struct Account {
     recent: Mutex<VecDeque<(Instant, [u8; 32])>>,
     /// Read from `.usage.json` at the account's root on first use.
     usage: Mutex<Option<Ledger>>,
-    /// The UTC day of its last call, in days since 1970, in memory only: what
-    /// counts it active once a day without a list of who called (`stats.rs`).
-    last_call_day: AtomicU64,
-    /// The same day number for its last part built and its last file exported.
-    last_build_day: AtomicU64,
-    last_export_day: AtomicU64,
     /// The UTC day of its last message to the developer, and how many that day.
     feedback_day: AtomicU64,
     feedback_sent: AtomicU64,
     /// Builds refused one after another since the last that built, in memory only.
     refused_in_a_row: AtomicU64,
-    /// The day number of the account's last part shown in 3D, as `last_build_day`.
-    last_show_day: AtomicU64,
-    /// The UTC day number the account began, from its folder; `u64::MAX` until known.
-    since_day: AtomicU64,
     /// A write the verdicts refused, not yet followed by one that went through; in memory only.
     door_shut: AtomicBool,
 }
@@ -706,14 +696,9 @@ impl Account {
             build_rate: limiter(limits.builds_per_minute, limits.build_burst, 1),
             recent: Mutex::new(VecDeque::new()),
             usage: Mutex::new(None),
-            last_call_day: AtomicU64::new(0),
-            last_build_day: AtomicU64::new(0),
-            last_export_day: AtomicU64::new(0),
             feedback_day: AtomicU64::new(0),
             feedback_sent: AtomicU64::new(0),
             refused_in_a_row: AtomicU64::new(0),
-            last_show_day: AtomicU64::new(0),
-            since_day: AtomicU64::new(u64::MAX),
             door_shut: AtomicBool::new(false),
         }
     }
@@ -726,28 +711,6 @@ impl Account {
     /// A write went through: whether a refused one came before it.
     pub fn door_opened(&self) -> bool {
         self.door_shut.swap(false, Ordering::Relaxed)
-    }
-
-    /// Whether a part shown at `now` is the account's first shown of its UTC day.
-    pub fn first_show_today(&self, now: u64) -> bool {
-        first_of_its_day(&self.last_show_day, now)
-    }
-
-    /// The UTC day number the account began.
-    pub fn set_since(&self, day: u64) {
-        self.since_day.store(day, Ordering::Relaxed);
-    }
-
-    /// How long the account has been around at `now`, as one of a closed set.
-    pub fn age(&self, now: u64) -> &'static str {
-        let since = self.since_day.load(Ordering::Relaxed);
-        match (now / 86_400).checked_sub(since) {
-            None => "unknown",
-            Some(0) => "first_day",
-            Some(1..=6) => "days_2_7",
-            Some(7..=29) => "days_8_30",
-            Some(_) => "over_30_days",
-        }
     }
 
     /// A build ended: one that built ends the run of refusals, one refused
@@ -766,21 +729,6 @@ impl Account {
             self.feedback_sent.store(0, Ordering::Relaxed);
         }
         self.feedback_sent.fetch_add(1, Ordering::Relaxed) < FEEDBACK_PER_DAY
-    }
-
-    /// Whether a call at `now` is the account's first of its UTC day.
-    pub fn first_call_today(&self, now: u64) -> bool {
-        first_of_its_day(&self.last_call_day, now)
-    }
-
-    /// Whether a part built at `now` is the account's first of its UTC day.
-    pub fn first_build_today(&self, now: u64) -> bool {
-        first_of_its_day(&self.last_build_day, now)
-    }
-
-    /// Whether a file exported at `now` is the account's first of its UTC day.
-    pub fn first_export_today(&self, now: u64) -> bool {
-        first_of_its_day(&self.last_export_day, now)
     }
 
     /// The call's fingerprint, unless the account made it too often already.
@@ -1296,17 +1244,6 @@ pub(crate) fn build_call(tenant: &Arc<Tenant>) -> Arc<Call> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn an_account_age_is_a_bucket() {
-        let account = Account::new(&Limits::hosted());
-        let day = 20_000 * 86_400;
-        assert_eq!(account.age(day), "unknown");
-        for (since, bucket) in [(20_000, "first_day"), (19_999, "days_2_7"), (19_994, "days_2_7"), (19_993, "days_8_30"), (19_971, "days_8_30"), (19_970, "over_30_days")] {
-            account.set_since(since);
-            assert_eq!(account.age(day + 3_600), bucket, "since {since}");
-        }
-    }
-
     use super::*;
     use crate::tenant::tests::{fresh_root, hosted_with};
 

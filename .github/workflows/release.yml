@@ -54,6 +54,7 @@ jobs:
     env: &bundle-env
       # linuxdeploy is itself an AppImage, and a runner has no FUSE to mount it.
       APPIMAGE_EXTRACT_AND_RUN: '1'
+      PARCAD_BUILD_SHA: ${{ github.sha }}
     steps: &bundle-steps
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -163,6 +164,7 @@ jobs:
       - name: Check the headless CLI was built with its UI
         run: |
           test -f app/dist/index.html || { echo "app/dist is missing; parcad serve would carry no UI" >&2; exit 1; }
+          test -f app/dist/viewer.html || { echo "app/dist/viewer.html is missing; MCP Apps viewer would not load" >&2; exit 1; }
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           test -f "target/release/parcad$exe" || { echo "tauri build did not build parcad-cli" >&2; exit 1; }
 

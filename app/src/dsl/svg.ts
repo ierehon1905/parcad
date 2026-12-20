@@ -4,6 +4,7 @@ import { extrude, requireSizes, union } from "./primitives";
 import { type SectionEntry } from "./section";
 import { describeArgument } from "./selections";
 import { Shape } from "./shape";
+import { svgCovering, svgFlattenWithin, svgRegion, type SvgRegion } from "./svg-cover";
 import { checkPlacement, placePieces, type Piece, type TextPlacement } from "./text-layout";
 
 /**
@@ -132,8 +133,8 @@ function svgFills(polys: SvgPoint[][], fillRule: "nonzero" | "evenodd"): { depth
  * @remarks
  * Fill opacity is ignored unless it is 0, and a stroke on a filled shape is
  * not built. Each colour is the union of its shapes less every later shape of
- * another colour, so a drawing of hundreds of overlapping traced paths builds
- * slowly. Arcs under a transform that stretches or mirrors them stay exact:
+ * another colour that covers some of it, so a drawing of hundreds of
+ * overlapping traced paths builds slowly. Arcs under a transform that stretches or mirrors them stay exact:
  * an ellipse is a certified curve entry, as `svgPath` builds one.
  */
 export function svg(source: string, height: number, options: { width?: number; scale?: number } = {}): Record<string, Shape> {
@@ -204,22 +205,38 @@ export function svg(source: string, height: number, options: { width?: number; s
       minY: Math.min(...placed.map((p) => p[1])),
       maxY: Math.max(...placed.map((p) => p[1])),
     };
-    // An axis-aligned rectangle's bounds are the shape itself, so it covers whatever they hold.
-    const rectangle = subpaths.length === 1 && placed.length === 4 && subpaths[0].every((s) => s.kind === "line") &&
-      placed.every(([x, y]) => (Math.abs(x - bounds.minX) < 1e-9 || Math.abs(x - bounds.maxX) < 1e-9) && (Math.abs(y - bounds.minY) < 1e-9 || Math.abs(y - bounds.maxY) < 1e-9));
-    return { color: shape.color, solid: outlineSolid(contours, height, `${call} ${shape.element}`), bounds, rectangle };
+    const regions = new Map<number, SvgRegion>();
+    const region = (sag: number): SvgRegion => {
+      const known = regions.get(sag);
+      if (known) return known;
+      const flattened = svgRegion(subpaths.map((segments) => svgFlattenWithin(segments, at, sag)), shape.fillRule);
+      regions.set(sag, flattened);
+      return flattened;
+    };
+    let tall: Shape | undefined;
+    return {
+      color: shape.color,
+      solid: outlineSolid(contours, height, `${call} ${shape.element}`),
+      // Taller than the layer it cuts: with its ends in the layer's own planes the kernel loses cuts and leaves meshes open.
+      cutter: () => (tall ??= outlineSolid(contours, height * 2, `${call} ${shape.element}`)),
+      bounds,
+      region,
+    };
   });
   const overlap = (a: { minX: number; maxX: number; minY: number; maxY: number }, b: typeof a) =>
     a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
-  const inside = (a: { minX: number; maxX: number; minY: number; maxY: number }, b: typeof a) =>
-    a.minX >= b.minX && a.maxX <= b.maxX && a.minY >= b.minY && a.maxY <= b.maxY;
   const layers: Record<string, Shape[]> = {};
   drawn.forEach((shape, i) => {
     if (!shape) return;
-    const covering = drawn.slice(i + 1).filter((later): later is NonNullable<typeof later> => !!later && later.color !== shape.color && overlap(shape.bounds, later.bounds));
-    // A later rectangle over all of it leaves nothing, and a kernel told to keep nothing says so in its own words.
-    if (covering.some((later) => later.rectangle && inside(shape.bounds, later.bounds))) return;
-    const shown = covering.length ? shape.solid.cut(...covering.map((later) => later.solid)) : shape.solid;
+    const covering: NonNullable<typeof shape>[] = [];
+    for (const later of drawn.slice(i + 1)) {
+      if (!later || later.color === shape.color || !overlap(shape.bounds, later.bounds)) continue;
+      // Boxes that overlap say little of real art; the kernel refuses a cut that takes nothing, and one that leaves nothing.
+      const over = svgCovering(shape.region, later.region);
+      if (over === "whole") return;
+      if (over === "part") covering.push(later);
+    }
+    const shown = covering.length ? shape.solid.cut(...covering.map((later) => later.cutter())) : shape.solid;
     (layers[shape.color] ??= []).push(shown);
   });
   return Object.fromEntries(
@@ -609,4 +626,4 @@ function outlineSolid(contours: { entries: SectionEntry[]; depth: number; solid:
   return shape;
 }
 
-export { outlineSolid };
+export { arcPoint, bezierPoint, outlineSolid, type SvgPoint, type SvgSegment };

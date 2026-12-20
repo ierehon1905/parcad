@@ -86,6 +86,23 @@ describe("svg()", () => {
     expect(doc.nodes.filter((n) => n.op === "difference")).toHaveLength(1);
   });
 
+  test("only a later shape that covers some of it cuts a colour: a box overlapping its box, or an outline shared with it, does not", () => {
+    const cuts = (body: string) => build({ art: printedTogether(svg(`<svg viewBox="0 0 60 40">${body}</svg>`, 1)) } as never).nodes.filter((n) => n.op === "difference").length;
+    const circle = `<circle cx="15" cy="15" r="10" fill="red"/>`;
+    expect(cuts(`${circle}<path d="M24 29 L29 24 L29 29 Z" fill="blue"/>`)).toBe(0);
+    expect(cuts(`<path d="M0 0 H10 C12 4 8 6 10 10 H0 Z" fill="red"/><path d="M10 0 C12 4 8 6 10 10 H20 V0 Z" fill="blue"/>`)).toBe(0);
+    expect(cuts(`${circle}<rect x="24.9" y="10" width="10" height="10" fill="blue"/>`)).toBe(1);
+    const frame = `<path fill-rule="evenodd" d="M0 0 H30 V30 H0 Z M5 5 H25 V25 H5 Z" fill="red"/>`;
+    expect(cuts(`${frame}<circle cx="15" cy="15" r="8" fill="blue"/>`)).toBe(cuts(frame + circle.replace("cx=\"15\"", "cx=\"50\"").replace("red", "blue")));
+  });
+
+  test("a shape under any later one whole leaves no layer", () => {
+    const hidden = `<svg viewBox="0 0 60 40"><rect x="43" y="10" width="4" height="4" fill="red"/><circle cx="45" cy="12" r="6" fill="blue"/></svg>`;
+    expect(Object.keys(svg(hidden, 1))).toEqual(["#0000ff"]);
+    const same = `<svg viewBox="0 0 60 40"><circle cx="45" cy="12" r="6" fill="red"/><circle cx="45" cy="12" r="6" fill="blue"/></svg>`;
+    expect(Object.keys(svg(same, 1))).toEqual(["#0000ff"]);
+  });
+
   test("a shape a later rectangle covers whole leaves no layer, rather than an empty cut", () => {
     const covered = `<svg viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" fill="red"/><rect width="20" height="20" fill="blue"/></svg>`;
     expect(Object.keys(svg(covered, 1))).toEqual(["#0000ff"]);

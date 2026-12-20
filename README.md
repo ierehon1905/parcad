@@ -26,7 +26,7 @@
 it on an exact kernel, swings the lid shut and checks the latch actually catches.
 [Full video](https://youtube.com/shorts/orbZTZztxEY).*
 
-**Status: 0.0.62, experimental.** Made by Leon Minasian and Maging Studio, and the DSL
+**Status: 0.0.64, experimental.** Made by Leon Minasian and Maging Studio, and the DSL
 still moves. Every operation is checked against measured geometry
 ([eval/cases/](eval/cases/)), but none of it has had the years of abuse that make a
 CAD kernel trustworthy. Measure a part before you machine it.
@@ -195,6 +195,13 @@ download the parts you want to keep.
 
   ```bash
   codex mcp add parcad --url https://mcp.parcad.dev/mcp && codex mcp login parcad
+  ```
+
+- **Antigravity:** install the plugin (server and skills) and sign in. The part
+  shows up in 3D right in the chat.
+
+  ```bash
+  agy plugin install https://github.com/ierehon1905/parcad/tree/main/packaging/antigravity-plugin
   ```
 
 - **Cursor and other clients:** add a remote MCP server with the URL.

@@ -701,9 +701,26 @@ refused naming the editor's fix. Held by `eval/cases/svg-colour-layers.json`
 (a stretched circle, a mirrored polygon, a class colour, each volume in
 closed form) and `app/src/svg.test.ts`. Left: an SVG file beside part.js
 (the text is pasted into the script today), and the cost of hundreds of
-traced paths, each cut by every later one it overlaps. A shape wholly under a
-later rectangle is dropped before the cut; one wholly under any other shape
-still reaches the kernel as an empty cut and fails in the kernel's words.
+traced paths.
+
+**Real drawings, 2026-12-20.** On 17 flat bird emojis (Fluent, Twemoji; 98
+colour layers at 78 mm) the first version built 62 layers. It cut a colour by
+every later shape whose box overlapped, and the kernel refuses a cut that
+takes nothing. `svgCovering` now asks the outlines whether a later shape
+covers none, part or all of an earlier one, and cutters stand taller than the
+layer, whose ends in one plane lost cuts and left meshes open: 83 layers
+build, each within 5 % of its colour's pixels in a render, the difference
+being the smoothed edge. Asking costs 0.2 s for a 30-shape peacock in the
+sandbox and 1.5 s for 200 shapes. Held by `eval/cases/svg-shapes-apart.json`. The 15
+that still fail, in eleven of the 17 birds:
+- seven meshes left open by a few edges and five cuts read as taking all of the
+  material or none, where two colours share an outline drawn twice with
+  coordinates rounded to a hundredth, so the copies weave across each other;
+- three outlines refused because a curve leaves a corner straight back along
+  the edge before it, a slit of no width that an SVG viewer paints as nothing.
+Merging the cutters first (81) or cutting one at a time (73) built fewer. The
+way past the first kind is to settle the regions in the plane, so that two
+colours share one outline, before anything is extruded.
 
 ### Holes sized for the printer (2026-12-15, landed)
 

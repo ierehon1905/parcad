@@ -725,12 +725,44 @@ pub fn write_file(path: &str, file: &str, text: &str) -> Result<String, String> 
     let folder = folder_for_files(path, &located, file)?;
     let at = confined(folder.join(file))?;
     crate::storage::room_for(&at, text.len() as u64)?;
-    if let Some(parent) = at.parent() {
-        create_dir(parent)?;
-    }
-    write_file_at(&at, text)?;
+    counted_save(path, || {
+        if let Some(parent) = at.parent() {
+            create_dir(parent)?;
+        }
+        write_file_at(&at, text)
+    })?;
     crate::storage::touch(located.root());
     Ok(tenant::shown(&at))
+}
+
+/// Save through `save`, counted by the part's age before it (`people.rs`)
+/// where the account is a person's on a server that counts them.
+fn counted_save(path: &str, save: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let tenant = tenant::current();
+    let Some(person) = &tenant.person else { return save() };
+    let life = life_of(path);
+    save()?;
+    person.saved(life, crate::limits::unix_now());
+    Ok(())
+}
+
+/// When a project was made and last saved; `None` for one not there yet. Made
+/// at its oldest kept version or its folder's birth, whichever is earlier: a
+/// server moved to another disk gives every folder a new birth.
+fn life_of(path: &str) -> Option<crate::people::PartLife> {
+    let located = locate(path).ok().filter(|located| !located.shipped)?;
+    let seconds = |time: std::time::SystemTime| time.duration_since(std::time::UNIX_EPOCH).ok().map(|since| since.as_secs());
+    let saved_at = |file: PathBuf| seconds(std::fs::metadata(file).ok()?.modified().ok()?);
+    let folder = located.source.parent()?;
+    let saved = files(path).ok()?.into_iter().filter_map(|file| match file.file.as_str() {
+        SOURCE => saved_at(located.source.clone()),
+        module => saved_at(folder.join(module)),
+    });
+    let saved = saved.max()?;
+    let made = std::fs::metadata(located.root()).ok().and_then(|meta| seconds(meta.created().ok()?));
+    let oldest_kept = snapshots(path).ok().and_then(|kept| kept.last()?.id.parse::<u64>().ok()).map(|ms| ms / 1000);
+    let born = made.into_iter().chain(oldest_kept).min().unwrap_or(saved);
+    Some(crate::people::PartLife::new(born.min(saved), saved))
 }
 
 /// Take a module out of a project, into the trash beside removed projects:
@@ -778,10 +810,12 @@ pub fn write(path: &str, script: &str) -> Result<String, String> {
         Some(located) => located.source.clone(),
         None => own_copy(&base)?,
     };
-    if let Some(parent) = source.parent() {
-        create_dir(parent)?;
-    }
-    write_file_at(&source, script)?;
+    counted_save(path, || {
+        if let Some(parent) = source.parent() {
+            create_dir(parent)?;
+        }
+        write_file_at(&source, script)
+    })?;
     crate::storage::touch(located.as_ref().map_or_else(|| suffixed(&base, BUNDLE), |l| l.root().to_path_buf()).as_path());
     Ok(tenant::shown(&source))
 }

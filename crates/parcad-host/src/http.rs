@@ -149,7 +149,11 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
 
 fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router {
     let capability = service::capability(accounts.is_some());
-    let health = move || std::future::ready(health(capability));
+    let health_assets = assets.clone();
+    let health = move || {
+        let cap = capability.with_viewer(health_assets.contains("viewer.html"));
+        std::future::ready(health(cap))
+    };
     let Some(accounts) = accounts else {
         return Router::new()
             .route("/api/health", get(health))
@@ -533,17 +537,19 @@ fn described(challenge: &str, message: &str) -> header::HeaderValue {
 }
 
 fn health(capability: service::Capability) -> Json<serde_json::Value> {
-    Json(json!({
+    let mut body = json!({
         "app": "parcad",
         "version": env!("CARGO_PKG_VERSION"),
         // The frontend reads this to confirm it is talking to a real host
         // before it decides it has a backend at all.
         "transport": "http",
-        // What a client switches on, since a binary built from a branch
-        // carries the last release's version.
-        "hosted": capability.hosted,
-        "features": capability.features,
-    }))
+    });
+    if let (serde_json::Value::Object(map), Ok(serde_json::Value::Object(cap))) =
+        (&mut body, serde_json::to_value(capability))
+    {
+        map.extend(cap);
+    }
+    Json(body)
 }
 
 async fn mcp_status() -> impl IntoResponse {
@@ -908,6 +914,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(server_builds))),
             shipped: None,
             stats: None,
+            people: None,
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         (dir, acme, bolt, on_a_spare_port(Some(accounts)))
@@ -1371,10 +1378,10 @@ mod tests {
     }
 
     /// The daily totals count calls by tool, refusals by limit and failures
-    /// by kind, each account once a day, and hold nothing that names an
-    /// account, a token or a part (`stats.rs`).
+    /// by kind, and hold nothing that names an account, a token or a part
+    /// (`stats.rs`).
     #[test]
-    fn the_daily_totals_count_calls_and_accounts_and_name_no_one() {
+    fn the_daily_totals_count_calls_and_name_no_one() {
         let dir = crate::tenant::tests::fresh_root("totals");
         let file = dir.join("tokens");
         let acme = tenant::issue(TenantId::new("acme").unwrap(), &file).unwrap();
@@ -1387,6 +1394,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+            people: None,
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1408,7 +1416,7 @@ mod tests {
         assert_eq!(day.failed["script"], 1, "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
         assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (1, 1, 1), "{day:?}");
-        assert_eq!((day.accounts, day.new_accounts, day.starts), (2, 2, 1), "{day:?}");
+        assert_eq!(day.starts, 1, "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
         for name in ["acme", "bolt", "gizmo", "shelf", &acme, &bolt] {
             assert!(!written.contains(name), "{name:?} is in the totals: {written}");
@@ -1416,12 +1424,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// How far accounts got and what stopped them: who had a part built and
-    /// a file out, each once, and the op the kernel refused, under no name a
-    /// caller wrote.
+    /// What stopped a part: the op the kernel refused, under no name a caller wrote.
     #[test]
     #[ignore = "needs the kernel worker"]
-    fn the_daily_totals_count_who_built_and_exported_and_the_op_refused() {
+    fn the_daily_totals_count_the_op_refused() {
         let dir = crate::tenant::tests::fresh_root("reached");
         let file = dir.join("tokens");
         let acme = tenant::issue(TenantId::new("acme").unwrap(), &file).unwrap();
@@ -1432,6 +1438,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+            people: None,
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1449,7 +1456,7 @@ mod tests {
         assert!(!no_rim.body.contains("EdgeQuery"), "the selector is quoted as the script wrote it: {}", no_rim.body);
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
-        assert_eq!((day.accounts, day.accounts_built, day.accounts_exported), (2, 1, 1), "{day:?}");
+        assert_eq!((day.calls["evaluate_part"], day.calls["export_part"]), (4, 1), "{day:?}");
         assert_eq!(day.failed["refused"], 2, "{day:?}");
         assert_eq!(day.refused_by_op["fillet"], 2, "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
@@ -1531,6 +1538,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
+            people: None,
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1994,19 +2002,48 @@ mod tests {
         assert_eq!(health["hosted"], false, "{health}");
         assert_eq!(health["features"], features, "{health}");
         assert_eq!(health["transport"], "http");
+        assert!(health["photo"].is_boolean(), "{health}");
+        assert_eq!(health["viewer"], false, "{health}");
         let reply = handshake(local, &[]);
-        assert_eq!(reply["result"]["capabilities"]["experimental"]["parcad"]["hosted"], false, "{reply}");
+        let local_parcad = &reply["result"]["capabilities"]["experimental"]["parcad"];
+        assert_eq!(local_parcad["hosted"], false, "{reply}");
+        assert_eq!(local_parcad["photo"], health["photo"], "{reply}");
+        assert_eq!(local_parcad["viewer"], health["viewer"], "{reply}");
+        assert_eq!(local_parcad.get("build"), health.get("build"), "{reply}");
         let instructions = reply["result"]["instructions"].as_str().expect("instructions");
         assert!(instructions.contains("You share the parcad app's screen"), "{instructions}");
+
+        struct ViewerOnly;
+        impl Assets for ViewerOnly {
+            fn get(&self, path: &str) -> Option<Asset> {
+                (path == "viewer.html").then(|| Asset {
+                    mime_type: "text/html".into(),
+                    bytes: Vec::new(),
+                })
+            }
+            fn how_to_embed(&self) -> String {
+                String::new()
+            }
+        }
+        let with_viewer = serving(Arc::new(ViewerOnly), None);
+        let viewer_health: serde_json::Value = serde_json::from_str(&exchange(with_viewer, "GET", "/api/health", &[], "").body).unwrap();
+        assert_eq!(viewer_health["viewer"], true, "{viewer_health}");
+        let viewer_reply = handshake(with_viewer, &[]);
+        assert_eq!(viewer_reply["result"]["capabilities"]["experimental"]["parcad"]["viewer"], true, "{viewer_reply}");
 
         let (dir, acme, _, port) = two_accounts();
         let health: serde_json::Value = serde_json::from_str(&exchange(port, "GET", "/api/health", &[], "").body).unwrap();
         assert_eq!(health["hosted"], true, "{health}");
         assert_eq!(health["features"], features, "{health}");
+        assert!(health["photo"].is_boolean(), "{health}");
+        assert_eq!(health["viewer"], false, "{health}");
         let reply = handshake(port, &[("Host", PUBLIC_HOST), ("Authorization", &bearer(&acme))]);
         let parcad = &reply["result"]["capabilities"]["experimental"]["parcad"];
         assert_eq!(parcad["hosted"], true, "{reply}");
         assert_eq!(parcad["features"], features, "{reply}");
+        assert_eq!(parcad["photo"], health["photo"], "{reply}");
+        assert_eq!(parcad["viewer"], health["viewer"], "{reply}");
+        assert_eq!(parcad.get("build"), health.get("build"), "{reply}");
         assert_eq!(reply["result"]["serverInfo"]["name"], "parcad");
         let instructions = reply["result"]["instructions"].as_str().expect("instructions");
         assert!(instructions.contains("shares no screen with the user"), "{instructions}");

@@ -19,6 +19,10 @@ impl Assets for Embedded {
         })
     }
 
+    fn contains(&self, path: &str) -> bool {
+        UI.iter().any(|(name, _)| *name == path)
+    }
+
     fn how_to_embed(&self) -> String {
         "This `parcad` was built before the frontend. Build it and rebuild the CLI: \
          cd app && bun run build && cargo build --release -p parcad-cli"
