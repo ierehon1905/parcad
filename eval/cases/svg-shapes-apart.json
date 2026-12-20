@@ -1,0 +1,149 @@
+{
+  "name": "svg-shapes-apart",
+  "script": "eval/scripts/svg-shapes-apart.js",
+  "why": "svg() cuts a colour only by later shapes that cover some of it. Until 2026-12-20 it cut by every later shape whose box overlapped, and the kernel refuses a cut that takes nothing, so real drawings failed: 36 of 98 colour layers across 17 bird emojis. Here the triangle stands in the corner of the circle's box and clear of it, the two pills overlap end to end with their flat sides in line, and the black square lies wholly under the white circle and leaves no body. Each volume is an area in closed form, written in the script. The cutters stand taller than the layer: at its own height the kernel called the pills' cut empty.",
+  "brep": {
+    "size": [
+      46.0,
+      31.0,
+      1.0
+    ],
+    "volume_mm3": 624.031,
+    "area_mm2": 1455.363,
+    "triangles": 1168,
+    "bodies": 4,
+    "voids": 0,
+    "stands_on_mm2": 623.643,
+    "stands_on_patches": 4,
+    "watertight": false,
+    "faces": 27,
+    "edges": 102,
+    "curves": 37,
+    "tangent_curves": 6,
+    "requires": [
+      "printed-together",
+      "section-curves"
+    ],
+    "named_bodies": {
+      "#0000ff": {
+        "size": [
+          5.0,
+          5.0,
+          1.0
+        ],
+        "volume_mm3": 12.5,
+        "faces": 5,
+        "edges": 18,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#ff0000": {
+        "size": [
+          20.0,
+          20.0,
+          1.0
+        ],
+        "volume_mm3": 314.159,
+        "faces": 4,
+        "edges": 12,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#ffa500": {
+        "size": [
+          15.0,
+          6.0,
+          1.0
+        ],
+        "volume_mm3": 72.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#ffff00": {
+        "size": [
+          20.0,
+          6.0,
+          1.0
+        ],
+        "volume_mm3": 112.274,
+        "faces": 8,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "#ffffff": {
+        "size": [
+          12.0,
+          11.99,
+          1.0
+        ],
+        "volume_mm3": 113.097,
+        "faces": 4,
+        "edges": 12,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "#0000ff/#ffa500": {
+        "verdict": "clear",
+        "clearance_mm": 1.0,
+        "interference_mm3": 0.0
+      },
+      "#0000ff/#ffff00": {
+        "verdict": "clear",
+        "clearance_mm": 1.0,
+        "interference_mm3": 0.0
+      },
+      "#0000ff/#ffffff": {
+        "verdict": "clear",
+        "clearance_mm": 14.0,
+        "interference_mm3": 0.0
+      },
+      "#ff0000/#0000ff": {
+        "verdict": "clear",
+        "clearance_mm": 6.263,
+        "interference_mm3": 0.0
+      },
+      "#ff0000/#ffa500": {
+        "verdict": "clear",
+        "clearance_mm": 5.0,
+        "interference_mm3": 0.0
+      },
+      "#ff0000/#ffff00": {
+        "verdict": "clear",
+        "clearance_mm": 7.591,
+        "interference_mm3": 0.0
+      },
+      "#ff0000/#ffffff": {
+        "verdict": "clear",
+        "clearance_mm": 14.15,
+        "interference_mm3": 0.0
+      },
+      "#ffa500/#ffff00": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 9.425,
+        "contact_patches": 1
+      },
+      "#ffa500/#ffffff": {
+        "verdict": "clear",
+        "clearance_mm": 20.907,
+        "interference_mm3": 0.0
+      },
+      "#ffff00/#ffffff": {
+        "verdict": "clear",
+        "clearance_mm": 12.84,
+        "interference_mm3": 0.0
+      }
+    }
+  }
+}
