@@ -23,6 +23,7 @@ pub mod edge;
 pub mod editor_types;
 pub mod fonts;
 pub mod generative;
+pub mod journal;
 pub mod limits;
 #[cfg(not(target_os = "emscripten"))]
 pub mod http;

@@ -56,7 +56,7 @@ use std::path::{Path, PathBuf};
 
 /// The part, inside a bundle. The name is fixed so a reader never has to guess
 /// which of several scripts is the one that builds.
-const SOURCE: &str = "part.js";
+pub const SOURCE: &str = "part.js";
 const MANIFEST: &str = "parcad.json";
 const README: &str = "README.md";
 const PREVIEW: &str = "preview.png";
@@ -70,6 +70,8 @@ const TRASH: &str = ".trash";
 /// one file per version named by its Unix time in milliseconds. At the root
 /// rather than in the bundle so a loose `.js` has history too.
 const HISTORY: &str = ".history";
+/// The extension of the [`Stamp`] beside a version.
+const BY: &str = "by";
 /// Versions kept per project; the oldest go first.
 const HISTORY_KEPT: usize = 50;
 /// What has already been seeded, one name per line.
@@ -908,19 +910,61 @@ pub fn preview_path(path: &str) -> Option<String> {
         .map(|file| file.to_string_lossy().to_string())
 }
 
+/// Why a version was kept: who was about to change the part, and when; or
+/// that it is what stood on screen unsaved, and was never the part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    /// `None` for a screen never saved.
+    pub by: Option<By>,
+    /// Unix time in milliseconds.
+    pub at: u128,
+}
+
+impl Stamp {
+    fn text(self) -> String {
+        format!("{} {}", self.by.map_or("screen", By::word), self.at)
+    }
+
+    fn read(text: &str) -> Option<Stamp> {
+        let (word, at) = text.trim().split_once(' ')?;
+        let by = By::read(word);
+        (by.is_some() || word == "screen").then_some(())?;
+        Some(Stamp { by, at: at.parse().ok()? })
+    }
+}
+
+/// Who made a change.
+#[derive(serde::Serialize, Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum By {
+    /// A person, saving in a window.
+    User,
+    /// A model, through a tool.
+    Model,
+}
+
+impl By {
+    fn word(self) -> &'static str {
+        match self {
+            By::User => "user",
+            By::Model => "model",
+        }
+    }
+
+    fn read(word: &str) -> Option<By> {
+        [By::User, By::Model].into_iter().find(|by| by.word() == word)
+    }
+}
+
 /// One kept version of a project's script.
-#[derive(serde::Serialize, Debug, Clone, schemars::JsonSchema)]
+#[derive(Debug, Clone)]
 pub struct Snapshot {
     /// The id to restore it by: its Unix time in milliseconds.
     pub id: String,
     /// The file, which is plain JavaScript.
     pub path: String,
-    pub bytes: u64,
-    /// The script's first line, to tell versions apart without reading each.
-    pub first_line: String,
-    /// The project's other files, kept with it and restored with it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<String>,
+    /// `None` on one from before 0.0.65.
+    pub stamp: Option<Stamp>,
 }
 
 fn history_dir(path: &str) -> Result<PathBuf, String> {
@@ -930,35 +974,70 @@ fn history_dir(path: &str) -> Result<PathBuf, String> {
 
 /// Keep the project's script as it is on disk, before a save replaces it.
 /// `None` when there is nothing yet to keep.
-pub fn snapshot(path: &str) -> Result<Option<String>, String> {
+pub fn snapshot(path: &str, by: By) -> Result<Option<String>, String> {
     match read(path) {
-        Ok(script) => keep(path, &script, &modules(path).unwrap_or_default()).map(Some),
+        Ok(script) => keep(path, &script, &modules(path).unwrap_or_default(), Some(by)).map(Some),
         Err(_) => Ok(None),
     }
 }
 
-/// Keep a script as a version of `path` — the on-screen text an agent is
-/// about to replace, which may never have been saved. A script identical to
-/// the newest version is not kept twice.
-pub fn keep(path: &str, script: &str, modules: &BTreeMap<String, String>) -> Result<String, String> {
+/// A window saves whenever the editor loses the caret, so a person's saves
+/// within this of their last kept version are one change.
+const ONE_SITTING_MS: u128 = 10 * 60 * 1000;
+
+/// Keep the project as it is on disk before a window saves `script`, the
+/// `files` beside it and the `removed` ones over it, unless that changes
+/// nothing or carries on the change the person is making.
+pub fn keep_for_user(path: &str, script: &str, files: &BTreeMap<String, String>, removed: &[String]) -> Result<(), String> {
+    let Ok(saved) = read(path) else { return Ok(()) };
+    let modules = modules(path)?;
+    let same = saved == script && files.iter().all(|(file, text)| modules.get(file) == Some(text)) && !removed.iter().any(|file| modules.contains_key(file));
+    if same {
+        return Ok(());
+    }
+    let carries_on = snapshots(path)?
+        .first()
+        .and_then(|newest| newest.stamp)
+        .is_some_and(|stamp| stamp.by == Some(By::User) && now_ms().saturating_sub(stamp.at) < ONE_SITTING_MS);
+    if !carries_on {
+        keep(path, &saved, &modules, Some(By::User))?;
+    }
+    Ok(())
+}
+
+/// Keep what stands on screen before an agent replaces it. Text that is the
+/// saved part's is kept as that, unstamped by anyone's change of it.
+pub fn keep_screen(path: &str, script: &str, files: &BTreeMap<String, String>) -> Result<String, String> {
+    keep(path, script, files, None)
+}
+
+pub fn now_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+/// Keep a script as a version of `path`, before `by` changes it, or as a
+/// screen never saved. A script identical to the newest version is not kept
+/// twice: nothing changed since, so whoever changes it now is who it is
+/// stamped with.
+fn keep(path: &str, script: &str, modules: &BTreeMap<String, String>, by: Option<By>) -> Result<String, String> {
     let dir = history_dir(path)?;
     let kept = snapshots(path)?;
     if let Some(newest) = kept.first() {
         let same_script = std::fs::read_to_string(snapshot_file(&dir, newest)).is_ok_and(|text| text == script);
         if same_script && read_snapshot_files(path, &newest.id).is_ok_and(|kept| kept == *modules) {
+            if by.is_some() {
+                write_file_at(&dir.join(format!("{}.{BY}", newest.id)), &Stamp { by, at: now_ms() }.text())?;
+            }
             return Ok(newest.path.clone());
         }
     }
     create_dir(&dir)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
     let newest = kept
         .first()
         .and_then(|s| s.id.parse::<u128>().ok())
         .unwrap_or(0);
-    let id = now.max(newest + 1);
+    let at = now_ms();
+    let id = at.max(newest + 1);
     let file = dir.join(format!("{id}.js"));
     for (name, text) in modules {
         let at = dir.join(id.to_string()).join(name);
@@ -967,9 +1046,11 @@ pub fn keep(path: &str, script: &str, modules: &BTreeMap<String, String>) -> Res
         }
         write_file_at(&at, text)?;
     }
+    write_file_at(&dir.join(format!("{id}.{BY}")), &Stamp { by, at }.text())?;
     write_file_at(&file, script)?;
     for old in kept.iter().skip(HISTORY_KEPT - 1) {
         let _ = std::fs::remove_file(snapshot_file(&dir, old));
+        let _ = std::fs::remove_file(dir.join(format!("{}.{BY}", old.id)));
         let _ = std::fs::remove_dir_all(dir.join(&old.id));
     }
     Ok(tenant::shown(&file))
@@ -1007,20 +1088,8 @@ pub fn snapshots(path: &str) -> Result<Vec<Snapshot>, String> {
             let file = entry.path();
             let id = file.file_name()?.to_str()?.strip_suffix(".js")?.to_string();
             let order = id.parse::<u128>().ok()?;
-            let text = std::fs::read_to_string(&file).ok()?;
-            let mut files = Vec::new();
-            collect_files(&dir.join(&id), "", 0, &mut files);
-            files.sort();
-            Some((
-                order,
-                Snapshot {
-                    id,
-                    path: tenant::shown(&file),
-                    bytes: text.len() as u64,
-                    first_line: text.lines().next().unwrap_or("").chars().take(120).collect(),
-                    files,
-                },
-            ))
+            let stamp = std::fs::read_to_string(dir.join(format!("{id}.{BY}"))).ok().and_then(|text| Stamp::read(&text));
+            Some((order, Snapshot { id, path: tenant::shown(&file), stamp }))
         })
         .collect();
     out.sort_by(|a, b| b.0.cmp(&a.0));
@@ -1186,7 +1255,25 @@ pub fn remove(path: &str) -> Result<String, String> {
         .map_err(|e| format!("moving {} to the trash: {e}", tenant::shown(&source)))?;
     // A hosted trash entry expires counting from now, not from the part's last use.
     crate::storage::touch(&target);
+    trash_history(path, &target);
     Ok(tenant::shown(&target))
+}
+
+/// The versions of a removed part go with it, beside it in the trash: left
+/// behind, they would be the past of the next part given its name. Best effort,
+/// since the part itself is already there.
+fn trash_history(path: &str, removed: &Path) {
+    let Ok(history) = history_dir(path) else { return };
+    if !history.is_dir() {
+        return;
+    }
+    let mut beside = removed.as_os_str().to_owned();
+    beside.push(HISTORY);
+    let beside = PathBuf::from(beside);
+    match std::fs::rename(&history, &beside) {
+        Ok(()) => crate::storage::touch(&beside),
+        Err(e) => eprintln!("parcad: moving the versions of {path:?} to the trash: {e}"),
+    }
 }
 
 /// Turn a loose `.js` into a project folder, keeping the script byte for byte.
@@ -1643,7 +1730,7 @@ pub(crate) mod tests {
             }
             assert!(create("bracket", "x").unwrap_err().contains("already exists"), "a new part may not shadow one by accident");
 
-            snapshot("bracket").unwrap().expect("the shipped text is kept as the first version");
+            snapshot("bracket", By::Model).unwrap().expect("the shipped text is kept as the first version");
             write("bracket", "return box(2,2,2);").unwrap();
             assert_eq!(read("bracket").unwrap(), "return box(2,2,2);");
             let listed = kept().unwrap().unwrap();
@@ -1690,7 +1777,7 @@ pub(crate) mod tests {
         let b = tenant::tests::hosted_at("b", &tenants);
         tenant::scope(a, || {
             write("bracket", "return box(1,1,1);").unwrap();
-            snapshot("bracket").unwrap().expect("a version to keep");
+            snapshot("bracket", By::Model).unwrap().expect("a version to keep");
             write("bracket", "return box(2,2,2);").unwrap();
             assert_eq!(snapshots("bracket").unwrap().len(), 1);
             remove("bracket").unwrap();
@@ -1699,7 +1786,8 @@ pub(crate) mod tests {
             assert!(snapshots("bracket").unwrap().is_empty(), "another account's versions");
             assert!(list().unwrap().is_empty());
         });
-        assert!(tenants.join("a/.history/bracket").is_dir());
+        assert!(tenants.join("a/.trash/bracket.parcad.history").is_dir(), "its versions go with it");
+        assert!(!tenants.join("a/.history/bracket").exists(), "and are not the next bracket's");
         assert!(tenants.join("a/.trash/bracket.parcad/part.js").is_file());
         assert!(!tenants.join("b/.history").exists());
         assert!(!tenants.join("b/.trash").exists());
@@ -1992,10 +2080,10 @@ pub(crate) mod tests {
     fn a_save_keeps_the_version_it_replaces_once() {
         scoped(|_| {
             write("knob", "return box(1,1,1);").unwrap();
-            let first = snapshot("knob").unwrap().expect("there was a script to keep");
+            let first = snapshot("knob", By::Model).unwrap().expect("there was a script to keep");
             write("knob", "return box(2,2,2);").unwrap();
-            let second = snapshot("knob").unwrap();
-            assert_eq!(snapshot("knob").unwrap(), second, "unchanged text is not kept twice");
+            let second = snapshot("knob", By::Model).unwrap();
+            assert_eq!(snapshot("knob", By::Model).unwrap(), second, "unchanged text is not kept twice");
             let kept = snapshots("knob").unwrap();
             assert_eq!(kept.len(), 2);
             assert_eq!(read_snapshot("knob", &kept[1].id).unwrap(), "return box(1,1,1);");
@@ -2007,7 +2095,7 @@ pub(crate) mod tests {
     #[test]
     fn a_project_that_does_not_exist_has_nothing_to_keep() {
         scoped(|_| {
-            assert_eq!(snapshot("new-part").unwrap(), None);
+            assert_eq!(snapshot("new-part", By::Model).unwrap(), None);
             assert!(snapshots("new-part").unwrap().is_empty());
         })
     }
@@ -2032,9 +2120,9 @@ pub(crate) mod tests {
             assert!(write_file("plate", "../out.js", "x").is_err());
             assert!(write_file("plate", ".hidden.js", "x").is_err());
 
-            snapshot("plate").unwrap();
+            snapshot("plate", By::Model).unwrap();
             let kept = snapshots("plate").unwrap();
-            assert_eq!(kept[0].files, ["bodies/key.js", "lib.js"]);
+            assert_eq!(read_snapshot_files("plate", &kept[0].id).unwrap().into_keys().collect::<Vec<_>>(), ["bodies/key.js", "lib.js"]);
             write_file("plate", "lib.js", "export const W = 50;\n").unwrap();
             assert_eq!(read_snapshot_files("plate", &kept[0].id).unwrap()["lib.js"], "export const W = 40;\n");
 

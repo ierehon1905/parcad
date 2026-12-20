@@ -2893,3 +2893,32 @@ above: the rectangle, circle and star in the logo's own proportions and
 places, moved over to leave room for the ring's hole.
 
 **Not measured:** a traced drawing of hundreds of paths, and ChatGPT.
+
+## 43. What changed since it fitted — the lines, not a list of versions
+
+parcad has kept fifty versions of a part since the snapshots landed, and a
+model could not read one: `list_snapshots` gave an id, a size and a first
+line, and the only way to the text was `restore_snapshot`, which puts it on
+the user's screen. A save from the window kept nothing at all, so a person's
+own change was in the history only when a model's had come after it.
+
+`list_snapshots` now answers with changes: the lines each took out and put
+in, when, and whether the user or a model made it (`journal.rs`, read off the
+kept versions). `read_project` carries the newest as `last_change`, and
+`version` reads the part before any of them. A window's save keeps a version
+too, a sitting's saves as one change.
+
+Measured 2026-12-20, four trials each of Haiku 5.5 and Sonnet 5.5, 8000
+tokens of thinking, a host of its own per trial:
+
+| asked | before | after |
+|---|---|---|
+| what changed, the board no longer fits (`what-changed-in-the-pocket`) | Haiku 0/4, all "unknown"; Sonnet 4/4, each by putting the old part on the screen | 8/8, nothing restored |
+| put the pocket back, leave the rest (`put-the-pocket-back`) | 8/8 in 6 to 9 calls, the old part on the screen every time | 8/8 in 3 to 5, nothing restored |
+| an edit, with the script from before the user's own change in the chat | 8/8 kept the user's change | 4/4 |
+
+The last row is what the journal does not help with: both models read the
+part again before editing it.
+
+**Not measured:** a history of many changes, a question about a change further
+back than the newest, and ChatGPT.
