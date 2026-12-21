@@ -155,9 +155,10 @@ fn a_foot_touching_the_plates_edge_builds_valid_wherever_it_touches() {
 }
 
 /// A port whose flat floor is tangent to a bore under it, its seam at each of the two points where the bore's holes in
-/// the port's wall touch the floor's circle, and clear of them. A lead-in on the rim and a later cut both build that
-/// wall again, and patch 0016 is why it is not torn where the seam meets such a point: docs/GOTCHAS.md, "A vertex on
-/// the seam that no seam edge reaches". The volumes are closed forms but for the bore and port's overlap, integrated here.
+/// the port's wall touch the floor's circle, and clear of them, plus a closed non-periodic B-spline wall. A chamfer or
+/// fillet on the rim and a later cut all build that wall again, and patch 0016 is why it is not torn where the seam
+/// meets such a point: docs/GOTCHAS.md, "A vertex on the seam that no seam edge reaches". The volumes are closed forms
+/// but for the bore and port's overlap, integrated here.
 #[test]
 fn a_port_wall_pinched_on_its_seam_is_built_again_whole() {
     use std::f64::consts::PI;
@@ -177,6 +178,7 @@ fn a_port_wall_pinched_on_its_seam_is_built_again_whole() {
     let port_section = PI * PORT_RADIUS.powi(2);
     let drilled = 80.0 * 50.0 * 40.0 - PI * BORE_RADIUS.powi(2) * 80.0 - port_section * 24.0 + overlap;
     let ring = PI * (PORT_RADIUS * LEAD_IN.powi(2) + LEAD_IN.powi(3) / 3.0);
+    let fillet_ring = 2.0 * PI * LEAD_IN.powi(2) * (PORT_RADIUS * (1.0 - PI / 4.0) + LEAD_IN * (5.0 / 6.0 - PI / 4.0));
     let slab = (80.0 * 50.0 - port_section) * SLAB;
 
     let block: Shape = AdHocShape::make_box_point_point(DVec3::new(-40.0, -25.0, -20.0), DVec3::new(40.0, 25.0, 20.0)).0.into();
@@ -208,7 +210,83 @@ fn a_port_wall_pinched_on_its_seam_is_built_again_whole() {
             assert_eq!(rim.len(), 1);
             let led_in = attempt_treatment(&part, &rim, LEAD_IN, Treat::Chamfer, bbox(&part)).unwrap();
             holds("a lead-in", &led_in, drilled - ring);
+            let filleted =
+                attempt_treatment(&part, &rim, LEAD_IN, Treat::Fillet(BlendContinuity::Tangent), bbox(&part)).unwrap();
+            holds("a fillet", &filleted, drilled - fillet_ring);
             holds("a slab cut off the top", &unified(part.subtract(&turned(&top)).shape), drilled - slab);
+        }
+    }
+
+    // B-spline walls of semi-axes PORT_RADIUS x BSPLINE_Y, the seam still on the bore contact at y = 0, z = -BORE_RADIUS:
+    // the port scaled along y, a rational surface that is periodic, and a closed fit extruded, which is closed and is not.
+    const BSPLINE_Y: f64 = 6.0;
+    let bspline_overlap: f64 = (0..STEPS)
+        .map(|k| {
+            let across = -PI / 2.0 + step * (f64::from(k) + 0.5);
+            let half_x = PORT_RADIUS * (1.0 - (BORE_RADIUS * across.sin() / BSPLINE_Y).powi(2)).sqrt();
+            4.0 * (BORE_RADIUS * across.cos()).powi(2) * half_x * step
+        })
+        .sum();
+    let bspline_section = PI * PORT_RADIUS * BSPLINE_Y;
+    let bspline_drilled =
+        80.0 * 50.0 * 40.0 - PI * BORE_RADIUS.powi(2) * 80.0 - bspline_section * 24.0 + bspline_overlap;
+    let bspline_slab = (80.0 * 50.0 - bspline_section) * SLAB;
+    let bspline_port: Shape = AdHocShape::make_cylinder(DVec3::ZERO, PORT_RADIUS, 50.0)
+        .0
+        .scaled_axes(DVec3::new(1.0, BSPLINE_Y / PORT_RADIUS, 1.0))
+        .unwrap()
+        .translated(port_foot)
+        .into();
+    assert!(
+        bspline_port
+            .faces()
+            .any(|f| f.surface_info().is_some_and(|s| s.kind == opencascade::inspect::SurfaceType::BSpline)),
+        "expected non-uniformly scaled port wall to be a B-spline surface"
+    );
+    let ellipse: Vec<[f64; 2]> = (0..48)
+        .map(|k| 2.0 * PI * f64::from(k) / 48.0)
+        .map(|at| [PORT_RADIUS * at.cos(), BSPLINE_Y * at.sin()])
+        .collect();
+    let fitted = serde_json::json!({"units": "mm", "root": 0, "nodes": [
+        {"op": "extrude", "profile": [{"fit": ellipse, "tolerance": 1e-4}], "height": 50, "draft": 0}
+    ]});
+    let fitted_port = build_part(&serde_json::from_value(fitted).unwrap()).unwrap().shape.translated(port_foot + DVec3::Z * 25.0);
+    let drilled_block = unified(block.subtract(&bore).shape);
+    for (wall, port) in [("periodic", &bspline_port), ("closed", &fitted_port)] {
+        for seam_deg in [0.0, 180.0_f64] {
+            for turn_deg in [0.0, 101.0_f64] {
+                let turned = |shape: &Shape| shape.rotated(DVec3::ZERO, turn_axis, turn_deg.to_radians());
+                let port = port.rotated(port_foot, DVec3::Z, seam_deg.to_radians());
+                let bspline_part = turned(&unified(drilled_block.subtract(&port).shape));
+                assert_eq!(
+                    bspline_part.check_validity(false),
+                    Ok(()),
+                    "{wall} port drilled block, seam at {seam_deg}, turned {turn_deg}"
+                );
+                // `signed_volume` integrates B-spline faces adaptively to 1e-7 relative error (~0.015 mm3 here).
+                let got_drilled = bspline_part.signed_volume();
+                assert!(
+                    (got_drilled - bspline_drilled).abs() < 0.05,
+                    "{wall} drilled, seam at {seam_deg}, turned {turn_deg}: {got_drilled} vs {bspline_drilled}"
+                );
+                let bspline_cut = unified(bspline_part.subtract(&turned(&top)).shape);
+                assert_eq!(
+                    bspline_cut.check_validity(false),
+                    Ok(()),
+                    "{wall} port slab cut, seam at {seam_deg}, turned {turn_deg}"
+                );
+                let got_cut = bspline_cut.signed_volume();
+                assert!(
+                    (got_cut - (bspline_drilled - bspline_slab)).abs() < 0.05,
+                    "{wall} cut, seam at {seam_deg}, turned {turn_deg}: {got_cut} vs {}",
+                    bspline_drilled - bspline_slab
+                );
+                assert_eq!(
+                    open_mesh_edges(&bspline_cut, crate::protocol::SHOWN_DEFLECTION_MM),
+                    0,
+                    "{wall} port slab cut, seam at {seam_deg}, turned {turn_deg}, meshed"
+                );
+            }
         }
     }
 }

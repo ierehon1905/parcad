@@ -17,8 +17,13 @@ What it fixes
 
   - BOPAlgo_WireSplitter_1.cxx, SplitBlock. On a surface that is periodic or
     closed, a vertex whose edges end more than half a turn apart in (u, v) is
-    taken as one met in two places too. Nearer than that nothing changes, so
-    a loose vertex, whose edges end apart by its tolerance, is walked as before.
+    taken as one met in two places too. HalfTurn reads the period or closed
+    span once from the underlying Geom_Surface rather than through the face's
+    restricted UV box (avoiding a PConfusion miss on closed non-periodic faces
+    and repeated B-spline IsUClosed/IsVClosed iso allocations), and
+    IsMetATurnApart checks the full UV span across all edges at the vertex.
+    Nearer than half a turn nothing changes, so a loose vertex, whose edges
+    end apart by its tolerance, is walked as before.
 
   Two ways reach it: a second boolean on such a part, and a fillet or chamfer,
   since 0014 hands a face whose boundary passes a vertex twice to
@@ -48,41 +53,92 @@ Upstream status
 diff -ruN a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx
 --- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx
 +++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx
-@@ -66,6 +66,11 @@
+@@ -66,6 +66,14 @@
  
  static gp_Pnt2d Coord2d(const TopoDS_Vertex& aV1, const TopoDS_Edge& aE1, const TopoDS_Face& aF);
  
++static bool HalfTurn(const occ::handle<Geom_Surface>& aSurf, double& aHalfU, double& aHalfV);
++
 +static bool IsMetATurnApart(const TopoDS_Vertex&                      aV,
 +                            const NCollection_List<BOPAlgo_EdgeInfo>& aLEInfo,
 +                            const TopoDS_Face&                        aF,
-+                            const BRepAdaptor_Surface&                aGAS);
++                            const double                              aHalfU,
++                            const double                              aHalfV);
 +
  static double ClockWiseAngle(const double aAngleIn, const double aAngleOut);
  
  static void Path(const BRepAdaptor_Surface&                           aGAS,
-@@ -297,6 +302,18 @@
+@@ -297,6 +305,19 @@
    // 3. Angles in mySmartMap
    const BRepAdaptor_Surface& aBAS = theContext->SurfaceAdaptor(myFace);
    //
 +  // A vertex on the seam of a closed surface is in two places in (u, v), and
 +  // no seam edge ends there to say so where the face has a hole across the seam.
-+  if (aBAS.IsUPeriodic() || aBAS.IsVPeriodic() || aBAS.IsUClosed() || aBAS.IsVClosed())
++  double aHalfU = RealLast(), aHalfV = RealLast();
++  if (HalfTurn(aBAS.Surface().Surface(), aHalfU, aHalfV))
 +  {
 +    for (i = 1; i <= aNb; ++i)
 +    {
 +      const TopoDS_Vertex& aV      = TopoDS::Vertex(mySmartMap.FindKey(i));
 +      bool&                bClosed = aVertMap.ChangeFind(aV);
-+      bClosed = bClosed || IsMetATurnApart(aV, mySmartMap(i), myFace, aBAS);
++      bClosed = bClosed || IsMetATurnApart(aV, mySmartMap(i), myFace, aHalfU, aHalfV);
 +    }
 +  }
 +  //
    for (i = 1; i <= aNb; i++)
    {
      const TopoDS_Vertex&                      aV   = (*(TopoDS_Vertex*)(&mySmartMap.FindKey(i)));
-@@ -694,6 +711,44 @@
+@@ -694,6 +715,84 @@
      }
    }
    return aP2D1;
++}
++
++//=======================================================================
++// function : HalfTurn
++// purpose  : half a turn of a periodic or closed surface in (u, v), read
++//           from the underlying surface once rather than through the face's
++//           restricted UV box.
++//=======================================================================
++bool HalfTurn(const occ::handle<Geom_Surface>& aSurf, double& aHalfU, double& aHalfV)
++{
++  aHalfU = RealLast();
++  aHalfV = RealLast();
++  if (aSurf.IsNull())
++  {
++    return false;
++  }
++  double aU1 = 0., aU2 = 0., aV1 = 0., aV2 = 0.;
++  bool   bHasBounds = false;
++  if (aSurf->IsUPeriodic())
++  {
++    aHalfU = 0.5 * aSurf->UPeriod();
++  }
++  else if (aSurf->IsUClosed())
++  {
++    aSurf->Bounds(aU1, aU2, aV1, aV2);
++    bHasBounds = true;
++    if (aU2 > aU1 && !Precision::IsInfinite(aU1) && !Precision::IsInfinite(aU2))
++    {
++      aHalfU = 0.5 * (aU2 - aU1);
++    }
++  }
++  if (aSurf->IsVPeriodic())
++  {
++    aHalfV = 0.5 * aSurf->VPeriod();
++  }
++  else if (aSurf->IsVClosed())
++  {
++    if (!bHasBounds)
++    {
++      aSurf->Bounds(aU1, aU2, aV1, aV2);
++    }
++    if (aV2 > aV1 && !Precision::IsInfinite(aV1) && !Precision::IsInfinite(aV2))
++    {
++      aHalfV = 0.5 * (aV2 - aV1);
++    }
++  }
++  return aHalfU < RealLast() || aHalfV < RealLast();
 +}
 +
 +//=======================================================================
@@ -94,28 +150,21 @@ diff -ruN a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx b/src
 +bool IsMetATurnApart(const TopoDS_Vertex&                      aV,
 +                     const NCollection_List<BOPAlgo_EdgeInfo>& aLEInfo,
 +                     const TopoDS_Face&                        aF,
-+                     const BRepAdaptor_Surface&                aGAS)
++                     const double                              aHalfU,
++                     const double                              aHalfV)
 +{
-+  const double aHalfU = aGAS.IsUPeriodic() ? 0.5 * aGAS.UPeriod()
-+                        : aGAS.IsUClosed() ? 0.5 * (aGAS.LastUParameter() - aGAS.FirstUParameter())
-+                                           : RealLast();
-+  const double aHalfV = aGAS.IsVPeriodic() ? 0.5 * aGAS.VPeriod()
-+                        : aGAS.IsVClosed() ? 0.5 * (aGAS.LastVParameter() - aGAS.FirstVParameter())
-+                                           : RealLast();
-+  //
-+  bool     bFirst = true;
-+  gp_Pnt2d aPFirst;
++  double aUMin = RealLast(), aUMax = -RealLast();
++  double aVMin = RealLast(), aVMax = -RealLast();
 +  for (NCollection_List<BOPAlgo_EdgeInfo>::Iterator anIt(aLEInfo); anIt.More(); anIt.Next())
 +  {
 +    TopoDS_Vertex aVx = aV;
 +    aVx.Orientation(anIt.Value().IsIn() ? TopAbs_REVERSED : TopAbs_FORWARD);
 +    const gp_Pnt2d aP = Coord2d(aVx, anIt.Value().Edge(), aF);
-+    if (bFirst)
-+    {
-+      aPFirst = aP;
-+      bFirst  = false;
-+    }
-+    else if (std::abs(aP.X() - aPFirst.X()) > aHalfU || std::abs(aP.Y() - aPFirst.Y()) > aHalfV)
++    aUMin             = std::min(aUMin, aP.X());
++    aUMax             = std::max(aUMax, aP.X());
++    aVMin             = std::min(aVMin, aP.Y());
++    aVMax             = std::max(aVMax, aP.Y());
++    if (aUMax - aUMin > aHalfU || aVMax - aVMin > aHalfV)
 +    {
 +      return true;
 +    }

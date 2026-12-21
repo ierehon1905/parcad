@@ -2736,7 +2736,7 @@ one the checker refuses gets neither, and every backstop reads the mesh kept.
 ### A vertex on the seam that no seam edge reaches — fixed in the kernel
 
 A Ø10 port in a Ø8 bore, its flat floor tangent to the bore's lowest line. The
-cut is sound; a 1 mm lead-in on the port's rim, 25 mm away, took off the right
+cut is sound; a 1 mm lead-in on the port's rim, 24 mm away, took off the right
 volume and left the port's wall `BRepCheck_UnorientableShape`.
 
 The bore opens two holes in that wall, each touching the floor's circle at a
