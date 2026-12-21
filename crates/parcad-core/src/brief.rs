@@ -56,6 +56,10 @@ pub struct Brief {
     /// print check measures at [`OVERHANG_FROM_BED_DEG`].
     #[serde(default, rename = "overhangFromBedDeg", skip_serializing_if = "Option::is_none")]
     pub overhang_from_bed_deg: Option<f64>,
+    /// The user's word that they print with supports: an overhang is then
+    /// said with the plastic it takes, and not flagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports: Option<bool>,
     /// Why a pair of alike holes stands unmirrored, in the user's words: with
     /// it the `symmetry` verdict is stated instead of flagged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,22 +151,25 @@ pub const OVERHANG_FROM_BED_DEG: f64 = 45.0;
 pub struct OverhangAngle {
     pub deg: f64,
     pub stated: bool,
+    /// The user prints with supports, so an overhang is no reason to change the part.
+    pub supports: bool,
 }
 
 impl OverhangAngle {
-    pub const DEFAULT: Self = Self { deg: OVERHANG_FROM_BED_DEG, stated: false };
+    pub const DEFAULT: Self = Self { deg: OVERHANG_FROM_BED_DEG, stated: false, supports: false };
 
     /// The brief's angle, or the default with none stated.
     pub fn of(brief: Option<&Brief>) -> Self {
+        let supports = brief.and_then(|b| b.supports).unwrap_or(false);
         match brief.and_then(|b| b.overhang_from_bed_deg) {
-            Some(deg) => Self { deg, stated: true },
-            None => Self::DEFAULT,
+            Some(deg) => Self { deg, stated: true, supports },
+            None => Self { supports, ..Self::DEFAULT },
         }
     }
 }
 
 /// Every key a brief may carry: what the envelope names when one is unknown.
-pub const KEYS: [&str; 10] = [
+pub const KEYS: [&str; 11] = [
     "envelope",
     "budgetCm3",
     "holds",
@@ -170,6 +177,7 @@ pub const KEYS: [&str; 10] = [
     "printer",
     "material",
     "overhangFromBedDeg",
+    "supports",
     "asymmetric",
     "holesPrintSmallerByMm",
     "fitsTestPrinted",
@@ -177,7 +185,7 @@ pub const KEYS: [&str; 10] = [
 
 /// A key an author might write for one of [`KEYS`], and the key they meant.
 /// `app/src/dsl.ts` carries the same table for the editor's own refusal.
-pub const SYNONYMS: [(&str, &str); 31] = [
+pub const SYNONYMS: [(&str, &str); 34] = [
     ("budget", "budgetCm3"),
     ("budgetcm", "budgetCm3"),
     ("budgetmm3", "budgetCm3"),
@@ -200,6 +208,9 @@ pub const SYNONYMS: [(&str, &str); 31] = [
     ("supportangle", "overhangFromBedDeg"),
     ("supportthreshold", "overhangFromBedDeg"),
     ("thresholdangle", "overhangFromBedDeg"),
+    ("support", "supports"),
+    ("supportsok", "supports"),
+    ("supportsfine", "supports"),
     ("asymmetry", "asymmetric"),
     ("asymmetrical", "asymmetric"),
     ("unmirrored", "asymmetric"),
@@ -271,6 +282,7 @@ impl Brief {
             && self.printer.is_none()
             && self.material.is_none()
             && self.overhang_from_bed_deg.is_none()
+            && self.supports.is_none()
             && self.asymmetric.is_none()
             && self.holes_print_smaller_by_mm.is_none()
             && self.fits_test_printed.is_none()
@@ -388,7 +400,7 @@ mod tests {
             let refused = at(nonsense).validate().unwrap_err();
             assert!(refused.contains("above 0 and under 90") && refused.contains("90 less its number"), "{refused}");
         }
-        assert_eq!(OverhangAngle::of(Some(&at(30.0))), OverhangAngle { deg: 30.0, stated: true });
+        assert_eq!(OverhangAngle::of(Some(&at(30.0))), OverhangAngle { deg: 30.0, stated: true, supports: false });
         assert_eq!(OverhangAngle::of(Some(&Brief { printer: Some("Bambu A1".into()), ..Brief::default() })), OverhangAngle::DEFAULT);
         assert_eq!(OverhangAngle::of(None).deg, 45.0);
         let written: Brief = serde_json::from_str(r#"{ "overhangFromBedDeg": 30 }"#).unwrap();

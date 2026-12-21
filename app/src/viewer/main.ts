@@ -274,7 +274,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>) {
   );
   viewport.setTravel(travelPoses(motions));
   viewport.look(VIEWS.threeQuarter, false);
-  showPart(shownBodies, motions);
+  showPart(shownBodies, motions, snapshot.print_layout);
   const size = snapshot.bounds_max.map((hi, i) => (hi - snapshot.bounds_min[i]).toFixed(1)).join(" × ");
   const measured = !header.measuring?.some((pending) => pending.field === "volume_mm3");
   const volume = snapshot.volume_mm3 == null || !measured ? "" : ` · ${snapshot.volume_mm3.toFixed(1)} mm³`;

@@ -16,6 +16,7 @@ import { bodyPoses, drawnDrive, valueAt, type Mechanism, type Move } from "../mo
 import { Icon } from "../ui/icons";
 import { Slider } from "../ui/components/Slider";
 import { TOUCH_TROUGH, Toggle } from "../ui/components/Toggle";
+import { standAsDrawn, standOnBed, type PrintLayout } from "../print-view";
 import { VIEWS, type Viewport } from "../viewport";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps/app-with-deps";
@@ -35,6 +36,9 @@ const mechanisms = signal<Mechanism[]>([]);
 const drives = signal<number[]>([]);
 const hidden = signal<ReadonlySet<string>>(new Set());
 const xray = signal(false);
+/** The pieces on the printer's bed, for a part that has some, and whether they are shown there. */
+const layout = signal<PrintLayout | undefined>(undefined);
+const printing = signal(false);
 /** The preset last flown to, until a hand turns the view. */
 const view = signal<View | undefined>("threeQuarter");
 /** The mechanism sweeping on its own, if one is. */
@@ -64,9 +68,12 @@ export function mountControls(
 ) {
   effect(() => viewport.setXray(xray.value));
   effect(() => {
-    for (const body of bodies.value) viewport.setBodyHidden(body.name, hidden.value.has(body.name));
+    const names = bodies.value.map((body) => body.name);
+    if (printing.value && layout.value) standOnBed(viewport, layout.value, names.length ? names : [""], hidden.value);
+    else standAsDrawn(viewport, names, hidden.value);
   });
   effect(() => {
+    if (printing.value) return;
     const poses = bodyPoses(mechanisms.value, drives.value);
     for (const { moves } of mechanisms.value) for (const { body } of moves) viewport.setBodyPose(body, poses.get(body));
   });
@@ -83,8 +90,10 @@ export function mountControls(
 }
 
 /** A new part: every body shown, every mechanism at the pose it was drawn in. */
-export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[]) {
+export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout?: PrintLayout) {
   playing.value = undefined;
+  printing.value = false;
+  layout.value = printLayout;
   hidden.value = new Set();
   bodies.value = partBodies;
   mechanisms.value = partMechanisms;
@@ -140,6 +149,25 @@ function OnView({
           ))}
       </div>
       <div class="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-1.5 text-small">
+        {layout.value && (
+          <div class={TOUCH_TROUGH} role="group" aria-label="View">
+            {[false, true].map((print) => (
+              <Toggle
+                key={String(print)}
+                size="touch-segment"
+                pressed={printing.value === print}
+                onClick={() => {
+                  if (print === printing.value) return;
+                  playing.value = undefined;
+                  printing.value = print;
+                  viewport.lookAgain();
+                }}
+              >
+                {print ? "Print" : "Model"}
+              </Toggle>
+            ))}
+          </div>
+        )}
         {target && onRequestDisplayMode && (
           <button
             type="button"
@@ -160,7 +188,8 @@ function OnView({
 
 function Panel() {
   const many = bodies.value.length > 1;
-  if (!many && mechanisms.value.length === 0) return null;
+  // On the bed every printed piece shows, and nothing moves.
+  if (printing.value || (!many && mechanisms.value.length === 0)) return null;
   return (
     <div class="flex flex-col gap-1.5 border-t border-line bg-panel px-3 py-2">
       {many && (

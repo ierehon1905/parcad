@@ -56,6 +56,7 @@ pub const FEATURES: &[&str] = &[
     "body-process",
     "bridge-holes",
     "overhang-angle",
+    "accepted-supports",
     "teardrop-holes",
     "split-at",
     "chamfer-legs",

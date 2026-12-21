@@ -44,8 +44,16 @@ export function toggle(flag: Flag) {
 }
 
 function refresh() {
-  const faces = (pointed ?? held.value)?.faces ?? [];
-  S.viewportRef.current?.setFlaggedFaces(faces.slice(0, 1), faces.slice(1));
+  const flag = pointed ?? held.value;
+  if (flag || !S.printView.peek()) {
+    const faces = flag?.faces ?? [];
+    S.viewportRef.current?.setFlaggedFaces(faces.slice(0, 1), faces.slice(1));
+    return;
+  }
+  // On the bed, what hangs is what there is to see: lit with nobody pointing at its row.
+  const check = S.snapshot.peek()?.print_check;
+  const hanging = [...(check?.failed ?? []), ...(check?.flagged ?? [])].filter((finding) => finding.kind === "overhang");
+  S.viewportRef.current?.setFlaggedFaces([], hanging.flatMap((finding) => finding.faces ?? []));
 }
 
 /** Start listening: Esc, and every new build. Returns the way to stop. */
@@ -61,8 +69,14 @@ export function watch(): () => void {
     pointed = undefined;
     held.value = undefined;
   });
+  const onTheBed = effect(() => {
+    void S.printView.value;
+    void S.snapshot.value;
+    refresh();
+  });
   return () => {
     window.removeEventListener("keydown", key);
+    onTheBed();
     rebuilt();
   };
 }

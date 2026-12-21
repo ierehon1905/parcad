@@ -7,7 +7,7 @@
 //! rather than in user turn six (docs/COIN_HOLDER_REVIEW.md, Appendix C §1).
 
 use parcad_core::brief::{axis_name, envelope_fit, Brief};
-use parcad_core::measure::BEDS;
+use parcad_core::measure::{bed_of, BEDS};
 use serde::Serialize;
 
 use crate::round_mm;
@@ -145,7 +145,7 @@ pub fn judge(brief: &Brief, size: [f64; 3], volume_mm3: Option<f64>, prints_on: 
         Some(BudgetReport { given, measured, fits, over_cm3: (!fits).then(|| round_mm(measured - given)) })
     });
 
-    let printer = brief.printer.clone().map(|given| match BEDS.iter().find(|bed| same_printer(bed.name, &given)) {
+    let printer = brief.printer.clone().map(|given| match bed_of(&given) {
         Some(bed) => {
             let fits = prints_on.iter().find(|p| p.bed == bed.name).is_some_and(|p| p.fits);
             if !fits {
@@ -185,15 +185,6 @@ pub fn judge(brief: &Brief, size: [f64; 3], volume_mm3: Option<f64>, prints_on: 
         gesture: brief.gesture.clone(),
         material: brief.material.as_ref().map(|m| m.name().to_string()),
     }
-}
-
-/// Whether an author's printer name is this bed's. Loose on purpose: a bed is
-/// named for a line of machines ("Bambu A1 / P1 / X1 (256 mm)") and an author
-/// names one of them.
-fn same_printer(bed: &str, given: &str) -> bool {
-    let normal = |s: &str| -> String { s.to_lowercase().chars().filter(char::is_ascii_alphanumeric).collect() };
-    let (bed, given) = (normal(bed), normal(given));
-    bed == given || bed.contains(&given) || given.contains(&bed)
 }
 
 #[cfg(test)]

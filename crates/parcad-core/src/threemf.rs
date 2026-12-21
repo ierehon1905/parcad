@@ -27,6 +27,8 @@ const RELATIONSHIPS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 pub struct Object<'a> {
     pub name: &'a str,
     pub parts: Vec<Part<'a>>,
+    /// Row-major 4×4 that stands it on the bed; none leaves it as drawn.
+    pub pose: Option<[f64; 16]>,
 }
 
 /// One body's mesh in an object, and the colour it prints in.
@@ -45,8 +47,8 @@ const MATERIALS: &str = "http://schemas.microsoft.com/3dmanufacturing/material/2
 
 /// Write objects as one 3MF package, one build item each.
 ///
-/// Vertices keep the part's own coordinates, with no build transform, so the
-/// bodies arrive where the script put them relative to each other. An object
+/// Vertices keep the part's own coordinates, and an object's `pose` is its
+/// build item's transform, so the mesh in the file is the mesh measured. An object
 /// of several parts is a mesh object per part gathered by `<components>`,
 /// which slicers read as one object of several parts. Each colour is an
 /// `m:colorgroup` of its own, in order of first use, since Bambu Studio
@@ -118,7 +120,7 @@ pub fn write_3mf(objects: &[Object], description: Option<&str>) -> Result<Vec<u8
             model.push_str("</triangles></mesh></object>\n");
         }
         if let [only] = part_ids[..] {
-            build.push(only);
+            build.push((only, object.pose));
             continue;
         }
         let id = next_id;
@@ -128,11 +130,17 @@ pub fn write_3mf(objects: &[Object], description: Option<&str>) -> Result<Vec<u8
             write!(model, "<component objectid=\"{part}\"/>")?;
         }
         model.push_str("</components></object>\n");
-        build.push(id);
+        build.push((id, object.pose));
     }
     model.push_str("</resources>\n<build>");
-    for id in build {
-        write!(model, "<item objectid=\"{id}\"/>")?;
+    for (id, pose) in build {
+        write!(model, "<item objectid=\"{id}\"")?;
+        if let Some(m) = pose {
+            // The specification multiplies a row vector, so it lists the matrix by columns: x, y, z, then the move.
+            let columns: Vec<String> = (0..4).flat_map(|col| (0..3).map(move |row| m[row * 4 + col])).map(decimal).collect();
+            write!(model, " transform=\"{}\"", columns.join(" "))?;
+        }
+        model.push_str("/>");
     }
     model.push_str("</build>\n</model>\n");
 
@@ -141,6 +149,12 @@ pub fn write_3mf(objects: &[Object], description: Option<&str>) -> Result<Vec<u8
         ("_rels/.rels", RELATIONSHIPS.as_bytes()),
         ("3D/3dmodel.model", model.as_bytes()),
     ])
+}
+
+/// A tenth of a micron, with no exponent and no `-0`: some readers take neither.
+fn decimal(v: f64) -> String {
+    let rounded = (v * 1e7).round() / 1e7;
+    format!("{}", if rounded == 0.0 { 0.0 } else { rounded })
 }
 
 fn escape(text: &str) -> String {
@@ -272,7 +286,7 @@ mod tests {
     }
 
     fn alone<'a>(name: &'a str, mesh: &'a Tessellation) -> Object<'a> {
-        Object { name, parts: vec![Part { name, mesh, color: None }] }
+        Object { name, parts: vec![Part { name, mesh, color: None }], pose: None }
     }
 
     fn attr(tag: &str, name: &str) -> String {
@@ -338,6 +352,7 @@ mod tests {
                 Part { name: "stripe", mesh: &stripe, color: green },
                 Part { name: "logo", mesh: &logo, color: green },
             ],
+            pose: None,
         };
         let bytes = write_3mf(&[tag, alone("lid", &lid)], None).unwrap();
         let model = String::from_utf8(unzip(&bytes)[2].1.clone()).unwrap();
@@ -366,5 +381,15 @@ mod tests {
         a.triangles[0] = [1, 1, 2];
         let err = write_3mf(&[alone("peg", &a)], None).unwrap_err().to_string();
         assert!(err.contains("\"peg\"") && err.contains("weld"), "{err}");
+    }
+
+    #[test]
+    fn an_object_stood_on_the_bed_carries_its_turn_and_move() {
+        let a = cube(3.0, 0.0);
+        // Turned over about x, then 40 along x and 28 up.
+        let pose = [1.0, 0.0, 0.0, 40.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 28.0, 0.0, 0.0, 0.0, 1.0];
+        let lid = Object { pose: Some(pose), ..alone("lid", &a) };
+        let model = String::from_utf8(unzip(&write_3mf(&[alone("base", &a), lid], None).unwrap())[2].1.clone()).unwrap();
+        assert!(model.contains("<build><item objectid=\"1\"/><item objectid=\"2\" transform=\"1 0 0 0 -1 0 0 0 -1 40 0 28\"/></build>"), "{model}");
     }
 }
