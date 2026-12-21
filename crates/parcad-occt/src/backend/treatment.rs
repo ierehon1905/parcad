@@ -483,6 +483,8 @@ pub(in crate::backend) fn apply_treatment(
         lineage,
         features: solid.features,
         collisions: solid.collisions,
+        frame: solid.frame,
+        anchors: solid.anchors,
     })
 }
 

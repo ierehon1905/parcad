@@ -9,6 +9,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::frame_ref::FrameRef;
 use crate::selector_validate::{is_orthonormal, render};
 use crate::selectors::{Axis, AxisDirection, CurveKind, Dihedral, EdgeExpectation, EdgeRole, Extreme};
 
@@ -82,27 +83,76 @@ impl SelectorFrame {
     }
 }
 
+/// Either a literal orthonormal [`SelectorFrame`] or a symbolic kernel-resolved
+/// [`FrameRef`] inside selector `in:` / `FrameAxis`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SelectorFrameRef {
+    Literal(SelectorFrame),
+    Ref(Box<FrameRef>),
+}
+
+impl SelectorFrameRef {
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            SelectorFrameRef::Literal(f) => f.validate(),
+            SelectorFrameRef::Ref(f) => f.validate(),
+        }
+    }
+
+    pub fn as_literal(&self) -> Option<SelectorFrame> {
+        match self {
+            SelectorFrameRef::Literal(f) => Some(*f),
+            SelectorFrameRef::Ref(f) => f.as_selector_frame(),
+        }
+    }
+}
+
+impl From<SelectorFrame> for SelectorFrameRef {
+    fn from(frame: SelectorFrame) -> Self {
+        SelectorFrameRef::Literal(frame)
+    }
+}
+
 /// An oriented 3D direction in a selector: a signed cardinal axis (or face
 /// word such as `"top"`), an arbitrary world vector (`[x, y, z]`), or an axis
-/// of a local [`SelectorFrame`].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+/// of a local [`SelectorFrameRef`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum DirectionRef {
     Cardinal(AxisDirection),
     Vector([f64; 3]),
     FrameAxis {
-        frame: SelectorFrame,
+        frame: Box<SelectorFrameRef>,
         axis: AxisDirection,
     },
 }
 
 impl DirectionRef {
-    /// Unit vector in world coordinates, or an error if zero-length / non-finite.
-    pub fn resolve_unit(self) -> Result<[f64; 3], String> {
+    /// Validate this direction without requiring kernel evaluation of symbolic frames.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            DirectionRef::Cardinal(_) => Ok(()),
+            DirectionRef::Vector(v) => {
+                if !v.iter().all(|n| n.is_finite()) {
+                    return Err("direction vector must contain finite numbers".into());
+                }
+                let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if len <= 1e-9 {
+                    return Err("direction vector must have non-zero length".into());
+                }
+                Ok(())
+            }
+            DirectionRef::FrameAxis { frame, .. } => frame.validate(),
+        }
+    }
+
+    /// Unit vector in world coordinates when literal, or an error if symbolic / invalid.
+    pub fn resolve_unit(&self) -> Result<[f64; 3], String> {
         match self {
             DirectionRef::Cardinal(d) => Ok(d.unit_vec()),
             DirectionRef::Vector(v) => {
-                if !v.into_iter().all(f64::is_finite) {
+                if !v.iter().all(|n| n.is_finite()) {
                     return Err("direction vector must contain finite numbers".into());
                 }
                 let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -113,7 +163,10 @@ impl DirectionRef {
             }
             DirectionRef::FrameAxis { frame, axis } => {
                 frame.validate()?;
-                let v = frame.world_axis(axis);
+                let Some(sf) = frame.as_literal() else {
+                    return Err("symbolic frame axis requires kernel resolution".into());
+                };
+                let v = sf.world_axis(*axis);
                 let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 Ok([v[0] / len, v[1] / len, v[2] / len])
             }
@@ -122,10 +175,13 @@ impl DirectionRef {
 
     /// Scope cardinal directions into `frame` while leaving explicit world
     /// vectors (e.g. `deck.z`) and explicit `FrameAxis` untouched.
-    pub fn scoped_in(self, frame: Option<SelectorFrame>) -> Self {
+    pub fn scoped_in(&self, frame: Option<&SelectorFrameRef>) -> Self {
         match (self, frame) {
-            (DirectionRef::Cardinal(axis), Some(frame)) => DirectionRef::FrameAxis { frame, axis },
-            (other, _) => other,
+            (DirectionRef::Cardinal(axis), Some(frame)) => DirectionRef::FrameAxis {
+                frame: Box::new(frame.clone()),
+                axis: *axis,
+            },
+            (other, _) => other.clone(),
         }
     }
 }
@@ -157,14 +213,14 @@ impl<'de> Deserialize<'de> for DirectionRef {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct RawFrameAxis {
-                    frame: SelectorFrame,
+                    frame: SelectorFrameRef,
                     axis: AxisDirection,
                 }
                 let raw: RawFrameAxis =
                     serde_json::from_value(Value::Object(obj)).map_err(D::Error::custom)?;
                 raw.frame.validate().map_err(D::Error::custom)?;
                 Ok(DirectionRef::FrameAxis {
-                    frame: raw.frame,
+                    frame: Box::new(raw.frame),
                     axis: raw.axis,
                 })
             }
@@ -178,14 +234,14 @@ impl<'de> Deserialize<'de> for DirectionRef {
 
 /// An undirected axis reference for `parallel`: `"x"|"y"|"z"` (v1), signed
 /// cardinal (`"+z"`), arbitrary world vector (`[x, y, z]`), or frame axis.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AxisRef {
     Axis(Axis),
     Direction(DirectionRef),
 }
 
 impl AxisRef {
-    pub fn to_direction_ref(self, frame: Option<SelectorFrame>) -> DirectionRef {
+    pub fn to_direction_ref(&self, frame: Option<&SelectorFrameRef>) -> DirectionRef {
         match self {
             AxisRef::Axis(a) => DirectionRef::Cardinal(a.positive()).scoped_in(frame),
             AxisRef::Direction(d) => d.scoped_in(frame),
@@ -244,7 +300,7 @@ impl AxisBands {
 }
 
 /// One extrema constraint along a direction.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AxisExtreme {
     pub direction: DirectionRef,
@@ -308,12 +364,18 @@ pub enum Predicate {
 pub enum ReduceOp {
     /// Simultaneous extrema along one or more directions over the surviving set.
     At { axes: Vec<AxisExtreme> },
-    /// Entity (or tied entities) nearest to `point` in world mm.
-    Nearest { point: [f64; 3] },
+    /// Entity (or tied entities) nearest to `point` (world mm, or local to `frame` when set).
+    Nearest {
+        point: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<Box<FrameRef>>,
+    },
     /// Entities whose coordinate `(pos - origin) · direction` lies in `[min, max]`.
     Band {
         direction: DirectionRef,
         origin: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none", rename = "originFrame")]
+        origin_frame: Option<Box<FrameRef>>,
         min: f64,
         max: f64,
     },
@@ -418,7 +480,7 @@ impl SelectorExpr {
             SelectorExpr::All => Ok(()),
             SelectorExpr::Where { predicate } => match predicate {
                 Predicate::Facing { direction } | Predicate::Parallel { direction } => {
-                    direction.resolve_unit().map(|_| ())
+                    direction.validate()
                 }
                 Predicate::LongerThan { min_mm } => {
                     if min_mm.is_finite() && *min_mm > 0.0 {
@@ -456,19 +518,30 @@ impl SelectorExpr {
                             return Err("at reduction requires at least one axis".into());
                         }
                         for axis in axes {
-                            axis.direction.resolve_unit()?;
+                            axis.direction.validate()?;
                         }
                         Ok(())
                     }
-                    ReduceOp::Nearest { point } => {
-                        if point.iter().copied().all(f64::is_finite) {
-                            Ok(())
-                        } else {
-                            Err("nearest point must contain finite coordinates".into())
+                    ReduceOp::Nearest { point, frame } => {
+                        if !point.iter().copied().all(f64::is_finite) {
+                            return Err("nearest point must contain finite coordinates".into());
                         }
+                        if let Some(f) = frame {
+                            f.validate()?;
+                        }
+                        Ok(())
                     }
-                    ReduceOp::Band { direction, origin, min, max } => {
-                        direction.resolve_unit()?;
+                    ReduceOp::Band {
+                        direction,
+                        origin,
+                        origin_frame,
+                        min,
+                        max,
+                    } => {
+                        direction.validate()?;
+                        if let Some(f) = origin_frame {
+                            f.validate()?;
+                        }
                         if !origin.iter().copied().all(f64::is_finite) || !min.is_finite() || !max.is_finite() {
                             return Err("band bounds must be finite numbers".into());
                         }

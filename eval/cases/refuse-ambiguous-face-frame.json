@@ -1,0 +1,16 @@
+{
+  "name": "refuse-ambiguous-face-frame",
+  "script": "eval/scripts/refuse-ambiguous-face-frame.js",
+  "why": "Two equal-height towers share the outermost +z plane; .face('+z') must refuse rather than pick arbitrarily and direct the caller to shape.faces({ ... }).expect({ count: 1 }).frame().",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "matched 2 faces",
+        "requires exactly 1 face",
+        "shape.faces(",
+        ".frame()"
+      ]
+    }
+  }
+}

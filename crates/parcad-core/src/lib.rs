@@ -12,8 +12,10 @@
 pub mod brief;
 pub mod checks;
 pub mod compat;
+mod doc_validate;
 pub mod envelope;
 pub mod font;
+pub mod frame_ref;
 pub mod graph;
 pub mod loft_walls;
 pub mod measure;

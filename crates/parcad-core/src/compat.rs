@@ -22,7 +22,7 @@ use anyhow::{anyhow, bail, Result};
 use crate::selectors::{
     parse_edge_selector, parse_vertex_selector, AxisBands, AxisDirection, AxisExtreme,
     DirectionRef, EdgeExtrema, EdgeQuery, EdgeSelector, EdgeSelectorTerm, Extreme, FaceQuery,
-    FaceSelector, Predicate, ReduceOp, SelectorExpr, SelectorFrame, Traversal, VertexQuery,
+    FaceSelector, Predicate, ReduceOp, SelectorExpr, SelectorFrameRef, Traversal, VertexQuery,
     VertexSelector,
 };
 
@@ -118,7 +118,7 @@ pub fn lower_compact_vertex(source: &str) -> Result<SelectorExpr> {
 fn lower_edge_selector_on(
     selector: &EdgeSelector,
     base: Option<SelectorExpr>,
-    ambient_frame: Option<SelectorFrame>,
+    ambient_frame: Option<&SelectorFrameRef>,
 ) -> Result<SelectorExpr> {
     match selector {
         EdgeSelector::Directional(source) => {
@@ -165,7 +165,7 @@ fn lower_edge_selector_on(
 pub fn lower_edge_query(
     query: &EdgeQuery,
     base: Option<SelectorExpr>,
-    ambient_frame: Option<SelectorFrame>,
+    ambient_frame: Option<&SelectorFrameRef>,
 ) -> Result<SelectorExpr> {
     if query.is_empty() {
         bail!(
@@ -173,8 +173,8 @@ pub fn lower_edge_query(
         );
     }
     query.validate().map_err(|e| anyhow!(e))?;
-    let frame = query.in_frame.or(ambient_frame);
-    if let Some(f) = &frame {
+    let frame = query.in_frame.as_ref().or(ambient_frame);
+    if let Some(f) = frame {
         f.validate().map_err(|e| anyhow!(e))?;
     }
 
@@ -214,7 +214,7 @@ pub fn lower_edge_query(
             predicate: Predicate::Role { role },
         });
     }
-    if let Some(facing) = query.facing {
+    if let Some(facing) = &query.facing {
         terms.push(SelectorExpr::Where {
             predicate: Predicate::Facing {
                 direction: facing.scoped_in(frame),
@@ -234,7 +234,7 @@ pub fn lower_edge_query(
             predicate: Predicate::Dihedral { dihedral },
         });
     }
-    if let Some(parallel) = query.parallel {
+    if let Some(parallel) = &query.parallel {
         terms.push(SelectorExpr::Where {
             predicate: Predicate::Parallel {
                 direction: parallel.to_direction_ref(frame),
@@ -281,15 +281,15 @@ pub fn lower_edge_query(
 /// Lower a [`FaceQuery`] into [`SelectorExpr`].
 pub fn lower_face_query(
     query: &FaceQuery,
-    ambient_frame: Option<SelectorFrame>,
+    ambient_frame: Option<&SelectorFrameRef>,
 ) -> Result<SelectorExpr> {
     if query.is_empty() {
         bail!(
             "empty face query; specify surface, facing, parallel, on, at, band, nearest, any, or not"
         );
     }
-    let frame = query.in_frame.or(ambient_frame);
-    if let Some(f) = &frame {
+    let frame = query.in_frame.as_ref().or(ambient_frame);
+    if let Some(f) = frame {
         f.validate().map_err(|e| anyhow!(e))?;
     }
 
@@ -299,14 +299,14 @@ pub fn lower_face_query(
             predicate: Predicate::Surface { surface },
         });
     }
-    if let Some(facing) = query.facing {
+    if let Some(facing) = &query.facing {
         terms.push(SelectorExpr::Where {
             predicate: Predicate::Facing {
                 direction: facing.scoped_in(frame),
             },
         });
     }
-    if let Some(parallel) = query.parallel {
+    if let Some(parallel) = &query.parallel {
         terms.push(SelectorExpr::Where {
             predicate: Predicate::Parallel {
                 direction: parallel.to_direction_ref(frame),
@@ -360,13 +360,13 @@ pub fn lower_face_query(
 /// Lower a [`VertexQuery`] into [`SelectorExpr`].
 pub fn lower_vertex_query(
     query: &VertexQuery,
-    ambient_frame: Option<SelectorFrame>,
+    ambient_frame: Option<&SelectorFrameRef>,
 ) -> Result<SelectorExpr> {
     if query.is_empty() {
         bail!("empty vertex query; specify at, band, nearest, any, or not");
     }
-    let frame = query.in_frame.or(ambient_frame);
-    if let Some(f) = &frame {
+    let frame = query.in_frame.as_ref().or(ambient_frame);
+    if let Some(f) = frame {
         f.validate().map_err(|e| anyhow!(e))?;
     }
 
@@ -413,11 +413,17 @@ fn apply_reductions(
     band: Option<&AxisBands>,
     at: Option<&EdgeExtrema>,
     nearest: Option<[f64; 3]>,
-    frame: Option<SelectorFrame>,
+    frame: Option<&SelectorFrameRef>,
 ) -> Result<SelectorExpr> {
+    let literal = frame.and_then(SelectorFrameRef::as_literal);
+    let symbolic = match frame {
+        Some(SelectorFrameRef::Ref(f)) if f.as_selector_frame().is_none() => Some(f.clone()),
+        _ => None,
+    };
+
     // 1. Coordinate bands narrow the surviving set before extrema/nearest.
     if let Some(bands) = band {
-        let origin = frame.map_or([0.0, 0.0, 0.0], |f| f.origin);
+        let origin = literal.map_or([0.0, 0.0, 0.0], |f| f.origin);
         for (axis, range) in [
             (AxisDirection::PosX, bands.x),
             (AxisDirection::PosY, bands.y),
@@ -429,6 +435,7 @@ fn apply_reductions(
                     reduce: ReduceOp::Band {
                         direction: DirectionRef::Cardinal(axis).scoped_in(frame),
                         origin,
+                        origin_frame: symbolic.clone(),
                         min,
                         max,
                     },
@@ -462,10 +469,17 @@ fn apply_reductions(
 
     // 3. `nearest` computes minimum distance over the surviving set.
     if let Some(pt) = nearest {
-        let world = frame.map_or(pt, |f| f.world_point(pt));
+        let (point, nearest_frame) = match (&literal, &symbolic) {
+            (Some(f), _) => (f.world_point(pt), None),
+            (None, Some(sym)) => (pt, Some(sym.clone())),
+            (None, None) => (pt, None),
+        };
         expr = SelectorExpr::Reduce {
             input: Box::new(expr),
-            reduce: ReduceOp::Nearest { point: world },
+            reduce: ReduceOp::Nearest {
+                point,
+                frame: nearest_frame,
+            },
         };
     }
 

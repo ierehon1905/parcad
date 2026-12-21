@@ -18,7 +18,7 @@ What **must** move to break through the current complexity ceiling:
 1. **Monolith breakup + mechanical size guardrails** — `backend.rs` (~10,000 LOC) and `dsl.ts` (~10,500 LOC) must be split and protected by a line-count ratchet in `tools/check.sh`.
 2. **Exact OCCT topology bindings + single lineage engine** — stop guessing curves from polylines and hashing micron-rounded `FaceKey`s; unify `EdgeLineage.faces_by_source` into `FaceMakers` using OCCT `IsSame` identity.
 3. **Unified Selector AST with first-class Faces and Frame/Vector relativity** — one composable query algebra (filter -> combine -> reduce), first-class `faces(...)`, arbitrary vectors / local `Frame`s instead of world-only `±x/±y/±z`, and `any` (OR).
-4. **Kernel-resolved `FrameRef` in the IR** — eliminate the TypeScript shadow geometry engine (`Site` / `LocalFace` / `HullPart`) so `.face()`, `.in()`, `.anchor()`, and `.mate()` work after *any* boolean, fillet, loft, or sweep.
+4. **Kernel-resolved `FrameRef` in the IR** — keep the eager numeric fast-path (`Site` / `LocalFace` / `HullPart`) for pure primitives while adding symbolic `FrameRef` + `Op::Place` / `Op::DefineAnchor` so `.face()`, `.in()`, `.anchor()`, and `.mate()` work after *any* boolean, fillet, loft, sweep, or shell.
 5. **Orthogonal core `Op` set** — 2D profiles with holes, open-face `Op::Shell`, composable multi-body groups (lifting root-only `Op::Bodies`), and separating FDM process macros (`BridgeHoles`, `TeardropHoles`) from fundamental B-rep ops.
 
 ---
@@ -221,8 +221,8 @@ body.edges({ any: [
 
 ---
 
-### Phase 3: Kernel-Resolved `FrameRef` (Closing the JS-vs-Kernel Split Brain)
-**Goal:** Stop pretending `dsl.ts` can track B-rep geometry in TypeScript (`Site`, `LocalFace`, `HullPart`). Let `.face()`, `.in()`, `.anchor()`, and `.mate()` work after **any** operation (booleans, fillets, lofts, sweeps, shells).
+### Phase 3: Kernel-Resolved `FrameRef` (Closing the JS-vs-Kernel Split Brain) — **DONE (2026-12-20)**
+**Goal:** Stop limiting `.face()`, `.in()`, `.anchor()`, and `.mate()` to primitives tracked in TypeScript. Let them work after **any** operation (booleans, fillets, lofts, sweeps, shells) via kernel-resolved `FrameRef`, while keeping the eager numeric fast-path (`Site` / `LocalFace` / `HullPart` / `moveHull`) for pure primitives so existing scripts reading coordinates in JS stay 100% compatible.
 
 ```mermaid
 flowchart LR
@@ -235,21 +235,23 @@ flowchart LR
 
     subgraph V2["Phase 3 Target (Unified IR)"]
         DSL2["dsl.ts builds symbolic FrameRef<br/>(or eager numeric Frame on pure primitives)"]
-        G2["JSON Graph carries FrameRef + Op::Place / Op::Mate"]
+        G2["JSON Graph carries FrameRef + Op::Place / Op::DefineAnchor"]
         K2["OCCT Kernel resolves FrameRef on exact B-rep<br/>Works after union, cut, fillet, loft, sweep!"]
         DSL2 --> G2 --> K2
     end
 ```
 
-#### Design
-- Add `FrameRef` to `parcad-core`:
-  - `World { origin, x, y, z }` (literal frame)
-  - `OfFace { shape: NodeId, selector: FaceSelector }` (kernel computes face centroid + outward normal + canonical tangent X/Y on the exact B-rep)
-  - `Anchor { shape: NodeId, name: String }` (anchor carried in the kernel's lineage/body metadata)
-  - `Transform { base: Box<FrameRef>, offset, tilt, spin, flip }`
-- Add `Op::Place { child: NodeId, target: FrameRef, anchor: PlacementAnchor }` (where `PlacementAnchor` is either a `FrameRef` on `child` or exact B-rep bbox alignment like `"bottom"`, `"bottom front"` computed by OCCT on the *actual* child solid — even after `.cut()` or `.fillet()`!).
-- **Backward compat:** If a script inspects `f.origin` numerically in JS on a primitive's `box().face("+z")`, keep the lightweight primitive fast-path so existing scripts doing JS arithmetic on `frame.origin` still work; if `face()` is called on a `union`/`cut`/`loft`/`fillet` (which currently throws!), return a symbolic `FrameRef` that `.in()`, `.mate()`, `.anchor()`, and `turns`/`slides` accept seamlessly!
-- **Acceptance gate:** `board-case.js` and tilted-deck assemblies work with post-boolean `.face()` and `.in(..., "bottom")`; `dsl.ts`'s `HullPart` / `moveHull` code can be deleted once `Op::Place` handles bbox alignment in OCCT.
+#### Implemented Design
+- Added `FrameRef` (`crates/parcad-core/src/frame_ref.rs`, feature-gated under `"frame-ref"`):
+  - `World { origin, x, y, z }` (literal orthonormal frame)
+  - `OfFace { shape: NodeId, selector: FaceSelector, expect? }` (kernel evaluates the Phase 2 face selector and computes exact face centroid, outward normal, canonical tangent X/Y, and exact face boundary for `.edge(side)`)
+  - `Anchor { shape: NodeId, name: String }` (kernel-propagated named anchor carried across transforms, booleans, fillets, chamfers, shells, trims, and placements)
+  - `ShapeFrame { shape: NodeId }` (shape's carried coordinate frame in OCCT)
+  - `Transform { base, at?, edge?, tilt?, turn?, flip?, over?, facing?, reach? }` (`over` accepts either a world `[x, y, z]` point or another `FrameRef`)
+- Added `Op::Place { child: NodeId, target: FrameRef, anchor: PlacementAnchor }` (`Origin`, exact `bounds_optimal()` `BoxSides`, or `MateFrame`) and `Op::DefineAnchor { child: NodeId, name: String, frame: FrameRef }`, wired into `Doc::children_of`, `Doc::topo_order`, `Doc::subtree_key`, `BuildCache`, selector `in:` frames, and `turns`/`slides` motion checks.
+- Dual-mode `Frame` in `app/src/dsl/` keeps eager numeric evaluation for pure primitives (zero breakage for existing scripts reading `.origin`/`.toLocal()`/`.toWorld()`/`.reach()`), while `.faces(...).frame()`, post-boolean `.face()`, `.over(otherFrame)`, post-cut/fillet `.in(frame, anchor)`, `.mate()`, and symbolic `.anchor()` emit `FrameRef` / `Op::Place` / `Op::DefineAnchor` seamlessly.
+- **Backward compat:** Primitives keep their eager numeric `Site` / `HullPart` / `moveHull` fast-path so existing scripts reading `frame.origin` / `.toLocal()` / `.toWorld()` / `.reach()` in JS continue to work unchanged; shapes without a JS hull or with symbolic frames (after `union`/`cut`/`loft`/`fillet`/`shell`/`place`) resolve cleanly in the kernel through `Op::Place` and `FrameRef`.
+- **Acceptance gate:** `board-case.js` and tilted-deck assemblies work with post-boolean `.face()` and `.in(..., "bottom")`; closed-form `eval/cases/` cover `Op::Place`, `Op::DefineAnchor`, stepped/coplanar union refusals, `board-case`, and tilted deck; full `tools/check.sh` (including release worker and full corpus) passes green.
 
 ---
 

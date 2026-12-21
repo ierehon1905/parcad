@@ -19,7 +19,7 @@ use serde_json::Value;
 
 pub use crate::selector_expr::{
     AxisBands, AxisExtreme, AxisRef, DirectionRef, EntityKind, Predicate, ReduceOp, SelectorExpr,
-    SelectorFrame, SurfaceKind, Traversal,
+    SelectorFrame, SelectorFrameRef, SurfaceKind, Traversal,
 };
 use crate::selector_validate::{check_from_faces, render};
 pub use crate::selector_validate::{
@@ -33,7 +33,7 @@ pub use crate::selector_validate::{
 /// An authored edge reference: compact directional string (v1), query object
 /// (v1/v2), face-to-edge traversal (`shape.faces(...).edges(...)`), or direct
 /// [`SelectorExpr`].
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum EdgeSelector {
     Directional(String),
@@ -96,7 +96,7 @@ impl<'de> Deserialize<'de> for EdgeSelector {
 }
 
 /// An authored face reference: query object (`FaceQuery`) or direct [`SelectorExpr`].
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum FaceSelector {
     Expr(SelectorExpr),
@@ -127,7 +127,7 @@ impl<'de> Deserialize<'de> for FaceSelector {
 }
 
 /// A selected set of B-rep faces, optionally guarded by its cardinality.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FaceTarget {
     pub selector: FaceSelector,
@@ -156,7 +156,7 @@ impl<'de> Deserialize<'de> for FaceTarget {
 }
 
 /// An authored vertex reference for a corner treatment.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum VertexSelector {
     Directional(String),
@@ -212,7 +212,7 @@ impl fmt::Display for VertexSelector {
 // ---------------------------------------------------------------------------
 
 /// A composable query over B-rep vertex positions.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VertexQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,7 +222,7 @@ pub struct VertexQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nearest: Option<[f64; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "in")]
-    pub in_frame: Option<SelectorFrame>,
+    pub in_frame: Option<SelectorFrameRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<VertexQuery>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -304,7 +304,7 @@ impl EdgeExpectation {
 }
 
 /// A composable query over B-rep faces.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FaceQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -322,7 +322,7 @@ pub struct FaceQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nearest: Option<[f64; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "in")]
-    pub in_frame: Option<SelectorFrame>,
+    pub in_frame: Option<SelectorFrameRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<FaceQuery>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,7 +344,7 @@ impl FaceQuery {
 }
 
 /// A composable, AI-readable edge query (v1 + v2).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EdgeQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -366,7 +366,7 @@ pub struct EdgeQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nearest: Option<[f64; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "in")]
-    pub in_frame: Option<SelectorFrame>,
+    pub in_frame: Option<SelectorFrameRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dihedral: Option<Dihedral>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

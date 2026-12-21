@@ -29,6 +29,8 @@ pub struct BuiltPart {
     /// Every cut that took material from a named feature besides its
     /// target, each naming its body for a part in several.
     pub collisions: Vec<Collision>,
+    /// Valid kernel-propagated anchors on the finished part / bodies.
+    pub anchors: Vec<parcad_core::graph::Anchor>,
 }
 
 /// One named body of a [`BuiltPart`], built on its own.
@@ -107,7 +109,8 @@ pub(in crate::backend) fn copy_names(doc: &Doc) -> HashMap<String, HashSet<Strin
         let (Op::Translate { child, .. }
         | Op::Rotate { child, .. }
         | Op::Scale { child, .. }
-        | Op::Mirror { child, .. }) = &node.op
+        | Op::Mirror { child, .. }
+        | Op::Place { child, .. }) = &node.op
         else {
             continue;
         };
@@ -122,7 +125,7 @@ pub(in crate::backend) fn copy_names(doc: &Doc) -> HashMap<String, HashSet<Strin
                     outranked_by.entry(name.to_owned()).or_default().insert(copy.to_owned());
                 }
             }
-            stack.extend(doc.children_of(inner).unwrap_or_default());
+            stack.extend(doc.geometry_children_of(inner).unwrap_or_default());
         }
     }
     outranked_by
@@ -143,6 +146,7 @@ pub fn build_part(doc: &Doc) -> Result<BuiltPart> {
             treatment_edges: built.features.treatment_edges(),
             bodies: Vec::new(),
             collisions: built.collisions,
+            anchors: built.anchors.to_measured_anchors(None),
         });
     };
     let built = build_bodies(doc, named, DVec3::ZERO)?;
@@ -150,6 +154,7 @@ pub fn build_part(doc: &Doc) -> Result<BuiltPart> {
     let mut bodies: Vec<BuiltBody> = Vec::with_capacity(built.len());
     let mut names = Vec::with_capacity(built.len());
     let mut collisions = Vec::new();
+    let mut anchors = Vec::new();
     for ((name, body), named) in built.into_iter().zip(named) {
         validity_probe(&format!("body {name}"), &body.shape);
         features.extend(body.features);
@@ -158,6 +163,7 @@ pub fn build_part(doc: &Doc) -> Result<BuiltPart> {
             c.body = Some(name.clone());
             c
         }));
+        anchors.extend(body.anchors.to_measured_anchors(Some(&name)));
         bodies.push(BuiltBody { name, shape: body.shape, reference: named.reference });
     }
     Ok(BuiltPart {
@@ -169,6 +175,7 @@ pub fn build_part(doc: &Doc) -> Result<BuiltPart> {
         names,
         keys: named.iter().map(|body| build_key(doc, body.child)).collect(),
         collisions,
+        anchors,
     })
 }
 
@@ -209,6 +216,10 @@ pub(in crate::backend) struct BuiltShape {
     /// Every cut under this node that took material from a feature besides
     /// its target, in this node's frame; see [`cut_collisions`].
     pub(in crate::backend) collisions: Vec<Collision>,
+    /// The shape's own coordinate frame in world mm (used by `FrameRef::ShapeFrame`).
+    pub(in crate::backend) frame: KernelAnchor,
+    /// Named anchors carried on this shape in world mm (used by `FrameRef::Anchor`).
+    pub(in crate::backend) anchors: KernelAnchors,
 }
 
 impl BuiltShape {
@@ -218,6 +229,8 @@ impl BuiltShape {
             lineage: EdgeLineage::default(),
             features: TreatmentFeatures::default(),
             collisions: Vec::new(),
+            frame: KernelAnchor::IDENTITY,
+            anchors: KernelAnchors::default(),
         }
     }
 
@@ -228,7 +241,14 @@ impl BuiltShape {
             lineage,
             features: TreatmentFeatures::default(),
             collisions: Vec::new(),
+            frame: KernelAnchor::IDENTITY,
+            anchors: KernelAnchors::default(),
         }
+    }
+
+    pub(in crate::backend) fn with_frame(mut self, frame: KernelAnchor) -> Self {
+        self.frame = frame;
+        self
     }
 
     /// Give this node's result its own tag, on top of whatever names it
@@ -346,7 +366,7 @@ pub(in crate::backend) fn tag_subtrees(doc: &Doc) -> HashMap<String, HashSet<Nod
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             if under.insert(n) {
-                stack.extend(doc.children_of(n).unwrap_or_default());
+                stack.extend(doc.geometry_children_of(n).unwrap_or_default());
             }
         }
     }
@@ -365,7 +385,12 @@ pub(in crate::backend) fn cut_name(doc: &Doc, cut: NodeId, tool: NodeId) -> Stri
             return tag.clone();
         }
         match &node.op {
-            Op::Translate { child, .. } | Op::Rotate { child, .. } | Op::Scale { child, .. } | Op::Mirror { child, .. } => {
+            Op::Translate { child, .. }
+            | Op::Rotate { child, .. }
+            | Op::Scale { child, .. }
+            | Op::Mirror { child, .. }
+            | Op::Place { child, .. }
+            | Op::DefineAnchor { child, .. } => {
                 id = *child;
             }
             _ => break,

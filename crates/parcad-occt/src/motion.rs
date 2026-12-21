@@ -2562,7 +2562,7 @@ mod tests {
 
     fn lever_turn(against: &[&str]) -> MotionSpec {
         MotionSpec {
-            body: "lever".into(),
+            body: "lever".into(), frame: None,
             motion: Motion::Turn { axis: [0.0, 0.0, 1.0], at: [-30.0, 0.0, 0.0], degrees: [0.0, SWING] },
             against: against.iter().map(|&name| name.to_owned()).collect(),
             reading: MotionReading::Clear { at_least_mm: 0.3 },
@@ -2640,7 +2640,7 @@ mod tests {
         let doc = lever_and_pusher(-21.0, serde_json::json!([{ "moves": ["stop"], "atLeast": 0.3 }]));
         let part = backend::build_part(&doc).unwrap();
         let turn = MotionSpec {
-            body: "lever".into(),
+            body: "lever".into(), frame: None,
             motion: Motion::Turn { axis: [0.0, 0.0, 1.0], at: [-30.0, 0.0, 0.0], degrees: [0.0, SWING] },
             against: vec!["stop".into()],
             reading: MotionReading::Clear { at_least_mm: 0.3 },

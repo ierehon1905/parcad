@@ -353,7 +353,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             if !spec.motions.is_empty() || spec.mechanism.is_some() {
                 breadcrumb("moving the bodies through their ranges");
                 let within = spec.motions_within.map(|within| motion::Within::of(arrived, within));
-                match cache.measures.motions(&part, &spec.motions, spec.mechanism.as_ref(), within)? {
+                match cache.measures.motions(&part, &backend::resolve_motion_specs(&doc, &spec.motions)?, spec.mechanism.as_ref(), within)? {
                     (motion::Folded::Measured(motions, mechanism), _) => (answer.motions, answer.mechanism) = (motions, mechanism),
                     (motion::Folded::Waiting { swept, of }, finished) => {
                         answer.motions_left = Some(MotionsLeft { swept, of, stalled: !finished });
@@ -455,7 +455,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         }
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
-    let (measured_anchors, anchors_unmeasured) = doc.anchors_measured();
+    let (measured_anchors, anchors_unmeasured) = backend::anchors_to_measure(&doc, &part);
     let anchors: Vec<AnchorMeasured> = if request.drawing {
         Vec::new()
     } else {

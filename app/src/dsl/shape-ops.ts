@@ -1,14 +1,15 @@
 import { isObject, list } from "../selectors";
 import { type Process } from "./brief";
 import { printTrickTags, type PrintAxis } from "./build";
-import { ANCHOR_NAME, CARRYING_OPS, DROPPING_OPS, FACE_WORDS, Frame, MOVES_SURFACES, WORLD_SITE, add3, anchorSides, anchorsInWorld, anchorsOwnTo, axisNamed, byNearness, column, dot3, faceFrame, hullReach, inverse3, isLocalFrame, isPoint, moveHull, moveSite, mulMV, outlineOf, reflectionMatrix, rotationMatrix, sub3, times3, type FaceDirection, type LocalAnchor, type M3, type Site } from "./frames";
+import { type KernelAnchorStatus, declareKernelAnchor, mateShapeSymbolic, placeShapeIn, readKernelAnchor, serializeSelectorValue } from "./frame-ref";
+import { ANCHOR_NAME, CARRYING_OPS, DROPPING_OPS, FACE_WORDS, Frame, MOVES_SURFACES, add3, anchorSides, anchorsInWorld, anchorsOwnTo, axisNamed, byNearness, column, dot3, faceFrame, hullReach, inverse3, isLocalFrame, isPoint, makeSymbolicFrame, moveHull, moveSite, mulMV, outlineOf, reflectionMatrix, rotationMatrix, sub3, symbolicRefOf, times3, type FaceDirection, type LocalAnchor, type M3, type Site } from "./frames";
 import { type ImportedPart } from "./imports";
 import { requireSizes, split } from "./primitives";
 import { FaceSelection, assertChamferOptions, assertEdgeExpectation, assertFilletOptions, assertTreatmentSelector, assertVertexSelector, axisVector, chamferFields, describeArgument, faceSelectionData, fullHex, isChamferOptions, normalizeFaceSelector, sizeFirst, treatmentSource } from "./selections";
 import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
 import { cross3, orient, type V3, unit3 } from "./text-layout";
-import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type Material, type ShellOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
+import { type AxisDirection, type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type Material, type ShellOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
 import { Shape } from "./shape";
 
 interface ShapeState {
@@ -26,6 +27,9 @@ interface ShapeState {
   round?: number;
   firstCutter: number;
   declared: Set<string>;
+  definedKernelAnchors: { name: string; frame: Frame }[];
+  kernelAnchors: Record<string, KernelAnchorStatus>;
+  symbolicFrame: boolean;
   steppedUp?: [number, number, number];
   steppedBy?: string;
 }
@@ -34,6 +38,8 @@ interface ShapeState {
 function moved(from: Shape, emit: Emit, m: M3, t: V3): Shape {
     const shape = new Shape(emit, [from]);
     shape.__s.site = moveSite(from.__s.site, m, t);
+    shape.__s.kernelAnchors = { ...from.__s.kernelAnchors };
+    shape.__s.symbolicFrame = from.__s.symbolicFrame;
     return shape;
   }
 
@@ -79,6 +85,9 @@ function carryMarks(from: Shape, to: Shape): Shape {
     to.__s.purchase = from.__s.purchase;
     to.__s.look = from.__s.look;
     to.__s.declared = new Set(from.__s.declared);
+    to.__s.definedKernelAnchors = [...from.__s.definedKernelAnchors];
+    to.__s.kernelAnchors = { ...from.__s.kernelAnchors };
+    to.__s.symbolicFrame = from.__s.symbolicFrame;
     to.__s.site = { ...to.__s.site, anchors: anchorsOwnTo(to.__s.site, anchorsInWorld(from.__s.site)) };
     return to;
   }
@@ -96,7 +105,7 @@ function shape_translate(self: Shape, x: number, y: number, z = 0): Shape {
           `coordinates is the OpenSCAD form, and NaN is usually arithmetic on a name that is undefined.`,
       );
     }
-    return moved(self, ([child]) => ({ op: "translate", child, by: { x, y, z } }), WORLD_SITE.m, [x, y, z]);
+    return moved(self, ([child]) => ({ op: "translate", child, by: { x, y, z } }), [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [x, y, z]);
   }
 
 function shape_rotate(self: Shape, axis: Vec3 | "x" | "y" | "z" | [number, number, number], degrees: number, options: { at?: [number, number, number] } | undefined, __args: unknown[]): Shape {
@@ -176,7 +185,23 @@ function shape_face(self: Shape, direction: FaceDirection): Frame {
       );
     }
     const site = self.__s.site;
-    if (!site.faces) throw new Error(faceless(self));
+    if (!site.faces) {
+      if (axis !== undefined) {
+        const cardinal = word as AxisDirection;
+        const axisChar = cardinal[1] as "x" | "y" | "z";
+        const extreme = cardinal[0] === "+" ? "max" : "min";
+        return makeSymbolicFrame({
+          kind: "of_face",
+          shape: self,
+          selector: { facing: cardinal, at: { [axisChar]: extreme } },
+        });
+      }
+      return makeSymbolicFrame({
+        kind: "of_face",
+        shape: self,
+        selector: { facing: vector! },
+      });
+    }
     if (!site.faces.length) {
       throw new Error(`a ${site.made} has no flat face; its frame() is its centre and axes, to place a shape against it.`);
     }
@@ -211,6 +236,7 @@ function shape_face(self: Shape, direction: FaceDirection): Frame {
   }
 
 function shape_frame(self: Shape): Frame {
+    if (self.__s.symbolicFrame) return makeSymbolicFrame({ kind: "shape_frame", shape: self });
     const { m, t } = self.__s.site;
     const z = unit3(column(m, 2));
     const x0 = column(m, 0);
@@ -236,6 +262,9 @@ function shape_in(self: Shape, frame: Frame, anchor?: string): Shape {
         `in's anchor names sides of the shape's box, and "${anchor}" is a frame this shape names: to put that frame on this one, facing it, ` +
           `write shape.mate(shape.anchor(${JSON.stringify(anchor)}), frame).`,
       );
+    }
+    if (symbolicRefOf(frame) || (anchor !== undefined && !self.__s.site.hull)) {
+      return placeShapeIn(self, frame, anchor);
     }
     const a = anchor === undefined ? ([0, 0, 0] as V3) : anchorPoint(self, anchor);
     const [x, y, z] = sub3(frame.origin, add3(add3(times3(frame.x, a[0]), times3(frame.y, a[1])), times3(frame.z, a[2])));
@@ -268,6 +297,9 @@ function shape_anchor(self: Shape, name: string, frame?: Frame, ...rest: unknown
       throw new Error(`this shape already declares "${name}"; a name is declared once on a shape. Give the second its own name, "${name}2". Got ${call}.`);
     }
     self.__s.declared.add(name);
+    if (symbolicRefOf(frame) || self.__s.symbolicFrame) {
+      return declareKernelAnchor(self, name, frame);
+    }
     const back = inverse3(self.__s.site.m);
     const own = (v: V3) => mulMV(back, v);
     const declared: LocalAnchor = { origin: own(sub3(frame.origin, self.__s.site.t)), x: own(frame.x), y: own(frame.y), z: own(frame.z) };
@@ -277,7 +309,7 @@ function shape_anchor(self: Shape, name: string, frame?: Frame, ...rest: unknown
 
 function shape_anchors(self: Shape): Record<string, Frame> {
     const all: Record<string, Frame> = {};
-    for (const name of Object.keys(self.__s.site.anchors ?? {})) {
+    for (const name of Shape.anchorNamesOf(self)) {
       try {
         all[name] = readAnchor(self, name);
       } catch (e) {
@@ -289,6 +321,9 @@ function shape_anchors(self: Shape): Record<string, Frame> {
 
 /** The anchor `name` of `shape` where it stands now, or the refusal naming why it cannot be read. */
 function readAnchor(shape: Shape, name: string): Frame {
+    if (Object.prototype.hasOwnProperty.call(shape.__s.kernelAnchors, name)) {
+      return readKernelAnchor(shape, name, shape.__s.kernelAnchors[name]);
+    }
     const { m, t, anchors } = shape.__s.site;
     const copies = anchors && Object.prototype.hasOwnProperty.call(anchors, name) ? anchors[name] : undefined;
     if (!copies) throw new Error(noAnchor(shape, name));
@@ -323,7 +358,9 @@ function noAnchor(shape: Shape, name: string): string {
 
 /** The refusal for an anchor declared on a shape below `shape` that an op on the way did not carry, or undefined. */
 function droppedAnchor(shape: Shape, name: string): string | undefined {
-    const holds = (s: Shape) => !!s.__s.site.anchors && Object.prototype.hasOwnProperty.call(s.__s.site.anchors, name);
+    const holds = (s: Shape) =>
+      (!!s.__s.site.anchors && Object.prototype.hasOwnProperty.call(s.__s.site.anchors, name)) ||
+      Object.prototype.hasOwnProperty.call(s.__s.kernelAnchors, name);
     const seen = new Set<Shape>();
     // Depth first, through shapes that lack it: the first one with a child that holds it let it go.
     const find = (s: Shape): { at: Shape; kid: number } | undefined => {
@@ -343,7 +380,7 @@ function droppedAnchor(shape: Shape, name: string): string | undefined {
     }
     let op = "shape";
     try {
-      op = String((found.at.__s.emit(found.at.__s.kids.map((_, i) => i)) as { op?: unknown }).op ?? op);
+      op = String((found.at.__s.emit(found.at.__s.kids.map((_, i) => i), () => 0) as { op?: unknown }).op ?? op);
     } catch {
       // A node that cannot be emitted outside a build is still a shape.
     }
@@ -377,6 +414,7 @@ function shape_mate(self: Shape, mine: Frame | Shape | ImportedPart, target: Fra
       const call = `.mate(${given.map((v) => (v instanceof Frame ? "a frame" : describeArgument(v))).join(", ")})`;
       throw new Error(`${why}: plug.mate(board, "usb"), plug.mate(plug.anchor("tip"), board.anchor("usb")) or lid.mate(lid.face("-z"), base.face("+z")). Got ${call}.`);
     }
+    if (symbolicRefOf(mine) || symbolicRefOf(target)) return mateShapeSymbolic(self, mine, target);
     // The turn taking mine's x, y, z to the target's x, -y, -z: the target turned over about its x.
     const R: M3 = [0, 1, 2].map((i) => [0, 1, 2].map((j) => target.x[i] * mine.x[j] - target.y[i] * mine.y[j] - target.z[i] * mine.z[j])) as M3;
     const [dx, dy, dz] = sub3(target.origin, mulMV(R, mine.origin));
@@ -388,19 +426,7 @@ function anchorPoint(shape: Shape, anchor: unknown): V3 {
     const sides = anchorSides(anchor);
     if (typeof sides === "string") throw new Error(`in's anchor: ${sides}. Got .in(frame, ${describeArgument(anchor)}).`);
     const { m, t, hull } = shape.__s.site;
-    if (!hull) {
-      let op = "shape";
-      try {
-        op = String((shape.__s.emit(shape.__s.kids.map((_, i) => i)) as { op?: unknown }).op ?? op);
-      } catch {
-        // A node that cannot be emitted outside a build is still a shape.
-      }
-      throw new Error(
-        `in's anchor "${anchor}" needs the shape's size, which the script knows for a box, cylinder, cone, sphere, torus, an extrude or revolve of corners and rounds, and unions of them, moved or turned. ` +
-          `This shape is a ${op}: give the anchor first and the ${op} after (shape.in(frame, "bottom"), then the ${op}), or place it by its origin and an .at() offset.`,
-      );
-    }
-    const placed = hull.map((piece) => moveHull(piece, m, t));
+    const placed = hull!.map((piece) => moveHull(piece, m, t));
     const reach = (d: V3) => Math.max(...placed.map((piece) => hullReach(piece, d)));
     return [0, 1, 2].map((i) => {
       const axis: V3 = [0, 0, 0];
@@ -409,21 +435,6 @@ function anchorPoint(shape: Shape, anchor: unknown): V3 {
       const lo = -reach(times3(axis, -1));
       return sides[i] > 0 ? hi : sides[i] < 0 ? lo : Number.isNaN(sides[i]) ? (hi + lo) / 2 : 0;
     }) as V3;
-  }
-
-/** Why `face()` cannot read this shape, naming what it is. */
-function faceless(shape: Shape): string {
-    let op = "shape";
-    try {
-      op = String((shape.__s.emit(shape.__s.kids.map((_, i) => i)) as { op?: unknown }).op ?? op);
-    } catch {
-      // A node that cannot be emitted outside a build is still a shape.
-    }
-    return (
-      `face() reads the flat faces of a box, a cylinder's or cone's ends and an extrude, moved, turned, mirrored or scaled, cut or filleted. ` +
-      `This shape is a ${op}: take the face from a shape it was made of (keep base and ask base.face("+z")). ` +
-      `The faces of a union are its parts'; a face read off the built part is not available yet.`
-    );
   }
 
 function shape_shell(self: Shape, thickness: number, options: ShellOptions = {}): Shape {
@@ -453,12 +464,12 @@ function shape_shell(self: Shape, thickness: number, options: ShellOptions = {})
     }
     return Shape.keepingAnchors(
       new Shape(
-        ([child]) => ({
+        ([child], visit) => ({
           op: "shell",
           child,
           thickness,
           ...(corners !== "round" ? { corners } : {}),
-          ...(open ? { open } : {}),
+          ...(open ? { open: { ...open, selector: serializeSelectorValue(open.selector, visit) } } : {}),
         }),
         [self],
       ),
@@ -581,7 +592,7 @@ function shape_fillet(self: Shape, first: number | EdgeSelector, second: EdgeSel
     if (expectation) assertEdgeExpectation(expectation);
     assertFilletOptions(options);
     return new Shape(
-      ([child]) => ({ op: "fillet", child, radius, selector, expect: expectation, recipe: options }),
+      ([child], visit) => ({ op: "fillet", child, radius, selector: serializeSelectorValue(selector, visit), expect: expectation, recipe: options }),
       [self],
       undefined,
       { kind: "fillet", source },
@@ -597,7 +608,7 @@ function shape_chamfer(self: Shape, first: number | EdgeSelector, second: EdgeSe
     if (expectation) assertEdgeExpectation(expectation);
     assertChamferOptions(options);
     return new Shape(
-      ([child]) => ({ op: "chamfer", child, distance, selector, expect: expectation, ...chamferFields(options) }),
+      ([child], visit) => ({ op: "chamfer", child, distance, selector: serializeSelectorValue(selector, visit), expect: expectation, ...chamferFields(options) }),
       [self],
       undefined,
       { kind: "chamfer", source },
@@ -610,7 +621,7 @@ function shape_filletVertices(self: Shape, radius: number, rawVertices: VertexSe
     if (expectation) assertEdgeExpectation(expectation);
     assertFilletOptions(options);
     return new Shape(
-      ([child]) => ({ op: "fillet", child, radius, vertices, expect: expectation, recipe: options }),
+      ([child], visit) => ({ op: "fillet", child, radius, vertices: serializeSelectorValue(vertices, visit), expect: expectation, recipe: options }),
       [self],
       undefined,
       { kind: "fillet", source },
@@ -623,7 +634,7 @@ function shape_chamferVertices(self: Shape, distance: number, rawVertices: Verte
     if (expectation) assertEdgeExpectation(expectation);
     assertChamferOptions(options);
     return new Shape(
-      ([child]) => ({ op: "chamfer", child, distance, vertices, expect: expectation, ...chamferFields(options) }),
+      ([child], visit) => ({ op: "chamfer", child, distance, vertices: serializeSelectorValue(vertices, visit), expect: expectation, ...chamferFields(options) }),
       [self],
       undefined,
       { kind: "chamfer", source },
@@ -663,8 +674,11 @@ function shape_cut(self: Shape, ...rest: (Shape | BoolOptions)[]): Shape {
       kids,
     ));
     // A cut only takes material away: the base's faces keep their planes, though not its size.
-    if (!opts.blend) cut.__s.site = { ...self.__s.site, hull: undefined, made: self.__s.site.made };
-    else Shape.keepingAnchors(cut, self);
+    if (!opts.blend) {
+      cut.__s.site = { ...self.__s.site, hull: undefined, made: self.__s.site.made };
+      cut.__s.kernelAnchors = { ...self.__s.kernelAnchors };
+      cut.__s.symbolicFrame = self.__s.symbolicFrame;
+    } else Shape.keepingAnchors(cut, self);
     return cut;
   }
 

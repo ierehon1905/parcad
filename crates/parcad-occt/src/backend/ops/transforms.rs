@@ -50,11 +50,15 @@ pub(in crate::backend) fn lower_mirror(doc: &Doc, node: &parcad_core::graph::Nod
         .lineage
         .through_transform(&input_shape, &shape, |shape| place(reflect(shape)));
     let collisions = moved_collisions(inner.collisions, &|p| p - 2.0 * n.dot(p) * n + offset);
+    let frame = inner.frame.mirrored(n, offset);
+    let anchors = inner.anchors.mirrored(n, offset);
     BuiltShape {
         shape,
         lineage,
         features,
         collisions,
+        frame,
+        anchors,
     }
     .named(node.tag.as_deref())
     })
@@ -102,12 +106,17 @@ pub(in crate::backend) fn lower_rotate(doc: &Doc, node: &parcad_core::graph::Nod
         }
     });
     let turn = glam::DQuat::from_axis_angle(axis_dir, radians);
+    let rot = DMat3::from_quat(turn);
     let collisions = moved_collisions(inner.collisions, &|p| turn * p + offset);
+    let frame = inner.frame.transformed_rigid(rot, offset);
+    let anchors = inner.anchors.transformed_rigid(rot, offset);
     BuiltShape {
         shape,
         lineage,
         features,
         collisions,
+        frame,
+        anchors,
     }
     .named(node.tag.as_deref())
     })
@@ -174,11 +183,15 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
             .lineage
             .through_transform(&inner.shape, &shape, |part| stretch(part.clone()).unwrap_or(part));
         let collisions = moved_collisions(inner.collisions, &|p| p * factors + offset);
+        let frame = inner.frame.scaled(factors, offset);
+        let anchors = inner.anchors.scaled(factors, offset);
         return Ok(BuiltShape {
             shape,
             lineage,
             features,
             collisions,
+            frame,
+            anchors,
         }
         .named(node.tag.as_deref()));
     }
@@ -206,11 +219,16 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
         }
     });
     let collisions = moved_collisions(inner.collisions, &|p| p * uniform + offset);
+    let factors = DVec3::splat(uniform);
+    let frame = inner.frame.scaled(factors, offset);
+    let anchors = inner.anchors.scaled(factors, offset);
     BuiltShape {
         shape,
         lineage,
         features,
         collisions,
+        frame,
+        anchors,
     }
     .named(node.tag.as_deref())
     })
@@ -254,7 +272,9 @@ pub(in crate::backend) fn lower_offset(doc: &Doc, node: &parcad_core::graph::Nod
         // The fillet builder returns a compound wrapping the solid.
         // Left as a compound, the boolean in a later `shell` or `cut`
         // succeeds and produces nothing at all.
-        return Ok(BuiltShape::untracked(grown.single_solid().unwrap_or(grown)).named(node.tag.as_deref()));
+        return Ok(BuiltShape::untracked(grown.single_solid().unwrap_or(grown))
+            .with_frame(KernelAnchor::at(offset))
+            .named(node.tag.as_deref()));
     }
 
     let solid = build_node(doc, *child, offset)?;
@@ -315,6 +335,8 @@ pub(in crate::backend) fn lower_offset(doc: &Doc, node: &parcad_core::graph::Nod
         lineage: EdgeLineage::default(),
         features: solid.features,
         collisions: solid.collisions,
+        frame: KernelAnchor::at(offset),
+        anchors: KernelAnchors::default(),
     }
     .named(node.tag.as_deref())
     })

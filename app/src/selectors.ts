@@ -375,6 +375,10 @@ function inFrameError(frame: unknown): string | undefined {
   if ("local" in frame) {
     return "in takes a world Frame, not a LocalFrame from toLocal(); convert it with frame.toWorld(local).";
   }
+  if (typeof frame.kind === "string") {
+    if (["world", "of_face", "anchor", "shape_frame", "transform"].includes(frame.kind)) return undefined;
+    return `in frame has unknown kind ${render(frame.kind)}.`;
+  }
   const named = unknownKeys(frame, FRAME_KEYS, (key, value) => {
     const normal = normalize(key);
     const field = FRAME_KEYS.find((f) => normalize(f) === normal);

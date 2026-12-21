@@ -1,0 +1,154 @@
+{
+  "name": "frame-ref-board-case",
+  "script": "eval/scripts/frame-ref-board-case.js",
+  "why": "Board-case assembly driven by post-boolean kernel frames: open-face shell, inner floor via faces().frame(), post-shell rim via .face('+z'), USB rib via floor.over(board.anchor('usb')), post-fillet port cut, and mated stepped lid. Closed-form contacts: tray/board touching over 4*pi*4 + 40 = 90.265 mm^2 in 5 patches, tray/lid touching over (2400 - 16*(4-pi)) - (2016 - 4*(4-pi)) = 373.699 mm^2 with 0.300 mm radial lip gap, lid/board clear by 3.200 mm, port tag x -5.5..5.5, y -20..-18, z 6.6..11.8.",
+  "brep": {
+    "size": [
+      60.0,
+      40.0,
+      18.0
+    ],
+    "volume_mm3": 20678.813,
+    "area_mm2": 18391.225,
+    "triangles": 1976,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 2386.185,
+    "stands_on_patches": 1,
+    "watertight": false,
+    "faces": 73,
+    "edges": 360,
+    "curves": 176,
+    "tangent_curves": 48,
+    "requires": [
+      "body-process",
+      "selector-v2",
+      "face-selectors",
+      "shell-open-faces",
+      "frame-ref"
+    ],
+    "tags": {
+      "port": [
+        -5.5,
+        -20.0,
+        6.6,
+        5.5,
+        -18.0,
+        11.8
+      ]
+    },
+    "anchors": [
+      {
+        "name": "usb",
+        "body": "board",
+        "origin": [
+          0.0,
+          -10.0,
+          9.2
+        ],
+        "z": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "off_surface_mm": 0.0,
+        "z_points": "out of the body"
+      }
+    ],
+    "named_bodies": {
+      "board": {
+        "size": [
+          40.0,
+          24.0,
+          4.8
+        ],
+        "volume_mm3": 1736.227,
+        "faces": 14,
+        "edges": 72,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lid": {
+        "size": [
+          60.0,
+          40.0,
+          4.0
+        ],
+        "volume_mm3": 8689.889,
+        "faces": 19,
+        "edges": 96,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "tray": {
+        "size": [
+          60.0,
+          40.0,
+          16.0
+        ],
+        "volume_mm3": 10252.697,
+        "faces": 40,
+        "edges": 192,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "lid/board": {
+        "verdict": "clear",
+        "clearance_mm": 3.2,
+        "interference_mm3": 0.0
+      },
+      "tray/board": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 90.265,
+        "contact_patches": 5,
+        "gap_mm": 4.0
+      },
+      "tray/lid": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 373.699,
+        "contact_patches": 1,
+        "gap_mm": 0.3
+      }
+    },
+    "overhang": {
+      "lid": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 427.536,
+        "bed_mm2": 1958.648,
+        "faces": 1,
+        "bridges": 0,
+        "split_mm2": 0.0,
+        "split_pieces": 2,
+        "split_joint_mm2": 1958.648,
+        "support_mm3": 855.173
+      },
+      "tray": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 21.137,
+        "bed_mm2": 2386.185,
+        "faces": 3,
+        "bridges": 0,
+        "split_mm2": 3.137,
+        "split_pieces": 2,
+        "split_joint_mm2": 355.654
+      }
+    }
+  }
+}

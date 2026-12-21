@@ -1,0 +1,156 @@
+{
+  "name": "frame-ref-define-anchor",
+  "script": "eval/scripts/frame-ref-define-anchor.js",
+  "why": "Op::DefineAnchor declaring symbolic pocket-floor and rim anchors on a post-cut housing, propagating both through translate(10, -5, 0), mating a stepped union lid onto rim.at(0, 0, 0.2) via Op::Place(MateFrame), standing a knob on the mated lid's propagated 'top' anchor, and dropping a floor pin via moved.anchor('floor').over(lidSeated.anchor('top').at(6, 0)). Closed-form volumes: housing 40*30*14 - 32*22*9 + 16*pi = 10514.265 mm^3, lid 40*30*3 + 31.2*21.2*3 + 80*pi = 5835.647 mm^3, total 16349.913 mm^3; housing/lid clear by 0.200 mm.",
+  "brep": {
+    "size": [
+      40.0,
+      30.0,
+      22.2
+    ],
+    "volume_mm3": 16349.913,
+    "area_mm2": 8642.329,
+    "triangles": 488,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 1200.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 26,
+    "edges": 108,
+    "curves": 52,
+    "tangent_curves": 0,
+    "requires": [
+      "frame-ref"
+    ],
+    "anchors": [
+      {
+        "name": "floor",
+        "body": "housing",
+        "origin": [
+          10.0,
+          -5.0,
+          5.0
+        ],
+        "z": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "off_surface_mm": 0.0,
+        "z_points": "out of the body"
+      },
+      {
+        "name": "rim",
+        "body": "housing",
+        "origin": [
+          10.0,
+          -5.0,
+          14.0
+        ],
+        "z": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "off_surface_mm": 6.403,
+        "in": "air"
+      },
+      {
+        "name": "seat",
+        "body": "lid",
+        "origin": [
+          10.0,
+          -5.0,
+          14.2
+        ],
+        "z": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "off_surface_mm": 3.0,
+        "in": "material"
+      },
+      {
+        "name": "top",
+        "body": "lid",
+        "origin": [
+          10.0,
+          -5.0,
+          17.2
+        ],
+        "z": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "off_surface_mm": 4.0,
+        "in": "material"
+      }
+    ],
+    "named_bodies": {
+      "housing": {
+        "size": [
+          40.0,
+          30.0,
+          14.0
+        ],
+        "volume_mm3": 10514.265,
+        "faces": 13,
+        "edges": 54,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lid": {
+        "size": [
+          40.0,
+          30.0,
+          11.0
+        ],
+        "volume_mm3": 5835.647,
+        "faces": 13,
+        "edges": 54,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "housing/lid": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "housing": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 1200.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "lid": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 538.56,
+        "bed_mm2": 661.44,
+        "faces": 1,
+        "bridges": 0,
+        "split_mm2": 0.0,
+        "split_pieces": 2,
+        "split_joint_mm2": 661.44,
+        "support_mm3": 1615.68
+      }
+    }
+  }
+}

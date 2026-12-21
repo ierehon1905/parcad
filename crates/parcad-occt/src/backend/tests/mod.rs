@@ -6,6 +6,7 @@ mod part2;
 mod part3;
 mod phase1;
 mod phase2;
+mod phase3;
 
 fn polygon_wire(points: &[[f64; 2]]) -> Wire {
     let edges: Vec<Edge> = points

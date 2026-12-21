@@ -1,5 +1,6 @@
 import { parseEdgeSelector, parseVertexSelector, queryShapeError } from "../selectors";
-import { Frame, isLocalFrame } from "./frames";
+import { serializeSelectorValue } from "./frame-ref";
+import { Frame, isLocalFrame, makeSymbolicFrame, symbolicRefOf } from "./frames";
 import { Shape } from "./shape";
 import { runState } from "./state";
 import {
@@ -41,6 +42,7 @@ function describeValue(value: unknown): string {
 /** An argument as the caller wrote it, for a refusal that quotes the call back. */
 function describeArgument(value: unknown): string {
   if (value instanceof Shape) return "a shape";
+  if (value instanceof Frame) return "a frame";
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "function") return "a function";
   if (Array.isArray(value) || (typeof value === "object" && value !== null)) {
@@ -74,9 +76,11 @@ function refuseSelector(value: unknown, call: string, entity: "edge" | "corner" 
   throw new Error(`${call} ${why}. Write ${examples}.`);
 }
 
-/** Strip Frame's private `outline` field and reject LocalFrame when serializing `in`. */
+/** Strip Frame's private `outline` field, preserve symbolic FrameRef AST, and leave LocalFrame for queryShapeError. */
 function normalizeFrameValue(value: unknown): unknown {
   if (value instanceof Frame) {
+    const sym = symbolicRefOf(value);
+    if (sym) return sym;
     return { origin: [...value.origin], x: [...value.x], y: [...value.y], z: [...value.z] };
   }
   if (isLocalFrame(value)) return value;
@@ -395,8 +399,9 @@ function faceSelectionData(selection: FaceSelection): FaceSelectionState {
 }
 
 /**
- * A selected set of B-rep faces, ready to open in `.shell(t, { open })` or
- * traverse to its bordering edges with `.edges(...)`.
+ * A selected set of B-rep faces, ready to resolve into a placement frame with
+ * `.frame()`, open in `.shell(t, { open })`, or traverse to its bordering edges
+ * with `.edges(...)`.
  */
 export class FaceSelection {
   /** @internal */
@@ -412,6 +417,38 @@ export class FaceSelection {
     assertEdgeExpectation(expectation, "face");
     const state = faceStates.get(this)!;
     return new FaceSelection(state.owner, state.selector, expectation);
+  }
+
+  /**
+   * A kernel-resolved `Frame` sitting on this face's exact centroid with `z`
+   * pointing outward along its surface normal (and `x` level to the right,
+   * `y` up the face, matching `shape.face()`).
+   *
+   * - Requires the face selector to match exactly 1 face in the kernel; 0 or
+   *   multiple matches fail aloud listing the matched faces.
+   * - Chain `.at()`, `.edge()`, `.tilt()`, `.turn()`, `.flip()`, `.over()`,
+   *   `.facing()`, or `.reach()` directly, and pass to `.in()`, `.mate()`,
+   *   `.anchor()`, or a selector's `in:` frame.
+   *
+   * @example
+   *     const pocket = box(40, 30, 10).cut(box(30, 20, 6).at(0, 0, 4).tag("pocket"));
+   *     const floor = pocket.faces({ on: "pocket", facing: "+z" }).frame();
+   *     return pocket.union(cylinder(4, 5).in(floor, "bottom"));
+   */
+  frame(): Frame {
+    const state = faceStates.get(this)!;
+    const exp = state.expectation;
+    if (exp && ((exp.count !== undefined && exp.count !== 1) || (exp.atLeast !== undefined && exp.atLeast > 1))) {
+      throw new Error(
+        `frame() resolves a single face, and this face selection expects ${describeArgument(exp)}; narrow the selector to 1 face.`,
+      );
+    }
+    return makeSymbolicFrame({
+      kind: "of_face",
+      shape: state.owner,
+      selector: state.selector,
+      ...(exp ? { expect: exp } : {}),
+    });
   }
 
   /**
@@ -556,7 +593,13 @@ export class EdgeSelection {
     const selector = this.selector;
     const expect = this.expectation;
     return new Shape(
-      ([child]) => ({ op: "patch", child, selector, ...(expect ? { expect } : {}), ...(tangent ? { tangent } : {}) }),
+      ([child], visit) => ({
+        op: "patch",
+        child,
+        selector: serializeSelectorValue(selector, visit),
+        ...(expect ? { expect } : {}),
+        ...(tangent ? { tangent } : {}),
+      }),
       [this.owner],
     );
   }

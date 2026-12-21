@@ -556,12 +556,15 @@ function motionShapeError(check: Record<string, unknown>, at: string): string | 
     const motion = check[key];
     if (motion === undefined) continue;
     if (!isObject(motion)) return `${at}: ${key} is an object naming the body and its motion — ${form} — not ${render(motion)}.`;
-    const keys = key === "turns" ? ["body", "about", "at", "degrees"] : ["body", "along", "mm"];
-    const unknown = Object.keys(motion).filter((k) => !keys.includes(k));
-    if (unknown.length > 0) return `${at}: ${key} has no key ${list(unknown.map((k) => `"${k}"`))}; its keys are ${list(keys)} — ${form}.`;
+    const userKeys = key === "turns" ? ["body", "about", "at", "degrees"] : ["body", "along", "mm"];
+    const unknown = Object.keys(motion).filter((k) => k !== "frame" && !userKeys.includes(k));
+    if (unknown.length > 0) return `${at}: ${key} has no key ${list(unknown.map((k) => `"${k}"`))}; its keys are ${list(userKeys)} — ${form}.`;
     if (typeof motion.body !== "string" || !motion.body.trim()) return `${at}: ${key}.body is the name of the body that moves, as the returned object names it — ${form}.`;
-    if (!isDirection(motion[direction])) return `${at}: ${key}.${direction} is an axis — "x", "-y", "+z" — or a direction [x, y, z], not ${render(motion[direction])}.`;
-    if (key === "turns" && !isNumbers(motion.at, 3)) return `${at}: turns.at is a point on the axis, [x, y, z] in mm — where the pin is — not ${render(motion.at)}.`;
+    const hasFrame = isObject(motion.frame) && typeof motion.frame.kind === "string";
+    if (!hasFrame) {
+      if (!isDirection(motion[direction])) return `${at}: ${key}.${direction} is an axis — "x", "-y", "+z" — or a direction [x, y, z], not ${render(motion[direction])}.`;
+      if (key === "turns" && !isNumbers(motion.at, 3)) return `${at}: turns.at is a point on the axis, [x, y, z] in mm — where the pin is — not ${render(motion.at)}.`;
+    }
     if (!isNumbers(motion[range], 2)) return `${at}: ${key}.${range} is [from, to] in ${unit}, from the body as drawn at 0, not ${render(motion[range])}.`;
   }
   const clearOf = check.clearOf;

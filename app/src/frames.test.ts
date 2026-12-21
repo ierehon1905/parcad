@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { box, cone, cylinder, extrude, Frame, frame, revolve, sphere, text, torus, union } from "./dsl";
+import { box, build, cone, cylinder, extrude, Frame, frame, revolve, sphere, text, torus, union } from "./dsl";
 
 type V = [number, number, number];
 const DEG = Math.PI / 180;
@@ -199,13 +199,30 @@ describe("frames of the script's own", () => {
 });
 
 describe("what it refuses, and how", () => {
-  test("a union's faces are its parts', and a fillet or cut keeps the face as made", () => {
-    expect(() => union(box(10, 10, 10), cylinder(3, 20)).face("+z")).toThrow(/This shape is a union: take the face from a shape it was made of .* The faces of a union are its parts'/);
+  test("a union's face resolves symbolically in the kernel, and a fillet or cut keeps the face as made", () => {
+    const u = union(box(10, 10, 10), cylinder(3, 20));
+    const top = u.face("+z");
+    expect(() => top.origin).toThrow(/resolved in the kernel/);
+    const placed = build(box(4, 4, 4).in(top, "bottom"));
+    expect(placed.nodes[placed.root]).toMatchObject({
+      op: "place",
+      target: { kind: "of_face", selector: { facing: "+z", at: { z: "max" } } },
+      anchor: { kind: "box_sides", x: "origin", y: "origin", z: "min" },
+    });
+    const frontPlaced = build(box(4, 4, 4).in(u.face("front"), "bottom"));
+    expect(frontPlaced.nodes[frontPlaced.root]).toMatchObject({
+      op: "place",
+      target: { kind: "of_face", selector: { facing: "-y", at: { y: "min" } } },
+    });
     const block = box(40, 20, 10).at(0, 0, 5);
     frameIs(block.edges("|Z").fillet(1).face("+z"), [0, 0, 10], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
     near(block.cut(cylinder(3, 20)).face("+z").edge("+x").origin, [20, 0, 10]);
     near(block.edges(">Z").chamfer(1).expect({ count: 4 }).face("-y").origin, [0, -10, 5]);
-    expect(() => block.edges("|Z").fillet(1).in(frame(), "bottom")).toThrow(/This shape is a fillet: give the anchor first and the fillet after/);
+    const filletedPlaced = build(block.edges("|Z").fillet(1).in(frame(), "bottom"));
+    expect(filletedPlaced.nodes[filletedPlaced.root]).toMatchObject({
+      op: "place",
+      anchor: { kind: "box_sides", x: "origin", y: "origin", z: "min" },
+    });
   });
 
   test("a misspelt direction names the spellings", () => {
@@ -266,10 +283,18 @@ describe("an anchor: which point of the shape lands on the frame", () => {
     near(peg.in(frame(), "top").frame().origin, [0, 0, -25]);
   });
 
-  test("a cut, a blend or a misspelt side is refused, naming what to do", () => {
+  test("a cut or blend resolves its anchor in the kernel, and a misspelt side is still refused", () => {
     const holed = box(10, 10, 10).cut(cylinder(2, 20));
-    expect(() => holed.in(frame(), "bottom")).toThrow(/This shape is a difference: give the anchor first and the difference after/);
-    expect(() => union(box(10, 10, 10), box(5, 5, 20), { blend: 1 }).in(frame(), "bottom")).toThrow(/needs the shape's size/);
+    const holedDoc = build(holed.in(frame(), "bottom"));
+    expect(holedDoc.nodes[holedDoc.root]).toMatchObject({
+      op: "place",
+      anchor: { kind: "box_sides", x: "origin", y: "origin", z: "min" },
+    });
+    const blendedDoc = build(union(box(10, 10, 10), box(5, 5, 20), { blend: 1 }).in(frame(), "bottom"));
+    expect(blendedDoc.nodes[blendedDoc.root]).toMatchObject({
+      op: "place",
+      anchor: { kind: "box_sides", x: "origin", y: "origin", z: "min" },
+    });
     expect(() => box(1, 1, 1).in(frame(), "upside")).toThrow(/"upside" is not a side/);
     expect(() => box(1, 1, 1).in(frame(), "top bottom")).toThrow(/names two sides along one axis/);
   });

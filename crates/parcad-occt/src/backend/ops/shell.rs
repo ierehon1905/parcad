@@ -182,6 +182,8 @@ fn lower_shell_closed(
         .unique(),
         features: solid.features,
         collisions: solid.collisions,
+        frame: solid.frame,
+        anchors: solid.anchors,
     }
     .named(node.tag.as_deref()))
 }
@@ -516,6 +518,8 @@ fn lower_shell_open(
         .unique(),
         features: solid.features,
         collisions: solid.collisions,
+        frame: solid.frame,
+        anchors: solid.anchors,
     }
     .named(node.tag.as_deref()))
 }

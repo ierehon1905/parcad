@@ -214,7 +214,7 @@ impl<'a> SelectorContext<'a> {
                     return Ok(mask);
                 }
                 let centres = self.entity_centres(kind)?;
-                apply_reduce(&mut mask, &centres, reduce, self.id, self.label)?;
+                apply_reduce(self.doc, &mut mask, &centres, reduce, self.id, self.label)?;
                 Ok(mask)
             }
             SelectorExpr::Traverse {
@@ -235,14 +235,14 @@ impl<'a> SelectorContext<'a> {
                         Ok(faces.iter().map(|f| f.surface_kind == Some(*surface)).collect())
                     }
                     Predicate::Facing { direction } => {
-                        let wanted = dir_vec(*direction, self.id, self.label)?;
+                        let wanted = resolve_direction_ref(self.doc, direction, self.id, self.label)?;
                         Ok(faces
                             .iter()
                             .map(|f| f.normal.is_some_and(|n| n.dot(wanted) >= PARALLEL_TOLERANCE))
                             .collect())
                     }
                     Predicate::Parallel { direction } => {
-                        let wanted = dir_vec(*direction, self.id, self.label)?;
+                        let wanted = resolve_direction_ref(self.doc, direction, self.id, self.label)?;
                         Ok(faces
                             .iter()
                             .map(|f| {
@@ -296,7 +296,7 @@ impl<'a> SelectorContext<'a> {
                         })
                         .collect()),
                     Predicate::Facing { direction } => {
-                        let wanted = dir_vec(*direction, self.id, self.label)?;
+                        let wanted = resolve_direction_ref(self.doc, direction, self.id, self.label)?;
                         Ok(edges
                             .iter()
                             .map(|e| {
@@ -310,7 +310,7 @@ impl<'a> SelectorContext<'a> {
                         Ok(edges.iter().map(|e| e.dihedral == Some(*dihedral)).collect())
                     }
                     Predicate::Parallel { direction } => {
-                        let wanted = dir_vec(*direction, self.id, self.label)?;
+                        let wanted = resolve_direction_ref(self.doc, direction, self.id, self.label)?;
                         Ok(edges
                             .iter()
                             .map(|e| {
@@ -521,14 +521,8 @@ impl<'a> SelectorContext<'a> {
     }
 }
 
-fn dir_vec(direction: DirectionRef, id: NodeId, label: &str) -> Result<DVec3> {
-    let u = direction
-        .resolve_unit()
-        .map_err(|e| anyhow::anyhow!("node {id} ({label}) invalid direction: {e}"))?;
-    Ok(DVec3::from_array(u))
-}
-
 fn apply_reduce(
+    doc: &Doc,
     mask: &mut [bool],
     centres: &[DVec3],
     reduce: &ReduceOp,
@@ -539,11 +533,15 @@ fn apply_reduce(
         ReduceOp::Band {
             direction,
             origin,
+            origin_frame,
             min,
             max,
         } => {
-            let dir = dir_vec(*direction, id, label)?;
-            let orig = DVec3::from_array(*origin);
+            let dir = resolve_direction_ref(doc, direction, id, label)?;
+            let orig = match origin_frame {
+                Some(fref) => resolve_frame(doc, fref, id, label)?.origin,
+                None => DVec3::from_array(*origin),
+            };
             for (keep, centre) in mask.iter_mut().zip(centres) {
                 if !*keep {
                     continue;
@@ -555,7 +553,7 @@ fn apply_reduce(
         ReduceOp::At { axes } => {
             let mut targets: Vec<(DVec3, f64)> = Vec::with_capacity(axes.len());
             for AxisExtreme { direction, extreme } in axes {
-                let dir = dir_vec(*direction, id, label)?;
+                let dir = resolve_direction_ref(doc, direction, id, label)?;
                 let mut best = match extreme {
                     Extreme::Max => f64::NEG_INFINITY,
                     Extreme::Min => f64::INFINITY,
@@ -581,8 +579,14 @@ fn apply_reduce(
                     .all(|&(dir, best)| (centre.dot(dir) - best).abs() <= EXTREME_TOLERANCE_MM);
             }
         }
-        ReduceOp::Nearest { point } => {
-            let target = DVec3::from_array(*point);
+        ReduceOp::Nearest { point, frame } => {
+            let target = match frame {
+                Some(fref) => {
+                    let rf = resolve_frame(doc, fref, id, label)?;
+                    rf.origin + rf.x * point[0] + rf.y * point[1] + rf.z * point[2]
+                }
+                None => DVec3::from_array(*point),
+            };
             let mut best = f64::INFINITY;
             for (&keep, centre) in mask.iter().zip(centres) {
                 if keep {

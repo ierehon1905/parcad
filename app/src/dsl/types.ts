@@ -5,7 +5,7 @@ import { runState } from "./state";
 
 export type Vec3 = { x: number; y: number; z: number };
 
-type Emit = (childIds: number[]) => Record<string, unknown>;
+type Emit = (childIds: number[], visit: (s: Shape) => number) => Record<string, unknown>;
 
 /** Options shared by the boolean operations. */
 export interface BoolOptions {

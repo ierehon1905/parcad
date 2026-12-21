@@ -241,6 +241,8 @@ pub(in crate::backend) fn op_name(op: &Op) -> &'static str {
         Op::Trim { .. } => "trim",
         Op::Thicken { .. } => "thicken",
         Op::OffsetSurface { .. } => "surface offset",
+        Op::Place { .. } => "place",
+        Op::DefineAnchor { .. } => "define anchor",
     }
 }
 

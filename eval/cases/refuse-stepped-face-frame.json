@@ -1,0 +1,16 @@
+{
+  "name": "refuse-stepped-face-frame",
+  "script": "eval/scripts/refuse-stepped-face-frame.js",
+  "why": "A stepped union queried with faces({ facing: '+z' }).frame() without narrowing matches 2 upward faces and must refuse with an actionable message naming shape.faces(...).frame().",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "matched 2 faces",
+        "requires exactly 1 face",
+        "shape.faces(",
+        ".frame()"
+      ]
+    }
+  }
+}

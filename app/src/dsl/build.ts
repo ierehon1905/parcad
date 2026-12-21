@@ -2,7 +2,8 @@ import { isObject, list, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
 import { type Brief } from "./brief";
 import { bodiesNamedBy, checkShapeError, judgedInOneBuild, mechanismOf, type Check, type GraphMechanism, type Part } from "./checks";
-import { Frame } from "./frames";
+import { frameToAst, selectorHasSymbolicFrame, serializeFrameRef, type VisitShape } from "./frame-ref";
+import { Frame, symbolicRefOf } from "./frames";
 import { HolesTraced } from "./holes";
 import { noVariants } from "./imports";
 import { PART_KEYS } from "./modules";
@@ -310,6 +311,23 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     what: "open-face shelling (.shell(t, { open }))",
     uses: (n) => n.op === "shell" && n.open !== undefined,
   },
+  {
+    feature: "frame-ref",
+    after: "0.0.65",
+    what: "kernel-resolved frames and placements (post-boolean .face(), .faces(...).frame(), .in(), .mate(), symbolic .anchor())",
+    uses: (n) =>
+      n.op === "place" ||
+      n.op === "define_anchor" ||
+      selectorHasSymbolicFrame(n.selector) ||
+      selectorHasSymbolicFrame(n.vertices) ||
+      selectorHasSymbolicFrame((n.open as GraphNode | undefined)?.selector),
+    doc: (doc) =>
+      (doc.checks ?? []).some(
+        (c) =>
+          (c.turns as GraphNode | undefined)?.frame !== undefined ||
+          (c.slides as GraphNode | undefined)?.frame !== undefined,
+      ),
+  },
 ];
 
 const SURFACE_OPS = [
@@ -482,22 +500,30 @@ export function build(
     }
   };
 
-  const visit = (s: Shape): number => {
+  const visit: VisitShape = (s: Shape): number => {
     const seen = ids.get(s);
     if (seen !== undefined) return seen;
 
     // Children first, so their ids exist by the time this node is emitted.
     const kids = s.children.map(visit);
-    const node = s.toNode(kids);
+    const node = s.toNode(kids, visit);
     if (s.tagName) node.tag = s.tagName;
     if (s.materialSpec) node.material = s.materialSpec;
 
-    const id = nodes.length;
+    let id = nodes.length;
     nodes.push(node);
     ids.set(s, id);
     if (s.roundIndex !== undefined && runState.roundPrimitives[s.roundIndex]) runState.roundPrimitives[s.roundIndex].node = id;
     if (s.treatmentCall) treatments?.push({ node: id, ...s.treatmentCall });
     if (stacks) stacks[id] = s.createdAt;
+    for (const { name, frame } of s.__s.definedKernelAnchors) {
+      const frameJson = serializeFrameRef(frameToAst(frame), visit);
+      const anchorId = nodes.length;
+      nodes.push({ op: "define_anchor", child: id, name, frame: frameJson });
+      if (stacks) stacks[anchorId] = s.createdAt;
+      id = anchorId;
+      ids.set(s, id);
+    }
     return id;
   };
 
@@ -534,7 +560,7 @@ export function build(
   }
   if (typeof root !== "object" || root === null) throw new Error(RETURN_HINT);
   const entries = returnedBodies(root);
-  const checks = checksOf(root);
+  const checks = checksOf(root, visit);
   if (entries.length === 0) {
     throw new Error(
       checks === undefined
@@ -620,7 +646,7 @@ export function build(
 }
 
 /** The `checks` list of a returned object, validated, or `undefined` when there is none. */
-function checksOf(root: Record<string, unknown>): Check[] | undefined {
+function checksOf(root: Record<string, unknown>, visit: VisitShape): Check[] | undefined {
   if (!("checks" in root)) return undefined;
   const checks = root.checks;
   if (checks instanceof Shape) {
@@ -633,7 +659,7 @@ function checksOf(root: Record<string, unknown>): Check[] | undefined {
       `checks is ${describe(checks)}, not a list of checks such as [{ clear: ["top", "stacks"], atLeast: 0.2 }] (read_docs dsl, Check)`,
     );
   }
-  const read = checks.map((check, index) => motionsThroughFrames(check, `check ${index + 1}`));
+  const read = checks.map((check, index) => motionsThroughFrames(check, `check ${index + 1}`, visit));
   read.forEach((check, index) => {
     const error = checkShapeError(check, index);
     if (error !== undefined) throw new Error(error);
@@ -646,7 +672,7 @@ function checksOf(root: Record<string, unknown>): Check[] | undefined {
  * anchor names, as the graph takes them: a turn about the frame's z through
  * its origin, a slide along its z.
  */
-function motionsThroughFrames(holder: unknown, where: string): unknown {
+function motionsThroughFrames(holder: unknown, where: string, visit?: VisitShape): unknown {
   if (!isObject(holder) || holder instanceof Shape) return holder;
   const read: Record<string, unknown> = { ...holder };
   const turns = holder.turns;
@@ -654,10 +680,30 @@ function motionsThroughFrames(holder: unknown, where: string): unknown {
     if (turns.at !== undefined) {
       throw new Error(`${where}: turns.about is a frame, which is its own axis and point, its z through its origin; leave at out, or give about as a direction.`);
     }
-    read.turns = { ...turns, about: directionWord(turns.about.z), at: [...turns.about.origin] };
+    const sym = symbolicRefOf(turns.about);
+    if (sym) {
+      if (!visit) {
+        throw new Error(`${where}: mechanism joints need a concrete numeric frame (mechanism laws are sampled before the kernel runs); pass a frame from frame(), a primitive's face(), or a numeric anchor.`);
+      }
+      const { about: _a, at: _p, ...rest } = turns;
+      read.turns = { ...rest, frame: serializeFrameRef(sym, visit) };
+    } else {
+      read.turns = { ...turns, about: directionWord(turns.about.z), at: [...turns.about.origin] };
+    }
   }
   const slides = holder.slides;
-  if (isObject(slides) && slides.along instanceof Frame) read.slides = { ...slides, along: directionWord(slides.along.z) };
+  if (isObject(slides) && slides.along instanceof Frame) {
+    const sym = symbolicRefOf(slides.along);
+    if (sym) {
+      if (!visit) {
+        throw new Error(`${where}: mechanism joints need a concrete numeric frame (mechanism laws are sampled before the kernel runs); pass a frame from frame(), a primitive's face(), or a numeric anchor.`);
+      }
+      const { along: _a, ...rest } = slides;
+      read.slides = { ...rest, frame: serializeFrameRef(sym, visit) };
+    } else {
+      read.slides = { ...slides, along: directionWord(slides.along.z) };
+    }
+  }
   return read;
 }
 

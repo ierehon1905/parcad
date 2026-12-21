@@ -43,10 +43,12 @@ use std::rc::Rc;
 pub(crate) mod surfaces;
 pub use surfaces::{kind_of, Kind};
 
+mod anchors;
 mod assembly;
 mod boolean;
 mod cache;
 mod fit;
+mod frames;
 mod lineage;
 mod measure;
 mod ops;
@@ -61,6 +63,7 @@ mod validity;
 #[cfg(test)]
 mod tests;
 
+pub use anchors::{anchors_to_measure, resolve_motion_specs};
 pub use assembly::{build_part, build_with_treatment_edges, BuiltBody, BuiltPart, NamedFaces};
 pub use cache::{with_reuse, BuildCache};
 pub use fit::{build, check_fit, clear_by_at_least, fit_apart, fit_between, fit_seated, Outline};
@@ -78,6 +81,8 @@ pub(crate) use topology::{
 };
 
 #[allow(unused_imports)]
+use anchors::*;
+#[allow(unused_imports)]
 use assembly::*;
 #[allow(unused_imports)]
 use boolean::*;
@@ -85,6 +90,8 @@ use boolean::*;
 use cache::*;
 #[allow(unused_imports)]
 use fit::*;
+#[allow(unused_imports)]
+use frames::*;
 #[allow(unused_imports)]
 use lineage::*;
 #[allow(unused_imports)]

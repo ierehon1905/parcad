@@ -85,6 +85,8 @@ pub(in crate::backend) fn lower_bridge_holes(doc: &Doc, node: &parcad_core::grap
     }
     breadcrumb(&format!("cut the steps of node {id} ({label}) over {} hole(s)", steps.stepped));
     let before = solid.shape.signed_volume();
+    let frame = solid.frame;
+    let anchors = solid.anchors.clone();
     // Only under `on`: a plain call keeps the lineage it always had, so a saved check on a tag reads the same.
     let tools: Vec<BuiltShape> = steps.tools.into_iter().map(|(tool, tags)| BuiltShape::tool(tool, if on.is_empty() { &[] } else { &tags })).collect();
     let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
@@ -102,7 +104,7 @@ pub(in crate::backend) fn lower_bridge_holes(doc: &Doc, node: &parcad_core::grap
             steps.takes_mm3
         );
     }
-    BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions }
+    BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame, anchors }
     })
 }
 
@@ -157,6 +159,8 @@ pub(in crate::backend) fn lower_teardrop_holes(doc: &Doc, node: &parcad_core::gr
     }
     breadcrumb(&format!("cut the teardrops of node {id} ({label}) over {} hole(s)", drops.tools.len()));
     let before = solid.shape.signed_volume();
+    let frame = solid.frame;
+    let anchors = solid.anchors.clone();
     // Only under `on`: a plain call keeps the lineage it always had, so a saved check on a tag reads the same.
     let tools: Vec<BuiltShape> = drops.tools.into_iter().map(|(tool, tags)| BuiltShape::tool(tool, if on.is_empty() { &[] } else { &tags })).collect();
     let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
@@ -173,7 +177,7 @@ pub(in crate::backend) fn lower_teardrop_holes(doc: &Doc, node: &parcad_core::gr
             drops.takes_at_most_mm3
         );
     }
-    BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions }
+    BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame, anchors }
     })
 }
 
@@ -217,7 +221,15 @@ pub(in crate::backend) fn lower_split_at(doc: &Doc, node: &parcad_core::graph::N
     // A feature's solid is what it was before the split: nothing for a later cut to be measured against.
     lineage.solids_by_source.clear();
     let (shape, lineage) = unified_tracked(met.shape, lineage);
-    BuiltShape { shape, lineage, features: solid.features, collisions: solid.collisions }.named(node.tag.as_deref())
+    BuiltShape {
+        shape,
+        lineage,
+        features: solid.features,
+        collisions: solid.collisions,
+        frame: KernelAnchor::at(offset),
+        anchors: KernelAnchors::default(),
+    }
+    .named(node.tag.as_deref())
     })
 }
 
@@ -250,7 +262,15 @@ pub(in crate::backend) fn lower_piece(doc: &Doc, node: &parcad_core::graph::Node
     });
     let shape = solids.swap_remove(*index).1;
     let lineage = whole.lineage.restricted_to(&shape);
-    BuiltShape { shape, lineage, features: whole.features, collisions: whole.collisions }.named(node.tag.as_deref())
+    BuiltShape {
+        shape,
+        lineage,
+        features: whole.features,
+        collisions: whole.collisions,
+        frame: KernelAnchor::at(offset),
+        anchors: KernelAnchors::default(),
+    }
+    .named(node.tag.as_deref())
     })
 }
 

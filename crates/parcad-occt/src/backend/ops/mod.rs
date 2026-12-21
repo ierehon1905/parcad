@@ -38,7 +38,7 @@ pub(in crate::backend) fn moved_from_origin(doc: &Doc, id: NodeId, offset: DVec3
         return None;
     }
     match build_node(doc, id, DVec3::ZERO) {
-        Ok(origin) => Some(Ok(BuiltShape::primitive(origin.shape.translated(offset), node.tag.as_deref()))),
+        Ok(origin) => Some(Ok(BuiltShape::primitive(origin.shape.translated(offset), node.tag.as_deref()).with_frame(KernelAnchor::at(offset)))),
         Err(_) if sweep => None,
         Err(refusal) => Some(Err(refusal)),
     }
@@ -81,6 +81,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 AdHocShape::make_box_point_point(offset - h, offset + h).0,
                 node.tag.as_deref(),
             )
+            .with_frame(KernelAnchor::at(offset))
         }
 
         Op::Cylinder { r, h } => {
@@ -94,6 +95,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 AdHocShape::make_cylinder(base, *r, *h).0,
                 node.tag.as_deref(),
             )
+            .with_frame(KernelAnchor::at(offset))
         }
 
         Op::Translate { child, by } => {
@@ -118,6 +120,8 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 lineage: EdgeLineage::default(),
                 features,
                 collisions,
+                frame: KernelAnchor::at(offset),
+                anchors: KernelAnchors::default(),
             }
         }
 
@@ -137,6 +141,9 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 surfaces::require_solid(doc, id, label, "unions", c, built)?;
             }
             breadcrumb(&format!("union node {id} ({label}) of nodes {children:?}"));
+            let anchors = KernelAnchors::merged(
+                std::iter::once(base.anchors.clone()).chain(others.iter().map(|b| b.anchors.clone())),
+            );
             let inputs: Vec<Shape> = std::iter::once(&base).chain(&others).map(|b| b.shape.clone()).collect();
             let joined = boolean_in_layers(base, others, false, node.tag.as_deref());
             let (shape, lineage) = if *blend > 0.0 {
@@ -168,6 +175,8 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 lineage,
                 features: joined.features,
                 collisions: joined.collisions,
+                frame: KernelAnchor::at(offset),
+                anchors,
             }
         }
 
@@ -225,6 +234,8 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 features.extend(other.features);
                 let mut collisions = acc.collisions;
                 collisions.extend(other.collisions);
+                let mut anchors = acc.anchors;
+                anchors.merge(other.anchors);
                 let mut lineage = acc.lineage.through_boolean_all(vec![other.lineage], &met, None, false);
                 // A feature's solid is what it was before this clipped it: nothing for a later cut to be measured against.
                 lineage.solids_by_source.clear();
@@ -234,6 +245,8 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                     lineage,
                     features,
                     collisions,
+                    frame: KernelAnchor::at(offset),
+                    anchors,
                 };
             }
             acc.named(node.tag.as_deref())
@@ -245,21 +258,24 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 bail!("node {id} ({label}) is a sphere of radius {r} mm, and a radius must be above zero");
             }
             BuiltShape::primitive(AdHocShape::make_sphere(offset, *r).0, node.tag.as_deref())
+                .with_frame(KernelAnchor::at(offset))
         }
 
-        Op::Revolve { profile } => shapes::lower_revolve(node, id, label, offset, profile)?,
-        Op::Torus { major, minor, sweep } => shapes::lower_torus(node, id, label, offset, major, minor, sweep)?,
-        Op::Extrude { profile, height, draft } => shapes::lower_extrude(node, id, label, offset, profile, height, draft)?,
-        Op::Loft { sections, smooth, wall } => shapes::lower_loft(node, id, label, offset, sections, smooth, wall)?,
+        Op::Revolve { profile } => shapes::lower_revolve(node, id, label, offset, profile)?.with_frame(KernelAnchor::at(offset)),
+        Op::Torus { major, minor, sweep } => shapes::lower_torus(node, id, label, offset, major, minor, sweep)?.with_frame(KernelAnchor::at(offset)),
+        Op::Extrude { profile, height, draft } => shapes::lower_extrude(node, id, label, offset, profile, height, draft)?.with_frame(KernelAnchor::at(offset)),
+        Op::Loft { sections, smooth, wall } => shapes::lower_loft(node, id, label, offset, sections, smooth, wall)?.with_frame(KernelAnchor::at(offset)),
         Op::Sweep { profile, circle, path, bend, helix, spline, taper } => {
-            shapes::lower_sweep(node, id, label, offset, profile, circle, path, bend, helix, spline, taper)?
+            shapes::lower_sweep(node, id, label, offset, profile, circle, path, bend, helix, spline, taper)?.with_frame(KernelAnchor::at(offset))
         }
         Op::Thread { diameter, pitch, from, to, hand, shift, bottom, top } => {
-            shapes::lower_thread(node, id, label, offset, diameter, pitch, from, to, hand, shift, bottom, top)?
+            shapes::lower_thread(node, id, label, offset, diameter, pitch, from, to, hand, shift, bottom, top)?.with_frame(KernelAnchor::at(offset))
         }
         Op::Mirror { child, normal } => transforms::lower_mirror(doc, node, id, label, offset, child, normal)?,
         Op::Rotate { child, axis, degrees } => transforms::lower_rotate(doc, node, id, label, offset, child, axis, degrees)?,
         Op::Scale { child, by } => transforms::lower_scale(doc, node, id, label, offset, child, by)?,
+        Op::Place { child, target, anchor } => lower_place(doc, node, id, label, offset, *child, target, anchor)?,
+        Op::DefineAnchor { child, name, frame } => lower_define_anchor(doc, node, id, label, offset, *child, name, frame)?,
         Op::Offset { child, distance } => transforms::lower_offset(doc, node, id, label, offset, child, distance)?,
         Op::Shell { child, thickness, corners, open } => {
             shell::lower_shell(doc, node, id, label, offset, child, thickness, corners, open)?
@@ -268,14 +284,14 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         Op::TeardropHoles { child, flat, up, on } => treatments::lower_teardrop_holes(doc, node, id, label, offset, child, flat, up, on)?,
         Op::SplitAt { child, level, over, up } => treatments::lower_split_at(doc, node, id, label, offset, child, level, over, up)?,
         Op::Piece { child, index, of } => treatments::lower_piece(doc, node, id, label, offset, child, index, of)?,
-        Op::SurfaceExtrude { curve, closed, height } => surfaces::surface_extrude(node, id, offset, curve, *closed, *height)?,
-        Op::SurfaceRevolve { curve, closed, degrees } => surfaces::surface_revolve(node, id, offset, curve, *closed, *degrees)?,
-        Op::SurfaceLoft { sections, closed, smooth } => surfaces::surface_loft(node, id, offset, sections, *closed, *smooth)?,
+        Op::SurfaceExtrude { curve, closed, height } => surfaces::surface_extrude(node, id, offset, curve, *closed, *height)?.with_frame(KernelAnchor::at(offset)),
+        Op::SurfaceRevolve { curve, closed, degrees } => surfaces::surface_revolve(node, id, offset, curve, *closed, *degrees)?.with_frame(KernelAnchor::at(offset)),
+        Op::SurfaceLoft { sections, closed, smooth } => surfaces::surface_loft(node, id, offset, sections, *closed, *smooth)?.with_frame(KernelAnchor::at(offset)),
         Op::SurfaceSweep { curve, closed, path, bend, helix, spline } => {
-            surfaces::surface_sweep(node, id, offset, curve, *closed, path, *bend, helix.as_ref(), spline)?
+            surfaces::surface_sweep(node, id, offset, curve, *closed, path, *bend, helix.as_ref(), spline)?.with_frame(KernelAnchor::at(offset))
         }
         Op::Patch { child, selector, expect, tangent } => {
-            surfaces::patch(doc, node, id, offset, *child, selector, expect.as_ref(), *tangent)?
+            surfaces::patch(doc, node, id, offset, *child, selector, expect.as_ref(), *tangent)?.with_frame(KernelAnchor::at(offset))
         }
         Op::Stitch { children, tolerance, solid } => surfaces::stitch(doc, node, id, offset, children, *tolerance, *solid)?,
         Op::Trim { child, tool, plane, keep } => surfaces::trim(doc, node, id, offset, *child, *tool, plane.as_ref(), *keep)?,

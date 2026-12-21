@@ -127,6 +127,10 @@ fn every_graph_feature_is_stamped_and_read() {
             "shell-open-faces",
             "const b = box(20, 20, 10); return b.shell(2, { open: b.faces({ facing: \"+z\" }).expect({ count: 1 }) });".to_owned(),
         ),
+        (
+            "frame-ref",
+            "const p = box(40, 30, 10).cut(box(20, 14, 6).at(0, 0, 4).tag(\"pocket\")); return p.union(cylinder(3, 5).in(p.faces({ on: \"pocket\", facing: \"+z\" }).frame(), \"bottom\"));".to_owned(),
+        ),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

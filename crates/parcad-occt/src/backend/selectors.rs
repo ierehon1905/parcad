@@ -424,8 +424,18 @@ pub(in crate::backend) fn target_transforms(doc: &Doc, target: NodeId) -> Result
                 transform.after_linear(DMat3::from_diagonal(v(*by))),
                 out,
             ),
+            Op::Place { child, target: frame_target, anchor } => {
+                let (rot, shift) = place_rigid_for_node(doc, current, *child, frame_target, anchor)?;
+                visit(
+                    doc,
+                    *child,
+                    target,
+                    transform.after_translation(shift).after_linear(rot),
+                    out,
+                )
+            }
             _ => {
-                for child in doc.children_of(current)? {
+                for child in doc.geometry_children_of(current)? {
                     visit(doc, child, target, transform, out)?;
                 }
                 Ok(())

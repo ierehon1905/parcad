@@ -67,6 +67,7 @@ pub const FEATURES: &[&str] = &[
     "selector-v2",
     "face-selectors",
     "shell-open-faces",
+    "frame-ref",
 ];
 
 /// The version of parcad reading the graph.
@@ -126,6 +127,8 @@ fn in_the_callers_words(id: usize, op: &str, message: &str) -> String {
         "translate" => Some(".at(x, y, z)"),
         "mirror" => Some(".mirror(axis)"),
         "scale" => Some(".scale(x, y, z)"),
+        "place" => Some(".in(frame, anchor) or .mate(mine, target)"),
+        "define_anchor" => Some(".anchor(name, frame)"),
         "cuboid" => Some("box(x, y, z)"),
         "cylinder" => Some("cylinder(r, h)"),
         "sphere" => Some("sphere(r)"),

@@ -2,6 +2,7 @@ import { isObject } from "../selectors";
 import { runState } from "./state";
 import { type Process } from "./brief";
 import { type GraphAnchor, type PrintAxis } from "./build";
+import { mergeKernelAnchors, numberKernelAnchors } from "./frame-ref";
 import { Frame, WORLD_SITE, anchorsInWorld, mergedAnchors, moveHull, type FaceDirection, type HullPart, type LocalFace } from "./frames";
 import { type ImportedPart } from "./imports";
 import { intersect, requireSizes, union } from "./primitives";
@@ -35,8 +36,9 @@ export class Shape {
     treatment?: TreatmentCall,
     expectable?: Expectable,
   ) {
+    const fromKid = treatment && kids[0] ? kids[0] : undefined;
     this.__s = {
-      site: treatment && kids[0] ? { ...kids[0].__s.site, hull: undefined } : WORLD_SITE,
+      site: fromKid ? { ...fromKid.__s.site, hull: undefined } : WORLD_SITE,
       emit,
       kids,
       name,
@@ -45,6 +47,9 @@ export class Shape {
       isReference: false,
       firstCutter: Number.POSITIVE_INFINITY,
       declared: new Set<string>(),
+      definedKernelAnchors: [],
+      kernelAnchors: fromKid ? { ...fromKid.__s.kernelAnchors } : {},
+      symbolicFrame: fromKid ? fromKid.__s.symbolicFrame : false,
     };
   }
 
@@ -65,11 +70,13 @@ export class Shape {
   static mergingAnchors(shape: Shape, parts: Shape[]): Shape {
     const anchors = mergedAnchors(parts.map((part) => anchorsInWorld(part.__s.site)));
     if (anchors) shape.__s.site = { ...shape.__s.site, anchors };
+    mergeKernelAnchors(shape, parts);
     return shape;
   }
 
   /** @internal `base`'s anchors carried onto `shape`, an op on it that leaves every position where it was. */
   static keepingAnchors(shape: Shape, base: Shape): Shape {
+    shape.__s.symbolicFrame = base.__s.symbolicFrame;
     return Shape.mergingAnchors(shape, [base]);
   }
 
@@ -271,8 +278,8 @@ export class Shape {
   }
 
   /** @internal Produce the JSON node, given ids already assigned to children. */
-  toNode(childIds: number[]): Record<string, unknown> {
-    return this.__s.emit(childIds);
+  toNode(childIds: number[], visit: (s: Shape) => number = () => 0): Record<string, unknown> {
+    return this.__s.emit(childIds, visit);
   }
 
   /** Move by `x`, `y`, `z` millimetres from where the shape currently sits. */
@@ -344,8 +351,8 @@ export class Shape {
    *   walls: that edge's middle, halfway up). z out, y up the face, x right
    *   seen from outside: a box's top has x +X y +Y, bottom x +X y -Y, back
    *   x -X, right x +Y, left x -Y, sides y +Z.
-   * - Box, cylinder and cone ends, extrude. After a cut, fillet or chamfer it
-   *   is the face as made; after a union, ask the part: `base.face("+z")`.
+   * - Primitives resolve eagerly in JS; unions, blends, lofts, sweeps, shells,
+   *   and placed shapes resolve in the kernel (or use `faces(...).frame()`).
    *
    * @example
    *     // a post 12 across and 15 tall, standing square on a 20° slope
@@ -392,10 +399,10 @@ export class Shape {
    *     return base.union(box(80, 4, 100).in(hinge, "bottom front"));
    *
    * @remarks
-   * The anchor reads the shape's size from what the script made (a box's
-   * corners, a cylinder's rims, a sphere's ball), exact through moves, turns,
-   * mirrors, scales and unions; after a cut or a treatment it is refused,
-   * because the script no longer knows the size.
+   * For primitives and rigid unions of primitives, the anchor is resolved
+   * eagerly in JS; after cuts, fillets, blends, lofts, sweeps, or shells, or
+   * when placing in a kernel-resolved frame, `.in()` emits `place` so the
+   * exact B-rep bounding box is measured in the kernel.
    */
   in(frame: Frame, anchor?: string): Shape {
     return shape_in(this, frame, anchor);
@@ -463,7 +470,7 @@ export class Shape {
   static numberingAnchors(copy: Shape, index: number): Shape {
     const anchors = copy.__s.site.anchors;
     if (anchors) copy.__s.site = { ...copy.__s.site, anchors: Object.fromEntries(Object.entries(anchors).map(([name, copies]) => [`${name}-${index}`, copies])) };
-    return copy;
+    return numberKernelAnchors(copy, index);
   }
 
   /** @internal Every copy of every anchor of `shape`, where it stands, for the kernel to measure. */
@@ -476,7 +483,7 @@ export class Shape {
 
   /** @internal The anchor names `shape` holds, for a refusal that lists them; static, so a script never sees it on a shape. */
   static anchorNamesOf(shape: Shape): string[] {
-    return Object.keys(shape.__s.site.anchors ?? {});
+    return [...new Set([...Object.keys(shape.__s.site.anchors ?? {}), ...Object.keys(shape.__s.kernelAnchors)])];
   }
 
   /**
@@ -784,8 +791,9 @@ export class Shape {
   }
 
   /**
-   * The B-rep faces a `FaceQuery` matches, for open-face `.shell(t, { open })`
-   * or traversal to their bordering edges via `.edges(...)`.
+   * The B-rep faces a `FaceQuery` matches, for resolving a placement frame
+   * with `.frame()`, open-face `.shell(t, { open })`, or traversing to
+   * bordering edges via `.edges(...)`.
    *
    * - Match exact surface kind (`"plane"`, `"cylinder"`, `"cone"`, `"sphere"`,
    *   `"torus"`, `"bspline"`), normal (`facing`), symmetry axis (`parallel`),

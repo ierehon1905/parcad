@@ -1611,7 +1611,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                 | Op::Stitch { .. }
                 | Op::Trim { .. }
                 | Op::Thicken { .. }
-                | Op::OffsetSurface { .. } => return None,
+                | Op::OffsetSurface { .. } | Op::Place { .. } | Op::DefineAnchor { .. } => return None,
             };
             Some(treatment)
         })

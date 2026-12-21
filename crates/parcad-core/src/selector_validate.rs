@@ -402,6 +402,11 @@ fn check_in_frame(frame: &Value) -> Result<(), String> {
                 .to_string(),
         );
     }
+    if obj.contains_key("kind") {
+        let fref: crate::frame_ref::FrameRef =
+            serde_json::from_value(frame.clone()).map_err(|e| format!("in frame ref: {e}"))?;
+        return fref.validate().map_err(|e| format!("in frame ref: {e}"));
+    }
     if let Some(named) = unknown_keys(obj, &FRAME_KEYS, |key, value| {
         let normal = normalize(key);
         FRAME_KEYS.iter().find(|f| normalize(f) == normal).map(|f| spelled(f, value))

@@ -292,14 +292,15 @@ fn compat_lowers_compact_and_v1_queries_into_unified_selector_expr() {
     }))
     .unwrap();
     let expr = lower_face_selector(&in_cardinal).unwrap();
+    let tilted_ref = Box::new(SelectorFrameRef::Literal(tilted));
     match expr {
         SelectorExpr::Reduce { input, reduce: ReduceOp::At { axes } } => {
-            assert_eq!(axes[0].direction, DirectionRef::FrameAxis { frame: tilted, axis: AxisDirection::PosZ });
+            assert_eq!(axes[0].direction, DirectionRef::FrameAxis { frame: tilted_ref.clone(), axis: AxisDirection::PosZ });
             assert_eq!(
                 *input,
                 SelectorExpr::Where {
                     predicate: Predicate::Facing {
-                        direction: DirectionRef::FrameAxis { frame: tilted, axis: AxisDirection::PosZ },
+                        direction: DirectionRef::FrameAxis { frame: tilted_ref, axis: AxisDirection::PosZ },
                     }
                 }
             );

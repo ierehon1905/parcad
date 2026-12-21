@@ -363,6 +363,8 @@ pub(in crate::backend) fn cut_node(
     breadcrumb(&format!("subtract nodes {tools:?} from node {id} ({label})"));
     let material = acc.shape.clone();
     let features = acc.lineage.solids_by_source.clone();
+    let frame = acc.frame;
+    let anchors = acc.anchors.clone();
     let voids_before = material.internal_void_count();
     let faces_before = material.faces().count();
     let mut cut = boolean_in_layers(acc, cutters, true, tag);
@@ -512,6 +514,8 @@ pub(in crate::backend) fn cut_node(
         lineage,
         features: cut.features,
         collisions: cut.collisions,
+        frame,
+        anchors,
     })
 }
 

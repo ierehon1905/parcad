@@ -1,4 +1,5 @@
 import { isObject } from "../selectors";
+import { type FrameRefAst, frameToAst, hasFaceProvenance, symbolicRefusal } from "./frame-ref";
 import { editDistance } from "./modules";
 import { isPair, type SectionEntry } from "./section";
 import { describeArgument } from "./selections";
@@ -133,7 +134,7 @@ const ANCHOR_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 /** The graph ops that carry their base's anchors, or every operand's: the allow-list {@link Shape.anchor} names. */
 const CARRYING_OPS = [
-  "translate", "rotate", "mirror", "scale", "union", "intersection", "difference", "fillet", "chamfer",
+  "translate", "rotate", "mirror", "scale", "place", "define_anchor", "union", "intersection", "difference", "fillet", "chamfer",
   "shell", "trim", "bridge_holes", "teardrop_holes",
 ];
 
@@ -257,6 +258,10 @@ function faceFrame(origin: V3, z: V3, outline?: Outline): Frame {
   return new Frame(origin, x, cross3(z, x), z, outline);
 }
 
+function isFrameAxis(side: unknown): side is FrameAxis {
+  return side === "+x" || side === "-x" || side === "+y" || side === "-y";
+}
+
 function frameAxis(side: unknown, frame: Frame): V3 | undefined {
   if (side === "+x") return frame.x;
   if (side === "-x") return times3(frame.x, -1);
@@ -284,41 +289,104 @@ function frameAxis(side: unknown, frame: Frame): V3 | undefined {
  *     const wall = box(60, 5, 50).in(base.face("+z").at(0, 12).tilt(15, "+y"), "bottom front");
  *     return base.union(wall).cut(cylinder(2.75, 20).in(wall.face("-y")));
  */
+const frameRefs = new WeakMap<Frame, FrameRefAst>();
+
+function symbolicRefOf(f: Frame): FrameRefAst | undefined {
+  return frameRefs.get(f);
+}
+
+function makeSymbolicFrame(ref: FrameRefAst): Frame {
+  const f = new Frame([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
+  frameRefs.set(f, ref);
+  return f;
+}
+
 export class Frame {
+  private readonly _origin: [number, number, number];
+  private readonly _x: [number, number, number];
+  private readonly _y: [number, number, number];
+  private readonly _z: [number, number, number];
+  private readonly outline?: Outline;
+
   /** @internal */
   constructor(
-    readonly origin: [number, number, number],
-    readonly x: [number, number, number],
-    readonly y: [number, number, number],
-    readonly z: [number, number, number],
-    private readonly outline?: Outline,
-  ) {}
+    origin: [number, number, number],
+    x: [number, number, number],
+    y: [number, number, number],
+    z: [number, number, number],
+    outline?: Outline,
+  ) {
+    this._origin = origin;
+    this._x = x;
+    this._y = y;
+    this._z = z;
+    this.outline = outline;
+  }
+
+  /** The frame's origin `[x, y, z]` in world mm (numeric frames only). */
+  get origin(): [number, number, number] {
+    if (frameRefs.has(this)) throw symbolicRefusal("frame.origin");
+    return this._origin;
+  }
+
+  /** The frame's unit X direction `[x, y, z]` in world mm (numeric frames only). */
+  get x(): [number, number, number] {
+    if (frameRefs.has(this)) throw symbolicRefusal("frame.x");
+    return this._x;
+  }
+
+  /** The frame's unit Y direction `[x, y, z]` in world mm (numeric frames only). */
+  get y(): [number, number, number] {
+    if (frameRefs.has(this)) throw symbolicRefusal("frame.y");
+    return this._y;
+  }
+
+  /** The frame's unit Z direction `[x, y, z]` in world mm (numeric frames only). */
+  get z(): [number, number, number] {
+    if (frameRefs.has(this)) throw symbolicRefusal("frame.z");
+    return this._z;
+  }
 
   /** Moved `x` and `y` along the frame's own x and y, and `z` out along its z. */
   at(x: number, y: number, z = 0): Frame {
     if (![x, y, z].every((n) => typeof n === "number" && Number.isFinite(n))) {
       throw new Error(`a frame's at takes three distances in mm along its own x, y and z: .at(0, 15) or .at(0, 0, 2). Got .at(${[x, y, z].map(describeArgument).join(", ")}).`);
     }
-    const o = add3(add3(add3(this.origin, times3(this.x, x)), times3(this.y, y)), times3(this.z, z));
-    return new Frame(o, this.x, this.y, this.z, this.outline);
+    const sym = frameRefs.get(this);
+    if (sym) return makeSymbolicFrame({ kind: "transform", base: sym, at: [x, y, z] });
+    const o = add3(add3(add3(this._origin, times3(this._x, x)), times3(this._y, y)), times3(this._z, z));
+    return new Frame(o, this._x, this._y, this._z, this.outline);
   }
 
   /**
    * Slid along its own x or y to the edge of the face it came from, staying
    * in line with where it was: `top.edge("+y")` is the middle of the top's
    * back edge, `top.at(10, 0).edge("+y")` the point 10 mm right of it, and
-   * `top.edge("+y").edge("-x")` its back left corner.
+   * `top.edge("+y").edge("-x")` its back left corner. Works on both primitive
+   * face frames and kernel-resolved post-boolean face frames.
    */
   edge(side: FrameAxis): Frame {
-    const d = frameAxis(side, this);
-    if (!d) throw new Error(`edge takes one of the frame's own sides: "+x", "-x", "+y" or "-y". Got .edge(${describeArgument(side)}).`);
+    if (!isFrameAxis(side)) {
+      throw new Error(`edge takes one of the frame's own sides: "+x", "-x", "+y" or "-y". Got .edge(${describeArgument(side)}).`);
+    }
+    const sym = frameRefs.get(this);
+    if (sym) {
+      if (!hasFaceProvenance(sym)) {
+        throw new Error(
+          `edge slides along the face a frame came from, and this frame has none to slide on: it was tilted, made by frame() or shape.frame(), read from an anchor, or turned with facing(). ` +
+            `Take the edge first and tilt after: face("+z").edge("+y").tilt(25, "+y").`,
+        );
+      }
+      return makeSymbolicFrame({ kind: "transform", base: sym, edge: side });
+    }
+    const d = frameAxis(side, this)!;
     if (!this.outline) {
       throw new Error(
         `edge slides along the face a frame came from, and this frame has none to slide on: it was tilted, made by frame() or shape.frame(), read from an anchor, or comes from a curved outline's extrude. ` +
           `Take the edge first and tilt after: face("+z").edge("+y").tilt(25, "+y").`,
       );
     }
-    return new Frame(add3(this.origin, times3(d, outlineReach(this.outline, this.origin, d))), this.x, this.y, this.z, this.outline);
+    return new Frame(add3(this._origin, times3(d, outlineReach(this.outline, this._origin, d))), this._x, this._y, this._z, this.outline);
   }
 
   /**
@@ -327,45 +395,67 @@ export class Frame {
    * `top.tilt(25, "+y")` leans 25° toward +y, hinged on that line.
    */
   tilt(degrees: number, toward: FrameAxis): Frame {
-    const d = frameAxis(toward, this);
-    if (!Number.isFinite(degrees) || !d) {
+    if (!Number.isFinite(degrees) || !isFrameAxis(toward)) {
       throw new Error(`tilt takes an angle in degrees and the side its z leans toward: .tilt(25, "+y"). Got .tilt(${[degrees, toward].map(describeArgument).join(", ")}).`);
     }
+    const sym = frameRefs.get(this);
+    if (sym) return makeSymbolicFrame({ kind: "transform", base: sym, tilt: { degrees, toward } });
+    const d = frameAxis(toward, this)!;
     const c = Math.cos(degrees * DEG);
     const s = Math.sin(degrees * DEG);
-    const z = add3(times3(this.z, c), times3(d, s));
-    const leaned = sub3(times3(d, c), times3(this.z, s));
+    const z = add3(times3(this._z, c), times3(d, s));
+    const leaned = sub3(times3(d, c), times3(this._z, s));
     const alongX = toward === "+x" || toward === "-x";
     const sign = toward[0] === "+" ? 1 : -1;
     return alongX
-      ? new Frame(this.origin, times3(leaned, sign), this.y, z)
-      : new Frame(this.origin, this.x, times3(leaned, sign), z);
+      ? new Frame(this._origin, times3(leaned, sign), this._y, z)
+      : new Frame(this._origin, this._x, times3(leaned, sign), z);
   }
 
   /** Turned about its own z by `degrees`, anticlockwise seen from outside the face. */
   turn(degrees: number): Frame {
     if (!Number.isFinite(degrees)) throw new Error(`turn takes one angle in degrees, anticlockwise about the frame's z: .turn(30). Got .turn(${describeArgument(degrees)}).`);
+    const sym = frameRefs.get(this);
+    if (sym) return makeSymbolicFrame({ kind: "transform", base: sym, turn: degrees });
     const c = Math.cos(degrees * DEG);
     const s = Math.sin(degrees * DEG);
-    return new Frame(this.origin, add3(times3(this.x, c), times3(this.y, s)), sub3(times3(this.y, c), times3(this.x, s)), this.z, this.outline);
+    return new Frame(this._origin, add3(times3(this._x, c), times3(this._y, s)), sub3(times3(this._y, c), times3(this._x, s)), this._z, this.outline);
   }
 
   /** Turned over about its x: z reversed, so a shape built up from it goes into the face. */
   flip(): Frame {
-    return new Frame(this.origin, this.x, times3(this.y, -1), times3(this.z, -1), this.outline);
+    const sym = frameRefs.get(this);
+    if (sym) return makeSymbolicFrame({ kind: "transform", base: sym, flip: true });
+    return new Frame(this._origin, this._x, times3(this._y, -1), times3(this._z, -1), this.outline);
   }
 
   /**
-   * Slid in its own plane to over the world point `[x, y, z]`: the point
-   * dropped onto the plane along the frame's own z. World coordinates from a
-   * drawing or a datasheet, on a face whose own x and y run another way.
+   * Slid in its own plane to over the world point `[x, y, z]` or another
+   * frame's origin: that point dropped onto the plane along this frame's own z.
+   * Useful for projecting coordinates from a drawing or another part's anchor
+   * (`floor.over(pcb.anchor("usb"))`) onto a face whose axes run another way.
    */
-  over(point: [number, number, number]): Frame {
-    if (!(Array.isArray(point) && point.length === 3 && point.every((n) => typeof n === "number" && Number.isFinite(n)))) {
-      throw new Error(`over takes a world point [x, y, z]: face.over([12, -30, 5]). Got .over(${describeArgument(point)}).`);
+  over(target: [number, number, number] | Frame): Frame {
+    if (isLocalFrame(target)) {
+      throw new Error(
+        `over takes a world point [x, y, z] or a world frame, not a LocalFrame from toLocal(); convert it with frame.toWorld(local).`,
+      );
     }
-    const above = dot3(sub3(point, this.origin), this.z);
-    return new Frame(sub3(point, times3(this.z, above)), this.x, this.y, this.z, this.outline);
+    const sym = frameRefs.get(this);
+    if (target instanceof Frame) {
+      if (sym || frameRefs.has(target)) {
+        return makeSymbolicFrame({ kind: "transform", base: frameToAst(this), over: frameToAst(target) });
+      }
+      const point = target._origin;
+      const above = dot3(sub3(point, this._origin), this._z);
+      return new Frame(sub3(point, times3(this._z, above)), this._x, this._y, this._z, this.outline);
+    }
+    if (!isPoint(target)) {
+      throw new Error(`over takes a world point [x, y, z] or a frame: face.over([12, -30, 5]) or floor.over(pcb.anchor("usb")). Got .over(${describeArgument(target)}).`);
+    }
+    if (sym) return makeSymbolicFrame({ kind: "transform", base: sym, over: [...target] });
+    const above = dot3(sub3(target, this._origin), this._z);
+    return new Frame(sub3(target, times3(this._z, above)), this._x, this._y, this._z, this.outline);
   }
 
   /**
@@ -383,7 +473,15 @@ export class Frame {
       : undefined;
     const z = axis ?? vector;
     if (!z) throw new Error(`facing takes a direction: "+x", "-y", "top" or a vector [x, y, z]. Got .facing(${describeArgument(direction)}).`);
-    return faceFrame(this.origin, z);
+    const sym = frameRefs.get(this);
+    if (sym) {
+      return makeSymbolicFrame({
+        kind: "transform",
+        base: sym,
+        facing: axis !== undefined ? (word as AxisDirection) : vector!,
+      });
+    }
+    return faceFrame(this._origin, z);
   }
 
   /**
@@ -406,13 +504,15 @@ export class Frame {
   toLocal(point: [number, number, number]): [number, number, number];
   toLocal(frame: Frame): LocalFrame;
   toLocal(target: [number, number, number] | Frame, ...rest: unknown[]): [number, number, number] | LocalFrame {
+    if (frameRefs.has(this)) throw symbolicRefusal("frame.toLocal()");
+    if (target instanceof Frame && frameRefs.has(target)) throw symbolicRefusal("frame.toLocal(frame)");
     const local = (p: V3): V3 => {
-      const d = sub3(p, this.origin);
-      return [dot3(d, this.x), dot3(d, this.y), dot3(d, this.z)];
+      const d = sub3(p, this._origin);
+      return [dot3(d, this._x), dot3(d, this._y), dot3(d, this._z)];
     };
-    const turned = (v: V3): V3 => [dot3(v, this.x), dot3(v, this.y), dot3(v, this.z)];
+    const turned = (v: V3): V3 => [dot3(v, this._x), dot3(v, this._y), dot3(v, this._z)];
     if (rest.length === 0 && target instanceof Frame) {
-      return { local: true, origin: local(target.origin), x: turned(target.x), y: turned(target.y), z: turned(target.z) };
+      return { local: true, origin: local(target._origin), x: turned(target._x), y: turned(target._y), z: turned(target._z) };
     }
     if (rest.length === 0 && isPoint(target)) return local(target);
     const shape = (target as unknown) instanceof Shape ? ` A shape's own frame is shape.frame(): deck.toLocal(key.frame()).` : "";
@@ -437,7 +537,8 @@ export class Frame {
   toWorld(point: [number, number, number]): [number, number, number];
   toWorld(local: LocalFrame): Frame;
   toWorld(target: [number, number, number] | LocalFrame, ...rest: unknown[]): [number, number, number] | Frame {
-    const world = (p: V3): V3 => add3(this.origin, alongAxes(this, p));
+    if (frameRefs.has(this)) throw symbolicRefusal("frame.toWorld()");
+    const world = (p: V3): V3 => add3(this._origin, alongAxes(this, p));
     if (rest.length > 0) {
       throw new Error(
         `toWorld takes one point in this frame's own coordinates, [x, y, z], or what toLocal returned for a frame: deck.toWorld([0, 25, 3]).${oneArray(target, rest)}${several(target, rest, "toWorld")} Got .toWorld(${[target, ...rest].map(describeArgument).join(", ")}).`,
@@ -482,8 +583,8 @@ export class Frame {
     if (rest.length > 0) {
       throw new Error(`reach takes an axis and one world coordinate, nothing more: deck.reach("y", { z: 40 }). Got ${call}.`);
     }
-    const line = axis === "x" ? this.x : axis === "y" ? this.y : axis === "z" ? this.z : undefined;
-    if (!line) {
+    const validAxis = axis === "x" || axis === "y" || axis === "z";
+    if (!validAxis) {
       const signed = typeof axis === "string" && /^[+-][xyz]$/.test(axis);
       throw new Error(
         signed
@@ -510,13 +611,18 @@ export class Frame {
     if (typeof value !== "number" || !Number.isFinite(value)) {
       throw new Error(`reach slides to a world ${coordinate} in mm: .reach(${JSON.stringify(axis)}, { ${coordinate}: 40 }). Got ${call}.`);
     }
-    const lines: [FrameLine, V3][] = [["x", this.x], ["y", this.y], ["z", this.z]];
+    const sym = frameRefs.get(this);
+    if (sym) {
+      return makeSymbolicFrame({ kind: "transform", base: sym, reach: { axis, coordinate, value } });
+    }
+    const line = axis === "x" ? this._x : axis === "y" ? this._y : this._z;
+    const lines: [FrameLine, V3][] = [["x", this._x], ["y", this._y], ["z", this._z]];
     const best = lines.reduce((a, b) => (Math.abs(b[1][k]) > Math.abs(a[1][k]) ? b : a))[0];
     const instead = `Its ${best} does: .reach("${best}", { ${coordinate}: ${value} }).`;
     if (Math.abs(line[k]) < 1e-9) {
       throw new Error(`the frame's ${axis} never changes world ${coordinate}: it lies square to it, so no slide along it reaches ${coordinate} = ${value}. ${instead}`);
     }
-    const distance = (value - this.origin[k]) / line[k];
+    const distance = (value - this._origin[k]) / line[k];
     if (Math.abs(distance) > REACH_MAX_MM) {
       const squareBy = Math.asin(Math.min(1, Math.abs(line[k]))) / DEG;
       throw new Error(
@@ -703,4 +809,4 @@ function extrudeFaces(profile: SectionEntry[], height: number, draft: number): L
   return faces;
 }
 
-export { ANCHOR_NAME, type Arc, CARRYING_OPS, DROPPING_OPS, FACE_WORDS, type HullPart, type LocalAnchor, type LocalFace, type M3, MOVES_SURFACES, type Site, WORLD_SITE, add3, anchorSides, anchorsInWorld, anchorsOwnTo, axisNamed, boxFaces, byNearness, capFaces, capHull, column, dot3, extrudeFaces, faceFrame, hullReach, inverse3, isLocalFrame, isPoint, mergedAnchors, moveHull, moveSite, mulMV, outlineOf, reflectionMatrix, rotationMatrix, sub3, times3 };
+export { ANCHOR_NAME, type Arc, CARRYING_OPS, DROPPING_OPS, FACE_WORDS, type HullPart, type LocalAnchor, type LocalFace, type M3, MOVES_SURFACES, type Site, WORLD_SITE, add3, anchorSides, anchorsInWorld, anchorsOwnTo, axisNamed, boxFaces, byNearness, capFaces, capHull, column, dot3, extrudeFaces, faceFrame, hullReach, inverse3, isLocalFrame, isPoint, makeSymbolicFrame, mergedAnchors, moveHull, moveSite, mulMV, outlineOf, reflectionMatrix, rotationMatrix, sub3, symbolicRefOf, times3 };

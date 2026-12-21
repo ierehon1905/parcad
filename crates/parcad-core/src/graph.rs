@@ -5,6 +5,10 @@
 //! That separation is what let the exact B-rep kernel land, and later become
 //! the only one, without invalidating a single script.
 
+use crate::frame_ref::{
+    blank_frame_refs_in_json, edge_selector_referenced_nodes, face_selector_referenced_nodes,
+    vertex_selector_referenced_nodes, FrameRef, PlacementAnchor,
+};
 use crate::section::{self, BSpline, Section, SectionEntry};
 use crate::selectors::{AxisDirection, EdgeExpectation, EdgeSelector, FaceTarget, VertexSelector};
 use serde::de::Error as _;
@@ -1013,6 +1017,23 @@ pub enum Op {
         child: NodeId,
         /// Normal of the mirror plane. Need not be unit length.
         normal: V3,
+    },
+
+    /// Place `child` into `target` using `anchor` (origin, exact B-rep
+    /// bounding-box alignment, or mating a frame on `child` onto `target`).
+    Place {
+        child: NodeId,
+        target: FrameRef,
+        #[serde(default, skip_serializing_if = "PlacementAnchor::is_origin")]
+        anchor: PlacementAnchor,
+    },
+
+    /// Attach a named coordinate frame onto `child` in the kernel, carried
+    /// through rigid transforms, booleans, treatments, and shells.
+    DefineAnchor {
+        child: NodeId,
+        name: String,
+        frame: FrameRef,
     },
 
     /// Grow (`distance` > 0) or shrink the shape by moving its surface.
@@ -3127,8 +3148,7 @@ impl Doc {
             }
         }
 
-        self.validate_bodies(&order)?;
-        self.validate_checks()?;
+        crate::doc_validate::validate_doc(self, &order)?;
         if let Some(brief) = &self.brief {
             brief.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
         }
@@ -3166,9 +3186,15 @@ impl Doc {
                     if let Some(material) = &node.material {
                         return Some(material);
                     }
-                    // A cutter leaves no solid of its own, so it cannot colour one.
+                    // A cutter or frame reference leaves no solid of its own, so it cannot colour one.
                     let operands = match &node.op {
-                        Op::Difference { base, .. } => vec![*base],
+                        Op::Difference { base, .. }
+                        | Op::Place { child: base, .. }
+                        | Op::DefineAnchor { child: base, .. }
+                        | Op::Fillet { child: base, .. }
+                        | Op::Chamfer { child: base, .. }
+                        | Op::Shell { child: base, .. }
+                        | Op::Patch { child: base, .. } => vec![*base],
                         _ => self.children_of(id).unwrap_or_default(),
                     };
                     stack.extend(operands.into_iter().rev());
@@ -3193,200 +3219,6 @@ impl Doc {
             Op::Bodies { bodies } => Some(bodies),
             _ => None,
         }
-    }
-
-    /// A [`Op::Bodies`] node is the root or nothing, and its names are what
-    /// a reader will look a body up by, so they have to be present and
-    /// distinct. Checked with the cycle check because every backend goes
-    /// through [`Doc::topo_order`] first.
-    fn validate_bodies(&self, live: &[NodeId]) -> anyhow::Result<()> {
-        for &id in live {
-            let Op::Bodies { bodies } = &self.nodes[id].op else {
-                continue;
-            };
-            if id != self.root {
-                anyhow::bail!(
-                    "node {id} groups several bodies but is not the root: a part's bodies are \
-                     the last thing a script returns, as `return {{ base, lid }}`, and cannot \
-                     be unioned, cut, moved or filleted as a group — operate on each body \
-                     before returning them"
-                );
-            }
-            if bodies.is_empty() {
-                anyhow::bail!(
-                    "the part returns no bodies. Return one shape, or an object naming each \
-                     body: `return {{ base, lid }}`"
-                );
-            }
-            if bodies.iter().all(|b| b.reference) {
-                anyhow::bail!(
-                    "every body is a reference; a reference is measured against the part, so at \
-                     least one body must be the part itself — leave .reference() off that one"
-                );
-            }
-            for body in bodies {
-                if let Some(up) = body.printed_up {
-                    let length = (up.x * up.x + up.y * up.y + up.z * up.z).sqrt();
-                    if !length.is_finite() || (length - 1.0).abs() > 1e-6 {
-                        anyhow::bail!(
-                            "body {:?} prints up ({}, {}, {}), which is not a unit direction; \
-                             .printedUp() takes an axis name or a direction it normalises",
-                            body.name, up.x, up.y, up.z
-                        );
-                    }
-                    if body.reference {
-                        anyhow::bail!(
-                            "body {:?} is a reference with a print orientation; a reference is \
-                             never printed, so leave .printedUp() off it",
-                            body.name
-                        );
-                    }
-                    if body.made.is_some() || body.bought.is_some() {
-                        anyhow::bail!(
-                            "body {:?} has a print orientation but is {}; it is not printed, so \
-                             leave .printedUp() off it",
-                            body.name,
-                            if body.made.is_some() { "made another way (.made())" } else { "bought (.bought())" }
-                        );
-                    }
-                }
-                let marks = [body.reference, body.made.is_some(), body.bought.is_some()];
-                if marks.iter().filter(|&&m| m).count() > 1 {
-                    anyhow::bail!(
-                        "body {:?} is marked more than one of .reference(), .made() and \
-                         .bought(); a body is either a reference, made, or bought, so keep the \
-                         one it is",
-                        body.name
-                    );
-                }
-                if let Some(Process::Sheet { thickness_mm, .. }) = &body.made {
-                    if !(thickness_mm.is_finite() && *thickness_mm > 0.0) {
-                        anyhow::bail!(
-                            "body {:?} is cut from a sheet {thickness_mm} mm thick; a sheet's \
-                             thickness is a positive number of millimetres, as sheet(18)",
-                            body.name
-                        );
-                    }
-                }
-                if body.bought.as_deref().is_some_and(|name| name.trim().is_empty()) {
-                    anyhow::bail!(
-                        "body {:?} is bought with an empty name; name what is bought, as \
-                         .bought(\"608 bearing\")",
-                        body.name
-                    );
-                }
-            }
-            Self::validate_printed_together(bodies)?;
-            let mut seen = std::collections::HashSet::new();
-            for body in bodies {
-                if body.name.trim().is_empty() {
-                    anyhow::bail!(
-                        "a body has an empty name; every body is looked up by name, so name \
-                         each one: `return {{ base, lid }}`"
-                    );
-                }
-                if !seen.insert(body.name.as_str()) {
-                    anyhow::bail!(
-                        "two bodies are both named {:?}; give each body its own name",
-                        body.name
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Bodies printed together are printed: each object holds two or more of
-    /// them, and they share one way up, since the slicer lays the object down whole.
-    fn validate_printed_together(bodies: &[NamedBody]) -> anyhow::Result<()> {
-        let mut objects: Vec<(&str, Vec<&NamedBody>)> = Vec::new();
-        for body in bodies {
-            let Some(object) = body.printed_together.as_deref() else { continue };
-            if object.trim().is_empty() {
-                anyhow::bail!(
-                    "body {:?} prints together in an object with an empty name; name the object: \
-                     `return {{ keychain: printedTogether({{ base, logo }}) }}`",
-                    body.name
-                );
-            }
-            if body.reference || body.made.is_some() || body.bought.is_some() {
-                anyhow::bail!(
-                    "body {:?} prints together in {object:?} but is {}; only printed bodies go in \
-                     printedTogether, so return it beside the object",
-                    body.name,
-                    if body.reference { "a reference" } else if body.made.is_some() { "made another way" } else { "bought" }
-                );
-            }
-            match objects.iter_mut().find(|(name, _)| *name == object) {
-                Some((_, members)) => members.push(body),
-                None => objects.push((object, vec![body])),
-            }
-        }
-        for (object, members) in &objects {
-            if members.len() < 2 {
-                anyhow::bail!(
-                    "object {object:?} prints only body {:?}; printedTogether is for two or more \
-                     bodies printed as one object, so return a lone body by itself",
-                    members[0].name
-                );
-            }
-            let up = |b: &NamedBody| b.printed_up.unwrap_or(V3 { x: 0.0, y: 0.0, z: 1.0 });
-            if let Some(other) = members.iter().find(|b| {
-                let (a, b) = (up(members[0]), up(b));
-                (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs() > 1e-9
-            }) {
-                anyhow::bail!(
-                    "bodies {:?} and {:?} print together in {object:?} but face different ways up; \
-                     an object is laid on the bed whole, so give every body in it the same \
-                     .printedUp(), or none",
-                    members[0].name,
-                    other.name
-                );
-            }
-            if bodies.iter().any(|b| b.name == *object && b.printed_together.as_deref() != Some(*object)) {
-                anyhow::bail!(
-                    "object {object:?} has the name of a body outside it; name the object something \
-                     no body is called"
-                );
-            }
-        }
-        Ok(())
-    }
-
-    /// Every check reads as written and names bodies and tags the part has.
-    /// Checked with the cycle check for the same reason bodies are: every
-    /// backend goes through [`Doc::topo_order`] first, so a check that names
-    /// a body the part lacks is refused before anything is built.
-    fn validate_checks(&self) -> anyhow::Result<()> {
-        if self.checks.is_empty() && self.mechanism.is_none() {
-            return Ok(());
-        }
-        let bodies: Vec<&str> = self.bodies().map(|b| b.iter().map(|b| b.name.as_str()).collect()).unwrap_or_default();
-        let linkage = match &self.mechanism {
-            Some(mechanism) => {
-                mechanism.validate(&bodies).map_err(|e| anyhow::anyhow!("{e}"))?;
-                Some(mechanism.resolve().map_err(|e| anyhow::anyhow!("{e}"))?)
-            }
-            None => None,
-        };
-        let mut tags: Vec<&str> = self.tags().into_iter().map(|(_, tag)| tag).collect();
-        tags.dedup();
-        for (index, check) in self.checks.iter().enumerate() {
-            check.validate(index + 1, &bodies, &tags, linkage.as_ref()).map_err(|e| anyhow::anyhow!("{e}"))?;
-            if let (Some(linkage), Some(_)) = (&linkage, &check.moves) {
-                // A pushes check takes its pair out of every moves check;
-                // one left with nothing to read is a check that cannot fail.
-                if check.moving_pairs(linkage, &bodies, &self.checks).is_empty() {
-                    anyhow::bail!(
-                        "check {} ({}) reads no pair: every pair the mechanism moves is named by a pushes check, so drop \
-                         this check or name the bodies it is about",
-                        index + 1,
-                        check.sentence()
-                    );
-                }
-            }
-        }
-        Ok(())
     }
 
     /// What a subtree is, as text: its op with the child indices blanked, its
@@ -3420,6 +3252,7 @@ impl Doc {
                 }
             }
         }
+        blank_frame_refs_in_json(&mut op);
         let children = self
             .children_of(id)?
             .into_iter()
@@ -3461,11 +3294,50 @@ impl Doc {
             Op::Bodies { bodies } => bodies.iter().map(|b| b.child).collect(),
             Op::Stitch { children, .. } => children.clone(),
             Op::Trim { child, tool, .. } => std::iter::once(*child).chain(*tool).collect(),
-            Op::Patch { child, .. } | Op::Thicken { child, .. } | Op::OffsetSurface { child, .. } => vec![*child],
+            Op::Patch { child, selector, .. } => {
+                let mut v = vec![*child];
+                edge_selector_referenced_nodes(selector, &mut v);
+                v
+            }
+            Op::Thicken { child, .. } | Op::OffsetSurface { child, .. } => vec![*child],
             Op::Union { children, .. } | Op::Intersection { children, .. } => children.clone(),
             Op::Difference { base, tools, .. } => {
                 let mut v = vec![*base];
                 v.extend(tools.iter().copied());
+                v
+            }
+            Op::Place {
+                child,
+                target,
+                anchor,
+            } => {
+                let mut v = vec![*child];
+                target.referenced_nodes(&mut v);
+                anchor.referenced_nodes(&mut v);
+                v
+            }
+            Op::DefineAnchor { child, frame, .. } => {
+                let mut v = vec![*child];
+                frame.referenced_nodes(&mut v);
+                v
+            }
+            Op::Shell { child, open, .. } => {
+                let mut v = vec![*child];
+                if let Some(target) = open {
+                    face_selector_referenced_nodes(&target.selector, &mut v);
+                }
+                v
+            }
+            Op::Fillet { child, target, .. } | Op::Chamfer { child, target, .. } => {
+                let mut v = vec![*child];
+                match target {
+                    EdgeTarget::Edges { selector, .. } => {
+                        edge_selector_referenced_nodes(selector, &mut v);
+                    }
+                    EdgeTarget::Vertices { vertices, .. } => {
+                        vertex_selector_referenced_nodes(vertices, &mut v);
+                    }
+                }
                 v
             }
             Op::Translate { child, .. }
@@ -3473,13 +3345,24 @@ impl Doc {
             | Op::Scale { child, .. }
             | Op::Mirror { child, .. }
             | Op::Offset { child, .. }
-            | Op::Shell { child, .. }
             | Op::BridgeHoles { child, .. }
             | Op::TeardropHoles { child, .. }
             | Op::SplitAt { child, .. }
-            | Op::Piece { child, .. }
+            | Op::Piece { child, .. } => vec![*child],
+        })
+    }
+
+    /// Nodes whose faces/geometry directly feed into `id` (excluding reference
+    /// shapes only queried for `FrameRef`s or selector `in` frames).
+    pub fn geometry_children_of(&self, id: NodeId) -> anyhow::Result<Vec<NodeId>> {
+        Ok(match &self.node(id)?.op {
+            Op::Place { child, .. }
+            | Op::DefineAnchor { child, .. }
             | Op::Fillet { child, .. }
-            | Op::Chamfer { child, .. } => vec![*child],
+            | Op::Chamfer { child, .. }
+            | Op::Shell { child, .. }
+            | Op::Patch { child, .. } => vec![*child],
+            _ => self.children_of(id)?,
         })
     }
 

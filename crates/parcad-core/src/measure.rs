@@ -480,7 +480,14 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         // it cannot enlarge this conservative bound.
         Op::Fillet { child, .. } | Op::Chamfer { child, .. } | Op::BridgeHoles { child, .. } | Op::TeardropHoles { child, .. } => get(*child)?,
         // A side of a split and a piece of a shape lie inside it.
-        Op::SplitAt { child, .. } | Op::Piece { child, .. } => get(*child)?,
+        Op::SplitAt { child, .. } | Op::Piece { child, .. } | Op::DefineAnchor { child, .. } => {
+            get(*child)?
+        }
+        Op::Place {
+            child,
+            target,
+            anchor,
+        } => crate::frame_ref::place_framing_bounds(get(*child)?, target, anchor, &get)?,
     })
 }
 

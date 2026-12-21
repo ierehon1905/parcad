@@ -1,0 +1,53 @@
+{
+  "name": "frame-ref-place",
+  "script": "eval/scripts/frame-ref-place.js",
+  "why": "Op::Place with faces().frame() on a post-cut pocket floor (z=3), stepped-union cardinal .face('+z') selecting the outermost top step (z=10), post-boolean .edge('-y') at y=-15 (merging coplanar with base's front face at y=-15), and exact OCCT BoxSides ('bottom front') on a post-fillet clip. Closed-form volume: base (40*30*6 + 16*30*4 - 18*20*3 = 8040) + boss (45*pi = 141.372) + filleted clip ((80 - (4 - pi))*4 = 316.566) = 8497.938 mm^3; size 40 x 30 x 14 mm.",
+  "brep": {
+    "size": [
+      40.0,
+      30.0,
+      14.0
+    ],
+    "volume_mm3": 8497.938,
+    "area_mm2": 4067.381,
+    "triangles": 400,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1200.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 23,
+    "edges": 114,
+    "curves": 56,
+    "tangent_curves": 8,
+    "requires": [
+      "frame-ref"
+    ],
+    "tags": {
+      "boss": [
+        3.0,
+        -3.0,
+        3.0,
+        9.0,
+        3.0,
+        8.0
+      ],
+      "clip": [
+        -20.0,
+        -15.0,
+        0.0,
+        20.0,
+        -5.0,
+        14.0
+      ],
+      "pocket": [
+        -3.0,
+        -10.0,
+        3.0,
+        15.0,
+        10.0,
+        6.0
+      ]
+    }
+  }
+}
