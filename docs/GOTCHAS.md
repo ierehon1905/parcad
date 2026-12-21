@@ -3413,6 +3413,28 @@ unknown tool stays a protocol error.
 `a_refusal_reaches_the_model_as_a_tool_result_naming_the_fix` in `http.rs`
 holds it.
 
+### A script that does not build is an answer
+
+Both directories count every result marked `isError` as a failed call, and in
+the hosted totals of 2026-12-08 to 21 half of ours were `evaluate_part` saying
+a script does not build: 177 of 354. The tool is asked exactly that, so since
+2026-12-21 it answers `{ built: false, error }` as an ordinary result
+(`unbuilt.rs`), as it already did for a failed check. ChatGPT quotes an
+`isError` result inside a stack trace (below); how it shows this one is not
+measured yet.
+
+`isError` keeps its meaning, a call that did not do its job: a bad argument, a
+project that is not there, a limit, a timeout, a kernel crash, a solid the
+meshing backstops threw away, and any refusal from a tool that writes, where
+an ordinary result would read as written. The totals count a script that does
+not build as failed either way, `_meta["parcad/refusal"]` is on both, and
+`parcad call` exits 2 on both.
+
+Claude Code shows a model an ordinary result's `structuredContent` and drops
+its text blocks, where it shows every block of an error. The offer to write to
+the developer (`stuck`) is a block of its own, so a reply that opens with one
+carries no `structuredContent`. docs/PERCEPTION.md §44 has the trials.
+
 ### ChatGPT shows a model a refused tool call as an exception
 
 An `isError` result reaches a model in ChatGPT as `Script error:
@@ -3421,8 +3443,10 @@ INVALID_ARGUMENT: … RuntimeException: Error calling MCP tool:
 a stack trace. The model still reads a refusal's numbers and fixes the script
 from them; a request meant for the user, which Claude passes on from the same
 result, it drops (docs/PERCEPTION.md §37). Nothing on the server changes the
-wrapping: a refusal as a plain result would need `structuredContent` the
-output schema allows, so say to ChatGPT only what a stack trace can carry.
+wrapping of an error, and a tool with an output schema cannot answer a refusal
+as a plain result, so say to ChatGPT only what a stack trace can carry.
+`evaluate_part` has no output schema, and answers a script that does not build
+as an ordinary result (above).
 
 ### A pasted image is a placeholder in the Claude apps
 

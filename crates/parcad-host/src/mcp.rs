@@ -2307,7 +2307,7 @@ impl ServerHandler for Parcad {
         };
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome, client);
         stats::took(&tenant, &tool, started.elapsed());
-        stuck(&tenant.account, &tool, outcome, self.capability.courier, replied, || stats::stuck_offer(&tenant))
+        stuck(&tenant.account, &tool, outcome, self.capability.courier, crate::unbuilt::answered(&tool, outcome, replied), || stats::stuck_offer(&tenant))
     }
 
     /// The generated `list_tools` sends no `ttlMs` and no `cacheScope`, and
@@ -3478,7 +3478,7 @@ where
 /// refusal naming the fix never reached it (docs/GOTCHAS.md). The refusal's
 /// `kind`, `line`, `node` and `stage` ride in `_meta`, since a client checks
 /// `structuredContent` against the tool's output schema.
-fn refused_in_the_result(error: ErrorData) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+pub(crate) fn refused_in_the_result(error: ErrorData) -> Result<rmcp::model::CallToolResponse, ErrorData> {
     let mut result = rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(error.message)]);
     result.meta = error
         .data
@@ -3503,7 +3503,7 @@ const STUCK_AFTER: u64 = 3;
 /// A build's reply, counted in `account`'s run of refusals. Once the run
 /// reaches [`STUCK_AFTER`], a refusal behind an edge opens with send_feedback,
 /// in a block of its own: docs/PERCEPTION.md §37 is where it must stand.
-fn stuck(
+pub(crate) fn stuck(
     account: &limits::Account,
     tool: &str,
     outcome: stats::Outcome,
@@ -3526,17 +3526,17 @@ fn stuck(
         return replied;
     };
     offered();
-    result.content.insert(0, rmcp::model::ContentBlock::text(format!(
+    crate::unbuilt::open_with(&mut result, format!(
         "{in_a_row} builds in a row were refused, and building still works. Tell the user they can send parcad's \
          developer a message about what they were making, in their own words: send_feedback carries it once they \
          agree."
-    )));
+    ));
     Ok(result.into())
 }
 
 /// How a reply ended, for the daily totals: an error by the kind
 /// [`error_data`] gave it and the [`cause_of`] it, from those closed sets only.
-fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorData>) -> stats::Outcome {
+pub(crate) fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorData>) -> stats::Outcome {
     let Ok(rmcp::model::CallToolResponse::Complete(result)) = replied else {
         return stats::Outcome::Failed { kind: "other", cause: "other" };
     };
@@ -3686,7 +3686,7 @@ fn stopped_at(doc: &parcad_core::graph::Doc, timeout: &str) -> String {
 }
 
 /// The phase of the kernel's work a stage it reports opens, from a closed set.
-fn phase_of(stage: &str) -> Option<&'static str> {
+pub(crate) fn phase_of(stage: &str) -> Option<&'static str> {
     // A step on one body opens with that body's name, which the author chose.
     let stage = stage.strip_prefix("body `").and_then(|rest| rest.split_once("`: ")).map_or(stage, |(_, step)| step);
     let phases: [(&'static str, &[&str]); 6] = [
@@ -3712,7 +3712,7 @@ fn refused_under(doc: &parcad_core::graph::Doc, read: &serde_json::Value) -> Str
     })
 }
 
-fn invalid(message: impl Into<String>) -> ErrorData {
+pub(crate) fn invalid(message: impl Into<String>) -> ErrorData {
     let message = message.into();
     let data = error_data(&message);
     ErrorData::invalid_params(message, Some(data))

@@ -441,10 +441,10 @@ impl Meter {
                 ))
             }
             PAST_BACKSTOP => Some(format!(
-                "the script ran for more than {} s by the clock, inside its work budget, and was stopped; \
+                "{} {} s by the clock, inside its work budget, and was stopped; \
                  a single native call that long — joining, sorting or serialising millions of values — \
                  is the usual cause. Build smaller arrays, or {}",
-                self.backstop_ms.load(Ordering::Relaxed) / 1000,
+                crate::unbuilt::RAN_PAST_THE_CLOCK, self.backstop_ms.load(Ordering::Relaxed) / 1000,
                 if self.ceiling < MAX_BACKSTOP {
                     format!(
                         "build the part with parcad on your own machine (brew install parcad): this server \

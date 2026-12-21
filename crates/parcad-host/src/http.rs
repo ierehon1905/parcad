@@ -1960,15 +1960,15 @@ mod tests {
             (reply.status, serde_json::from_str::<serde_json::Value>(&reply.body).expect("a JSON reply"))
         };
 
-        let (status, refused) = call("evaluate_part", serde_json::json!({ "script": "nope();" }));
-        assert_eq!(status, 200, "{refused}");
-        assert!(refused.get("error").is_none(), "a refusal is not a protocol error: {refused}");
+        let (status, refused) = call("export_part", serde_json::json!({ "script": "nope();", "format": "3mf" }));
+        assert!(status == 200 && refused.get("error").is_none(), "a refusal is not a protocol error: {refused}");
         assert_eq!(refused["result"]["isError"], true, "{refused}");
-        let text = refused["result"]["content"][0]["text"].as_str().expect("the refusal as text");
-        assert!(text.contains("nope is not defined"), "{text}");
+        assert!(refused["result"]["content"][0]["text"].as_str().is_some_and(|text| text.contains("nope is not defined")), "{refused}");
         assert_eq!(refused["result"]["_meta"]["parcad/refusal"]["kind"], "script", "{refused}");
         assert!(refused["result"].get("structuredContent").is_none(), "{refused}");
 
+        let (_, judged) = call("evaluate_part", serde_json::json!({ "script": "nope();" }));
+        assert_eq!((&judged["result"]["isError"], &judged["result"]["structuredContent"]["built"]), (&false.into(), &false.into()), "{judged}");
         let (_, unknown) = call("no_such_tool", serde_json::json!({}));
         assert!(unknown["error"]["message"].as_str().is_some_and(|m| m.contains("tools/list")), "an unknown tool stays a protocol error naming the fix: {unknown}");
         let _ = std::fs::remove_dir_all(&dir);

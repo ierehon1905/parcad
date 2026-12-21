@@ -152,7 +152,9 @@ pub fn call(args: impl Iterator<Item = String>) -> Result<()> {
         .request("tools/call", json!({ "name": tool, "arguments": arguments }))
         .map_err(|e| text_hint(e, &as_text, &arguments))?;
 
-    let failed = result["isError"].as_bool().unwrap_or(false);
+    // evaluate_part answers a script that does not build as a result; a shell still reads it off the exit code.
+    let unbuilt = result["structuredContent"]["error"].as_str();
+    let failed = result["isError"].as_bool().unwrap_or(false) || result["_meta"].get("parcad/refusal").is_some();
     let mut texts = Vec::new();
     let mut images = 0;
     for item in result["content"].as_array().into_iter().flatten() {
@@ -177,8 +179,9 @@ pub fn call(args: impl Iterator<Item = String>) -> Result<()> {
         }
     }
     if failed {
-        for text in &texts {
-            eprintln!("{text}");
+        match unbuilt {
+            Some(error) => eprintln!("{error}"),
+            None => texts.iter().for_each(|text| eprintln!("{text}")),
         }
         std::process::exit(2);
     }
