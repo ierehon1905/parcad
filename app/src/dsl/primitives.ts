@@ -28,7 +28,18 @@ function split(args: (Shape | BoolOptions)[]): {
       );
     } else opts = { ...opts, ...(a as BoolOptions) };
   }
+  requireBlend(opts.blend);
   return { shapes, opts };
+}
+
+/** Refuses a blend that is no radius; the kernel took one below zero for none, and said nothing. */
+function requireBlend(blend: unknown): void {
+  if (blend === undefined || blend === null) return;
+  const below = "a radius below zero rounds nothing, and a sharp seam is `blend` left out";
+  const mistake = sizeMistake([blend], "any") ?? ((blend as number) < 0 ? below : undefined);
+  if (mistake) {
+    throw new Error(`blend takes the radius in mm the seam is rounded to: union(a, b, { blend: 3 }). Got { blend: ${describeArgument(blend)} }: ${mistake}.`);
+  }
 }
 
 /** What is wrong with a call's sizes, in the words of the mistake that usually makes them so. */
@@ -126,6 +137,7 @@ export function torus(
  * built the long way round, and `cylinder()` is the one to use for that.
  */
 export function cone(r1: number, r2: number, h: number): Shape {
+  requireSizes("cone", "cone takes its bottom radius, its top radius and its height in mm: cone(r1, r2, h)", [r1, r2, h], "any");
   if (r1 < 0 || r2 < 0) throw new Error("cone radii must be >= 0");
   if (r1 === 0 && r2 === 0) throw new Error("a cone needs at least one non-zero radius");
   if (h <= 0) throw new Error("cone height must be positive");

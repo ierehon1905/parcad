@@ -12,14 +12,15 @@ pub(crate) fn validate_doc(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A blend under zero reached the fillet builder, which returned a solid that does not close.
+/// A blend under zero means nothing, and the kernel built it as a sharp seam that its own cuts did not take for one.
 fn validate_blends(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
     for &id in live {
         let op = &doc.nodes[id].op;
         if let Op::Union { blend, .. } | Op::Difference { blend, .. } | Op::Intersection { blend, .. } = op {
             if !blend.is_finite() || *blend < 0.0 {
+                let label = doc.nodes[id].tag.as_deref().unwrap_or("untagged");
                 anyhow::bail!(
-                    "node {id} blends by {blend} mm: a blend is the radius the seam is rounded to, zero or more. Leave \
+                    "node {id} ({label}) blends by {blend} mm: a blend is the radius the seam is rounded to, zero or more. Leave \
                      `blend` out for a sharp seam"
                 );
             }

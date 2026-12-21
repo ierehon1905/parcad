@@ -52,6 +52,6 @@ fn a_blend_under_zero_is_refused_naming_what_a_blend_is() {
         };
         assert!(of("0").is_ok() && of("1.5").is_ok());
         let why = format!("{:#}", of("-1").unwrap_err());
-        assert!(why.contains("node 2 blends by -1 mm") && why.contains("zero or more"), "{why}");
+        assert!(why.contains("node 2 (untagged) blends by -1 mm") && why.contains("zero or more"), "{why}");
     }
 }

@@ -2708,7 +2708,7 @@ came from:
 | the check merged corners closer than a micron | 3 | wrong |
 | the mesher left a hole, or folded, at that one deflection | 3 | wrong |
 | an operation returned a solid OpenCASCADE's own checker refuses | 3 | right, and named no line |
-| `{ blend: -1 }` | 1 | right, and named nothing |
+| `{ blend: -1 }` on a cut, taken for a sharp seam except by the fillet that runs over it; now refused at its line | 1 | right, and named nothing |
 
 - **A line where the solid meets itself has four faces at one edge**, so the
   count read "1 of its 2328 mesh edges border one face"; no hole has one edge.
