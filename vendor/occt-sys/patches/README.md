@@ -118,3 +118,9 @@ dropping it.
   running close beside its own, where `BRepMesh_FaceChecker` lets the crossing
   pass for its angle. Two circles that touch from inside meshed open. Header
   inside the patch, with the measurements; not yet offered upstream.
+- `0016-tell-a-seam-vertex-from-itself-a-turn-away.patch` —
+  `BOPAlgo_WireSplitter` takes a vertex whose edges end more than half a turn
+  apart on a closed surface as one met in two places, where it knew one only by
+  a seam edge ending there. A hole across the seam that touches the face's
+  outer boundary had that boundary closed as a wire of its own. Header inside
+  the patch, with the measurements; not yet offered upstream.

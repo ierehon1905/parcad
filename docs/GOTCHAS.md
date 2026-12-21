@@ -2727,12 +2727,37 @@ came from:
 - **Each of these refusals names a node**: `node_that_broke` follows the part
   down to the first operation whose result fails the same way. A treatment's
   result is not put to the checker when it is made, so a broken one failed at
-  the mesh and named no line. Still open in the kernel: a 1 mm lead-in on a port
-  whose flat floor is tangent to a bore below breaks the port's wall, and a
-  floor 0.1 mm higher or lower builds (`refuse-lead-in-over-a-tangent-floor`).
+  the mesh and named no line. One of the three was the kernel's and is fixed
+  there: the next section.
 
 Neither second look lets through a solid rightly refused: both hold it to more,
 one the checker refuses gets neither, and every backstop reads the mesh kept.
+
+### A vertex on the seam that no seam edge reaches — fixed in the kernel
+
+A Ø10 port in a Ø8 bore, its flat floor tangent to the bore's lowest line. The
+cut is sound; a 1 mm lead-in on the port's rim, 25 mm away, took off the right
+volume and left the port's wall `BRepCheck_UnorientableShape`.
+
+The bore opens two holes in that wall, each touching the floor's circle at a
+point, and the chamfer has the kernel build the wall again. At a vertex a face
+meets in two places in (u, v), `BOPAlgo_WireSplitter` must leave from where it
+arrived, and it knew such a vertex by a seam edge ending there. One contact is
+on the seam, where the hole has taken the seam's end: the walk arrived at
+u = 2π, went on from u = 0, and closed the floor's circle as a wire of its own.
+`0016-tell-a-seam-vertex-from-itself-a-turn-away.patch` compares the places at
+any vertex whose edges end over half a turn apart. Of 486 parts 45 were faulty
+before, all with the seam at a contact, and none after.
+
+- **It takes no chamfer**: a second cut through such a wall tore it too.
+- **Where a seam lies is part of a test**: with the port turned 30° about its
+  own axis the same part always built, and a script cannot see the seam.
+
+`smooth()` on `smooth-blend-has-no-edges` with the outline's first corner at
+(-18, -19) is **another defect, still refused**, with and without 0016. That
+corner kinks inward by 17°, and the edge the blend ends on there comes back
+0.55 mm loose (measured on a 2.5 mm blend) and crosses the blend's foot. The
+1.5 mm blend builds at y = -19.5 and at -21.
 
 ### A warm worker and a fresh one differ in the thirteenth digit, and in which of two equal clearances they name
 

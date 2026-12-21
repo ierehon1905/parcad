@@ -154,6 +154,65 @@ fn a_foot_touching_the_plates_edge_builds_valid_wherever_it_touches() {
     }
 }
 
+/// A port whose flat floor is tangent to a bore under it, its seam at each of the two points where the bore's holes in
+/// the port's wall touch the floor's circle, and clear of them. A lead-in on the rim and a later cut both build that
+/// wall again, and patch 0016 is why it is not torn where the seam meets such a point: docs/GOTCHAS.md, "A vertex on
+/// the seam that no seam edge reaches". The volumes are closed forms but for the bore and port's overlap, integrated here.
+#[test]
+fn a_port_wall_pinched_on_its_seam_is_built_again_whole() {
+    use std::f64::consts::PI;
+    const BORE_RADIUS: f64 = 4.0;
+    const PORT_RADIUS: f64 = 5.0;
+    const LEAD_IN: f64 = 1.0;
+    const SLAB: f64 = 10.0;
+    const STEPS: u32 = 20_000;
+    let step = PI / f64::from(STEPS);
+    let overlap: f64 = (0..STEPS)
+        .map(|k| {
+            let across = -PI / 2.0 + step * (f64::from(k) + 0.5);
+            let chord = (PORT_RADIUS.powi(2) - (BORE_RADIUS * across.sin()).powi(2)).sqrt();
+            4.0 * (BORE_RADIUS * across.cos()).powi(2) * chord * step
+        })
+        .sum();
+    let port_section = PI * PORT_RADIUS.powi(2);
+    let drilled = 80.0 * 50.0 * 40.0 - PI * BORE_RADIUS.powi(2) * 80.0 - port_section * 24.0 + overlap;
+    let ring = PI * (PORT_RADIUS * LEAD_IN.powi(2) + LEAD_IN.powi(3) / 3.0);
+    let slab = (80.0 * 50.0 - port_section) * SLAB;
+
+    let block: Shape = AdHocShape::make_box_point_point(DVec3::new(-40.0, -25.0, -20.0), DVec3::new(40.0, 25.0, 20.0)).0.into();
+    let bore: Shape = AdHocShape::make_cylinder(DVec3::new(0.0, 0.0, -48.0), BORE_RADIUS, 96.0).0.into();
+    let bore = bore.rotated(DVec3::ZERO, DVec3::Y, PI / 2.0);
+    let port_foot = DVec3::new(-22.0, 0.0, -BORE_RADIUS);
+    let port: Shape = AdHocShape::make_cylinder(port_foot, PORT_RADIUS, 50.0).0.into();
+    let top: Shape = AdHocShape::make_box_point_point(DVec3::new(-50.0, -30.0, 20.0 - SLAB), DVec3::new(50.0, 30.0, 30.0)).0.into();
+    let turn_axis = DVec3::new(1.0, 2.0, 3.0).normalize();
+    for seam_deg in [0.0, 90.0, 180.0_f64] {
+        for turn_deg in [0.0, 101.0_f64] {
+            let turned = |shape: &Shape| shape.rotated(DVec3::ZERO, turn_axis, turn_deg.to_radians());
+            let part = unified(block.subtract(&bore).shape);
+            let part = turned(&unified(part.subtract(&port.rotated(port_foot, DVec3::Z, seam_deg.to_radians())).shape));
+            let holds = |what: &str, shape: &Shape, volume: f64| {
+                let what = format!("{what}, seam at {seam_deg}, turned {turn_deg}");
+                assert_eq!(shape.check_validity(false), Ok(()), "{what}");
+                let built = shape.signed_volume();
+                assert!((built - volume).abs() < 1e-3, "{what}: {built} against {volume}");
+                assert_eq!(open_mesh_edges(shape, crate::protocol::SHOWN_DEFLECTION_MM), 0, "{what}, meshed");
+            };
+            holds("the drilled block", &part, drilled);
+            let rim: Vec<Edge> = selectable_edges(&part)
+                .unwrap()
+                .into_iter()
+                .filter(|e| (e.length - 2.0 * PI * PORT_RADIUS).abs() < 1e-6 && e.dihedral == Some(Dihedral::Convex))
+                .flat_map(|e| e.edges)
+                .collect();
+            assert_eq!(rim.len(), 1);
+            let led_in = attempt_treatment(&part, &rim, LEAD_IN, Treat::Chamfer, bbox(&part)).unwrap();
+            holds("a lead-in", &led_in, drilled - ring);
+            holds("a slab cut off the top", &unified(part.subtract(&turned(&top)).shape), drilled - slab);
+        }
+    }
+}
+
 /// What a fillet's foot can meet on the face it trims, 0.01 mm short of it,
 /// on it and 0.01 mm past it, put to the kernel and the checks every
 /// treatment goes through, then meshed at the finest and coarsest a reply uses.
