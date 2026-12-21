@@ -3420,8 +3420,8 @@ the hosted totals of 2026-12-08 to 21 half of ours were `evaluate_part` saying
 a script does not build: 177 of 354. The tool is asked exactly that, so since
 2026-12-21 it answers `{ built: false, error }` as an ordinary result
 (`unbuilt.rs`), as it already did for a failed check. ChatGPT quotes an
-`isError` result inside a stack trace (below); how it shows this one is not
-measured yet.
+`isError` result inside a stack trace (below) and shows this one as it was
+sent.
 
 `isError` keeps its meaning, a call that did not do its job: a bad argument, a
 project that is not there, a limit, a timeout, a kernel crash, a solid the
