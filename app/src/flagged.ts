@@ -38,9 +38,20 @@ export function toggle(flag: Flag) {
   } else {
     held.value = flag;
     const surface = S.lastFaces.value?.[flag.faces[0]]?.surface;
-    if (surface?.kind === "plane" && surface.direction) S.viewportRef.current?.lookOnto(surface.direction);
+    if (surface?.kind === "plane" && surface.direction) S.viewportRef.current?.lookOnto(asItStands(flag.faces[0], surface.direction));
   }
   refresh();
+}
+
+/** A face's direction as the view has it: turned with its piece when that stands on the bed. */
+function asItStands(face: number, direction: readonly [number, number, number]): [number, number, number] {
+  const body = S.lastFaces.peek()?.[face]?.body;
+  const pieces = S.printView.peek() ? S.snapshot.peek()?.print_layout?.pieces : undefined;
+  const pose = pieces?.find((piece) => body !== undefined && piece.bodies.includes(body))?.pose;
+  if (!pose) return [...direction];
+  const [x, y, z] = direction;
+  const row = (r: number) => pose[r * 4] * x + pose[r * 4 + 1] * y + pose[r * 4 + 2] * z;
+  return [row(0), row(1), row(2)];
 }
 
 function refresh() {
@@ -72,6 +83,8 @@ export function watch(): () => void {
   const onTheBed = effect(() => {
     void S.printView.value;
     void S.snapshot.value;
+    // Set after the new geometry, which draws with nothing lit.
+    void S.lastFaces.value;
     refresh();
   });
   return () => {

@@ -373,7 +373,8 @@ impl Plate {
 /// The middle of the bed under a part drawn as it prints: one piece, or pieces
 /// side by side on one plane that go on the bed together. Nothing moves then.
 fn lying_already(pieces: &[Piece], bed: &'static Bed) -> Option<[f64; 3]> {
-    if pieces.iter().any(|piece| piece.turn != AS_DRAWN) {
+    let needs_a_turn = |piece: &Piece| piece.turn != AS_DRAWN || measure::fits_bed(piece.size(), bed).lying == Some("turned 90°");
+    if pieces.iter().any(needs_a_turn) {
         return None;
     }
     let floor = pieces[0].min[2];
@@ -442,6 +443,9 @@ mod tests {
         let apart = lay(vec![piece("a", UP, [0.0, 0.0, 0.0], [20.0, 20.0, 5.0]), piece("b", UP, [30.0, 0.0, 0.0], [50.0, 20.0, 9.0])], None).unwrap();
         assert!(apart.pieces.iter().all(|p| p.pose == piece("", UP, [0.0; 3], [1.0; 3]).moved([0.0; 3])));
         assert_eq!(apart.beds, [[25.0, 10.0, 0.0]]);
+        let plate = lay(vec![piece("plate", UP, [0.0; 3], [300.0, 340.0, 5.0])], Some("H2D")).unwrap();
+        let (min, max) = stands(&plate.pieces[0], [0.0; 3], [300.0, 340.0, 5.0]);
+        assert!((max[0] - min[0] - 340.0).abs() < 1e-9 && (max[1] - min[1] - 300.0).abs() < 1e-9, "turned to lie on a bed deeper than wide");
         let centred = lay(vec![piece("part", UP, [-5.0; 3], [5.0; 3])], None).unwrap();
         assert_eq!(centred.beds, [[0.0, 0.0, -5.0]]);
     }

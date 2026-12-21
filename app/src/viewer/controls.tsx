@@ -68,12 +68,15 @@ export function mountControls(
 ) {
   effect(() => viewport.setXray(xray.value));
   effect(() => {
-    const names = bodies.value.map((body) => body.name);
-    if (printing.value && layout.value) standOnBed(viewport, layout.value, names.length ? names : [""], hidden.value);
+    // A part in one body has no name to give, and is drawn under none.
+    const names = bodies.value.length ? bodies.value.map((body) => body.name) : [""];
+    if (printing.value && layout.value) standOnBed(viewport, layout.value, names, hidden.value);
     else standAsDrawn(viewport, names, hidden.value);
   });
   effect(() => {
     if (printing.value) return;
+    // Showing or hiding a body stands every one as drawn again, just above.
+    void hidden.value;
     const poses = bodyPoses(mechanisms.value, drives.value);
     for (const { moves } of mechanisms.value) for (const { body } of moves) viewport.setBodyPose(body, poses.get(body));
   });
