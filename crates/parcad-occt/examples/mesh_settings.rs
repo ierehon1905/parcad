@@ -89,7 +89,7 @@ fn read(shape: &opencascade::primitives::Shape, mesh: &Mesh, deflection: f64) ->
         triangles: mesh.indices.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
         resolution_mm: deflection,
     }
-    .weld(1e-3);
+    .welded();
     let stats = welded.stats();
     let mut volume = 0.0;
     for t in mesh.indices.chunks_exact(3) {

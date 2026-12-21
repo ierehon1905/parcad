@@ -78,7 +78,7 @@ fn open_mesh_edges(shape: &Shape, deflection: f64) -> usize {
         triangles: mesh.indices.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
         resolution_mm: deflection,
     }
-    .weld(1e-3);
+    .welded();
     welded.stats().non_manifold_edges
 }
 

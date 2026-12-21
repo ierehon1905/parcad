@@ -2693,6 +2693,47 @@ of rays in the union's check ("A union that drops solids"). Getting the keycap
 under 2.5 s means changing what the kernel computes for those, and then the
 reply is no longer the same bytes.
 
+### A mesh refused on a sound solid
+
+Found 2026-12-21, looking for why hosted builds were still refused at meshing
+after "A kept face met a neighbour meshed finer". The seeds and the corpus were
+edited one number at a time on one warm worker
+(`crates/parcad-occt/examples/warm_edits.rs`): 14 958 edits built, 27 were refused at meshing, and a fresh worker refused every one of the
+27 too. The worker's memory was not the cause. What was, over the 15 parts they
+came from:
+
+| | parts | the refusal was |
+|---|---|---|
+| the solid meets itself along a line: a bore tangent to its tube, two pieces corner to corner | 5 | right, and unreadable |
+| the check merged corners closer than a micron | 3 | wrong |
+| the mesher left a hole, or folded, at that one deflection | 3 | wrong |
+| an operation returned a solid OpenCASCADE's own checker refuses | 3 | right, and named no line |
+| `{ blend: -1 }` | 1 | right, and named nothing |
+
+- **A line where the solid meets itself has four faces at one edge**, so the
+  count read "1 of its 2328 mesh edges border one face"; no hole has one edge.
+  It is a refusal of its own now, with the line's ends and the two ways out
+  (`refuse-bore-tangent-to-its-tube`).
+- **A micron's weld opened a closed mesh.** `Tessellation::welded` still welds
+  at a micron; where that merged two corners that were not the same point and
+  left the mesh open, it welds at 1e-5 mm and takes that if it closes. Every
+  pair a micron would merge must also be joined along the mesh within 0.1 mm,
+  or two walls a hair apart would pass as closed (`dome-pointed-at-its-top`).
+  Every reader of a mesh welds through it, at no measurable cost.
+- **A sound solid's mesh that does not close is made again**, from nothing, at a
+  half and then a fifth of the deflection, and refused only if neither closes
+  (`spurred-letter`: a letter's flat face, open at 0.01, 0.007 and 0.0033 mm,
+  closed at 0.005 and 0.002). `deflection_mm` reports the finer one.
+- **Each of these refusals names a node**: `node_that_broke` follows the part
+  down to the first operation whose result fails the same way. A treatment's
+  result is not put to the checker when it is made, so a broken one failed at
+  the mesh and named no line. Still open in the kernel: a 1 mm lead-in on a port
+  whose flat floor is tangent to a bore below breaks the port's wall, and a
+  floor 0.1 mm higher or lower builds (`refuse-lead-in-over-a-tangent-floor`).
+
+Neither second look lets through a solid rightly refused: both hold it to more,
+one the checker refuses gets neither, and every backstop reads the mesh kept.
+
 ### A warm worker and a fresh one differ in the thirteenth digit, and in which of two equal clearances they name
 
 Found on 2026-11-15 comparing replies while adding the worker's measurement

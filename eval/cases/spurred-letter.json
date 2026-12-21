@@ -1,0 +1,11 @@
+{
+  "name": "spurred-letter",
+  "script": "eval/scripts/spurred-letter.js",
+  "why": "A sound outline refused until 2026-12-21: at 0.01 mm the mesher leaves four boundary edges of each flat face without a triangle, though the kernel's checker passes the solid, and at 0.005 mm it does not. A mesh that does not close is now made again finer before the solid is blamed. The volume is the outline's area, 19.58585 mm2 by sampling its splines, times 1.2: 23.5030 mm3. docs/GOTCHAS.md, \"A mesh refused on a sound solid\".",
+  "brep": {
+    "volume_mm3": 23.503,
+    "watertight": true,
+    "bodies": 1,
+    "voids": 0
+  }
+}

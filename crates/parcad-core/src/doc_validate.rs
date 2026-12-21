@@ -8,6 +8,23 @@ pub(crate) fn validate_doc(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
     validate_bodies(doc, live)?;
     validate_checks(doc)?;
     validate_frame_ops(doc, live)?;
+    validate_blends(doc, live)?;
+    Ok(())
+}
+
+/// A blend under zero reached the fillet builder, which returned a solid that does not close.
+fn validate_blends(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
+    for &id in live {
+        let op = &doc.nodes[id].op;
+        if let Op::Union { blend, .. } | Op::Difference { blend, .. } | Op::Intersection { blend, .. } = op {
+            if !blend.is_finite() || *blend < 0.0 {
+                anyhow::bail!(
+                    "node {id} blends by {blend} mm: a blend is the radius the seam is rounded to, zero or more. Leave \
+                     `blend` out for a sharp seam"
+                );
+            }
+        }
+    }
     Ok(())
 }
 

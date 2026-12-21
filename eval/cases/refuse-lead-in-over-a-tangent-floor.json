@@ -1,0 +1,16 @@
+{
+  "name": "refuse-lead-in-over-a-tangent-floor",
+  "script": "eval/scripts/refuse-lead-in-over-a-tangent-floor.js",
+  "why": "A solid the kernel broke, refused by the call that broke it. The chamfer on a port's rim returns a wall BRepCheck calls unorientable, because the port's floor is tangent to the bore under it; nothing checked a treatment's result, so the refusal came from the mesh, \"42 of its 5058 mesh edges border one face\", and named no line. A kernel defect still open: a chamfer that comes to build here is an improvement, and this case is then its measurement. docs/GOTCHAS.md, \"A mesh refused on a sound solid\".",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "built a broken solid at node",
+        "(lead_in)",
+        "BRepCheck_UnorientableShape",
+        "0.1 mm past the other"
+      ]
+    }
+  }
+}

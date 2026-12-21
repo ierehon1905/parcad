@@ -40,3 +40,18 @@ fn closed_and_open_shell_nodes_round_trip() {
     };
     assert_eq!(target.expect.and_then(|e| e.count), Some(1));
 }
+
+#[test]
+fn a_blend_under_zero_is_refused_naming_what_a_blend_is() {
+    for op in [r#""op":"union","children":[0,1]"#, r#""op":"difference","base":0,"tools":[1]"#] {
+        let of = |blend: &str| {
+            let doc = format!(
+                r#"{{"units":"mm","root":2,"nodes":[{{"op":"sphere","r":4}},{{"op":"sphere","r":3}},{{{op},"blend":{blend}}}]}}"#
+            );
+            serde_json::from_str::<Doc>(&doc).unwrap().topo_order()
+        };
+        assert!(of("0").is_ok() && of("1.5").is_ok());
+        let why = format!("{:#}", of("-1").unwrap_err());
+        assert!(why.contains("node 2 blends by -1 mm") && why.contains("zero or more"), "{why}");
+    }
+}

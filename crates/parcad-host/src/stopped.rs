@@ -1,0 +1,121 @@
+//! What a build the kernel stopped is counted under in a hosted server's totals: words from closed sets, read from the
+//! kernel's own refusals, never a script's text, a part's name or a body's (docs/HOSTING.md, "Daily totals").
+
+use crate::mcp::error_data;
+use parcad_core::graph::Doc;
+use parcad_occt::backstop::Backstop;
+
+fn op_named(doc: &Doc, read: &serde_json::Value) -> Option<String> {
+    read["node"].as_u64().and_then(|node| doc.op_name(node as usize).ok()).filter(|op| !op.is_empty())
+}
+
+/// What a build stopped at the time limit was on, for the totals: the phase
+/// its stage opens with, else the op of the node the stage names. Never the
+/// stage itself, which can carry a body's name or a node's label.
+pub(crate) fn stopped_at(doc: &Doc, timeout: &str) -> String {
+    let stage = timeout.split_once("was still ").map_or("", |(_, rest)| rest);
+    if let Some(phase) = phase_of(stage) {
+        return phase.to_string();
+    }
+    op_named(doc, &error_data(stage)).unwrap_or_else(|| "other".to_string())
+}
+
+/// The phase of the kernel's work a stage it reports opens, from a closed set.
+fn phase_of(stage: &str) -> Option<&'static str> {
+    // A step on one body opens with that body's name, which the author chose.
+    let stage = stage.strip_prefix("body `").and_then(|rest| rest.split_once("`: ")).map_or(stage, |(_, step)| step);
+    let phases: [(&'static str, &[&str]); 7] = [
+        ("building", &["lowering the graph", "building the part", "building the reference"]),
+        ("meshing", &["tessellating", "comparing the mesh"]),
+        ("exporting", &["writing STL", "writing STEP"]),
+        ("overhang", &["measuring overhang"]),
+        ("finish", &["reading the edge finish"]),
+        ("motion", &["moving a body", "driving the mechanism"]),
+        (
+            "measuring",
+            &["measuring", "naming", "describing", "counting", "integrating", "locating", "checking which way", "bounding body", "intersecting the two"],
+        ),
+    ];
+    phases.iter().find(|(_, opens)| opens.iter().any(|open| stage.starts_with(open))).map(|(phase, _)| *phase)
+}
+
+/// What a refusal is counted under: the backstop behind meshing that wrote it, with the op that made it where it
+/// names one; else the op of the node it names; else the phase the kernel was in. Every word is from a closed set,
+/// whatever a body is called.
+pub(crate) fn refused_under(doc: &Doc, refusal: &str) -> String {
+    let read = error_data(refusal);
+    let op = || op_named(doc, &read);
+    let phase = read["stage"].as_str().and_then(phase_of).unwrap_or("other");
+    let backstop = Backstop::named_in(refusal).filter(|_| matches!(phase, "meshing" | "measuring"));
+    match backstop.map(Backstop::word) {
+        Some(word) => op().map_or_else(|| format!("no_node_{word}"), |op| format!("{word}_{op}")),
+        None => op().unwrap_or_else(|| format!("no_node_{phase}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{script, service};
+    use parcad_occt::backstop;
+
+    /// Two builds stopped at a hosted server's limit, and nothing said what
+    /// they were on. The totals now do, in words from closed sets: a label or
+    /// a body's name that reads like a phase or a node changes nothing.
+    #[test]
+    fn a_timeout_is_counted_under_what_the_kernel_was_on() {
+        let built = script::build("return box(10, 10, 10).fillet(1, '|Z');").unwrap();
+        let doc = service::parse_graph(built.graph).unwrap();
+        let fillet = (0..doc.nodes.len()).find(|&node| doc.op_name(node).unwrap() == "fillet").expect("a fillet node");
+        let stopped = |stage: &str| {
+            let refusal = format!(
+                "the geometry kernel was still {stage} after 60s and was stopped: 60s is the most this server gives one build"
+            );
+            assert_eq!(error_data(&refusal)["kind"], "timeout");
+            stopped_at(&doc, &refusal)
+        };
+        assert_eq!(stopped(&format!("fillet node {fillet} (measuring overhang)")), "fillet");
+        assert_eq!(stopped("lowering the graph"), "building");
+        assert_eq!(stopped(&format!("body `node {fillet}`: measuring overhang as it prints")), "overhang");
+        assert_eq!(stopped("body `tessellating`: reading the edge finish"), "finish");
+        assert_eq!(stopped("tessellating"), "meshing");
+        assert_eq!(stopped("a step added later"), "other");
+    }
+
+    #[test]
+    fn a_refusal_that_names_no_node_is_counted_under_the_phase_it_stopped_in() {
+        let doc = service::parse_graph(script::build("return box(10, 10, 10);").unwrap().graph).unwrap();
+        let under = |message: &str| refused_under(&doc, message);
+        assert_eq!(under("the part has a surface body, and STL describes closed solids (while writing STL)"), "no_node_exporting");
+        assert_eq!(under("cannot place it (while body `lid`: measuring overhang)"), "no_node_overhang");
+        assert_eq!(under("something odd (while juggling)"), "no_node_other");
+    }
+
+    /// Read back from the kernel's own sentences: a backstop reworded there counts under its word here. A body named
+    /// like a phase moves nothing out of the closed set, and nothing of its name into it.
+    #[test]
+    fn a_refused_mesh_is_counted_under_the_backstop_that_refused_it() {
+        let doc = service::parse_graph(script::build("return box(10, 10, 10);").unwrap().graph).unwrap();
+        let under = |message: String, stage: &str| refused_under(&doc, &format!("{message} (while {stage})"));
+        let line = [[[1.0, 0.0, 0.0], [1.0, 0.0, 8.0]]];
+        for who in ["", "body `lid`: ", "body `writing STL`: "] {
+            let refused = [
+                (backstop::open(who, 4, 96), "no_node_mesh_open"),
+                (backstop::broken(who, "face 18: BRepCheck_UnorientableShape", 42), "no_node_solid_broken"),
+                (backstop::touching(who, &line), "no_node_mesh_touching"),
+                (backstop::cracked(who, 20.0, 25.0), "no_node_mesh_cracked"),
+                (backstop::inside_out(who, 1, 1, -1000.0, false), "no_node_mesh_inside_out"),
+                (backstop::faces_missing(who, 6, 5), "no_node_mesh_faces_missing"),
+                (backstop::volume_off(who, 4188.8, 727.7, 25.1, 0.01), "no_node_mesh_volume_off"),
+            ];
+            for (message, word) in refused {
+                assert_eq!(under(message, "tessellating"), word);
+            }
+            assert_eq!(under(format!("{who}BRepMesh reported the mesh not done"), "tessellating"), "no_node_meshing");
+        }
+        let filleted = service::parse_graph(script::build("return box(10, 10, 10).fillet(1, '|Z');").unwrap().graph).unwrap();
+        let fillet = (0..filleted.nodes.len()).find(|&node| filleted.op_name(node).unwrap() == "fillet").expect("a fillet node");
+        let broken = backstop::made_at(&backstop::broken("", "face 18: BRepCheck_UnorientableShape", 42), fillet, "sphere");
+        assert_eq!(refused_under(&filleted, &format!("{broken} (while tessellating)")), "solid_broken_fillet");
+    }
+}

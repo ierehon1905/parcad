@@ -164,6 +164,20 @@ pub fn check_finished(shape: &Shape, who: &str) -> Result<()> {
     );
 }
 
+/// The node that made `fails` true of the shape at `from`, and its label: each child it is also true of is followed
+/// down, to one whose own children are all sound. For a part already refused; the installed cache answers for most.
+pub fn node_that_broke(doc: &Doc, from: NodeId, fails: impl Fn(&Shape) -> bool) -> Option<(NodeId, String)> {
+    let failing = |id: NodeId| build_node(doc, id, DVec3::ZERO).is_ok_and(|built| fails(&built.shape));
+    let mut at = from;
+    if !failing(at) {
+        return None;
+    }
+    while let Some(child) = doc.children_of(at).ok()?.into_iter().find(|&child| failing(child)) {
+        at = child;
+    }
+    Some((at, doc.nodes[at].tag.as_deref().unwrap_or("untagged").to_owned()))
+}
+
 /// Post-conditions on a blend, checked where the operation still has a name.
 ///
 /// `{ blend }` reaches the same builder as `.fillet()` and inherited none of its

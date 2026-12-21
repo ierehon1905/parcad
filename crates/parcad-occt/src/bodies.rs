@@ -68,7 +68,7 @@ pub fn body_meshes(s: &Success) -> Vec<(String, Tessellation)> {
 
 fn body_mesh(whole: &Tessellation, span: &BodySpan) -> Tessellation {
     let end = (span.triangle_start + span.triangle_count).min(whole.triangles.len());
-    whole.restricted_to(span.triangle_start..end).weld(1e-3)
+    whole.restricted_to(span.triangle_start..end).welded()
 }
 
 fn measure_body(whole: &Tessellation, span: &BodySpan) -> Option<MeasuredBody> {

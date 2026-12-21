@@ -965,7 +965,7 @@ fn run_brep(args: &Args, doc: &Doc) -> Result<()> {
         triangles,
         resolution_mm: s.deflection_mm,
     }
-    .weld(1e-3);
+    .welded();
     let stats = tess.stats();
     let bounds = parcad_core::measure::Aabb::from_points(&tess.vertices)
         .context("the kernel returned a mesh with no vertices")?;

@@ -716,7 +716,7 @@ pub fn pieces(snapshot: &EvaluationSnapshot, s: &parcad_occt::Success, overhang:
             let mesh = match &o.body {
                 None => {
                     let (vertices, triangles) = s.part_mesh();
-                    whole = Tessellation { vertices, triangles, resolution_mm: s.deflection_mm }.weld(1e-3);
+                    whole = Tessellation { vertices, triangles, resolution_mm: s.deflection_mm }.welded();
                     &whole
                 }
                 Some(name) => &named.iter().find(|(n, _)| n == name)?.1,

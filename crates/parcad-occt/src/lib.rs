@@ -19,6 +19,7 @@
 
 #[cfg(feature = "kernel")]
 pub mod backend;
+pub mod backstop;
 pub mod bodies;
 #[cfg(feature = "kernel")]
 pub mod finish;

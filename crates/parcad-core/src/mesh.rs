@@ -52,6 +52,12 @@ fn one() -> usize {
     1
 }
 
+/// The cube of side `tolerance` a point falls in, which is what a weld merges.
+fn cell(v: &[f32; 3], tolerance: f64) -> [i64; 3] {
+    let inv = 1.0 / tolerance;
+    v.map(|c| (c as f64 * inv).round() as i64)
+}
+
 /// A closed shell of a mesh that faces the wrong way; see
 /// [`Tessellation::inward_shells`].
 #[derive(Debug, Clone, PartialEq)]
@@ -150,28 +156,40 @@ impl Tessellation {
     /// and an unwelded check reports a solid part as riddled with holes.
     ///
     /// `tolerance` should sit below anything the modelling cares about and well
-    /// above float noise; a micron is right for millimetre parts.
+    /// above float noise; [`Self::welded`] picks it.
     pub fn weld(&self, tolerance: f64) -> Tessellation {
+        self.weld_and_note(tolerance).0
+    }
+
+    /// [`Self::weld`] at a micron, or finer where a micron merges points of one surface that are only close:
+    /// docs/GOTCHAS.md, "A mesh refused on a sound solid".
+    pub fn welded(&self) -> Tessellation {
+        const WELD_MM: f64 = 1e-3;
+        // The mesher's two copies of a corner on an edge are the same floats, or a last bit apart.
+        const SAME_POINT_MM: f64 = 1e-5;
+        let (coarse, merged_apart) = self.weld_and_note(WELD_MM);
+        if !merged_apart || coarse.edge_check().0 {
+            return coarse;
+        }
+        let fine = self.weld(SAME_POINT_MM);
+        if fine.edge_check().0 && fine.crowds_only_along_itself(WELD_MM) { fine } else { coarse }
+    }
+
+    /// The mesh welded, and whether any two points it merged were not the very same point.
+    fn weld_and_note(&self, tolerance: f64) -> (Tessellation, bool) {
         use std::collections::HashMap;
 
-        let inv = 1.0 / tolerance;
-        let key = |v: &[f32; 3]| {
-            [
-                (v[0] as f64 * inv).round() as i64,
-                (v[1] as f64 * inv).round() as i64,
-                (v[2] as f64 * inv).round() as i64,
-            ]
-        };
-
         let mut map: HashMap<[i64; 3], usize> = HashMap::new();
-        let mut vertices = Vec::new();
+        let mut vertices: Vec<[f32; 3]> = Vec::new();
         let mut remap = Vec::with_capacity(self.vertices.len());
+        let mut merged_apart = false;
 
         for v in &self.vertices {
-            let slot = *map.entry(key(v)).or_insert_with(|| {
+            let slot = *map.entry(cell(v, tolerance)).or_insert_with(|| {
                 vertices.push(*v);
                 vertices.len() - 1
             });
+            merged_apart |= vertices[slot] != *v;
             remap.push(slot);
         }
 
@@ -184,11 +202,55 @@ impl Tessellation {
             .filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0])
             .collect();
 
-        Tessellation {
+        let welded = Tessellation {
             vertices,
             triangles,
             resolution_mm: self.resolution_mm,
+        };
+        (welded, merged_apart)
+    }
+
+    /// Whether points sharing a `tolerance` cell are always joined by a path along the mesh's own edges that stays
+    /// beside them: small triangles, and never two walls or two pieces that near each other across a gap.
+    fn crowds_only_along_itself(&self, tolerance: f64) -> bool {
+        use std::collections::{HashMap, HashSet};
+        let beside = 100.0 * tolerance;
+        let near = |a: usize, b: usize| (0..3).all(|k| (self.vertices[a][k] as f64 - self.vertices[b][k] as f64).abs() <= beside);
+        let mut crowds: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+        for (i, v) in self.vertices.iter().enumerate() {
+            crowds.entry(cell(v, tolerance)).or_default().push(i);
         }
+        crowds.retain(|_, crowd| crowd.len() > 1);
+        let mut short: HashMap<usize, Vec<usize>> = HashMap::new();
+        for t in &self.triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if near(a, b) {
+                    short.entry(a).or_default().push(b);
+                    short.entry(b).or_default().push(a);
+                }
+            }
+        }
+        crowds.values().all(|crowd| {
+            let from = crowd[0];
+            let mut reached = HashSet::from([from]);
+            let mut ahead = vec![from];
+            while let Some(at) = ahead.pop() {
+                ahead.extend(short.get(&at).into_iter().flatten().copied().filter(|next| near(from, *next) && reached.insert(*next)));
+            }
+            crowd.iter().all(|point| reached.contains(point))
+        })
+    }
+
+    /// The edges that keep the mesh from being closed: how many border an odd number of triangles, a hole's rim, and
+    /// the ends of each that borders four or more, where the surface meets itself along a line.
+    pub fn open_and_touching(&self) -> (usize, Vec<[[f32; 3]; 2]>) {
+        let uses = self.edge_uses();
+        let open = uses.values().filter(|n| **n % 2 == 1).count();
+        let mut touching: Vec<[[f32; 3]; 2]> =
+            uses.iter().filter(|(_, n)| **n > 2 && **n % 2 == 0).map(|((a, b), _)| [self.vertices[*a], self.vertices[*b]]).collect();
+        let length = |[p, q]: &[[f32; 3]; 2]| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>();
+        touching.sort_by(|a, b| length(b).total_cmp(&length(a)).then_with(|| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)));
+        (open, touching)
     }
 
     /// The triangles in `range` as a mesh of their own, carrying only the
@@ -436,16 +498,19 @@ impl Tessellation {
 
     /// Count edges that are not shared by exactly two triangles.
     fn edge_check(&self) -> (bool, usize) {
-        use std::collections::HashMap;
-        let mut counts: HashMap<(usize, usize), u32> = HashMap::new();
+        let bad = self.edge_uses().values().filter(|&&n| n != 2).count();
+        (bad == 0, bad)
+    }
+
+    /// How many triangles border each edge, by its two vertices, the lower first.
+    fn edge_uses(&self) -> std::collections::HashMap<(usize, usize), u32> {
+        let mut uses = std::collections::HashMap::new();
         for t in &self.triangles {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                let key = if a < b { (a, b) } else { (b, a) };
-                *counts.entry(key).or_insert(0) += 1;
+                *uses.entry((a.min(b), a.max(b))).or_insert(0) += 1;
             }
         }
-        let bad = counts.values().filter(|&&c| c != 2).count();
-        (bad == 0, bad)
+        uses
     }
 
     /// Write a binary STL. This is the format a slicer wants.
@@ -517,6 +582,44 @@ mod tests {
             cube(lo, hi, outward, &mut t);
         }
         t
+    }
+
+    /// Two blocks meeting along the vertical line at the origin, `apart` mm short of it.
+    fn corner_to_corner(apart: f32) -> Tessellation {
+        let mut t = Tessellation { vertices: Vec::new(), triangles: Vec::new(), resolution_mm: 0.01 };
+        block([-10.0, -10.0, 0.0], [0.0, 0.0, 10.0], true, &mut t);
+        block([apart, apart, 0.0], [10.0, 10.0, 10.0], true, &mut t);
+        t
+    }
+
+    #[test]
+    fn pieces_that_meet_along_a_line_never_weld_closed() {
+        // Under a micron apart, a finer weld would close each block and call the touch a gap.
+        for apart in [0.0, 1e-4] {
+            let welded = corner_to_corner(apart).welded();
+            assert!(!welded.stats().watertight, "{apart} mm apart");
+            let (open, touching) = welded.open_and_touching();
+            assert_eq!((open, touching.len()), (0, 1));
+            assert!(touching[0].iter().all(|p| p[0].abs() < 1e-3 && p[1].abs() < 1e-3), "{touching:?}");
+        }
+        assert!(corner_to_corner(0.1).welded().stats().watertight);
+    }
+
+    /// A closed cone ending in six points a few microns apart, two of them, not neighbours, 0.6 µm from each other.
+    #[test]
+    fn points_of_one_surface_closer_than_a_micron_stay_apart_where_merging_them_opens_it() {
+        let crowd = [[2e-3, 0.0], [0.0, 3e-4], [-2e-3, 2e-3], [-4e-3, 0.0], [-2e-3, -2e-3], [0.0, -3e-4]];
+        let rim = (0..6).map(|k| (k as f32 * std::f32::consts::TAU / 6.0).sin_cos()).map(|(s, c)| [10.0 * c, 10.0 * s, 0.0]);
+        let vertices = rim.chain(crowd.map(|[x, y]| [x, y, 5.0])).chain([[0.0, 0.0, -5.0]]).collect();
+        let mut cone = Tessellation { vertices, triangles: Vec::new(), resolution_mm: 0.01 };
+        for k in 0..6 {
+            let next = (k + 1) % 6;
+            cone.triangles.extend([[k, next, 6 + next], [k, 6 + next, 6 + k], [next, k, 12]]);
+        }
+        cone.triangles.extend((1..5).map(|k| [6, 6 + k, 7 + k]));
+        assert!(cone.stats().watertight, "closed as drawn");
+        assert!(!cone.weld(1e-3).stats().watertight, "and opened by a micron's weld");
+        assert!(cone.welded().stats().watertight);
     }
 
     #[test]

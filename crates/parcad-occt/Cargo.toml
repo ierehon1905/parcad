@@ -77,6 +77,10 @@ required-features = ["kernel"]
 name = "edge_continuity"
 required-features = ["kernel"]
 
+[[example]]
+name = "warm_edits"
+required-features = ["kernel"]
+
 [dependencies]
 parcad-core = { path = "../parcad-core" }
 anyhow.workspace = true

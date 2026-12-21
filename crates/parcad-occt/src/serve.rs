@@ -6,6 +6,7 @@
 
 use parcad_core::graph::Material;
 use crate::backend::{self, BuildCache};
+use crate::backstop::{self, Backstop};
 use crate::motion;
 use crate::overhang;
 use crate::perceive;
@@ -451,7 +452,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                 }
                 whole.append(body.name, reference, measured)
             }
-            Err(refusal) => return refusal,
+            Err(refusal) => return named_by_node(refusal, &doc, body.name, cache),
         }
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
@@ -768,6 +769,41 @@ fn mesh_boundary_length(stats_mesh: &parcad_core::mesh::Tessellation) -> f64 {
         .sum()
 }
 
+/// How many times finer a mesh that does not close is made, one try after another.
+const FINER_WHEN_OPEN: [f64; 2] = [2.0, 5.0];
+
+/// A refused body, its refusal naming the operation whose result first fails the same way.
+fn named_by_node(refusal: Response, doc: &parcad_core::graph::Doc, body: Option<&str>, cache: &mut BuildCache) -> Response {
+    let Response::Error { stage, message } = refusal else { return refusal };
+    let solid = |shape: &Shape| matches!(backend::kind_of(shape), Ok(backend::Kind::Solid));
+    let unclosed = |shape: &Shape| {
+        solid(shape) && triangulated(shape, crate::protocol::SHOWN_DEFLECTION_MM).is_ok_and(|(_, mesh)| !mesh.stats().watertight)
+    };
+    let invalid = |shape: &Shape| shape.check_validity(false).is_err();
+    let fails: &dyn Fn(&Shape) -> bool = match Backstop::named_in(&message) {
+        Some(Backstop::Broken) => &invalid,
+        Some(Backstop::Open | Backstop::Touching) => &unclosed,
+        _ => return Response::Error { stage, message },
+    };
+    breadcrumb("finding the operation that made it");
+    let named = body.and_then(|name| doc.bodies()?.iter().find(|named| named.name == name)).map(|named| named.child);
+    let node = backend::with_reuse(cache, doc, || backend::node_that_broke(doc, named.unwrap_or(doc.root), fails));
+    let message = node.map_or(message.clone(), |(node, label)| backstop::made_at(&message, node, &label));
+    Response::Error { stage, message }
+}
+
+/// The shape's triangles, as the mesher left them and welded.
+fn triangulated(shape: &Shape, deflection: f64) -> Result<(opencascade::mesh::Mesh, parcad_core::mesh::Tessellation), String> {
+    let mesh = shape.mesh_with(&opencascade::mesh::MeshSettings { deflection, ..Default::default() })?;
+    let welded = parcad_core::mesh::Tessellation {
+        vertices: mesh.vertices.iter().map(|v| [v.x as f32, v.y as f32, v.z as f32]).collect(),
+        triangles: mesh.indices.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
+        resolution_mm: deflection,
+    }
+    .welded();
+    Ok((mesh, welded))
+}
+
 /// Mesh a shape and refuse it if the mesh is not the solid. `who` names the
 /// body in a refusal and is empty for a one-solid part, whose refusals read
 /// exactly as they always have.
@@ -807,11 +843,27 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
     };
 
     breadcrumb(&format!("tessellating at {deflection} mm"));
-    let settings = opencascade::mesh::MeshSettings { deflection, ..Default::default() };
-    let mesh = match shape.mesh_with(&settings) {
-        Ok(mesh) => mesh,
-        Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e}") }),
-    };
+    let failed = |e: String| Response::Error { stage: "tessellating".into(), message: format!("{who}{e}") };
+    let (mut mesh, mut welded) = triangulated(shape, deflection).map_err(failed)?;
+    let (mut stats, mut inward) = welded.stats_and_inward_shells();
+    let mut deflection = deflection;
+    // The solid may be sound and its mesh not: docs/GOTCHAS.md, "A mesh refused on a sound solid".
+    if kind == BodyKind::Solid && !stats.watertight {
+        if let Err(report) = shape.check_validity(false) {
+            let fault = report.lines().next().unwrap_or("the solid");
+            return Err(failed(backstop::broken("", fault, stats.non_manifold_edges)));
+        }
+        for finer in FINER_WHEN_OPEN.map(|times| deflection / times) {
+            breadcrumb(&format!("the mesh does not close; tessellating from nothing at {finer} mm"));
+            shape.clear_mesh();
+            let (again, again_welded) = triangulated(shape, finer).map_err(failed)?;
+            let (again_stats, again_inward) = again_welded.stats_and_inward_shells();
+            if again_stats.watertight {
+                (mesh, welded, stats, inward, deflection) = (again, again_welded, again_stats, again_inward, finer);
+                break;
+            }
+        }
+    }
     let logical = match backend::logical_edges(shape) {
         Ok(logical) => Rc::new(logical),
         Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e:#}") }),
@@ -820,28 +872,10 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
         Ok(edges) => edges.into_iter().unzip(),
         Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e:#}") }),
     };
-    // The backstop, behind whatever the construction sites caught. A shape whose
+    // The backstops, behind whatever the construction sites caught. A shape whose
     // triangles do not close is not a solid, whatever `IsDone()` said, and this
     // check does not depend on understanding why OCCT produced one — which
     // matters, because that list is only as complete as the bugs already met.
-    //
-    // Weld first, for the reason `Tessellation::weld` documents.
-    let stats = parcad_core::mesh::Tessellation {
-        vertices: mesh
-            .vertices
-            .iter()
-            .map(|v| [v.x as f32, v.y as f32, v.z as f32])
-            .collect(),
-        triangles: mesh
-            .indices
-            .chunks_exact(3)
-            .map(|c| [c[0], c[1], c[2]])
-            .collect(),
-        resolution_mm: deflection,
-    }
-    .weld(1e-3);
-    let welded = stats;
-    let (stats, inward) = welded.stats_and_inward_shells();
     let surface = if kind == BodyKind::Surface {
         let census = match shape.census() {
             Ok(census) => census,
@@ -855,12 +889,7 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
         if (open - exact).abs() > 0.01 * exact + 0.05 {
             return Err(Response::Error {
                 stage: "tessellating".into(),
-                message: format!(
-                    "{who}the kernel built a surface whose free edges run {exact:.3} mm, but its mesh \
-                     is open along {open:.3} mm, so the preview and every measurement would show \
-                     cracks the surface does not have. Refused rather than shown; please report \
-                     the script"
-                ),
+                message: backstop::cracked(who, exact, open),
             });
         }
         Some(SurfaceMeasure {
@@ -878,21 +907,10 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
     if kind == BodyKind::Solid && !stats.watertight {
         return Err(Response::Error {
             stage: "tessellating".into(),
-            message: format!(
-                "{who}the kernel built a shape whose surface does not close: {} of its \
-                 {} mesh edges border one face instead of two. OpenCASCADE reported \
-                 every operation done, so the defect is in the geometry it returned, \
-                 not in the request. A solid that will not close cannot be printed, \
-                 exported or measured, so it is refused here rather than handed on. \
-                 The one cause this backstop has caught — a blend ending against a \
-                 face its boss is exactly tangent to — is fixed by a vendored kernel \
-                 patch. The other known cause is two operands sharing a curved surface, \
-                 a rotated or mirrored copy landing on the original: overlap them by \
-                 0.01 mm instead of letting them coincide. Otherwise something new \
-                 produced this; please report the script: see docs/GOTCHAS.md",
-                stats.non_manifold_edges,
-                stats.triangles * 3,
-            ),
+            message: match welded.open_and_touching() {
+                (0, touching) if !touching.is_empty() => backstop::touching(who, &touching),
+                _ => backstop::open(who, stats.non_manifold_edges, stats.triangles * 3),
+            },
         });
     }
 
@@ -902,35 +920,14 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
     if let Some(shell) = inward.first().filter(|_| kind == BodyKind::Solid) {
         return Err(Response::Error {
             stage: "tessellating".into(),
-            message: format!(
-                "{who}the kernel built a solid that is inside out: {} of its {} closed surface(s) \
-                 face the wrong way, the first enclosing {:.1} mm³ where a {} encloses a {} volume. \
-                 OpenCASCADE's validity check passes such a solid, but a point outside it reads as \
-                 material and its volume, preview and export describe everything but the part, so it \
-                 is refused. No operation is known to leave a solid this way unchecked; please report \
-                 the script",
-                inward.len(),
-                stats.bodies + stats.voids,
-                shell.volume_mm3,
-                if shell.depth % 2 == 0 { "body" } else { "cavity" },
-                if shell.depth % 2 == 0 { "positive" } else { "negative" },
-            ),
+            message: backstop::inside_out(who, inward.len(), stats.bodies + stats.voids, shell.volume_mm3, shell.depth % 2 == 1),
         });
     }
 
     if mesh.faces.len() < topology.faces {
         return Err(Response::Error {
             stage: "tessellating".into(),
-            message: format!(
-                "{who}the kernel built a solid with {} faces, but the mesher could triangulate \
-                 only {} of them, so the preview, the STL and every measurement would be \
-                 missing a surface; refused rather than shown. Seen when two operands \
-                 share a curved surface — a torus or sphere unioned with a rotated or \
-                 mirrored copy of itself. Overlap them by 0.01 mm instead of letting them \
-                 coincide, or leave out the copy that adds nothing",
-                topology.faces,
-                mesh.faces.len(),
-            ),
+            message: backstop::faces_missing(who, topology.faces, mesh.faces.len()),
         });
     }
 
@@ -985,20 +982,7 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
     if disagrees {
         return Err(Response::Error {
             stage: "tessellating".into(),
-            message: format!(
-                "{who}the kernel built a solid of {solid_volume:.1} mm³ but its mesh encloses \
-                 {mesh_volume:.1} mm³ — more than {allowed:.1} mm³ apart, the most a \
-                 {deflection} mm tessellation can differ. The mesh is closed, \
-                 so it is a surface missing from the preview, the STL and every \
-                 measurement, and it is refused rather than shown. Seen when two operands \
-                 share a curved surface — a sphere unioned with a rotated or mirrored copy \
-                 of itself, pieces of one radius meeting along it. Overlap them instead of \
-                 letting them coincide: move or grow one by 0.01 mm, or leave out the copy \
-                 that adds nothing. Also seen on a wall swept from a wavy spline of many \
-                 poles, where it is the solid's volume integral that is wrong, not the mesh \
-                 (docs/GOTCHAS.md, \"The volume integral misreads a wavy B-spline wall\"): \
-                 smooth the curve, or fit it at a looser tolerance"
-            ),
+            message: backstop::volume_off(who, solid_volume, mesh_volume, allowed, deflection),
         });
     }
 

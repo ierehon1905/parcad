@@ -1856,7 +1856,7 @@ pub fn measure_brep(
         // triangle may sit from the true surface. Same role, better guarantee.
         resolution_mm: s.deflection_mm,
     }
-    .weld(1e-3);
+    .welded();
 
     let tight = parcad_core::measure::Aabb::from_points(&tess.vertices)
         .ok_or_else(|| "the kernel returned a mesh with no vertices".to_string())?;

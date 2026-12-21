@@ -34,11 +34,13 @@ pub struct Day {
     /// model calls wrong, and how.
     pub failed_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
     /// MCP calls the kernel refused, by the op of the node the refusal names
-    /// first as the graph spells it, or `no_node_<phase>` when it names none.
+    /// first as the graph spells it; the check behind meshing that refused it
+    /// before that op; `no_node_` and the check or phase when it names no node
+    /// (`stopped::refused_under`).
     pub refused_by_op: BTreeMap<String, u64>,
     /// MCP calls whose build reached the kernel's time limit, by what the
     /// kernel was on: the op of the node its stage names, as the graph spells
-    /// it, else a phase from the closed set in `mcp::stopped_at`.
+    /// it, else a phase from the closed set in `stopped::stopped_at`.
     pub timed_out_at: BTreeMap<String, u64>,
     /// Calls a limit refused, by the limit's name (`limits::Limited::name`).
     pub limited: BTreeMap<String, u64>,
@@ -173,7 +175,7 @@ pub fn stuck_offer(tenant: &crate::tenant::Tenant) {
 }
 
 /// Count a build stopped at the time limit under `at`, from
-/// `mcp::stopped_at`'s closed set, when `tenant`'s server keeps totals.
+/// `stopped::stopped_at`'s closed set, when `tenant`'s server keeps totals.
 pub fn timed_out(tenant: &crate::tenant::Tenant, at: &str) {
     if let Some(stats) = &tenant.stats {
         stats.change(unix_now(), |day| *day.timed_out_at.entry(at.to_string()).or_default() += 1);

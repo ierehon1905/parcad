@@ -1444,23 +1444,23 @@ mod tests {
         let port = on_a_spare_port(Some(accounts));
         let build = |token: &str, script: &str| call_tool(port, token, "evaluate_part", serde_json::json!({ "script": script }));
         for size in [10, 11] {
-            let built = build(&acme, &format!("return box({size}, 20, 30).tag('gizmo');"));
-            assert!(built.body.contains("print_check"), "the part was built: {}", built.body);
+            assert!(build(&acme, &format!("return box({size}, 20, 30).tag('gizmo');")).body.contains("print_check"), "box {size} was not built");
         }
         let exported = call_tool(port, &acme, "export_part", serde_json::json!({ "script": "return box(10, 20, 30);", "format": "3mf", "filename": "gizmo.3mf" }));
         assert!(exported.body.contains("/gizmo.3mf?t=acme"), "the file was written: {}", exported.body);
         let no_radius = build(&bolt, "return box(10, 10, 10).tag('gizmo').fillet(-1, '|Z');");
         assert!(no_radius.body.contains("which is not a radius"), "the kernel refused the fillet: {}", no_radius.body);
+        let touching = build(&bolt, "return { gizmo: cylinder(10, 30).cut(cylinder(9, 40).at(1, 0, 0)) };").body;
+        assert!(touching.contains("meets itself along a line at node ") && touching.contains(" (line 1, untagged)"), "the cut is named: {touching}");
         let no_rim = build(&bolt, "return box(10, 10, 10).edges({ curve: 'circle' }).expect({ count: 4 }).fillet(1);");
         assert!(no_rim.body.contains("matched no edges"), "the selector matched nothing: {}", no_rim.body);
         assert!(!no_rim.body.contains("EdgeQuery"), "the selector is quoted as the script wrote it: {}", no_rim.body);
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
-        assert_eq!((day.calls["evaluate_part"], day.calls["export_part"]), (4, 1), "{day:?}");
-        assert_eq!(day.failed["refused"], 2, "{day:?}");
-        assert_eq!(day.refused_by_op["fillet"], 2, "{day:?}");
+        assert_eq!((day.calls["evaluate_part"], day.calls["export_part"]), (5, 1), "{day:?}");
+        assert_eq!((day.failed["refused"], day.refused_by_op["fillet"], day.refused_by_op["mesh_touching_difference"]), (3, 2, 1), "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
-        assert_eq!((causes["refused"], causes["selector"]), (1, 1), "{day:?}");
+        assert_eq!((causes["refused"], causes["selector"]), (2, 1), "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
         for name in ["acme", "bolt", "gizmo", &acme, &bolt] {
             assert!(!written.contains(name), "{name:?} is in the totals: {written}");

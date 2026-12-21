@@ -294,12 +294,16 @@ the service works, and nothing that names anyone
   `docs_not_found`, … `unclassified`), read from the host's own refusal,
   never from what the caller sent;
 - the kernel's refusals of an MCP call by the op of the node the refusal
-  names first (`fillet`, `shell`, …, the graph's own op names, or `no_node`),
-  which says what models ask for that the kernel will not build;
+  names first (`fillet`, `shell`, …, the graph's own op names), which says what
+  models ask for that the kernel will not build. One by a check on the finished
+  mesh is counted by that check and the op (`mesh_open_union`,
+  `mesh_touching_difference`, `solid_broken_chamfer`: the checks are
+  `parcad_occt::backstop`), and one that names no node under `no_node_` and
+  the check or the phase it was in (`no_node_exporting`);
 - builds stopped at the time limit by what the kernel was on: a phase
-  (`building`, `meshing`, `measuring`, `overhang`, `finish`, `motion`) or the
+  (`building`, `meshing`, `exporting`, `measuring`, `overhang`, `finish`, `motion`) or the
   op of the node its stage names, never the stage's own words
-  (`mcp::stopped_at`);
+  (`stopped::stopped_at`);
 - refusals by the limit's name, and the same refusals by what was refused:
   the tool, or the `/api` route as the router spells it
   (`GET /api/built/{*name}`: the pattern, never the path a part's name is in).

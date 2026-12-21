@@ -94,7 +94,7 @@ pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std:
         triangles,
         resolution_mm: s.deflection_mm,
     }
-    .weld(1e-3);
+    .welded();
 
     let stats = tess.stats();
     let Some(bounds) = parcad_core::measure::Aabb::from_points(&tess.vertices) else {

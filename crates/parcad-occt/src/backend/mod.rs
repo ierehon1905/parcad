@@ -71,7 +71,7 @@ pub use measure::{measuring_fits, Measured};
 pub use section::section_face_verdict;
 pub use selectors::{inspect_edge_target, TargetGeometry};
 pub use topology::{logical_edges, LogicalEdge};
-pub use validity::check_finished;
+pub use validity::{check_finished, node_that_broke};
 
 pub(crate) use fit::box_gap;
 pub(crate) use selectors::{hole_rims, HoleRim};

@@ -43,6 +43,7 @@ pub mod service;
 pub mod session;
 pub mod signing;
 pub mod stats;
+mod stopped;
 pub mod storage;
 pub mod tenant;
 pub mod variants;

@@ -1274,11 +1274,27 @@ first 144 calls, data through 2026-12-17. The hosted totals (`parcad stats`)
 split the 148 errors of 2026-12-17 to 19 (1,294 calls):
 
 - **32 meshing backstops** (`no_node_meshing`): 14, 16, then 2 a day, against
-  1 in the 27 days before. The warm worker's open mesh ("Close the mesh of a
-  part edited on a warm worker"), deployed with 0.0.59 on 2026-12-18. The 2
-  left on 0.0.59 and later say only "meshing": the stats name no backstop, so
-  the next step is a cause per backstop (open, inside out, faces missing,
-  volume off) in `refused_under`, then whatever it shows.
+  1 in the 27 days before. Put down to the warm worker's open mesh, deployed
+  with 0.0.59 on 2026-12-18, but 9 came on 2026-12-20 and 2 by midday on the
+  21st. Looked into on 2026-12-21, on the seeds and the corpus alone:
+  - *The warm worker is not what is left, as far as 14 958 edited builds can
+    say*: a fresh one refused everything it did.
+  - *Fresh workers refused sound solids, and that is fixed.* A part that meets
+    itself along a line, and one the kernel broke, are still refused, and now
+    name the operation; a blend under zero says what a blend is.
+    docs/GOTCHAS.md, "A mesh refused on a sound solid".
+  - *Which of these the hosted ones were is not known.* The totals now say, by
+    the check and the op whose result failed it (`mesh_touching_difference`,
+    `solid_broken_chamfer`), or `no_node_mesh_open` and the like where no op
+    is found: `mesh_open`, `mesh_touching`, `mesh_cracked`, `mesh_inside_out`,
+    `mesh_faces_missing`, `mesh_volume_off`, `solid_broken`. `no_node_meshing`
+    is the mesher itself failing, and an STL or STEP that could not be written,
+    counted there until now, is `no_node_exporting`. Read `parcad stats` a few
+    days after the release that carries it: `mesh_touching` is the model's to
+    correct, and `mesh_open` or `solid_broken` is a kernel defect to find.
+  - *Open*: a chamfer on a port's rim breaks the port's wall where its floor is
+    tangent to a bore below (`refuse-lead-in-over-a-tangent-floor`), and a
+    `smooth()` broke `smooth-blend-has-no-edges` with one corner moved 1 mm.
 - **12 builds stopped at the time limit**, measuring and overhang: kernel time,
   the ranking below.
 - **5 `read_docs` topics that do not exist.** Which names a model reaches for
