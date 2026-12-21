@@ -18,6 +18,8 @@ export interface Step {
 /** One request and everything that came of it. */
 export interface Exchange {
   prompt: string;
+  /** The parts it belongs to, by path: the one it was typed over, and each one it wrote. */
+  parts: string[];
   /** The host's job building it, from when the host has taken the request. */
   job?: string;
   steps: Step[];
@@ -29,6 +31,28 @@ export interface Exchange {
   result?: { summary: string; check_first: string[]; seconds: number };
   stopped?: boolean;
   error?: string;
+}
+
+/** `exchange` as one of `part`'s too. */
+export function about(exchange: Exchange, part: string | null | undefined): Exchange {
+  return !part || exchange.parts.includes(part) ? exchange : { ...exchange, parts: [...exchange.parts, part] };
+}
+
+/** The conversation of the part that is open. A request that has no part yet is shown while it is being built. */
+export function ofPart(exchanges: readonly Exchange[], open: string | undefined): Exchange[] {
+  return exchanges.filter((exchange) =>
+    exchange.parts.length === 0 ? open === undefined || !ended(exchange) : open !== undefined && exchange.parts.includes(open),
+  );
+}
+
+/** The log once the part or folder `from` is at `to`, or gone: a request left with no part goes with it. */
+export function moved(exchanges: readonly Exchange[], from: string, to: string | undefined): Exchange[] {
+  const within = (part: string) => part === from || part.startsWith(`${from}/`);
+  return exchanges.flatMap((exchange) => {
+    if (!exchange.parts.some(within)) return [exchange];
+    const parts = exchange.parts.flatMap((part) => (!within(part) ? [part] : to === undefined ? [] : [to + part.slice(from.length)]));
+    return parts.length > 0 || !ended(exchange) ? [{ ...exchange, parts }] : [];
+  });
 }
 
 /** `exchange` after `event`. */
@@ -52,14 +76,14 @@ export function applied(exchange: Exchange, event: AssistantEvent): Exchange {
       };
     case "tool_done":
       return {
-        ...exchange,
+        ...about(exchange, event.ok ? event.project : undefined),
         doing: { label: "Thinking" },
         steps: exchange.steps.map((step) =>
           step.id === event.id ? { ...step, state: event.ok ? "ok" : "failed", summary: event.summary } : step,
         ),
       };
     case "done":
-      return { ...exchange, doing: undefined, text: "", result: event.result };
+      return { ...about(exchange, event.result.project), doing: undefined, text: "", result: event.result };
     case "stopped":
       return { ...exchange, doing: undefined, stopped: true };
     case "error":
@@ -67,8 +91,8 @@ export function applied(exchange: Exchange, event: AssistantEvent): Exchange {
   }
 }
 
-/** How many requests a window keeps for a reload. */
-const KEPT_AT_MOST = 30;
+/** How many requests a window keeps for a reload, of every part together. */
+const KEPT_AT_MOST = 100;
 
 /** Whether a request has ended, one way or another. */
 export function ended(exchange: Exchange): boolean {
@@ -84,7 +108,7 @@ export function keptLog(exchanges: readonly Exchange[]): Exchange[] {
     .filter((exchange) => ended(exchange) || exchange.job !== undefined)
     .slice(-KEPT_AT_MOST)
     .map((exchange) => {
-      if (!ended(exchange)) return { prompt: exchange.prompt, job: exchange.job, steps: [], text: "" };
+      if (!ended(exchange)) return { prompt: exchange.prompt, parts: exchange.parts, job: exchange.job, steps: [], text: "" };
       const { doing: _doing, job: _job, ...kept } = exchange;
       return { ...kept, text: "" };
     });
@@ -113,10 +137,13 @@ export function restoredLog(text: string | null, who: string): Exchange[] {
   try {
     const kept = JSON.parse(text) as { who?: unknown; exchanges?: unknown };
     if ((kept.who !== who && kept.who !== NO_ADDRESS) || !Array.isArray(kept.exchanges)) return [];
-    return kept.exchanges.filter(
-      (exchange): exchange is Exchange =>
-        typeof exchange === "object" && exchange !== null && typeof (exchange as Exchange).prompt === "string" && Array.isArray((exchange as Exchange).steps),
-    );
+    return kept.exchanges
+      .filter(
+        (exchange): exchange is Exchange =>
+          typeof exchange === "object" && exchange !== null && typeof (exchange as Exchange).prompt === "string" && Array.isArray((exchange as Exchange).steps),
+      )
+      // One kept before a request said which part it was about.
+      .map((exchange) => (Array.isArray(exchange.parts) ? exchange : { ...exchange, parts: [] }));
   } catch {
     return [];
   }

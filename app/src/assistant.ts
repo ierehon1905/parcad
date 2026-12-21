@@ -15,7 +15,7 @@
 
 import { effect, signal } from "@preact/signals";
 
-import { applied, ended, type Exchange, keptLog, NO_ADDRESS, restoredLog, whoseLog } from "./assistant-log";
+import { about, applied, ended, type Exchange, keptLog, moved, NO_ADDRESS, restoredLog, whoseLog } from "./assistant-log";
 import { KEPT_WITH_IT as KEPT } from "./account";
 import * as backend from "./backend";
 import type { AssistantState } from "./backend";
@@ -24,7 +24,7 @@ import * as S from "./state";
 
 /** The host's assistant as it last described itself: null where the host has none, undefined until it has answered. */
 export const state = signal<AssistantState | null | undefined>(undefined);
-/** Every request of this page's life, oldest first. */
+/** Every request of every part, oldest first: the panel shows those of the open one (`ofPart`). */
 export const exchanges = signal<readonly Exchange[]>([]);
 /** The job being followed, while one is. */
 export const working = signal<string | undefined>(undefined);
@@ -104,7 +104,7 @@ async function pickUp(job: string) {
   since.value = Date.now();
   const asked = exchanges.peek().find((exchange) => exchange.job === job);
   const others = exchanges.peek().filter((exchange) => exchange.job !== job);
-  exchanges.value = [...others, { prompt: asked?.prompt ?? "", job, steps: [], text: "", doing: { label: "Starting" } }];
+  exchanges.value = [...others, { prompt: asked?.prompt ?? "", parts: asked?.parts ?? [], job, steps: [], text: "", doing: { label: "Starting" } }];
   await follow(job);
 }
 
@@ -137,7 +137,8 @@ async function follow(job: string) {
 /** Show `prompt` as a request that is starting, and count its seconds from now. */
 function begin(prompt: string) {
   since.value = Date.now();
-  exchanges.value = [...exchanges.peek(), { prompt, steps: [], text: "", doing: { label: "Starting" } }];
+  const open = S.openPath.peek();
+  exchanges.value = [...exchanges.peek(), { prompt, parts: open ? [open] : [], steps: [], text: "", doing: { label: "Starting" } }];
 }
 
 /** Ask for a part in words. The part on screen is saved first: the window moves to what the assistant builds. */
@@ -152,7 +153,9 @@ async function send(prompt: string) {
   S.assistantMet.value = true;
   let job: string;
   try {
-    job = await backend.askAssistant(prompt, await engine.holdOpenPart());
+    const open = await engine.holdOpenPart();
+    last((exchange) => about(exchange, open));
+    job = await backend.askAssistant(prompt, open);
   } catch (failed) {
     last((exchange) => ({ ...exchange, doing: undefined, error: (failed as Error).message }));
     // A refusal is the allowance run out or the region closed, which the panel shows in place of the field.
@@ -161,6 +164,11 @@ async function send(prompt: string) {
   }
   last((exchange) => ({ ...exchange, job }));
   await follow(job);
+}
+
+/** The part or folder `from` is at `to` now, or gone: a part made later under its name starts with an empty conversation. */
+export function partMoved(from: string, to: string | undefined) {
+  exchanges.value = moved(exchanges.peek(), from, to);
 }
 
 export function stop() {

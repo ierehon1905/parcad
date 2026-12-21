@@ -29,6 +29,7 @@ import type { AgentLink, AvailableUpdate, KernelLoad, McpStatus } from "./backen
 import type { VertexPoint } from "./entities";
 import type { Projects } from "./projects";
 import { store, stored } from "./store";
+import { holdPage } from "./hold-touches";
 import { steadyHeight } from "./visible-height";
 import type { FaceMaterial, Viewport } from "./viewport";
 
@@ -639,6 +640,7 @@ export const visibleHeight = signal<number | undefined>(undefined);
 export function watchVisibleHeight(): (() => void) | undefined {
   const view = typeof window === "undefined" ? undefined : window.visualViewport;
   if (!view) return undefined;
+  let release: (() => void) | undefined;
   const { moved, stop } = steadyHeight(
     () => ({
       height: view.height,
@@ -646,13 +648,18 @@ export function watchVisibleHeight(): (() => void) | undefined {
       page: document.documentElement.clientHeight,
       panned: window.scrollY + view.offsetTop,
     }),
-    (height) => (visibleHeight.value = height),
+    (height) => {
+      visibleHeight.value = height;
+      release?.();
+      release = height === undefined ? undefined : holdPage(() => view.scale > 1);
+    },
     () => window.scrollTo(0, 0),
   );
   view.addEventListener("resize", moved);
   view.addEventListener("scroll", moved);
   return () => {
     stop();
+    release?.();
     view.removeEventListener("resize", moved);
     view.removeEventListener("scroll", moved);
   };

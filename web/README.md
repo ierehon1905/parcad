@@ -232,11 +232,15 @@ there and come back when the visitor signs out.
     `settleSaved` takes an edit from the saved file when the session did not
     bring it. A stream silent for 45 s is opened again (`account.eachEvent`):
     a phone that slept holds one that never ends.
+  - Each part has its own conversation (`assistant-log.ofPart`): the requests
+    typed over it and the ones that wrote it. It follows the part to a new
+    name or folder and goes with it to the trash.
   - The conversation is kept in the browser until the person signs out, with
     the job of a request still being built, which the page that loads again
     follows from its first event. With nothing to say who is signed in, it is
     left as it is and neither shown nor dropped.
-  - What is left of the free allowance reads as parts. When it is used up, or
+  - What is left of the free allowance reads as parts, and on a phone only
+    once three or fewer are left. When it is used up, or
     the assistant does not serve the person's region, the field is not drawn:
     the reason is, with the address their own AI connects to.
 

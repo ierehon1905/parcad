@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 
-import { applied, type Exchange, keptLog, NO_ADDRESS, restoredLog, whoseLog } from "./assistant-log";
+import { about, applied, type Exchange, keptLog, moved, NO_ADDRESS, ofPart, restoredLog, whoseLog } from "./assistant-log";
 import type { AssistantEvent } from "./backend";
 
-const asked: Exchange = { prompt: "A wall hook", steps: [], text: "", doing: { label: "Starting" } };
+const asked: Exchange = { prompt: "A wall hook", parts: ["hook"], steps: [], text: "", doing: { label: "Starting" } };
 const after = (events: AssistantEvent[], from: Exchange = asked) => events.reduce(applied, from);
 
 test("each call is a step, running until its result says how it went", () => {
@@ -75,20 +75,20 @@ test("a job that is stopped or fails says so and is doing nothing", () => {
 });
 
 test("a reload keeps the finished requests, newest last, and one the host had not taken yet is not among them", () => {
-  const done: Exchange = { prompt: "A hook", steps: [{ id: "t1", label: "Saving the part", state: "ok", summary: "" }], text: "half a sentence", result: { summary: "A hook.", check_first: [], seconds: 9 } };
-  const building: Exchange = { prompt: "Taller", steps: [], text: "", doing: { label: "Thinking" } };
-  const stopped: Exchange = { prompt: "A box", steps: [], text: "", stopped: true };
+  const done: Exchange = { prompt: "A hook", parts: ["hook"], steps: [{ id: "t1", label: "Saving the part", state: "ok", summary: "" }], text: "half a sentence", result: { summary: "A hook.", check_first: [], seconds: 9 } };
+  const building: Exchange = { prompt: "Taller", parts: ["hook"], steps: [], text: "", doing: { label: "Thinking" } };
+  const stopped: Exchange = { prompt: "A box", parts: ["hook"], steps: [], text: "", stopped: true };
   const kept = keptLog([done, building, stopped]);
   expect(kept.map((exchange) => exchange.prompt)).toEqual(["A hook", "A box"]);
   expect(kept[0]).toEqual({ ...done, text: "" });
 
-  const many = Array.from({ length: 40 }, (_, at): Exchange => ({ prompt: `request ${at}`, steps: [], text: "", error: "refused" }));
-  expect(keptLog(many).length).toBe(30);
+  const many = Array.from({ length: 110 }, (_, at): Exchange => ({ prompt: `request ${at}`, parts: ["hook"], steps: [], text: "", error: "refused" }));
+  expect(keptLog(many).length).toBe(100);
   expect(keptLog(many)[29]!.prompt).toBe("request 39");
 });
 
 test("what was kept comes back for the same person only, and text that is no log comes back as none", () => {
-  const kept = keptLog([{ prompt: "A hook", steps: [], text: "", result: { summary: "A hook.", check_first: [], seconds: 9 } }]);
+  const kept = keptLog([{ prompt: "A hook", parts: ["hook"], steps: [], text: "", result: { summary: "A hook.", check_first: [], seconds: 9 } }]);
   const text = JSON.stringify({ who: "a@example.test", exchanges: kept });
   expect(restoredLog(text, "a@example.test")).toEqual(kept);
   expect(restoredLog(text, "b@example.test")).toEqual([]);
@@ -98,9 +98,9 @@ test("what was kept comes back for the same person only, and text that is no log
 });
 
 test("a request still being built is kept as its words and its job, to be followed again from its first event", () => {
-  const building: Exchange = { prompt: "Taller", job: "j1", steps: [{ id: "t1", label: "Reading a part", state: "ok", summary: "" }], text: "half", doing: { label: "Thinking" } };
+  const building: Exchange = { prompt: "Taller", job: "j1", parts: ["hook"], steps: [{ id: "t1", label: "Reading a part", state: "ok", summary: "" }], text: "half", doing: { label: "Thinking" } };
   const kept = keptLog([building]);
-  expect(kept).toEqual([{ prompt: "Taller", job: "j1", steps: [], text: "" }]);
+  expect(kept).toEqual([{ prompt: "Taller", job: "j1", parts: ["hook"], steps: [], text: "" }]);
   expect(restoredLog(JSON.stringify({ who: "a@example.test", exchanges: kept }), "a@example.test")).toEqual(kept);
   expect(keptLog([applied(building, { type: "stopped" })])[0]).not.toHaveProperty("job");
 });
@@ -112,4 +112,30 @@ test("a log is somebody else's only when both addresses are known", () => {
   expect(whoseLog(log("a@example.test"), null)).toBe("unknown");
   expect(whoseLog(log(NO_ADDRESS), "a@example.test")).toBe("theirs");
   expect(whoseLog(null, "a@example.test")).toBe("theirs");
+});
+
+test("each part has its own conversation: the requests typed over it and the ones that wrote it", () => {
+  const over = (part: string, prompt: string): Exchange => ({ prompt, parts: [part], steps: [], text: "", stopped: true });
+  const wrote = applied(over("hook", "Now a sphere"), { type: "tool_done", id: "t1", ok: true, summary: "", project: "sphere" });
+  const all = [over("hook", "A hook"), wrote, over("box", "A box")];
+  const shown = (open: string | undefined) => ofPart(all, open).map((exchange) => exchange.prompt);
+  expect(shown("hook")).toEqual(["A hook", "Now a sphere"]);
+  expect(shown("sphere")).toEqual(["Now a sphere"]);
+  expect(shown("part")).toEqual([]);
+  expect(about(wrote, "sphere")).toBe(wrote);
+});
+
+test("a request with no part yet is shown while it is built, and an old one that never said is not", () => {
+  const building: Exchange = { prompt: "A cup", parts: [], steps: [], text: "", doing: { label: "Starting" } };
+  expect(ofPart([building], "hook")).toEqual([building]);
+  const old = JSON.stringify({ who: "a@example.test", exchanges: [{ prompt: "Old", steps: [], text: "", stopped: true }] });
+  expect(ofPart(restoredLog(old, "a@example.test"), "hook")).toEqual([]);
+});
+
+test("a conversation follows its part to a new name or folder, and goes with it to the trash", () => {
+  const exchange: Exchange = { prompt: "A hook", parts: ["Mounts/hook"], steps: [], text: "", stopped: true };
+  expect(moved([exchange], "Mounts/hook", "Mounts/peg")[0].parts).toEqual(["Mounts/peg"]);
+  expect(moved([exchange], "Mounts", "Walls")[0].parts).toEqual(["Walls/hook"]);
+  expect(moved([exchange], "Mounts/hook", undefined)).toEqual([]);
+  expect(moved([exchange], "Mounts/hoo", undefined)).toEqual([exchange]);
 });

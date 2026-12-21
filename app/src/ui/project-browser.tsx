@@ -26,6 +26,7 @@ import { Fragment } from "preact";
 import { useSignal, type Signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 
+import * as assistant from "../assistant";
 import * as backend from "../backend";
 import * as engine from "../engine";
 import {
@@ -106,6 +107,7 @@ export function ProjectBrowser() {
   const move = async (from: string, to: string) => {
     try {
       await backend.renameProject(from, to);
+      assistant.partMoved(from, to);
       if (S.openPath.peek() === from) S.openPath.value = to;
       await refresh();
     } catch (e) {
@@ -587,6 +589,7 @@ function PartMenu({
           if (!ok) return;
           try {
             await backend.deleteProject(part.path);
+            assistant.partMoved(part.path, undefined);
             if (S.openPath.peek() === part.path) S.openPath.value = undefined;
             forgetThumbnail(part.path);
             await refresh();

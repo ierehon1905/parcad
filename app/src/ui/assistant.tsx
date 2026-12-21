@@ -19,7 +19,7 @@ import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 
 import * as assistant from "../assistant";
-import type { Exchange, Step } from "../assistant-log";
+import { type Exchange, ofPart, type Step } from "../assistant-log";
 import { accountDoor } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
@@ -59,16 +59,16 @@ export function Assistant() {
 }
 
 function Log({ onExample }: { onExample: (text: string) => void }) {
-  const exchanges = assistant.exchanges.value;
+  const exchanges = ofPart(assistant.exchanges.value, S.openPath.value);
   const end = useRef<HTMLDivElement>(null);
   const hidden = S.askingOnPhone.value;
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [exchanges, hidden]);
+  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [assistant.exchanges.value, S.openPath.value, hidden]);
   if (hidden) return null;
 
   if (exchanges.length === 0) {
     const open = ["ready", "offered"].includes(assistant.state.value?.state ?? "");
     return (
-      <div class="flex flex-col flex-1 min-h-0 overflow-auto px-3 py-3">
+      <div key="empty" class="flex flex-col flex-1 min-h-0 overflow-auto px-3 py-3">
         {/* Pushed to the foot of the pane, above the field, and scrolled when the pane is shorter than what it says. */}
         <span class="flex-1" />
         {open && (
@@ -97,7 +97,7 @@ function Log({ onExample }: { onExample: (text: string) => void }) {
     );
   }
   return (
-    <div class="flex flex-col flex-1 min-h-0 overflow-auto gap-5 px-4 py-4">
+    <div key="conversation" class="flex flex-col flex-1 min-h-0 overflow-auto gap-5 px-4 py-4">
       {exchanges.map((exchange, at) => (
         <ExchangeView key={at} exchange={exchange} />
       ))}
@@ -181,6 +181,8 @@ function Row({ dot, children }: { dot: string; children: preact.ComponentChildre
  * The field, the button that builds, and what is left of the allowance.
  * Without an allowance the page is signed out, and the button is the sign-in.
  */
+const FEW_LEFT = 3;
+
 function Ask({ field, left, resets }: { field: preact.RefObject<HTMLTextAreaElement>; left?: number; resets?: string }) {
   const working = assistant.working.value !== undefined;
   const seconds = useSignal(0);
@@ -228,6 +230,8 @@ function Ask({ field, left, resets }: { field: preact.RefObject<HTMLTextAreaElem
 
   // In a narrow window the button is beside the field, where it costs no row of its own; while a job runs, it is the way to stop it.
   const narrow = S.narrow.value;
+  // A phone has no row to spare for what is always so: only for a request being built, a sign-in opening, or an allowance about to end.
+  const worthARow = !S.keyboardUp.value && (working || leaving.value || (left !== undefined && left <= FEW_LEFT));
   const beside = narrow ? "self-stretch w-24" : undefined;
   const stopButton = (
     <Button layout={beside} {...tip({ title: "Stop", text: "Stops the assistant. What it has saved stays saved." })} onClick={() => assistant.stop()}>
@@ -288,25 +292,27 @@ function Ask({ field, left, resets }: { field: preact.RefObject<HTMLTextAreaElem
         />
         {narrow && (working ? stopButton : buildButton)}
       </div>
-      <div class="flex items-center gap-2">
-        {working ? (
-          <span class="flex-1 text-small text-ink-dim">Working · {seconds.value} s</span>
-        ) : left === undefined ? (
-          <span class="flex-1 text-small text-ink-dim">{leaving.value ? "Opening the sign-in…" : "Free with a ParCAD account"}</span>
-        ) : (
-          <span
-            class="flex-1 text-small text-ink-dim"
-            {...tip({
-              title: "Free allowance",
-              text: `Whole again on ${day}. Your own AI builds here without one: its address is under your account.`,
-            })}
-          >
-            About {left} {left === 1 ? "part" : "parts"} left this week
-          </span>
-        )}
-        {!narrow && working && stopButton}
-        {!narrow && buildButton}
-      </div>
+      {(!narrow || worthARow) && (
+        <div class="flex items-center gap-2">
+          {working ? (
+            <span class="flex-1 text-small text-ink-dim">Working · {seconds.value} s</span>
+          ) : left === undefined ? (
+            <span class="flex-1 text-small text-ink-dim">{leaving.value ? "Opening the sign-in…" : "Free with a ParCAD account"}</span>
+          ) : (
+            <span
+              class="flex-1 text-small text-ink-dim"
+              {...tip({
+                title: "Free allowance",
+                text: `Whole again on ${day}. Your own AI builds here without one: its address is under your account.`,
+              })}
+            >
+              About {left} {left === 1 ? "part" : "parts"} left this week
+            </span>
+          )}
+          {!narrow && working && stopButton}
+          {!narrow && buildButton}
+        </div>
+      )}
     </form>
   );
 }
