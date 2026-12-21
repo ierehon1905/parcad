@@ -129,13 +129,13 @@ test("a request with no part yet is shown while it is built, and an old one that
   const building: Exchange = { prompt: "A cup", parts: [], steps: [], text: "", doing: { label: "Starting" } };
   expect(ofPart([building], "hook")).toEqual([building]);
   const old = JSON.stringify({ who: "a@example.test", exchanges: [{ prompt: "Old", steps: [], text: "", stopped: true }] });
-  expect(ofPart(restoredLog(old, "a@example.test"), "hook")).toEqual([]);
+  expect(restoredLog(old, "a@example.test")).toEqual([]);
 });
 
-test("a conversation follows its part to a new name or folder, and goes with it to the trash", () => {
+test("a conversation follows its part to a new name or folder, leaving a folder of the same name alone, and goes with it to the trash", () => {
   const exchange: Exchange = { prompt: "A hook", parts: ["Mounts/hook"], steps: [], text: "", stopped: true };
   expect(moved([exchange], "Mounts/hook", "Mounts/peg")[0].parts).toEqual(["Mounts/peg"]);
-  expect(moved([exchange], "Mounts", "Walls")[0].parts).toEqual(["Walls/hook"]);
+  expect(moved([exchange], "Mounts", undefined)).toEqual([exchange]);
   expect(moved([exchange], "Mounts/hook", undefined)).toEqual([]);
   expect(moved([exchange], "Mounts/hoo", undefined)).toEqual([exchange]);
 });

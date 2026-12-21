@@ -45,12 +45,11 @@ export function ofPart(exchanges: readonly Exchange[], open: string | undefined)
   );
 }
 
-/** The log once the part or folder `from` is at `to`, or gone: a request left with no part goes with it. */
+/** The log once the part `from` is at `to`, or gone: a request left with no part goes with it. */
 export function moved(exchanges: readonly Exchange[], from: string, to: string | undefined): Exchange[] {
-  const within = (part: string) => part === from || part.startsWith(`${from}/`);
   return exchanges.flatMap((exchange) => {
-    if (!exchange.parts.some(within)) return [exchange];
-    const parts = exchange.parts.flatMap((part) => (!within(part) ? [part] : to === undefined ? [] : [to + part.slice(from.length)]));
+    if (!exchange.parts.includes(from)) return [exchange];
+    const parts = exchange.parts.flatMap((part) => (part !== from ? [part] : to === undefined ? [] : [to]));
     return parts.length > 0 || !ended(exchange) ? [{ ...exchange, parts }] : [];
   });
 }
@@ -142,8 +141,9 @@ export function restoredLog(text: string | null, who: string): Exchange[] {
         (exchange): exchange is Exchange =>
           typeof exchange === "object" && exchange !== null && typeof (exchange as Exchange).prompt === "string" && Array.isArray((exchange as Exchange).steps),
       )
-      // One kept before a request said which part it was about.
-      .map((exchange) => (Array.isArray(exchange.parts) ? exchange : { ...exchange, parts: [] }));
+      .map((exchange) => (Array.isArray(exchange.parts) ? exchange : { ...exchange, parts: [] }))
+      // One kept before a request said which part it was about belongs to no conversation, unless it may still write one.
+      .filter((exchange) => exchange.parts.length > 0 || !ended(exchange));
   } catch {
     return [];
   }

@@ -6,6 +6,7 @@
  * lets these be read — and tested — without a browser.
  */
 
+import * as assistant from "../assistant";
 import * as backend from "../backend";
 import { freePath, join, leafOf, STARTER } from "../projects";
 import * as S from "../state";
@@ -37,6 +38,7 @@ export async function newPart(
   const script = name.from ? await backend.readProject(name.from) : STARTER;
   try {
     await backend.createProject(path, script);
+    assistant.partMoved(path, undefined);
     await refresh();
     await choose(path);
   } catch (e) {

@@ -650,8 +650,11 @@ export function watchVisibleHeight(): (() => void) | undefined {
     }),
     (height) => {
       visibleHeight.value = height;
-      release?.();
-      release = height === undefined ? undefined : holdPage(() => view.scale > 1);
+      if (height !== undefined) release ??= holdPage(() => view.scale > 1);
+      else {
+        release?.();
+        release = undefined;
+      }
     },
     () => window.scrollTo(0, 0),
   );

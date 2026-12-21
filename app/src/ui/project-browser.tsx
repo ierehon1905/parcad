@@ -560,6 +560,7 @@ function PartMenu({
         const path = freePath(taken, parentOf(part.path), part.name);
         try {
           await backend.createProject(path, await backend.readProject(part.path));
+          assistant.partMoved(path, undefined);
           await refresh();
         } catch (e) {
           await failed(e);

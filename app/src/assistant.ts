@@ -166,7 +166,7 @@ async function send(prompt: string) {
   await follow(job);
 }
 
-/** The part or folder `from` is at `to` now, or gone: a part made later under its name starts with an empty conversation. */
+/** The part `from` is at `to` now, or gone: one just made under its name starts with an empty conversation, however the last one left. */
 export function partMoved(from: string, to: string | undefined) {
   exchanges.value = moved(exchanges.peek(), from, to);
 }
