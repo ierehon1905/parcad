@@ -14,8 +14,6 @@ Hard invariants (always exit 1 on failure):
   - Manifest-referenced local paths (icons, logos, skills, mcpServers) exist.
   - Every plugin icon matches app/public/icon-512.png byte-for-byte, and plugins
     mirrored without symlink dereferencing keep a regular file (not a symlink).
-  - Shared skills (field-instrument) match packaging/plugin byte-for-byte
-    (preserving CRLF/LF).
 
 Tracked migration checks (warnings by default; exit 1 under --strict):
   - Hosted parcad/SKILL.md files stay byte-identical across hosted plugins.
@@ -80,7 +78,6 @@ HOSTED_PLUGINS = [
     "chatgpt-plugin",
     "antigravity-plugin",
 ]
-SHARED_SKILLS = ["field-instrument"]
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 # Matches a conditional qualifier governing the same sentence/clause.
@@ -306,25 +303,6 @@ def check_icons(errors: list[str]) -> None:
             )
 
 
-def check_shared_skills(errors: list[str]) -> None:
-    for skill in SHARED_SKILLS:
-        source_path = PACKAGING / LOCAL_PLUGIN / "skills" / skill / "SKILL.md"
-        if not source_path.is_file():
-            errors.append(f"missing shared skill source: {source_path.relative_to(REPO)}")
-            continue
-        expected = source_path.read_bytes()
-        for plugin in HOSTED_PLUGINS:
-            target_path = PACKAGING / plugin / "skills" / skill / "SKILL.md"
-            if not target_path.is_file():
-                errors.append(f"missing shared skill copy: {target_path.relative_to(REPO)}")
-                continue
-            if target_path.read_bytes() != expected:
-                errors.append(
-                    f"shared skill drift: packaging/{plugin}/skills/{skill}/SKILL.md "
-                    f"differs from packaging/{LOCAL_PLUGIN}/skills/{skill}/SKILL.md"
-                )
-
-
 def check_hosted_parcad_skills(warnings: list[str]) -> None:
     groups: dict[bytes, list[str]] = collections.defaultdict(list)
     for plugin in HOSTED_PLUGINS:
@@ -424,7 +402,6 @@ def main() -> int:
     check_plugin_dirs_classified(errors)
     check_manifests(expected, errors)
     check_icons(errors)
-    check_shared_skills(errors)
     check_hosted_parcad_skills(warnings)
     hosted_gated, local_gated = parse_runtime_gated_tools(errors)
     check_runtime_gated_tool_mentions(hosted_gated, local_gated, warnings)

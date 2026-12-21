@@ -85,8 +85,7 @@ packaging/                  Two skill profiles (local, hosted) + thin target
 
 ### 1. Keep canonical copies + strict CI checks (no checked-in codegen)
 
-There are only **two skills** (`field-instrument`, identical everywhere;
-`parcad` in `local` and `hosted` profiles) and **four thin manifests** (where
+There is only **one skill** (`parcad`, in `local` and `hosted` profiles) and **four thin manifests** (where
 ChatGPT's `plugin.json` is mostly vendor-specific listing and review prose, and
 intentionally decouples its listing `version` from `Cargo.toml`).
 

@@ -13,7 +13,7 @@ for your slicer, STEP for any CAD, or STL.
 agy plugin install https://github.com/ierehon1905/parcad/tree/main/packaging/antigravity-plugin
 ```
 
-Or add only the server, without the skills:
+Or add only the server, without the skill:
 
 ```bash
 agy mcp add parcad https://mcp.parcad.dev/mcp
@@ -24,9 +24,8 @@ agy mcp add parcad https://mcp.parcad.dev/mcp
 - **The ParCAD MCP server**, `https://mcp.parcad.dev/mcp`, the same server
   ParCAD's Claude and ChatGPT apps use. Opening a saved part draws it in 3D
   right in the chat.
-- **Two skills.** `parcad` tells the agent to model parts with ParCAD's tools,
-  read its docs first and quote measured numbers. `field-instrument` is an
-  optional style for parts that look like a precise hand-held instrument.
+- **One skill.** `parcad` tells the agent to model parts with ParCAD's tools, look
+  the language up in its docs and quote measured numbers.
 
 Nothing runs on your computer. There are no scripts, hooks or binaries here.
 
@@ -46,6 +45,3 @@ To run ParCAD on your own machine instead, with no account, see
 
 AGPL-3.0-or-later, the same as ParCAD. Made by Leon Minasian and Maging Studio.
 Support: contact@parcad.dev.
-
-The field-instrument style draws on the publicly documented design principles
-of teenage engineering. ParCAD is not affiliated with or endorsed by them.

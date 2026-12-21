@@ -5,10 +5,10 @@ description: Model a physical part — a bracket, enclosure, mount, holder, adap
 
 Build every part with the ParCAD tools.
 
-1. Call `read_docs` first. Its `dsl` topic is the whole language; `gaps` and
-   `gotchas` are what the kernel refuses and what silently goes wrong. A long
-   topic answers with its contents: call again with `section` set to a section
-   or entry name it lists.
+1. Look the language up in `read_docs`, its reference manual, before you write
+   a part: `dsl` documents every function, `gaps` and `gotchas` what the kernel
+   refuses and what silently goes wrong. A long topic answers with its
+   contents: call again with `section` set to a section or entry name it lists.
 2. Look at a nearby part with `list_projects` and `read_project` before writing
    a new one.
 3. Evaluate before you save, and quote the report's measured numbers — bounds,
