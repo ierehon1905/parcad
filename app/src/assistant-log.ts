@@ -28,7 +28,7 @@ export interface Exchange {
   /** The model's words as they arrive; kept only when no call follows them. */
   text: string;
   /** How it ended, once it has. */
-  result?: { summary: string; check_first: string[]; question?: Question; seconds: number };
+  result?: { project?: string | null; summary: string; check_first: string[]; question?: Question; seconds: number };
   stopped?: boolean;
   error?: string;
 }
@@ -45,6 +45,12 @@ export function ofPart(exchanges: readonly Exchange[], open: string | undefined)
   );
 }
 
+/** Whether an answer to `exchange`'s question would reach the part it asks about: the one the job left, where it left one. */
+export function asksAbout(exchange: Exchange, open: string | undefined): boolean {
+  const left = exchange.result?.project;
+  return exchange.result?.question !== undefined && (!left || left === open);
+}
+
 /** One request and how it ended, in words: what the next request about the part leans on. */
 export interface Said {
   asked: string;
@@ -57,12 +63,12 @@ const RECALLED = 6;
 /** What was said about the open part before now, oldest first. */
 export function recent(exchanges: readonly Exchange[], open: string | undefined): Said[] {
   return ofPart(exchanges, open)
-    .filter((exchange) => ended(exchange) && exchange.prompt !== "")
+    .filter(ended)
     .slice(-RECALLED)
     .map(({ prompt, result, stopped }) => {
       const asked = result?.question && `${result.question.text} (${result.question.options.join(" / ")})`;
       const answered = result ? [result.summary, asked].filter(Boolean).join(" ") : stopped ? "(stopped by the person)" : "(failed)";
-      return { asked: prompt, answered };
+      return { asked: prompt || "(asked from another device)", answered };
     });
 }
 
@@ -71,7 +77,8 @@ export function moved(exchanges: readonly Exchange[], from: string, to: string |
   return exchanges.flatMap((exchange) => {
     if (!exchange.parts.includes(from)) return [exchange];
     const parts = exchange.parts.flatMap((part) => (part !== from ? [part] : to === undefined ? [] : [to]));
-    return parts.length > 0 || !ended(exchange) ? [{ ...exchange, parts }] : [];
+    const result = exchange.result?.project === from && to !== undefined ? { ...exchange.result, project: to } : exchange.result;
+    return parts.length > 0 || !ended(exchange) ? [{ ...exchange, parts, ...(result ? { result } : {}) }] : [];
   });
 }
 

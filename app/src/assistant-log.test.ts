@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { about, applied, type Exchange, keptLog, moved, NO_ADDRESS, ofPart, recent, restoredLog, whoseLog } from "./assistant-log";
+import { about, applied, asksAbout, type Exchange, keptLog, moved, NO_ADDRESS, ofPart, recent, restoredLog, whoseLog } from "./assistant-log";
 import type { AssistantEvent } from "./backend";
 
 const asked: Exchange = { prompt: "A wall hook", parts: ["hook"], steps: [], text: "", doing: { label: "Starting" } };
@@ -150,4 +150,15 @@ test("a request takes along what was said about its part, with the question it m
   ]);
   expect(recent([hook, box, now], "part")).toEqual([]);
   expect(keptLog([hook])[0]!.result?.question).toEqual(question);
+});
+
+test("a question is answered over the part it is about, also after a rename, and one from another device goes along", () => {
+  const question = { text: "How thick is your door?", options: ["35 mm", "40 mm"] };
+  const over: Exchange = { prompt: "", parts: ["bracket"], steps: [], text: "" };
+  const made = applied(over, { type: "done", result: { project: "door-hook", summary: "A hook.", check_first: [], question, seconds: 9 } });
+  expect(asksAbout(made, "door-hook")).toBe(true);
+  expect(asksAbout(made, "bracket")).toBe(false);
+  expect(asksAbout(moved([made], "door-hook", "robe-hook")[0]!, "robe-hook")).toBe(true);
+  expect(asksAbout(applied(over, { type: "done", result: { project: null, summary: "It fits.", check_first: [], question, seconds: 9 } }), "bracket")).toBe(true);
+  expect(recent([made], "door-hook")[0]!.asked).toBe("(asked from another device)");
 });

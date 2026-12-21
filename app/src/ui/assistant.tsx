@@ -19,7 +19,7 @@ import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 
 import * as assistant from "../assistant";
-import { type Exchange, ofPart, type Step } from "../assistant-log";
+import { asksAbout, type Exchange, ofPart, type Step } from "../assistant-log";
 import { accountDoor } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
@@ -101,7 +101,7 @@ function Log({ onExample }: { onExample: (text: string) => void }) {
   return (
     <div key="conversation" class="flex flex-col flex-1 min-h-0 overflow-auto gap-5 px-4 py-4">
       {exchanges.map((exchange, at) => (
-        <ExchangeView key={at} exchange={exchange} answerable={answerable && at === exchanges.length - 1} />
+        <ExchangeView key={at} exchange={exchange} answerable={answerable && at === exchanges.length - 1 && asksAbout(exchange, S.openPath.value)} />
       ))}
       <div ref={end} />
     </div>
