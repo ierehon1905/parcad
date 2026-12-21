@@ -261,6 +261,14 @@ describe("a signed-in page", () => {
     expect(asked()).toBe(1);
   });
 
+  test("still knows who signed in with no network and a token that has run out", async () => {
+    const { server, tab, account } = await signedInPage();
+    expect(await account.who()).toBe("visitor@example.test");
+    tab.clock += server.lifetime * 1000;
+    tab.env.fetch = () => Promise.reject(new TypeError("Load failed"));
+    expect(await signedIn(SERVER, tab.env)!.who()).toBe("visitor@example.test");
+  });
+
   test("a sign-in that carries no address has none, and a server that cannot say is asked again", async () => {
     const none = hosted();
     none.email = null;
@@ -364,5 +372,17 @@ describe("eachEvent", () => {
     const seen: string[] = [];
     await eachEvent(stream(": keep-alive\n\ndata: {\"revi", "sion\":1}\n\ndata: one\ndata: two\r\n\r\nevent: named\n\ndata: unfinished"), (data) => seen.push(data));
     expect(seen).toEqual(['{"revision":1}', "one\ntwo"]);
+  });
+
+  test("gives up a stream that has gone silent, as a dropped connection, and lets go of it", async () => {
+    let released = false;
+    const silent = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode("data: one\n\n")),
+      cancel: () => void (released = true),
+    });
+    const seen: string[] = [];
+    await expect(eachEvent(silent, (data) => seen.push(data), 20)).rejects.toBeInstanceOf(TypeError);
+    expect(seen).toEqual(["one"]);
+    expect(released).toBe(true);
   });
 });

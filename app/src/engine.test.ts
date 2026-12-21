@@ -5,7 +5,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type * as Engine from "./engine";
 import type * as State from "./state";
@@ -19,6 +19,9 @@ let engine: typeof Engine;
 let S: typeof State;
 let variants: typeof Sweep;
 const asked: Asked[] = [];
+type Push = { name: string; script: string; base: number | null };
+/** The host's session, for a test that has one; null is what every push is answered otherwise. */
+let session: ((push: Push) => unknown) | undefined;
 const page = globalThis as { window?: unknown; location?: unknown };
 
 const heightOf = (graph: unknown) => (graph as { nodes: { size: { z: number } }[] }).nodes[0].size.z;
@@ -43,12 +46,29 @@ function type(source: string) {
   S.editorRef.current = { state: EditorState.create({ doc: source }) } as EditorView;
 }
 
+/** An editor that takes edits, as the real one does. */
+function editable(source: string) {
+  const view = {
+    state: EditorState.create({ doc: source }),
+    dispatch(change: TransactionSpec) {
+      view.state = view.state.update(change).state;
+      S.docSource.value = view.state.doc.toString();
+      engine.schedule();
+    },
+  };
+  S.editorRef.current = view as unknown as EditorView;
+  S.docSource.value = source;
+  S.savedSource.value = source;
+  return view;
+}
+
 beforeAll(async () => {
   page.location = { search: "", hash: "", origin: "tauri://localhost" };
   page.window = Object.assign(Object.create(globalThis), {
     __TAURI_INTERNALS__: {
       invoke: (command: string, args: Record<string, unknown>) => {
-        if (command === "push_session" || command === "report_shown") return Promise.resolve(null);
+        if (command === "push_session") return Promise.resolve(session?.(args as unknown as Push) ?? null);
+        if (command === "report_shown") return Promise.resolve(null);
         return new Promise((answer, refuse) => asked.push({ command, args, answer, refuse }));
       },
       transformCallback: () => 0,
@@ -67,6 +87,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   asked.length = 0;
+  session = undefined;
   variants.forgetPart();
   S.openPath.value = "stand";
   type(SOURCE);
@@ -158,4 +179,62 @@ test("a typo in an importPart leaves the variant on screen chosen", async () => 
   await settled();
   expect(S.errorText.value).toContain('lid has no variant "tal"');
   expect(variants.chosen.value).toBe("tall");
+});
+
+test("an edit saved while the session was on another part reaches the part on screen", async () => {
+  const view = editable(SOURCE);
+  const settling = engine.settleSaved();
+  (await waitFor("read_project")).answer({ script: SOURCE.replace("5, 5", "8, 8"), files: {} });
+  await settling;
+  expect(view.state.doc.toString()).toContain("box(8, 8, p.h)");
+  expect(S.isDirty.value).toBe(false);
+});
+
+test("what a person typed while the host was asked is not written over by what it had saved", async () => {
+  const view = editable(SOURCE);
+  const settling = engine.settleSaved();
+  const read = await waitFor("read_project");
+  view.dispatch({ changes: { from: 0, insert: "// mine\n" } });
+  read.answer({ script: SOURCE.replace("5, 5", "8, 8"), files: {} });
+  await settling;
+  expect(view.state.doc.toString()).toBe(`// mine\n${SOURCE}`);
+  expect(S.isDirty.value).toBe(true);
+});
+
+test("of two reads of the saved part that overlap, the newer text ends on screen", async () => {
+  const view = editable(SOURCE);
+  const first = engine.settleSaved();
+  const early = await waitFor("read_project");
+  const second = engine.settleSaved();
+  const late = await waitFor("read_project");
+  early.answer({ script: SOURCE.replace("5, 5", "8, 8"), files: {} });
+  await first;
+  late.answer({ script: SOURCE.replace("5, 5", "9, 9"), files: {} });
+  (await waitFor("read_project")).answer({ script: SOURCE.replace("5, 5", "9, 9"), files: {} });
+  await second;
+  expect(view.state.doc.toString()).toContain("box(9, 9, p.h)");
+  expect(S.isDirty.value).toBe(false);
+});
+
+test("a request about the part on screen puts the session on that part first", async () => {
+  editable(SOURCE);
+  const pushed: Push[] = [];
+  session = (push) => (pushed.push(push), { ...push, revision: 7, origin: "window" });
+  const holding = engine.holdOpenPart();
+  (await waitFor("read_project")).answer({ script: SOURCE, files: {} });
+  expect(await holding).toBe("stand");
+  expect(pushed).toMatchObject([{ name: "stand", script: SOURCE, base: null }]);
+});
+
+test("a part opened here is put on the session that moved on while this window was not listening", async () => {
+  editable(SOURCE);
+  let on = { name: "laptop", script: "return box(1, 1, 1);", revision: 40 };
+  session = (push) => {
+    if (push.base !== null && push.base >= on.revision) on = { name: push.name, script: push.script, revision: on.revision + 1 };
+    return on;
+  };
+  engine.openProject("hook");
+  (await waitFor("read_project")).answer({ script: "return box(2, 2, 2);", files: {} });
+  (await waitFor("evaluate")).answer(evaluated({ nodes: [{ size: { z: 2 } }] }));
+  expect(on).toMatchObject({ name: "hook", script: "return box(2, 2, 2);" });
 });

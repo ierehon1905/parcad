@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { applied, type Exchange, keptLog, restoredLog } from "./assistant-log";
+import { applied, type Exchange, keptLog, NO_ADDRESS, restoredLog, whoseLog } from "./assistant-log";
 import type { AssistantEvent } from "./backend";
 
 const asked: Exchange = { prompt: "A wall hook", steps: [], text: "", doing: { label: "Starting" } };
@@ -74,7 +74,7 @@ test("a job that is stopped or fails says so and is doing nothing", () => {
   });
 });
 
-test("a reload keeps the finished requests, newest last, and nothing that was in flight", () => {
+test("a reload keeps the finished requests, newest last, and one the host had not taken yet is not among them", () => {
   const done: Exchange = { prompt: "A hook", steps: [{ id: "t1", label: "Saving the part", state: "ok", summary: "" }], text: "half a sentence", result: { summary: "A hook.", check_first: [], seconds: 9 } };
   const building: Exchange = { prompt: "Taller", steps: [], text: "", doing: { label: "Thinking" } };
   const stopped: Exchange = { prompt: "A box", steps: [], text: "", stopped: true };
@@ -95,4 +95,21 @@ test("what was kept comes back for the same person only, and text that is no log
   expect(restoredLog(null, "a@example.test")).toEqual([]);
   expect(restoredLog("not json", "a@example.test")).toEqual([]);
   expect(restoredLog(JSON.stringify({ who: "a@example.test", exchanges: [{ prompt: 1 }, "x"] }), "a@example.test")).toEqual([]);
+});
+
+test("a request still being built is kept as its words and its job, to be followed again from its first event", () => {
+  const building: Exchange = { prompt: "Taller", job: "j1", steps: [{ id: "t1", label: "Reading a part", state: "ok", summary: "" }], text: "half", doing: { label: "Thinking" } };
+  const kept = keptLog([building]);
+  expect(kept).toEqual([{ prompt: "Taller", job: "j1", steps: [], text: "" }]);
+  expect(restoredLog(JSON.stringify({ who: "a@example.test", exchanges: kept }), "a@example.test")).toEqual(kept);
+  expect(keptLog([applied(building, { type: "stopped" })])[0]).not.toHaveProperty("job");
+});
+
+test("a log is somebody else's only when both addresses are known", () => {
+  const log = (who: string) => JSON.stringify({ who, exchanges: [] });
+  expect(whoseLog(log("a@example.test"), "a@example.test")).toBe("theirs");
+  expect(whoseLog(log("a@example.test"), "b@example.test")).toBe("another");
+  expect(whoseLog(log("a@example.test"), null)).toBe("unknown");
+  expect(whoseLog(log(NO_ADDRESS), "a@example.test")).toBe("theirs");
+  expect(whoseLog(null, "a@example.test")).toBe("theirs");
 });

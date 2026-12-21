@@ -19,6 +19,9 @@ use parcad_occt::protocol::{
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+mod wall;
+use wall::judge_wall;
+
 /// Every check the part carries, judged: `passed` when nothing failed —
 /// four words when there is nothing to say — or `failed` with each failure
 /// named, measured and located.
@@ -871,45 +874,6 @@ fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> 
     }
     f.at = fit.closest_mm;
     Some(f)
-}
-
-/// A wall is under `min` by what the reply shows: a wall drawn at 2.4 mm is
-/// sampled a hair under it, and "2.4 against 2.4, failed" names no fix.
-fn judge_wall(
-    check: &Check,
-    wall: &mut dyn FnMut(f64) -> Result<ThicknessResult, String>,
-) -> Result<Option<FailedCheck>, String> {
-    let min = check.wall.as_ref().expect("wall").min;
-    let result = wall(min)?;
-    let skip_kind = |kind: ThinKind| match kind {
-        // Beside every sharp edge and on every round: never a wall.
-        ThinKind::Edge => true,
-        ThinKind::Feather => check.ignore.iter().any(|i| i == "feather"),
-        ThinKind::Wall => false,
-    };
-    let tagged = |sample: &ThicknessSample, names: &[String]| {
-        sample.tags.iter().chain(&sample.opposite_tags).any(|t| names.contains(t))
-    };
-    let counts = |sample: &ThicknessSample| {
-        !skip_kind(sample.kind)
-            && !tagged(sample, &check.ignore)
-            && (check.on.is_empty() || tagged(sample, &check.on))
-            && round_mm(sample.thickness_mm) < min
-    };
-    let worst = result
-        .thin_spots
-        .iter()
-        .chain(result.min.iter())
-        .filter(|s| counts(s))
-        .min_by(|a, b| a.thickness_mm.total_cmp(&b.thickness_mm));
-    Ok(worst.map(|s| {
-        let mut f = FailedCheck::of(check);
-        f.measured_mm = Some(round_mm(s.thickness_mm));
-        f.at = Some([round_point(s.at), round_point(s.opposite)]);
-        f.surface_of = s.tags.first().cloned();
-        f.opposite_surface_of = s.opposite_tags.first().cloned();
-        f
-    }))
 }
 
 #[cfg(test)]

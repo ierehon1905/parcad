@@ -29,6 +29,7 @@ import type { AgentLink, AvailableUpdate, KernelLoad, McpStatus } from "./backen
 import type { VertexPoint } from "./entities";
 import type { Projects } from "./projects";
 import { store, stored } from "./store";
+import { steadyHeight } from "./visible-height";
 import type { FaceMaterial, Viewport } from "./viewport";
 
 /**
@@ -50,7 +51,7 @@ export interface PrintFinding {
   fix: string;
   body?: string;
   thickness_mm?: number;
-  thin_kind?: "feather" | "wall" | "edge" | "corner" | "thread";
+  thin_kind?: "feather" | "wall" | "edge" | "corner" | "colour" | "thread";
   removed_mm3?: number;
   unsupported_mm2?: number;
   at?: [number, number, number];
@@ -625,7 +626,7 @@ NARROW?.addEventListener("change", (now) => (narrow.value = now.matches));
 /**
  * How much of the window's height can be seen, while a phone's keyboard
  * covers the foot of the page without resizing it, as iOS does. Undefined
- * wherever the whole window is visible, or the page is zoomed with two fingers.
+ * wherever the whole window is visible.
  */
 export const visibleHeight = signal<number | undefined>(undefined);
 
@@ -638,18 +639,22 @@ export const visibleHeight = signal<number | undefined>(undefined);
 export function watchVisibleHeight(): (() => void) | undefined {
   const view = typeof window === "undefined" ? undefined : window.visualViewport;
   if (!view) return undefined;
-  const fit = () => {
-    if (view.scale !== 1) return void (visibleHeight.value = undefined);
-    const covered = window.innerHeight - view.height > 80;
-    visibleHeight.value = covered ? Math.round(view.height) : undefined;
-    // Nothing here scrolls the page itself: wherever the keyboard panned it to, it belongs at the top.
-    if (window.scrollY !== 0 || view.offsetTop !== 0) window.scrollTo(0, 0);
-  };
-  view.addEventListener("resize", fit);
-  view.addEventListener("scroll", fit);
+  const { moved, stop } = steadyHeight(
+    () => ({
+      height: view.height,
+      scale: view.scale,
+      page: document.documentElement.clientHeight,
+      panned: window.scrollY + view.offsetTop,
+    }),
+    (height) => (visibleHeight.value = height),
+    () => window.scrollTo(0, 0),
+  );
+  view.addEventListener("resize", moved);
+  view.addEventListener("scroll", moved);
   return () => {
-    view.removeEventListener("resize", fit);
-    view.removeEventListener("scroll", fit);
+    stop();
+    view.removeEventListener("resize", moved);
+    view.removeEventListener("scroll", moved);
   };
 }
 

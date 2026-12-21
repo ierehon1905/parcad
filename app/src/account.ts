@@ -294,9 +294,11 @@ function account(server: string, env: Browser, arrived: Promise<void>): Account 
     host,
     request,
     async who() {
+      // What this browser was told before needs no server: a page loaded with no network still knows whose it is.
+      if (!ended) await arrived.catch(() => {});
+      const known = ended ? undefined : read<Kept>(env.kept, KEPT);
+      if (known?.server === server && known.email !== undefined) return known.email;
       await token();
-      const known = kept().email;
-      if (known !== undefined) return known;
       const response = await call("account", { method: "GET" });
       // An edge from before it told a page who is signed in: nothing to show, and worth asking again later.
       if (!response.ok) return null;
@@ -348,13 +350,32 @@ function account(server: string, env: Browser, arrived: Promise<void>): Account 
   };
 }
 
-/** Call `onMessage` with the data of each server-sent event until the stream ends. */
-export async function eachEvent(body: ReadableStream<Uint8Array>, onMessage: (data: string) => void): Promise<void> {
+/** Three of the comments a server sends every 15 s to keep a stream open. */
+const SILENT_MS = 45_000;
+
+/**
+ * Call `onMessage` with the data of each server-sent event until the stream ends.
+ *
+ * A stream that goes silent for `silentMs` is given up as a TypeError, as a
+ * dropped connection is: a phone that slept holds one that never ends and
+ * never speaks again.
+ */
+export async function eachEvent(body: ReadableStream<Uint8Array>, onMessage: (data: string) => void, silentMs = SILENT_MS): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const next = () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const silent = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new TypeError("the stream went silent")), silentMs);
+    });
+    return Promise.race([reader.read(), silent]).finally(() => clearTimeout(timer));
+  };
   let unread = "";
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await next().catch((failed) => {
+      void reader.cancel().catch(() => {});
+      throw failed;
+    });
     if (done) return;
     const events = (unread + decoder.decode(value, { stream: true })).split(/\r?\n\r?\n/);
     unread = events.pop()!;

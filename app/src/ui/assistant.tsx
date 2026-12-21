@@ -198,11 +198,15 @@ function Ask({ field, left, resets }: { field: preact.RefObject<HTMLTextAreaElem
     if (!S.narrow.peek()) field.current?.focus();
   }, []);
   // As tall as what is typed, up to the cap its class sets, so nothing scrolls inside it sooner than it must.
+  const measured = useRef("");
   useEffect(() => {
     const el = field.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight + 2}px`;
+    // Let go of its height only where it may need less: iOS scrolls the page after a field that shrinks and grows on each key.
+    if (!draft.value.startsWith(measured.current)) el.style.height = "auto";
+    measured.current = draft.value;
+    const needed = `${el.scrollHeight + 2}px`;
+    if (el.style.height !== needed) el.style.height = needed;
   }, [draft.value]);
 
   const ready = !working && !leaving.value && draft.value.trim() !== "";
@@ -216,6 +220,8 @@ function Ask({ field, left, resets }: { field: preact.RefObject<HTMLTextAreaElem
       return;
     }
     draft.value = "";
+    // The keyboard goes with the request, and the conversation it covered comes back to show the answer.
+    if (S.narrow.peek()) field.current?.blur();
     void assistant.ask(prompt);
   };
   const day = resets && new Date(resets).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });

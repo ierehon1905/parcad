@@ -71,7 +71,7 @@ fn no_wall(_: f64) -> Result<ThicknessResult, String> {
 }
 
 /// Judged with a wall sweep and no holes to find.
-fn judged(
+pub(super) fn judged(
     doc: &Doc,
     snapshot: &EvaluationSnapshot,
     wall: &mut dyn FnMut(f64) -> Result<ThicknessResult, String>,
@@ -455,112 +455,4 @@ fn a_mechanism_check_is_judged_on_its_worst_pair_at_its_drive_value() {
         "{\"drive\":[0.0,1.0],\"joints\":[{\"body\":\"lever\",\"kind\":\"turn\",\"axis\":[0.0,1.0,0.0],\"at\":[-30.0,0.0,42.0],\"knots\":[[0.0,0.0],[1.0,-18.0]]},\
          {\"body\":\"pusher\",\"kind\":\"slide\",\"axis\":[1.0,0.0,0.0],\"knots\":[[0.0,0.0],[1.0,12.0]]}]}"
     );
-}
-
-/// A wall check reads the sweep at its own threshold, leaves edges out
-/// always, and leaves out what `ignore` and `on` say.
-#[test]
-fn a_wall_check_reads_the_sweep_and_honours_ignore_and_on() {
-    let doc = parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 0, "nodes": [
-        { "op": "cuboid", "size": { "x": 10, "y": 10, "z": 10 }, "tag": "cups" }
-    ], "checks": [
-        { "wall": { "min": 1.0 } },
-        { "wall": { "min": 1.0 }, "ignore": ["feather"] },
-        { "wall": { "min": 1.0 }, "on": ["cups"] },
-        { "wall": { "min": 1.0 }, "ignore": ["cups"] }
-    ] }))
-    .unwrap();
-    let sample = |kind: ThinKind, thickness_mm: f64, tag: &str| ThicknessSample {
-        thickness_mm,
-        at: [1.0, 2.0, 3.0],
-        opposite: [1.0, 2.0, 3.5],
-        inward: [0.0, 0.0, 1.0],
-        tags: vec![tag.to_string()],
-        opposite_tags: vec!["floor".to_string()],
-        body: None,
-        kind,
-        wedge_deg: None,
-        surface: None,
-        opposite_surface: None,
-        faces: (0, 1),
-        samples: 1,
-        extent_mm: None,
-        span: None,
-        corner: None,
-        thread: None,
-    };
-    let mut thresholds = Vec::new();
-    let mut sweep = |min: f64| {
-        thresholds.push(min);
-        Ok(ThicknessResult {
-            samples: 3,
-            discarded: 0,
-            min: Some(sample(ThinKind::Feather, 0.0, "cups")),
-            below_threshold: 2,
-            below_threshold_at_edges: 1,
-            thin_spots: vec![
-                sample(ThinKind::Feather, 0.0, "cups"),
-                sample(ThinKind::Wall, 0.5, "lip"),
-                sample(ThinKind::Edge, 0.2, "cups"),
-            ],
-            spacing_mm: 0.5,
-            edges_checked: 1,
-            face_pairs_checked: 1,
-            surfaces_skipped: Vec::new(),
-        })
-    };
-    let report = judged(&doc, &snapshot(Vec::new()), &mut sweep).unwrap();
-    assert_eq!(thresholds, [1.0; 4]);
-    let measured: Vec<Option<f64>> = report.failed.iter().map(|f| f.measured_mm).collect();
-    // Plain: the feather at 0. Ignoring feathers: the 0.5 wall. On cups:
-    // only the feather is on cups. Ignoring cups: the 0.5 wall on lip.
-    assert_eq!(measured, [Some(0.0), Some(0.5), Some(0.0), Some(0.5)]);
-    assert_eq!(report.failed[0].surface_of.as_deref(), Some("cups"));
-    assert_eq!(report.failed[1].check, "wall min 1 ignore feather");
-}
-
-#[test]
-fn a_wall_drawn_at_its_minimum_passes() {
-    let doc = |min: f64| {
-        parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 0, "nodes": [
-            { "op": "cuboid", "size": { "x": 10, "y": 10, "z": 10 } }
-        ], "checks": [{ "wall": { "min": min } }] }))
-        .unwrap()
-    };
-    let mut sweep = |_: f64| {
-        let at_the_limit = ThicknessSample {
-            thickness_mm: 2.399_999_6,
-            at: [0.0; 3],
-            opposite: [0.0, 0.0, 2.4],
-            inward: [0.0, 0.0, 1.0],
-            tags: Vec::new(),
-            opposite_tags: Vec::new(),
-            body: None,
-            kind: ThinKind::Wall,
-            wedge_deg: None,
-            surface: None,
-            opposite_surface: None,
-            faces: (0, 1),
-            samples: 1,
-            extent_mm: None,
-            span: None,
-            corner: None,
-            thread: None,
-        };
-        Ok(ThicknessResult {
-            samples: 1,
-            discarded: 0,
-            min: Some(at_the_limit.clone()),
-            below_threshold: 1,
-            below_threshold_at_edges: 0,
-            thin_spots: vec![at_the_limit],
-            spacing_mm: 0.5,
-            edges_checked: 1,
-            face_pairs_checked: 1,
-            surfaces_skipped: Vec::new(),
-        })
-    };
-    assert_eq!(judged(&doc(2.4), &snapshot(Vec::new()), &mut sweep).unwrap().verdict, "passed");
-    let failed = judged(&doc(2.5), &snapshot(Vec::new()), &mut sweep).unwrap();
-    assert_eq!(failed.failed[0].measured_mm, Some(2.4));
 }

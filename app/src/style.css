@@ -200,6 +200,13 @@
     font-size: 12.5px;
   }
 
+  /* Typed into on a phone, as --text-field is: iOS zooms the page in on anything smaller. */
+  @media (max-width: 767px) {
+    .cm-editor {
+      font-size: var(--text-field);
+    }
+  }
+
   .cm-editor.cm-focused {
     @apply outline-none;
   }

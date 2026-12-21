@@ -210,7 +210,8 @@ there and come back when the visitor signs out.
     person has pressed it, closed it or built a part by asking.
   - In a window as narrow as a phone the part is above the pane and the
     button is beside the field. Under the keyboard the window is laid out in
-    what stays visible (`state.watchVisibleHeight`): iOS would pan the page
+    what stays visible (`state.watchVisibleHeight`, steadied while the person
+    types by `visible-height.ts`): iOS would pan the page
     up instead, taking the part off the screen. The titlebar and the
     conversation wait until the keyboard goes, so the part keeps the room.
   - A page nobody is signed in to has the tab too, when the server its
@@ -226,6 +227,15 @@ there and come back when the visitor signs out.
     opens it in the live session, which the window follows as it follows any
     agent, and `engine.settleSaved` marks it saved once the editor holds what
     the server wrote.
+  - An account has one session for all its windows, so a request first puts
+    the session on the part it was typed over (`engine.holdOpenPart`), and
+    `settleSaved` takes an edit from the saved file when the session did not
+    bring it. A stream silent for 45 s is opened again (`account.eachEvent`):
+    a phone that slept holds one that never ends.
+  - The conversation is kept in the browser until the person signs out, with
+    the job of a request still being built, which the page that loads again
+    follows from its first event. With nothing to say who is signed in, it is
+    left as it is and neither shown nor dropped.
   - What is left of the free allowance reads as parts. When it is used up, or
     the assistant does not serve the person's region, the field is not drawn:
     the reason is, with the address their own AI connects to.

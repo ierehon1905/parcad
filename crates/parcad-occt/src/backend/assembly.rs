@@ -40,6 +40,8 @@ pub struct BuiltBody {
     /// See `parcad_core::graph::NamedBody::reference`: measured against the
     /// part and drawn, never part of `BuiltPart::shape`.
     pub reference: bool,
+    /// See `NamedBody::printed_together`: the object it is a part of.
+    pub together: Option<String>,
 }
 
 /// Every tag's live faces on one finished body, in the order the tags were
@@ -164,7 +166,7 @@ pub fn build_part(doc: &Doc) -> Result<BuiltPart> {
             c
         }));
         anchors.extend(body.anchors.to_measured_anchors(Some(&name)));
-        bodies.push(BuiltBody { name, shape: body.shape, reference: named.reference });
+        bodies.push(BuiltBody { name, shape: body.shape, reference: named.reference, together: named.printed_together.clone() });
     }
     Ok(BuiltPart {
         // The part is its own bodies: a reference is beside it, not in it.

@@ -5,7 +5,7 @@ import { forwardRef } from "preact/compat";
 
 const INPUT =
   "w-full px-2.5 py-[7px] bg-panel-2 text-ink border border-line rounded-md " +
-  "focus:outline-none focus:border-accent";
+  "focus:outline-none focus:border-accent max-md:text-field";
 
 export interface FieldProps extends Omit<JSX.IntrinsicElements["input"], "class" | "ref"> {
   /** Layout only — where this one sits. */

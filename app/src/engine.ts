@@ -158,11 +158,15 @@ export async function run() {
   const source = projectFiles.partText();
   const files = projectFiles.moduleTexts();
   const name = S.openPath.value ?? null;
-  const pushed = await backend
-    .pushSession(name, source, viewerId, sessionRevision, files)
-    .catch(() => undefined);
+  const push = (base: number | null) => backend.pushSession(name, source, viewerId, base, files).catch(() => undefined);
+  let pushed = await push(sessionRevision);
+  if (pushed && openedHere !== undefined && openedHere === name) {
+    // A part just opened here is what is on screen, whatever part the session moved to while this window was not listening.
+    if ((pushed.name ?? null) !== name) pushed = await push(pushed.revision);
+    openedHere = undefined;
+  }
   let revision: number | undefined;
-  if (pushed && pushed.script === source && (pushed.name ?? null) === name && sameFiles(pushed.files ?? {}, files)) {
+  if (pushed && pushed.script === source && (pushed.name ?? null) === name && projectFiles.sameFiles(pushed.files ?? {}, files)) {
     revision = pushed.revision;
     sessionRevision = Math.max(sessionRevision ?? 0, pushed.revision);
   }
@@ -298,12 +302,6 @@ export function geometryOf(result: Evaluated): Geometry {
 
 /** A saved part the script imported, as reading it last answered: its part.js and the files beside it. */
 type PartSource = { source: string; files: Record<string, string> } | { error: string };
-
-/** Whether two sets of files hold the same paths with the same texts. */
-function sameFiles(a: Record<string, string>, b: Record<string, string>): boolean {
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
-}
 
 /** Each file's rewrite (`modules.ts`), by its path and text, so only the file just typed in is read again. */
 const bodies = new Map<string, string>();
@@ -975,7 +973,7 @@ export async function openProject(path: string) {
     S.cameAlong.value = 0;
   }
   const { script: source, files } = await backend.readProjectFiles(path);
-  if (path === S.openPath.value && projectFiles.partText() === source && sameFiles(projectFiles.moduleTexts(), files)) {
+  if (path === S.openPath.value && projectFiles.partText() === source && projectFiles.sameFiles(projectFiles.moduleTexts(), files)) {
     clearError();
     return;
   }
@@ -989,6 +987,7 @@ export async function openProject(path: string) {
     changes: { from: 0, to: editor.state.doc.length, insert: source },
     annotations: Transaction.addToHistory.of(false),
   });
+  if (path !== S.openPath.peek()) openedHere = path;
   S.openPath.value = path;
   S.savedSource.value = source;
   S.docSource.value = source;
@@ -998,23 +997,51 @@ export async function openProject(path: string) {
 }
 
 /**
- * Say the open part is saved when the host has just what the editor holds.
+ * Bring the open part level with what the host has saved.
  *
  * An agent's edit_part writes the file and then lands in the editor as an
- * edit, so the window would call text that is already on disk unsaved. The
- * editor is never written to here: a keystroke since the edit leaves the
- * part unsaved, as it is.
+ * edit, so the window would call text that is already on disk unsaved. And it
+ * lands there only while the session is on this part: with another window on
+ * another part, or a stream a phone's sleep cut, the file moves on and the
+ * view stays. An editor with nothing unsaved takes the saved text, as an edit;
+ * a keystroke since the question was asked leaves it as it is.
  */
-export async function settleSaved() {
+export async function settleSaved(): Promise<void> {
   const path = S.openPath.peek();
   if (!path) return;
+  const before = { source: S.savedSource.peek(), files: S.savedFiles.peek() };
   const { script: source, files } = await backend.readProjectFiles(path);
   if (S.openPath.peek() !== path) return;
+  const clean = !S.isDirty.peek();
+  // Another answer, or a save, landed first: which of the two is newer only the host can say.
+  if (clean && (S.savedSource.peek() !== before.source || S.savedFiles.peek() !== before.files)) return settleSaved();
+  if (clean && (source !== before.source || !projectFiles.sameFiles(before.files, files))) {
+    S.savedSource.value = source;
+    if (!projectFiles.sameFiles(before.files, files)) projectFiles.applyRemote(files);
+    projectFiles.markSaved(files);
+    if (!projectFiles.takePart(source)) schedule();
+    return;
+  }
   if (projectFiles.partText() === source) S.savedSource.value = source;
   const held = projectFiles.moduleTexts();
   const settled = { ...S.savedFiles.peek() };
   for (const [file, text] of Object.entries(files)) if (held[file] === text) settled[file] = text;
   S.savedFiles.value = settled;
+}
+
+/**
+ * The part on screen, saved and held by the session, for a request that is
+ * about it: the part a person is looking at is the one that gets changed, and
+ * every edit of it comes back here.
+ */
+export async function holdOpenPart(): Promise<string | undefined> {
+  if (S.isDirty.peek()) await saveOpenPart();
+  else await settleSaved().catch(() => {});
+  const path = S.openPath.peek();
+  if (!path) return undefined;
+  const held = await backend.pushSession(path, projectFiles.partText(), viewerId, null, projectFiles.moduleTexts()).catch(() => undefined);
+  if (held) sessionRevision = Math.max(sessionRevision ?? 0, held.revision);
+  return path;
 }
 
 /**
@@ -1052,7 +1079,7 @@ export async function saveOpenPart() {
     // Only onto the text it was formatted from: a keystroke or another part opened meanwhile wins.
     if (formatted && text !== typed && S.openPath.value === path && S.activeFile.peek() === shown && editor.state.doc.toString() === typed) {
       editor.dispatch({
-        changes: differingSpan(typed, text),
+        changes: projectFiles.differingSpan(typed, text),
         selection: { anchor: formatted.cursor },
         annotations: isolateHistory.of("full"),
       });
@@ -1379,6 +1406,9 @@ const viewerId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(
 /** The newest session revision this window has seen; a push says it built on it. */
 let sessionRevision: number | null = null;
 
+/** A part opened in this window that the session has not been told of yet. */
+let openedHere: string | undefined;
+
 /**
  * What this window last reported showing, sent again every 10 s while the
  * page is alive: the host marks a window silent for 30 s `stale` and forgets
@@ -1405,6 +1435,7 @@ export function subscribeSession(): void {
 
     const opened = (session.name ?? undefined) !== S.openPath.value;
     if (opened) {
+      openedHere = undefined;
       variants.forgetPart();
       projectFiles.show(projectFiles.ENTRY);
       S.openPath.value = session.name ?? undefined;
@@ -1416,59 +1447,19 @@ export function subscribeSession(): void {
     }
     const files = session.files ?? {};
     if (opened) projectFiles.load(files);
-    else if (!sameFiles(projectFiles.moduleTexts(), files)) projectFiles.applyRemote(files);
+    else if (!projectFiles.sameFiles(projectFiles.moduleTexts(), files)) projectFiles.applyRemote(files);
     if (session.from_disk && !opened) {
       // The part on screen opened again, from a disk that changed under it: what arrives is saved.
       S.savedSource.value = session.script;
       projectFiles.markSaved(files);
     }
 
-    const current = projectFiles.partText();
-    if (current !== session.script && S.activeFile.peek() !== projectFiles.ENTRY) {
-      // part.js is not shown: it takes the edit in its own history, kept for its tab.
-      projectFiles.show(projectFiles.ENTRY);
-    }
-    const editor = S.editor();
-    if (current !== session.script) {
-      // An ordinary edit, deliberately: dispatched like typing, it lands in the
-      // normal undo history and Cmd-Z takes an agent's change back exactly like
-      // the user's own. Only the differing span is replaced, so a cursor outside
-      // it stays put while the user keeps typing. The dispatch triggers the same
-      // docChanged path as a keystroke — titlebar, debounce, push — and the push
-      // of an applied change is a no-op on the host, which ends the ripple.
-      //
-      // `isolateHistory` is what makes "one Cmd-Z" true rather than usually
-      // true. CodeMirror joins changes that land within half a second of each
-      // other into a single undo group, so an agent edit arriving hard on the
-      // heels of your own typing would be reverted *together with your typing*
-      // by one undo. That used to be hidden by a slow round trip and surfaced
-      // the moment the debounce dropped to 120 ms — `session.e2e.mjs` caught
-      // it. An edit by another author is a separate action whoever is quick;
-      // this says so instead of relying on them being slow.
-      editor.dispatch({
-        changes: differingSpan(current, session.script),
-        // Another part opened is not an edit of this one: nothing to undo back into.
-        annotations: opened ? Transaction.addToHistory.of(false) : isolateHistory.of("full"),
-      });
-    } else {
+    if (!projectFiles.takePart(session.script, opened)) {
       // Same text: a different part of the same source, or a caller asking every
       // window to evaluate again. Either way the report has to name this revision.
       schedule();
     }
   });
-}
-
-/** The one change that turns `current` into `next`, trimmed to the span where they differ. */
-function differingSpan(current: string, next: string) {
-  let from = 0;
-  while (from < current.length && from < next.length && current[from] === next[from]) from++;
-  let toCurrent = current.length;
-  let toNext = next.length;
-  while (toCurrent > from && toNext > from && current[toCurrent - 1] === next[toNext - 1]) {
-    toCurrent--;
-    toNext--;
-  }
-  return { from, to: toCurrent, insert: next.slice(from, toNext) };
 }
 
 /**
@@ -1560,7 +1551,7 @@ export async function start() {
   if (current && session && session.name === opened) {
     sessionRevision = session.revision;
     type(session.script);
-    if (session.files && !sameFiles(projectFiles.moduleTexts(), session.files)) projectFiles.applyRemote(session.files);
+    if (session.files && !projectFiles.sameFiles(projectFiles.moduleTexts(), session.files)) projectFiles.applyRemote(session.files);
   }
   if (arrived?.typed !== undefined) type(arrived.typed);
   await run();
