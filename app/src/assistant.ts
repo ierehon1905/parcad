@@ -15,7 +15,7 @@
 
 import { effect, signal } from "@preact/signals";
 
-import { about, applied, ended, type Exchange, keptLog, moved, NO_ADDRESS, restoredLog, whoseLog } from "./assistant-log";
+import { about, applied, ended, type Exchange, keptLog, moved, NO_ADDRESS, recent, restoredLog, whoseLog } from "./assistant-log";
 import { KEPT_WITH_IT as KEPT } from "./account";
 import * as backend from "./backend";
 import type { AssistantState } from "./backend";
@@ -155,7 +155,7 @@ async function send(prompt: string) {
   try {
     const open = await engine.holdOpenPart();
     last((exchange) => about(exchange, open));
-    job = await backend.askAssistant(prompt, open);
+    job = await backend.askAssistant(prompt, open, recent(exchanges.peek(), open));
   } catch (failed) {
     last((exchange) => ({ ...exchange, doing: undefined, error: (failed as Error).message }));
     // A refusal is the allowance run out or the region closed, which the panel shows in place of the field.

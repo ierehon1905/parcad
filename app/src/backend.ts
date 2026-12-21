@@ -23,6 +23,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
+import type { Said } from "./assistant-log";
 import type { FontTable } from "./dsl";
 import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
@@ -568,6 +569,12 @@ export type AssistantState =
   | { state: "offered" };
 
 /** One thing the assistant did or said while building, in the order it happened. */
+/** What the assistant wants to know about the part it left, and the answers to press: each is the next request. */
+export interface Question {
+  text: string;
+  options: string[];
+}
+
 export type AssistantEvent =
   | { type: "status"; text: string }
   | { type: "thinking"; delta: string }
@@ -576,7 +583,7 @@ export type AssistantEvent =
   | { type: "tool"; id: string; name: string; label: string }
   /** `project` names the part the call wrote, when it wrote one. */
   | { type: "tool_done"; id: string; ok: boolean; summary: string; project?: string }
-  | { type: "done"; result: { project: string | null; summary: string; check_first: string[]; seconds: number } }
+  | { type: "done"; result: { project: string | null; summary: string; check_first: string[]; question?: Question; seconds: number } }
   | { type: "stopped" }
   | { type: "error"; message: string };
 
@@ -621,8 +628,8 @@ async function offersAssistant(server: string): Promise<boolean> {
 export const askedBeforeSignIn: string | undefined = account?.carried()?.ask;
 
 /** Hand the assistant a request in words; `open` is the part on screen. Resolves to the job to follow. */
-export async function askAssistant(prompt: string, open: string | undefined): Promise<string> {
-  return (await post<{ id: string }>("assistant/jobs", { prompt, open })).id;
+export async function askAssistant(prompt: string, open: string | undefined, earlier: readonly Said[] = []): Promise<string> {
+  return (await post<{ id: string }>("assistant/jobs", { prompt, open, earlier })).id;
 }
 
 /** How many times running a job's events are asked for with nothing heard, about a minute in all: a phone's network takes a while to wake. */

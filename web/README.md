@@ -235,6 +235,10 @@ there and come back when the visitor signs out.
   - Each part has its own conversation (`assistant-log.ofPart`): the requests
     typed over it and the ones that wrote it. It follows the part to a new
     name or folder and goes with it to the trash.
+  - The assistant's service keeps no conversation, so each request takes the
+    last six exchanges about its part along (`assistant-log.recent`). A job may
+    end with one question and two or three answers: pressing one sends it as
+    the next request, and only the newest question can be pressed.
   - The conversation is kept in the browser until the person signs out, with
     the job of a request still being built, which the page that loads again
     follows from its first event. With nothing to say who is signed in, it is

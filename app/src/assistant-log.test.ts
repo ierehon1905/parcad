@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { about, applied, type Exchange, keptLog, moved, NO_ADDRESS, ofPart, restoredLog, whoseLog } from "./assistant-log";
+import { about, applied, type Exchange, keptLog, moved, NO_ADDRESS, ofPart, recent, restoredLog, whoseLog } from "./assistant-log";
 import type { AssistantEvent } from "./backend";
 
 const asked: Exchange = { prompt: "A wall hook", parts: ["hook"], steps: [], text: "", doing: { label: "Starting" } };
@@ -138,4 +138,16 @@ test("a conversation follows its part to a new name or folder, leaving a folder 
   expect(moved([exchange], "Mounts", undefined)).toEqual([exchange]);
   expect(moved([exchange], "Mounts/hook", undefined)).toEqual([]);
   expect(moved([exchange], "Mounts/hoo", undefined)).toEqual([exchange]);
+});
+
+test("a request takes along what was said about its part, with the question it may be answering", () => {
+  const question = { text: "Is it fine to print this with supports?", options: ["Supports are fine", "No supports"] };
+  const hook = applied({ prompt: "A hook", parts: ["hook"], steps: [], text: "" }, { type: "done", result: { project: "hook", summary: "A hook, 86 mm.", check_first: [], question, seconds: 9 } });
+  const box: Exchange = { prompt: "A box", parts: ["box"], steps: [], text: "", stopped: true };
+  const now: Exchange = { prompt: "No supports", parts: ["hook"], steps: [], text: "", doing: { label: "Starting" } };
+  expect(recent([hook, box, now], "hook")).toEqual([
+    { asked: "A hook", answered: "A hook, 86 mm. Is it fine to print this with supports? (Supports are fine / No supports)" },
+  ]);
+  expect(recent([hook, box, now], "part")).toEqual([]);
+  expect(keptLog([hook])[0]!.result?.question).toEqual(question);
 });

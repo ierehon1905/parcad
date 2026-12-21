@@ -4,7 +4,7 @@
  * fetches the events, so the rules for reading them are tested on their own.
  */
 
-import type { AssistantEvent } from "./backend";
+import type { AssistantEvent, Question } from "./backend";
 
 /** One call the model made, as a line of the log. */
 export interface Step {
@@ -28,7 +28,7 @@ export interface Exchange {
   /** The model's words as they arrive; kept only when no call follows them. */
   text: string;
   /** How it ended, once it has. */
-  result?: { summary: string; check_first: string[]; seconds: number };
+  result?: { summary: string; check_first: string[]; question?: Question; seconds: number };
   stopped?: boolean;
   error?: string;
 }
@@ -43,6 +43,27 @@ export function ofPart(exchanges: readonly Exchange[], open: string | undefined)
   return exchanges.filter((exchange) =>
     exchange.parts.length === 0 ? open === undefined || !ended(exchange) : open !== undefined && exchange.parts.includes(open),
   );
+}
+
+/** One request and how it ended, in words: what the next request about the part leans on. */
+export interface Said {
+  asked: string;
+  answered: string;
+}
+
+/** Exchanges a request takes along. The assistant's service keeps none, and takes no more than this. */
+const RECALLED = 6;
+
+/** What was said about the open part before now, oldest first. */
+export function recent(exchanges: readonly Exchange[], open: string | undefined): Said[] {
+  return ofPart(exchanges, open)
+    .filter((exchange) => ended(exchange) && exchange.prompt !== "")
+    .slice(-RECALLED)
+    .map(({ prompt, result, stopped }) => {
+      const asked = result?.question && `${result.question.text} (${result.question.options.join(" / ")})`;
+      const answered = result ? [result.summary, asked].filter(Boolean).join(" ") : stopped ? "(stopped by the person)" : "(failed)";
+      return { asked: prompt, answered };
+    });
 }
 
 /** The log once the part `from` is at `to`, or gone: a request left with no part goes with it. */

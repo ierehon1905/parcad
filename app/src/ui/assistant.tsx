@@ -62,7 +62,9 @@ function Log({ onExample }: { onExample: (text: string) => void }) {
   const exchanges = ofPart(assistant.exchanges.value, S.openPath.value);
   const end = useRef<HTMLDivElement>(null);
   const hidden = S.askingOnPhone.value;
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [assistant.exchanges.value, S.openPath.value, hidden]);
+  // Only the last question is still open, and only while a request can be taken.
+  const answerable = assistant.state.value?.state === "ready" && assistant.working.value === undefined;
+  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [assistant.exchanges.value, S.openPath.value, hidden, answerable]);
   if (hidden) return null;
 
   if (exchanges.length === 0) {
@@ -99,14 +101,14 @@ function Log({ onExample }: { onExample: (text: string) => void }) {
   return (
     <div key="conversation" class="flex flex-col flex-1 min-h-0 overflow-auto gap-5 px-4 py-4">
       {exchanges.map((exchange, at) => (
-        <ExchangeView key={at} exchange={exchange} />
+        <ExchangeView key={at} exchange={exchange} answerable={answerable && at === exchanges.length - 1} />
       ))}
       <div ref={end} />
     </div>
   );
 }
 
-function ExchangeView({ exchange }: { exchange: Exchange }) {
+function ExchangeView({ exchange, answerable }: { exchange: Exchange; answerable: boolean }) {
   const { result } = exchange;
   return (
     <article class="flex flex-col gap-2.5">
@@ -144,6 +146,16 @@ function ExchangeView({ exchange }: { exchange: Exchange }) {
             </ul>
           )}
           <p class="m-0 text-tiny text-ink-dim">Done in {result.seconds} s</p>
+          {result.question && <p class="m-0 text-ink">{result.question.text}</p>}
+          {result.question && answerable && (
+            <div class="flex flex-wrap gap-2">
+              {result.question.options.map((option) => (
+                <Button key={option} onClick={() => void assistant.ask(option)}>
+                  {option}
+                </Button>
+              ))}
+            </div>
+          )}
         </>
       )}
       {exchange.stopped && <p class="m-0 text-ink-dim">Stopped. What was saved stays saved.</p>}
