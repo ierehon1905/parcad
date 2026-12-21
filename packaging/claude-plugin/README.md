@@ -12,9 +12,8 @@ whether a lid or a lever moves without hitting anything. You see the part in
 - **The ParCAD connector**, `https://mcp.parcad.dev/mcp`. The same server the
   ParCAD connector in the directory uses, so you get one set of tools whichever
   you add.
-- **Two skills.** `parcad` tells Claude to model parts with ParCAD's tools,
-  read its docs first and quote measured numbers. `field-instrument` is an
-  optional style for parts that look like a precise hand-held instrument.
+- **One skill.** `parcad` tells Claude to model parts with ParCAD's tools, look
+  the language up in its docs and quote measured numbers.
 
 Nothing runs on your computer. There are no scripts, hooks or binaries here.
 
@@ -34,6 +33,3 @@ To run ParCAD on your own machine instead, with no account, see
 
 AGPL-3.0-or-later, the same as ParCAD. Made by Leon Minasian and Maging Studio.
 Support: contact@parcad.dev.
-
-The field-instrument style draws on the publicly documented design principles
-of teenage engineering. ParCAD is not affiliated with or endorsed by them.

@@ -315,23 +315,6 @@ mod tests {
         }
     }
 
-    /// A directory's plugin cannot reach outside its own folder, so each one
-    /// carries a copy of every skill the local plugin shares with it.
-    #[test]
-    fn the_directory_plugins_carry_the_local_plugins_shared_skills() {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging");
-        for plugin in ["claude-plugin", "chatgpt-plugin", "antigravity-plugin"] {
-            for skill in ["field-instrument"] {
-                let read = |plugin: &str| std::fs::read_to_string(format!("{root}/{plugin}/skills/{skill}/SKILL.md")).unwrap();
-                assert_eq!(
-                    read(plugin),
-                    read("plugin"),
-                    "packaging/{plugin}/skills/{skill}/SKILL.md differs from packaging/plugin's; copy it over"
-                );
-            }
-        }
-    }
-
     /// The Windows installer names each bundled file after its source, not
     /// its target, so a rename there is silently dropped, and two sources
     /// of one name in one folder fail the MSI build (docs/GOTCHAS.md).
