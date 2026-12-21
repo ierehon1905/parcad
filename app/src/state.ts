@@ -25,7 +25,7 @@
 import { computed, signal } from "@preact/signals";
 import type { EditorView } from "codemirror";
 import type * as dsl from "./dsl";
-import type { AgentLink, AvailableUpdate, KernelLoad, McpStatus } from "./backend";
+import type { AgentLink, KernelLoad, McpStatus } from "./backend";
 import type { VertexPoint } from "./entities";
 import type { Projects } from "./projects";
 import type { PrintLayout } from "./print-view";
@@ -509,9 +509,6 @@ export const cameAlong = signal(0);
 /** The open part was saved where only this browser has it, and there is an account it could be kept in instead. */
 export const savedHereOnly = signal(false);
 export const errorText = signal("");
-
-/** A newer release of the app, while the user has not dismissed it. */
-export const update = signal<AvailableUpdate | undefined>(undefined);
 
 /** Whether a model is on the third transport. Undefined until first answered. */
 export const mcp = signal<McpStatus | undefined>(undefined);

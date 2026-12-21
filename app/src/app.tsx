@@ -10,6 +10,7 @@
 import { useEffect } from "preact/hooks";
 
 import * as assistant from "./assistant";
+import * as backend from "./backend";
 import * as engine from "./engine";
 import { watchThumbnails } from "./thumbnails";
 import * as S from "./state";
@@ -26,12 +27,13 @@ import { Titlebar } from "./ui/titlebar";
 import { TooltipLayer } from "./ui/tooltip";
 import { UpdateBar } from "./ui/update-bar";
 import { ViewportPane } from "./ui/viewport-pane";
+import * as updates from "./updates";
 
 export function App() {
   useEffect(() => engine.watchMcp(), []);
   useEffect(() => engine.watchAgentLink(), []);
   useEffect(() => engine.watchKernel(), []);
-  useEffect(() => engine.watchUpdates(), []);
+  useEffect(() => updates.watch(backend), []);
   useEffect(assistant.watch, []);
   useEffect(watchThumbnails, []);
   useEffect(S.watchVisibleHeight, []);

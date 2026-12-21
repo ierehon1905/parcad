@@ -688,6 +688,20 @@ export function checkForUpdate(): Promise<AvailableUpdate | null> {
   return inTauri ? invoke<AvailableUpdate | null>("check_for_update") : Promise.resolve(null);
 }
 
+export interface UpdateDownload {
+  version: string;
+  current: string;
+  /** Null until the size of the download is known. */
+  percent: number | null;
+}
+
+/** Follow the update the desktop app is downloading; null once it stopped without installing. */
+export function onUpdateDownload(listener: (download: UpdateDownload | null) => void): () => void {
+  if (!inTauri) return () => {};
+  const listening = listen<UpdateDownload | null>("update-download", (event) => listener(event.payload));
+  return () => void listening.then((stop) => stop());
+}
+
 /** Install the update `checkForUpdate` announced and relaunch; resolves only on failure paths. */
 export function installUpdate(): Promise<void> {
   return inTauri
