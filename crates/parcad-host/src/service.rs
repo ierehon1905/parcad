@@ -3510,6 +3510,7 @@ pub(crate) mod tests {
             failed,
             flagged,
             tricks: Vec::new(),
+            supports: None,
             unlisted: 0,
             thinnest: None,
             bodies: Vec::new(),

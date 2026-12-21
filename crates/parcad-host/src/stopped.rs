@@ -21,7 +21,7 @@ pub(crate) fn stopped_at(doc: &Doc, timeout: &str) -> String {
 }
 
 /// The phase of the kernel's work a stage it reports opens, from a closed set.
-fn phase_of(stage: &str) -> Option<&'static str> {
+pub(crate) fn phase_of(stage: &str) -> Option<&'static str> {
     // A step on one body opens with that body's name, which the author chose.
     let stage = stage.strip_prefix("body `").and_then(|rest| rest.split_once("`: ")).map_or(stage, |(_, step)| step);
     let phases: [(&'static str, &[&str]); 7] = [

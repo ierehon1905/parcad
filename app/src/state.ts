@@ -28,6 +28,7 @@ import type * as dsl from "./dsl";
 import type { AgentLink, AvailableUpdate, KernelLoad, McpStatus } from "./backend";
 import type { VertexPoint } from "./entities";
 import type { Projects } from "./projects";
+import type { PrintLayout } from "./print-view";
 import { store, stored } from "./store";
 import { holdPage } from "./hold-touches";
 import { steadyHeight } from "./visible-height";
@@ -47,7 +48,7 @@ import type { FaceMaterial, Viewport } from "./viewport";
  */
 /** One place the print check has something to say about. */
 export interface PrintFinding {
-  kind: "pieces" | "floating" | "thin" | "collision" | "overhang";
+  kind: "pieces" | "floating" | "bed" | "thin" | "collision" | "overhang";
   what: string;
   fix: string;
   body?: string;
@@ -105,6 +106,8 @@ export interface MechanismReport {
 }
 
 export interface EvaluationSnapshot {
+  /** How the part stands on the printer's bed; absent for one with nothing to print. */
+  print_layout?: PrintLayout;
   /** The part's own checks, judged on this build; absent when the script carries none. */
   checks?: {
     verdict: "passed" | "failed";
@@ -565,6 +568,9 @@ export const targetPreview = signal<
 // with the exact kernel, whose mesh is a deflection bound and not a grid. A
 // kernel toggle and a detail slider both lived here once and are gone rather
 // than dimmed — see CLAUDE.md, "A control that cannot do anything is deleted".
+/** Whether the pieces stand on the printer's bed, or the part is as it is used. */
+export const printView = signal(false);
+
 export const sectionAxis = signal<"" | "x" | "y" | "z">("");
 export const sectionAt = signal(0);
 export const sectionKeep = signal<"below" | "above">("below");

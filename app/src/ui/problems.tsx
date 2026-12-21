@@ -499,6 +499,13 @@ function FindingText({ finding: f, pieces, named, printed }: { finding: PrintFin
           {(named && f.body) || "The part"} prints in <Strong>{pieces ?? f.pieces?.length ?? 0}</Strong> pieces
         </>
       );
+    case "bed":
+      // The sentence ends with the measurement against the bed, which is the news.
+      return (
+        <>
+          {(named && f.body) || "The part"} is too big for the bed: {f.what.split(": ").at(-1)}
+        </>
+      );
     case "floating":
       return <>A piece starts above the bed{where}</>;
   }

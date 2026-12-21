@@ -553,7 +553,7 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
   const snapshot = result.snapshot;
   S.measuring.value = result.measuring ?? [];
   if (shownPath !== S.openPath.value) {
-    S.hiddenBodies.value = hiddenIn(S.openPath.value);
+    [S.hiddenBodies.value, S.printView.value] = [hiddenIn(S.openPath.value), false];
     focusBodies([]);
   }
   shownPath = S.openPath.value;

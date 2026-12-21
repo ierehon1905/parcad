@@ -19,7 +19,35 @@ pub struct Bed {
     pub z: f64,
 }
 
-pub const BEDS: [Bed; 3] = [
+impl Bed {
+    /// The machines this bed is on, as their makers name them, run together.
+    fn machines(&self) -> &'static [&'static str] {
+        match self.name {
+            "Bambu A1 mini" => &["a1mini"],
+            "Bambu H2D" => &["h2d"],
+            _ => &["a1", "p1", "p2", "x1"],
+        }
+    }
+}
+
+/// The bed of the printer `given` names, however it writes it: "Bambu Lab
+/// P1S", "a1 mini with AMS". The longest machine name wins, so an A1 mini is
+/// never read as an A1, nor an A1 as a mini.
+pub fn bed_of(given: &str) -> Option<&'static Bed> {
+    let words: Vec<String> = given.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).map(str::to_string).collect();
+    let machine: String = words.into_iter().filter(|w| !matches!(w.as_str(), "bambu" | "bambulab" | "lab" | "my" | "the")).collect();
+    BEDS.iter()
+        .filter_map(|bed| Some((bed.machines().iter().filter(|m| machine.starts_with(**m)).map(|m| m.len()).max()?, bed)))
+        .max_by_key(|(length, _)| *length)
+        .map(|(_, bed)| bed)
+}
+
+/// The bed a part is stood on when nobody said which: the size most have.
+pub fn usual_bed() -> &'static Bed {
+    &BEDS[1]
+}
+
+pub static BEDS: [Bed; 3] = [
     Bed { name: "Bambu A1 mini", x: 180.0, y: 180.0, z: 180.0 },
     Bed { name: "Bambu A1 / P1 / X1 (256 mm)", x: 256.0, y: 256.0, z: 256.0 },
     Bed { name: "Bambu H2D", x: 350.0, y: 320.0, z: 325.0 },
@@ -42,29 +70,26 @@ pub struct BedFit {
 }
 
 pub fn fits_beds(size: V3) -> Vec<BedFit> {
-    BEDS.iter()
-        .map(|bed| {
-            let tall = size.z <= bed.z + 1e-9;
-            let as_drawn = size.x <= bed.x + 1e-9 && size.y <= bed.y + 1e-9;
-            let turned = size.x <= bed.y + 1e-9 && size.y <= bed.x + 1e-9;
-            if tall && (as_drawn || turned) {
-                BedFit {
-                    bed: bed.name,
-                    fits: true,
-                    lying: Some(if as_drawn { "as drawn" } else { "turned 90°" }),
-                    over_by: None,
-                }
-            } else {
-                let over = if !tall {
-                    format!("{:.1} mm tall against {:.0}", size.z, bed.z)
-                } else {
-                    let longest = size.x.max(size.y);
-                    format!("{longest:.1} mm long against {:.0}", bed.x.max(bed.y))
-                };
-                BedFit { bed: bed.name, fits: false, lying: None, over_by: Some(over) }
-            }
-        })
-        .collect()
+    BEDS.iter().map(|bed| fits_bed(size, bed)).collect()
+}
+
+pub fn fits_bed(size: V3, bed: &'static Bed) -> BedFit {
+    let tall = size.z <= bed.z + 1e-9;
+    let as_drawn = size.x <= bed.x + 1e-9 && size.y <= bed.y + 1e-9;
+    let turned = size.x <= bed.y + 1e-9 && size.y <= bed.x + 1e-9;
+    if tall && (as_drawn || turned) {
+        let lying = if as_drawn { "as drawn" } else { "turned 90°" };
+        return BedFit { bed: bed.name, fits: true, lying: Some(lying), over_by: None };
+    }
+    let (long, wide) = (size.x.max(size.y), size.x.min(size.y));
+    let over = if !tall {
+        format!("{:.1} mm tall against {:.0}", size.z, bed.z)
+    } else if long > bed.x.max(bed.y) {
+        format!("{long:.1} mm long against {:.0}", bed.x.max(bed.y))
+    } else {
+        format!("{wide:.1} mm wide against {:.0}", bed.x.min(bed.y))
+    };
+    BedFit { bed: bed.name, fits: false, lying: None, over_by: Some(over) }
 }
 
 /// One line for a report: which beds take it flat, and the nearest miss.
@@ -615,6 +640,22 @@ fn vertex(vertices: &[[f32; 3]], i: usize) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_printer_is_known_however_it_is_written() {
+        let bed = |given: &str| bed_of(given).map(|bed| bed.x);
+        for given in ["Bambu A1", "a1", "Bambu Lab P1S", "bambulab X1C", "Bambu A1 / P1 / X1 (256 mm)", "P2S", "A1 Combo"] {
+            assert_eq!(bed(given), Some(256.0), "{given}");
+        }
+        for given in ["Bambu A1 mini", "A1mini", "bambu lab a1-mini with AMS"] {
+            assert_eq!(bed(given), Some(180.0), "{given}");
+        }
+        assert_eq!(bed("H2D"), Some(350.0));
+        for given in ["Prusa MK4", "Sidewinder X1", "Bambu", ""] {
+            assert_eq!(bed(given), None, "{given}");
+        }
+        assert_eq!(fits_bed(V3::new(340.0, 330.0, 10.0), &BEDS[2]).over_by.as_deref(), Some("330.0 mm wide against 320"));
+    }
 
     #[test]
     fn a_half_holder_prints_on_a_256_bed_and_the_whole_only_on_the_h2d() {

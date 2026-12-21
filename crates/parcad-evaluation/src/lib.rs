@@ -21,6 +21,7 @@ pub mod holes;
 mod symmetry;
 pub mod press_fit;
 pub mod print;
+pub mod print_layout;
 pub mod variants;
 
 pub use brief::BriefReport;
@@ -189,9 +190,17 @@ pub fn three_mf(
     refuse_surfaces(s, "3MF")?;
     let (report, tess) = measure_brep(doc, s)?;
     let bodies = parcad_occt::body_meshes(s);
-    let objects = file_objects(doc, name, &tess, &bodies);
+    let (reports, fits) = body_reports(s);
+    let whole = ([report.bounds.min.x, report.bounds.min.y, report.bounds.min.z], [report.bounds.max.x, report.bounds.max.y, report.bounds.max.z]);
+    let printer = doc.brief.as_ref().and_then(|brief| brief.printer.as_deref());
+    let layout = print_layout::lay(print_layout::pieces(doc, s, whole, &reports, &fits), printer);
+    let mut objects = file_objects(doc, name, &tess, &bodies);
+    for object in &mut objects {
+        object.pose = layout.as_ref().and_then(|layout| layout.pose_of(object.parts[0].name));
+    }
     let bytes = parcad_core::threemf::write_3mf(&objects, description).map_err(|e| format!("writing 3MF: {e:#}"))?;
-    let mut measured = ExportMeasured::of(&report, s, body_reports(s), Some(report.mesh.resolution_mm), reused);
+    let mut measured = ExportMeasured::of(&report, s, (reports, fits), Some(report.mesh.resolution_mm), reused);
+    measured.laid = layout.and_then(|layout| layout.told()).unwrap_or_default();
     measured.printed_apart = printed_apart(doc, &measured.between_bodies);
     Ok((bytes, measured))
 }
@@ -212,7 +221,7 @@ fn file_objects<'a>(
         materials.get(at).copied().flatten().and_then(|m| m.rgb())
     };
     if bodies.is_empty() {
-        return vec![Object { name, parts: vec![Part { name, mesh: whole, color: materials.first().copied().flatten().and_then(|m| m.rgb()) }] }];
+        return vec![Object { name, parts: vec![Part { name, mesh: whole, color: materials.first().copied().flatten().and_then(|m| m.rgb()) }], pose: None }];
     }
     let mut objects: Vec<Object<'a>> = Vec::new();
     for (body, mesh) in bodies {
@@ -221,9 +230,9 @@ fn file_objects<'a>(
         match together {
             Some(object) => match objects.iter_mut().find(|o| o.name == object) {
                 Some(existing) => existing.parts.push(part),
-                None => objects.push(Object { name: object, parts: vec![part] }),
+                None => objects.push(Object { name: object, parts: vec![part], pose: None }),
             },
-            None => objects.push(Object { name: body.as_str(), parts: vec![part] }),
+            None => objects.push(Object { name: body.as_str(), parts: vec![part], pose: None }),
         }
     }
     objects
@@ -629,12 +638,18 @@ pub struct EvaluationSnapshot {
     /// no other number here shows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stands_on: Option<StandsOn>,
-    /// Which printer beds take the part flat as it lies, and by how much the
-    /// others miss: the size against the bed on the axis that fails. A part
-    /// that fits no bed is one to split, and this says so before a slicer does.
+    /// Which printer beds take the part, each printed piece by itself and the
+    /// way up it prints, and by how much the others miss: the piece, and its
+    /// size against the bed on the axis that fails. A piece that fits no bed is
+    /// one to split, and this says so before a slicer does.
     /// Empty for a part with a surface body, which has nothing to print.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prints_on: Vec<PrintsOn>,
+    /// How the part stands on the bed, for a window to draw. Poses say
+    /// nothing to a model, so no tool reply carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub print_layout: Option<print_layout::PrintLayout>,
     /// Names available to selectors, each once; `tag_extents` says where
     /// each one is and how many nodes wrote it.
     pub tags: Vec<String>,
@@ -1063,6 +1078,8 @@ impl EvaluationSnapshot {
     /// that saying what an image shows and carrying the image are separate
     /// decisions.
     pub fn with_views(mut self, views: Vec<RenderedView>) -> Self {
+        // Poses are for a window to draw; `prints_on` says to a model what they mean.
+        self.print_layout = None;
         if !views.is_empty() {
             self.views = views;
         }
@@ -1293,36 +1310,6 @@ pub fn declare_processes(doc: &Doc, named_bodies: &mut [BodyReport]) {
     }
 }
 
-/// Which of a part's bodies a printer would see.
-enum Printed {
-    /// Every one the part counts: the part's own size is what prints.
-    All,
-    /// Some are made another way or bought: the bed holds these, this big.
-    Some(parcad_core::graph::V3),
-    /// None of them.
-    None,
-}
-
-fn printed_size(named_bodies: &[BodyReport]) -> Printed {
-    let own: Vec<&BodyReport> = named_bodies.iter().filter(|b| !b.reference).collect();
-    if own.iter().all(|b| b.made.is_none() && b.bought.is_none()) {
-        return Printed::All;
-    }
-    let printed: Vec<&&BodyReport> = own.iter().filter(|b| b.kind == "solid" && b.made.is_none() && b.bought.is_none()).collect();
-    if printed.is_empty() {
-        return Printed::None;
-    }
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for b in printed {
-        for i in 0..3 {
-            min[i] = min[i].min(b.bounds_min[i]);
-            max[i] = max[i].max(b.bounds_max[i]);
-        }
-    }
-    Printed::Some(parcad_core::graph::V3::new(max[0] - min[0], max[1] - min[1], max[2] - min[2]))
-}
-
 /// Describe one evaluation.
 ///
 /// Takes the document as well as the measurements because a treatment is a fact
@@ -1341,7 +1328,11 @@ pub fn describe(
     let kind = part_kind(s);
     let mut named_bodies = named_bodies;
     declare_processes(doc, &mut named_bodies);
-    let printed = printed_size(&named_bodies);
+    let whole = (
+        [report.bounds.min.x, report.bounds.min.y, report.bounds.min.z],
+        [report.bounds.max.x, report.bounds.max.y, report.bounds.max.z],
+    );
+    let pieces = if kind == "solid" { print_layout::pieces(doc, s, whole, &named_bodies, &between_bodies) } else { Vec::new() };
     let solids: Vec<&BodyReport> = named_bodies.iter().filter(|b| b.kind == "solid" && !b.reference).collect();
     let (volume, watertight, non_manifold, centroid) = match kind {
         "solid" => (
@@ -1440,17 +1431,11 @@ pub fn describe(
         between_bodies,
         mechanism: doc.mechanism.as_ref().and_then(|m| m.resolve().ok()).map(|linkage| checks::MechanismPath::from(&linkage)),
         stands_on: if kind == "solid" { report.stands_on.as_ref().map(StandsOn::from) } else { None },
-        prints_on: match (kind, printed) {
-            ("solid", Printed::All) => parcad_core::measure::fits_beds(report.size)
-                .into_iter()
-                .map(PrintsOn::from)
-                .collect(),
-            ("solid", Printed::Some(size)) => parcad_core::measure::fits_beds(size)
-                .into_iter()
-                .map(PrintsOn::from)
-                .collect(),
-            _ => Vec::new(),
+        prints_on: match pieces.is_empty() {
+            true => Vec::new(),
+            false => parcad_core::measure::BEDS.iter().map(|bed| print_layout::fit(&pieces, bed).into()).collect(),
         },
+        print_layout: print_layout::lay(pieces, doc.brief.as_ref().and_then(|brief| brief.printer.as_deref())),
         tags: report.tags.clone(),
         tag_extents: extents,
         unlocated_tags: unlocated,
@@ -1743,6 +1728,10 @@ pub struct ExportMeasured {
     /// object of their own, as `evaluate_part`'s `printed_apart` says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub printed_apart: Option<String>,
+    /// In a 3MF, that its pieces stand on the bed as they print rather than
+    /// as drawn, and which are turned; absent when nothing moved.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub laid: String,
 }
 
 impl ExportMeasured {
@@ -1774,6 +1763,7 @@ impl ExportMeasured {
             between_bodies,
             deflection_mm: deflection_mm.map(round_mm),
             reused_build,
+            laid: String::new(),
             printed_apart: None,
         }
     }

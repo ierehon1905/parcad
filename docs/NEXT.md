@@ -1302,10 +1302,11 @@ split the 148 errors of 2026-12-17 to 19 (1,294 calls):
   document or an entry, and the miss answered with the nearest.
 - **The rest is the model's own input refused with the fix**: 45 kernel
   refusals of its geometry, 23 script errors, 15 saves and edits the verdicts
-  refused, edits whose `old` text was not there. These stay `isError`: that is
-  how a client tells a model to correct itself, and claude.ai shows a JSON-RPC
-  error only as "unavailable" (GOTCHAS). Fewer of them comes from docs and
-  examples a model gets right first time, never from relabelling.
+  refused, edits whose `old` text was not there. Since 2026-12-21
+  `evaluate_part` answers a script that does not build as an ordinary result,
+  since that is what it is asked (GOTCHAS, "A script that does not build is an
+  answer"); a tool that wrote nothing and a call that was wrong stay `isError`.
+  Fewer of either comes from docs and examples a model gets right first time.
 
 2026-12-19 alone, every client: 17 of 373, 4.6 %. Read the card again once its
 data passes 2026-12-19.

@@ -38,14 +38,33 @@ export function toggle(flag: Flag) {
   } else {
     held.value = flag;
     const surface = S.lastFaces.value?.[flag.faces[0]]?.surface;
-    if (surface?.kind === "plane" && surface.direction) S.viewportRef.current?.lookOnto(surface.direction);
+    if (surface?.kind === "plane" && surface.direction) S.viewportRef.current?.lookOnto(asItStands(flag.faces[0], surface.direction));
   }
   refresh();
 }
 
+/** A face's direction as the view has it: turned with its piece when that stands on the bed. */
+function asItStands(face: number, direction: readonly [number, number, number]): [number, number, number] {
+  const body = S.lastFaces.peek()?.[face]?.body;
+  const pieces = S.printView.peek() ? S.snapshot.peek()?.print_layout?.pieces : undefined;
+  const pose = pieces?.find((piece) => body !== undefined && piece.bodies.includes(body))?.pose;
+  if (!pose) return [...direction];
+  const [x, y, z] = direction;
+  const row = (r: number) => pose[r * 4] * x + pose[r * 4 + 1] * y + pose[r * 4 + 2] * z;
+  return [row(0), row(1), row(2)];
+}
+
 function refresh() {
-  const faces = (pointed ?? held.value)?.faces ?? [];
-  S.viewportRef.current?.setFlaggedFaces(faces.slice(0, 1), faces.slice(1));
+  const flag = pointed ?? held.value;
+  if (flag || !S.printView.peek()) {
+    const faces = flag?.faces ?? [];
+    S.viewportRef.current?.setFlaggedFaces(faces.slice(0, 1), faces.slice(1));
+    return;
+  }
+  // On the bed, what hangs is what there is to see: lit with nobody pointing at its row.
+  const check = S.snapshot.peek()?.print_check;
+  const hanging = [...(check?.failed ?? []), ...(check?.flagged ?? [])].filter((finding) => finding.kind === "overhang");
+  S.viewportRef.current?.setFlaggedFaces([], hanging.flatMap((finding) => finding.faces ?? []));
 }
 
 /** Start listening: Esc, and every new build. Returns the way to stop. */
@@ -61,8 +80,16 @@ export function watch(): () => void {
     pointed = undefined;
     held.value = undefined;
   });
+  const onTheBed = effect(() => {
+    void S.printView.value;
+    void S.snapshot.value;
+    // Set after the new geometry, which draws with nothing lit.
+    void S.lastFaces.value;
+    refresh();
+  });
   return () => {
     window.removeEventListener("keydown", key);
+    onTheBed();
     rebuilt();
   };
 }

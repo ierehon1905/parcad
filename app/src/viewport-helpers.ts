@@ -1,0 +1,59 @@
+/** Small arithmetic and textures the viewport draws with, apart from the scene they are for. */
+
+import * as THREE from "three";
+
+import type { Geometry } from "./viewport";
+
+/** The eight corners of a box. */
+export function boxCorners(box: THREE.Box3): THREE.Vector3[] {
+  const corners: THREE.Vector3[] = [];
+  for (const x of [box.min.x, box.max.x]) {
+    for (const y of [box.min.y, box.max.y]) {
+      for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
+    }
+  }
+  return corners;
+}
+
+/** Round to 1, 2 or 5 times a power of ten. */
+export function niceStep(v: number): number {
+  if (!(v > 0) || !Number.isFinite(v)) return 1;
+  const decade = 10 ** Math.floor(Math.log10(v));
+  const n = v / decade;
+  const snapped = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
+  return snapped * decade;
+}
+
+/** Vertical gradient used as the canvas backdrop. */
+export function gradientTexture([top, bottom]: [string, string]): THREE.Texture {
+  const c = document.createElement("canvas");
+  c.width = 2;
+  c.height = 256;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, top);
+  g.addColorStop(1, bottom);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 2, 256);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function isTranslation(matrix: THREE.Matrix4): boolean {
+  const m = matrix.elements;
+  const diagonal = m[0] === 1 && m[5] === 1 && m[10] === 1;
+  return diagonal && m[1] === 0 && m[2] === 0 && m[4] === 0 && m[6] === 0 && m[8] === 0 && m[9] === 0;
+}
+
+/** The box one body's triangles fill, as drawn. */
+export function spanBox(geo: Geometry, span: { start: number; count: number }): THREE.Box3 {
+  const box = new THREE.Box3();
+  const point = new THREE.Vector3();
+  const indexed = geo.indices.length > 0;
+  for (let corner = span.start * 3; corner < (span.start + span.count) * 3; corner++) {
+    box.expandByPoint(point.fromArray(geo.positions, (indexed ? geo.indices[corner] : corner) * 3));
+  }
+  return box;
+}

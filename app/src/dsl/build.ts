@@ -166,6 +166,13 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     doc: (doc) => doc.brief?.overhangFromBedDeg !== undefined,
   },
   {
+    feature: "accepted-supports",
+    after: "0.0.67",
+    what: "the user's word that they print with supports (brief({ supports }))",
+    uses: () => false,
+    doc: (doc) => doc.brief?.supports !== undefined,
+  },
+  {
     feature: "stated-asymmetry",
     after: "0.0.48",
     what: "the user's reason an unmirrored pair is meant (brief({ asymmetric }))",

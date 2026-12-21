@@ -62,6 +62,9 @@
      Duller than gold on purpose — gold means "the one you are pointing at". */
   --color-note: #d8a657;
   --color-note-edge: #4a3c1f;
+  /* The printer's bed the Print view stands the pieces on: a build plate's near-black, and the lines drawn on it. */
+  --color-print-bed: #33373e;
+  --color-print-bed-line: #6d7480;
   /* The frosted panels that float over the viewport. Used with an opacity
      modifier — `bg-glass/86` — so one colour covers every one of them. */
   --color-glass: #0a0b0d;

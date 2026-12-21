@@ -36,6 +36,7 @@ pub(crate) fn snapshot(between: Vec<BodyFit>) -> EvaluationSnapshot {
         mechanism: None,
         stands_on: Some(StandsOn { z_mm: 0.0, area_mm2: 1600.0, patches: 1, footprint_fraction: 1.0, tolerance_mm: 0.01 }),
         prints_on: Vec::new(),
+        print_layout: None,
         tags: Vec::new(),
         tag_extents: Vec::new(),
         unlocated_tags: Vec::new(),

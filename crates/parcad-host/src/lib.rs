@@ -46,5 +46,6 @@ pub mod stats;
 mod stopped;
 pub mod storage;
 pub mod tenant;
+mod unbuilt;
 pub mod variants;
 pub mod versions;

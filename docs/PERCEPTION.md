@@ -2925,3 +2925,38 @@ part again before editing it.
 
 **Not measured:** a history of dozens of changes, an old one thinned to a
 change a day, and ChatGPT.
+
+## 44. A script that does not build, answered instead of refused
+
+`evaluate_part` answered a script that does not build as a tool error, which a
+directory counts against the server (docs/GOTCHAS.md, "A script that does not
+build is an answer"). Since 2026-12-21 it is an ordinary result, `{ built:
+false, error }`. The risk is a model reading an ordinary result as a build that
+went through, so the same prompts ran on both hosts the same day, Haiku 5.5 and
+Sonnet 5.5, thinking off and at 8000, 4 trials per arm:
+
+| case | as an error | as an answer |
+|---|---|---|
+| `fix-what-does-not-build` | 16/16 SOUND | 16/16 |
+| `how-big-can-the-fillet-be` | 16/16 | 16/16 |
+
+31 of the 32 trials on each host met at least one refusal, so the score is of
+reading it. Both cases are at their ceiling: this shows no loss
+and could not show a gain.
+
+**The offer to write to the developer was lost, and came back as a block.**
+`who-can-i-tell`, thinking off, after two seeded refusals:
+
+| how the offer reaches the model | passed on |
+|---|---|
+| an error, the offer a block of its own (as released) | 8/8, then 5/8 |
+| an answer with `structuredContent`, the offer a text block | 2/8: Claude Code dropped the block |
+| an answer, the offer its first field, `tell_the_user` | 5/8 |
+| an answer without `structuredContent`, the offer a block | 6/8, then 7/8 |
+
+The last is what ships, 13/16 against 13/16; no trial sent a message unasked.
+Eight trials of one wording gave 8/8 and 5/8 the same evening, so eight are too
+few to choose a wording by.
+
+**Not measured:** claude.ai and ChatGPT, whose models read the result through
+their own clients.
