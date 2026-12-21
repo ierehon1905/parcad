@@ -141,18 +141,16 @@ export class Shape {
   }
 
   /**
-   * Which way a body drawn in its assembled position prints, when printed on
-   * its own: the axis that points up on the printer. Mark the shape the
-   * returned object names, like `.reference()`.
+   * Which way a body drawn in its assembled position prints: the axis that
+   * points up on the printer. Mark the shape the returned object names.
    *
    * - `"+z"` is as drawn, the default; `"-z"` prints it upside down; `"x"`,
    *   `"-x"`, `"y"`, `"-y"` stand it on a side; `[x, y, z]` is any direction.
-   * - `print_check` measures overhang and bed contact this way up; the
-   *   export is as drawn.
-   * - Bodies printed together — a print-in-place hinge, a drawer in its
-   *   frame — share one orientation and take none of this: draw them as they
-   *   print and let a `turns` or `slides` check move them ({@link TurnCheck}).
-   * - A reference body has none.
+   * - Never move a body to print it: the 3MF and the window's Print view turn
+   *   each this way onto the bed. STL and STEP are as drawn.
+   * - `print_check` measures overhang and bed fit this way up.
+   * - Bodies printed in place, such as a hinge, take none: draw them as they
+   *   print, and let a `turns` or `slides` check move them ({@link TurnCheck}).
    *
    * @example
    *     // a pin drawn lying in its bracket, printed standing on its end

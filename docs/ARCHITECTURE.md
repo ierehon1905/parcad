@@ -218,8 +218,8 @@ host's `print::judge` holds it to its process (`Holding`):
     defect.
   - A sheet body in several pieces is flagged.
 
-`prints_on` is judged on the printed bodies alone, and the reply's
-`not_printed` line names the rest. docs/SHEET_GOODS.md is the larger design
+`prints_on` is judged on the printed bodies alone, each by itself, and the
+reply's `not_printed` line names the rest. docs/SHEET_GOODS.md is the larger design
 this is the first step of.
 
 Pieces are the fourth, and the first a reader meets. A body whose mesh is
@@ -1559,6 +1559,33 @@ file, numbered lines of one, or one export by name. The window shows a tab per
 file, each with an editor state of its own (`app/src/project-files.ts`), and
 its language service compiles every file of the project, so an import of a
 name a module does not export is marked as it is typed.
+
+### On the bed
+
+A part is drawn once, assembled, and printed in pieces. `print_layout.rs` works
+out the second from the first: a piece is a body alone, or the bodies of one
+`printedTogether`, or bodies drawn to print in place (no way up of their own,
+clear of each other, boxes reaching into each other, starting on one plane, as
+a hinge laid open does; a cap on its jar starts higher and comes apart). Each
+is turned by its `.printedUp()` and measured against the bed by itself.
+
+The window's Print view, a chat's, the 3MF and `prints_on` read that one
+answer, so none of them can say something else. It is not a variant: a
+variant is another part, with checks of its own, and this is another look at
+whichever is on screen.
+
+Where a piece stands on the bed is for looking at. Bambu Studio 02 reads the
+file, keeps each piece's turn and places the pieces itself, so nothing here
+packs tightly. A lay-flat export was built and removed in September 2026
+(8c448582) because it did what a slicer does and few parts say which way up a
+piece goes. What a slicer cannot know is that way up, and that is what the
+file now carries.
+
+The bed is the one `brief({ printer })` names, or 256 mm when nobody has said.
+A piece it does not take is the print check's first flag, with the plane to
+cut it at; a cut only makes a piece smaller, so that needs no build. Overhang
+is a flag until `brief({ supports: true })`, the user's word, turns it into a
+line saying how much support the piece takes.
 
 ### A part in several variants
 

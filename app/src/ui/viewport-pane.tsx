@@ -24,6 +24,7 @@ import * as S from "../state";
 import { Viewport } from "../viewport";
 import { EntityInspector } from "./entity-inspector";
 import { KernelLoading } from "./kernel-loading";
+import { PrintSwitch } from "./print-switch";
 import { TargetPreview } from "./target-preview";
 import { ViewTools } from "./view-tools";
 
@@ -82,11 +83,15 @@ export function ViewportPane() {
       {/* Everything that changes what you are looking at, and then everything
           that describes what you are pointing at, down one edge. */}
       <div class="absolute top-3.5 right-3.5 flex flex-col items-end gap-2.5 max-md:top-2 max-md:right-2">
-        <ViewTools />
+        {/* A section cuts the part as drawn; on the bed there is none to place. */}
+        {!S.printView.value && <ViewTools />}
         <EntityInspector />
       </div>
 
-      <TargetPreview />
+      <div class="absolute top-3.5 left-3.5 flex flex-col items-start gap-2.5 max-md:top-2 max-md:left-2">
+        <PrintSwitch />
+        <TargetPreview />
+      </div>
       <KernelLoading />
     </section>
   );

@@ -19,7 +19,7 @@ export function TargetPreview() {
     <Glass
       variant="target"
       id="target-preview"
-      layout="absolute top-3.5 left-3.5 px-2.5 py-2 text-gold font-mono text-tiny pointer-events-none"
+      layout="px-2.5 py-2 text-gold font-mono text-tiny pointer-events-none"
     >
       <div class="flex items-center gap-1.5">
         <Icon name="tag" class="size-4 shrink-0 text-ink-dim" />

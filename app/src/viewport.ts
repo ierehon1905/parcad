@@ -4,6 +4,7 @@
  */
 
 import * as THREE from "three";
+import { boxCorners, gradientTexture, isTranslation, niceStep, spanBox } from "./viewport-helpers";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
@@ -234,6 +235,9 @@ type PatchLook = Pick<THREE.MaterialParameters, "polygonOffset" | "polygonOffset
 /** `--color-note`: what the print check flags, the colour its row wears in Problems. */
 const noteHex = () => tokenHex("--color-note");
 
+/** A token's colour for a material: `#rrggbb`. */
+export const tokenColor = (token: string) => `#${tokenHex(token).toString(16).padStart(6, "0")}`;
+
 const tokenCache = new Map<string, number>();
 function tokenHex(token: string): number {
   let hex = tokenCache.get(token);
@@ -345,6 +349,8 @@ export class Viewport {
   /** The part, one entry per named body; a one-solid part is one body with no name. */
   private bodies: DrawnBody[] = [];
   private partBounds?: Bounds;
+  /** What the bodies stand on instead of the ground they are drawn over. */
+  private stage?: Stage;
   /** Where the bodies reach over every pose `setTravel` was given; none for a part that does not move. */
   private travelBox?: THREE.Box3;
   /** Corners of the part's box as posed and the ground's, which the depth range must enclose. */
@@ -1191,6 +1197,31 @@ export class Viewport {
     this.wake();
   }
 
+  /** Stand the bodies on something of its own, a printer's bed, or on the ground again with none. */
+  setStage(stage?: Stage) {
+    if (this.stage) {
+      this.scene.remove(this.stage.object);
+      disposeTree(this.stage.object);
+    }
+    this.stage = stage;
+    if (stage) this.scene.add(stage.object);
+    if (!this.partBounds) return;
+    this.layGround();
+    this.fitPosedBox();
+    this.wake();
+  }
+
+  /** Draw a body in one plain colour, or as it is dressed again with none. */
+  setBodyColor(name: string, color?: string) {
+    const body = this.bodies.find((b) => b.name === name);
+    if (!body || (!color && !body.dressed)) return;
+    if (body.dressed) releaseMaterial(body.mesh.material);
+    const dressed = body.dressed ?? body.mesh.material;
+    body.mesh.material = color ? solidMaterial(this.sceneLook, color) : dressed;
+    body.dressed = color ? dressed : undefined;
+    this.wake();
+  }
+
   /** Hide a named body, or show it again. Hidden is hidden from picking and the section too. */
   setBodyHidden(name: string, hidden: boolean) {
     const body = this.bodies.find((b) => b.name === name);
@@ -1239,6 +1270,7 @@ export class Viewport {
    */
   look(from: readonly [number, number, number], fly = true) {
     const box = this.posedBox(true);
+    if (this.stage) box.union(this.stage.inView);
     if (box.isEmpty()) return;
     const goal = this.fitting(box, new THREE.Vector3(...from).normalize());
     this.flight = {
@@ -1251,6 +1283,12 @@ export class Viewport {
       this.controls.update();
     }
     this.wake();
+  }
+
+  /** Frame what is shown now from the side the camera is already on. */
+  lookAgain() {
+    const from = this.camera.position.clone().sub(this.controls.target);
+    this.look([from.x, from.y, from.z]);
   }
 
   /**
@@ -1708,11 +1746,7 @@ export class Viewport {
    * everywhere its travel takes it — and the corners the depth range keeps.
    */
   private layGround() {
-    const { min, max } = this.partBounds!;
-    const box = new THREE.Box3(new THREE.Vector3(min.x, min.y, min.z), new THREE.Vector3(max.x, max.y, max.z));
-    // A reference is often what the part stands among: walls that reach the floor below a shelf.
-    for (const body of this.bodies) box.union(body.box);
-    if (this.travelBox) box.union(this.travelBox);
+    const box = this.stage?.box.clone() ?? this.drawnBox();
     const size = box.getSize(new THREE.Vector3());
     this.placeGround(box, size);
     // The ground's span, grid or not: three times what it lies under, as `placeGround` lays it.
@@ -1721,6 +1755,15 @@ export class Viewport {
     this.groundCorners = boxCorners(
       new THREE.Box3(middle.clone().add(new THREE.Vector3(-reach, -reach, 0)), middle.clone().add(new THREE.Vector3(reach, reach, 0))),
     );
+  }
+
+  /** Everything as drawn: the part, its references, and everywhere its travel takes it. */
+  private drawnBox(): THREE.Box3 {
+    const { min, max } = this.partBounds!;
+    const box = new THREE.Box3(new THREE.Vector3(min.x, min.y, min.z), new THREE.Vector3(max.x, max.y, max.z));
+    // A reference is often what the part stands among: walls that reach the floor below a shelf.
+    for (const body of this.bodies) box.union(body.box);
+    return this.travelBox ? box.union(this.travelBox) : box;
   }
 
   /** Grid and shadow-catcher at the bottom of what is drawn: the contact shadow is what says where it sits. */
@@ -1823,6 +1866,13 @@ export const VIEWS = {
   back: [0, 1, 0],
 } as const satisfies Record<string, readonly [number, number, number]>;
 
+/** Something the bodies stand on: drawn, the box it fills, and what of it a view keeps in sight. */
+export interface Stage {
+  object: THREE.Object3D;
+  box: THREE.Box3;
+  inView: THREE.Box3;
+}
+
 /** A named body as drawn: a group the pose is written to, and the box it fills as drawn. */
 interface DrawnBody {
   name: string;
@@ -1832,6 +1882,8 @@ interface DrawnBody {
   group: THREE.Group;
   mesh: THREE.Mesh;
   box: THREE.Box3;
+  /** What it wears, while `setBodyColor` has it in something else. */
+  dressed?: THREE.Material | THREE.Material[];
 }
 
 interface Flight {
@@ -1868,16 +1920,6 @@ function sphericalLerp(a: THREE.Vector3, b: THREE.Vector3, t: number): THREE.Vec
   return new THREE.Vector3(r * Math.cos(up) * Math.cos(around), r * Math.cos(up) * Math.sin(around), r * Math.sin(up));
 }
 
-/** The box one body's triangles fill, as drawn. */
-function spanBox(geo: Geometry, span: { start: number; count: number }): THREE.Box3 {
-  const box = new THREE.Box3();
-  const point = new THREE.Vector3();
-  const indexed = geo.indices.length > 0;
-  for (let corner = span.start * 3; corner < (span.start + span.count) * 3; corner++) {
-    box.expandByPoint(point.fromArray(geo.positions, (indexed ? geo.indices[corner] : corner) * 3));
-  }
-  return box;
-}
 
 /** Each vertex a body's triangles use, once, as x, y, z runs. */
 function bodyPoints(body: DrawnBody): Float32Array {
@@ -1895,11 +1937,6 @@ function bodyPoints(body: DrawnBody): Float32Array {
   return Float32Array.from(points);
 }
 
-function isTranslation(matrix: THREE.Matrix4): boolean {
-  const m = matrix.elements;
-  const diagonal = m[0] === 1 && m[5] === 1 && m[10] === 1;
-  return diagonal && m[1] === 0 && m[2] === 0 && m[4] === 0 && m[6] === 0 && m[8] === 0 && m[9] === 0;
-}
 
 /** The box `points` fill once `matrix` has moved them. */
 function reachOf(points: Float32Array, matrix: THREE.Matrix4): THREE.Box3 {
@@ -2239,42 +2276,9 @@ function disposeTree(root: THREE.Object3D) {
 
 const scratch = new THREE.Vector3();
 
-function boxCorners(box: THREE.Box3): THREE.Vector3[] {
-  const corners: THREE.Vector3[] = [];
-  for (const x of [box.min.x, box.max.x]) {
-    for (const y of [box.min.y, box.max.y]) {
-      for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
-    }
-  }
-  return corners;
-}
-
-/** Round to 1, 2 or 5 times a power of ten. */
-function niceStep(v: number): number {
-  if (!(v > 0) || !Number.isFinite(v)) return 1;
-  const decade = 10 ** Math.floor(Math.log10(v));
-  const n = v / decade;
-  const snapped = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
-  return snapped * decade;
-}
 
 
-/** Vertical gradient used as the canvas backdrop. */
-function gradientTexture([top, bottom]: [string, string]): THREE.Texture {
-  const c = document.createElement("canvas");
-  c.width = 2;
-  c.height = 256;
-  const ctx = c.getContext("2d")!;
-  const g = ctx.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, top);
-  g.addColorStop(1, bottom);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 2, 256);
 
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
 
 /** Bump when the thumbnail's camera or scene changes, and every card redraws. */
 export const THUMBNAIL_LOOK = 2;

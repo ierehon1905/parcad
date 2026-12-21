@@ -19,8 +19,12 @@ use parcad_occt::protocol::{DrawnCorner, FaceSummary, Overhang, ThicknessResult,
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
 
+mod bed;
 mod drawn;
+mod tricks;
+use bed::held_up;
 use drawn::{corner_in_plan, in_object, InObject};
+pub use tricks::tricks;
 
 /// Below this nothing prints: a 0.4 mm nozzle lays no wall under it, and a
 /// feather is always under it. A `failed` verdict, which the door refuses.
@@ -74,6 +78,10 @@ pub struct PrintCheck {
     /// left on the part. The user's choice; absent when the script has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tricks: Vec<PrintFinding>,
+    /// For a user who prints with supports (`brief({ supports: true })`): what
+    /// hangs, body by body, and the plastic holding it takes. Not a flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supports: Option<String>,
     /// Findings past the `LISTED` each list carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub unlisted: usize,
@@ -109,68 +117,6 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
-/// The call a print trick is written as, and what it does to the shape.
-fn trick_of(op: &Op) -> Option<(String, String)> {
-    let (deed, on) = match op {
-        Op::TeardropHoles { flat: true, on, .. } if on.is_empty() => ("ending the roof of each round hole lying on its side on two 45° sides and a flat", on),
-        Op::TeardropHoles { flat: true, on, .. } => ("ending on two 45° sides and a flat the roof of each round hole lying on its side{on}", on),
-        Op::TeardropHoles { on, .. } => ("pointing the roof of each round hole lying on its side{on}", on),
-        Op::BridgeHoles { on, .. } => ("stepping the roof over each hole in a ceiling{on}", on),
-        _ => return None,
-    };
-    let quoted: Vec<String> = on.iter().map(|tag| js_string(tag)).collect();
-    let named = if quoted.is_empty() { String::new() } else { format!(" that {} names", quoted.join(" or ")) };
-    Some((op.print_trick_call()?, deed.replace("{on}", &named)))
-}
-
-/// Every print trick of `doc` that left faces on the built part, by body and
-/// call. A face is a trick's when the trick is its first maker
-/// (`FaceSummary::made_by`): it was cut by the op, not carried from the drawing.
-pub fn tricks(doc: &Doc, faces: &[FaceSummary]) -> Vec<PrintFinding> {
-    let mut made: std::collections::BTreeMap<(Option<&str>, String), (String, Vec<u32>, f64)> = std::collections::BTreeMap::new();
-    // A reference is a body drawn for a fit, and a bought or cut one is not printed: no trick of theirs is the print's.
-    let unprinted: Vec<&str> = doc.bodies().unwrap_or_default().iter().filter(|b| !b.printed()).map(|b| b.name.as_str()).collect();
-    for (number, face) in faces.iter().enumerate().filter(|(_, face)| !face.body.as_deref().is_some_and(|b| unprinted.contains(&b))) {
-        let makers = face.made_by.iter().filter_map(|chain| doc.nodes.get(*chain.first()? as usize)).filter_map(|node| trick_of(&node.op));
-        // A face two tricks made is each one's, once.
-        let mut seen: Vec<String> = Vec::new();
-        for (call, deed) in makers {
-            if seen.contains(&call) {
-                continue;
-            }
-            seen.push(call.clone());
-            let entry = made.entry((face.body.as_deref(), call)).or_insert((deed, Vec::new(), 0.0));
-            entry.1.push(number as u32);
-            entry.2 += face.area_mm2;
-        }
-    }
-    made.into_iter()
-        .map(|((body, call), (deed, faces, area))| PrintFinding {
-            kind: "trick",
-            what: format!(
-                "{} carries a print trick: {call} made {} face{}, {} mm² of surface, that the part as drawn does not have, {deed}",
-                body.map_or_else(|| "the part".to_string(), |b| format!("body `{b}`")),
-                faces.len(),
-                if faces.len() == 1 { "" } else { "s" },
-                round_tenth(area),
-            ),
-            fix: "a print trick changes the shape to suit the printer and is the user's choice, like a turn, a split or a \
-                  redraw. If you added it, the part is not fixed yet: tell the user what it changed and what each other \
-                  way leaves facing down, measured, and keep it on their yes"
-                .to_string(),
-            body: body.map(str::to_string),
-            thickness_mm: None,
-            thin_kind: None,
-            removed_mm3: None,
-            unsupported_mm2: None,
-            at: None,
-            opposite: None,
-            between: None,
-            pieces: Vec::new(),
-            faces,
-        })
-        .collect()
-}
 
 /// One body as it prints.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
@@ -550,7 +496,7 @@ impl BodyPrint {
         let ways: Vec<String> = measured
             .into_iter()
             .flatten()
-            .chain([split, "redraw it so nothing hangs there".to_string(), "plan support there".to_string()])
+            .chain([split, "redraw it so nothing hangs there".to_string(), "print it with supports, on the user's word that they do: brief({ supports: true })".to_string()])
             .collect();
         let no_axis = if self.turned.is_none() { " No axis it can stand on leaves less facing down." } else { "" };
         // Facing down is not hanging: a roof stepped over its holes faces down on every step and bridges on each.
@@ -618,7 +564,7 @@ fn angle_from(angle: OverhangAngle) -> &'static str {
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct PrintFinding {
     /// `pieces` (a body in several), `floating` (pieces that start above
-    /// the bed), `thin` (a wall or a feather), `collision` (a cut into a
+    /// the bed), `bed` (a piece bigger than the bed), `thin` (a wall or a feather), `collision` (a cut into a
     /// feature it was not for) or `overhang`; in `tricks`, `trick`.
     pub kind: &'static str,
     /// The finding in one sentence, with its measurement and where.
@@ -1228,9 +1174,12 @@ pub fn judge(
         overhang.iter().filter(|o| Holding::of(snapshot, o.body.as_deref()).is_none()).map(|o| BodyPrint::of(o, snapshot)).collect();
     debug_assert!(overhang.iter().all(|o| o.threshold_deg == angle.deg), "the worker measured at another angle than the doc states");
     // A ceiling on air is read before any wall: a thin wall is laid, and this is not.
-    let (open, leaning): (Vec<&BodyPrint>, Vec<&BodyPrint>) = bodies.iter().partition(|b| b.open_ceiling().is_some());
+    let hanging = bodies.iter().filter(|_| !angle.supports);
+    let (open, leaning): (Vec<&BodyPrint>, Vec<&BodyPrint>) = hanging.partition(|b| b.open_ceiling().is_some());
     flagged.splice(named_count..named_count, open.iter().filter_map(|b| b.finding(angle)));
     flagged.extend(leaning.iter().filter_map(|b| b.finding(angle)));
+    // Before everything else flagged: a piece the bed does not take is not printed at all.
+    flagged.splice(0..0, snapshot.print_layout.iter().flat_map(|laid| laid.pieces.iter().filter_map(|piece| PrintFinding::off_the_bed(piece, &laid.bed))));
     let unlisted = failed.len().saturating_sub(LISTED) + flagged.len().saturating_sub(LISTED);
     failed.truncate(LISTED);
     flagged.truncate(LISTED);
@@ -1245,6 +1194,7 @@ pub fn judge(
         failed,
         flagged,
         tricks: Vec::new(),
+        supports: angle.supports.then(|| held_up(&bodies)).flatten(),
         unlisted,
         thinnest,
         bodies,
@@ -1257,7 +1207,7 @@ pub fn judge(
         note: "`failed` is material under floor_mm, a returned shape in several pieces or a piece \
                above its bed: export_part, save_project and a saving edit_part refuse it unless \
                allow_failing gives the reason. `flagged` may not print as drawn, the likeliest to fail \
-               first: a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
+               first: a piece bigger than the bed, a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
                another feature, overhang under overhang_deg. `passed` found none of these and \
                measured nothing else. `tricks` are ops in the script that changed the shape so it prints, \
                listed under any verdict: the user's choice, not a fix. A part is done when this is \
@@ -1613,14 +1563,19 @@ mod tests {
         assert_eq!(f.faces, [7, 3], "the faces a window lights, the one it opens with first");
         assert!(Verdicts { print_check: Some(check.clone()), ..Verdicts::default() }.unlit().print_check.unwrap().flagged[0].faces.is_empty());
         assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down under 45° from the bed on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
-        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or plan support there. No axis it can stand on leaves less facing down. This is the geometry at the default 45° from the bed, not a verdict on the printer. If the user says what angle from the bed their printer prints without support, brief({ overhangFromBedDeg }) measures at that; it is their word, never an angle chosen to clear this flag");
+        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or print it with supports, on the user's word that they do: brief({ supports: true }). No axis it can stand on leaves less facing down. This is the geometry at the default 45° from the bed, not a verdict on the printer. If the user says what angle from the bed their printer prints without support, brief({ overhangFromBedDeg }) measures at that; it is their word, never an angle chosen to clear this flag");
         assert_eq!((check.overhang_deg, check.overhang_deg_from), (45.0, "the default, the slicers' usual"));
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
         assert_eq!(names, [("lid", "-z", true), ("base", "+z", false)]);
         assert_eq!(up_name([0.0, 0.6, 0.8]), "[0, 0.6, 0.8]");
 
+        // A user who prints with supports is told what they take, and nothing is flagged for it.
+        let check = judge(&clean, OverhangAngle { supports: true, ..OverhangAngle::DEFAULT }, &[the_lid()], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
+        assert_eq!((check.verdict, check.flagged.len()), ("passed", 0));
+        assert_eq!(check.supports.as_deref(), Some("`lid` has 214.3 mm² facing down, a support prism of 0.1 cm³. The user prints with supports, so keep the shape and tell them how much"));
+
         // Measured at the brief's angle, the reply says so and offers no other.
-        let stated = OverhangAngle { deg: 30.0, stated: true };
+        let stated = OverhangAngle { deg: 30.0, stated: true, supports: false };
         let at_30 = Overhang { threshold_deg: 30.0, ..the_lid() };
         let check = judge(&clean, stated, &[at_30], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
         assert_eq!((check.overhang_deg, check.overhang_deg_from), (30.0, "the brief's overhangFromBedDeg, the user's word on their printer"));
@@ -1659,6 +1614,7 @@ mod tests {
             failed: if verdict == "failed" { vec![PrintFinding::collision(&snapshot().collisions[0])] } else { Vec::new() },
             flagged: Vec::new(),
             tricks: Vec::new(),
+            supports: None,
             unlisted: 0,
             thinnest: None,
             bodies: Vec::new(),

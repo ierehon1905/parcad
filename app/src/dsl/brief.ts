@@ -15,11 +15,11 @@ import { describeArgument } from "./selections";
  * What this part is for: the requirement every build is judged against. It
  * never refuses a save.
  *
- * - `envelope` is `[x, y, z]` in mm, judged in the best of six orientations.
- * - `budgetCm3` is plastic in cm³; `printer` a bed name from `BEDS`.
- * - `overhangFromBedDeg`: the angle from the bed their printer prints
- *   without support, 45 without it.
- * - `asymmetric`: why an unmirrored pair of holes is meant.
+ * - `envelope` is `[x, y, z]` in mm, in the best of six orientations.
+ * - `budgetCm3` is plastic in cm³; `printer` theirs, as "Bambu A1".
+ * - `overhangFromBedDeg`: the angle from the bed they print without
+ *   support, else 45; `supports: true`: they print with supports.
+ * - `asymmetric`: why unmirrored holes are meant.
  * - `material`: a name, or `{ name, strainAtYieldPct | strainAtBreakPct,
  *   source }` for press fits; `fitsTestPrinted: true` settles them.
  * - `holeFits`, `holesPrintSmallerByMm`, `drawHolesLarger`: see `holeDiameter`.
@@ -72,6 +72,9 @@ export function brief(declared: Brief): void {
   const angle = declared.overhangFromBedDeg;
   if (angle !== undefined && !(typeof angle === "number" && angle > 0 && angle < 90)) {
     throw new Error(`brief() overhangFromBedDeg is ${OVERHANG_FROM_RULE}; got ${describeArgument(angle)}`);
+  }
+  if (declared.supports !== undefined && typeof declared.supports !== "boolean") {
+    throw new Error(`brief() supports is true when the user prints with supports, their word; got ${describeArgument(declared.supports)}`);
   }
   if (declared.asymmetric !== undefined && !(typeof declared.asymmetric === "string" && declared.asymmetric.trim() !== "")) {
     throw new Error(`brief() asymmetric is the user's reason an unmirrored pair is meant, in words; got ${describeArgument(declared.asymmetric)}`);
@@ -267,7 +270,7 @@ export interface Brief {
   holds?: string[];
   /** How it is handled — "one hand, thumb only". Prose. */
   gesture?: string;
-  /** The machine it is for, a bed name from `BEDS`. */
+  /** The machine it is for, as the user says it: "Bambu P1S", "A1 mini". Each piece is held to its bed. */
   printer?: string;
   /**
    * The filament it is for: a name, or the name with one strain its
@@ -301,6 +304,12 @@ export interface Brief {
    */
   overhangFromBedDeg?: number;
   /**
+   * `true` is the user's word that they print with supports: an overhang is
+   * then told with the plastic it takes instead of flagged. Leave it out
+   * otherwise, and never write it to clear a flag.
+   */
+  supports?: boolean;
+  /**
    * Why a pair of alike holes stands unmirrored, in the user's words. With
    * it the `symmetry` verdict is stated instead of flagged.
    */
@@ -315,6 +324,7 @@ const BRIEF_KEYS = [
   "printer",
   "material",
   "overhangFromBedDeg",
+  "supports",
   "asymmetric",
   "holesPrintSmallerByMm",
   "drawHolesLarger",
@@ -357,6 +367,9 @@ const BRIEF_SYNONYMS: Record<string, string> = {
   supportangle: "overhangFromBedDeg",
   supportthreshold: "overhangFromBedDeg",
   thresholdangle: "overhangFromBedDeg",
+  support: "supports",
+  supportsok: "supports",
+  supportsfine: "supports",
   asymmetry: "asymmetric",
   asymmetrical: "asymmetric",
   unmirrored: "asymmetric",
