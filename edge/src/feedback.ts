@@ -112,8 +112,11 @@ function written(letter: Letter, client: string | null): string {
 /** Telegram takes 4096 UTF-16 units a message; a letter at its longest is under 3,700 characters. */
 const TELEGRAM_CHARS = 4000;
 
-/** Whether the letter arrived, as plain text, in the developer's chat with their bot: no markup is parsed, no link is previewed. */
-async function reached(env: Env, letter: Letter, client: string | null): Promise<boolean> {
+const reached = (env: Env, letter: Letter, client: string | null) =>
+  toDeveloper(env, `ParCAD · ${oneLine(letter.kind)}\n\n${written(letter, client)}`);
+
+/** Whether `text` arrived, as plain text, in the developer's chat with their bot: no markup is parsed, no link is previewed. */
+export async function toDeveloper(env: Env, text: string): Promise<boolean> {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return false;
   const api = env.TEST_TELEGRAM_API && loopbackHost(env) ? env.TEST_TELEGRAM_API : "https://api.telegram.org";
   try {
@@ -122,7 +125,7 @@ async function reached(env: Env, letter: Letter, client: string | null): Promise
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         chat_id: env.TELEGRAM_CHAT_ID,
-        text: `ParCAD · ${oneLine(letter.kind)}\n\n${written(letter, client)}`.slice(0, TELEGRAM_CHARS),
+        text: text.slice(0, TELEGRAM_CHARS),
         link_preview_options: { is_disabled: true },
       }),
     });

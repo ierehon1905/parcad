@@ -12,10 +12,11 @@
  */
 
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { fingerprint } from "./access";
 import type { Env } from "./env";
-import { carrying } from "./feedback";
+import { carrying, toDeveloper } from "./feedback";
 import { asAccount, assistantRoute, asVisitor, isStaticToken, toAssistant, untouched, windowRoute } from "./forward";
 import { pages } from "./signin";
 
@@ -96,6 +97,13 @@ function explained(response: Response): Response {
 
 /** What a request with no bearer may be: a listing, a session's stream, the session's end. The host decides which it answers. */
 const VISITING = new Set(["GET", "POST", "DELETE"]);
+
+/** The developer's chat for the operator's other Workers: a named entrypoint answers a service binding and no request from outside. */
+export class Developer extends WorkerEntrypoint<Env> {
+  tell(text: string): Promise<boolean> {
+    return toDeveloper(this.env, text);
+  }
+}
 
 export default {
   async fetch(request, env, ctx) {
