@@ -1213,6 +1213,22 @@ cache. A tab's host (ParCAD web) runs a kernel request by running the whole
 call again, which would open the project twice, so there `open_project` sends
 no mesh and the page asks `view_part`.
 
+Where the card goes is the client's choice, and two clients have a pane beside
+the chat that stays while the conversation scrolls. Claude puts a view that is
+`fullscreen` there, and opens it there unasked for `preferredDisplayMode:
+"fullscreen"` on the resource; Antigravity opens a tool with an `aux_pane`
+entrypoint in a tab beside the chat and draws nothing in it. Both keys are each
+client's own and sit in `crates/parcad-host/src/chat_viewer.rs`. Antigravity
+reports that pane as `inline`, with no `containerDimensions`, for a frame
+851 px tall (measured 2026-12-22), so the page fills a frame the host gives no
+size when it is taller than the page (`heightFixed` in `main.ts`), and frames
+the part again whenever it starts or stops filling. That is not done in CSS:
+the SDK measures the page at `max-content`, so a `100vh` body would report the
+frame back as its height, and a host that pads the frame would grow it on
+every report. Clients keep the page and the tool list for `TOOL_LIST_TTL_MS`,
+a day, so a changed viewer is tested under a server name the client has not
+seen.
+
 The mesh goes through the client, not a socket, so its size matters.
 The mesh travels as Draco and the rest of the window's reply (edges,
 faces, the snapshot) as zstd JSON, both base64: the twisted planter's 5.3 MB of

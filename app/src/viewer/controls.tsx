@@ -66,6 +66,7 @@ export function mountControls(
   under: HTMLElement,
   onRequestDisplayMode?: (mode: McpUiDisplayMode) => void,
 ) {
+  framed = viewport;
   effect(() => viewport.setXray(xray.value));
   effect(() => {
     // A part in one body has no name to give, and is drawn under none.
@@ -105,11 +106,24 @@ export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], p
   partShown.value = true;
 }
 
-/** Update the display-mode controls from the host's reported context. */
-export function setDisplayMode(current: McpUiDisplayMode | undefined, available: readonly McpUiDisplayMode[] | undefined) {
+let containerHeightFixed = false;
+let framed: Viewport | undefined;
+/** Update the display-mode controls, and whether the page fills its frame, from the host's reported context. */
+export function setDisplayMode(
+  current: McpUiDisplayMode | undefined,
+  available: readonly McpUiDisplayMode[] | undefined,
+  heightFixed?: boolean,
+) {
   if (current) displayMode.value = current;
   if (available) availableDisplayModes.value = available;
+  if (heightFixed !== undefined) containerHeightFixed = heightFixed;
   document.body.dataset.displayMode = displayMode.value;
+  // A pane of a fixed height, like Antigravity's beside the chat, is filled as a fullscreen frame is.
+  const fill = String(displayMode.value === "fullscreen" || containerHeightFixed);
+  if (document.body.dataset.fill === fill) return;
+  document.body.dataset.fill = fill;
+  // Framed again once the new size has been laid out, or a taller frame crops the part at its sides.
+  setTimeout(() => framed?.lookAgain(), 100);
 }
 
 const MODE_BUTTON =
