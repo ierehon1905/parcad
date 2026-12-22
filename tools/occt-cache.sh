@@ -39,31 +39,54 @@ occt_cache_root_dir() {
   printf '%s\n' "${PARCAD_OCCT_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/parcad/occt}"
 }
 
+# The OpenCASCADE sources as they stand: the committed tree, then what differs
+# from it. Without this an edit under OCCT/ would link the old libraries.
+_occt_sources() {
+  git rev-parse HEAD:vendor/occt-sys/OCCT || return 1
+  git diff HEAD -- vendor/occt-sys/OCCT
+  # Ignored files too: OCCT's own .gitignore ignores anything new under src/.
+  git ls-files --others -z --exclude .DS_Store -- vendor/occt-sys/OCCT \
+    | while IFS= read -r -d '' f; do _occt_sha256 "$f"; done
+}
+
+# Relative paths from the repo root, so every git worktree computes the same key.
+# Fails outside a git checkout, where nothing says cheaply what the sources are.
 occt_cache_key() {
-  local repo triple hash
+  local repo triple sources hash
   repo=$(_occt_repo_root)
   triple=$(rustc -vV | awk '/^host: /{print $2}')
-  # Hash relative paths from repo root so every git worktree computes the same key.
+  sources=$(cd "$repo" && _occt_sources 2>/dev/null | _occt_sha256; exit "${PIPESTATUS[0]}") || return 1
   hash=$(
     (
       cd "$repo"
-      printf 'opt=%s\n' "${PARCAD_OCCT_OPT:--O2}"
-      _occt_sha256 \
-        vendor/occt-sys/OCCT/adm/cmake/version.cmake \
-        cmake/occt-toolchain.cmake \
-        vendor/occt-sys/build.rs
-      if [ -d vendor/occt-sys/patches ]; then
-        LC_ALL=C find vendor/occt-sys/patches -maxdepth 1 -type f -name '*.patch' \
-          | sort \
-          | while IFS= read -r p; do _occt_sha256 "$p"; done
-      fi
+      printf 'opt=%s\nsources=%s\n' "$(_occt_opt)" "$sources"
+      _occt_sha256 cmake/occt-toolchain.cmake vendor/occt-sys/build.rs
+      LC_ALL=C find vendor/occt-sys/patches -maxdepth 1 -type f -name '*.patch' \
+        | sort \
+        | while IFS= read -r p; do _occt_sha256 "$p"; done
     ) | _occt_sha256 | awk '{print substr($1, 1, 16)}'
   )
   printf '%s-%s\n' "$triple" "$hash"
 }
 
 occt_cache_dir() {
-  printf '%s/%s\n' "$(occt_cache_root_dir)" "$(occt_cache_key)"
+  local key
+  key=$(occt_cache_key) || return 1
+  printf '%s/%s\n' "$(occt_cache_root_dir)" "$key"
+}
+
+_occt_opt() { printf '%s\n' "${PARCAD_OCCT_OPT:--O2}"; }
+
+# Whether an install was compiled at the level asked for. A Visual Studio build
+# writes no flags.make and passes unread, as in tools/build-worker.sh.
+_occt_built_at_opt() {
+  local flags
+  flags=$(find "$1/build" -name flags.make -path '*TKBO*' 2>/dev/null | head -1)
+  if [ -z "$flags" ]; then
+    [ -n "$(find "$1/build" -maxdepth 2 -name '*.sln' 2>/dev/null | head -1)" ]
+    return
+  fi
+  grep '^CXX_FLAGS =' "$flags" | grep -oE -- '-O[0-9sz]' | tail -1 | grep -qx -- "$(_occt_opt)"
 }
 
 _occt_cache_valid() {
@@ -79,8 +102,9 @@ occt_cache_resolve() {
     return 0
   fi
   local dir
-  dir=$(occt_cache_dir)
+  dir=$(occt_cache_dir) || return 1
   if _occt_cache_valid "$dir"; then
+    touch "$dir/.ready"   # last used, which is what eviction goes by
     export PARCAD_OCCT_PREBUILT="$dir"
     return 0
   fi
@@ -89,14 +113,15 @@ occt_cache_resolve() {
 
 # Save a finished `target/<profile>/build/occt-sys-*/out` into the local cache,
 # keeping `lib*`, `include`, and `TKBO*/flags.make` (which build-worker.sh reads
-# to verify -O2 took effect). Prunes older cache entries beyond the 2 newest.
+# to verify -O2 took effect). An entry nobody has used for 14 days goes when a
+# newer one arrives; one in use by another worktree is never that old.
 occt_cache_save() {
   local out="$1"
   [ -d "$out/include" ] && ls "$out"/lib*/*TKernel* >/dev/null 2>&1 || return 1
 
   local root dir tmp
   root=$(occt_cache_root_dir)
-  dir=$(occt_cache_dir)
+  dir=$(occt_cache_dir) || return 1
   mkdir -p "$root"
 
   if ! _occt_cache_valid "$dir"; then
@@ -119,35 +144,16 @@ occt_cache_save() {
     fi
   fi
 
-  # Keep at most the 2 newest cached OCCT installs so upgrades do not accumulate.
-  local count=0 entry
-  while IFS= read -r entry; do
-    [ -n "$entry" ] || continue
-    count=$((count + 1))
-    if [ "$count" -gt 2 ] && [ "$entry" != "$dir" ]; then
-      rm -rf "$entry"
-    fi
-  done < <(
-    python3 - "$root" <<'PY'
-import os, sys
-root = sys.argv[1]
-if not os.path.isdir(root):
-    sys.exit(0)
-dirs = []
-for name in os.listdir(root):
-    if name.startswith("."):
-        continue
-    p = os.path.join(root, name)
-    if os.path.isdir(p) and os.path.isfile(os.path.join(p, ".ready")):
-        dirs.append((os.path.getmtime(p), p))
-for _, p in sorted(dirs, reverse=True):
-    print(p)
-PY
-  )
+  local ready
+  while IFS= read -r ready; do
+    [ "${ready%/.ready}" = "$dir" ] || rm -rf "${ready%/.ready}"
+  done < <(find "$root" -mindepth 2 -maxdepth 2 -name .ready -mtime +14)
 
   # Drop the ~2 GB intermediate CMake object tree once the install is safely cached.
   if [ "${PARCAD_OCCT_KEEP_BUILD:-0}" != "1" ] && _occt_cache_valid "$dir"; then
     rm -rf "$out/build" "$out/occt-src" "$out/occt-patched"
+    # The flags stay: cargo may hand this same directory back on a later miss.
+    [ -d "$dir/build" ] && cp -R "$dir/build" "$out/build"
   fi
 
   export PARCAD_OCCT_PREBUILT="$dir"
@@ -166,7 +172,13 @@ occt_cache_ensure() {
     echo "no OpenCASCADE install at '${out:-the release profile}'" >&2
     return 1
   }
-  occt_cache_save "$out"
+  if ! _occt_built_at_opt "$out"; then
+    echo "OpenCASCADE at $out was not compiled at $(_occt_opt), so it is not cached." >&2
+    echo "  Fix: unset CXXFLAGS CFLAGS, delete $(dirname "$out"), and run this again." >&2
+    return 1
+  fi
+  # Outside a git checkout there is no key: use the install where it stands.
+  occt_cache_save "$out" || export PARCAD_OCCT_PREBUILT="$out"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
@@ -175,7 +187,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     --key) occt_cache_key ;;
     "")
-      dir=$(occt_cache_dir)
+      dir=$(occt_cache_dir) || { echo "no cache: not a git checkout" >&2; exit 1; }
       if _occt_cache_valid "$dir"; then
         echo "hit:  $dir ($(du -sh "$dir" | awk '{print $1}'))"
       else

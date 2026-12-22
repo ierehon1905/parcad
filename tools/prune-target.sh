@@ -37,7 +37,8 @@ target="${CARGO_TARGET_DIR:-target}"
 [ -d "$target" ] || exit 0
 
 if [ "$auto_gb" -gt 0 ]; then
-  kb=$(du -sk "$target" 2>/dev/null | awk '{print $1}')
+  # du fails when a build running beside this removes a file under it.
+  kb=$({ du -sk "$target" 2>/dev/null || true; } | awk '{print $1}')
   limit_kb=$((auto_gb * 1024 * 1024))
   if [ "${kb:-0}" -lt "$limit_kb" ]; then
     exit 0
@@ -108,14 +109,16 @@ def latest_mtime(p: Path) -> float:
             pass
     return mt
 
-# 1. incremental/<crate>-<hash>: keep only the newest hash per crate (always safe
-#    to drop superseded session caches when older than 1 day, or all beyond 2 newest).
+# 1. incremental/<crate>-<hash>: the newest stays, an older one goes past the cutoff.
 inc_re = re.compile(r"^(.+)-([0-9a-z]{10,})$")
-# 2. deps/<stem>-<16hex>.<ext>: group by (stem, ext) and drop older hashes past cutoff
-#    or beyond 2 newest hashes.
+# 2. deps/<stem>-<16hex>.<ext>: the same, per (stem, ext), our own crates only.
 dep_re = re.compile(r"^(.+)-([0-9a-f]{16})(\..+)?$")
-# 3. build/<crate>-<16hex>: separate script-binary dirs vs out dirs, keep newest 2 per stem.
+# 3. build/<crate>-<16hex>: the same, script binaries apart from their out dirs.
 bld_re = re.compile(r"^(.+)-([0-9a-f]{16})$")
+
+# Only this workspace's own crates leave an output behind at every version bump. A
+# third-party crate can have two hashes in use at once, and cargo never touches one it reuses.
+OURS = ("parcad", "libparcad", "opencascade", "libopencascade", "occt", "libocct")
 
 profiles = [p for p in target.iterdir() if p.is_dir() and p.name in ("debug", "iterate", "release", "wasm-check")]
 
@@ -143,6 +146,8 @@ for prof in profiles:
             if not m:
                 continue
             stem, _hash, ext = m.group(1), m.group(2), m.group(3) or ""
+            if not stem.startswith(OURS):
+                continue
             try:
                 mt = entry.lstat().st_mtime
             except OSError:
@@ -164,6 +169,8 @@ for prof in profiles:
             if not m:
                 continue
             stem = m.group(1)
+            if not stem.startswith(OURS):
+                continue
             kind = "out" if (entry / "out").is_dir() else "script"
             groups[(stem, kind)].append((latest_mtime(entry), entry))
         for _key, items in groups.items():
@@ -177,8 +184,14 @@ print(f"prune-target: {verb} {freed / (1024**3):.2f} GB ({removed} stale entries
 PY
 
 if [ "$clean_worktrees" = 1 ] && [ -d .claude/worktrees ]; then
+  # A host started hours ago changes nothing in target/ but still needs its worker.
+  running=$(lsof -d txt -Fn 2>/dev/null | sed -n 's/^n//p' || true)
   for wt in .claude/worktrees/*; do
     [ -d "$wt/target" ] || continue
+    if grep -qF "$PWD/$wt/target/" <<<"$running"; then
+      echo "prune-target: skipping $wt/target, a program is running from it"
+      continue
+    fi
     # Skip if something modified target/ in the last hour.
     if [ -n "$(find "$wt/target" -maxdepth 3 -mmin -60 2>/dev/null | head -1)" ]; then
       echo "prune-target: skipping active worktree $wt/target"

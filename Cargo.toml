@@ -60,6 +60,14 @@ inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
+# Every test runs in this profile, so it is where an overflow or a broken
+# debug_assert in our own crates has to panic.
+debug-assertions = true
+overflow-checks = true
+
+[profile.iterate.package."*"]
+debug-assertions = false
+overflow-checks = false
 
 # Dev is the profile for `tauri dev` / quick unoptimised runs: incremental,
 # line-tables-only for workspace crates and no debug info for third-party deps.

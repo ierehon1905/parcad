@@ -93,7 +93,7 @@ need_relay_deps() {
 # Target directory auto-pruner: exits in <50 ms when under the cap (default 12 GB).
 auto_prune() {
   if [ "${PARCAD_NO_AUTO_PRUNE:-0}" != "1" ] && [ -x tools/prune-target.sh ]; then
-    tools/prune-target.sh --auto "${PARCAD_TARGET_CAP_GB:-12}"
+    tools/prune-target.sh --auto "${PARCAD_TARGET_CAP_GB:-12}" || echo "prune-target failed; the checks themselves passed" >&2
   fi
 }
 
