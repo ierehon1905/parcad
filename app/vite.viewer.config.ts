@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { zstdCompressSync, constants } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import preact from "@preact/preset-vite";
 import tailwindcss from "@tailwindcss/vite";
@@ -12,8 +11,10 @@ import pkg from "./package.json" with { type: "json" };
 // is inlined. Built after the app into the same dist/, which is what the host
 // already serves and embeds.
 export default defineConfig({
-  plugins: [preact(), tailwindcss(), viteSingleFile(), packScripts()],
+  plugins: [preact(), tailwindcss(), viteSingleFile(), plainScripts()],
   define: { __PARCAD_VERSION__: JSON.stringify(pkg.version) },
+  // Names stay as written and an invisible character is an escape: Claude's directory refuses a page it cannot read.
+  esbuild: { charset: "ascii", minifyIdentifiers: false, minifySyntax: true, minifyWhitespace: true },
   build: {
     target: "es2022",
     outDir: "dist",
@@ -24,42 +25,37 @@ export default defineConfig({
 
 /** Three's Draco decoder built to plain JavaScript: the iframe's policy may refuse WebAssembly. */
 const DRACO_DECODER = resolve(__dirname, "node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.js");
-const FZSTD = resolve(__dirname, "node_modules/fzstd/umd/index.js");
+
+/** Claude's directory refuses a page over 2048 KB, and all of a server's pages together over 2 MB: this is the only one. */
+const PAGE_LIMIT_BYTES = 1_950_000;
 
 /**
- * Replace the page's scripts with their zstd, and a loader that unpacks them:
- * the Draco decoder as a classic script, which defines `DracoDecoderModule`,
- * then the page itself as a module. 1.5 MB of script arrives as about 0.4 MB.
- * Inserting a script with text is inline script to a content policy, which
- * every MCP Apps host allows; evaluating a string is not, and is not done.
+ * Put the Draco decoder ahead of the page's module as a classic script, which
+ * defines `DracoDecoderModule`. Both stay readable text: Claude's directory
+ * refused the page while they travelled as zstd in base64 (docs/ARCHITECTURE.md,
+ * "The part inside a chat").
  */
-function packScripts(): Plugin {
+function plainScripts(): Plugin {
   return {
-    name: "parcad-pack-viewer-scripts",
+    name: "parcad-plain-viewer-scripts",
     enforce: "post",
     generateBundle(_options, bundle) {
       const page = bundle["viewer.html"];
       if (!page || page.type !== "asset") this.error("the viewer build produced no viewer.html");
       const html = String(page.source);
-      const module = /<script type="module"[^>]*>([\s\S]*?)<\/script>/.exec(html);
-      if (!module) this.error("viewer.html carries no module script to pack; has vite-plugin-singlefile changed?");
-      const pack = (text: string) =>
-        zstdCompressSync(Buffer.from(text), { params: { [constants.ZSTD_c_compressionLevel]: 19 } }).toString("base64");
-      const loader = `${readFileSync(FZSTD, "utf8")};
-(() => {
-  const unpack = (b) => new TextDecoder().decode(fzstd.decompress(Uint8Array.from(atob(b), (c) => c.charCodeAt(0))));
-  const add = (text, type) => {
-    const script = document.createElement("script");
-    if (type) script.type = type;
-    script.textContent = text;
-    document.body.appendChild(script);
-  };
-  add(unpack("${pack(readFileSync(DRACO_DECODER, "utf8"))}"));
-  add(unpack("${pack(module[1])}"), "module");
-})();`;
-      // At the end of the body, where the elements the page looks up already exist.
-      const tag = `<script>${loader.replaceAll("</script", "<\\/script")}</script>`;
-      page.source = html.replace(module[0], "").replace("</body>", () => `${tag}</body>`);
+      const module = /<script type="module"[^>]*>/.exec(html);
+      if (!module) this.error("viewer.html carries no module script; has vite-plugin-singlefile changed?");
+      const decoder = readFileSync(DRACO_DECODER, "utf8").replaceAll("</script", "<\\/script");
+      const credit = "/* Draco mesh decoder, Apache-2.0, as three.js ships it in examples/jsm/libs/draco/gltf. */";
+      const source = html.replace(module[0], () => `<script>${credit}\n${decoder}</script>\n${module[0]}`);
+      const bytes = Buffer.byteLength(source);
+      if (bytes > PAGE_LIMIT_BYTES) {
+        this.error(
+          `viewer.html is ${bytes} bytes, over ${PAGE_LIMIT_BYTES}: Claude's directory refuses a page near 2 MB. ` +
+            "Drop an import the viewer does not need",
+        );
+      }
+      page.source = source;
     },
   };
 }

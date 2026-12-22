@@ -10,7 +10,7 @@
  * client, which is all the iframe's default policy allows.
  */
 
-import { App, type McpUiDisplayMode } from "@modelcontextprotocol/ext-apps/app-with-deps";
+import { App, type McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
 import { decompress } from "fzstd";
 
 import "../style.css";

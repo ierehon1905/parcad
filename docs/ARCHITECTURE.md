@@ -1272,8 +1272,16 @@ is refused.
 
 The page decodes Draco with three's plain-JavaScript decoder: an MCP Apps
 host's default policy allows inline script and not WebAssembly. That decoder
-and the page's own bundle travel inside `viewer.html` as zstd, unpacked by
-`fzstd` and inserted as scripts, so the resource is 0.44 MB instead of 1.5.
+and the page's own bundle stand in `viewer.html` as plain text with their names
+kept, 1.78 MB: 0.39 where something on the way gzips it, which this host does
+not. A client keeps it for a day, and it draws the bracket 141 ms after it
+loads. They used to travel as zstd in base64, 0.49 MB and 161 ms, and
+Claude's directory refused the connector for it on 2026-12-21: its scanner
+wants each page under 2048 KB, all of them together under 2 MB, and code that is
+not scrambled. `vite.viewer.config.ts` fails the build past 1.95 MB. The same
+scanner takes a `tools/list` under 120 KB, which `TOOL_LIST_WIRE_BUDGET_CHARS`
+holds, and it judges the list it last read: read the tools again in the
+directory's editor before resubmitting.
 
 To try it without a chat client, run the reference host from
 `modelcontextprotocol/ext-apps` (`examples/basic-host`, `SERVERS=...`) against

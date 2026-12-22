@@ -24,7 +24,7 @@ import type { Bounds, Viewport } from "../viewport";
 import { clearMarks, heard, markCount } from "./marks";
 import { count } from "./tally";
 
-import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps/app-with-deps";
+import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
 
 export interface ShownBody {
   name: string;
