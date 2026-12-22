@@ -784,3 +784,50 @@ fn a_tool_inside_another_tools_pocket_is_no_miss_in_a_body_of_two_pieces() {
     let part = build(&doc).unwrap();
     assert!((part.signed_volume() - 4200.0).abs() < 1e-9, "{}", part.signed_volume());
 }
+
+/// `node_that_broke` follows only geometry children, never a reference shape queried solely for a frame.
+#[test]
+fn node_that_broke_ignores_reference_frame_children() {
+    let doc = graph(serde_json::json!({"units":"mm","root":2,"nodes":[
+        {"op":"cuboid","size":{"x":10,"y":10,"z":10},"tag":"part"},
+        {"op":"cuboid","size":{"x":30,"y":30,"z":10},"tag":"ref_target"},
+        {"op":"place","child":0,"tag":"placed",
+         "target":{"kind":"of_face","shape":1,"selector":{"facing":"+z"}},"anchor":{"kind":"origin"}}
+    ]}));
+    // Predicate true of `placed` (hi.z = 10) and `ref_target` (width 30), false of `part` (width 10, hi.z = 5).
+    let blamed = node_that_broke(&doc, 2, |shape| {
+        let (lo, hi) = bbox(shape);
+        hi.x - lo.x > 20.0 || hi.z > 6.0
+    });
+    assert_eq!(blamed, Some((2, "placed".to_string())));
+}
+
+/// A touching refusal blames the touching cut, not an earlier sibling that only needed finer meshing to close.
+#[test]
+fn touching_refusal_blames_the_touching_op_not_a_sound_sibling_open_at_coarse_deflection() {
+    let doc: Doc = serde_json::from_value(serde_json::json!({"units":"mm","root":5,"nodes":[
+        {"op":"extrude","tag":"letter","height":1.2,"draft":0,"profile":[
+            [-1.14,-3],[-0.1329,0.7671],{"bspline":[[-0.0986,0.9],[-0.0471,1.11]],"degree":2},[-0.03,1.2386],
+            {"bspline":[[-0.0086,1.1143],[0.0471,0.8914]],"degree":2},[0.0814,0.7629],[1.1014,-3],[1.9714,-3],
+            [3.27,3],[2.2543,3],[1.53,-0.5657],{"bspline":[[1.5,-0.6986],[1.4571,-0.9429]],"degree":2},
+            [1.9357,-1.0586],{"bspline":[[1.4229,-0.9386],[1.3714,-0.69]],"degree":2},[1.3329,-0.5486],
+            [0.3986,3],[-0.4329,3],[-1.3543,-0.5571],{"bspline":[[-1.3929,-0.7029],[-1.4529,-0.96]],"degree":2},
+            [-1.4743,-1.0886],{"bspline":[[-1.4914,-0.9557],[-1.53,-0.7114]],"degree":2},[-1.5643,-0.5571],
+            [-2.2414,3],[-3.27,3],[-2.0186,-3]
+        ]},
+        {"op":"cylinder","r":10,"h":30,"tag":"tube"},
+        {"op":"cylinder","r":9,"h":40,"tag":"bore"},
+        {"op":"translate","child":2,"by":{"x":1,"y":0,"z":0}},
+        {"op":"difference","base":1,"tools":[3],"blend":0,"tag":"tangent_cut"},
+        {"op":"union","children":[0,4],"blend":0,"tag":"joined"}
+    ]})).unwrap();
+    let request: crate::protocol::Request = serde_json::from_value(serde_json::json!({
+        "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null
+    })).unwrap();
+    match crate::serve::run(request, &mut BuildCache::default()) {
+        crate::protocol::Response::Error { message, .. } => {
+            assert!(message.contains("meets itself along a line at node 4 (tangent_cut)"), "{message}");
+        }
+        other => panic!("expected touching refusal blaming node 4, got {other:?}"),
+    }
+}

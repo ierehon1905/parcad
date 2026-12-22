@@ -51,8 +51,17 @@ impl Backstop {
 
     /// Which backstop wrote `refusal`, if one did.
     pub fn named_in(refusal: &str) -> Option<Backstop> {
-        Self::ALL.into_iter().find(|backstop| refusal.contains(backstop.says()))
+        let (_, body) = without_body(refusal);
+        Self::ALL.into_iter().find(|backstop| body.contains(backstop.says()))
     }
+}
+
+/// `refusal` split into any leading `body \`name\`: ` prefix (author-chosen) and the refusal after it.
+fn without_body(refusal: &str) -> (&str, &str) {
+    refusal
+        .strip_prefix("body `")
+        .and_then(|rest| rest.split_once("`: "))
+        .map_or(("", refusal), |(_, rest)| refusal.split_at(refusal.len() - rest.len()))
 }
 
 /// `who` names the body in each of these and is empty for a one-solid part.
@@ -86,8 +95,9 @@ pub fn broken(who: &str, fault: &str, open_edges: usize) -> String {
 
 /// `refusal` naming the node whose operation made what it refuses.
 pub fn made_at(refusal: &str, node: usize, label: &str) -> String {
-    Backstop::named_in(refusal)
-        .map_or_else(|| refusal.to_owned(), |b| refusal.replacen(b.says(), &format!("{} at node {node} ({label})", b.says()), 1))
+    let (who, rest) = without_body(refusal);
+    Backstop::named_in(rest)
+        .map_or_else(|| refusal.to_owned(), |b| format!("{who}{}", rest.replacen(b.says(), &format!("{} at node {node} ({label})", b.says()), 1)))
 }
 
 /// `lines` are the ends of each mesh edge where the solid meets itself, the longest first; there is at least one.
@@ -185,5 +195,8 @@ mod tests {
             assert!(placed.contains(" at node 16 (lead_ins)") && Backstop::named_in(&placed) == Some(*backstop), "{placed}");
         }
         assert_eq!(Backstop::named_in("BRepMesh reported the mesh not done"), None);
+        assert_eq!(Backstop::named_in("body `built a broken solid`: BRepMesh reported the mesh not done"), None);
+        let named = made_at(&broken("body `built a broken solid`: ", "face 1: BRepCheck_UnorientableShape", 4), 7, "chamfer");
+        assert!(named.starts_with("body `built a broken solid`: the kernel built a broken solid at node 7 (chamfer)"), "{named}");
     }
 }

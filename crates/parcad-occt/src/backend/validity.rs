@@ -172,7 +172,7 @@ pub fn node_that_broke(doc: &Doc, from: NodeId, fails: impl Fn(&Shape) -> bool) 
     if !failing(at) {
         return None;
     }
-    while let Some(child) = doc.children_of(at).ok()?.into_iter().find(|&child| failing(child)) {
+    while let Some(child) = doc.geometry_children_of(at).ok()?.into_iter().find(|&child| failing(child)) {
         at = child;
     }
     Some((at, doc.nodes[at].tag.as_deref().unwrap_or("untagged").to_owned()))

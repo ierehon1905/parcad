@@ -20,13 +20,17 @@ pub(crate) fn stopped_at(doc: &Doc, timeout: &str) -> String {
     op_named(doc, &error_data(stage)).unwrap_or_else(|| "other".to_string())
 }
 
+/// Strip any leading `body \`name\`: ` prefix, which the author chose.
+fn strip_body(text: &str) -> &str {
+    text.strip_prefix("body `").and_then(|rest| rest.split_once("`: ")).map_or(text, |(_, rest)| rest)
+}
+
 /// The phase of the kernel's work a stage it reports opens, from a closed set.
 pub(crate) fn phase_of(stage: &str) -> Option<&'static str> {
-    // A step on one body opens with that body's name, which the author chose.
-    let stage = stage.strip_prefix("body `").and_then(|rest| rest.split_once("`: ")).map_or(stage, |(_, step)| step);
+    let stage = strip_body(stage);
     let phases: [(&'static str, &[&str]); 7] = [
         ("building", &["lowering the graph", "building the part", "building the reference"]),
-        ("meshing", &["tessellating", "comparing the mesh"]),
+        ("meshing", &["tessellating", "comparing the mesh", "finding the operation"]),
         ("exporting", &["writing STL", "writing STEP"]),
         ("overhang", &["measuring overhang"]),
         ("finish", &["reading the edge finish"]),
@@ -43,10 +47,11 @@ pub(crate) fn phase_of(stage: &str) -> Option<&'static str> {
 /// names one; else the op of the node it names; else the phase the kernel was in. Every word is from a closed set,
 /// whatever a body is called.
 pub(crate) fn refused_under(doc: &Doc, refusal: &str) -> String {
-    let read = error_data(refusal);
+    let stripped = strip_body(refusal);
+    let read = error_data(stripped);
     let op = || op_named(doc, &read);
     let phase = read["stage"].as_str().and_then(phase_of).unwrap_or("other");
-    let backstop = Backstop::named_in(refusal).filter(|_| matches!(phase, "meshing" | "measuring"));
+    let backstop = Backstop::named_in(stripped).filter(|_| matches!(phase, "meshing" | "measuring"));
     match backstop.map(Backstop::word) {
         Some(word) => op().map_or_else(|| format!("no_node_{word}"), |op| format!("{word}_{op}")),
         None => op().unwrap_or_else(|| format!("no_node_{phase}")),
@@ -79,6 +84,8 @@ mod tests {
         assert_eq!(stopped(&format!("body `node {fillet}`: measuring overhang as it prints")), "overhang");
         assert_eq!(stopped("body `tessellating`: reading the edge finish"), "finish");
         assert_eq!(stopped("tessellating"), "meshing");
+        assert_eq!(stopped("tessellating from nothing at 0.005 mm (the mesh did not close)"), "meshing");
+        assert_eq!(stopped("finding the operation that made it"), "meshing");
         assert_eq!(stopped("a step added later"), "other");
     }
 
@@ -98,7 +105,7 @@ mod tests {
         let doc = service::parse_graph(script::build("return box(10, 10, 10);").unwrap().graph).unwrap();
         let under = |message: String, stage: &str| refused_under(&doc, &format!("{message} (while {stage})"));
         let line = [[[1.0, 0.0, 0.0], [1.0, 0.0, 8.0]]];
-        for who in ["", "body `lid`: ", "body `writing STL`: "] {
+        for who in ["", "body `lid`: ", "body `writing STL`: ", "body `built a broken solid`: ", "body `node 0`: "] {
             let refused = [
                 (backstop::open(who, 4, 96), "no_node_mesh_open"),
                 (backstop::broken(who, "face 18: BRepCheck_UnorientableShape", 42), "no_node_solid_broken"),

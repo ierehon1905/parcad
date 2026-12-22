@@ -452,7 +452,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                 }
                 whole.append(body.name, reference, measured)
             }
-            Err(refusal) => return named_by_node(refusal, &doc, body.name, cache),
+            Err(refusal) => return named_by_node(refusal, &doc, body, fineness, cache),
         }
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
@@ -772,21 +772,34 @@ fn mesh_boundary_length(stats_mesh: &parcad_core::mesh::Tessellation) -> f64 {
 /// How many times finer a mesh that does not close is made, one try after another.
 const FINER_WHEN_OPEN: [f64; 2] = [2.0, 5.0];
 
+/// Which mesh backstop refuses `shape` at `deflection`, matching [`draw`], without touching a cached shape's mesh.
+fn mesh_defect(shape: &Shape, deflection: f64) -> Option<Backstop> {
+    let copy = matches!(backend::kind_of(shape), Ok(backend::Kind::Solid)).then(|| shape.bare_copy().ok()).flatten()?;
+    let mut last = triangulated(&copy, deflection).ok()?.1.open_and_touching();
+    if last.0 == 0 && last.1.is_empty() { return None; }
+    if shape.check_validity(false).is_err() { return Some(Backstop::Broken); }
+    for finer in FINER_WHEN_OPEN.map(|times| deflection / times) {
+        copy.clear_mesh();
+        last = triangulated(&copy, finer).ok()?.1.open_and_touching();
+        if last.0 == 0 && last.1.is_empty() { return None; }
+    }
+    Some(if last.0 == 0 { Backstop::Touching } else { Backstop::Open })
+}
+
 /// A refused body, its refusal naming the operation whose result first fails the same way.
-fn named_by_node(refusal: Response, doc: &parcad_core::graph::Doc, body: Option<&str>, cache: &mut BuildCache) -> Response {
+fn named_by_node(refusal: Response, doc: &parcad_core::graph::Doc, body: &perceive::Body, fineness: Fineness, cache: &mut BuildCache) -> Response {
     let Response::Error { stage, message } = refusal else { return refusal };
-    let solid = |shape: &Shape| matches!(backend::kind_of(shape), Ok(backend::Kind::Solid));
-    let unclosed = |shape: &Shape| {
-        solid(shape) && triangulated(shape, crate::protocol::SHOWN_DEFLECTION_MM).is_ok_and(|(_, mesh)| !mesh.stats().watertight)
-    };
+    let backstop = Backstop::named_in(&message);
+    let deflection = matches!(backstop, Some(Backstop::Open | Backstop::Touching)).then(|| fineness.for_shape(body.shape));
     let invalid = |shape: &Shape| shape.check_validity(false).is_err();
-    let fails: &dyn Fn(&Shape) -> bool = match Backstop::named_in(&message) {
+    let defective = |shape: &Shape| deflection.is_some_and(|d| mesh_defect(shape, d) == backstop);
+    let fails: &dyn Fn(&Shape) -> bool = match backstop {
         Some(Backstop::Broken) => &invalid,
-        Some(Backstop::Open | Backstop::Touching) => &unclosed,
+        Some(Backstop::Open | Backstop::Touching) => &defective,
         _ => return Response::Error { stage, message },
     };
     breadcrumb("finding the operation that made it");
-    let named = body.and_then(|name| doc.bodies()?.iter().find(|named| named.name == name)).map(|named| named.child);
+    let named = body.name.and_then(|name| doc.bodies()?.iter().find(|named| named.name == name)).map(|named| named.child);
     let node = backend::with_reuse(cache, doc, || backend::node_that_broke(doc, named.unwrap_or(doc.root), fails));
     let message = node.map_or(message.clone(), |(node, label)| backstop::made_at(&message, node, &label));
     Response::Error { stage, message }
@@ -853,15 +866,26 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
             let fault = report.lines().next().unwrap_or("the solid");
             return Err(failed(backstop::broken("", fault, stats.non_manifold_edges)));
         }
+        let mut last = welded.open_and_touching();
         for finer in FINER_WHEN_OPEN.map(|times| deflection / times) {
-            breadcrumb(&format!("the mesh does not close; tessellating from nothing at {finer} mm"));
+            breadcrumb(&format!("tessellating from nothing at {finer} mm (the mesh did not close)"));
             shape.clear_mesh();
             let (again, again_welded) = triangulated(shape, finer).map_err(failed)?;
-            let (again_stats, again_inward) = again_welded.stats_and_inward_shells();
-            if again_stats.watertight {
+            last = again_welded.open_and_touching();
+            if last.0 == 0 && last.1.is_empty() {
+                let (again_stats, again_inward) = again_welded.stats_and_inward_shells();
                 (mesh, welded, stats, inward, deflection) = (again, again_welded, again_stats, again_inward, finer);
                 break;
             }
+        }
+        if !stats.watertight {
+            return Err(Response::Error {
+                stage: "tessellating".into(),
+                message: match last {
+                    (0, touching) if !touching.is_empty() => backstop::touching(who, &touching),
+                    _ => backstop::open(who, stats.non_manifold_edges, stats.triangles * 3),
+                },
+            });
         }
     }
     let logical = match backend::logical_edges(shape) {
@@ -904,15 +928,6 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
     } else {
         None
     };
-    if kind == BodyKind::Solid && !stats.watertight {
-        return Err(Response::Error {
-            stage: "tessellating".into(),
-            message: match welded.open_and_touching() {
-                (0, touching) if !touching.is_empty() => backstop::touching(who, &touching),
-                _ => backstop::open(who, stats.non_manifold_edges, stats.triangles * 3),
-            },
-        });
-    }
 
     // The third backstop: a closed surface facing the wrong way, whatever
     // operation turned it. OpenCASCADE's validity check passes such a solid,
