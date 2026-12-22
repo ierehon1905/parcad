@@ -1221,7 +1221,7 @@ entrypoint in a tab beside the chat and draws nothing in it. Both keys are each
 client's own and sit in `crates/parcad-host/src/chat_viewer.rs`. Antigravity
 reports that pane as `inline`, with no `containerDimensions`, for a frame
 851 px tall (measured 2026-12-22), so the page fills a frame the host gives no
-size when it is taller than the page (`heightFixed` in `main.ts`), and frames
+size and no `fullscreen` to expand into when it is taller than the page (`heightFixed` in `main.ts`), and frames
 the part again whenever it starts or stops filling, once the frame stops
 changing size: ChatGPT and Claude animate theirs open, and a part framed
 halfway is cropped. `Viewport.look` fits to the pane as laid out, not as the

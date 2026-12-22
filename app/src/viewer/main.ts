@@ -294,12 +294,14 @@ function syncDisplayMode(bumpSeq = true) {
   const ctx = app.getHostContext();
   const current = isDisplayMode(ctx?.displayMode) ? ctx.displayMode : undefined;
   const available = ctx?.availableDisplayModes?.filter(isDisplayMode);
-  setDisplayMode(current, available, heightFixed(ctx?.containerDimensions));
+  setDisplayMode(current, available, heightFixed(ctx?.containerDimensions, available));
 }
 let pageHeight = 0;
-// A host that says nothing of its frame (Antigravity's pane beside the chat) has sized it itself: fill it if it is taller than the page.
-function heightFixed(container: object | undefined): boolean {
+// A host that says nothing of its frame and has nowhere to expand it to (Antigravity's pane beside the chat) has sized it itself.
+// One that can expand sizes the frame from the page, which a filled page would report back as its height for good.
+function heightFixed(container: object | undefined, available: readonly McpUiDisplayMode[] | undefined): boolean {
   if (container) return "height" in container;
+  if (available?.includes("fullscreen")) return false;
   if (document.body.dataset.fill !== "true") pageHeight = document.documentElement.getBoundingClientRect().height;
   return innerHeight > pageHeight + 8;
 }
