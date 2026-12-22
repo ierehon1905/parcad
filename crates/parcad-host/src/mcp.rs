@@ -116,9 +116,7 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
     schema
 }
 
-/// The in-chat viewer: an MCP Apps page a client renders beside `open_project`.
-const VIEWER_URI: &str = "ui://parcad/viewer";
-const VIEWER_MIME: &str = "text/html;profile=mcp-app";
+use crate::chat_viewer::{VIEWER_MIME, VIEWER_URI};
 /// The largest mesh `view_part` sends through a chat client.
 const VIEWER_MAX_TRIANGLES: usize = 300_000;
 /// Maximum serialized byte size of `open_project`'s inline viewer payload
@@ -148,16 +146,9 @@ fn surface() -> ToolRouter<Parcad> {
         if let Some(output) = route.attr.output_schema.take() {
             route.attr.output_schema = Some(std::sync::Arc::new(without_prose(&without_number_formats(&output))));
         }
-        // `ui/resourceUri` is the key hosts read before the extension was final.
-        route.attr.meta = match name.as_ref() {
-            "open_project" => Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "resourceUri": VIEWER_URI },
-                "ui/resourceUri": VIEWER_URI,
-            })))),
-            "view_part" => Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "resourceUri": VIEWER_URI, "visibility": ["app"] },
-            })))),
-            _ => route.attr.meta.take(),
+        route.attr.meta = match crate::chat_viewer::tool_meta(name) {
+            Some(viewer) => Some(rmcp::model::MetaObject(meta(viewer))),
+            None => route.attr.meta.take(),
         };
     }
     router
@@ -2366,9 +2357,7 @@ impl ServerHandler for Parcad {
             uri: VIEWER_URI.to_owned(),
             mime_type: Some(VIEWER_MIME.to_owned()),
             text,
-            meta: Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "prefersBorder": false },
-            })))),
+            meta: Some(rmcp::model::MetaObject(meta(crate::chat_viewer::resource_meta()))),
         };
         Ok(rmcp::model::ReadResourceResult::new(vec![contents])
             .with_ttl_ms(TOOL_LIST_TTL_MS)

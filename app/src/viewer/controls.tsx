@@ -133,7 +133,7 @@ function OnView({
       ? "fullscreen"
       : undefined;
   const modeLabel =
-    displayMode.value === "fullscreen" ? "Exit fullscreen" : displayMode.value === "pip" ? "Restore" : "Expand";
+    displayMode.value === "fullscreen" ? "Back to chat" : displayMode.value === "pip" ? "Restore" : "Expand";
   return (
     <div class="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start justify-between gap-2">
       <div class={`${TOUCH_TROUGH} pointer-events-auto text-small`}>
