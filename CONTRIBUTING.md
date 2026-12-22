@@ -31,15 +31,38 @@ why, and never loosens `volume_pct` to do it.
 ## The gate
 
 ```bash
-tools/check.sh          # build, tests, the B-rep worker, the eval corpus (~18 min at background priority)
-tools/check.sh --fast   # kernel crates, editor tests, grader self-test (7 s warm, 16 s after a kernel edit)
+tools/check.sh              # release binaries, tests, the B-rep worker, the eval corpus
+tools/check.sh --no-corpus  # workspace tests, host tests on the iterate worker, relay/edge, app, browser host (no release build, no corpus)
+tools/check.sh --fast       # kernel crates, editor tests, file sizes, selftest, plugins (parallel)
 ```
 
-`pre-commit` runs `--fast`, `pre-push` runs everything. `--fast` builds no worker
+`pre-commit` runs `--fast`. `pre-push` scopes itself to what changed: docs/CI-only
+runs `--fast`, non-geometry changes (UI, host, CLI, relay, edge, site) run
+`--no-corpus`, and kernel/DSL/eval/Cargo changes run the full pass (set
+`PARCAD_FULL_CHECK=1` to force the full pass anytime). `--fast` builds no worker
 and runs no geometry, so it is the edit loop, not the claim. Never reach for
 `--release` to speed up an edit loop; that profile is LTO'd on purpose.
 `tools/build-worker.sh` builds the `iterate` profile, ~3 s after an edit;
 `--release` is for the corpus, benchmarks and bundles.
+
+### Keeping disk usage low and builds fast
+
+- **OpenCASCADE cache (`tools/occt-cache.sh`)**: `tools/build-worker.sh` and
+  `tools/check.sh` automatically cache the ~200 MB OCCT install under
+  `~/.cache/parcad/occt/<triple>-<hash>` and drop the ~2 GB intermediate CMake
+  build tree once cached (set `PARCAD_OCCT_KEEP_BUILD=1` when patching OCCT).
+  Every git worktree reuses this cache automatically without setting
+  `PARCAD_OCCT_PREBUILT` by hand.
+- **Target pruning (`tools/prune-target.sh`)**: Cargo never removes superseded
+  hashes after version bumps. `tools/check.sh` automatically runs
+  `tools/prune-target.sh --auto 12` when `target/` exceeds 12 GB; run
+  `tools/prune-target.sh --worktrees` to also wipe `target/` in idle worktrees.
+- **Optional local speedups (macOS/Linux)**: install `cargo-nextest` (auto-used
+  by `tools/check.sh` when on `PATH`) and `sccache` (set
+  `rustc-wrapper = "sccache"` in `~/.cargo/config.toml`; default cap is 10 GiB).
+  `sccache` shares compiled third-party crates across worktrees without sharing
+  `CARGO_TARGET_DIR` (which would contend on Cargo's lock and collide on
+  `parcad-occt-worker` `BuildId`s).
 
 ## What a change has to satisfy
 

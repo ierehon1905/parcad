@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# The full pass, corpus included. Pushing is the point at which "the geometry is
-# still what it was" stops being someone's memory of having checked.
+# The push gate, scoped to what the push can actually affect:
 #
-# Unless nothing that could move geometry is being pushed. A commit that only
-# touches Markdown, the CI workflows, packaging or the licence texts cannot change
-# what the kernel builds, and paying five minutes to prove it is how a gate teaches
-# you to reach for --no-verify — which then skips it on the pushes that matter.
+#   1. Docs / CI / packaging only      -> tools/check.sh --fast
+#   2. Non-geometry code (UI, host,    -> tools/check.sh --no-corpus
+#      CLI, relay, edge, site, photo)     (workspace tests, host tests on the kernel, relay, edge, app, wasm)
+#   3. Geometry / DSL / eval / Cargo   -> tools/check.sh (full pass + release worker + eval corpus)
+#
+# Paying ten minutes for a release LTO link and 332 OCCT cases on a change that
+# cannot touch the kernel is how a gate teaches you to reach for --no-verify.
+# Set PARCAD_FULL_CHECK=1 to force the full pass on any push.
 set -uo pipefail
 root="$(git rev-parse --show-toplevel)"
 
@@ -34,15 +37,24 @@ if [ "$pushing" = 0 ] || [ -z "$(printf '%s' "$changed" | tr -d '[:space:]')" ];
   exit 0
 fi
 
-code=$(printf '%s' "$changed" | grep -vE '^(.*\.md|docs/.*|LICENSE-.*|\.github/.*|packaging/.*|\.githooks/.*)?$' | head -1)
+if [ "${PARCAD_FULL_CHECK:-0}" != "1" ]; then
+  code=$(printf '%s' "$changed" | grep -vE '^(.*\.md|docs/.*|LICENSE-.*|\.github/.*|packaging/.*|\.githooks/.*)?$' | head -1)
+  if [ -z "$code" ]; then
+    printf '\n\033[1mpre-push\033[0m — docs and CI only, nothing that can move geometry.\n'
+    printf '\033[2mRunning tools/check.sh --fast instead of the full pass.\033[0m\n'
+    exec "$root/tools/check.sh" --fast
+  fi
 
-if [ -z "$code" ]; then
-  printf '\n\033[1mpre-push\033[0m — docs and CI only, nothing that can move geometry.\n'
-  printf '\033[2mRunning tools/check.sh --fast instead of the full pass.\033[0m\n'
-  exec "$root/tools/check.sh" --fast
+  # Files that can move B-rep geometry, DSL graph output, evaluation verdicts,
+  # or the build toolchain. Everything outside this list cannot change parcad-eval.
+  geom=$(printf '%s' "$changed" | grep -E '^(everything|crates/parcad-(core|occt|evaluation|eval|font)/|vendor/|cmake/|eval/|examples/|app/src/(dsl\.ts|dsl/|selectors\.ts|glyphs\.ts|svg-file\.ts|svg-regions\.ts|modules\.ts)|Cargo\.(toml|lock)|\.cargo/|rust-toolchain\.toml|tools/(run\.ts|(check|build-worker|occt-cache)\.sh))' | head -1)
+  if [ -z "$geom" ]; then
+    printf '\n\033[1mpre-push\033[0m — no kernel, DSL, eval or toolchain files changed.\n'
+    printf '\033[2mRunning tools/check.sh --no-corpus (set PARCAD_FULL_CHECK=1 to run the corpus too).\033[0m\n'
+    exec "$root/tools/check.sh" --no-corpus
+  fi
 fi
 
 printf '\n\033[1mpre-push\033[0m — tools/check.sh: release build, tests, OCCT worker, eval corpus.\n'
-printf '\033[2mThree lanes at once: 17m45s at background priority, against 44m10s run one\n'
-printf 'step at a time. Quiet stretches during the release links are normal. Ctrl-C aborts the push.\033[0m\n'
+printf '\033[2mThree lanes at once. Quiet stretches during the release links are normal. Ctrl-C aborts the push.\033[0m\n'
 exec "$root/tools/check.sh"

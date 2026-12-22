@@ -36,10 +36,13 @@ a component reported as progress.
 
 ```bash
 tools/check.sh                         # everything below that gates a change, in three parallel lanes
-tools/check.sh --fast                  # kernel crates only: 7 s warm, 16 s after a kernel edit
+tools/check.sh --no-corpus             # workspace tests, host tests on the iterate worker, relay/edge, app, browser host (no release build, no corpus)
+tools/check.sh --fast                  # kernel crates + frontend + checks in parallel (iterate profile)
 cargo build --locked --profile iterate -p parcad-cli   # the CLI, for the local loop
 tools/build-worker.sh                  # B-rep worker, iterate profile: ~3 s after an edit
 tools/build-worker.sh --release        # the worker the corpus, benchmarks and bundles run
+tools/occt-cache.sh                    # inspect the content-addressed local OCCT install cache (~200 MB)
+tools/prune-target.sh --worktrees      # prune stale Cargo hashes and idle worktree target/ dirs
 tools/build-photo.sh                   # the photo renderer, OSPRay from source: ~5 min cold
 cd app && bun install --frozen-lockfile && bun run tauri dev  # from app/
 cd app && bun run tauri build           # .app + .dmg; run build-worker.sh --release first
@@ -64,23 +67,37 @@ for a bare binary that carries its UI, or use `tauri build`; docs/GOTCHAS.md has
 the measurements.
 
 `tools/check.sh` is wired to git — `pre-commit` runs `--fast`, `pre-push` runs
-the corpus too — and can be wired to Claude Code as a `Stop` hook that runs in
-the background and only interrupts on failure. Neither side travels with a
-clone: `.claude/` is untracked, and the git hooks path is a local config.
+`--fast` for docs/CI-only pushes, `--no-corpus` for non-geometry code, and the
+full pass (including release worker and corpus) whenever kernel/DSL/eval/Cargo
+files change (`PARCAD_FULL_CHECK=1` forces full) — and can be wired to Claude
+Code as a `Stop` hook that runs in the background and only interrupts on failure.
+Neither side travels with a clone: `.claude/` is untracked, and the git hooks
+path is a local config.
 
 ```bash
 git config core.hooksPath .githooks
 ```
 
-**`--fast` builds no worker and runs no geometry.** It is the kernel crates in
-the `test` profile — incremental, opt-level 2 — and it deliberately skips
-`parcad-host`'s tests (a 5 s sleep in the sandbox test) except its `read_docs`
-size tests when a file `read_docs` serves has changed, `parcad-app`, and
-`tools/build-worker.sh` (relinking 26 MB of OpenCASCADE). Both belong to the full run. Release is
-compiled hard and slowly on purpose; the edit loop is the `iterate` profile
-(release's opt-level, no LTO, incremental): a one-line kernel edit relinks the
-worker in ~3 s against ~30 s. A worker refuses a host of the other profile or of
-other sources, naming the rebuild. See the profile comments in `Cargo.toml`.
+**`--fast` builds no worker and runs no geometry.** It runs the kernel crates in
+the `iterate` profile — incremental, optimised, no LTO, using `cargo-nextest`
+when installed — in parallel with the frontend and script checks, warming the
+same `target/iterate` cache the full gate uses instead of a separate `target/debug`
+tree. It deliberately skips `parcad-host`'s tests (except its `read_docs` size
+tests when a served file changed), `parcad-app`, and `tools/build-worker.sh`
+(relinking 26 MB of OpenCASCADE). Release uses ThinLTO with parallel codegen
+units; the edit loop stays on `iterate`: a one-line kernel edit relinks the
+worker in ~3 s. A worker refuses a host of the other profile or of other sources,
+naming the rebuild. See the profile comments in `Cargo.toml`.
+
+**Disk & worktree hygiene is built into the scripts.** `tools/occt-cache.sh`
+caches the ~200 MB OCCT install at `~/.cache/parcad/occt/<triple>-<hash>` and
+drops the ~2 GB intermediate CMake build tree once cached (`PARCAD_OCCT_KEEP_BUILD=1`
+keeps it when patching OCCT), so every git worktree gets an automatic cache hit
+without manual `PARCAD_OCCT_PREBUILT`. `tools/check.sh` auto-runs
+`tools/prune-target.sh --auto 12` when `target/` exceeds 12 GB. Do **not** share
+`CARGO_TARGET_DIR` across concurrent worktrees (lock contention and
+`parcad-occt-worker` `BuildId` collisions); use `sccache` in `~/.cargo/config.toml`
+instead to share third-party crate builds across worktrees.
 
 **The running app also serves MCP at <http://127.0.0.1:4242/mcp>** — the same
 `service.rs` the UI uses. **So does `parcad serve`**, which is the same host
@@ -106,10 +123,10 @@ got; see docs/ARCHITECTURE.md, "One application, two windows".
 Root `cargo build` does **not** build OpenCASCADE — that's what `default-members`
 is for. Keep it that way; a cold OCCT build is ~5 minutes. Keep the commands
 locked: `rust-toolchain.toml`, `Cargo.lock`, `app/bun.lock` are the reproducible
-inputs. A second checkout (a git worktree) would pay that cold build again for
-byte-identical sources; point `PARCAD_OCCT_PREBUILT` at an existing
-`target/release/build/occt-sys-*/out` instead — see
-`vendor/occt-sys/PARCAD-CHANGES.md` for what that asserts.
+inputs. `tools/build-worker.sh` and `tools/check.sh` automatically reuse the
+content-addressed install under `~/.cache/parcad/occt/` across git worktrees
+(`PARCAD_OCCT_PREBUILT` still overrides it for CI or custom builds — see
+`vendor/occt-sys/PARCAD-CHANGES.md` for what that asserts).
 
 **A project is a `.parcad` folder, and its `.js` files are the only
 authoritative files in it.** `part.js` is the entry every build runs; the

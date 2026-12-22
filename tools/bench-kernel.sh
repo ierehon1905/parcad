@@ -10,6 +10,9 @@
 #     tools/bench-kernel.sh <graph.json> [more.json ...]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=tools/occt-cache.sh
+source tools/occt-cache.sh
+occt_cache_resolve || true
 
 RUNS=${RUNS:-5}
 OUT=$(mktemp -d)

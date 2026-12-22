@@ -19,6 +19,8 @@
 # crate is just the host half and the binary is skipped entirely.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=tools/occt-cache.sh
+source tools/occt-cache.sh
 
 profile=iterate
 case "${1:-}" in
@@ -27,16 +29,15 @@ case "${1:-}" in
   *) echo "usage: tools/build-worker.sh [--release]" >&2; exit 2 ;;
 esac
 
-# One OpenCASCADE for both profiles. Cargo builds a build-dependency once per
-# profile directory, so iterate would otherwise compile OCCT a second time for
-# byte-identical inputs; cargo names the release install it has just brought up
-# to date, and occt-sys relinks when that install changes.
-if [ "$profile" = iterate ] && [ -z "${PARCAD_OCCT_PREBUILT:-}" ]; then
-  PARCAD_OCCT_PREBUILT=$(cargo build --locked --release -p opencascade-sys --message-format=json |
-    jq -r 'select(.reason == "build-script-executed" and (.package_id | test("occt-sys"))) | .out_dir')
-  [ -d "$PARCAD_OCCT_PREBUILT/include" ] || { echo "cargo named no OpenCASCADE install for the release profile" >&2; exit 1; }
-  export PARCAD_OCCT_PREBUILT
-  echo "opencascade:      shared with the release profile ($PARCAD_OCCT_PREBUILT)"
+# One OpenCASCADE across profiles and git worktrees, from tools/occt-cache.sh. On
+# a miss cargo builds it and names the install it has just brought up to date: a
+# search of target/ can find an older patch set's install and cache it as this one's.
+# A release job in CI builds it in place, because release.yml keeps its own copy.
+if [ "$profile" = release ] && [ -n "${CI:-}" ] && [ -z "${PARCAD_OCCT_PREBUILT:-}" ]; then
+  echo "opencascade:      built here (CI keeps its own cache)"
+else
+  occt_cache_ensure
+  echo "opencascade:      $PARCAD_OCCT_PREBUILT"
 fi
 
 cargo build --locked -p parcad-occt --features kernel --profile "$profile" --bins
