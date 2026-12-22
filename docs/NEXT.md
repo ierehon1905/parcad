@@ -1292,9 +1292,11 @@ split the 148 errors of 2026-12-17 to 19 (1,294 calls):
     counted there until now, is `no_node_exporting`. Read `parcad stats` a few
     days after the release that carries it: `mesh_touching` is the model's to
     correct, and `mesh_open` or `solid_broken` is a kernel defect to find.
-  - *Open*: a chamfer on a port's rim breaks the port's wall where its floor is
-    tangent to a bore below (`refuse-lead-in-over-a-tangent-floor`), and a
-    `smooth()` broke `smooth-blend-has-no-edges` with one corner moved 1 mm.
+  - *Open*: a `smooth()` breaks `smooth-blend-has-no-edges` with one corner of
+    its outline moved 1 mm, so that it kinks inward by 17°: the edge the blend
+    ends on there is 0.55 mm loose. docs/GOTCHAS.md, "A vertex on the seam that
+    no seam edge reaches", says what is known of it. The chamfer over a tangent
+    floor that stood here was another defect, and is fixed in the kernel.
 - **12 builds stopped at the time limit**, measuring and overhang: kernel time,
   the ranking below.
 - **5 `read_docs` topics that do not exist.** Which names a model reaches for

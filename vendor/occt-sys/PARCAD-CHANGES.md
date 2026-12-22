@@ -338,6 +338,22 @@ which meshes every part it builds, and
 `eval/cases/fillet-touches-a-round-plate-rim-askew.json`. Not yet offered
 upstream.
 
+`patches/0016-tell-a-seam-vertex-from-itself-a-turn-away.patch`: a lead-in on
+the rim of a port whose flat floor is tangent to the bore under it came back
+with the port's wall unorientable, and so did a slab cut off the same block. The
+bore's hole in the wall touches the floor's circle at a point that is on the
+wall's seam, and no seam edge ends there, the hole having taken that part of it.
+`BOPAlgo_WireSplitter` compared places in (u, v) only at a vertex an edge closed
+on the face ends at, so it walked from one side of the seam to the other and
+closed the circle as a wire alone. On a periodic or closed surface it now
+compares them too at a vertex whose edges end more than half a turn apart. A
+chamfer or fillet reaches it through 0014, which hands a face pinched at a
+vertex to `BOPAlgo_BuilderFace`; a second boolean reaches it with no treatment
+at all, in a file no other patch touches. The header has the counts. Held by
+`a_port_wall_pinched_on_its_seam_is_built_again_whole` and
+`eval/cases/lead-in-over-a-tangent-floor.json`; docs/GOTCHAS.md, "A vertex on
+the seam that no seam edge reaches", the mechanism. Not yet offered upstream.
+
 `patches/0004-concat-closed-chain-appends.patch`: `Geom2dConvert::ConcatC1`
 joins each piece of a chain with `CompCurveToBSplineCurve::Add`, whose `After`
 argument defaults to `false`; on a chain that closes, the last piece meets both

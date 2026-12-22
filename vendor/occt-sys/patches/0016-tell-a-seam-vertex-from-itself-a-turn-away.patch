@@ -1,0 +1,175 @@
+Tell a vertex on a closed surface's seam apart from itself a turn away.
+
+What it fixes
+  A face of a closed surface whose hole lies across the seam and passes a
+  vertex of the face's outer boundary. A port drilled into a bore, its flat
+  floor tangent to the bore's lowest line, is one: on the port's wall the bore
+  opens a hole that touches the floor's circle at a point, and that point is on
+  the seam while no seam edge ends there, the hole having taken that part of it.
+
+  BOPAlgo_WireSplitter walks a face's edges into wires, and at a vertex met in
+  two places in (u, v) it takes only an edge that starts where it arrived. It
+  knew such a vertex by an edge ending there that is closed on the face, or
+  that starts and ends at the vertex. At the port's vertex there is neither, so
+  the walk arrived at (2 pi, 0), took the floor's circle again at (0, 0), and
+  closed it as a wire of its own. On a cylinder that wire encloses nothing:
+  BRepCheck_UnorientableShape, the volume right and IsDone() true.
+
+  - BOPAlgo_WireSplitter_1.cxx, SplitBlock. On a surface that is periodic or
+    closed, a vertex whose edges end more than half a turn apart in (u, v) is
+    taken as one met in two places too. HalfTurn reads the period or closed
+    span once from the underlying Geom_Surface rather than through the face's
+    restricted UV box (avoiding a PConfusion miss on closed non-periodic faces
+    and repeated B-spline IsUClosed/IsVClosed iso allocations), and
+    IsMetATurnApart checks the full UV span across all edges at the vertex.
+    Nearer than half a turn nothing changes, so a loose vertex, whose edges
+    end apart by its tolerance, is walked as before.
+
+  Two ways reach it: a second boolean on such a part, and a fillet or chamfer,
+  since 0014 hands a face whose boundary passes a vertex twice to
+  BOPAlgo_BuilderFace. The first was measured with 0001 to 0015 applied; none
+  of them touches the wire splitter.
+
+How it was measured
+  A diameter 10 port in a diameter 8 bore, its floor on the bore's lowest line
+  and 0.1 mm to either side of it; the port's seam at 0, 30, 90, 137, 180 and
+  270 degrees round, 0 and 180 being the two points of contact, and the bore's
+  at three; a chamfer, a fillet and a chamfer of unequal legs on the port's rim;
+  each as drawn and under two arbitrary rigid moves. Faulty by BRepCheck, or off
+  a closed form of the volume removed by more than 1e-4 mm^3:
+
+    floor tangent, seam at a contact       45 of 54  -> 0
+    floor tangent, seam elsewhere           0 of 108 -> 0
+    floor 0.1 mm higher or lower            0 of 324 -> 0
+
+  and the volume within 2e-8 mm^3 of the closed form in all. A slab cut off the
+  top of the same block, and a hole across the port, as a second boolean: faulty
+  with the seam at either contact, sound after. The slab again with a port whose
+  wall is a closed B-spline that is not periodic: the same.
+
+Upstream status
+  Not yet reported.
+
+diff -ruN a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_WireSplitter_1.cxx
+@@ -66,6 +66,14 @@
+ 
+ static gp_Pnt2d Coord2d(const TopoDS_Vertex& aV1, const TopoDS_Edge& aE1, const TopoDS_Face& aF);
+ 
++static bool HalfTurn(const occ::handle<Geom_Surface>& aSurf, double& aHalfU, double& aHalfV);
++
++static bool IsMetATurnApart(const TopoDS_Vertex&                      aV,
++                            const NCollection_List<BOPAlgo_EdgeInfo>& aLEInfo,
++                            const TopoDS_Face&                        aF,
++                            const double                              aHalfU,
++                            const double                              aHalfV);
++
+ static double ClockWiseAngle(const double aAngleIn, const double aAngleOut);
+ 
+ static void Path(const BRepAdaptor_Surface&                           aGAS,
+@@ -297,6 +305,19 @@
+   // 3. Angles in mySmartMap
+   const BRepAdaptor_Surface& aBAS = theContext->SurfaceAdaptor(myFace);
+   //
++  // A vertex on the seam of a closed surface is in two places in (u, v), and
++  // no seam edge ends there to say so where the face has a hole across the seam.
++  double aHalfU = RealLast(), aHalfV = RealLast();
++  if (HalfTurn(aBAS.Surface().Surface(), aHalfU, aHalfV))
++  {
++    for (i = 1; i <= aNb; ++i)
++    {
++      const TopoDS_Vertex& aV      = TopoDS::Vertex(mySmartMap.FindKey(i));
++      bool&                bClosed = aVertMap.ChangeFind(aV);
++      bClosed = bClosed || IsMetATurnApart(aV, mySmartMap(i), myFace, aHalfU, aHalfV);
++    }
++  }
++  //
+   for (i = 1; i <= aNb; i++)
+   {
+     const TopoDS_Vertex&                      aV   = (*(TopoDS_Vertex*)(&mySmartMap.FindKey(i)));
+@@ -694,6 +715,84 @@
+     }
+   }
+   return aP2D1;
++}
++
++//=======================================================================
++// function : HalfTurn
++// purpose  : half a turn of a periodic or closed surface in (u, v), read
++//           from the underlying surface once rather than through the face's
++//           restricted UV box.
++//=======================================================================
++bool HalfTurn(const occ::handle<Geom_Surface>& aSurf, double& aHalfU, double& aHalfV)
++{
++  aHalfU = RealLast();
++  aHalfV = RealLast();
++  if (aSurf.IsNull())
++  {
++    return false;
++  }
++  double aU1 = 0., aU2 = 0., aV1 = 0., aV2 = 0.;
++  bool   bHasBounds = false;
++  if (aSurf->IsUPeriodic())
++  {
++    aHalfU = 0.5 * aSurf->UPeriod();
++  }
++  else if (aSurf->IsUClosed())
++  {
++    aSurf->Bounds(aU1, aU2, aV1, aV2);
++    bHasBounds = true;
++    if (aU2 > aU1 && !Precision::IsInfinite(aU1) && !Precision::IsInfinite(aU2))
++    {
++      aHalfU = 0.5 * (aU2 - aU1);
++    }
++  }
++  if (aSurf->IsVPeriodic())
++  {
++    aHalfV = 0.5 * aSurf->VPeriod();
++  }
++  else if (aSurf->IsVClosed())
++  {
++    if (!bHasBounds)
++    {
++      aSurf->Bounds(aU1, aU2, aV1, aV2);
++    }
++    if (aV2 > aV1 && !Precision::IsInfinite(aV1) && !Precision::IsInfinite(aV2))
++    {
++      aHalfV = 0.5 * (aV2 - aV1);
++    }
++  }
++  return aHalfU < RealLast() || aHalfV < RealLast();
++}
++
++//=======================================================================
++// function : IsMetATurnApart
++// purpose  : true when two of the edges that end at <aV> end more than half
++//           a turn of the closed surface from each other in (u, v). Closer
++//           than that they are one place, however loose the vertex.
++//=======================================================================
++bool IsMetATurnApart(const TopoDS_Vertex&                      aV,
++                     const NCollection_List<BOPAlgo_EdgeInfo>& aLEInfo,
++                     const TopoDS_Face&                        aF,
++                     const double                              aHalfU,
++                     const double                              aHalfV)
++{
++  double aUMin = RealLast(), aUMax = -RealLast();
++  double aVMin = RealLast(), aVMax = -RealLast();
++  for (NCollection_List<BOPAlgo_EdgeInfo>::Iterator anIt(aLEInfo); anIt.More(); anIt.Next())
++  {
++    TopoDS_Vertex aVx = aV;
++    aVx.Orientation(anIt.Value().IsIn() ? TopAbs_REVERSED : TopAbs_FORWARD);
++    const gp_Pnt2d aP = Coord2d(aVx, anIt.Value().Edge(), aF);
++    aUMin             = std::min(aUMin, aP.X());
++    aUMax             = std::max(aUMax, aP.X());
++    aVMin             = std::min(aVMin, aP.Y());
++    aVMax             = std::max(aVMax, aP.Y());
++    if (aUMax - aUMin > aHalfU || aVMax - aVMin > aHalfV)
++    {
++      return true;
++    }
++  }
++  return false;
+ }
+ 
+ //=================================================================================================
