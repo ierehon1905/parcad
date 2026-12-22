@@ -122,12 +122,24 @@ export function setDisplayMode(
   const fill = String(displayMode.value === "fullscreen" || containerHeightFixed);
   if (document.body.dataset.fill === fill) return;
   document.body.dataset.fill = fill;
-  // Framed again once the new size has been laid out, or a taller frame crops the part at its sides.
-  setTimeout(() => framed?.lookAgain(), 100);
+  reframeUntil = performance.now() + REFRAME_WINDOW_MS;
+  frameResized();
+}
+
+// A host animates its frame open after a change of mode: the part is framed again once the size settles, or it is cropped.
+const REFRAME_WINDOW_MS = 1500;
+const SETTLED_MS = 150;
+let reframeUntil = 0;
+let reframe: ReturnType<typeof setTimeout> | undefined;
+/** Frame the part again when the frame stops changing size, for a while after a change of mode. */
+export function frameResized() {
+  if (performance.now() > reframeUntil) return;
+  clearTimeout(reframe);
+  reframe = setTimeout(() => framed?.lookAgain(), SETTLED_MS);
 }
 
 const MODE_BUTTON =
-  "flex h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-glass/86 px-3.5 text-small text-ink backdrop-blur-lg cursor-pointer hover:border-accent";
+  "flex h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-glass/86 px-3.5 @max-[36rem]/view:px-3 text-small text-ink backdrop-blur-lg cursor-pointer hover:border-accent";
 
 // Along the top, where an iso view leaves sky: at the bottom the strip covered the part's near corner.
 function OnView({
@@ -149,7 +161,8 @@ function OnView({
   const modeLabel =
     displayMode.value === "fullscreen" ? "Back to chat" : displayMode.value === "pip" ? "Restore" : "Expand";
   return (
-    <div class="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start justify-between gap-2">
+    // `@container/view`: below 36rem the words beside an icon go, so the strip stays one row in a narrow chat.
+    <div class="@container/view pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start justify-between gap-2">
       <div class={`${TOUCH_TROUGH} pointer-events-auto text-small`}>
           {PRESETS.map((preset) => (
             <Toggle
@@ -189,14 +202,16 @@ function OnView({
           <button
             type="button"
             class={MODE_BUTTON}
+            aria-label={modeLabel}
             onClick={() => onRequestDisplayMode(target)}
           >
-            {modeLabel}
+            <Icon name={expanded ? "collapse" : "expand"} class="hidden size-5 shrink-0 @max-[36rem]/view:block" />
+            <span class="@max-[36rem]/view:sr-only">{modeLabel}</span>
           </button>
         )}
-        <Toggle size="touch-pill" pressed={xray.value} onClick={() => (xray.value = !xray.value)}>
+        <Toggle size="touch-pill" aria-label="See through" pressed={xray.value} onClick={() => (xray.value = !xray.value)}>
           <Icon name="xray" class="size-5" />
-          <span class="whitespace-nowrap">See through</span>
+          <span class="whitespace-nowrap @max-[36rem]/view:sr-only">See through</span>
         </Toggle>
       </div>
     </div>

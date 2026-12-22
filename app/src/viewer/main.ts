@@ -17,7 +17,7 @@ import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
 import type { EvaluationSnapshot, Pending } from "../state";
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial, type FaceRun } from "../viewport";
-import { mountControls, setDisplayMode, showPart } from "./controls";
+import { frameResized, mountControls, setDisplayMode, showPart } from "./controls";
 import { bodyColors, studio } from "./look";
 
 /** Defined by the Draco decoder script vite.viewer.config.ts loads ahead of this one. */
@@ -303,7 +303,10 @@ function heightFixed(container: object | undefined): boolean {
   if (document.body.dataset.fill !== "true") pageHeight = document.documentElement.getBoundingClientRect().height;
   return innerHeight > pageHeight + 8;
 }
-addEventListener("resize", () => syncDisplayMode(false));
+addEventListener("resize", () => {
+  syncDisplayMode(false);
+  frameResized();
+});
 mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, (mode) => {
   const seq = ++modeRequestSeq;
   app

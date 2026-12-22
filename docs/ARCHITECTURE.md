@@ -1222,7 +1222,11 @@ client's own and sit in `crates/parcad-host/src/chat_viewer.rs`. Antigravity
 reports that pane as `inline`, with no `containerDimensions`, for a frame
 851 px tall (measured 2026-12-22), so the page fills a frame the host gives no
 size when it is taller than the page (`heightFixed` in `main.ts`), and frames
-the part again whenever it starts or stops filling. That is not done in CSS:
+the part again whenever it starts or stops filling, once the frame stops
+changing size: ChatGPT and Claude animate theirs open, and a part framed
+halfway is cropped. `Viewport.look` fits to the pane as laid out, not as the
+ResizeObserver last reported it, or a part opened straight into a side panel
+is framed for the 400 px card it never was. That is not done in CSS:
 the SDK measures the page at `max-content`, so a `100vh` body would report the
 frame back as its height, and a host that pads the frame would grow it on
 every report. Clients keep the page and the tool list for `TOOL_LIST_TTL_MS`,

@@ -16,9 +16,9 @@ const SHAPE: Record<Size, string> = {
   /** A finger's worth, floating on the view by itself: the chat viewer on a phone. */
   touch: "flex shrink-0 items-center justify-center size-11 rounded-full border cursor-pointer backdrop-blur-lg",
   /** A finger's height with a word beside its icon, floating on the view by itself. */
-  "touch-pill": "flex shrink-0 items-center gap-1.5 h-11 pl-3 pr-3.5 rounded-full border cursor-pointer backdrop-blur-lg",
-  /** The same height, one of a row in a `TOUCH_TROUGH`. */
-  "touch-segment": "flex items-center justify-center h-9 px-3 rounded-full cursor-pointer",
+  "touch-pill": "flex shrink-0 items-center gap-1.5 h-11 pl-3 pr-3.5 @max-[36rem]/view:pr-3 rounded-full border cursor-pointer backdrop-blur-lg",
+  /** The same height, one of a row in a `TOUCH_TROUGH`; narrower where the view it floats on is (`@container/view`). */
+  "touch-segment": "flex items-center justify-center h-9 px-3 @max-[36rem]/view:px-2 rounded-full cursor-pointer",
 };
 
 const OFF: Record<Size, string> = {

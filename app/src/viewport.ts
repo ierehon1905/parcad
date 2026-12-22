@@ -1269,6 +1269,9 @@ export class Viewport {
    * on the way cancels the flight.
    */
   look(from: readonly [number, number, number], fly = true) {
+    // Fitted to the pane as it is now, even before the ResizeObserver has said it changed: the old shape crops the part.
+    const drawn = this.renderer.getSize(new THREE.Vector2());
+    if (this.pendingResize || drawn.x !== this.container.clientWidth || drawn.y !== this.container.clientHeight) this.resize();
     const box = this.posedBox(true);
     if (this.stage) box.union(this.stage.inView);
     if (box.isEmpty()) return;

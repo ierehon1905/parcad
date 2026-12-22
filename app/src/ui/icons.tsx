@@ -510,6 +510,10 @@ const DRAWINGS = {
     </>
   ),
   chevron: <Line d="M6.6 9.3 12 14.7l5.4-5.4" />,
+  // Two corners pulled apart: the view made larger, beside the chat or over it.
+  expand: <Line d="M14.4 4.2h5.4v5.4M19.8 4.2l-6 6M9.6 19.8H4.2v-5.4M4.2 19.8l6-6" />,
+  // The same corners pushed back in: the view returned to the chat.
+  collapse: <Line d="M19.8 9.6h-5.4V4.2M14.4 9.6l5.4-5.4M4.2 14.4h5.4v5.4M9.6 14.4l-5.4 5.4" />,
   plus: <Line d="M12 4.8v14.4M4.8 12h14.4" />,
   // A body shown, and one put out of sight.
   eye: (
