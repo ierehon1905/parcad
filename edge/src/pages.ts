@@ -24,7 +24,7 @@ function page(title: string, body: string, wide = false): string {
 :root{--bg:#000;--panel:#0a0b0d;--field:#16181c;--line:rgb(255 255 255/.1);--line-strong:rgb(255 255 255/.18);--ink:#eef1f5;--dim:#9aa2af;--accent:#6ea8fe;--bad:#ff6b6b;
 --sans:"Geist",ui-sans-serif,system-ui,sans-serif;--mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;padding:16px}
+body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;padding:16px}
 main{width:100%;max-width:380px;background:var(--panel);border:1px solid var(--line);padding:28px}
 main.wide{max-width:640px}
 h2{font-size:15px;font-weight:500;margin:24px 0 6px}
@@ -59,7 +59,7 @@ button.ask:hover{border-color:var(--accent);background:var(--field)}
 @media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{flex-direction:row;align-items:center;padding:0}.ask img{width:96px;margin:0}}
 .heard{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:22px}
 .heard label{margin:0}
-select{font:13px var(--sans);height:32px;color:var(--dim);background:var(--field);border:1px solid var(--line);padding:0 8px}
+select{min-width:0;font:13px var(--sans);height:32px;color:var(--dim);background:var(--field);border:1px solid var(--line);padding:0 8px}
 @media(max-width:560px){select{font-size:16px;max-width:55%}}
 .bad{color:var(--bad)}
 .small{font-size:13px;margin:18px 0 0}
