@@ -55,6 +55,8 @@ pub struct Day {
     pub written_after_refusal: u64,
     /// Tool calls by how long each took to answer, admission included, in [`took`]'s bands.
     pub seconds_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
+    /// What people did in the chat viewer, by `chat_viewer::TALLIED`'s name, then by the chat it was in.
+    pub viewer: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
 impl Day {
@@ -162,6 +164,16 @@ pub fn refused(tenant: &crate::tenant::Tenant, op: &str) {
     if let Some(stats) = &tenant.stats {
         stats.change(unix_now(), |day| *day.refused_by_op.entry(op.to_string()).or_default() += 1);
     }
+}
+
+/// Count what the chat viewer reported doing in `host`, when `tenant`'s server keeps totals.
+pub fn viewer_used(tenant: &crate::tenant::Tenant, host: &'static str, counts: &[(&'static str, u64)]) {
+    let Some(stats) = &tenant.stats else { return };
+    stats.change(unix_now(), |day| {
+        for (name, count) in counts {
+            *day.viewer.entry(name.to_string()).or_default().entry(host.to_string()).or_default() += count;
+        }
+    });
 }
 
 /// Count a refused build that carried the offer to tell the developer, when

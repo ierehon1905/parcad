@@ -175,6 +175,8 @@ export interface EdgeCallbacks {
   onPoint?: (face: number | undefined, command: boolean) => void;
   /** A ⌘-click on a face; true when it was taken, which keeps it from selecting an edge. */
   onCommandClick?: (face: number | undefined) => boolean;
+  /** A click that did not orbit, with the face under it (none off the part) and whether Shift was held. */
+  onFaceClick?: (face: number | undefined, adding: boolean) => void;
   onHover?: (edge: EdgeCurve | undefined) => void;
   onSelect?: (edge: EdgeCurve | undefined) => void;
   onVertexHover?: (vertex: VertexPoint | undefined) => void;
@@ -451,7 +453,10 @@ export class Viewport {
       const down = this.pointerDownAt;
       this.pointerDownAt = undefined;
       if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_SLOP_PX) return;
+      // A tap moves no pointer first: pick at the click itself, or it lands on whatever was last hovered.
+      this.pickEntity(event);
       if ((event.metaKey || event.ctrlKey) && this.edgeCallbacks.onCommandClick?.(this.pointedFace)) return;
+      this.edgeCallbacks.onFaceClick?.(this.pointedFace, event.shiftKey);
       this.setSelectedVertex(this.hoveredVertex);
       this.setSelectedEdge(this.hoveredVertex ? undefined : this.hoveredEdge);
     });
@@ -1234,6 +1239,9 @@ export class Viewport {
   }
 
   /** Draw every face faint and let the edges show through, or go back to solid. */
+  /** Stop a drag turning the view, while the caller uses it for something else. */
+  holdOrbit = (held: boolean) => void (this.controls.enabled = !held);
+
   setXray(on: boolean) {
     if (on === this.xray) return;
     this.xray = on;

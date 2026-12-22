@@ -1233,6 +1233,32 @@ every report. Clients keep the page and the tool list for `TOOL_LIST_TTL_MS`,
 a day, so a changed viewer is tested under a server name the client has not
 seen.
 
+The page is the window, in a smaller frame: the window's scene (`WORKBENCH`),
+its Model and Print switch, and its section control, which is one component for
+both (`ui/view-tools-panel.tsx`), so the two cannot drift. Bodies float on glass
+over the part where the frame is 40rem wide, as a CAD program's browser does,
+and sit in a row under it below that. The strips around the part wear the
+chat's own colours from `hostContext.styles` (`wearHostColours` in `main.ts`);
+the scene and the glass over it keep ours, or a light chat would put dark text
+on dark glass.
+
+A click on a face marks it for the assistant, Shift adds one, Shift and a drag
+paint several, a click off the part or Esc clears them (`viewer/marks.ts`).
+There is no marking mode: the gestures that mark are not the ones that turn
+the part. The marks reach the model through `ui/update-model-context` as
+`face@N` with what each face is and where, the same numbers `list_entities`
+gives, together with what the page drew, since a host keeps only the latest
+context. They go with the user's next message; the page says so under the
+part.
+
+What people do in the viewer is counted (`viewer/tally.ts`): one number a day
+per thing from the closed set `chat_viewer::TALLIED`, per chat from a closed
+set of its own, sent every 15 seconds of use and when the card closes as
+`view_part`'s `tally`, and kept in the server's daily totals beside the calls
+(`parcad stats`, "viewer"). Nothing else leaves the page that way. It rides on
+`view_part` rather than a tool of its own because a tool costs every model that
+lists the server's tools what it reads: the field's schema is one bare object.
+
 The mesh goes through the client, not a socket, so its size matters.
 The mesh travels as Draco and the rest of the window's reply (edges,
 faces, the snapshot) as zstd JSON, both base64: the twisted planter's 5.3 MB of

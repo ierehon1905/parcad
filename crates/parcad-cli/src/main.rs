@@ -16,6 +16,7 @@
 //! sandbox MCP runs scripts in, so `bun tools/run.ts` is not a prerequisite.
 
 mod call;
+mod stats;
 mod stdio;
 mod ui;
 
@@ -655,109 +656,6 @@ fn token(args: impl Iterator<Item = String>) -> Result<()> {
     Ok(())
 }
 
-/// `parcad stats DIR [--days N]`: the daily totals a hosted server keeps
-/// with `--stats-dir DIR`, a line a day, then the calls, failures and
-/// refusals summed, the last two also by the tool or route they were of.
-fn stats(args: impl Iterator<Item = String>) -> Result<()> {
-    const USAGE: &str = "usage: parcad stats DIR [--days N]   # DIR is the server's --stats-dir";
-    let mut args = args;
-    let mut dir = None;
-    let mut days = 30usize;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--days" => days = args.next().context("--days needs a count")?.parse().context("--days must be a count of days")?,
-            "-h" | "--help" => {
-                eprintln!("{USAGE}");
-                return Ok(());
-            }
-            other if other.starts_with('-') => anyhow::bail!("unknown argument {other:?}\n{USAGE}"),
-            other => dir = Some(PathBuf::from(other)),
-        }
-    }
-    let dir = dir.context(USAGE)?;
-    let all = parcad_host::stats::read(&dir).map_err(anyhow::Error::msg)?;
-    let shown = &all[all.len().saturating_sub(days)..];
-    if shown.is_empty() {
-        println!("no totals in {} yet: the server writes them once it has served a call", dir.display());
-        return Ok(());
-    }
-    println!(
-        "{:<10} {:>6} {:>6} {:>8} {:>6} {:>7} {:>6}",
-        "day", "calls", "builds", "build s", "failed", "limited", "starts"
-    );
-    let mut tools = std::collections::BTreeMap::<String, u64>::new();
-    let mut failures = std::collections::BTreeMap::<String, u64>::new();
-    let mut refused = std::collections::BTreeMap::<String, u64>::new();
-    let mut timed_out = std::collections::BTreeMap::<String, u64>::new();
-    let mut limits = std::collections::BTreeMap::<String, u64>::new();
-    let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
-    let mut limited = causes.clone();
-    let mut times = causes.clone();
-    let mut stuck_offers = 0u64;
-    let mut written_after_refusal = 0u64;
-    for day in shown {
-        stuck_offers += day.stuck_offers;
-        written_after_refusal += day.written_after_refusal;
-        let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
-        println!(
-            "{:<10} {:>6} {:>6} {:>8.0} {:>6} {:>7} {:>6}",
-            day.day,
-            sum(&day.calls),
-            day.builds,
-            day.build_ms as f64 / 1000.0,
-            sum(&day.failed),
-            sum(&day.limited),
-            day.starts
-        );
-        for (into, from) in [(&mut tools, &day.calls), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited)] {
-            for (name, count) in from {
-                *into.entry(name.clone()).or_default() += count;
-            }
-        }
-        for (into, from) in [(&mut causes, &day.failed_by_tool), (&mut limited, &day.limited_by_tool), (&mut times, &day.seconds_by_tool)] {
-            for (tool, by_name) in from {
-                for (name, count) in by_name {
-                    *into.entry(tool.clone()).or_default().entry(name.clone()).or_default() += count;
-                }
-            }
-        }
-    }
-    let ranked = |map: std::collections::BTreeMap<String, u64>| {
-        let mut ranked: Vec<_> = map.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let list: Vec<String> = ranked.iter().map(|(name, count)| format!("{name} {count}")).collect();
-        if list.is_empty() { "none".to_string() } else { list.join(", ") }
-    };
-    // Under a total, the tools and routes it was of, the most first.
-    let by_tool = |map: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>| {
-        let mut by_tool: Vec<_> = map.into_iter().map(|(tool, by_name)| (by_name.values().sum::<u64>(), tool, by_name)).collect();
-        by_tool.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        for (_, tool, by_name) in by_tool {
-            println!("  {tool}: {}", ranked(by_name));
-        }
-    };
-    let feedback = tools.get("send_feedback").copied().unwrap_or(0);
-    println!("\noffers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
-    println!("door:     {written_after_refusal} saves, edits or exports went through after a failing verdict refused one");
-    println!("\ncalls:    {}", ranked(tools));
-    println!("failed:   {}", ranked(failures));
-    by_tool(causes);
-    println!("refused:  {}", ranked(refused));
-    println!("timeout:  {}", ranked(timed_out));
-    println!("limited:  {}", ranked(limits));
-    by_tool(limited);
-    if !times.is_empty() {
-        println!("\ntime to answer, by tool:");
-        let bands = ["under_1s", "1_to_5s", "5_to_20s", "20_to_60s", "over_60s"];
-        let mut tools: Vec<_> = times.into_iter().map(|(tool, by)| (by.values().sum::<u64>(), tool, by)).collect();
-        tools.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        for (_, tool, by) in tools {
-            let line: Vec<String> = bands.iter().filter_map(|band| by.get(*band).map(|n| format!("{band} {n}"))).collect();
-            println!("  {tool}: {}", line.join(", "));
-        }
-    }
-    Ok(())
-}
 
 /// `parcad people DIR [--json]`: what becomes of the people who sign up to a
 /// hosted server, from the counts in its `--stats-dir DIR` (`people.rs`).
@@ -830,7 +728,7 @@ fn main() -> Result<()> {
     match args.next().as_deref() {
         Some("serve") => return serve(args),
         Some("token") => return token(args),
-        Some("stats") => return stats(args),
+        Some("stats") => return stats::stats(args),
         Some("people") => return people(args),
         Some("mcp") => return stdio::run(args),
         Some("tools") => return call::tools(args),

@@ -1,8 +1,8 @@
 /**
- * What a person can do to the part in a chat: hide a body, see through the
- * part, look from a preset side, and move each moving body along the motion
- * its checks declare. Made for a phone — a finger per control, a word or none,
- * and the view keeping the room.
+ * What a person can do to the part in a chat: hide a body, cut the part
+ * open, mark faces for the assistant, and move each moving body along the
+ * motion its checks declare. The window's own controls, in the
+ * window's places, so a part in a chat looks as it does in ParCAD.
  *
  * Every pose is the exact built body moved by the transform its motion names
  * (`motion.ts`); nothing here draws an approximation of the part.
@@ -15,59 +15,62 @@ import { holdTouches } from "../hold-touches";
 import { bodyPoses, drawnDrive, valueAt, type Mechanism, type Move } from "../motion";
 import { Icon } from "../ui/icons";
 import { Slider } from "../ui/components/Slider";
-import { TOUCH_TROUGH, Toggle } from "../ui/components/Toggle";
+import { Glass } from "../ui/components/Glass";
+import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
+import { TooltipLayer, tip } from "../ui/tooltip";
+import { ViewToolsPanel, type SectionSignals } from "../ui/view-tools-panel";
 import { standAsDrawn, standOnBed, type PrintLayout } from "../print-view";
-import { VIEWS, type Viewport } from "../viewport";
+import type { Bounds, Viewport } from "../viewport";
+import { clearMarks, heard, markCount } from "./marks";
+import { count } from "./tally";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps/app-with-deps";
 
 export interface ShownBody {
   name: string;
   reference: boolean;
-  /** Which of the look's body colours it is drawn in, counting from 0; absent for a reference. */
-  tone?: number;
 }
-
-type View = keyof typeof VIEWS;
 
 const bodies = signal<ShownBody[]>([]);
 const mechanisms = signal<Mechanism[]>([]);
 /** Each mechanism's drive, 0 to 1. */
 const drives = signal<number[]>([]);
 const hidden = signal<ReadonlySet<string>>(new Set());
-const xray = signal(false);
+/** The window's section, kept here: the viewer has no window state. */
+const section: SectionSignals = { axis: signal<"" | "x" | "y" | "z">(""), at: signal(0), keep: signal<"below" | "above">("below") };
+const partBounds = signal<Bounds | undefined>(undefined);
+const viewportRef: { current: Viewport | undefined } = { current: undefined };
 /** The pieces on the printer's bed, for a part that has some, and whether they are shown there. */
 const layout = signal<PrintLayout | undefined>(undefined);
 const printing = signal(false);
-/** The preset last flown to, until a hand turns the view. */
-const view = signal<View | undefined>("threeQuarter");
 /** The mechanism sweeping on its own, if one is. */
 const playing = signal<number | undefined>(undefined);
 /** Whether a part has arrived: a one-body part names no bodies and still gets its controls. */
 const partShown = signal(false);
 
 const displayMode = signal<McpUiDisplayMode>("inline");
+/** Room to float the bodies over the part, as Fusion floats its browser; below it they go under the part. */
+const WIDE = matchMedia("(min-width: 40rem)");
+const wide = signal(WIDE.matches);
+WIDE.addEventListener("change", () => (wide.value = WIDE.matches));
 const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
 
 /** One sweep across a mechanism's whole drive, in seconds. */
 const SWEEP_S = 2.2;
-
-const PRESETS: { view: View; label: string }[] = [
-  { view: "threeQuarter", label: "Corner" },
-  { view: "front", label: "Front" },
-  { view: "side", label: "Side" },
-  { view: "back", label: "Back" },
-];
 
 /** Draw the controls: the ones that sit on the view, and the panel under it. */
 export function mountControls(
   viewport: Viewport,
   onView: HTMLElement,
   under: HTMLElement,
+  marksLine: HTMLElement,
   onRequestDisplayMode?: (mode: McpUiDisplayMode) => void,
 ) {
   framed = viewport;
-  effect(() => viewport.setXray(xray.value));
+  viewportRef.current = viewport;
+  effect(() => {
+    if (section.axis.value) count("section");
+  });
   effect(() => {
     // A part in one body has no name to give, and is drawn under none.
     const names = bodies.value.length ? bodies.value.map((body) => body.name) : [""];
@@ -85,16 +88,15 @@ export function mountControls(
   const onPart = (target: EventTarget | null) => target instanceof HTMLCanvasElement;
   // Turning and pinching the part, never scrolling the chat; the buttons on it keep their taps.
   holdTouches(stage, onPart);
-  // Any touch on the part is a hand turning it, which no preset names any more.
-  stage.addEventListener("pointerdown", (event) => {
-    if (onPart(event.target)) view.value = undefined;
-  });
   render(<OnView viewport={viewport} onRequestDisplayMode={onRequestDisplayMode} />, onView);
   render(<Panel />, under);
+  render(<Marks />, marksLine);
 }
 
 /** A new part: every body shown, every mechanism at the pose it was drawn in. */
-export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout?: PrintLayout) {
+export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout: PrintLayout | undefined, bounds: Bounds) {
+  partBounds.value = bounds;
+  section.axis.value = "";
   playing.value = undefined;
   printing.value = false;
   layout.value = printLayout;
@@ -102,7 +104,6 @@ export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], p
   bodies.value = partBodies;
   mechanisms.value = partMechanisms;
   drives.value = partMechanisms.map(drawnDrive);
-  view.value = "threeQuarter";
   partShown.value = true;
 }
 
@@ -138,10 +139,7 @@ export function frameResized() {
   reframe = setTimeout(() => framed?.lookAgain(), SETTLED_MS);
 }
 
-const MODE_BUTTON =
-  "flex h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-glass/86 px-3.5 @max-[36rem]/view:px-3 text-small text-ink backdrop-blur-lg cursor-pointer hover:border-accent";
-
-// Along the top, where an iso view leaves sky: at the bottom the strip covered the part's near corner.
+// Along the top, as in the window: Model or Print on the left, what changes the view down the right.
 function OnView({
   viewport,
   onRequestDisplayMode,
@@ -161,71 +159,110 @@ function OnView({
   const modeLabel =
     displayMode.value === "fullscreen" ? "Back to chat" : displayMode.value === "pip" ? "Restore" : "Expand";
   return (
-    // `@container/view`: below 36rem the words beside an icon go, so the strip stays one row in a narrow chat.
-    <div class="@container/view pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start justify-between gap-2">
-      <div class={`${TOUCH_TROUGH} pointer-events-auto text-small`}>
-          {PRESETS.map((preset) => (
-            <Toggle
-              key={preset.view}
-              size="touch-segment"
-              pressed={view.value === preset.view}
-              onClick={() => {
-                view.value = preset.view;
-                viewport.look(VIEWS[preset.view]);
-              }}
-            >
-              <span class="whitespace-nowrap">{preset.label}</span>
-            </Toggle>
-          ))}
+    <>
+      <div class="pointer-events-none absolute top-2 left-2 bottom-2 flex flex-col items-start gap-2">
+      {layout.value && (
+          <Glass variant="hud" layout="pointer-events-auto p-1 text-tiny">
+            <div class={SEGMENT_TROUGH} role="group" aria-label="Shown as">
+              {[false, true].map((print) => (
+                <Toggle
+                  key={String(print)}
+                  size="segment"
+                  pressed={printing.value === print}
+                  onClick={() => {
+                    if (print === printing.value) return;
+                    playing.value = undefined;
+                    printing.value = print;
+                    if (print) {
+                      section.axis.value = "";
+                      count("print_view");
+                    }
+                    viewport.lookAgain();
+                  }}
+                  {...tip(print
+                    ? { title: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red." }
+                    : { title: "Model", text: "The part as it is used." })}
+                >
+                  <span class="px-1">{print ? "Print" : "Model"}</span>
+                </Toggle>
+              ))}
+            </div>
+          </Glass>
+      )}
+        {wide.value && bodies.value.length > 1 && !printing.value && (
+          <Glass variant="hud" layout="pointer-events-auto flex min-h-0 w-40 flex-col py-1.5 px-1">
+            <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">Bodies</h3>
+            <div class="flex min-h-0 flex-col overflow-y-auto">
+              {bodies.value.map((body) => (
+                <BodyChip key={body.name} body={body} />
+              ))}
+            </div>
+          </Glass>
+        )}
       </div>
-      <div class="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-1.5 text-small">
-        {layout.value && (
-          <div class={TOUCH_TROUGH} role="group" aria-label="View">
-            {[false, true].map((print) => (
-              <Toggle
-                key={String(print)}
-                size="touch-segment"
-                pressed={printing.value === print}
-                onClick={() => {
-                  if (print === printing.value) return;
-                  playing.value = undefined;
-                  printing.value = print;
-                  viewport.lookAgain();
-                }}
-              >
-                {print ? "Print" : "Model"}
-              </Toggle>
-            ))}
+      <div class="pointer-events-none absolute top-2 right-2 flex items-start gap-2">
+        {/* A section cuts the part as drawn; on the bed there is none to place. */}
+        {!printing.value && (
+          <div class="pointer-events-auto">
+            <ViewToolsPanel section={section} bounds={partBounds} viewport={viewportRef} />
           </div>
         )}
         {target && onRequestDisplayMode && (
-          <button
-            type="button"
-            class={MODE_BUTTON}
-            aria-label={modeLabel}
-            onClick={() => onRequestDisplayMode(target)}
-          >
-            <Icon name={expanded ? "collapse" : "expand"} class="hidden size-5 shrink-0 @max-[36rem]/view:block" />
-            <span class="@max-[36rem]/view:sr-only">{modeLabel}</span>
-          </button>
+          <Glass variant="hud" layout="pointer-events-auto p-1">
+            {/* As tall as a row of segments, so it stands level with the glass beside it. */}
+            <button
+              type="button"
+              class="flex size-[30px] items-center justify-center rounded text-ink-dim hover:text-ink cursor-pointer"
+              aria-label={modeLabel}
+              {...tip({ title: modeLabel })}
+              onClick={() => onRequestDisplayMode(target)}
+            >
+              <Icon name={expanded ? "collapse" : "expand"} class="size-4 shrink-0" />
+            </button>
+          </Glass>
         )}
-        <Toggle size="touch-pill" aria-label="See through" pressed={xray.value} onClick={() => (xray.value = !xray.value)}>
-          <Icon name="xray" class="size-5" />
-          <span class="whitespace-nowrap @max-[36rem]/view:sr-only">See through</span>
-        </Toggle>
       </div>
-    </div>
+      <TooltipLayer />
+    </>
+  );
+}
+
+/** What is marked for the assistant, on the status line under the part rather than over it. */
+function Marks() {
+  if (!partShown.value) return null;
+  const count = markCount.value;
+  if (count === 0) {
+    return <span class="truncate text-ink-dim">{heard.value ? "Click a face to point it out to the assistant" : "Click a face to mark it"}</span>;
+  }
+  const what = count === 1 ? "1 face marked" : `${count} faces marked`;
+  return (
+    <span class="flex min-w-0 items-center gap-1.5">
+      <span class="size-1.5 shrink-0 rounded-full bg-accent" />
+      <span class="truncate text-ink">
+        {what}
+        <span class="text-ink-dim">{heard.value ? " for the assistant" : " · this chat does not pass marks on"}</span>
+      </span>
+      <button
+        type="button"
+        class="shrink-0 rounded px-1 text-ink-dim underline decoration-line underline-offset-2 hover:text-ink cursor-pointer"
+        onClick={clearMarks}
+        {...tip({ title: "Clear the marks", key: "Esc" })}
+      >
+        clear
+      </button>
+    </span>
   );
 }
 
 function Panel() {
-  const many = bodies.value.length > 1;
+  // Bodies float over the part where there is room (`OnView`); here only in a narrow card.
+  const many = bodies.value.length > 1 && !wide.value;
   // On the bed every printed piece shows, and nothing moves.
   if (printing.value || (!many && mechanisms.value.length === 0)) return null;
   return (
-    <div class="flex flex-col gap-1.5 border-t border-line bg-panel px-3 py-2">
+    <div class="flex flex-col gap-1 border-t border-line bg-panel px-2 py-1.5">
       {many && (
-        <div class="flex flex-wrap gap-2 py-1">
+        <div class="flex flex-wrap gap-x-1">
           {bodies.value.map((body) => (
             <BodyChip key={body.name} body={body} />
           ))}
@@ -238,16 +275,13 @@ function Panel() {
   );
 }
 
-/** The dot a chip wears in its body's colour: written out, so Tailwind emits every `--color-body-N` the scene reads. */
-const BODY_DOTS = ["bg-body-1", "bg-body-2", "bg-body-3", "bg-body-4", "bg-body-5", "bg-body-6", "bg-body-7", "bg-body-8"];
-
-const CHIP = "flex min-w-0 max-w-40 items-center gap-1.5 h-10 pl-2.5 pr-3.5 rounded-full border cursor-pointer text-small";
+const CHIP = "flex min-w-0 max-w-40 items-center gap-1.5 px-1.5 py-1 rounded cursor-pointer text-tiny hover:bg-panel-2";
 
 const CHIP_COLOURS = {
-  shown: "text-ink border-line bg-panel-2",
+  shown: "text-ink",
   /** The thing the part holds, in the colour it is drawn in. */
-  reference: "text-reference border-line bg-panel-2",
-  hidden: "text-ink-dim border-dashed border-line bg-transparent",
+  reference: "text-reference",
+  hidden: "text-ink-dim line-through decoration-ink-dim/60",
 };
 
 /** A body's name, which shows or hides it. */
@@ -261,13 +295,13 @@ function BodyChip({ body }: { body: ShownBody }) {
       class={`${CHIP} ${CHIP_COLOURS[tone]}`}
       onClick={() => {
         const next = new Set(hidden.value);
+        if (shown) count("body_hidden");
         if (shown) next.add(body.name);
         else next.delete(body.name);
         hidden.value = next;
       }}
     >
-      <Icon name={shown ? "eye" : "hidden"} class="size-[18px] shrink-0" />
-      {body.tone !== undefined && shown && <span class={`size-2.5 shrink-0 rounded-full ${BODY_DOTS[body.tone % BODY_DOTS.length]}`} />}
+      <Icon name={shown ? "eye" : "hidden"} class="size-3.5 shrink-0" />
       <span class="truncate">{body.name}</span>
     </button>
   );
@@ -284,12 +318,12 @@ function MotionRow({ mechanism, index }: { mechanism: Mechanism; index: number }
   return (
     <div class="flex items-center gap-2.5">
       <Toggle
-        size="touch"
+        size="segment"
         pressed={playing.value === index}
         aria-label={playing.value === index ? `Stop ${label}` : `Move ${label}`}
         onClick={() => play(index)}
       >
-        <Icon name={playing.value === index ? "pause" : "play"} class="size-5" />
+        <Icon name={playing.value === index ? "pause" : "play"} class="size-3.5" />
       </Toggle>
       {/* The value beside its name, where the eye goes after the label, not past the end of the track. */}
       <span class="flex shrink-0 flex-col leading-tight">
@@ -328,6 +362,7 @@ function play(index: number) {
     return;
   }
   playing.value = index;
+  count("motion_played");
   const [low, high] = mechanisms.value[index].drive;
   let heading = drives.value[index] >= high ? -1 : 1;
   let last = performance.now();

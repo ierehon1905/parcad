@@ -15,10 +15,11 @@ import { decompress } from "fzstd";
 
 import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
-import type { EvaluationSnapshot, Pending } from "../state";
+import type { EvaluationSnapshot, FaceSummary, Pending } from "../state";
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial, type FaceRun } from "../viewport";
 import { frameResized, mountControls, setDisplayMode, showPart } from "./controls";
-import { bodyColors, studio } from "./look";
+import { clickFace, heard, markOn, mountMarks } from "./marks";
+import { count, reportWith } from "./tally";
 
 /** Defined by the Draco decoder script vite.viewer.config.ts loads ahead of this one. */
 declare const DracoDecoderModule: (options: object) => Promise<Draco>;
@@ -51,7 +52,7 @@ interface DracoDecoder {
 interface ViewedHeader {
   edges: EdgeCurve[];
   /** By kernel face number; `body` names the face's body in a part of several. */
-  faces?: { material?: FaceMaterial; body?: string }[];
+  faces?: (FaceSummary & { material?: FaceMaterial })[];
   snapshot: EvaluationSnapshot;
   /** What the snapshot does not say yet: a part drawn before it was measured has only its mesh's volume. */
   measuring?: Pending[];
@@ -61,8 +62,10 @@ const status = document.getElementById("status")!;
 const loading = document.getElementById("loading")!;
 const loadingText = document.getElementById("loading-text")!;
 const spinner = document.getElementById("spinner")!;
-const viewport = new Viewport(document.getElementById("viewport")!, {}, true, studio());
-const palette = bodyColors();
+// The window's own scene, so a part in a chat looks as it does in ParCAD.
+const viewport = new Viewport(document.getElementById("viewport")!, { onFaceClick: clickFace }, true);
+// Handle for poking at the scene from the console, as the window has.
+(window as unknown as Record<string, unknown>).__viewport = viewport;
 const draco = DracoDecoderModule({});
 /** What `view_part` builds from: the project opened, or a script when the reply carried one. */
 type Source = { project: string } | { script: string };
@@ -176,14 +179,26 @@ function partName() {
   return named === undefined ? "the part" : `'${named}'`;
 }
 
+function openedName() {
+  return named ?? "";
+}
+
 /**
  * What the card showed, for the model's next turn: open_project's reply is
  * written before this page exists, so this is the only word on whether the
  * user saw the part. A host passes it on only if it says it takes it.
  */
 function tell(what: string) {
+  drawnWords = what;
+  sendContext();
+}
+let drawnWords = "";
+let markWords: string | undefined;
+/** A host keeps only the latest context, so what was drawn and what is marked go together. */
+function sendContext() {
   if (!app.getHostCapabilities()?.updateModelContext) return;
-  app.updateModelContext({ content: [{ type: "text", text: `ParCAD's viewer beside the open_project call ${what}` }] }).catch(() => {});
+  const text = `ParCAD's viewer beside the open_project call ${drawnWords}${markWords ? ` ${markWords}` : ""}`;
+  app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
 }
 
 /** The overlay with no part behind it and nothing wrong with the part. */
@@ -253,28 +268,22 @@ async function show(key: string, load: () => Promise<Packed | undefined>) {
   const v = ([x, y, z]: [number, number, number]) => ({ x, y, z });
   const bounds = { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
   const motions = slidersOf(snapshot);
-  let own = 0;
-  const shownBodies = named.map((body) => {
-    const reference = body.reference === true;
-    return { name: body.name, reference, tone: reference ? undefined : own++ };
-  });
-  const toneOf = new Map(shownBodies.map((body) => [body.name, body.tone]));
-  const colorOf = (name: string) => {
-    const tone = toneOf.get(name);
-    return tone === undefined ? undefined : palette[tone % palette.length];
-  };
+  const shownBodies = named.map((body) => ({ name: body.name, reference: body.reference === true }));
   viewport.setGeometry(
     {
       ...mesh,
       edges: header.edges,
       faceMaterials: header.faces?.map((face) => face.material),
-      bodies: bodySpans(mesh.faceRuns, (face) => named[bodyOfFace[face] ?? -1]?.name).map((span) => ({ ...span, color: colorOf(span.name) })),
+      bodies: bodySpans(mesh.faceRuns, (face) => named[bodyOfFace[face] ?? -1]?.name),
     },
     bounds,
   );
   viewport.setTravel(travelPoses(motions));
   viewport.look(VIEWS.threeQuarter, false);
-  showPart(shownBodies, motions, snapshot.print_layout);
+  showPart(shownBodies, motions, snapshot.print_layout, bounds);
+  markOn(openedName(), header.faces);
+  count("drawn");
+  if (document.body.dataset.fill === "true") count("drawn_beside");
   const size = snapshot.bounds_max.map((hi, i) => (hi - snapshot.bounds_min[i]).toFixed(1)).join(" × ");
   const measured = !header.measuring?.some((pending) => pending.field === "volume_mm3");
   const volume = snapshot.volume_mm3 == null || !measured ? "" : ` · ${snapshot.volume_mm3.toFixed(1)} mm³`;
@@ -289,7 +298,30 @@ function isDisplayMode(value: unknown): value is McpUiDisplayMode {
 }
 const app = new App({ name: "ParCAD viewer", version: __PARCAD_VERSION__ }, { availableDisplayModes: SUPPORTED_DISPLAY_MODES });
 let modeRequestSeq = 0;
+/** Our tokens the chat's own colours stand in for, on the strips around the part; the part and its glass keep ours. */
+const HOST_COLOURS: [ours: string, theirs: string][] = [
+  ["--color-bg", "--color-background-primary"],
+  ["--color-panel", "--color-background-primary"],
+  ["--color-panel-2", "--color-background-secondary"],
+  ["--color-ink", "--color-text-primary"],
+  ["--color-ink-dim", "--color-text-secondary"],
+  ["--color-line", "--color-border-primary"],
+];
+/** Wear the chat's colours where the card meets the chat, so it reads as part of the page around it. */
+function wearHostColours() {
+  const theirs = app.getHostContext()?.styles?.variables as Record<string, string | undefined> | undefined;
+  if (!theirs) return;
+  const background = theirs["--color-background-primary"];
+  if (background) document.body.style.backgroundColor = background;
+  for (const strip of document.querySelectorAll<HTMLElement>("[data-strip]")) {
+    for (const [ours, name] of HOST_COLOURS) {
+      const value = theirs[name];
+      if (value) strip.style.setProperty(ours, value);
+    }
+  }
+}
 function syncDisplayMode(bumpSeq = true) {
+  wearHostColours();
   if (bumpSeq) modeRequestSeq += 1;
   const ctx = app.getHostContext();
   const current = isDisplayMode(ctx?.displayMode) ? ctx.displayMode : undefined;
@@ -309,7 +341,8 @@ addEventListener("resize", () => {
   syncDisplayMode(false);
   frameResized();
 });
-mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, (mode) => {
+mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, document.getElementById("marks")!, (mode) => {
+  count(mode === "inline" ? "back_to_chat" : "expanded");
   const seq = ++modeRequestSeq;
   app
     .requestDisplayMode({ mode })
@@ -370,8 +403,21 @@ function replyText(content: { type: string; text?: string }[] | undefined): unkn
   }
   return undefined;
 }
+mountMarks(viewport, document.getElementById("viewport")!.parentElement!, (words) => {
+  markWords = words;
+  sendContext();
+  if (words && app.getHostCapabilities()?.updateModelContext) count("marks_told");
+});
 progress("Waiting for the part…");
 app
   .connect()
-  .then(() => syncDisplayMode(true))
+  .then(() => {
+    heard.value = app.getHostCapabilities()?.updateModelContext !== undefined;
+    syncDisplayMode(true);
+    const theme = app.getHostContext()?.theme;
+    if (theme) count(theme === "light" ? "theme_light" : "theme_dark");
+    if (app.getHostCapabilities()?.serverTools) {
+      reportWith((counts) => app.callServerTool({ name: "view_part", arguments: { tally: { host: app.getHostVersion()?.name, counts } } }));
+    }
+  })
   .catch((e: unknown) => fail(`Could not reach the chat client: ${e}`));

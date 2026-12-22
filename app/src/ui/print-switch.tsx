@@ -45,7 +45,7 @@ export function PrintSwitch() {
     }
   };
   return (
-    <Glass variant="hud" layout="px-2 py-2 text-tiny">
+    <Glass variant="hud" layout="p-1 text-tiny">
       <div class={SEGMENT_TROUGH} role="group" aria-label="View">
         <Toggle size="segment" pressed={!S.printView.value} onClick={() => show(false)} {...tip({ title: "Model", text: "The part as it is used." })}>
           <span class="px-1">Model</span>

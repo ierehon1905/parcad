@@ -32,6 +32,8 @@
   --color-line: #222428;
   --color-ink: #eef1f5;
   --color-ink-dim: #9aa2af;
+  /* The dim ink on frosted glass: the light sky shows through it, and #9aa2af fell to 2.3:1 there. */
+  --color-ink-on-glass: #d3d8df;
   --color-accent: #6ea8fe;
   --color-accent-deep: #23406e;
   --color-accent-edge: #3a5f9e;
