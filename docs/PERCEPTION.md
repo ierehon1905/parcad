@@ -2958,5 +2958,11 @@ The last is what ships, 13/16 against 13/16; no trial sent a message unasked.
 Eight trials of one wording gave 8/8 and 5/8 the same evening, so eight are too
 few to choose a wording by.
 
-**Not measured:** claude.ai and ChatGPT, whose models read the result through
-their own clients.
+**ChatGPT, once, on the live app (0.0.69, 2026-12-21).** Given a script whose
+pocket cutter misses the plate, the model moved the cutter, measured
+13,799.783 mm³ and passed on the offer. Asked to quote the first reply, it gave
+both blocks bare, with `isError: false` and no exception around them; on
+2026-12-10 the same offer inside an error was dropped (§37).
+
+**Not measured:** claude.ai, whose model reads the result through its own
+client.
