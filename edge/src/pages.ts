@@ -51,6 +51,16 @@ input{font:15px var(--sans);border:1px solid var(--line-strong);background:var(-
 input:focus,button:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
 .or{display:flex;align-items:center;gap:10px;color:var(--dim);font:11.5px var(--mono);letter-spacing:.05em;text-transform:uppercase;margin:22px 0 12px}
 .or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+.asks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 12px}
+button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:column;text-align:left;text-transform:none;letter-spacing:0;font:14px/1.45 var(--sans);background:var(--field)}
+button.ask:hover{border-color:var(--accent);background:var(--field)}
+.ask img{width:100%;height:auto;display:block;margin-bottom:10px}
+.ask span{padding:0 14px}
+@media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{flex-direction:row;align-items:center;padding:0}.ask img{width:96px;margin:0}}
+.heard{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:22px}
+.heard label{margin:0}
+select{font:13px var(--sans);height:32px;color:var(--dim);background:var(--field);border:1px solid var(--line);padding:0 8px}
+@media(max-width:560px){select{font-size:16px;max-width:55%}}
 .bad{color:var(--bad)}
 .small{font-size:13px;margin:18px 0 0}
 a{color:var(--accent);text-underline-offset:3px}
@@ -159,17 +169,78 @@ ${startOver(back, "Sign in with another address")}`,
 }
 
 /** One question for a new account on its way back to its app: where it heard of ParCAD. Every button is one press. */
-export function heard(token: string): string {
+/** First requests a new account can take back to its app: a part ParCAD has built, and the words for one like it. The copied request names ParCAD, or the app may answer with a tool of its own. */
+const FIRST_REQUESTS = [
+  { picture: "twisted-planter", part: "a twisted planter for a small succulent, about 80 mm tall, with a saucer" },
+  { picture: "screw-top-jar", part: "a little jar with a screw-on lid for my spare screws, 40 mm across" },
+  { picture: "knurled-knob", part: "a new volume knob for my amp, 30 mm wide, the shaft is 6 mm with one flat side" },
+];
+
+/** The AI app a sign-in was for: what people call it, and its address for a new chat, where it has one. */
+interface App {
+  name: string;
+  chat?: string;
+  /** The address ends where the request goes, and the chat opens with it typed in. */
+  typed?: boolean;
+}
+
+/** Null for ParCAD web, where nobody has a chat. */
+export function appOf(clientId: string): App | null {
+  if (clientId.startsWith("https://parcad.dev/")) return null;
+  if (clientId.startsWith("https://claude.ai/")) {
+    // Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content.
+    return clientId.includes("claude-code") ? { name: "Claude Code" } : { name: "Claude", chat: "https://claude.ai/new" };
+  }
+  if (clientId.startsWith("https://chatgpt.com/")) {
+    return clientId.includes("codex") ? { name: "Codex" } : { name: "ChatGPT", chat: "https://chatgpt.com/?q=", typed: true };
+  }
+  return { name: "your app" };
+}
+
+/** A new account's one stop on the way back: something to ask for first, and a question it may leave alone. */
+export function welcome(token: string, app: App | null): string {
   const options = Object.entries(HEARD)
-    .map(([answer, label]) => `<button type="submit" name="a" value="${answer}">${escape(label)}</button>`)
-    .join("\n");
+    .map(([answer, label]) => `<option value="${answer}">${escape(label)}</option>`)
+    .join("");
+  const requests = FIRST_REQUESTS.map(
+    ({ picture, part }) => `<button class="ask" type="submit" data-ask="${escape(`With ParCAD, make ${part}`)}">
+<img src="/first/${picture}.webp" alt="" width="200" height="200"><span>${escape(part[0].toUpperCase() + part.slice(1))}</span></button>`,
+  ).join("\n");
+  const name = escape(app?.name ?? "");
+  const how = app?.typed
+    ? `Tap one. It opens in a new ${name} chat, ready to send.`
+    : app?.chat
+      ? `Tap one to copy it. A new ${name} chat opens: paste it there and send.`
+      : `Tap one to copy it, then paste it in ${name}.`;
   return page(
-    "One question",
-    `<h1>Where did you hear about ParCAD?</h1>
-<p>One tap and you are back in your app. We count the answers; yours is not kept with your account.</p>
+    "You're in",
+    `<h1>You're in. What should we make first?</h1>
 <form method="post" action="/heard"><input type="hidden" name="t" value="${escape(token)}">
-${options}
-<button class="quiet" type="submit" name="a" value="skipped">Skip</button></form>`,
+${app ? `<p>${how}</p>
+<div class="asks">${requests}</div>` : ""}
+<button class="${app ? "quiet" : "primary"}" type="submit">${app ? "I have my own idea" : "Open ParCAD"}</button>
+<div class="heard"><label for="a">Where did you hear about ParCAD?</label>
+<select id="a" name="a"><option value="skipped">Rather not say</option>${options}</select></div></form>
+<script>
+const chat = ${JSON.stringify(app?.chat ?? "")};
+const typed = ${Boolean(app?.typed)};
+// Copied before the new tab takes the focus, which the async clipboard needs to keep.
+const copy = (text) => {
+  const held = document.body.appendChild(document.createElement("textarea"));
+  held.value = text;
+  held.select();
+  document.execCommand("copy");
+  held.remove();
+};
+for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", (event) => {
+  event.preventDefault();
+  const request = ask.dataset.ask;
+  copy(request);
+  if (chat) window.open(typed ? chat + encodeURIComponent(request) : chat, "_blank", "noopener");
+  ask.form.submit();
+});
+</script>`,
+    Boolean(app),
   );
 }
 

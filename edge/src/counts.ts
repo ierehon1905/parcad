@@ -9,7 +9,7 @@ import type { Env } from "./env";
 
 /** The answers offered, in the order the page shows them. */
 export const HEARD = {
-  chatgpt_apps: "ChatGPT's apps",
+  app_directory: "Claude's or ChatGPT's directory",
   website: "parcad.dev",
   search: "A search engine",
   social: "X, YouTube or Reddit",

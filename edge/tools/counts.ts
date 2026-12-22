@@ -28,4 +28,5 @@ const line = (kind: string, names: string[]) =>
   names.map((name) => `${name} ${totals.get(`${kind}:${name}`) ?? 0}`).join(", ");
 console.log(`since ${since}`);
 console.log(`signed up: ${line("signup", ["google", "github", "chatgpt", "email", "test"])}`);
-console.log(`heard:     ${line("heard", [...Object.keys(HEARD), "skipped"])}`);
+// `chatgpt_apps` was the directory answer until 2026-12-22.
+console.log(`heard:     ${line("heard", [...Object.keys(HEARD), "chatgpt_apps", "skipped"])}`);
