@@ -15,6 +15,7 @@
 
 pub mod arguments;
 pub mod assets;
+mod chat_viewer;
 pub mod docs;
 pub(crate) mod dsl_sources {
     include!(concat!(env!("OUT_DIR"), "/dsl_sources.rs"));
@@ -49,3 +50,4 @@ pub mod tenant;
 mod unbuilt;
 pub mod variants;
 pub mod versions;
+mod viewer_pack;

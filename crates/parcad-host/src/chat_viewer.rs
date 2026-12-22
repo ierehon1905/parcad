@@ -1,0 +1,130 @@
+//! Where a chat client draws the part: the MCP Apps page `ui://parcad/viewer`,
+//! and the keys each client reads to place it.
+//!
+//! The extension draws a view in the conversation, where it scrolls away with
+//! the text. A client with a panel beside the chat reads a key of its own:
+//! Claude reads `preferredDisplayMode` on the resource, and its `fullscreen` is
+//! that panel; Antigravity reads an `aux_pane` entrypoint on the tool.
+
+/// The in-chat viewer: an MCP Apps page a client renders beside `open_project`.
+pub(crate) const VIEWER_URI: &str = "ui://parcad/viewer";
+pub(crate) const VIEWER_MIME: &str = "text/html;profile=mcp-app";
+
+/// What a tool carries for the viewer, or `None` for a tool it is not drawn beside.
+pub(crate) fn tool_meta(tool: &str) -> Option<serde_json::Value> {
+    match tool {
+        // `ui/resourceUri` is the key hosts read before the extension was final.
+        "open_project" => Some(serde_json::json!({
+            "ui": { "resourceUri": VIEWER_URI },
+            "ui/resourceUri": VIEWER_URI,
+            "com.google.antigravity/ui": { "entrypoints": [{ "type": "aux_pane", "title": "ParCAD" }] },
+        })),
+        "view_part" => {
+            Some(serde_json::json!({ "ui": { "resourceUri": VIEWER_URI, "visibility": ["app"] } }))
+        }
+        _ => None,
+    }
+}
+
+/// What the viewer page itself carries, on its `resources/read` content.
+pub(crate) fn resource_meta() -> serde_json::Value {
+    serde_json::json!({ "ui": { "prefersBorder": false, "preferredDisplayMode": "fullscreen" } })
+}
+
+/// What the viewer may report of how it was used: daily totals under these
+/// names and nothing else, so no part, account or chat reaches the totals.
+pub(crate) const TALLIED: &[&str] = &[
+    // Drawn at all, and drawn straight into a pane beside the chat rather than in it.
+    "drawn",
+    "drawn_beside",
+    "expanded",
+    "back_to_chat",
+    "print_view",
+    "section",
+    "body_hidden",
+    "motion_played",
+    "face_marked",
+    "marks_cleared",
+    // Marks handed to the model with the user's next message.
+    "marks_told",
+    "theme_light",
+    "theme_dark",
+];
+
+/// More of one thing in one report than a person does in a session is not a person.
+const MOST_PER_REPORT: u32 = 200;
+
+/// What the viewer sends `view_part` of its use: counts by name since its last report, and its chat.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Tally {
+    /// The chat's name for itself.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// Times each thing happened since the last report.
+    pub counts: std::collections::BTreeMap<String, u32>,
+}
+
+impl Tally {
+    /// The counts under names the totals keep, each held to what a session can do.
+    pub(crate) fn kept(&self) -> Vec<(&'static str, u64)> {
+        TALLIED
+            .iter()
+            .filter_map(|name| self.counts.get(*name).filter(|n| **n > 0).map(|n| (*name, u64::from((*n).min(MOST_PER_REPORT)))))
+            .collect()
+    }
+
+    /// The chat as one word of a closed set: nothing the viewer was told reaches the totals but this.
+    pub(crate) fn host(&self) -> &'static str {
+        let name = self.host.as_deref().unwrap_or_default().to_ascii_lowercase();
+        let named = |words: &[&str]| words.iter().any(|word| name.contains(word));
+        if named(&["antigravity"]) {
+            "antigravity"
+        } else if named(&["chatgpt", "openai"]) {
+            "chatgpt"
+        } else if named(&["claude"]) {
+            "claude"
+        } else if named(&["code", "vscode"]) {
+            "vscode"
+        } else {
+            "other"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_opens_beside_the_chat_where_the_client_has_a_panel() {
+        assert_eq!(
+            resource_meta()["ui"]["preferredDisplayMode"],
+            "fullscreen",
+            "Claude's side panel"
+        );
+        let open = tool_meta("open_project").unwrap();
+        assert_eq!(
+            open["com.google.antigravity/ui"]["entrypoints"][0]["type"], "aux_pane",
+            "Antigravity's side pane"
+        );
+        assert!(
+            tool_meta("evaluate_part").is_none(),
+            "a draft is not drawn beside the chat"
+        );
+    }
+
+    /// Only the closed set is kept, each count capped, and a chat is one word of its own set.
+    #[test]
+    fn a_tally_keeps_only_its_own_names() {
+        let tally: Tally = serde_json::from_value(serde_json::json!({
+            "host": "Claude Desktop 1.2 (leon@example.com)",
+            "counts": { "drawn": 1, "face_marked": 5000, "part:secret-widget": 3, "section": 0 }
+        }))
+        .unwrap();
+        assert_eq!(tally.kept(), vec![("drawn", 1), ("face_marked", u64::from(MOST_PER_REPORT))]);
+        assert_eq!(tally.host(), "claude");
+        let other: Tally = serde_json::from_value(serde_json::json!({ "counts": {} })).unwrap();
+        assert_eq!(other.host(), "other");
+    }
+}

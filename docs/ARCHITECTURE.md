@@ -1213,6 +1213,52 @@ cache. A tab's host (ParCAD web) runs a kernel request by running the whole
 call again, which would open the project twice, so there `open_project` sends
 no mesh and the page asks `view_part`.
 
+Where the card goes is the client's choice, and two clients have a pane beside
+the chat that stays while the conversation scrolls. Claude puts a view that is
+`fullscreen` there, and opens it there unasked for `preferredDisplayMode:
+"fullscreen"` on the resource; Antigravity opens a tool with an `aux_pane`
+entrypoint in a tab beside the chat and draws nothing in it. Both keys are each
+client's own and sit in `crates/parcad-host/src/chat_viewer.rs`. Antigravity
+reports that pane as `inline`, with no `containerDimensions`, for a frame
+851 px tall (measured 2026-12-22), so the page fills a frame the host gives no
+size and no `fullscreen` to expand into when it is taller than the page (`heightFixed` in `main.ts`), and frames
+the part again whenever it starts or stops filling, once the frame stops
+changing size: ChatGPT and Claude animate theirs open, and a part framed
+halfway is cropped. `Viewport.look` fits to the pane as laid out, not as the
+ResizeObserver last reported it, or a part opened straight into a side panel
+is framed for the 400 px card it never was. That is not done in CSS:
+the SDK measures the page at `max-content`, so a `100vh` body would report the
+frame back as its height, and a host that pads the frame would grow it on
+every report. Clients keep the page and the tool list for `TOOL_LIST_TTL_MS`,
+a day, so a changed viewer is tested under a server name the client has not
+seen.
+
+The page is the window, in a smaller frame: the window's scene (`WORKBENCH`),
+its Model and Print switch, and its section control, which is one component for
+both (`ui/view-tools-panel.tsx`), so the two cannot drift. Bodies float on glass
+over the part where the frame is 40rem wide, as a CAD program's browser does,
+and sit in a row under it below that. The strips around the part wear the
+chat's own colours from `hostContext.styles` (`wearHostColours` in `main.ts`);
+the scene and the glass over it keep ours, or a light chat would put dark text
+on dark glass.
+
+A click on a face marks it for the assistant, Shift adds one, Shift and a drag
+paint several, a click off the part or Esc clears them (`viewer/marks.ts`).
+There is no marking mode: the gestures that mark are not the ones that turn
+the part. The marks reach the model through `ui/update-model-context` as
+`face@N` with what each face is and where, the same numbers `list_entities`
+gives, together with what the page drew, since a host keeps only the latest
+context. They go with the user's next message; the page says so under the
+part.
+
+What people do in the viewer is counted (`viewer/tally.ts`): one number a day
+per thing from the closed set `chat_viewer::TALLIED`, per chat from a closed
+set of its own, sent every 15 seconds of use and when the card closes as
+`view_part`'s `tally`, and kept in the server's daily totals beside the calls
+(`parcad stats`, "viewer"). Nothing else leaves the page that way. It rides on
+`view_part` rather than a tool of its own because a tool costs every model that
+lists the server's tools what it reads: the field's schema is one bare object.
+
 The mesh goes through the client, not a socket, so its size matters.
 The mesh travels as Draco and the rest of the window's reply (edges,
 faces, the snapshot) as zstd JSON, both base64: the twisted planter's 5.3 MB of

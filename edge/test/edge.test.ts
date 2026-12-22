@@ -414,9 +414,10 @@ test("a new account is asked once where it heard of ParCAD, a returning one goes
   expect(first.finished.status).toBe(200);
   expect(first.finished.headers.get("x-frame-options")).toBe("DENY");
   const page = await first.finished.text();
-  for (const answer of ["chatgpt_apps", "website", "search", "social", "mcp_list", "friend", "other", "skipped"]) {
+  for (const answer of ["app_directory", "website", "search", "social", "mcp_list", "friend", "other", "skipped"]) {
     expect(page).toContain(`value="${answer}"`);
   }
+  expect(page).toContain('data-ask="With ParCAD, make ');
   const token = /name="t" value="([0-9a-f]+)"/.exec(page)![1];
   const answered = await go(first.jar, `${EDGE}/heard`, form({ t: token, a: "search" }));
   expect(answered.status).toBe(302);

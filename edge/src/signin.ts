@@ -19,7 +19,7 @@ import { accountFor, allowed, checkCode, looksLikeEmail, normal, pendingCode, se
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
 import { answered, count, holdReturn } from "./counts";
-import { accessCode, enterCode, heard, inviteOnly, privacy, problem, signIn, terms } from "./pages";
+import { accessCode, appOf, enterCode, inviteOnly, privacy, problem, signIn, terms, welcome } from "./pages";
 import { type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
 
 const HOST_PATHS = new Set(["/", "/api/health", "/favicon.ico", "/favicon.svg", "/favicon-32.png", "/apple-touch-icon.png"]);
@@ -177,11 +177,11 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
     revokeExistingGrants: !perBrowser(env, resumed.request.clientId),
   });
   if (!created) return redirect(redirectTo, resumed.headers);
-  // A new account answers one question on the way back, or skips it; neither is kept with the account.
+  // A new account is offered a first request on the way back, and one question; no answer is kept with the account.
   await count(env, `signup:${way}`);
   const headers = new Headers(resumed.headers);
   for (const [name, value] of Object.entries(UNFRAMED)) headers.set(name, value);
-  return html(heard(await holdReturn(env, redirectTo)), 200, headers);
+  return html(welcome(await holdReturn(env, redirectTo), appOf(resumed.request.clientId)), 200, headers);
 }
 
 /** The answer to the question, counted; then on to the client the sign-in was for. */

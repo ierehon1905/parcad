@@ -116,16 +116,8 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
     schema
 }
 
-/// The in-chat viewer: an MCP Apps page a client renders beside `open_project`.
-const VIEWER_URI: &str = "ui://parcad/viewer";
-const VIEWER_MIME: &str = "text/html;profile=mcp-app";
-/// The largest mesh `view_part` sends through a chat client.
-const VIEWER_MAX_TRIANGLES: usize = 300_000;
-/// Maximum serialized byte size of `open_project`'s inline viewer payload
-/// plus structured reply before omitting `_meta["parcad/viewer"]` so the
-/// viewer fetches via `view_part` instead. Leaves headroom under hosts that
-/// cap stored `CallToolResult` records at 1 MiB (e.g. Antigravity).
-const VIEWER_INLINE_MAX_BYTES: usize = 768 * 1024;
+use crate::chat_viewer::{VIEWER_MIME, VIEWER_URI};
+use crate::viewer_pack::*;
 
 /// The tool surface, with each title written once.
 ///
@@ -148,16 +140,9 @@ fn surface() -> ToolRouter<Parcad> {
         if let Some(output) = route.attr.output_schema.take() {
             route.attr.output_schema = Some(std::sync::Arc::new(without_prose(&without_number_formats(&output))));
         }
-        // `ui/resourceUri` is the key hosts read before the extension was final.
-        route.attr.meta = match name.as_ref() {
-            "open_project" => Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "resourceUri": VIEWER_URI },
-                "ui/resourceUri": VIEWER_URI,
-            })))),
-            "view_part" => Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "resourceUri": VIEWER_URI, "visibility": ["app"] },
-            })))),
-            _ => route.attr.meta.take(),
+        route.attr.meta = match crate::chat_viewer::tool_meta(name) {
+            Some(viewer) => Some(rmcp::model::MetaObject(meta(viewer))),
+            None => route.attr.meta.take(),
         };
     }
     router
@@ -402,6 +387,10 @@ pub struct ViewRequest {
     /// Seconds the kernel may take, as evaluate_part's.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
+    // The viewer's own counts of its use (`chat_viewer::Tally`); alone, nothing is built.
+    #[serde(default)]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
+    pub tally: Option<crate::chat_viewer::Tally>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1423,12 +1412,18 @@ impl Parcad {
     #[tool(
         name = "view_part",
         annotations(title = "Draw a part in the chat", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Only for parcad's in-chat 3D viewer, which calls it itself when an open_project reply reached it without the part: it returns that build's mesh as binary arrays, which are no use to read. To build, measure or look at a part, call evaluate_part."
+        description = "Only for parcad's in-chat 3D viewer, which calls it itself: it returns a mesh as binary arrays, no use to read. To build, measure or look at a part, call evaluate_part."
     )]
     async fn view_part(
         &self,
         Parameters(Args(request)): Parameters<Args<ViewRequest>>,
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
+        if let Some(tally) = &request.tally {
+            stats::viewer_used(&tenant::current(), tally.host(), &tally.kept());
+            if request.script.is_none() && request.project.is_none() {
+                return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("Counted.")]));
+            }
+        }
         let viewed = blocking(move || viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s)).await?;
         let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
             "The part's mesh, for the viewer.",
@@ -2275,13 +2270,21 @@ impl ServerHandler for Parcad {
         // a hosted account's slots and rates, for the whole call (`limits.rs`).
         let arguments = request.arguments.as_ref().map(|a| serde_json::to_vec(a).unwrap_or_default()).unwrap_or_default();
         let draws = renders_the_viewer(&context);
+        // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
+        let counting = request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key("tally"));
         let ask = limits::Ask {
             tool: &request.name,
             arguments: &arguments,
             // open_project builds the part for a chat that draws it.
-            kind: if draws && request.name == "open_project" { limits::Kind::Build } else { limits::kind(&request.name) },
+            kind: if counting {
+                limits::Kind::Light
+            } else if draws && request.name == "open_project" {
+                limits::Kind::Build
+            } else {
+                limits::kind(&request.name)
+            },
             exports: request.name == "export_part",
-            loops: true,
+            loops: !counting,
         };
         let started = std::time::Instant::now();
         let admitted = match limits::admit(&tenant, &ask).await {
@@ -2305,6 +2308,10 @@ impl ServerHandler for Parcad {
                 (outcome_of(&replied), replied)
             }
         };
+        // The counts are what the viewer did, not a call the person made: no activity, no streak, no time.
+        if counting {
+            return replied;
+        }
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome, client);
         stats::took(&tenant, &tool, started.elapsed());
         stuck(&tenant.account, &tool, outcome, self.capability.courier, crate::unbuilt::answered(&tool, outcome, replied), || stats::stuck_offer(&tenant))
@@ -2366,9 +2373,7 @@ impl ServerHandler for Parcad {
             uri: VIEWER_URI.to_owned(),
             mime_type: Some(VIEWER_MIME.to_owned()),
             text,
-            meta: Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "prefersBorder": false },
-            })))),
+            meta: Some(rmcp::model::MetaObject(meta(crate::chat_viewer::resource_meta()))),
         };
         Ok(rmcp::model::ReadResourceResult::new(vec![contents])
             .with_ttl_ms(TOOL_LIST_TTL_MS)
@@ -3268,184 +3273,6 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
         .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some(VIEWER_MIME)))
 }
 
-/// The kernel time the chat viewer asks for when its caller names none: no
-/// one can pass open_project a timeout_s, and on a hosted server its part is
-/// the only one the user sees.
-const VIEWER_KERNEL_S: f64 = 60.0;
-
-/// The part `script` or `project` names, built and packed for the viewer.
-fn viewer_mesh(script: Option<&str>, project: Option<&str>, variant: Option<String>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
-    let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
-    let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
-    let built = source.build(budget.script)?;
-    let doc = service::parse_graph(built.graph.clone())?;
-    let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
-    let mut viewed = viewed(&evaluated)?;
-    viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
-    Ok(viewed)
-}
-
-/// An evaluation packed for the viewer: the mesh as Draco, and the rest of the
-/// window's reply as zstd JSON. On the twisted planter that is 0.35 MB against
-/// 5.3 MB of JSON; Draco holds each vertex to 14 bits of the part's extent.
-fn viewed(evaluated: &service::Evaluated) -> Result<serde_json::Value, String> {
-    let triangles = evaluated.indices.len() / 3;
-    if triangles > VIEWER_MAX_TRIANGLES {
-        return Err(format!(
-            "the part meshes to {triangles} triangles, more than the {VIEWER_MAX_TRIANGLES} the chat \
-             viewer sends; open it in the ParCAD window with set_script instead"
-        ));
-    }
-    let header = serde_json::to_vec(&ViewedHeader {
-        edges: &evaluated.edges,
-        faces: &evaluated.faces,
-        snapshot: &evaluated.snapshot,
-        measuring: &evaluated.measuring,
-    })
-    .map_err(|e| format!("serialising the part for the viewer: {e}"))?;
-    let header = zstd::encode_all(header.as_slice(), VIEWER_ZSTD_LEVEL)
-        .map_err(|e| format!("compressing the part for the viewer: {e}"))?;
-    let mesh = draco_mesh(&evaluated.positions, &evaluated.normals, &evaluated.indices, &evaluated.face_runs)?;
-    let base64 = |bytes: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
-    Ok(serde_json::json!({
-        "format": VIEWER_FORMAT,
-        "header": base64(&header),
-        "draco": base64(&mesh),
-    }))
-}
-
-/// Draco reorders triangles, and the viewport colours and picks faces by runs
-/// of them, so each vertex carries its kernel face number as a generic
-/// attribute: the tessellation never shares a vertex between two faces.
-fn draco_mesh(
-    positions: &[f32],
-    normals: &[f32],
-    indices: &[u32],
-    face_runs: &[parcad_occt::protocol::FaceRun],
-) -> Result<Vec<u8>, String> {
-    use draco_core::{DataType, EncoderBuffer, EncoderOptions, GeometryAttributeType, Mesh, MeshEncoder, PointAttribute};
-    let points = positions.len() / 3;
-    let mut face_of = vec![0u32; points];
-    for run in face_runs {
-        for &vertex in &indices[run.start as usize * 3..(run.start + run.count) as usize * 3] {
-            face_of[vertex as usize] = run.face;
-        }
-    }
-    let attribute = |kind, components, data_type, bytes: Vec<u8>| {
-        let mut attribute = PointAttribute::new();
-        attribute.init(kind, components, data_type, false, points);
-        attribute.buffer_mut().write(0, &bytes);
-        attribute
-    };
-    let floats = |values: &[f32]| values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
-    let mut mesh = Mesh::new();
-    mesh.add_attribute(attribute(GeometryAttributeType::Position, 3, DataType::Float32, floats(positions)));
-    mesh.add_attribute(attribute(GeometryAttributeType::Normal, 3, DataType::Float32, floats(normals)));
-    let faces = face_of.iter().flat_map(|f| f.to_le_bytes()).collect();
-    mesh.add_attribute(attribute(GeometryAttributeType::Generic, 1, DataType::Uint32, faces));
-    mesh.set_num_faces(indices.len() / 3);
-    mesh.set_faces_from_flat_indices(indices);
-
-    let mut options = EncoderOptions::new();
-    options.set_global_int("encoding_speed", VIEWER_DRACO_SPEED);
-    options.set_global_int("decoding_speed", VIEWER_DRACO_SPEED);
-    options.set_attribute_int(0, "quantization_bits", 14);
-    options.set_attribute_int(1, "quantization_bits", 10);
-    let mut encoder = MeshEncoder::new();
-    encoder.set_mesh(mesh);
-    let mut buffer = EncoderBuffer::new();
-    encoder
-        .encode(&options, &mut buffer)
-        .map_err(|e| format!("encoding the part's mesh for the viewer: {e:?}"))?;
-    Ok(buffer.data().to_vec())
-}
-
-/// Level 3: level 19 is a sixth smaller and forty times slower.
-const VIEWER_ZSTD_LEVEL: i32 = 3;
-/// Speed 4 measured smallest on every mesh `draco-core` was tried on.
-const VIEWER_DRACO_SPEED: i32 = 4;
-const VIEWER_FORMAT: &str = "parcad-mesh/2";
-/// Zero-allocation byte counter for serialized JSON sizing.
-struct ByteCount(usize);
-
-impl std::io::Write for ByteCount {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn json_byte_len(value: &serde_json::Value) -> usize {
-    let mut counter = ByteCount(0);
-    if serde_json::to_writer(&mut counter, value).is_ok() {
-        counter.0
-    } else {
-        usize::MAX
-    }
-}
-
-/// Zero-allocation byte counter for a JSON value serialized inside a JSON string literal.
-struct EscapedByteCount(usize);
-
-impl std::io::Write for EscapedByteCount {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        for &byte in buf {
-            let extra = match byte {
-                b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 2,
-                0x00..=0x1f => 6,
-                _ => 1,
-            };
-            self.0 = self.0.saturating_add(extra);
-        }
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn json_escaped_string_byte_len(value: &serde_json::Value) -> usize {
-    let mut counter = EscapedByteCount(2);
-    if serde_json::to_writer(&mut counter, value).is_ok() {
-        counter.0
-    } else {
-        usize::MAX
-    }
-}
-
-/// Whether `reply` and `_meta[VIEWER_META]` fit inside the inline budget.
-/// `CallToolResult::structured` also sends `reply` JSON-encoded inside
-/// `content[0].text`, so measure both the object and its escaped string copy
-/// plus envelope headroom without allocating temporary buffers.
-fn inline_viewer_fits(reply: &serde_json::Value, viewer: &serde_json::Value) -> bool {
-    let reply_bytes = json_byte_len(reply);
-    let viewer_bytes = json_byte_len(viewer);
-    let escaped_text_bytes = json_escaped_string_byte_len(reply);
-    reply_bytes
-        .saturating_add(escaped_text_bytes)
-        .saturating_add(viewer_bytes)
-        .saturating_add(256)
-        <= VIEWER_INLINE_MAX_BYTES
-}
-
-/// Where open_project's reply carries the packed part, or `{ error }`, to the
-/// viewer: `_meta` reaches the page and not the model, and a host that does
-/// not proxy the page's own tool calls (Claude's Code tab) still draws it.
-const VIEWER_META: &str = "parcad/viewer";
-
-#[derive(Serialize)]
-struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
-    edges: &'a [E],
-    faces: &'a [F],
-    snapshot: &'a S,
-    /// What the snapshot does not say yet, for a part drawn before it was
-    /// measured: its volume is then the mesh's, which the viewer does not show.
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    measuring: &'a [parcad_evaluation::Pending],
-}
 
 /// Geometry is blocking and can be a whole subprocess; keep it off the reactor.
 ///
@@ -3660,7 +3487,7 @@ fn declaration_unreadable(message: &str) -> bool {
 
 /// A refusal of `built`'s graph with its script lines named, counted in a
 /// hosted server's totals under the op of the node it names first.
-fn located(built: &script::Script, doc: &parcad_core::graph::Doc, refusal: String) -> String {
+pub(crate) fn located(built: &script::Script, doc: &parcad_core::graph::Doc, refusal: String) -> String {
     let read = error_data(&refusal);
     if read["kind"] == "refused" {
         stats::refused(&tenant::current(), &stopped::refused_under(doc, &refusal));

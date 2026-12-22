@@ -8,21 +8,28 @@
   <!-- The part inside a chat client, built into one file by vite.viewer.config.ts
        and served by the MCP server as the resource ui://parcad/viewer. -->
   <!-- Sized by its content, not the frame: the client sizes the frame from what this page reports. -->
-  <body class="group/root m-0 h-auto bg-bg text-ink font-sans data-[display-mode=fullscreen]:flex data-[display-mode=fullscreen]:h-screen data-[display-mode=fullscreen]:flex-col" data-display-mode="inline">
-    <div class="relative h-[400px] w-full touch-none bg-stage group-data-[display-mode=fullscreen]/root:h-auto group-data-[display-mode=fullscreen]/root:min-h-0 group-data-[display-mode=fullscreen]/root:flex-1">
-      <div id="viewport" class="h-full w-full"></div>
-      <!-- See-through and the view presets, drawn by controls.tsx once there is a part. -->
-      <div id="on-view"></div>
-      <!-- Plain markup, so it shows before the packed scripts have unpacked. -->
-      <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-bg px-6 text-center text-sm text-ink-dim">
-        <div id="spinner" class="size-8 animate-spin rounded-full border-2 border-line border-t-accent"></div>
-        <div id="loading-text" class="data-[bad=true]:text-bad">Loading the viewer…</div>
+  <body class="group/root m-0 h-auto bg-bg text-ink font-sans data-[fill=true]:flex data-[fill=true]:h-screen data-[fill=true]:flex-col" data-display-mode="inline" data-fill="false">
+    <!-- The part, and under it the motions, and the bodies where the frame is too narrow to float them over the part. -->
+    <div class="flex flex-col group-data-[fill=true]/root:min-h-0 group-data-[fill=true]/root:flex-1">
+      <div class="relative h-[400px] min-w-0 w-full touch-none bg-stage group-data-[fill=true]/root:h-auto group-data-[fill=true]/root:min-h-0 group-data-[fill=true]/root:flex-1">
+        <div id="viewport" class="h-full w-full"></div>
+        <!-- Model or Print and the section, drawn by controls.tsx once there is a part. -->
+        <div id="on-view"></div>
+        <!-- Plain markup, so it shows before the packed scripts have unpacked. -->
+        <div id="loading" data-strip class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-bg px-6 text-center text-sm text-ink-dim">
+          <div id="spinner" class="size-8 animate-spin rounded-full border-2 border-line border-t-accent"></div>
+          <div id="loading-text" class="data-[bad=true]:text-bad">Loading the viewer…</div>
+        </div>
       </div>
+      <!-- Bodies to show or hide, and a slider per motion: absent for one body that does not move. -->
+      <div id="controls" data-strip class="shrink-0 group-data-[fill=true]/root:max-h-[40vh] group-data-[fill=true]/root:overflow-y-auto"></div>
     </div>
-    <!-- Bodies to show or hide, and a slider per motion: absent for one body that does not move. -->
-    <div id="controls" class="group-data-[display-mode=fullscreen]/root:max-h-[40vh] group-data-[display-mode=fullscreen]/root:overflow-y-auto"></div>
     <!-- A fixed height: a client may size the frame before the first status arrives. -->
-    <div id="status" class="h-7 shrink-0 truncate px-3 text-tiny leading-7 text-ink-dim data-[bad=true]:h-auto data-[bad=true]:whitespace-normal data-[bad=true]:py-2 data-[bad=true]:leading-5 data-[bad=true]:text-bad"></div>
+    <div data-strip class="flex shrink-0 items-start gap-3 bg-panel px-3 text-tiny">
+      <div id="status" class="h-7 min-w-0 shrink truncate leading-7 text-ink-dim data-[bad=true]:h-auto data-[bad=true]:whitespace-normal data-[bad=true]:py-2 data-[bad=true]:leading-5 data-[bad=true]:text-bad"></div>
+      <!-- What is marked for the assistant, drawn by controls.tsx: under the part, never over it. -->
+      <div id="marks" class="ml-auto flex h-7 min-w-0 items-center"></div>
+    </div>
     <script type="module" src="/src/viewer/main.ts"></script>
   </body>
 </html>
