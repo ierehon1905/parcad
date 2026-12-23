@@ -905,6 +905,23 @@ thickness, and nothing joins them into "this cracks".
 - **`form: plain` fires on a figure made of spheres**, counting the seams
   where they meet as sharp outside edges.
 
+### A hole of the wrong shape passed every check (2026-12-23, open)
+
+Seen in a session where a model built a 40 mm knob for a 6 mm D-shaft. Its bore
+was `cylinder(3, 30).intersect(box(10, 6, 30).at(0, 5.5, 9))`, which keeps the
+sliver outside the flat instead of the D. Its three checks (size, one body,
+watertight) and the print check all passed on a knob with a 0.5 mm slit where
+the shaft goes. The model had left the bore out of its checks on purpose: a D
+is not round, so it took `holes` not to cover it. It found the mistake only by
+opening the picture, which not every client or model does.
+
+Two ways in, to be measured before either is built: a check that states a
+non-round hole by what goes through it (a D-shaft, a hex, a slot), and a line in
+the reply giving the clear width of a through hole nobody checked. Related:
+docs/DSL_GAPS.md §6, `role: "hole"` does not match a D-bore. Done means the
+script above no longer reads as finished, a correct D-bore still does, and a
+case in `eval/field/` shows a small model acting on it.
+
 ### Left from the unmirrored pair (2026-12-11)
 
 docs/PERCEPTION.md §38.
@@ -974,6 +991,10 @@ docs/PERCEPTION.md §36.
   totals count calls by tool and `/api` as one. Counting first sign-ins from
   the page, by which offer opened the panel, would say which of the three
   earns its place; it needs a line in the privacy notice first.
+- **A code sent twice is told it worked: written, not live.** Back or a second
+  press used to answer "That code has run out" to someone already signed in. The
+  edge now says "You're signed in". Tests pass; it waits for
+  `bun x wrangler deploy --env production` in `edge/`, on Leon's word.
 - **The panel promises no speed, on purpose.** Signed in, a part builds on the
   hosted box, which is several times slower than the tab on a many-body part.
   Revisit the copy when the box changes.

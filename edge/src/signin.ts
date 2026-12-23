@@ -19,7 +19,7 @@ import { accountFor, allowed, checkCode, looksLikeEmail, normal, pendingCode, se
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
 import { answered, count, holdReturn } from "./counts";
-import { accessCode, appOf, enterCode, inviteOnly, privacy, problem, signIn, terms, welcome } from "./pages";
+import { accessCode, appOf, enterCode, inviteOnly, privacy, problem, signedInAlready, signIn, terms, welcome } from "./pages";
 import { type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
 
 const HOST_PATHS = new Set(["/", "/api/health", "/favicon.ico", "/favicon.svg", "/favicon-32.png", "/apple-touch-icon.png"]);
@@ -110,8 +110,14 @@ async function startSignIn(request: Request, env: Env): Promise<Response> {
   const data: Upstream = method === "email" ? { way: "email", email, back } : { way: "test", email, back };
   const upstream = await env.OAUTH_PROVIDER.beginUpstream(approved.request, { data, headers: approved.headers });
   if (method === "test") return redirect(`/callback/test?state=${encodeURIComponent(upstream.state)}`, upstream.headers);
-  await sendCode(env, email, upstream.state, back);
+  await sendCode(env, email, upstream.state, back, siteOf(approved.request.redirectUri));
   return html(enterCode(upstream.state, email, back), 200, upstream.headers);
+}
+
+/** The site a client sends people back to; "" for an app on the person's own machine. */
+function siteOf(redirectUri: string): string {
+  const { protocol, origin } = new URL(redirectUri);
+  return protocol === "https:" ? origin : "";
 }
 
 /** Like the consent page, never framed or cached: it is where the code is typed. */
@@ -146,6 +152,7 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
       const pending = await pendingCode(env, state);
       if (pending) return html(enterCode(state, pending.email, pending.back, "That code is not right. Check it and try again."), 400);
     }
+    if (typeof verdict === "object") return html(signedInAlready(verdict.site), 200, new Headers(UNFRAMED));
     if (verdict !== "ok") return html(problem("That code has run out", "Ask for a new one by starting the sign-in again."), 400);
   }
   const resumed = await env.OAUTH_PROVIDER.finishUpstream<Upstream>(request);

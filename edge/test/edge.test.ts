@@ -570,6 +570,13 @@ test("a sign-in by email takes the code it sent, after a wrong one", async () =>
   const right = await go(jar, `${EDGE}/callback/email?${new URLSearchParams({ state, code: code! })}`);
   expect(right.status).toBe(302);
   expect((await tokenFor(client, right.headers.get("location")!)).access_token).toBeTruthy();
+
+  const twice = await go(jar, `${EDGE}/callback/email?${new URLSearchParams({ state, code: code! })}`);
+  expect(twice.status).toBe(200);
+  expect(await twice.text()).toContain("You're signed in");
+  const guessed = await go(jar, `${EDGE}/callback/email?${new URLSearchParams({ state, code: wrong })}`);
+  expect(guessed.status).toBe(400);
+  expect(await guessed.text()).toContain("That code has run out");
 });
 
 test("the code page leads back to a sign-in page for the same client, and nowhere else", async () => {
