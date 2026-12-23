@@ -115,7 +115,14 @@ pub fn client_of(name: Option<&str>, user_agent: Option<&str>) -> &'static str {
     let agent = user_agent.unwrap_or_default().to_ascii_lowercase();
     let says = |word: &str| name.contains(word) || agent.contains(word);
     // Most particular first: Claude Code's and Codex's names hold "claude" and "openai" too.
-    for (word, client) in [("claude-code", "claude_code"), ("codex", "codex"), ("cursor", "cursor"), ("openai", "chatgpt"), ("claude", "claude")] {
+    for (word, client) in [
+        ("claude-code", "claude_code"),
+        ("codex", "codex"),
+        ("cursor", "cursor"),
+        ("antigravity", "antigravity"),
+        ("openai", "chatgpt"),
+        ("claude", "claude"),
+    ] {
         if says(word) {
             return client;
         }
@@ -356,6 +363,7 @@ mod tests {
         assert_eq!(client_of(Some("claude-code"), Some("node")), "claude_code");
         assert_eq!(client_of(Some("codex-mcp-client"), Some("openai-codex/0.171")), "codex");
         assert_eq!(client_of(Some("Cursor"), None), "cursor");
+        assert_eq!(client_of(Some("antigravity-client"), None), "antigravity");
         assert_eq!(client_of(None, Some("Mozilla/5.0 (Macintosh) Safari/605.1.15")), "browser");
         assert_eq!(client_of(None, Some("node")), "node");
         assert_eq!(client_of(Some("my-agent leon@example.com"), Some("python-httpx/0.27")), "other");
