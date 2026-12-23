@@ -216,6 +216,12 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     uses: (n) => n.op === "split_at" || n.op === "piece",
   },
   {
+    feature: "split-seam",
+    after: "0.0.75",
+    what: "a cut along a seam that locks (.splitAt(0, { up: \"x\", seam: \"puzzle\" }))",
+    uses: (n) => n.op === "split_at" && n.seam !== undefined,
+  },
+  {
     feature: "anchors",
     after: "0.0.55",
     what: "frames the bodies name (.anchor(name, frame)), measured on the built part",

@@ -2966,3 +2966,28 @@ both blocks bare, with `isError: false` and no exception around them; on
 
 **Not measured:** claude.ai, whose model reads the result through its own
 client.
+
+## 45. A part too long for the bed, cut so it locks
+
+A 400 mm coat rack for a 256 mm bed, "so that I can put it together at home".
+Haiku 5.5 over MCP, the prompt naming no joint.
+
+| host | trials | halves that lock | what the rest drew |
+|---|---|---|---|
+| before | 8 | 0 | six put pegs on the cut face, printed in air; two a straight tab |
+| with `seam` | 4 | 4 | |
+| with `seam`, its entry cut from 1153 characters of prose to 700 | 4 | 4 | |
+
+All eight read `Shape.splitAt` before the first build and wrote `seam:
+"puzzle"`. Two Sonnet 5.6 trials on the old host each drew a sound dovetail by
+hand, at about 20 times the cost.
+
+Asked for "a heart, like a jigsaw piece but heart-shaped", four more Haiku
+trials each drew the line as a spline or arcs of its own: 4 of 4 lock, three
+pass the print check and one keeps a flag it told the user about, a 0.39 mm
+feather at a lobe. Two things the reply did not stop:
+
+- One heart hangs on a neck a few millimetres wide and reads `locks`, as it
+  does. The width of the neck is not in the reply.
+- One trial told the user to slide the halves together along the body, where
+  the sentence says one drops into the other along z.

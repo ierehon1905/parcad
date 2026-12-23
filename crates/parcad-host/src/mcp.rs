@@ -187,9 +187,9 @@ fn without_number_formats(schema: &rmcp::model::JsonObject) -> rmcp::model::Json
 /// docs/WRITING_FOR_MODELS.md, rule 11.
 pub const TOOL_DESCRIPTION_LIMIT_CHARS: usize = 4_000;
 pub const INPUT_SCHEMA_BUDGET_CHARS: usize = 4_000;
-pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_300;
+pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_700;
 pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 57_000;
-pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 93_200;
+pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 94_000;
 
 /// An output schema less its descriptions and titles. No client shows an
 /// output schema to its model — Claude Code, Codex and opencode send the
@@ -3582,7 +3582,7 @@ mod tests {
             mechanism: Vec::new(),
         };
         let door = |measuring| service::Door {
-            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, symmetry: None, press_fit: None },
+            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, joints: None, symmetry: None, press_fit: None },
             measuring,
         };
         assert_eq!(counted(door(Vec::new()).pass(None, "save_project").unwrap_err()), failed("own_checks"));

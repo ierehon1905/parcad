@@ -24,12 +24,19 @@ impl PrintFinding {
             true => format!("the user's {} bed", bed.name),
             false => format!("the usual {} × {} mm bed", bed.x, bed.y),
         };
-        let cut = piece.cut.as_deref().unwrap_or("make it smaller, or cut it into bodies that fit");
+        let how = match piece.cut.as_deref() {
+            Some(cut) if cut.contains("seam:") => format!(
+                "{cut}, and return each side as a body: the cut is a jigsaw edge, both sides print flat and drop into each other, so draw no peg or tab. \
+                 A seam of the user's own is seam: [[out, across], ...] (read_docs dsl, splitAt)"
+            ),
+            Some(cut) => format!("{cut}, and return each side as a body with a joint you draw between them"),
+            None => "make it smaller, or cut it into bodies that fit".to_owned(),
+        };
         let ask = if bed.stated { "" } else { "; ask which printer it is for, and brief({ printer }) judges it on that one" };
         Some(Self {
             kind: "bed",
             what: format!("`{}` does not go on {whose}: {over}", piece.name),
-            fix: format!("{cut}, and return each side as a body with a joint you draw between them{ask}"),
+            fix: format!("{how}{ask}"),
             body: piece.bodies.first().cloned(),
             thickness_mm: None,
             thin_kind: None,
@@ -71,5 +78,10 @@ mod tests {
         assert_eq!((check.verdict, f.kind, f.body.as_deref()), ("flagged", "bed", Some("rail")));
         assert_eq!(f.what, "`rail` does not go on the user's Bambu A1 mini bed: 300.0 mm long against 180");
         assert_eq!(f.fix, "cut it into 2 of 150 mm: shape.splitAt(0, { up: \"x\" }), and return each side as a body with a joint you draw between them");
+
+        long.print_layout.as_mut().unwrap().pieces[0].cut = Some("cut it into 2 of 150 mm that lock: shape.splitAt(0, { up: \"x\", seam: \"puzzle\" })".into());
+        let check = judge(&long, OverhangAngle::DEFAULT, &[], &[], &mut sweep_of(Vec::new())).unwrap().unwrap();
+        assert!(check.flagged[0].fix.contains("seam: \"puzzle\" }), and return each side as a body: the cut is a jigsaw edge"), "{}", check.flagged[0].fix);
+        assert!(!check.flagged[0].fix.contains("a joint you draw"));
     }
 }

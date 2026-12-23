@@ -1671,6 +1671,54 @@ cut it at; a cut only makes a piece smaller, so that needs no build. Overhang
 is a flag until `brief({ supports: true })`, the user's word, turns it into a
 line saying how much support the piece takes.
 
+### A seam is the user's line
+
+A piece too long for the bed is cut along a line that locks: `splitAt(at, { up:
+"x", seam })`, where `seam` is the script's own open curve of section entries,
+`[out, across]`, or the name of a ready-made one, `"puzzle"` or `"dovetail"`.
+
+Three parts, kept apart so that a new joint changes one of them:
+
+| part | where | what it knows |
+|---|---|---|
+| cut along a line | `Op::SplitAt`'s `seam` | a line, a gap, the way the walls run |
+| fit a line to a face | `Sized` beside it | how wide a face it was drawn for, and how often to repeat it |
+| the ready-made lines | `READY_SEAMS` in `app/src/dsl/seams.ts` | what a puzzle and a dovetail look like |
+
+A new ready-made shape is one entry in that table and one in `eval/seams.json`,
+which holds the DSL and the core to the same lines. The kernel and the graph
+know none of the names, so no saved script and no graph version moves. A seam
+is an option of the cut and never a kind of object: a peg, a screw or a magnet
+is geometry the script draws on the halves, not another option of `splitAt`.
+
+- **The line** is `crates/parcad-core/src/seam.rs`. A sized one is fitted to the
+  cut face the kernel measured, which no script can know: a knob to about 55
+  mm, and one of its own for every separate stretch of face, as on a frame's
+  two posts. A puzzle is one smooth curve from side to side.
+- **The cut** is `under_the_seam` in `backend/ops/treatments.rs`. The seam's
+  walls run the way the part prints, so both halves lie flat and the knob is
+  printed in the plane of the layers. A cut lying on the bed has no such way
+  and is refused. The gap, 0.2 mm unless the script says, comes off one side.
+- **The lock** is measured on the finished bodies (`parcad-occt`'s `seam.rs`),
+  never read off the line: a hole beside the seam or a chamfer over it can
+  free what the line held. Both are sliced at three heights and the outlines
+  pulled apart every 10° and along every side of the seam. The least overlap on
+  the loosest way is what the plastic would have to give; from 0.3 mm the
+  joint locks. A slanted tab holds a pull along x and slides off along its own
+  sides, and a test of one direction passed it.
+  A `slides` check with `catches` asks the same of the two whole solids, one
+  direction at a time, at 5 to 9 s each on a puzzle and a direction for every
+  half degree of its curve; the outlines look over all of them in 0.3 s. The
+  two agree at the loosest way: 2.549 mm against 2.555 on a puzzle, 1.910
+  against 1.912 on a dovetail, and both let the slanted tab go. A test holds
+  the last two.
+- **The reply** is the `joints` verdict (`parcad-evaluation`'s `joints.rs`),
+  one sentence a joint. It flags and never refuses: a seam to be glued is a
+  fair thing to want.
+
+How much load a neck carries is not measured, and the reply says so. No seam
+has been printed yet.
+
 ### A part in several variants
 
 `partParams(defaults, { variants, refuse })` declares the forms a part is made

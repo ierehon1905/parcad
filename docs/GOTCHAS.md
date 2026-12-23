@@ -719,6 +719,12 @@ words. `Op::SplitAt` keeps one side of the plane, `Op::Piece` one solid of a
 shape in `of` pieces, in order of their centres along x, then y, then z;
 asked for another count it refuses and names the count.
 
+A cut across the bed's own plane can follow a line that locks, `.splitAt(at, {
+up: "x", seam: "puzzle" })`. That line is cut through the whole of a part, not
+through its cut face alone: a region only as wide as the face gave a dog's head
+and tail, which stand wider than its waist, to the wrong half in three pieces
+(docs/ARCHITECTURE.md, "A seam is the user's line").
+
 What the rules came from, over 288 bodies of the corpus and the examples
 (2026-12-05, read with a hook in the measure that is not kept;
 `examples/split_survey.rs` lists the offers that remain):

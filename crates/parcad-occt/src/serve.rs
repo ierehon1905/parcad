@@ -499,6 +499,8 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         Err(refusal) => return refusal,
     };
 
+    let joints = if request.drawing { Vec::new() } else { cache.measures.joints.measured(&part, &doc) };
+
     let t2 = Instant::now();
     let mut step_path = None;
     if let Some(path) = &request.step_path {
@@ -597,6 +599,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         treatment_edges: part.treatment_edges.values().cloned().collect(),
         uneven_finish,
         unmirrored,
+        joints,
         anchors,
         anchors_unmeasured: if request.drawing { 0 } else { anchors_unmeasured },
         edge_finish,
@@ -1059,6 +1062,8 @@ pub struct MeasureCache {
     /// Each body as a motion sweep reads it, meshed afresh on a copy: under
     /// the body's name and build key, for the shape it was copied from.
     drawn: HashMap<(String, String), KeptDrawn>,
+    /// Each pair of bodies cut along a seam, under the seam and both keys.
+    joints: crate::seam::Kept,
     generation: u64,
     #[cfg(test)]
     measured: Vec<Option<String>>,
@@ -1342,6 +1347,7 @@ impl MeasureCache {
         let generation = self.generation;
         self.bodies.retain(|_, kept| generation - kept.used <= keep);
         self.pairs.retain(|_, kept| generation - kept.used <= keep);
+        self.joints.turn(keep);
         self.sweeps.retain(|_, kept| generation - kept.used <= keep);
         self.took.retain(|_, (_, used)| generation - *used <= keep);
         self.drawn.retain(|_, kept| generation - kept.used <= keep);

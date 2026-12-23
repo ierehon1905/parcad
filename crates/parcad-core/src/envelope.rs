@@ -69,6 +69,7 @@ pub const FEATURES: &[&str] = &[
     "face-selectors",
     "shell-open-faces",
     "frame-ref",
+    "split-seam",
 ];
 
 /// The version of parcad reading the graph.

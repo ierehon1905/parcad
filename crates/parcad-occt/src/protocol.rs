@@ -947,6 +947,30 @@ pub struct Unmirrored {
     pub faces: Vec<u32>,
 }
 
+/// Two bodies cut apart along a seam, and how they hold each other, measured
+/// on the finished bodies: `seam.rs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JointMeasured {
+    /// The one under the cut, then the one over it.
+    pub bodies: [String; 2],
+    /// Out of the cut's plane, and the way the seam's walls run: unit vectors.
+    pub up: [f64; 3],
+    pub depth: [f64; 3],
+    /// The least room between the two along the seam, mm.
+    pub gap_mm: f64,
+    /// How deep the two run into each other when pulled apart the loosest way
+    /// in the plane of the seam, mm: what the plastic has to give. 0 where
+    /// they slide apart.
+    pub gives_mm: f64,
+    /// That way, for the body over the cut.
+    pub loosest: [f64; 3],
+    /// How far they move apart along `up` before they catch, mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catches_mm: Option<f64>,
+    /// Whether one goes into the other along `depth`.
+    pub slides_in: bool,
+}
+
 /// One place where a body's edge finish is not carried through, measured on
 /// the built solid: like edges that are not finished alike, or a blend that
 /// ends where its outline goes on. What counts is in `finish.rs`; whether it
@@ -1353,6 +1377,9 @@ pub struct Success {
     /// others mirror; the same bodies as `uneven_finish`. Empty is the common case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmirrored: Vec<Unmirrored>,
+    /// Each pair of bodies cut apart along a seam and left where they were cut.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joints: Vec<JointMeasured>,
     /// Each anchor the graph names, measured against its body; empty from a
     /// worker older than the field and for a part drawn before it is measured.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

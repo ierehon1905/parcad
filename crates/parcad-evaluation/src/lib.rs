@@ -18,6 +18,7 @@ pub mod brief;
 pub mod checks;
 pub mod form;
 pub mod holes;
+mod joints;
 mod symmetry;
 pub mod press_fit;
 pub mod print;
@@ -28,6 +29,7 @@ pub use brief::BriefReport;
 pub use checks::{ChecksReport, FailedCheck};
 pub use form::FormReport;
 pub use holes::{HoleReport, SizedHole};
+pub use joints::{JointFinding, JointsReport};
 pub use symmetry::{SymmetryReport, UnmirroredPair};
 pub use press_fit::{PressFitReport, PressRing};
 pub use print::{PrintCheck, PrintFinding, Verdicts};
@@ -1387,6 +1389,7 @@ pub fn describe(
     EvaluationSnapshot {
         verdicts: Verdicts {
             form: FormReport::of(s.edge_finish),
+            joints: JointsReport::of(&s.joints),
             symmetry: SymmetryReport::of(&s.unmirrored, doc.brief.as_ref().and_then(|brief| brief.asymmetric.as_deref())),
             press_fit: PressFitReport::of_bodies(doc.brief.as_ref(), &named_bodies, &between_bodies),
             ..Verdicts::default()
@@ -1923,6 +1926,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
+            joints: Vec::new(),
             anchors: Vec::new(),
             anchors_unmeasured: 0,
             edge_finish: Default::default(),
@@ -1998,6 +2002,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
+            joints: Vec::new(),
             anchors: Vec::new(),
             anchors_unmeasured: 0,
             edge_finish: Default::default(),
@@ -2072,6 +2077,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             unmirrored: Vec::new(),
+            joints: Vec::new(),
             anchors: Vec::new(),
             anchors_unmeasured: 0,
             edge_finish: Default::default(),
