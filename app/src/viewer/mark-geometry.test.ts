@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 
-import { isLoop, jumped, loopTriangles, patches, resample, strip, trailRuns, type Screen, type Spot } from "./mark-geometry";
+import { jumped, loopOf, loopTriangles, patches, resample, strip, trailRuns, type Screen, type Spot } from "./mark-geometry";
 import { describe } from "./mark-words";
 
 const triangulate = (outline: Screen[]) =>
@@ -25,10 +25,46 @@ test("a stroke is laid at even spacing, ending where the hand stopped", () => {
   expect(laid[laid.length - 1]).toEqual([10, 7]);
 });
 
-test("a closed stroke is a loop; a short one or an open one is not", () => {
-  expect(isLoop(circle(40))).toBe(true);
-  expect(isLoop(circle(10))).toBe(false);
-  expect(isLoop([[0, 0], [200, 0]])).toBe(false);
+/** An arc of a circle through `degrees`, starting at angle 0. */
+function arc(radius: number, degrees: number, steps = 80): Screen[] {
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const a = ((i / steps) * degrees * Math.PI) / 180;
+    return [radius * Math.cos(a), radius * Math.sin(a)] as Screen;
+  });
+}
+
+test("a closed stroke is a loop, and so is a horseshoe left open at the end", () => {
+  expect(loopOf(circle(40))).toBeDefined();
+  expect(loopOf(arc(40, 290))).toBeDefined();
+  // Turned past half way and still wide open: an arc drawn along something, not round it.
+  expect(loopOf(arc(40, 200))).toBeUndefined();
+});
+
+test("a stroke that runs past its start is closed where it crosses, the overshoot let go", () => {
+  const overshoot = arc(40, 400);
+  const loop = loopOf(overshoot)!;
+  expect(loop).toBeDefined();
+  // Closed at the crossing near the start: it goes round once, not once and a bit.
+  expect(loop.length).toBeLessThan(resample(overshoot, 6).length);
+  const first = loop[0]!;
+  expect(Math.hypot(first[0] - 40, first[1])).toBeLessThan(8);
+});
+
+test("a straight line, a wave and a short scribble are lines across the part", () => {
+  expect(loopOf([[0, 0], [300, 0]])).toBeUndefined();
+  const wave = Array.from({ length: 100 }, (_, i) => [i * 4, 25 * Math.sin(i / 6)] as Screen);
+  expect(loopOf(wave)).toBeUndefined();
+  expect(loopOf(circle(10))).toBeUndefined();
+});
+
+test("a painted hairpin keeps its width through the turn", () => {
+  const at = plate();
+  const hairpin = [...[0, 5, 10, 15].map((x) => at([x, 0])), ...[15, 10, 5, 0].map((x) => at([x, 4]))];
+  const { positions } = strip(hairpin, 2);
+  for (let i = 0; i < positions.length; i += 6) {
+    const width = Math.hypot(positions[i]! - positions[i + 3]!, positions[i + 1]! - positions[i + 4]!);
+    expect(width).toBeCloseTo(2, 6);
+  }
 });
 
 test("a loop's patch covers its inside and nothing past its line", () => {

@@ -18,9 +18,18 @@ export interface Spot {
   mmPerPixel: number;
 }
 
-/** A stroke that ends this near its start, and is at least this long, is a loop round a region. */
-export const LOOP_CLOSE_PX = 36;
+/** A stroke shorter than this is a line, whatever its shape. */
 export const LOOP_MIN_PX = 90;
+/**
+ * A stroke that turns through this much in all is a circle drawn round
+ * something, closed or not: a horseshoe left open at the end is still meant to
+ * go round. A wavy line turns back and forth and adds up to little.
+ */
+export const LOOP_TURN_RAD = 1.5 * Math.PI;
+/** A stroke that turns at least half way round and ends this close to its start, as a share of its size, is a loop left a little open. */
+export const LOOP_GAP_SHARE = 0.35;
+/** The path is read for its shape at this spacing, so a shaky hand's jitter adds no turning. */
+const SHAPE_STEP_PX = 6;
 /**
  * Neighbours on screen this many times farther apart on the part than their
  * distance on screen allows sit either side of an edge of the part, on surfaces
@@ -34,11 +43,58 @@ export function pathLength(path: readonly Screen[]): number {
   return total;
 }
 
-/** Whether a stroke closes on itself: a loop round a region, rather than a line across one. */
-export function isLoop(path: readonly Screen[]): boolean {
-  const [sx, sy] = path[0]!;
-  const [ex, ey] = path[path.length - 1]!;
-  return pathLength(path) >= LOOP_MIN_PX && Math.hypot(ex - sx, ey - sy) <= LOOP_CLOSE_PX;
+/**
+ * The region a stroke was drawn round, as a closed outline, or nothing for a
+ * line drawn across the part. A stroke that crosses itself is closed where it
+ * crosses, the overshoot past the crossing let go; one that turns most of the
+ * way round, or comes back near its start, is closed by joining its ends.
+ */
+export function loopOf(path: readonly Screen[]): Screen[] | undefined {
+  if (pathLength(path) < LOOP_MIN_PX) return undefined;
+  const shape = resample(path, SHAPE_STEP_PX);
+  const crossing = widestCrossing(shape);
+  if (crossing) return [crossing.at, ...shape.slice(crossing.from + 1, crossing.to + 1)];
+  const turned = Math.abs(turning(shape));
+  const xs = shape.map(([x]) => x);
+  const ys = shape.map(([, y]) => y);
+  const size = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const gap = distance(shape[0]!, shape[shape.length - 1]!);
+  return turned >= LOOP_TURN_RAD || (turned >= Math.PI && gap <= size * LOOP_GAP_SHARE) ? shape : undefined;
+}
+
+/** The signed angle a path turns through from its first segment to its last. */
+export function turning(path: readonly Screen[]): number {
+  let total = 0;
+  for (let i = 2; i < path.length; i++) {
+    const [ax, ay] = path[i - 2]!;
+    const [bx, by] = path[i - 1]!;
+    const [cx, cy] = path[i]!;
+    total += Math.atan2((bx - ax) * (cy - by) - (by - ay) * (cx - bx), (bx - ax) * (cx - bx) + (by - ay) * (cy - by));
+  }
+  return total;
+}
+
+/** Where a path crosses itself, between the two segments farthest apart along it: the largest loop it closes. */
+function widestCrossing(path: readonly Screen[]): { from: number; to: number; at: Screen } | undefined {
+  let widest: { from: number; to: number; at: Screen } | undefined;
+  for (let i = 0; i < path.length - 1; i++) {
+    for (let j = path.length - 2; j > i + 1; j--) {
+      if (widest && j - i <= widest.to - widest.from) break;
+      const at = segmentsCross(path[i]!, path[i + 1]!, path[j]!, path[j + 1]!);
+      if (at) widest = { from: i, to: j, at };
+    }
+  }
+  return widest;
+}
+
+function segmentsCross(a: Screen, b: Screen, c: Screen, d: Screen): Screen | undefined {
+  const r: Screen = [b[0] - a[0], b[1] - a[1]];
+  const s: Screen = [d[0] - c[0], d[1] - c[1]];
+  const across = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(across) < 1e-9) return undefined;
+  const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / across;
+  const u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / across;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + t * r[0], a[1] + t * r[1]] : undefined;
 }
 
 /** The path as points `step` apart along it, so a slow hand and a fast one lay the same line. */
@@ -140,9 +196,12 @@ export function trailRuns(trail: readonly (Spot | undefined)[], stepPx: number):
 export function strip(run: readonly Spot[], widthMm: number): { positions: number[]; index: number[] } {
   const positions: number[] = [];
   run.forEach(({ point, normal }, i) => {
-    const before = run[Math.max(0, i - 1)]!.point;
-    const after = run[Math.min(run.length - 1, i + 1)]!.point;
-    const side = scale(normalise(cross(sub(after, before), normal)), widthMm / 2);
+    // The two segments' directions, each of unit length, added: a hairpin's two halves cancel in a chord, never in these.
+    const coming = i > 0 ? normalise(sub(point, run[i - 1]!.point)) : undefined;
+    const going = i < run.length - 1 ? normalise(sub(run[i + 1]!.point, point)) : undefined;
+    const along = coming && going ? add(coming, going) : (coming ?? going)!;
+    const heading = Math.hypot(...along) > 1e-6 ? along : coming!;
+    const side = scale(normalise(cross(heading, normal)), widthMm / 2);
     positions.push(...add(point, side), ...sub(point, side));
   });
   const index: number[] = [];

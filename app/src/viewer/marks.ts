@@ -17,7 +17,7 @@ import * as THREE from "three";
 import type { FaceSummary } from "../state";
 import type { Viewport } from "../viewport";
 import { dispose, dome, line, number, patch } from "./mark-drawing";
-import { brushSamples, isLoop, loopTriangles, pathLength, patches, resample, trailRuns, type Screen, type Spot } from "./mark-geometry";
+import { brushSamples, loopOf, loopTriangles, pathLength, patches, resample, trailRuns, type Screen, type Spot } from "./mark-geometry";
 import { describe, type Area, type Pin } from "./mark-words";
 import { count } from "./tally";
 
@@ -143,10 +143,11 @@ function pinAt(viewport: Viewport, x: number, y: number, adding: boolean) {
 
 /** A stroke drawn with Shift held, laid on the surface: its line, and a loop's inside. */
 function drawArea(viewport: Viewport, path: Screen[]) {
-  const circled = isLoop(path);
+  const loop = loopOf(path);
+  const circled = loop !== undefined;
   const spotAt = askedOnce(viewport);
-  const runs = trailRuns(resample(circled ? [...path, path[0]!] : path, TRAIL_STEP_PX).map(spotAt), TRAIL_STEP_PX);
-  const inside = circled ? loopTriangles(path, FILL_STEP_PX, triangulate) : [];
+  const runs = trailRuns(resample(loop ? [...loop, loop[0]!] : path, TRAIL_STEP_PX).map(spotAt), TRAIL_STEP_PX);
+  const inside = loop ? loopTriangles(loop, FILL_STEP_PX, triangulate) : [];
   const sampled = circled ? inside.flat() : brushSamples(path, BRUSH_PX, FILL_STEP_PX * 2);
   const covers = [...new Set(sampled.map(spotAt))].filter((spot): spot is Spot => spot !== undefined);
   if (!covers.length) return;
