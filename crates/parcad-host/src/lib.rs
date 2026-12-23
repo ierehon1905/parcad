@@ -42,6 +42,7 @@ pub mod reply_budget;
 pub mod routes;
 pub mod script;
 pub mod service;
+pub mod service_accounts;
 pub mod session;
 pub mod signing;
 pub mod stats;
