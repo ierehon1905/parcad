@@ -23,11 +23,6 @@
 #     and touches no network, it only regrades recorded transcripts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# shellcheck source=tools/occt-cache.sh
-source tools/occt-cache.sh
-# Export PARCAD_OCCT_PREBUILT immediately when cached so no lane can ever
-# accidentally trigger a 5-minute OCCT CMake build.
-occt_cache_resolve || true
 
 mode="full"
 case "${1:-}" in
@@ -36,6 +31,18 @@ case "${1:-}" in
   "") ;;
   *) echo "usage: tools/check.sh [--fast|--no-corpus]" >&2; exit 2 ;;
 esac
+
+# One check of a kind at a time on this machine, and none of content that has passed.
+# A CI runner has nobody to share with.
+if [ -z "${PARCAD_CHECK_TURN:-}" ] && [ -z "${CI:-}" ]; then
+  exec python3 tools/check-turn.py "$mode" tools/check.sh "$@"
+fi
+
+# shellcheck source=tools/occt-cache.sh
+source tools/occt-cache.sh
+# Export PARCAD_OCCT_PREBUILT immediately when cached so no lane can ever
+# accidentally trigger a 5-minute OCCT CMake build.
+occt_cache_resolve || true
 
 started=$(date +%s)
 step() { printf '\n\033[1m== %s\033[0m \033[2m(%ss)\033[0m\n' "$1" "$(($(date +%s) - started))"; }
@@ -90,7 +97,7 @@ need_relay_deps() {
   done
 }
 
-# Target directory auto-pruner: exits in <50 ms when under the cap (default 12 GB).
+# Removes builds of past versions, never what the next build needs: tools/prune-target.sh.
 auto_prune() {
   if [ "${PARCAD_NO_AUTO_PRUNE:-0}" != "1" ] && [ -x tools/prune-target.sh ]; then
     tools/prune-target.sh --auto "${PARCAD_TARGET_CAP_GB:-12}" || echo "prune-target failed; the checks themselves passed" >&2

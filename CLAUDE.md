@@ -42,7 +42,7 @@ cargo build --locked --profile iterate -p parcad-cli   # the CLI, for the local 
 tools/build-worker.sh                  # B-rep worker, iterate profile: ~3 s after an edit
 tools/build-worker.sh --release        # the worker the corpus, benchmarks and bundles run
 tools/occt-cache.sh                    # inspect the content-addressed local OCCT install cache (~200 MB)
-tools/prune-target.sh --worktrees      # prune stale Cargo hashes and idle worktree target/ dirs
+tools/prune-target.sh --worktrees      # drop builds of past versions, and target/ in idle worktrees
 tools/build-photo.sh                   # the photo renderer, OSPRay from source: ~5 min cold
 cd app && bun install --frozen-lockfile && bun run tauri dev  # from app/
 cd app && bun run tauri build           # .app + .dmg; run build-worker.sh --release first
@@ -89,12 +89,28 @@ units; the edit loop stays on `iterate`: a one-line kernel edit relinks the
 worker in ~3 s. A worker refuses a host of the other profile or of other sources,
 naming the rebuild. See the profile comments in `Cargo.toml`.
 
+**One check of a kind runs at a time on this machine, and passed content is not
+checked again.** `tools/check.sh` takes its turn through `tools/check-turn.py`:
+one line for `--fast`, one for the two heavier passes, shared by every checkout,
+and never two in one checkout. It prints who is ahead; wait, and do not start
+cargo beside it to get there sooner. A pass is remembered for a week by the
+content it ran on, so a commit and a push of what just passed run nothing.
+`PARCAD_CHECK_AGAIN=1` runs it anyway, `PARCAD_CHECK_NOW=1` skips the line. A
+branch from before 2026-12-24 has no line until it merges `main`. The tests
+themselves take seconds: a slow check is waiting for a build.
+
+**Commit from a worktree of your own.** The check reads the whole working tree,
+so another session's unfinished edit in a shared checkout fails your commit.
+
 **Disk & worktree hygiene is built into the scripts.** `tools/occt-cache.sh`
 caches the ~200 MB OCCT install at `~/.cache/parcad/occt/<triple>-<hash>` and
 drops the ~2 GB intermediate CMake build tree once cached (`PARCAD_OCCT_KEEP_BUILD=1`
 keeps it when patching OCCT), so every git worktree gets an automatic cache hit
-without manual `PARCAD_OCCT_PREBUILT`. `tools/check.sh` auto-runs
-`tools/prune-target.sh --auto 12` when `target/` exceeds 12 GB. Do **not** share
+without manual `PARCAD_OCCT_PREBUILT`. `tools/check.sh` ends with
+`tools/prune-target.sh --auto 12`, which removes builds of every ParCAD version
+but this one and the one before, here and in the worktrees, and all of `target/`
+in a worktree unbuilt for two days. Size alone never removes anything: what the
+next build would make again stays, over the cap or not. Do **not** share
 `CARGO_TARGET_DIR` across concurrent worktrees (lock contention and
 `parcad-occt-worker` `BuildId` collisions); use `sccache` in `~/.cargo/config.toml`
 instead to share third-party crate builds across worktrees.
