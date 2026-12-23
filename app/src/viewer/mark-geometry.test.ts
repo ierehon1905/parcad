@@ -57,6 +57,11 @@ test("a straight line, a wave and a short scribble are lines across the part", (
   expect(loopOf(circle(10))).toBeUndefined();
 });
 
+test("a long line with a small curl in it is still a line", () => {
+  const curl = arc(12, 380, 30).map(([x, y]) => [150 + y, 12 - x] as Screen);
+  expect(loopOf([[0, 0], [100, 0], ...curl, [200, 0], [400, 0]])).toBeUndefined();
+});
+
 test("a painted hairpin keeps its width through the turn", () => {
   const at = plate();
   const hairpin = [...[0, 5, 10, 15].map((x) => at([x, 0])), ...[15, 10, 5, 0].map((x) => at([x, 4]))];

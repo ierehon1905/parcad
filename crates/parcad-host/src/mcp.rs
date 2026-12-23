@@ -1419,7 +1419,10 @@ impl Parcad {
                 measured["snapshot"] = serde_json::json!(snapshot);
             }
             if let Some(said) = chat_view(&edited_project, &connection, draws) {
-                measured["chat_view"] = serde_json::json!(said);
+                // Beside the verdicts: at the foot of a long reply ChatGPT opened the part again all the same.
+                if let Some(reply) = measured.as_object_mut() {
+                    reply.shift_insert(1.min(reply.len()), "chat_view".to_string(), serde_json::json!(said));
+                }
             }
         }
         if let Some(changed) = changed {
@@ -2038,7 +2041,7 @@ impl Parcad {
         name = "open_project",
         annotations(title = "Show a part to the user in 3D", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("open_project"),
-        description = "Opens a saved project for the user to see: in the parcad app, ParCAD web, every open window, and any MCP Apps chat client as a 3D view beside the reply. A hosted parcad has no window; there the chat view is where the part appears. Takes a path from list_projects. A part that has only been built has no path until save_project writes it under a name of its own; the part that was open stays as it was. Reply fields: `shown_in_chat` is true when the reply carried the part inline for the chat to draw, and absent when the client draws nothing, the part did not build, or it exceeded the inline size limit. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. get_session says which part is open; set_script changes that part only. Waits up to `wait_s` for a window to report."
+        description = "Opens a saved project for the user to see, once: a chat's 3D view of a part stays open and redraws itself after each edit_part and save_project, so after a change call this only when that reply's `chat_view` says no view is open. It shows in the parcad app, ParCAD web, every open window, and any MCP Apps chat as a 3D view beside the reply, which is all a hosted parcad has. Takes a path from list_projects. A part that has only been built has no path until save_project writes it. Reply fields: `shown_in_chat` is true when the reply carried the part inline for the chat to draw, and absent when the client draws nothing, the part did not build, or it exceeded the inline size limit. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. Waits up to `wait_s` for a window to report."
     )]
     async fn open_project(
         &self,
@@ -2299,12 +2302,11 @@ impl ServerHandler for Parcad {
             .and_then(|agent| agent.to_str().ok())
             .map(str::to_string);
         let client = stats::client_of(named.as_deref(), agent.as_deref());
-        // Its session where the client keeps one; otherwise who the client says it is, which no two chat apps share.
-        let connection = context
-            .extensions
-            .get::<http::request::Parts>()
-            .and_then(|parts| parts.headers.get("mcp-session-id"))
-            .and_then(|id| id.to_str().ok())
+        // ChatGPT names the conversation on each call and keeps no session; others keep one, or say only who they are.
+        let conversation = context.meta.get("openai/session").and_then(|id| id.as_str());
+        let session = context.extensions.get::<http::request::Parts>().and_then(|parts| parts.headers.get("mcp-session-id")).and_then(|id| id.to_str().ok());
+        let connection = conversation
+            .or(session)
             .map_or_else(|| format!("{}|{}", named.as_deref().unwrap_or_default(), agent.as_deref().unwrap_or_default()), str::to_string);
         if tenant.id.is_visitor() {
             return Err(ErrorData::invalid_request(
@@ -2325,7 +2327,7 @@ impl ServerHandler for Parcad {
         // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
         let counting = request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key("tally"));
         // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
-        if request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.contains_key("after")) {
+        if request.name == "view_part" && request.arguments.as_ref().is_some_and(only_waits) {
             // rmcp marks a cancelled request and runs on: a view that let go of its wait is gone, so the wait ends with it.
             let let_go = context.ct.clone();
             let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
@@ -3317,7 +3319,7 @@ tokio::task_local! {
     static DRAWS_THE_PART: bool;
     /// The mesh the page that client keeps can read.
     static PAGE_READS: MeshFormat;
-    /// The client connection the call came through (its `Mcp-Session-Id`): a chat's view and its model share one.
+    /// The conversation or client connection the call came through: a chat's view and its model share one.
     static CONNECTION: String;
 }
 
@@ -3344,13 +3346,11 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
         .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some(VIEWER_MIME)))
 }
 
+/// Whether a view_part call does nothing but wait on a saved project. Exactly the wait's own fields: with any other the call may build, and a build is admitted.
+fn only_waits(arguments: &serde_json::Map<String, serde_json::Value>) -> bool {
+    arguments.len() == 2 && ["project", "after"].iter().all(|field| arguments.get(*field).is_some_and(|value| value.is_string()))
+}
 
-/// Geometry is blocking and can be a whole subprocess; keep it off the reactor.
-///
-/// In a browser tab there is no other thread, and the kernel is reached
-/// through the page, so the work runs here and may pause for it (`page.rs`).
-/// Elsewhere the request's tenant is a task-local, which no blocking thread
-/// sees until it is re-entered there (`tenant.rs`).
 /// What a write's reply tells the model about the chat's 3D view of the part, in a chat that draws one: a view still
 /// open redraws by itself, and only a part with none open needs open_project, so a chat gains one card when it lost its view and none otherwise.
 fn chat_view(project: &str, connection: &str, draws: bool) -> Option<&'static str> {
@@ -3363,6 +3363,12 @@ fn chat_view(project: &str, connection: &str, draws: bool) -> Option<&'static st
     })
 }
 
+/// Geometry is blocking and can be a whole subprocess; keep it off the reactor.
+///
+/// In a browser tab there is no other thread, and the kernel is reached
+/// through the page, so the work runs here and may pause for it (`page.rs`).
+/// Elsewhere the request's tenant is a task-local, which no blocking thread
+/// sees until it is re-entered there (`tenant.rs`).
 async fn blocking<T, F>(work: F) -> Result<T, ErrorData>
 where
     T: Send + 'static,
@@ -4194,6 +4200,16 @@ mod tests {
                 assert!(!text.contains(phrase), "{} tells the reader how to decide: {phrase:?}", tool.name);
             }
         }
+    }
+
+    #[test]
+    fn only_a_call_that_can_do_nothing_but_wait_goes_unadmitted() {
+        let waits = |value: serde_json::Value| only_waits(value.as_object().unwrap());
+        assert!(waits(serde_json::json!({ "project": "board", "after": "abc" })));
+        assert!(!waits(serde_json::json!({ "after": null, "script": "return box(1, 1, 1);" })));
+        assert!(!waits(serde_json::json!({ "after": "abc", "script": "return box(1, 1, 1);" })));
+        assert!(!waits(serde_json::json!({ "after": null, "project": "board" })));
+        assert!(!waits(serde_json::json!({ "after": "abc", "project": "board", "script": "return box(1, 1, 1);" })));
     }
 
     /// A client shows the viewer beside `open_project`, the call that shows a

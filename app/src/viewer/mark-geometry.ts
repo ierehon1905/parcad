@@ -28,6 +28,8 @@ export const LOOP_MIN_PX = 90;
 export const LOOP_TURN_RAD = 1.5 * Math.PI;
 /** A stroke that turns at least half way round and ends this close to its start, as a share of its size, is a loop left a little open. */
 export const LOOP_GAP_SHARE = 0.35;
+/** A stroke that crosses itself is a loop when the loop is at least this share of it; a smaller one is a curl in a line. */
+export const LOOP_OF_STROKE = 0.5;
 /** The path is read for its shape at this spacing, so a shaky hand's jitter adds no turning. */
 const SHAPE_STEP_PX = 6;
 /**
@@ -53,7 +55,13 @@ export function loopOf(path: readonly Screen[]): Screen[] | undefined {
   if (pathLength(path) < LOOP_MIN_PX) return undefined;
   const shape = resample(path, SHAPE_STEP_PX);
   const crossing = widestCrossing(shape);
-  if (crossing) return [crossing.at, ...shape.slice(crossing.from + 1, crossing.to + 1)];
+  if (crossing) {
+    const loop: Screen[] = [crossing.at, ...shape.slice(crossing.from + 1, crossing.to + 1)];
+    const round = pathLength(loop);
+    if (round >= LOOP_MIN_PX && round >= pathLength(shape) * LOOP_OF_STROKE) return loop;
+    // The curl taken out, the rest is read for its own shape.
+    return loopOf([...shape.slice(0, crossing.from + 1), crossing.at, ...shape.slice(crossing.to + 1)]);
+  }
   const turned = Math.abs(turning(shape));
   const xs = shape.map(([x]) => x);
   const ys = shape.map(([, y]) => y);

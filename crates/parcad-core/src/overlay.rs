@@ -49,6 +49,8 @@ pub fn draw(image: &mut Rgb, buf: &GeometryBuffer, ss: u32, overlays: &[Overlay]
                     plate(image, x + 6.0 * scale as f32, y - 14.0 * scale as f32, *number, scale);
                 }
             }
+            // A loop drawn round the outside of the part lies on none of it.
+            Overlay::Line { points, .. } if points.is_empty() => {}
             Overlay::Line { points, closed, breaks, number } => {
                 let drawn: Vec<Option<(f32, f32)>> = points.iter().map(|p| seen(*p)).collect();
                 if *closed {
@@ -142,6 +144,24 @@ fn plate(image: &mut Rgb, x: f32, y: f32, number: u32, scale: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::{raster, RenderOptions, Surface};
+    use crate::view::View;
+
+    #[test]
+    fn a_loop_with_no_point_on_the_part_draws_nothing() {
+        let (positions, normals) = ([-5.0, -5.0, 0.0, 5.0, -5.0, 0.0, 0.0, 5.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        let surface = Surface { positions: &positions, normals: &normals, indices: &[0, 1, 2], faces: &[], bodies: &[], reference_bodies: &[] };
+        let bounds = crate::measure::Aabb::from_center_half(crate::graph::V3 { x: 0.0, y: 0.0, z: 0.0 }, crate::graph::V3 { x: 5.0, y: 5.0, z: 1.0 });
+        let opts = RenderOptions { size: 64, depth_samples: 64, supersample: 1, ..Default::default() };
+        let buf = raster(&surface, bounds, View::Top, &opts).expect("raster");
+        let drawn = |mark: Overlay| {
+            let mut image = Rgb::new(64, 64, [0, 0, 0]);
+            draw(&mut image, &buf, 1, &[mark]);
+            image.data.iter().any(|&v| v != 0)
+        };
+        assert!(!drawn(Overlay::Line { points: vec![], closed: true, breaks: vec![], number: 1 }));
+        assert!(drawn(Overlay::Pin { at: [0.0, 0.0, 0.0], number: 1 }));
+    }
 
     #[test]
     fn a_point_inside_a_loop_is_inside_and_one_beside_it_is_not() {

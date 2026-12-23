@@ -172,10 +172,11 @@ function pictureOf(viewport: Viewport, all: readonly Mark[]): Picture {
   const toward: Point3 = [Math.sin(az) * Math.cos(el), -Math.cos(az) * Math.cos(el), Math.sin(el)];
   return {
     toward,
+    // A loop drawn round the outside of the part has no line on it to send.
     marks: all.flatMap((mark, i): Picture["marks"] =>
       mark.kind === "pin"
         ? [{ kind: "pin" as const, at: mark.spot.point, number: i + 1 }]
-        : mark.circled
+        : mark.circled && mark.runs.length
           ? [loopOutline(mark.runs, i + 1)]
           : mark.runs.map((run) => ({ kind: "line" as const, points: run.map((spot) => spot.point), closed: false, breaks: [], number: i + 1 })),
     ),

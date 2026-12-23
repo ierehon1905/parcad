@@ -1271,10 +1271,10 @@ renderer's own view of the part, not a screenshot of the viewer: the viewer
 sends the marks' points and the side it was looking from (`view_part` with
 `marks`), and `marked_view.rs` draws them into the agent's high-contrast render
 with the ruler, only where the depth buffer shows them (`parcad_core::overlay`,
-from `View::Toward`). Tested on small models against the viewer's screenshot
-and a two-view sheet: the text alone found every mark once it carried the
-shape; one rendered picture settled a loop round a port; a second view added
-doubt and tokens.
+from `View::Toward`). Tried once per variant on small models, the text alone
+found every mark once it carried the shape, so the picture is a second witness
+whose worth is not measured yet; a two-view sheet added tokens and doubt.
+ChatGPT takes the text only.
 
 The open viewer stays live. It asks `view_part` with `after`, the project's
 digest it drew, and the host holds the call until the project is saved again

@@ -223,12 +223,16 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   return "drawn";
 }
 
-/** A failed wait is asked again after this long, and given up after this many in a row: a chat that refuses it refuses it every time. */
+/** A failed wait is asked again after this long, each time longer up to the most: a server restarting or a laptop waking comes back. */
 const WAIT_RETRY_MS = 2_000;
+const WAIT_RETRY_MOST_MS = 30_000;
+/** Given up after this many in a row where none was ever answered: a chat that refuses the call refuses it every time. */
 const WAIT_GIVE_UP = 4;
 /** A wait answered "unchanged" sooner than this came from a host with no clock to wait on: ask again only after it. */
 const WAIT_FLOOR_MS = 1_500;
 let watching = 0;
+/** Whether this chat has ever passed a wait on and brought its answer back. */
+let waitAnswered = false;
 
 /**
  * Whether the page is where a person can see it: a side pane slid shut or a
@@ -288,7 +292,11 @@ function aheadOfTheWait<T>(call: () => Promise<T>): Promise<T> {
 async function watch(project: string, version: string) {
   const run = ++watching;
   let failed = 0;
-  while (run === watching && failed < WAIT_GIVE_UP && app.getHostCapabilities()?.serverTools) {
+  const pauseAfterFailure = () => {
+    failed += 1;
+    return pause(Math.min(WAIT_RETRY_MS * 2 ** (failed - 1), WAIT_RETRY_MOST_MS));
+  };
+  while (run === watching && (waitAnswered || failed < WAIT_GIVE_UP) && app.getHostCapabilities()?.serverTools) {
     await inSight();
     await ahead;
     if (run !== watching) return;
@@ -307,10 +315,10 @@ async function watch(project: string, version: string) {
     if (leave.signal.aborted) continue;
     const reply = answer?.structuredContent as { changed?: boolean; version?: string } | undefined;
     if (!answer || answer.isError || typeof reply?.version !== "string") {
-      failed += 1;
-      await pause(WAIT_RETRY_MS);
+      await pauseAfterFailure();
       continue;
     }
+    waitAnswered = true;
     if (reply.changed) {
       const source = { project };
       const outcome = await show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, true).catch((e: unknown) => {
@@ -321,8 +329,7 @@ async function watch(project: string, version: string) {
       if (run !== watching) return;
       if (outcome === "refused") version = reply.version;
       if (outcome === "lost") {
-        failed += 1;
-        await pause(WAIT_RETRY_MS);
+        await pauseAfterFailure();
       }
       continue;
     }
