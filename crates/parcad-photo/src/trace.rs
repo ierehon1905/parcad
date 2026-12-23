@@ -1,8 +1,9 @@
 //! A [`Photo`] made into an OSPRay world, traced, denoised and tone mapped.
 
 use crate::ospray::{self as osp, Object};
-use crate::scene::{self, Bounds, Light, Principled};
+use crate::scene::{self, Backdrop, Bounds, Light, Principled};
 use crate::{Photo, Timings};
+use glam::Vec3;
 use std::time::Instant;
 
 /// From this many samples a photo is a final one, denoised at the best quality.
@@ -37,10 +38,10 @@ pub fn render(photo: &Photo) -> Result<(Picture, Timings), String> {
         models.push(model(&mesh, &material(surface)?)?);
     }
     let stage = scene::stage(photo.scene, &bounds, photo.view);
-    let floor = osp::geometry("plane")?;
-    // OSPRay puts this plane at z = d (measured: −lo.z put it on the part's top face).
-    floor.object("plane.coefficients", osp::DATA, &osp::data(&[0.0f32, 0.0, 1.0, bounds.lo.z], osp::VEC4F, 1, 1)?).commit();
-    models.push(model(&floor, &material(&stage.floor)?)?);
+    models.push(match &stage.backdrop {
+        Some(backdrop) => sweep(&stage.floor, backdrop, &bounds)?,
+        None => endless_floor(&stage.floor, &bounds)?,
+    });
 
     let group = osp::group()?;
     group.object("geometry", osp::DATA, &osp::objects(&models.iter().collect::<Vec<_>>(), osp::GEOMETRIC_MODEL)?).commit();
@@ -64,14 +65,15 @@ pub fn render(photo: &Photo) -> Result<(Picture, Timings), String> {
         .commit();
 
     let renderer = osp::renderer("pathtracer")?;
-    let bg = stage.background;
     renderer
         .int("pixelSamples", photo.samples as i32)
         .int("maxPathLength", scene::max_path_length(&surfaces))
         // One light sampled per bounce, not all: a third of the time, the same picture once denoised.
-        .int("lightSamples", 1)
-        .vec4("backgroundColor", [bg.x, bg.y, bg.z, 1.0])
-        .commit();
+        .int("lightSamples", 1);
+    if let Some(backdrop) = &stage.backdrop {
+        renderer.object("map_backplate", osp::TEXTURE, &backplate(backdrop, photo.height)?);
+    }
+    renderer.commit();
 
     let denoiser = osp::image_operation("denoiser")?;
     // LOW looked the same as MEDIUM at 4 samples and is the faster on the server; a photo asked
@@ -92,7 +94,7 @@ pub fn render(photo: &Photo) -> Result<(Picture, Timings), String> {
     for y in 0..h {
         for x in 0..w {
             let q = &linear[4 * ((h - 1 - y) * w + x)..][..3];
-            let c = scene::pbr_neutral(glam::Vec3::new(q[0], q[1], q[2]));
+            let c = scene::pbr_neutral(Vec3::new(q[0], q[1], q[2]));
             let o = &mut rgb[3 * (y * w + x)..][..3];
             o[0] = scene::srgb8(c.x);
             o[1] = scene::srgb8(c.y);
@@ -106,6 +108,44 @@ fn model(geometry: &Object, material: &Object) -> Result<Object, String> {
     let m = osp::geometric_model(geometry)?;
     m.object("material", osp::MATERIAL, material).commit();
     Ok(m)
+}
+
+fn endless_floor(surface: &Principled, bounds: &Bounds) -> Result<Object, String> {
+    let floor = osp::geometry("plane")?;
+    // OSPRay puts this plane at z = d (measured: −lo.z put it on the part's top face).
+    floor.object("plane.coefficients", osp::DATA, &osp::data(&[0.0f32, 0.0, 1.0, bounds.lo.z], osp::VEC4F, 1, 1)?).commit();
+    model(&floor, &material(surface)?)
+}
+
+/// The floor under the part, thinning into the backdrop well before the horizon.
+fn sweep(surface: &Principled, backdrop: &Backdrop, bounds: &Bounds) -> Result<Object, String> {
+    const TEXELS: usize = 512;
+    let half = bounds.radius() * backdrop.floor_gone;
+    let c = bounds.centre();
+    let z = bounds.lo.z;
+    let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0f32]].map(|[x, y]| [c.x + x * half, c.y + y * half, z]);
+    let floor = osp::geometry("mesh")?;
+    floor
+        .object("vertex.position", osp::DATA, &osp::data(&corners, osp::VEC3F, 4, 1)?)
+        .object("vertex.texcoord", osp::DATA, &osp::data(&[[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], osp::VEC2F, 4, 1)?)
+        .object("index", osp::DATA, &osp::data(&[[0u32, 1, 2], [0, 2, 3]], osp::VEC3UI, 2, 1)?)
+        .commit();
+    let from_middle = |i: usize| ((i as f32 + 0.5) / TEXELS as f32 * 2.0 - 1.0) * backdrop.floor_gone;
+    let opacity: Vec<f32> =
+        (0..TEXELS * TEXELS).map(|k| backdrop.floor_opacity(from_middle(k % TEXELS).hypot(from_middle(k / TEXELS)))).collect();
+    let map = osp::texture("texture2d")?;
+    map.uint("format", osp::TEXTURE_R32F).object("data", osp::DATA, &osp::data(&opacity, osp::FLOAT, TEXELS, TEXELS)?).commit();
+    let surface = material(surface)?;
+    surface.object("map_opacity", osp::TEXTURE, &map).commit();
+    model(&floor, &surface)
+}
+
+/// The backdrop as OSPRay's screen-filling image, a texel a row, row 0 the bottom.
+fn backplate(backdrop: &Backdrop, height: u32) -> Result<Object, String> {
+    let rows: Vec<Vec3> = (0..height).rev().map(|row| backdrop.tone((row as f32 + 0.5) / height as f32)).collect();
+    let map = osp::texture("texture2d")?;
+    map.uint("format", osp::TEXTURE_RGB32F).object("data", osp::DATA, &osp::data(&rows, osp::VEC3F, 1, rows.len())?).commit();
+    Ok(map)
 }
 
 fn material(s: &Principled) -> Result<Object, String> {
@@ -142,12 +182,13 @@ fn light(l: &Light) -> Result<Object, String> {
         }
         Light::Ambient { intensity } => {
             let a = osp::light("ambient")?;
-            a.float("intensity", intensity).commit();
+            // Seen by the camera, it would add to the backdrop behind it.
+            a.float("intensity", intensity).boolean("visible", false).commit();
             Ok(a)
         }
         Light::SunSky { towards_sun, turbidity, intensity } => {
             let s = osp::light("sunSky")?;
-            s.vec3("up", glam::Vec3::Z)
+            s.vec3("up", Vec3::Z)
                 .vec3("direction", -towards_sun)
                 .float("turbidity", turbidity)
                 .float("intensity", intensity)
@@ -159,7 +200,7 @@ fn light(l: &Light) -> Result<Object, String> {
             let map = osp::texture("texture2d")?;
             map.uint("format", osp::TEXTURE_RGB32F).object("data", osp::DATA, &osp::data(&texels, osp::VEC3F, w, h)?).commit();
             let e = osp::light("hdri")?;
-            e.vec3("up", glam::Vec3::Z)
+            e.vec3("up", Vec3::Z)
                 .vec3("direction", facing)
                 .object("map", osp::TEXTURE, &map)
                 .float("intensity", strength)

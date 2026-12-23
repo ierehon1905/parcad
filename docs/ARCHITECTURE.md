@@ -1369,6 +1369,24 @@ Each found by a picture that came out wrong, and each now set or measured in
   the overhead box: the generated studio puts a lit panel there and turns with
   the camera (`scene::environment`).
 
+#### The floor thins out before its horizon
+
+The floor was one endless plane, and a ray over its far edge got a flat
+background. The default lens sees 9° above its axis, so a camera at 9° or lower
+had that edge in frame: a light line along the top of a studio photo. Matching
+the two tones was not enough, because the soft boxes light nothing behind
+themselves and the floor went dark a few radii behind the part.
+
+`scene::Backdrop` is a photographer's paper sweep instead. The floor's opacity
+falls to nothing a few radii out, and behind it a backplate fixed to the frame
+runs from the lit floor's tone to a darker top edge. Those tones were measured
+on the default view of the old endless floor, which is why that view did not
+change and a low one now has the same falloff. What the sweep cannot do by
+itself is show in a reflection, since a backplate is only for the camera: the
+studio's environment carries its tones in the 20° under the horizon, without
+which steel and clear walls went black. Outdoors keeps the endless floor and
+its real horizon.
+
 ### Scripts from a model run in QuickJS
 
 The editor builds a graph with `new Function` in the webview, which is fine for a

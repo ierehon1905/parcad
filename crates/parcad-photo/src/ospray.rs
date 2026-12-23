@@ -13,6 +13,7 @@ pub const INT: u32 = 4000;
 pub const UINT: u32 = 4500;
 pub const VEC3UI: u32 = 4502;
 pub const FLOAT: u32 = 6000;
+pub const VEC2F: u32 = 6001;
 pub const VEC3F: u32 = 6002;
 pub const VEC4F: u32 = 6003;
 const OBJECT: u32 = 0x800_0000;
@@ -30,6 +31,7 @@ pub const FB_ACCUM: u32 = 1 << 2;
 pub const FB_NORMAL: u32 = 1 << 4;
 pub const FB_ALBEDO: u32 = 1 << 5;
 pub const TEXTURE_RGB32F: u32 = 5;
+pub const TEXTURE_R32F: u32 = 7;
 pub const DENOISER_QUALITY_LOW: u32 = 4;
 pub const DENOISER_QUALITY_HIGH: u32 = 6;
 const TASK_FINISHED: u32 = 100_000;
@@ -233,10 +235,6 @@ impl Object {
     pub fn vec3(&self, id: &str, v: Vec3) -> &Self {
         let a = v.to_array();
         self.set(id, VEC3F, a.as_ptr() as *const c_void);
-        self
-    }
-    pub fn vec4(&self, id: &str, v: [f32; 4]) -> &Self {
-        self.set(id, VEC4F, v.as_ptr() as *const c_void);
         self
     }
     pub fn object(&self, id: &str, kind: u32, o: &Object) -> &Self {

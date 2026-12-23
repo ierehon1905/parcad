@@ -1,5 +1,5 @@
 //! Photographs a part's mesh as `parcad PART.js --geometry G.json` wrote it:
-//!     cargo run -p parcad-photo --example photograph -- G.json OUT.png [scene] [material] [#rrggbb]
+//!     cargo run -p parcad-photo --example photograph -- G.json OUT.png [scene] [material] [#rrggbb] [elevation] [azimuth] [lens mm]
 //! The renderer is found as the host finds it: PARCAD_PHOTO, or beside this binary.
 use parcad_photo::{scene, Body, Finish, Material, Photo, Scene, View};
 use std::time::{Duration, Instant};
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let [_, geometry, out, ..] = args.as_slice() else {
-        eprintln!("usage: photograph G.json OUT.png [studio|clay|dark|outdoor] [material] [#rrggbb]");
+        eprintln!("usage: photograph G.json OUT.png [studio|clay|dark|outdoor] [material] [#rrggbb] [elevation] [azimuth] [lens mm]");
         std::process::exit(2);
     };
     let word = |i: usize| args.get(i).map(|s| format!("\"{s}\""));
@@ -23,7 +23,14 @@ fn main() {
         indices: g["indices"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect(),
         finish: Finish::Preset { material, colour },
     };
-    let photo = Photo { scene, view: View::default(), width: 1280, height: 720, samples: 4, bodies: vec![body] };
+    let number = |i: usize, usual: f32| args.get(i).map_or(usual, |n| n.parse().expect("a number"));
+    let usual = View::default();
+    let view = View {
+        elevation_deg: number(6, usual.elevation_deg),
+        azimuth_deg: number(7, usual.azimuth_deg),
+        focal_length_mm: number(8, usual.focal_length_mm),
+    };
+    let photo = Photo { scene, view, width: 1280, height: 720, samples: 4, bodies: vec![body] };
     let started = Instant::now();
     let (png, timings) = parcad_photo::render(&photo, Duration::from_secs(60), None).unwrap_or_else(|e| {
         eprintln!("{e}");

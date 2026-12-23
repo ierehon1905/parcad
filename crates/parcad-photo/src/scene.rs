@@ -174,10 +174,53 @@ fn softbox(target: Vec3, dir: Vec3, dist: f32, w: f32, h: f32, radiance: f32) ->
 
 pub struct Stage {
     pub floor: Principled,
-    /// The colour of a camera ray that meets nothing.
-    pub background: Vec3,
+    /// What the floor thins into behind the part. Without one the floor is
+    /// endless and meets the sky at a horizon.
+    pub backdrop: Option<Backdrop>,
     pub lights: Vec<Light>,
 }
+
+/// The curve of a photographer's paper sweep, as the frame sees it: the lit
+/// floor's tone, darkening towards the top edge. Fixed to the frame, so a
+/// photo from any height has the falloff the default view's floor has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Backdrop {
+    pub top: Vec3,
+    pub floor: Vec3,
+    /// The share of the frame, from its top, over which it darkens.
+    pub reach: f32,
+    /// How far from the part, in its radii, the floor begins to thin into this,
+    /// and where it is gone. The soft boxes stand 6 radii off and light nothing
+    /// behind themselves: a floor that ran on past them went dark.
+    pub floor_thins: f32,
+    pub floor_gone: f32,
+}
+
+impl Backdrop {
+    /// How much of the floor is there `radii` of the part away from it.
+    pub fn floor_opacity(&self, radii: f32) -> f32 {
+        let t = ((radii - self.floor_thins) / (self.floor_gone - self.floor_thins)).clamp(0.0, 1.0);
+        1.0 - t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+    }
+
+    /// Its colour `down` the frame: 0 at the top edge, 1 at the bottom.
+    pub fn tone(&self, down: f32) -> Vec3 {
+        let s = (down / self.reach).clamp(0.0, 1.0);
+        self.top.lerp(self.floor, s * (3.0 - s * s) / 2.0)
+    }
+}
+
+const STUDIO_BACKDROP: Backdrop = Backdrop {
+    top: Vec3::new(0.49, 0.49, 0.496),
+    floor: Vec3::new(1.0, 1.0, 1.012),
+    reach: 0.47,
+    floor_thins: 3.0,
+    floor_gone: 7.5,
+};
+/// How strongly the studio's [`environment`] shines.
+const STUDIO_SURROUNDINGS: f32 = 0.25;
+/// How far below the horizon a part can look over the end of the studio's floor.
+const PAST_THE_FLOOR_DEG: f32 = 20.0;
 
 pub fn stage(scene: Scene, bounds: &Bounds, view: View) -> Stage {
     let facing = from(view.azimuth_deg, 0.0);
@@ -191,17 +234,23 @@ pub fn stage(scene: Scene, bounds: &Bounds, view: View) -> Stage {
     match scene {
         Scene::Studio => Stage {
             floor: floor(Vec3::new(0.80, 0.80, 0.81), 0.9),
-            background: Vec3::new(0.78, 0.78, 0.79),
+            backdrop: Some(STUDIO_BACKDROP),
             lights: vec![
                 softbox(c, from(-45.0, 50.0), d, r * 5.0, r * 5.0, 5.5),
                 softbox(c, from(70.0, 20.0), d, r * 6.0, r * 6.0, 1.4),
                 softbox(c, from(165.0, 35.0), d, r * 4.0, r * 2.0, 4.0),
-                Light::Environment { kind: Surroundings::Studio, strength: 0.25, facing },
+                Light::Environment { kind: Surroundings::Studio, strength: STUDIO_SURROUNDINGS, facing },
             ],
         },
         Scene::Clay => Stage {
             floor: floor(Vec3::splat(0.62), 1.0),
-            background: Vec3::splat(0.60),
+            backdrop: Some(Backdrop {
+                top: Vec3::splat(0.28),
+                floor: Vec3::splat(0.70),
+                reach: 0.58,
+                floor_thins: 1.5,
+                floor_gone: 6.0,
+            }),
             lights: vec![
                 softbox(c, from(-40.0, 55.0), d, r * 7.0, r * 7.0, 3.6),
                 softbox(c, from(80.0, 15.0), d, r * 7.0, r * 7.0, 0.6),
@@ -210,7 +259,13 @@ pub fn stage(scene: Scene, bounds: &Bounds, view: View) -> Stage {
         },
         Scene::Dark => Stage {
             floor: floor(Vec3::new(0.03, 0.03, 0.035), 0.6),
-            background: Vec3::new(0.010, 0.010, 0.012),
+            backdrop: Some(Backdrop {
+                top: Vec3::new(0.010, 0.010, 0.012),
+                floor: Vec3::new(0.010, 0.010, 0.012),
+                reach: 1.0,
+                floor_thins: 3.0,
+                floor_gone: 7.5,
+            }),
             lights: vec![
                 softbox(c, from(-125.0, 32.0), r * 4.0, r * 0.5, r * 4.0, 40.0),
                 softbox(c, from(140.0, 32.0), r * 4.0, r * 0.5, r * 4.0, 40.0),
@@ -220,7 +275,7 @@ pub fn stage(scene: Scene, bounds: &Bounds, view: View) -> Stage {
         },
         Scene::Outdoor => Stage {
             floor: floor(Vec3::new(0.58, 0.55, 0.50), 0.95),
-            background: Vec3::ZERO,
+            backdrop: None,
             lights: vec![Light::SunSky { towards_sun: from(-60.0, 45.0), turbidity: 4.0, intensity: 0.045 }],
         },
     }
@@ -325,6 +380,11 @@ pub fn environment(kind: Surroundings) -> (usize, usize, Vec<f32>) {
                         3.0
                     } else if elevation > 0.0 {
                         0.30 + 0.40 * elevation.to_radians().sin()
+                    } else if elevation > -PAST_THE_FLOOR_DEG {
+                        // The camera sees the backdrop there; a steel or clear part must too,
+                        // or its walls went black where the floor had been.
+                        let tone = STUDIO_BACKDROP.top.lerp(STUDIO_BACKDROP.floor, -elevation / PAST_THE_FLOOR_DEG);
+                        tone.x / STUDIO_SURROUNDINGS
                     } else {
                         0.12
                     }
@@ -444,6 +504,45 @@ mod tests {
         let twenty_up = h / 2 + h * 20 / 180;
         assert_eq!(at(twenty_up, 0), 2.6, "behind the part, opposite the camera, is the scrim");
         assert!(at(twenty_up, w / 2) < 1.0, "behind the camera is not");
+    }
+
+    /// A floor that runs to the horizon meets the backdrop there in a line, which a
+    /// camera under about 9° has in frame.
+    #[test]
+    fn no_horizon_is_drawn_behind_the_part() {
+        const ROWS: usize = 1000;
+        let b = bounds();
+        for scene in [Scene::Studio, Scene::Clay, Scene::Dark] {
+            let backdrop = stage(scene, &b, View::default()).backdrop.expect("a sweep behind the part");
+            assert_eq!(backdrop.floor_opacity(1.0), 1.0, "{scene:?}: the floor is whole under the part");
+            for elevation_deg in [crate::MIN_ELEVATION_DEG, 9.0, 22.0] {
+                let cam = camera(View { elevation_deg, ..View::default() }, &b, 1.6);
+                let height = cam.position.z - b.lo.z;
+                let level = glam::Vec2::new(b.centre().x - cam.position.x, b.centre().y - cam.position.y).length();
+                let half = (cam.fovy_deg.to_radians() / 2.0).tan();
+                // Down the middle of the frame: how much floor a row shows, and the backdrop behind it.
+                let row = |y: usize| {
+                    let down_frame = (y as f32 + 0.5) / ROWS as f32;
+                    let below = elevation_deg.to_radians() - ((1.0 - 2.0 * down_frame) * half).atan();
+                    let radii = if below > 0.0 { (height / below.tan() - level).abs() / b.radius() } else { f32::INFINITY };
+                    (backdrop.floor_opacity(radii), backdrop.tone(down_frame))
+                };
+                for y in 1..ROWS {
+                    let ((floor, tone), (floor_above, tone_above)) = (row(y), row(y - 1));
+                    assert!((floor - floor_above).abs() < 0.1, "{scene:?} from {elevation_deg}°: the floor ends in a line at row {y}");
+                    assert!((tone - tone_above).abs().max_element() < 0.005, "{scene:?}: the backdrop has a line at row {y}");
+                }
+            }
+        }
+        assert!(stage(Scene::Outdoor, &b, View::default()).backdrop.is_none(), "outdoors the horizon is real");
+    }
+
+    #[test]
+    fn a_mirror_sees_the_sweep_where_the_floor_has_thinned_away() {
+        let (w, h, t) = environment(Surroundings::Studio);
+        let seen = |below_deg: usize| t[3 * ((h / 2 - 1 - h * below_deg / 180) * w)] * STUDIO_SURROUNDINGS;
+        assert!((seen(0) - STUDIO_BACKDROP.top.x).abs() < 0.03);
+        assert!((seen(18) - STUDIO_BACKDROP.floor.x).abs() < 0.06);
     }
 
     #[test]
