@@ -1,8 +1,9 @@
 {
   "name": "pipe-run",
   "script": "eval/scripts/pipe-run.js",
-  "why": "The polyline sweep, against a closed form: three runs totalling 130 mm at r = 5, less the quarter Steinmetz solid each right-angle joint shares, plus the quarter ball neither run covers — 10138.64 mm3. The mesh reads about 0.1% under it, which is the tessellation under-reading curved surfaces. A sweep along a spline has no path type yet and is not offered; this one is a union of exact primitives, and the number is what says the joints neither double-count nor leave a gap.",
+  "why": "The polyline sweep, against a closed form: three runs totalling 130 mm at r = 5, less the quarter Steinmetz solid each right-angle joint shares, plus the quarter ball neither run covers — 10138.64 mm3. The mesh reads about 0.1% under it, which is the tessellation under-reading curved surfaces. A sweep along a spline has no path type yet and is not offered; this one is a union of exact primitives, and the number is what says the joints neither double-count nor leave a gap. It has no opening, held here because a run's seam ends inside the ball at a joint, which was once read as a 5 x 10 mm hole.",
   "brep": {
+    "openings": [],
     "size": [
       65.0,
       50.0,

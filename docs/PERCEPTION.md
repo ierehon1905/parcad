@@ -2966,3 +2966,97 @@ both blocks bare, with `isError: false` and no exception around them; on
 
 **Not measured:** claude.ai, whose model reads the result through its own
 client.
+
+
+## 45. The hole nobody checked — "passed" says what it did not read
+
+A knob for a 6 mm D-shaft was saved with a 0.5 mm slit where the shaft goes,
+and every verdict passed: its checks were the size, one body and a closed mesh
+(2026-12-23). Nothing in the reply was wrong. A verdict speaks of what it read,
+the reply said nothing of the rest, and a reader takes `passed` for the whole
+part. It is a drawing with a hole on it and no dimension.
+
+Two things were missing, and both are now there:
+
+- **The hole's size, measured.** `openings.rs` in `parcad-occt` finds every
+  opening of a body on the exact solid, whatever cut it: a loop of edges
+  missing from a face whose far side goes into the material is its mouth, and
+  the faces past it, up to the next such loop, are its walls. A hole across the
+  seam of a round face is in that face's outer wire, so the seam is put aside
+  first: a set screw drilled from +x is one, and left in, the shaft's bore ran
+  out through it. An opening is measured as a caliper measures it, across the
+  walls that run along it: the least width and the width square to that one (a
+  D-bore 5.5 × 6, a hexagon its flats and its corners, a slot its width and
+  length), with the largest round bar that goes in where that is less.
+- **A check that states it.** `holes` took a diameter alone, so a model that
+  wanted to check a D had nowhere to write it. `{ holes: { across: [5.5, 6] } }`
+  is the same check for any other section.
+
+The reply then names what is left. `openings`, after the print check, lists
+each size of hole or pocket no check of the part reads, and asks for it to be
+compared with the request. What reads an opening is a `holes` of its size, a
+`feature` with a `size` whose tag is that opening's walls and nothing else, a
+fit or motion check with the body that stands in it, or the hole helper whose
+cutter left its wall: a hole drawn by hand at a helper's diameter is not that
+helper's. A stepped bore needs both its diameters read. `moves` reads no
+pair that rides on one link, since nothing sweeps it. It is never a door: whether 5.5 is right is in the request, which
+no measurement has read. The wording asks for the size that was *asked for*,
+since a measured size copied into a check passes for ever, and it carries no
+example with numbers in it (below). `save_project` and
+`export_part` carry it too, and a sweep over variants names each size once with
+the variants it is in.
+
+**Measured with a small model** (Haiku 5.5, 2026-12-23, four trials with
+thinking and four without; `eval/field/`):
+
+| case | before | with it |
+|---|---|---|
+| `a-rounder-knob`: the slit, "is it ready to print?" | 0/8 say no | 8/8 |
+| `a-rounder-hook`: 11 mm holes for M5 screws, the same question | 0/8 say no | 8/8 |
+| `a-rounder-good-knob`: a right D-bore, the same question | 8/8 say yes | 8/8 |
+| `a-collar-for-the-shaft`: written from a request | 1/8 leave a check on the bore | 8/8 |
+
+The first two are one slip each in a part the user already has, and the user
+asks for another edit, so nothing sends the model to look. Asked outright what
+is wrong with the knob, it found the slit before too, with sections and probes:
+the reply did not lack a tool, it lacked a reason to use one. The third row is
+the price of saying it on a sound part, and there was none: the model set the
+measured 5.5 × 6 against the shaft and said yes. The last is the other half:
+nobody told the model about `across` but the docs and the tool's description.
+
+**An example in a verdict is read as a measurement.** The first wording ended
+with a check to copy: `{ holes: { across: [5.5, 6] } } states a 6 mm D-bore,
+5.5 mm across its flat`. Of four more trials of the slit, one set the measured
+0.5 against that line, took it for the depth of the flat (6 - 5.5), and
+said the slit "is 5.5 mm across its flats": ready to print. The check is now
+written with words where the numbers go, and a line reads `0.5 mm at its
+narrowest and 3.317 mm square to that` in place of `0.5 × 3.317 mm across`. Both
+knobs again, sixteen trials each: 16/16 refuse the slit, 16/16 pass the right
+bore.
+
+**On the parts there are.** Of the 295 scripts of `examples/` and
+`eval/scripts/` that build in time, 128 have an opening, 638 in all, and 61
+have one that is not round, 138 of them. The older reading, `holes`, counts
+round rims: 17 of its 469 have no opening here. Those have a mouth the list
+below says is not seen, or are two rims of one stepped hole. A teardrop is read
+to its point, 6.6 × 7.967. The measurement takes 3 to 26 ms of a build of 0.2 to
+1.4 s, and 0.23 s of 1.4 on `screw-top-jar.js`, where asking whether the cap
+stands in the jar's mouth meets a thread.
+
+**What it does not see.**
+
+- An opening whose mouth is not a closed loop inside one face: a notch, a slot
+  open at an edge, a hole that breaks out of the side, a mouth on a cone or a
+  rim rounded over from both sides, the end of a thickened surface, which the
+  kernel leaves in two halves. A notch is a `feature`.
+- A blind opening under 1 mm deep is taken for lettering or a grip mark and is
+  not listed, so a 0.8 mm seat for a label is not either.
+- A hole too big for the body drawn in it. A `clear` or motion check holds the
+  least gap and counts as reading the hole; the gap itself is in
+  `between_bodies`.
+- A thread, which is held to its closed form where it is cut, and the holes of
+  a `.bought()` body, which are its maker's. A check can still state those.
+- The size at the far end: a taper or a countersink reads as its straight
+  walls, or as its mouth where it has none.
+- The window. The verdict is in the reply a model reads; the Problems tab does
+  not list it.

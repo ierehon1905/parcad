@@ -8,15 +8,18 @@
 //! must be the same in every one is, and, for an edit, what it moved in each
 //! from the saved part. A variant not judged is named as that, never passed.
 
+mod kept;
+mod said;
+
 use crate::script::Script;
 #[cfg(test)]
 use crate::script;
 use crate::service::{self, Door, Evaluated, MeshFor, Passed, Resolved};
+use kept::{held, judged_key, Kept};
 use parcad_core::graph::Doc;
 use parcad_evaluation::variants::{quoted, shapes, BodyShape, Declared, Difference, SameInEvery, Told, UNMOVED_MM};
-use parcad_evaluation::Verdicts;
+use parcad_evaluation::SizedHole;
 use serde_json::{json, Map, Value};
-use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -111,47 +114,15 @@ fn body_keys(doc: &Doc) -> Vec<(String, String)> {
     doc.body_keys().unwrap_or_default().into_iter().map(|(name, key)| (name, service::script_sha256(&key))).collect()
 }
 
-/// What is kept between calls, by a part's graph, newest first. Every account
-/// on a host shares it, so it is bounded by what it weighs as well as by count:
-/// a large assembly's faces are a megabyte a variant.
-struct Kept<T>(VecDeque<(String, Arc<T>, usize)>);
-
-const KEPT: usize = 128;
-const KEPT_BYTES: usize = 64 << 20;
-
-impl<T> Kept<T> {
-    fn get(&mut self, key: &str) -> Option<Arc<T>> {
-        let at = self.0.iter().position(|(k, _, _)| k == key)?;
-        let found = self.0.remove(at)?;
-        let value = found.1.clone();
-        self.0.push_front(found);
-        Some(value)
-    }
-
-    /// The newest stays whatever it weighs: the call that made it reads it next.
-    fn put(&mut self, key: String, value: Arc<T>, bytes: usize) {
-        self.0.retain(|(k, _, _)| *k != key);
-        self.0.push_front((key, value, bytes));
-        self.0.truncate(KEPT);
-        while self.0.len() > 1 && self.0.iter().map(|(_, _, bytes)| bytes).sum::<usize>() > KEPT_BYTES {
-            self.0.pop_back();
-        }
-    }
-}
-
 /// Every variant judged lately. A build keeps its own verdicts, but eight
 /// builds are kept and a part may be made in more; a sweep that ran out of
 /// time has to find what it finished still here.
-static JUDGED: LazyLock<Mutex<Kept<Judged>>> = LazyLock::new(|| Mutex::new(Kept(VecDeque::new())));
+static JUDGED: LazyLock<Mutex<Kept<Judged>>> = LazyLock::new(|| Mutex::new(Kept::default()));
 /// Every variant built lately to be compared and not judged, for the same reason.
-static DRAWN: LazyLock<Mutex<Kept<Vec<BodyShape>>>> = LazyLock::new(|| Mutex::new(Kept(VecDeque::new())));
+static DRAWN: LazyLock<Mutex<Kept<Vec<BodyShape>>>> = LazyLock::new(|| Mutex::new(Kept::default()));
 /// How far a variant got that had a whole call of this host's and did not
 /// finish, so the next call judges the others before it tries that one again.
-static STUCK: LazyLock<Mutex<Kept<String>>> = LazyLock::new(|| Mutex::new(Kept(VecDeque::new())));
-
-fn held<T>(kept: &Mutex<Kept<T>>) -> std::sync::MutexGuard<'_, Kept<T>> {
-    kept.lock().unwrap_or_else(|e| e.into_inner())
-}
+static STUCK: LazyLock<Mutex<Kept<String>>> = LazyLock::new(|| Mutex::new(Kept::default()));
 
 fn known(key: &str) -> Option<Arc<Judged>> {
     held(&JUDGED).get(key)
@@ -165,7 +136,8 @@ fn keep(key: String, judged: Arc<Judged>) {
 
 /// The bodies `doc` builds, every face and edge of them, and nothing measured beyond that.
 fn drawn(key: &str, doc: &Doc, bodies: &[(String, String)], budget: Duration) -> Result<Arc<Vec<BodyShape>>, String> {
-    if let Some(judged) = known(key) {
+    // Whatever its verdicts were read with, the shapes are the graph's.
+    if let Some(judged) = held(&JUDGED).find(|judged| judged.starts_with(key)) {
         return Ok(Arc::new(judged.shapes.iter().cloned().map(BodyShape::without_totals).collect()));
     }
     if let Some(shapes) = held(&DRAWN).get(key) {
@@ -202,6 +174,8 @@ struct Ready {
     script: Script,
     doc: Doc,
     key: String,
+    /// The key its verdicts are kept under.
+    judged: String,
     bodies: Vec<(String, String)>,
 }
 
@@ -209,21 +183,22 @@ fn ready(source: &Resolved, variant: Option<&str>, backstop: Duration) -> Result
     let script = source.build_variant(variant, backstop)?;
     let doc = service::parse_graph(script.graph.clone())?;
     let graph = serde_json::to_string(&doc).map_err(|e| format!("encoding the graph: {e}"))?;
-    Ok(Ready { key: crate::tenant::key(&graph), bodies: body_keys(&doc), script, doc })
+    let key = crate::tenant::key(&graph);
+    Ok(Ready { judged: judged_key(&key, &script.holes), key, bodies: body_keys(&doc), script, doc })
 }
 
 /// Keep a finished evaluation made outside a sweep, so one finds it judged.
-pub fn remember(doc: &Doc, evaluated: &Evaluated) {
+pub fn remember(doc: &Doc, sized: &[SizedHole], evaluated: &Evaluated) {
     if !evaluated.measuring.is_empty() {
         return;
     }
     if let Ok(graph) = serde_json::to_string(doc) {
-        keep(crate::tenant::key(&graph), Arc::new(Judged::of(evaluated, &body_keys(doc))));
+        keep(judged_key(&crate::tenant::key(&graph), sized), Arc::new(Judged::of(evaluated, &body_keys(doc))));
     }
 }
 
 fn judge(ready: &Ready, budget: Duration) -> Standing {
-    if let Some(judged) = known(&ready.key) {
+    if let Some(judged) = known(&ready.judged) {
         return Standing::Judged(judged);
     }
     let stuck = |how_far: String| {
@@ -232,9 +207,10 @@ fn judge(ready: &Ready, budget: Duration) -> Standing {
     };
     let all_there_is = service::all_a_call_has(budget);
     match service::evaluate_naming(&ready.doc, Some(budget), &[], MeshFor::Overview) {
-        Ok(evaluated) if evaluated.measuring.is_empty() => {
+        Ok(mut evaluated) if evaluated.measuring.is_empty() => {
+            service::read_sized_holes(&mut evaluated, &ready.doc, &ready.script.holes);
             let judged = Arc::new(Judged::of(&evaluated, &ready.bodies));
-            keep(ready.key.clone(), judged.clone());
+            keep(ready.judged.clone(), judged.clone());
             Standing::Judged(judged)
         }
         Ok(evaluated) if all_there_is && evaluated.measuring.iter().any(|pending| pending.needs_more_than_s.is_some()) => stuck(how_far(&evaluated.measuring, true)),
@@ -388,7 +364,7 @@ fn rows_of(source: &Resolved, declared: &Declared, names: &[String], within: Wit
 /// finish goes last, or no other would ever be reached.
 fn judge_rows(rows: &mut [Row], within: Within) {
     for row in rows.iter_mut() {
-        if let Some(judged) = row.ready.as_ref().and_then(|ready| known(&ready.key)) {
+        if let Some(judged) = row.ready.as_ref().and_then(|ready| known(&ready.judged)) {
             row.standing = Standing::Judged(judged);
         }
     }
@@ -704,6 +680,10 @@ impl Sweep {
         let mut report = Map::new();
         report.insert("verdict".into(), json!(verdict));
         report.insert("judged".into(), json!(format!("{judged} of {}", self.rows.len())));
+        let openings = said::openings(&self.rows);
+        if !openings.is_empty() {
+            report.insert("openings_no_check_reads".into(), json!(openings));
+        }
         if !failed.is_empty() {
             report.insert("failed".into(), json!(failed));
         }
@@ -761,7 +741,7 @@ impl Sweep {
             }
             Standing::Judged(judged) => {
                 out.insert("verdict".into(), json!(judged.verdict()));
-                verdict_lines(&judged.door.verdicts, &mut out);
+                said::verdict_lines(&judged.door.verdicts, &mut out);
                 out.insert("bodies".into(), json!(judged.bodies));
                 out.insert("size".into(), json!(judged.size));
                 if let Some(volume) = judged.volume_mm3 {
@@ -782,26 +762,6 @@ const NAMED_AT_THE_DOOR: usize = 8;
 /// A few names spelled out in a sentence; more than that, how many.
 fn named_or_counted(names: &[&str]) -> String {
     if names.len() <= 6 { quoted(names) } else { format!("{} variants", names.len()) }
-}
-
-fn verdict_lines(verdicts: &Verdicts, out: &mut Map<String, Value>) {
-    if let Some(checks) = &verdicts.checks {
-        let failed = checks.failed.len();
-        out.insert("checks".into(), json!(if failed == 0 { format!("{} passed", checks.passed) } else { format!("{failed} failed, {} passed", checks.passed) }));
-    }
-    let checks = verdicts.checks.iter().flat_map(|checks| checks.failed.iter().map(|failed| failed.sentence()));
-    let print = verdicts.print_check.iter().flat_map(|print| print.failed.iter().map(|failed| failed.what.clone()));
-    let failing: Vec<String> = checks.chain(print).collect();
-    if !failing.is_empty() {
-        out.insert("failing".into(), json!(failing));
-    }
-    if let Some(brief) = verdicts.brief.as_ref().filter(|brief| brief.failing()) {
-        out.insert("brief".into(), json!(brief.verdict));
-    }
-    if let Some(print) = &verdicts.print_check {
-        let count = print.flagged.len() + print.unlisted;
-        out.insert("print_check".into(), json!(if print.verdict == "flagged" { format!("flagged, {count} {}", if count == 1 { "place" } else { "places" }) } else { print.verdict.to_string() }));
-    }
 }
 
 fn differs(told: &Told) -> Value {
@@ -1233,7 +1193,7 @@ mod tests {
                 held(&STUCK).put(ready.key.clone(), Arc::new(how_far(&[stopped], true)), 0);
             } else {
                 let door = Door { verdicts: Default::default(), measuring: Vec::new() };
-                keep(ready.key.clone(), Arc::new(Judged { door, shapes: Vec::new(), bodies: 4, size: [84.1, 40.0, 22.2], volume_mm3: None }));
+                keep(ready.judged.clone(), Arc::new(Judged { door, shapes: Vec::new(), bodies: 4, size: [84.1, 40.0, 22.2], volume_mm3: None }));
             }
         }
         judge_rows(&mut rows, within);
@@ -1250,17 +1210,6 @@ mod tests {
         assert_eq!(passed.allow_failing.as_deref(), Some("it turned freely on the last print"));
         assert!(passed.not_measured[0].starts_with("variant \"open\": 3 of 40 motion pairs swept"), "{passed:?}");
         assert!(swept.lines()[1].starts_with("open: not measured, 3 of 40"), "{:?}", swept.lines());
-    }
-
-    #[test]
-    fn what_is_kept_is_bounded_by_weight_and_the_newest_stays() {
-        let mut kept = Kept(VecDeque::new());
-        for i in 0..4 {
-            kept.put(format!("part {i}"), Arc::new(i), KEPT_BYTES / 3);
-        }
-        assert!(kept.get("part 0").is_none() && kept.get("part 1").is_some() && kept.get("part 3").is_some());
-        kept.put("a very large one".into(), Arc::new(9), KEPT_BYTES * 2);
-        assert_eq!((kept.0.len(), kept.get("a very large one").map(|v| *v)), (1, Some(9)));
     }
 
     #[test]

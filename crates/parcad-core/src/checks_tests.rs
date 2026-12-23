@@ -77,6 +77,14 @@ fn a_request_reads_as_size_holes_and_a_feature() {
     assert!(radius.to_string().contains("unknown field `radius`"), "{radius}");
     assert_eq!(meant("hole"), Some("holes"));
 
+    let d_bore = read(serde_json::json!({ "holes": { "across": [5.5, 6], "through": true } }));
+    d_bore.validate(1, &[], &[], None).unwrap();
+    assert_eq!(d_bore.sentence(), "holes 5.5×6 across through along z");
+    let refused = |holes: serde_json::Value| read(serde_json::json!({ "holes": holes })).validate(1, &[], &[], None).unwrap_err();
+    assert!(refused(serde_json::json!({ "diameter": 6, "across": [5.5, 6] })).contains("one check for each size"));
+    assert!(refused(serde_json::json!({ "across": [5.5, 0] })).contains("two positive widths"));
+    assert!(refused(serde_json::json!({ "count": 2 })).contains("holes says no size; write diameter: 6"));
+
     let notch = read(serde_json::json!({ "feature": { "tag": "notch", "size": [10, 8, 6], "center": [0, 21, 0] } }));
     notch.validate(1, &[], &["notch"], None).unwrap();
     assert_eq!(notch.sentence(), "feature notch size 10×8×6 center (0, 21, 0)");
@@ -241,4 +249,28 @@ fn a_mechanism_check_reads_its_pairs_and_refuses_what_it_cannot_prove() {
     assert_eq!(meant("drives"), Some("pushes"));
     assert_eq!(meant("contacts"), Some("pushes"));
     assert_eq!(meant("tolerance"), Some("within"));
+}
+
+/// A check reads a pair it names, a motion the bodies it is swept against,
+/// and `moves: "all"` every pair.
+#[test]
+fn a_check_says_which_pairs_it_reads() {
+    let check = |v: serde_json::Value| serde_json::from_value::<Check>(v).unwrap();
+    let bodies = ["knob", "shaft", "case"];
+    let mechanism: crate::mechanism::Mechanism = serde_json::from_value(serde_json::json!({ "joints": [
+        { "body": "knob", "turns": { "about": "z", "at": [0, 0, 0] }, "knots": [[0, 0], [1, 90]] }, { "body": "shaft", "on": "knob" }
+    ] }))
+    .unwrap();
+    let linkage = mechanism.resolve().unwrap();
+    let reads = |check: &Check, a: &str, b: &str| check.reads_pair(a, b, &bodies, Some(&linkage), std::slice::from_ref(check));
+    let touching = check(serde_json::json!({ "touching": ["shaft", "knob"] }));
+    assert!(reads(&touching, "knob", "shaft"));
+    assert!(!reads(&touching, "knob", "case"));
+    let turns = check(serde_json::json!({ "turns": { "body": "knob", "about": "z", "degrees": [0, 90] }, "clearOf": ["case"] }));
+    assert!(reads(&turns, "case", "knob"));
+    assert!(!reads(&turns, "knob", "shaft"));
+    let moves = check(serde_json::json!({ "moves": "all" }));
+    assert!(reads(&moves, "shaft", "case"));
+    assert!(!reads(&moves, "knob", "shaft"), "they ride on one link, so no sweep reads them");
+    assert!(!reads(&check(serde_json::json!({ "bodies": 3 })), "shaft", "case"));
 }

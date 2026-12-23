@@ -319,6 +319,13 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     uses: (n) => n.op === "shell" && n.open !== undefined,
   },
   {
+    feature: "hole-sections",
+    after: "0.0.75",
+    what: "a check of a hole that is not round (holes: { across })",
+    uses: () => false,
+    doc: (doc) => (doc.checks ?? []).some((c) => c.holes?.across !== undefined),
+  },
+  {
     feature: "frame-ref",
     after: "0.0.65",
     what: "kernel-resolved frames and placements (post-boolean .face(), .faces(...).frame(), .in(), .mate(), symbolic .anchor())",

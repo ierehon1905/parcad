@@ -382,7 +382,7 @@ fn ups(doc: &Doc) -> HashMap<&str, V3> {
 }
 
 /// Faces made first by one of `nodes` that a cut took from its tool side.
-fn walls_of(doc: &Doc, faces: &[FaceSummary], nodes: &[NodeId]) -> BTreeSet<usize> {
+pub(crate) fn walls_of(doc: &Doc, faces: &[FaceSummary], nodes: &[NodeId]) -> BTreeSet<usize> {
     if nodes.is_empty() {
         return BTreeSet::new();
     }

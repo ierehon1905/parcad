@@ -7,14 +7,14 @@
 //! first in the reply, and a failure carries the measurement and where it was
 //! taken: what the author asked and what the kernel found, in one place.
 
-use crate::{round_mm, round_point, BodyFit, EvaluationSnapshot};
+use crate::{openings, round_mm, round_point, BodyFit, EvaluationSnapshot};
 use parcad_core::checks::{dimensions, Check, CheckKind, Motion as CheckMotion, MATCH_MM};
 use parcad_core::graph::Doc;
 use parcad_core::mechanism::{JointKind, Linkage};
 use parcad_core::view::Axis;
 use parcad_occt::protocol::{
     HoleMeasure, MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionMeasure, MotionReading, MotionSpec,
-    MotionsLeft, ThicknessResult, ThicknessSample, ThinKind,
+    MotionsLeft, OpeningMeasure, ThicknessResult, ThicknessSample, ThinKind,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -386,7 +386,7 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
             }
             CheckKind::Wall => judge_wall(check, wall)?,
             CheckKind::Size => judge_size(check, snapshot),
-            CheckKind::Holes => judge_holes(check, &found_holes),
+            CheckKind::Holes => judge_holes(check, &found_holes, &snapshot.openings),
             CheckKind::Feature => judge_feature(check, snapshot),
             CheckKind::StandsOn => {
                 let least = check.stands_on.as_ref().expect("standsOn").at_least;
@@ -684,25 +684,41 @@ fn judge_size(check: &Check, snapshot: &EvaluationSnapshot) -> Option<FailedChec
 /// A failure lists at most this many holes; a plate of 200 is not a reply.
 const MAX_HOLES_LISTED: usize = 16;
 
-/// The holes of the check's diameter along its axis: how many, whether each
-/// goes through, and whether one stands at every place it names. A failure
-/// lists every hole the part has, so a Ø12 read for a Ø6 is in front of the
-/// reader rather than a count of zero.
-fn judge_holes(check: &Check, found: &[HoleMeasure]) -> Option<FailedCheck> {
+/// One hole a check counts, round or not.
+struct Counted {
+    center: [f64; 3],
+    through: Option<bool>,
+}
+
+/// The holes of the check's size along its axis: how many, whether each goes
+/// through, and whether one stands at every place it names. A failure lists
+/// every hole the part has, so a Ø12 read for a Ø6, or a slit read for a
+/// D-bore, is in front of the reader rather than a count of zero.
+fn judge_holes(check: &Check, found: &[HoleMeasure], openings: &[OpeningMeasure]) -> Option<FailedCheck> {
     let want = check.holes.as_ref().expect("holes");
     let axis = want.axis();
-    let matching: Vec<&HoleMeasure> =
-        found.iter().filter(|h| runs_along(h, axis) && (h.diameter_mm - want.diameter).abs() <= MATCH_MM).collect();
+    let matching: Vec<Counted> = match want.diameter {
+        Some(d) => found
+            .iter()
+            .filter(|h| runs_along(h, axis) && (h.diameter_mm - d).abs() <= MATCH_MM)
+            .map(|h| Counted { center: h.center, through: h.through })
+            .collect(),
+        None => openings
+            .iter()
+            .filter(|o| openings::runs_along(o.axis, axis) && openings::is_across(want, o))
+            .map(|o| Counted { center: o.center, through: Some(o.through) })
+            .collect(),
+    };
+    let holes = |n: usize| {
+        let noun = if n == 1 { "hole" } else { "holes" };
+        if want.across.is_some() { format!("{noun} {}", want.size()) } else { format!("{} {noun}", want.size()) }
+    };
     let mut wrong = Vec::new();
     match want.wanted() {
-        Some(n) if matching.len() != n => wrong.push(format!(
-            "{} Ø{} hole{} along {}, not {n}",
-            matching.len(),
-            want.diameter,
-            if matching.len() == 1 { "" } else { "s" },
-            axis.name()
-        )),
-        None if matching.is_empty() => wrong.push(format!("no Ø{} hole along {}", want.diameter, axis.name())),
+        Some(n) if matching.len() != n => {
+            wrong.push(format!("{} {} along {}, not {n}", matching.len(), holes(matching.len()), axis.name()))
+        }
+        None if matching.is_empty() => wrong.push(format!("no {} along {}", holes(1), axis.name())),
         _ => {}
     }
     if let Some(through) = want.through {
@@ -717,46 +733,83 @@ fn judge_holes(check: &Check, found: &[HoleMeasure]) -> Option<FailedCheck> {
         }
     }
     for [a, b] in &want.at {
-        let here = |h: &HoleMeasure| {
+        let here = |h: &Counted| {
             let [x, y] = axis.across(h.center);
             (x - a).hypot(y - b) <= MATCH_MM
         };
-        if !matching.iter().any(|h| here(h)) {
+        if !matching.iter().any(here) {
             wrong.push(format!("none at ({a}, {b})"));
         }
     }
     if wrong.is_empty() {
         return None;
     }
+    let not_round: Vec<&OpeningMeasure> = openings.iter().filter(|o| !o.round).collect();
+    if matching.is_empty() {
+        match want.diameter {
+            Some(_) if !not_round.is_empty() => wrong.push(
+                "a hole that is not round is checked by its two widths, the ones asked for: \
+                 { holes: { across: [least width, the width square to it] } }"
+                    .to_string(),
+            ),
+            None if want.across.is_some_and(|[a, b]| (a - b).abs() <= MATCH_MM) && not_round.len() < openings.len() => {
+                wrong.push("a round hole is checked as { holes: { diameter } }".to_string())
+            }
+            _ => {}
+        }
+    }
     let mut f = FailedCheck::of(check);
-    f.measured = Some(if found.is_empty() {
-        serde_json::json!("no round hole: none of the part's circular edges is the rim of one")
+    let round = found.iter().map(described);
+    let other = not_round.into_iter().map(described_opening);
+    let listed: Vec<serde_json::Value> = match want.diameter {
+        Some(_) => round.chain(other).take(MAX_HOLES_LISTED).collect(),
+        None => other.chain(round).take(MAX_HOLES_LISTED).collect(),
+    };
+    f.measured = Some(if listed.is_empty() {
+        serde_json::json!("no round hole: none of the part's circular edges is the rim of one, and it has no opening of another section")
     } else {
-        serde_json::Value::Array(found.iter().take(MAX_HOLES_LISTED).map(described).collect())
+        serde_json::Value::Array(listed)
     });
     f.mismatch = Some(wrong.join("; "));
     Some(f)
 }
 
-/// Whether a hole's unit axis is this one, either way along it.
-fn runs_along(h: &HoleMeasure, axis: Axis) -> bool {
-    h.axis[axis.index()].abs() >= 1.0 - 1e-6
+/// One opening that is not round, as [`described`] lists a round one.
+fn described_opening(o: &OpeningMeasure) -> serde_json::Value {
+    let mut out = serde_json::json!({ "across": o.across_mm.map(crate::round_mm) });
+    placed(&mut out, o.axis, o.center);
+    out["through"] = serde_json::json!(o.through);
+    out["length_mm"] = serde_json::json!(crate::round_mm(o.depth_mm));
+    if let Some(body) = &o.body {
+        out["body"] = serde_json::json!(body);
+    }
+    out
 }
 
-/// One hole as a failure lists it: where it stands across its axis when
-/// that is a model axis, its centre and direction otherwise.
-fn described(h: &HoleMeasure) -> serde_json::Value {
-    let mut out = serde_json::json!({ "diameter": crate::round_mm(h.diameter_mm) });
-    match Axis::ALL.into_iter().find(|axis| runs_along(h, *axis)) {
+/// Where a hole stands across its axis when that is a model axis, its centre
+/// and direction otherwise.
+fn placed(out: &mut serde_json::Value, along: [f64; 3], center: [f64; 3]) {
+    match Axis::ALL.into_iter().find(|axis| openings::runs_along(along, *axis)) {
         Some(axis) => {
             out["along"] = serde_json::json!(axis.name());
-            out["at"] = serde_json::json!(axis.across(h.center).map(crate::round_mm));
+            out["at"] = serde_json::json!(axis.across(center).map(crate::round_mm));
         }
         None => {
-            out["along"] = serde_json::json!(crate::round_dir(h.axis));
-            out["center"] = serde_json::json!(crate::round_point(h.center));
+            out["along"] = serde_json::json!(crate::round_dir(along));
+            out["center"] = serde_json::json!(crate::round_point(center));
         }
     }
+}
+
+/// Whether a hole's unit axis is this one, either way along it.
+fn runs_along(h: &HoleMeasure, axis: Axis) -> bool {
+    openings::runs_along(h.axis, axis)
+}
+
+/// One round hole as a failure lists it.
+fn described(h: &HoleMeasure) -> serde_json::Value {
+    let mut out = serde_json::json!({ "diameter": crate::round_mm(h.diameter_mm) });
+    placed(&mut out, h.axis, h.center);
     out["through"] = serde_json::json!(h.through);
     out["length_mm"] = serde_json::json!(crate::round_mm(h.length_mm));
     if let Some(body) = &h.body {

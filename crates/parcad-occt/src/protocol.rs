@@ -587,6 +587,38 @@ pub struct HoleMeasure {
     pub body: Option<String>,
 }
 
+/// One opening of the finished part, a hole or a pocket of any section, as
+/// `openings` reads it off the solid.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpeningMeasure {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// What a caliper reads across it, mm: the least width, then the width
+    /// square to that one. A D-bore is its flat to the far side and its
+    /// diameter, a slot its width and its length.
+    pub across_mm: [f64; 2],
+    /// The largest round bar that goes in, mm: less than the least width
+    /// where something stands in the way.
+    pub bar_mm: f64,
+    pub round: bool,
+    /// Unit, along the opening, its largest component positive.
+    pub axis: [f64; 3],
+    /// Midway along it: on the axis of the circle it is cut from, for a round
+    /// hole or a D-bore, and in the middle of its two widths for any other.
+    pub center: [f64; 3],
+    pub depth_mm: f64,
+    /// Open past both ends.
+    pub through: bool,
+    /// The tags every wall its widths are read from carries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Its walls, in the part's face numbers.
+    pub faces: Vec<u32>,
+    /// The bodies standing in it that a check names with its own body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holds: Vec<String>,
+}
+
 /// Which side of the boundary a point is on, from `BRepClass3d`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1349,6 +1381,10 @@ pub struct Success {
     /// bought bodies and surfaces left out. Empty is the common case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uneven_finish: Vec<UnevenFinish>,
+    /// Every opening of the author's own bodies: holes and pockets of any
+    /// section. Empty for a drawing, which measures nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<OpeningMeasure>,
     /// Pairs of alike holes or posts that stand unmirrored on a body whose
     /// others mirror; the same bodies as `uneven_finish`. Empty is the common case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -177,6 +177,7 @@ mod tests {
             overhang: Vec::new(),
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
+            openings: Vec::new(),
             unmirrored: Vec::new(),
             anchors: Vec::new(),
             anchors_unmeasured: 0,

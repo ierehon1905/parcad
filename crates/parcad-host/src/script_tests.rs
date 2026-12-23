@@ -132,6 +132,10 @@ fn every_graph_feature_is_stamped_and_read() {
             "frame-ref",
             "const p = box(40, 30, 10).cut(box(20, 14, 6).at(0, 0, 4).tag(\"pocket\")); return p.union(cylinder(3, 5).in(p.faces({ on: \"pocket\", facing: \"+z\" }).frame(), \"bottom\"));".to_owned(),
         ),
+        (
+            "hole-sections",
+            "return { plate: box(20, 20, 6).cut(box(5, 8, 10)), checks: [{ holes: { across: [5, 8] } }] };".to_owned(),
+        ),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

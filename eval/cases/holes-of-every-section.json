@@ -1,0 +1,77 @@
+{
+  "name": "holes-of-every-section",
+  "script": "eval/scripts/holes-of-every-section.js",
+  "why": "One hole of each section a request names by its widths, each a `holes: { across }` check in the request's own numbers: a 6 mm D-bore 5.5 across its flat, a hexagon 10 across flats and so 11.547 across corners, a 5 × 20 slot, a blind 8 mm square pocket, and a 10 mm bore with a keyway to 11.4. The D-bore and the keyed bore are placed by the axis of the circle they are cut from, the others by their middle. The D-bore asked for as `diameter: 6` fails and the failure names the check that reads it. `openings` then names what no check reads: the cross, whose least width is 6·√2 = 8.485 while the bar that goes in is Ø3·√2 = 4.243, and the Ø4.4 hole with no pin in it; the other Ø4.4 is read by the pin's clearance, and the 0.4 mm mark is too shallow to be a fit.",
+  "brep": {
+    "size": [
+      150.0,
+      40.0,
+      20.0
+    ],
+    "volume_mm3": 56322.877,
+    "area_mm2": 17450.097,
+    "triangles": 1356,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 12.526,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 49,
+    "edges": 258,
+    "curves": 126,
+    "tangent_curves": 4,
+    "requires": [
+      "part-checks",
+      "request-checks",
+      "hole-sections"
+    ],
+    "openings": [
+      "8.485 mm at its narrowest and 8.485 mm square to that, not round, narrowed inside to a Ø4.243 bar, through, along z at (26, 0) in plate",
+      "Ø4.4, through, along z at (58, 0) in plate"
+    ],
+    "named_bodies": {
+      "pin": {
+        "size": [
+          3.995,
+          3.998,
+          20.0
+        ],
+        "volume_mm3": 251.327,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plate": {
+        "size": [
+          150.0,
+          40.0,
+          10.0
+        ],
+        "volume_mm3": 56071.55,
+        "faces": 46,
+        "edges": 252,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "plate/pin": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    },
+    "checks": {
+      "passed": 6,
+      "failed": [
+        {
+          "check": "holes Ø6 along z",
+          "mismatch": "no Ø6 hole along z; a hole that is not round is checked by its two widths, the ones asked for: { holes: { across: [least width, the width square to it] } }"
+        }
+      ]
+    }
+  }
+}

@@ -78,6 +78,10 @@ name = "edge_continuity"
 required-features = ["kernel"]
 
 [[example]]
+name = "openings"
+required-features = ["kernel"]
+
+[[example]]
 name = "warm_edits"
 required-features = ["kernel"]
 

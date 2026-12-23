@@ -28,6 +28,8 @@ pub mod host;
 pub mod mirror;
 #[cfg(feature = "kernel")]
 pub mod motion;
+#[cfg(feature = "kernel")]
+pub mod openings;
 pub mod packet;
 #[cfg(feature = "kernel")]
 pub mod perceive;

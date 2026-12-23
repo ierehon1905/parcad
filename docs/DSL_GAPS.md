@@ -599,6 +599,11 @@ a D-bore outline is, rather than "a full circle". At minimum the refusal should
 distinguish "no edges matched because nothing was circular" from "no edges
 matched at all".
 
+**Half done (2026-12-23):** a hole of any section can be *checked*, with
+`{ holes: { across: [5.5, 6] } }`, and is measured in every reply where no
+check reads it (docs/PERCEPTION.md §45). Those holes are found by exactly the
+inner boundaries this section asks for. The selector still wants a full circle.
+
 ## 7. Small things
 
 - **`repeat()` takes points, not shapes.** Placing two *different* shapes at a

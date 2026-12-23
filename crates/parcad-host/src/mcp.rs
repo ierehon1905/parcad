@@ -187,9 +187,9 @@ fn without_number_formats(schema: &rmcp::model::JsonObject) -> rmcp::model::Json
 /// docs/WRITING_FOR_MODELS.md, rule 11.
 pub const TOOL_DESCRIPTION_LIMIT_CHARS: usize = 4_000;
 pub const INPUT_SCHEMA_BUDGET_CHARS: usize = 4_000;
-pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_300;
+pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_600;
 pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 57_000;
-pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 93_200;
+pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 94_000;
 
 /// An output schema less its descriptions and titles. No client shows an
 /// output schema to its model — Claude Code, Codex and opencode send the
@@ -1270,7 +1270,7 @@ impl Parcad {
     #[tool(
         name = "evaluate_part",
         annotations(title = "Build and measure a part", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Build a part from a parcad DSL script, or a saved `project` without sending it, and report what the kernel built. Before modelling, write the request's numbers as checks: [...] in the script (read_docs dsl `Check`): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, { feature: { tag: \"notch\", center: [0, 21, 0] } }; a hinge or drawer in motion: { turns: { body, about, at, degrees }, clearOf, atLeast }. The reply opens with the verdicts: those `checks` (read `checks.verdict` first), `brief` (what the part is for, judged on the build: write `brief({ envelope: [x, y, z] })` in the first build), and `print_check` — loose pieces, thin walls (`failed` under 0.3 mm, which export_part and save_project refuse without `allow_failing`), cuts into another feature, overhang; and `form` on a part with every outside edge sharp: finish it or tell the user. Then size, volume, area, faces, edges, `bodies` (free-standing pieces: one for a part), `voids`, `stands_on`, `tags`, `tag_extents`, and `anchors`: each frame `.anchor(name, frame)` names, `off_surface_mm` 0 on its body, `z_points` out of it.\n\nRead `tag_extents` before any picture: it is the only number that says whether a feature is where you meant it, since every other one is unchanged when a feature faces the wrong way. Compare each tag's `center` with the part's `centroid` and with the script; a tag in `unlocated_tags` owns no face of the finished part.\n\nA part in several solids returns named shapes, `return { base, lid }`: `named_bodies` measures each alone (`pieces` above 1 is a body its own booleans split) and `between_bodies` each pair on the exact solids — `clear` with `clearance_mm`, `touching` with `contact_mm2` and `gap_mm`, `interfering` with `depth_mm`. Read depth, contact and gap, not the verdict. Bodies are never fused; selectors and treatments work inside one body. `.reference()` marks a body that is not the part, such as the coins it holds: measured against every body, left out of size, volume, the print check and exports. A reply lists at most 6 bodies and 16 pairs, the deepest interference first; `named_bodies_unlisted` and `between_bodies_unlisted` count the rest, and `bodies: [names]` lists those. Checks, motion and mechanisms are written in the script (read_docs dsl `Check`, `TurnCheck`, `Mechanism`): `{ clear: [\"lid\", \"base\"], atLeast: 0.2 }` holds at one pose, `{ touching: [\"lid\", \"base\"], gapAtLeast: 0.2, gapAtMost: 0.5 }` a seated fit, `{ turns: { body, about, at, degrees }, clearOf: [\"base\"], atLeast: 0.3 }` over a whole travel. A failed check never stops this tool.\n\nPass `views` (`iso`, `front`, `top`, …) to see it too; `size` is still the number to quote. Pass `section: { axis, at_mm }` with a view to cut it open: flat orange is material the plane passed through, anything darker inside it is void, and `cut_fraction` 0 means the plane missed. To show the user the part, save_project and open_project it.\n\n`edits` with `project` builds it with lines changed and nothing saved, 'what if the wall were 1.2 mm' in one call; edit_part is the tool that saves. `timeout_s` gives a heavy part longer than 20 s.\n\nOne part made in several forms is one script, `partParams({ width: 80 }, { variants: { full: {}, small: { width: 50 } } })`, never a flag: `variant: \"all\"` builds and judges every one, a row each, and one left `pending` is not judged, so never passed. `against: \"saved\"` with `edits` says which variants the change left `unchanged`, measured on both builds.\n\nA surface (surfaceLoft, trim, patch, …) reports `kind: \"surface\"` and `surface` — area, `free_edges`, `boundary_loops` — instead of a volume; `.thicken(t)` makes it a solid. Curved outlines are never faked with short straight edges: a section entry `{ through }`, `{ radius }`, `{ spline }`, `{ fit, tolerance }` or `{ curve: (t) => [x, y], from, to, tolerance }`, and spurGearOutline for a gear (read_docs dsl `SectionEntry`); `deviation_mm` and `curve_bound_mm` measure what was built."
+        description = "Build a part from a parcad DSL script, or a saved `project` without sending it, and report what the kernel built. Before modelling, write the request's numbers as checks: [...] in the script (read_docs dsl `Check`): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, a hole that is not round { holes: { across: [5.5, 6] } }, { feature: { tag: \"notch\", center: [0, 21, 0] } }; a motion: { turns: { body, about, at, degrees }, clearOf, atLeast }. The reply opens with the verdicts: those `checks` (read `checks.verdict` first), `brief` (what the part is for, judged on the build: write `brief({ envelope: [x, y, z] })` in the first build), and `print_check` — loose pieces, thin walls (`failed` under 0.3 mm, which export_part and save_project refuse without `allow_failing`), cuts into another feature, overhang; `openings`, each hole and pocket no check reads, measured: compare it with the request; and `form` on a part with every outside edge sharp: finish it or tell the user. Then size, volume, area, faces, edges, `bodies` (free-standing pieces: one for a part), `voids`, `stands_on`, `tags`, `tag_extents`, and `anchors`: each frame `.anchor(name, frame)` names, `off_surface_mm` 0 on its body, `z_points` out of it.\n\nRead `tag_extents` before any picture: only it says whether a feature is where you meant it; every other number is unchanged when one faces the wrong way. Compare each tag's `center` with the part's `centroid` and with the script; a tag in `unlocated_tags` owns no face of the finished part.\n\nA part in several solids returns named shapes, `return { base, lid }`: `named_bodies` measures each alone (`pieces` above 1 is a body its own booleans split) and `between_bodies` each pair on the exact solids — `clear` with `clearance_mm`, `touching` with `contact_mm2` and `gap_mm`, `interfering` with `depth_mm`. Read depth, contact and gap, not the verdict. Bodies are never fused; selectors and treatments work inside one body. `.reference()` marks a body that is not the part, such as the coins it holds: measured against every body, left out of size, volume, the print check and exports. A reply lists at most 6 bodies and 16 pairs, the deepest interference first; `named_bodies_unlisted` and `between_bodies_unlisted` count the rest, and `bodies: [names]` lists those. Checks, motion and mechanisms are written in the script (read_docs dsl `Check`, `TurnCheck`, `Mechanism`): `{ clear: [\"lid\", \"base\"], atLeast: 0.2 }` holds at one pose, `{ touching: [\"lid\", \"base\"], gapAtLeast: 0.2, gapAtMost: 0.5 }` a seated fit, `{ turns: { body, about, at, degrees }, clearOf: [\"base\"], atLeast: 0.3 }` over a whole travel. A failed check never stops this tool.\n\nPass `views` (`iso`, `front`, `top`, …) to see it too; `size` is still the number to quote. Pass `section: { axis, at_mm }` with a view to cut it open: flat orange is material the plane passed through, anything darker inside it is void, and `cut_fraction` 0 means the plane missed.\n\n`edits` with `project` builds it with lines changed and nothing saved, 'what if the wall were 1.2 mm' in one call; edit_part is the tool that saves.\n\nOne part made in several forms is one script, `partParams({ width: 80 }, { variants: { full: {}, small: { width: 50 } } })`, never a flag: `variant: \"all\"` builds and judges every one, a row each, and one left `pending` is not judged, so never passed. `against: \"saved\"` with `edits` says which variants the change left `unchanged`, measured on both builds.\n\nA surface (surfaceLoft, trim, patch, …) reports `kind: \"surface\"` and `surface` — area, `free_edges`, `boundary_loops` — instead of a volume; `.thicken(t)` makes it a solid. Curved outlines are never faked with short straight edges: a section entry `{ through }`, `{ radius }`, `{ spline }`, `{ fit, tolerance }` or `{ curve: (t) => [x, y], from, to, tolerance }`, and spurGearOutline for a gear (read_docs dsl `SectionEntry`); `deviation_mm` and `curve_bound_mm` measure what was built."
     )]
     async fn evaluate_part(
         &self,
@@ -1615,9 +1615,10 @@ impl Parcad {
             // is written: the build is the one the export reuses.
             // The same mesh as the file: STEP's surfaces are exact and its mesh is only measured.
             let mesh_for = if format == "step" { service::MeshFor::Overview } else { service::MeshFor::Showing };
-            let evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &[], mesh_for).map_err(|e| located(&built, &doc, e))?;
+            let mut evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &[], mesh_for).map_err(|e| located(&built, &doc, e))?;
+            service::read_sized_holes(&mut evaluated, &doc, &built.holes);
             if built.variants.is_some() {
-                variants::remember(&doc, &evaluated);
+                variants::remember(&doc, &built.holes, &evaluated);
             }
             let (door, alone) = service::Door::of(&evaluated).writing(&doc, request.body.as_deref(), Some(budget.kernel))?;
             // And so do the part's other variants': the project the file comes from is one part made in each.
@@ -2112,15 +2113,15 @@ impl Parcad {
 /// The tool list changes only with the binary.
 const TOOL_LIST_TTL_MS: u64 = 86_400_000;
 
-const LANGUAGE: &str = "parcad builds parts from a JS DSL on an exact kernel, in mm; \
+const LANGUAGE: &str = "parcad builds parts from a JS DSL, in mm; \
 primitives are centred on the origin, placed with .at(x, y, z); a script returns a \
-shape, or { base, lid } for several, measured each and between them; draw them assembled: the 3MF turns each by .printedUp().\n\n\
-Before modelling, write the request's numbers as checks (read_docs dsl, Check): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, \
+shape, or { base, lid } for several, measured each and in pairs; draw them assembled: the 3MF turns each by .printedUp().\n\n\
+Before modelling, write the request's numbers as checks (read_docs dsl, Check): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4 } } (not round: across: [5.5, 6]), \
 { feature: { tag: \"notch\", center: [0, 21, 0] } }; a motion: \
 { turns: { body, about, at, degrees }, clearOf, atLeast }. \
-Every reply opens with verdicts: those checks, then print_check (pieces, walls, \
-overhang). A part is done when its checks pass and print_check passes or the user is told \
-each flag.\n\n\
+Replies open with verdicts: those checks, print_check, openings no check reads. \
+A part is done when its checks pass, openings are as asked and print_check passes or the \
+user is told each flag.\n\n\
 Start from read_docs: `dsl` is the language, `gaps` and `gotchas` its limits. \
 A name is a path: 'Mounts/bracket'.";
 
@@ -2775,14 +2776,11 @@ fn measure(
     let mut evaluated =
         service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies, mesh_for).map_err(|e| located(&built, &doc, e))?;
     evaluated.snapshot.notes = built.notes.clone();
-    (evaluated.snapshot.holes, evaluated.snapshot.holes_note) = parcad_evaluation::holes::hole_reports(
-        &built.holes,
-        &parcad_evaluation::holes::Built { doc: &doc, faces: &evaluated.faces, edges: &evaluated.edges },
-    );
+    service::read_sized_holes(&mut evaluated, &doc, &built.holes);
     focus.check_snapshot(&evaluated.snapshot)?;
     let door = service::Door::of(&evaluated);
     if built.variants.is_some() {
-        variants::remember(&doc, &evaluated);
+        variants::remember(&doc, &built.holes, &evaluated);
     }
 
     // Render after measuring, so a part that cannot be built fails on
@@ -3118,13 +3116,16 @@ fn built_to_save(source: &service::Resolved, timeout_s: Option<f64>) -> Result<B
         Ok(doc) => doc,
         Err(e) => return Ok((Err(e), None)),
     };
-    let opens = service::evaluate(&doc, timeout_s.map(|_| budget.kernel)).map_err(|e| located(&built, &doc, e));
+    let mut opens = service::evaluate(&doc, timeout_s.map(|_| budget.kernel)).map_err(|e| located(&built, &doc, e));
+    if let Ok(evaluated) = &mut opens {
+        service::read_sized_holes(evaluated, &doc, &built.holes);
+    }
     let Some(declared) = built.variants.clone() else {
         return Ok((opens.map(|evaluated| service::Door::of(&evaluated)), None));
     };
     let door = match opens {
         Ok(evaluated) => {
-            variants::remember(&doc, &evaluated);
+            variants::remember(&doc, &built.holes, &evaluated);
             Ok(service::Door::of(&evaluated))
         }
         // A part that does not build as it opens is saved as the broken file it is; one out of time is not known to be.
@@ -3582,7 +3583,7 @@ mod tests {
             mechanism: Vec::new(),
         };
         let door = |measuring| service::Door {
-            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, symmetry: None, press_fit: None },
+            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, symmetry: None, press_fit: None, openings: None },
             measuring,
         };
         assert_eq!(counted(door(Vec::new()).pass(None, "save_project").unwrap_err()), failed("own_checks"));
@@ -3685,7 +3686,7 @@ mod tests {
         assert!(instructions(Screen::Tab, None).contains("ParCAD web"));
         assert!(!instructions(Screen::Tab, None).contains("`markdown`"), "a tab has no file to point at");
         // docs/NEXT.md, item 1: the weakest layer, and one line.
-        assert!(instructions(Screen::App, None).contains("A part is done when its checks pass and print_check passes or the user is told each flag."));
+        assert!(instructions(Screen::App, None).contains("A part is done when its checks pass, openings are as asked and print_check passes or the user is told each flag."));
         assert!(instructions(Screen::App, None).contains("Before modelling, write the request's numbers as checks"));
     }
 

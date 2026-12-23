@@ -267,6 +267,17 @@ evidence for parcad.
   broken. With `save_project` and `edit_part` refusing until every declared
   form passes, 16 of 16 told the user which forms break and by how much: 11 had
   built them all before trying to save, and 5 read it in the refusal.
+- **`passed` is read as "the part is right".** A knob whose D-bore was a
+  0.5 mm slit passed its three checks and the print check, and eight of eight
+  trials told the user it was ready. Nothing in the reply was false; it did not
+  say what no check had read. One more verdict that names each hole nobody
+  checks, with its measured size and what to compare it with, took that to eight
+  of eight saying no, and cost a sound part nothing (docs/PERCEPTION.md §45).
+  A verdict says what it did not look at.
+- **A number in an example is taken for the part's.** The same verdict first
+  showed the check to write with a D-bore's own numbers, and one trial read the
+  measured slit as that D-bore and passed it. In a reply about the caller's
+  part, every number is the part's; a pattern to copy has words in its places.
 - **Say what was done, not what was skipped.** "Nothing was built" beside an
   unchanged form was true of the cache and read as "nothing was checked": 7 of 16
   trials went on to build the forms again. "One graph builds one part: the same

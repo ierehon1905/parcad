@@ -14,11 +14,12 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
 
 /**
  * One rule the built part must hold, written as `checks: [...]` beside the
- * bodies. Judged on every build and reported first: a verdict, then each
- * failure, measured and located.
+ * bodies. Judged on every build and reported first, each failure measured
+ * and located.
  *
- * - Before modelling, write the request's numbers as checks — size, holes,
- *   where features sit — so the verdict says the part is what was asked.
+ * - Before modelling, write the request's numbers as checks: size, every
+ *   hole, where features sit. The reply's `openings` names each hole and
+ *   pocket no check sizes.
  * - One head key per check: `size`, `holes`, `feature`, `clear`,
  *   `interferes`, `touching`, `turns`, `slides`, `moves`, `pushes`, `wall`,
  *   `standsOn`, `bodies`, `watertight`, `sameInEvery`; the rest qualify it.
@@ -47,8 +48,12 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
  * axis line are one hole, and a hole whose ends both leave through slanted
  * or curved faces has no rim to find. `through` tests just past each
  * outermost rim, near the wall, so a counterbore reads as a blind hole above
- * a through one. `feature` reads `tag_extents`: the faces carrying the tag in
- * the finished part, which for a cutter are the walls it cut.
+ * a through one. A hole that is not round is found by its walls
+ * (docs/PERCEPTION.md §45): `across` is what a caliper reads, the least width
+ * and the one square to it, so a hexagon is [across flats, across corners]
+ * and `at` is the axis of the circle a D-bore is cut from. `feature` reads
+ * `tag_extents`: the faces carrying the tag in the finished part, which for a
+ * cutter are the walls it cut.
  *
  * A catch is designed to a depth and a seat is an area, so `deeperThan` and
  * `contactAtLeast` are the qualifiers to reach for there: `atLeast` on
@@ -64,11 +69,11 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
  * in the part: a check in a throwaway script is one that stops being re-run.
  */
 export interface Check {
-  /** The two never touch, by `atLeast` mm. */
+  /** Apart by `atLeast` mm. */
   clear?: [string, string];
   /** The two overlap: a catch. */
   interferes?: [string, string];
-  /** The two touch: no gap, no overlap. */
+  /** No gap, no overlap. */
   touching?: [string, string];
   turns?: TurnCheck;
   slides?: SlideCheck;
@@ -82,19 +87,19 @@ export interface Check {
   pushes?: [string, string];
   /** For `pushes`, mm of gap or overlap. */
   within?: number;
-  /** Nothing is thinner than `min` mm. */
+  /** Nothing thinner than `min` mm. */
   wall?: { min: number };
   /** The part is `is` [x, y, z] mm, or fits in `max`. */
   size?: { is?: number[]; max?: number[] };
-  /** Round holes of Ø`diameter` along `axis` (default z): `count`, `through`, one per `at` [x, y]. */
-  holes?: { diameter: number; count?: number; through?: boolean; at?: number[][]; axis?: "x" | "y" | "z" };
+  /** Along `axis` (default z): Ø`diameter`, or not round, `across` [least width, width square to it]; one per `at` [x, y]. */
+  holes?: { diameter?: number; across?: number[]; count?: number; through?: boolean; at?: number[][]; axis?: "x" | "y" | "z" };
   /** The faces tagged `tag` span `size` centred at `center`; tag the cutter. */
   feature?: { tag: string; size?: number[]; center?: number[] };
-  /** This fraction of the footprint is on the bed, 0 to 1. */
+  /** This much of the footprint is on the bed, 0 to 1. */
   standsOn?: { atLeast: number };
-  /** This many free-standing pieces. */
+  /** Free-standing pieces. */
   bodies?: number;
-  /** The mesh closes; `true` only. */
+  /** The mesh closes. */
   watertight?: true;
   /** One shape in every variant, wherever it stands. */
   sameInEvery?: string | string[];

@@ -267,13 +267,21 @@ pub struct SizeCheck {
     pub max: Option<[f64; 3]>,
 }
 
-/// The round holes of one diameter running along one axis, measured on the
-/// exact solid by their circular rims.
+/// The holes of one size running along one axis, measured on the exact solid:
+/// round ones by their circular rims, any other section by its walls. One of
+/// `diameter` and `across`, never both.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HolesCheck {
     /// mm, to [`MATCH_MM`]. A diameter: a request's "Ø6".
-    pub diameter: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter: Option<f64>,
+    /// For a hole that is not round, what a caliper reads across it: its
+    /// least width and the width square to that one, mm, either first, to
+    /// [`MATCH_MM`]. A D-bore is [flat to far side, diameter], a slot
+    /// [width, length], a hexagon [across flats, across corners].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub across: Option<[f64; 2]>,
     /// Exactly this many. Absent: as many as `at` lists, or at least one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
@@ -538,6 +546,23 @@ impl Check {
             (None, Some(motion)) => bodies.iter().copied().filter(|b| *b != motion.body()).collect(),
             (None, None) => Vec::new(),
         }
+    }
+
+    /// Whether this check measures how `a` and `b` sit or move against each
+    /// other. `bodies` and `checks` are the part's, `linkage` its mechanism:
+    /// `moves` measures no pair that rides on one link.
+    pub fn reads_pair(&self, a: &str, b: &str, bodies: &[&str], linkage: Option<&Linkage>, checks: &[Check]) -> bool {
+        let named = |pair: &[String; 2]| (pair[0] == a && pair[1] == b) || (pair[0] == b && pair[1] == a);
+        if self.pair().or(self.pushes.as_ref()).is_some_and(named) {
+            return true;
+        }
+        if self.moves.is_some() {
+            return linkage.is_some_and(|linkage| !self.moving_pairs(linkage, &[a, b], checks).is_empty());
+        }
+        self.motion().is_some_and(|motion| {
+            let against = self.against(bodies);
+            (motion.body() == a && against.contains(&b)) || (motion.body() == b && against.contains(&a))
+        })
     }
 
     /// The check as one phrase, the way a reply names it: `clear top↔stacks
@@ -882,11 +907,31 @@ impl Check {
         }
         if let Some(holes) = &self.holes {
             let sentence = self.sentence();
-            if !(holes.diameter > 0.0) || !holes.diameter.is_finite() {
-                return Err(format!(
-                    "{at} ({sentence}): holes.diameter is a positive diameter in mm, not {} — Ø6 is diameter: 6",
-                    holes.diameter
-                ));
+            match (holes.diameter, holes.across) {
+                (Some(d), None) if !(d > 0.0) || !d.is_finite() => {
+                    return Err(format!(
+                        "{at} ({sentence}): holes.diameter is a positive diameter in mm, not {d} — Ø6 is diameter: 6"
+                    ));
+                }
+                (None, Some(across)) if across.iter().any(|w| !(*w > 0.0) || !w.is_finite()) => {
+                    return Err(format!(
+                        "{at} ({sentence}): holes.across is two positive widths in mm, the least and the one square to it: \
+                         a 6 mm D-bore with 5.5 mm across its flat is across: [5.5, 6]"
+                    ));
+                }
+                (Some(_), Some(_)) => {
+                    return Err(format!(
+                        "{at} ({sentence}): holes takes diameter for a round hole or across for any other section, not \
+                         both; write one check for each size"
+                    ));
+                }
+                (None, None) => {
+                    return Err(format!(
+                        "{at}: holes says no size; write diameter: 6 for a round hole, or across: [5.5, 6] for one that is \
+                         not, its least width and the width square to it"
+                    ));
+                }
+                _ => {}
             }
             if holes.count == Some(0) {
                 return Err(format!(
@@ -1101,9 +1146,18 @@ impl HolesCheck {
         self.count.or((!self.at.is_empty()).then_some(self.at.len()))
     }
 
+    /// The size it asks for: `Ø6`, or `5.5×6 across`.
+    pub fn size(&self) -> String {
+        match (self.diameter, self.across) {
+            (Some(d), _) => format!("Ø{d}"),
+            (None, Some([a, b])) => format!("{a}×{b} across"),
+            (None, None) => "of no size".to_string(),
+        }
+    }
+
     /// `holes Ø6 ×4 through along z at (-30, -15) (30, -15) …`.
     pub fn sentence(&self) -> String {
-        let mut s = format!("holes Ø{}", self.diameter);
+        let mut s = format!("holes {}", self.size());
         if let Some(n) = self.wanted() {
             s.push_str(&format!(" ×{n}"));
         }

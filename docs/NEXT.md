@@ -905,22 +905,25 @@ thickness, and nothing joins them into "this cracks".
 - **`form: plain` fires on a figure made of spheres**, counting the seams
   where they meet as sharp outside edges.
 
-### A hole of the wrong shape passed every check (2026-12-23, open)
+### Left from the hole nobody checked (2026-12-23)
 
-Seen in a session where a model built a 40 mm knob for a 6 mm D-shaft. Its bore
-was `cylinder(3, 30).intersect(box(10, 6, 30).at(0, 5.5, 9))`, which keeps the
-sliver outside the flat instead of the D. Its three checks (size, one body,
-watertight) and the print check all passed on a knob with a 0.5 mm slit where
-the shaft goes. The model had left the bore out of its checks on purpose: a D
-is not round, so it took `holes` not to cover it. It found the mistake only by
-opening the picture, which not every client or model does.
+A knob with a 0.5 mm slit where a D-shaft goes passed every verdict. The reply
+now measures every hole and pocket and names the ones no check reads
+(`openings`), and `holes: { across: [5.5, 6] }` checks one that is not round:
+docs/PERCEPTION.md §45, with what it does not see.
 
-Two ways in, to be measured before either is built: a check that states a
-non-round hole by what goes through it (a D-shaft, a hex, a slot), and a line in
-the reply giving the clear width of a through hole nobody checked. Related:
-docs/DSL_GAPS.md §6, `role: "hole"` does not match a D-bore. Done means the
-script above no longer reads as finished, a correct D-bore still does, and a
-case in `eval/field/` shows a small model acting on it.
+- **The window does not say it.** The verdict is in the reply a model reads.
+  A line in the Problems tab, lighting the opening's walls, wants a design of
+  its own first; the worker already sends the faces. It must also call
+  `service::read_sized_holes`, as every tool does, or a hole its helper sized
+  is listed as unread.
+- **A mouth that is not a closed loop in one face is not found.** A slot open
+  at an edge and a notch are left to `feature`; a rim on a cone, or rounded
+  over from both sides, is a hole the reply says nothing about.
+- **A taper has one size.** A countersink's rim and a cone's far end are not
+  in the line, so a countersink of the wrong depth is still silent.
+- **`role: "hole"` still selects only full circles** (docs/DSL_GAPS.md §6). The
+  loops `openings.rs` finds are the inner boundaries that fix asks for.
 
 ### Left from the unmirrored pair (2026-12-11)
 

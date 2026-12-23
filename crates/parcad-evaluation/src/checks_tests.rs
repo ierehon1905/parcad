@@ -44,6 +44,7 @@ pub(crate) fn snapshot(between: Vec<BodyFit>) -> EvaluationSnapshot {
         anchors_unmeasured: 0,
         holes: Vec::new(),
         holes_note: None,
+        openings: Vec::new(),
         collisions: Vec::new(),
         materials: 0,
         printed_apart: None,
@@ -348,6 +349,55 @@ fn a_blind_hole_fails_a_through_check_and_an_axis_is_its_own() {
     let report = judge(&doc, &snapshot(Vec::new()), Measures { wall: &mut no_wall, holes: &mut holes, moving: &mut |_, _| panic!("no motion check here") }).and_then(Judged::done).unwrap();
     let mismatches: Vec<Option<&str>> = report.failed.iter().map(|f| f.mismatch.as_deref()).collect();
     assert_eq!(mismatches, [Some("the one at (10, 5) is blind"), Some("none at (0, 0)")]);
+}
+
+/// A hole that is not round is counted by its two widths, and a diameter
+/// asked of one names the check that reads it.
+#[test]
+fn a_hole_that_is_not_round_is_checked_by_its_two_widths() {
+    let doc = parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 0, "nodes": [
+        { "op": "cylinder", "r": 20, "h": 18 }
+    ], "checks": [
+        { "holes": { "across": [6, 5.5], "count": 1, "through": true, "at": [[0, 0]] } },
+        { "holes": { "diameter": 6 } }
+    ] }))
+    .unwrap();
+    let bore = |across_mm: [f64; 2], center| OpeningMeasure {
+        body: None,
+        across_mm,
+        bar_mm: across_mm[0],
+        round: false,
+        axis: [0.0, 0.0, 1.0],
+        center,
+        depth_mm: 18.0,
+        through: true,
+        tags: Vec::new(),
+        faces: Vec::new(),
+        holds: Vec::new(),
+    };
+    let judged = |opening: OpeningMeasure| {
+        let mut snap = snapshot(Vec::new());
+        snap.openings = vec![opening];
+        judge(&doc, &snap, Measures { wall: &mut no_wall, holes: &mut || Ok(Vec::new()), moving: &mut |_, _| panic!("no motion check here") })
+            .and_then(Judged::done)
+            .unwrap()
+    };
+    let right = judged(bore([5.5, 6.0], [0.0, 0.0, 9.0]));
+    assert_eq!(right.failed.len(), 1);
+    let round = &right.failed[0];
+    assert_eq!(
+        round.mismatch.as_deref(),
+        Some(
+            "no Ø6 hole along z; a hole that is not round is checked by its two widths, the ones asked for: \
+             { holes: { across: [least width, the width square to it] } }"
+        )
+    );
+    assert_eq!(
+        round.measured,
+        Some(serde_json::json!([{ "across": [5.5, 6.0], "along": "z", "at": [0.0, 0.0], "through": true, "length_mm": 18.0 }]))
+    );
+    let slit = judged(bore([0.4998, 3.3166], [0.0, 2.75, 9.0]));
+    assert_eq!(slit.failed[0].mismatch.as_deref(), Some("0 holes 6×5.5 across along z, not 1; none at (0, 0)"));
 }
 
 /// The key-hook mechanism's checks against what a sweep measured: the

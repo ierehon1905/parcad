@@ -285,6 +285,12 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unmirrored: Option<Vec<String>>,
 
+    /// What the reply says of the holes and pockets no check of the part reads
+    /// (`openings.unchecked`), word for word. Compared only in a case that
+    /// states it; an empty list claims every opening is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openings: Option<Vec<String>>,
+
     /// Each frame the part names (`anchors` in the reply): where it is, its
     /// z, and its origin's distance from its body's surface. Leaving this
     /// out is a claim, as `unmirrored` is: the part names none.
@@ -1100,6 +1106,8 @@ pub struct Observed {
     pub uneven_finish: Vec<UnevenExpect>,
     /// Each unmirrored pair's sentence, as the reply reports it.
     pub unmirrored: Vec<String>,
+    /// Each size of opening no check reads, as the reply reports it.
+    pub openings: Vec<String>,
     /// Each anchor, measured, as the reply reports it.
     pub anchors: Vec<AnchorExpect>,
     /// Each kind of hole a helper sized, measured, as the reply reports it.
@@ -1649,6 +1657,10 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         });
     }
 
+    if let Some(want) = expect.openings.as_ref().filter(|want| **want != observed.openings) {
+        out.push(Mismatch { field: "openings".into(), detail: format!("expected {want:?}, got {:?}", observed.openings) });
+    }
+
     if let Some(want) = &expect.collisions {
         for (key, w) in want {
             match observed.collisions.get(key) {
@@ -1992,6 +2004,9 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     // See `Expect::unmirrored`.
     if expect.unmirrored.is_some() || !observed.unmirrored.is_empty() {
         expect.unmirrored = Some(observed.unmirrored.clone());
+    }
+    if expect.openings.is_some() {
+        expect.openings = Some(observed.openings.clone());
     }
     // See `Expect::anchors`.
     if expect.anchors.is_some() || !observed.anchors.is_empty() {
