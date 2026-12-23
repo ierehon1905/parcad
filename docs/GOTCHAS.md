@@ -3340,6 +3340,28 @@ the `parcad` the macOS bundle carries, and `tauri dev` reads the same runner
 configuration. Do not add a `cargo build -p parcad-cli` after it; assert the
 binary exists instead.
 
+### The push check compiled our crates three times
+
+Found on 2026-12-24, by comparing `cargo … --unit-graph` for each step. The
+`--no-corpus` lane tested a workspace without the OpenCASCADE crates, built the
+CLI and the worker with `-p`, then ran the kernel's host tests over the whole
+workspace. Each selection had its own features on crates.io packages, so each
+compiled `parcad-core` again, and two of them `parcad-host`. Units left to build
+at each step, after a commit's `--fast`:
+
+| step | before | one selection |
+|---|---|---|
+| workspace tests | 461 | 499 |
+| `parcad` | 1 | 1 |
+| the worker | 56 | 4 |
+| host tests with the kernel | 63 | 0 |
+
+Every step of that lane now selects `--workspace --exclude occt-sys` and narrows
+with `--bin`; `tools/build-worker.sh --with-workspace` is that selection for the
+worker. The corpus had the same fault in release: `cargo run -p parcad-eval`
+after `cargo build -p parcad-cli -p parcad-eval` compiled 20 units again, so the
+gate runs the binary. A new step reuses a selection already there.
+
 ## A fit's reference was built from the part's cache
 
 Found on 2026-09-17, and there since the warm worker (`fdd010e7`,

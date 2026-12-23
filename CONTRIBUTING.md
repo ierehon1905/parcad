@@ -33,7 +33,7 @@ why, and never loosens `volume_pct` to do it.
 ```bash
 tools/check.sh              # release binaries, tests, the B-rep worker, the eval corpus
 tools/check.sh --no-corpus  # workspace tests, host tests on the iterate worker, relay/edge, app, browser host (no release build, no corpus)
-tools/check.sh --fast       # kernel crates, editor tests, file sizes, selftest, plugins (parallel)
+tools/check.sh --fast       # every test that needs no worker, editor tests, file sizes, selftest, plugins (parallel)
 ```
 
 `pre-commit` runs `--fast`. `pre-push` scopes itself to what changed: docs/CI-only
@@ -54,9 +54,15 @@ and runs no geometry, so it is the edit loop, not the claim. Never reach for
   Every git worktree reuses this cache automatically without setting
   `PARCAD_OCCT_PREBUILT` by hand.
 - **Target pruning (`tools/prune-target.sh`)**: Cargo never removes superseded
-  hashes after version bumps. `tools/check.sh` automatically runs
-  `tools/prune-target.sh --auto 12` when `target/` exceeds 12 GB; run
-  `tools/prune-target.sh --worktrees` to also wipe `target/` in idle worktrees.
+  hashes after version bumps. `tools/check.sh` ends with
+  `tools/prune-target.sh --auto 12`: builds of every version but this one and the
+  one before go, and so does `target/` in a worktree unbuilt for two days. What
+  the next build needs stays, even over 12 GB. Run
+  `tools/prune-target.sh --worktrees` to clear worktrees idle for an hour.
+- **One check at a time (`tools/check-turn.py`)**: checkouts on one machine
+  take turns running `tools/check.sh`, and content that passed in the last week
+  is not checked again. `PARCAD_CHECK_AGAIN=1` runs it anyway;
+  `PARCAD_CHECK_NOW=1` does not wait.
 - **Optional local speedups (macOS/Linux)**: install `cargo-nextest` (auto-used
   by `tools/check.sh` when on `PATH`) and `sccache` (set
   `rustc-wrapper = "sccache"` in `~/.cargo/config.toml`; default cap is 10 GiB).

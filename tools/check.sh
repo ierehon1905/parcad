@@ -6,7 +6,7 @@
 #
 #     tools/check.sh              # release binaries, tests, relay/edge, browser host, worker, eval corpus
 #     tools/check.sh --no-corpus  # everything except the release build and the eval corpus
-#     tools/check.sh --fast       # kernel crates, editor tests, file sizes, selftest, plugins (parallel)
+#     tools/check.sh --fast       # every test that needs no worker, editor tests, file sizes, selftest, plugins (parallel)
 #
 # The full pass runs three lanes at once: `release` builds what ships and runs
 # the corpus on that worker; `iterate` runs every test; `light` runs the
@@ -23,11 +23,6 @@
 #     and touches no network, it only regrades recorded transcripts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# shellcheck source=tools/occt-cache.sh
-source tools/occt-cache.sh
-# Export PARCAD_OCCT_PREBUILT immediately when cached so no lane can ever
-# accidentally trigger a 5-minute OCCT CMake build.
-occt_cache_resolve || true
 
 mode="full"
 case "${1:-}" in
@@ -36,6 +31,18 @@ case "${1:-}" in
   "") ;;
   *) echo "usage: tools/check.sh [--fast|--no-corpus]" >&2; exit 2 ;;
 esac
+
+# One check of a kind at a time on this machine, and none of content that has passed.
+# A CI runner has nobody to share with, and Windows has no fcntl to share by.
+if [ -z "${PARCAD_CHECK_TURN:-}" ] && [ -z "${CI:-}" ] && python3 -c 'import fcntl' 2>/dev/null; then
+  exec python3 tools/check-turn.py "$mode" tools/check.sh "$@"
+fi
+
+# shellcheck source=tools/occt-cache.sh
+source tools/occt-cache.sh
+# Export PARCAD_OCCT_PREBUILT immediately when cached so no lane can ever
+# accidentally trigger a 5-minute OCCT CMake build.
+occt_cache_resolve || true
 
 started=$(date +%s)
 step() { printf '\n\033[1m== %s\033[0m \033[2m(%ss)\033[0m\n' "$1" "$(($(date +%s) - started))"; }
@@ -90,7 +97,7 @@ need_relay_deps() {
   done
 }
 
-# Target directory auto-pruner: exits in <50 ms when under the cap (default 12 GB).
+# Removes builds of past versions, never what the next build needs: tools/prune-target.sh.
 auto_prune() {
   if [ "${PARCAD_NO_AUTO_PRUNE:-0}" != "1" ] && [ -x tools/prune-target.sh ]; then
     tools/prune-target.sh --auto "${PARCAD_TARGET_CAP_GB:-12}" || echo "prune-target failed; the checks themselves passed" >&2
@@ -172,6 +179,14 @@ run_lanes() {
 }
 
 fast_rust_lane() {
+  # The selection the push check compiles, so a push finds it built. It links
+  # OpenCASCADE, so without a ready one only the kernel crates below are tested.
+  if [ -n "${PARCAD_OCCT_PREBUILT:-}" ]; then
+    lane_step "test (iterate): workspace"
+    run_tests --workspace --exclude occt-sys
+    return
+  fi
+
   # Kernel crates only (`parcad-host` tests and `parcad-app` are left to the
   # full / --no-corpus pass), built in `iterate` so --fast warms target/iterate
   # instead of maintaining a separate target/debug tree.
@@ -206,7 +221,7 @@ if [ "$mode" = "fast" ]; then
   need_frontend_deps
   run_lanes fast_rust fast_front
   auto_prune
-  printf '\n\033[1mok\033[0m — kernel only, no worker, no corpus (%ss). Run tools/check.sh before pushing.\n' "$(($(date +%s) - started))"
+  printf '\n\033[1mok\033[0m — no worker, no corpus (%ss). Run tools/check.sh before pushing.\n' "$(($(date +%s) - started))"
   exit 0
 fi
 
@@ -245,8 +260,8 @@ light_lane() {
 # plain run has no worker. The workspace selection is the same as the run before
 # it, so nothing recompiles.
 kernel_worker() {
-  lane_step "tools/build-worker.sh"
-  tools/build-worker.sh
+  lane_step "tools/build-worker.sh $*"
+  tools/build-worker.sh "$@"
   # Out of target/: the workspace run below selects parcad-occt without
   # `kernel`, and cargo deletes the worker beside it.
   worker_dir=$(mktemp -d "${TMPDIR:-/tmp}/parcad-worker.XXXXXX")
@@ -261,11 +276,13 @@ host_tests_with_the_kernel() {
 }
 
 host_lane() {
-  lane_step "test (iterate): workspace (non-kernel)"
-  run_tests --workspace --exclude occt-sys --exclude opencascade-sys --exclude opencascade
+  # One package selection for every step: cargo unifies features over what is
+  # selected, so another selection compiles our crates again. See docs/GOTCHAS.md.
+  lane_step "test (iterate): workspace"
+  run_tests --workspace --exclude occt-sys
 
-  lane_step "build (iterate): parcad-cli"
-  cargo build --locked --profile iterate -p parcad-cli
+  lane_step "build (iterate): parcad"
+  cargo build --locked --profile iterate --workspace --exclude occt-sys --bin parcad
 
   lane_step "relay"
   (cd relay && bun x tsc --noEmit && bun test test)
@@ -273,7 +290,7 @@ host_lane() {
   lane_step "edge"
   (cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/iterate/parcad" bun test test)
 
-  kernel_worker
+  kernel_worker --with-workspace
   host_tests_with_the_kernel
 }
 
@@ -326,7 +343,9 @@ release_lane() {
   local jobs
   jobs=$(eval_jobs)
   lane_step "eval corpus (--jobs $jobs)"
-  cargo run -q --locked --release -p parcad-eval -- --jobs "$jobs"
+  # The binary built above: `cargo run -p parcad-eval` is another selection and
+  # compiles it, the core and the kernel's host half again.
+  "${CARGO_TARGET_DIR:-target}/release/parcad-eval" --jobs "$jobs"
 }
 
 iterate_lane() {
