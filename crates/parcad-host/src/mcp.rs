@@ -5122,16 +5122,24 @@ mod tests {
             }\n\
             return bodies;";
         parts.push(("60 generated bodies".to_string(), generated.to_string()));
-        let mut built = Vec::new();
-        for (name, script) in &parts {
-            let request: Args<EvaluateRequest> = serde_json::from_value(serde_json::json!({ "script": script, "timeout_s": 120 })).unwrap();
-            // A refusal case, or a part that imports another, is not a reply.
-            let Ok(reply) = run(Parcad::new().evaluate_part(Parameters(request))) else { continue };
-            let text = &reply.content[0].as_text().expect("the measurements as text").text;
-            let chars = text.chars().count();
-            assert!(chars <= reply_budget::REPLY_BUDGET_CHARS, "{name} replied with {chars} characters");
-            built.push((name.as_str(), reply.structured_content.unwrap()));
-        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let build_the_rest = || {
+            let mut built = Vec::new();
+            while let Some((name, script)) = parts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                let request: Args<EvaluateRequest> = serde_json::from_value(serde_json::json!({ "script": script, "timeout_s": 120 })).unwrap();
+                // A refusal case, or a part that imports another, is not a reply.
+                let Ok(reply) = run(Parcad::new().evaluate_part(Parameters(request))) else { continue };
+                let text = &reply.content[0].as_text().expect("the measurements as text").text;
+                let chars = text.chars().count();
+                assert!(chars <= reply_budget::REPLY_BUDGET_CHARS, "{name} replied with {chars} characters");
+                built.push((name.as_str(), reply.structured_content.unwrap()));
+            }
+            built
+        };
+        let built: Vec<_> = std::thread::scope(|scope| {
+            let lanes: Vec<_> = (0..4).map(|_| scope.spawn(build_the_rest)).collect();
+            lanes.into_iter().flat_map(|lane| lane.join().expect("every part in the lane fits")).collect()
+        });
         assert!(built.len() > 40, "only {} parts built: is the worker the one these sources expect?", built.len());
         for many in ["pantry-rack.js", "60 generated bodies"] {
             let (_, reply) = built.iter().find(|(name, _)| name.ends_with(many)).unwrap_or_else(|| panic!("{many} did not build"));

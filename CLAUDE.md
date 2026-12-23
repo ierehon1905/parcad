@@ -99,6 +99,11 @@ content it ran on, so a commit and a push of what just passed run nothing.
 branch from before 2026-12-24 has no line until it merges `main`. The tests
 themselves take seconds: a slow check is waiting for a build.
 
+**Before cargo by hand on `--workspace` or `--features kernel`, run
+`source tools/occt-cache.sh && occt_cache_resolve`.** Our scripts do it for you.
+Without it cargo cannot see the ready OpenCASCADE and compiles its own: five
+minutes of every core and 2 GB.
+
 **Commit from a worktree of your own.** The check reads the whole working tree,
 so another session's unfinished edit in a shared checkout fails your commit.
 
