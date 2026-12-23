@@ -2966,3 +2966,41 @@ both blocks bare, with `isError: false` and no exception around them; on
 
 **Not measured:** claude.ai, whose model reads the result through its own
 client.
+
+## 45. A photo of a saved part — by its name, and never a drawing of it
+
+`photograph_part` takes a script or a saved part's name, and its text said
+neither which nor when. On 2026-12-23 four models got two requests as a person
+types them, over a hosted server, each trial on an account of its own: a photo
+of a saved part, printed in red; and a new towel hook with a photo of it. The
+renderer was a stand-in that shades the real mesh, and the new wording was put
+in front of the same host by a proxy, so nothing but the text differed.
+
+| | before | after |
+|---|---|---|
+| new hook, Haiku 5.5: the first photo by name | 4/9 | 6/6 |
+| new hook, Opus 5.6: every photo by name | 6/7 | 4/4 |
+| saved part, GPT-5.6 in Codex, ParCAD not named: a photo of the part | 3/6 | 6/6 |
+| saved part, the same, "my ParCAD part" | 4/4 | 4/4 |
+
+The cells that were whole before stayed whole, Sonnet 5.6 among them: with the
+new wording all 38 trials photographed the part by its name.
+
+**A model that had just saved the part sent it again.** The photo then has no
+name, and the person gets `part-studio.png`.
+
+**Codex drew the part with its image generator.** In two of the six; a third
+asked for a file of the part. In an earlier round two more drew it, one after
+reading the part's script, and the other's knob was plainly not the user's.
+
+What changed is where each model reads: the instructions say "A photo:
+photograph_part, never an image generator", the description opens with a saved
+part and its `project` name, and `project` comes before `script` in the schema.
+All of it changed at once, so which part did it is not known.
+
+The photo sentence cost the hosted instructions their spare room, so the line on
+`between` was shortened to "for their seam". `round-only-the-seam` was 4/4 right
+with either text, and none of the eight trials used `between`: no loss seen, and
+no evidence on that word.
+
+**Not measured:** ChatGPT itself, and the picture's own quality.

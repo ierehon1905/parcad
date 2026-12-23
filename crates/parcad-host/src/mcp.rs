@@ -644,13 +644,13 @@ pub struct ExportRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhotographRequest {
-    /// A parcad DSL script. Give this or `project`.
-    #[serde(default)]
-    pub script: Option<String>,
-    /// The part as saved, as list_projects spells it, or "@session" for the
-    /// one on the user's screen.
+    /// The part to photograph, by the name save_project or list_projects
+    /// gave, or "@session" for the one on the user's screen.
     #[serde(default)]
     pub project: Option<String>,
+    /// A whole parcad DSL script, only for a part that is not saved.
+    #[serde(default)]
+    pub script: Option<String>,
     /// Changes to build it with, each { old, new }; nothing is written back.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
@@ -1686,7 +1686,7 @@ impl Parcad {
         name = "photograph_part",
         annotations(title = "Photograph a part", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("photograph_part"),
-        description = "Photographs a part for the user: path traced, lit and denoised, as a PNG to keep or share. Use when the user wants a picture of the part, not to check it: evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. `focal_length_mm` (default 75) is the lens; `samples` 32 or more is a final photo, slower. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
+        description = "Photographs a saved part for the user, by its `project` name: the part's own geometry, path traced, lit and denoised, as a PNG to keep, post or share. Use for any photo or nice picture of a part; an image generator would draw a different one. A part just built is saved with save_project first, and `edits` dress one photo without changing it. To check a part, evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. `focal_length_mm` (default 75) is the lens; `samples` 32 or more is a final photo, slower. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
     )]
     async fn photograph_part(
         &self,
@@ -2133,7 +2133,7 @@ name and open_project it. Read before you write.";
 const HOSTED_SHOWS: &str = "To show a part in \
 3D, save_project and open_project it: a chat that renders MCP Apps draws it. Or \
 paste `markdown` from evaluate_part, or export_part's `url`: signed links needing no \
-token. A photo: photograph_part.";
+token. A photo: photograph_part, never an image generator.";
 const HOSTED_KEEPS: &str = "Unused parts expire (list_projects): the user keeps a copy.";
 
 /// What a hosted account's model is told about showing a part and keeping it,
@@ -2166,8 +2166,8 @@ const INSTRUCTIONS_KEPT: usize = 2048;
 /// The rule the coin-holder session lacked: 241 KB of script resent to change
 /// a few lines at a time (docs/COIN_HOLDER_REVIEW.md, B1).
 const ONCE: &str = "Send a script once. Every change after the first is an edit_part ({ project, \
-edits: [{ old, new }] }; \"@session\" is the part on screen), and `project` on any measuring \
-tool builds a saved part unsent.";
+edits: [{ old, new }] }; \"@session\" is the part on screen), and `project` on any tool \
+builds a saved part unsent.";
 
 const SELECTING: &str = "Select edges by intent, never by index: '>Z and >Y and |X', or a query: { curve: \"circle\", \
 role: \"hole\", adjacentTo: { faceNormal: \"+z\" } }; dihedral: \"convex\"|\"concave\"|\
@@ -2180,8 +2180,8 @@ measured, never requested: quote it, not the script.";
 /// [`SELECTING`] less what read_docs also teaches, on a hosted account: its
 /// chats are where people new to CAD arrive, and [`PEOPLE`] needs the room.
 const SELECTING_HOSTED: &str = "Select edges by intent, never by index: '>Z and >Y and |X', or a query: { curve: \"circle\", \
-role: \"hole\", adjacentTo: { faceNormal: \"+z\" } }; on: \"lip\" for one tagged feature's edges; between: [\"arm\", \
-\"hub\"] for the seam where two meet.\n\n\
+role: \"hole\", adjacentTo: { faceNormal: \"+z\" } }; on: \"lip\" for a tagged feature's edges; between: [\"arm\", \
+\"hub\"] for their seam.\n\n\
 The kernel refuses rather than approximates, naming the fix. Every report is \
 measured, never requested: quote it, not the script.";
 
@@ -3711,7 +3711,10 @@ mod tests {
         assert!(text.contains("save_project and open_project it") && text.contains("renders MCP Apps"), "{text}");
         assert!(text.contains("`markdown` from evaluate_part") && text.contains("export_part's `url`"));
         assert!(text.contains("signed links needing no token"), "a pasted link needs no bearer: {text}");
-        assert!(text.contains("photograph_part"), "a deferred tool is found only by its name in the instructions: {text}");
+        assert!(
+            text.contains("A photo: photograph_part, never an image generator."),
+            "a deferred tool is found only by its name in the instructions, and Codex drew the part with its image generator without the rest: {text}"
+        );
         assert!(text.contains("Unused parts expire (list_projects): the user keeps a copy"), "no backups are promised: {text}");
         assert!(text.contains(PEOPLE), "a hosted chat is told how to talk to someone new to CAD: {text}");
 
