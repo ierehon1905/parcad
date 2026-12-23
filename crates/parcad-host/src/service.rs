@@ -381,9 +381,11 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
                 (None, view) => view.name().to_string(),
             };
             let opts = parcad_core::render::RenderOptions { size, section, frame, ..Default::default() };
-            let buffer = parcad_core::render::raster(&surface, bounds, view, &opts)
+            let alone = aimed.as_ref().and_then(|aimed| aimed.alone.as_ref()).map(|alone| alone.surface(&surface));
+            let buffer = parcad_core::render::raster(alone.as_ref().unwrap_or(&surface), bounds, view, &opts)
                 .map_err(|e| format!("drawing the {name} view: {e:#}"))?;
 
+            let cut_bodies = parcad_core::cut_bodies::bodies_cut(&buffer, &evaluated.body_names);
             let (image, entries, unclaimed) = if regions {
                 let map = parcad_core::tags::regions_by_face(&buffer, &owner_of_face, &names, &opts)
                     .map_err(|e| format!("rendering the {name} region map: {e:#}"))?;
@@ -411,17 +413,20 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
                     Some(round_fraction(map.unclaimed_pixels as f64 / total as f64)),
                 )
             } else {
-                let shaded = parcad_core::render::shade_view(&buffer, &opts, &face_colors);
+                let mut shaded = parcad_core::render::shade_view(&buffer, &opts, &face_colors);
+                parcad_core::cut_bodies::paint(&mut shaded, &buffer, &cut_bodies);
                 (shaded.downsample(opts.supersample.clamp(1, 4)), None, None)
             };
             // The rule and the words go on after the downsample so they are drawn
             // at the size they are read at, and only on a shaded view.
             let mut image = image;
-            let scale = (!regions).then(|| parcad_core::render::draw_scale(&mut image, frame.unwrap_or(parcad_core::view::Frame::whole(bounds))));
-            if !regions {
+            let scale = (!regions).then(|| parcad_core::scale_bar::draw_scale(&mut image, frame.unwrap_or(parcad_core::view::Frame::whole(bounds))));
+            if regions {
+                parcad_core::cut_bodies::name(&mut image, &buffer, &cut_bodies, None, &[]);
+            } else {
                 let mut lines = Vec::new();
                 if let Some(aimed) = &aimed {
-                    lines.push(vec![format!("CLOSE-UP: {}", aimed.caption), "CLOSE-UP".to_string()]);
+                    lines.extend(aimed.captions());
                 }
                 if let Some(cut) = buffer.cut_plane {
                     lines.push(parcad_core::close_up::cut_captions(cut, view).to_vec());
@@ -429,11 +434,17 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
                 if aimed.is_some() || matches!(view, parcad_core::view::View::Toward(_)) {
                     lines.push(vec![format!("SEEN FROM {}", view.sides_seen())]);
                 }
-                parcad_core::close_up::caption(&mut image, &lines);
+                let below = parcad_core::close_up::caption(&mut image, &lines);
+                let mut taken = vec![[0, 0, image.width, below]];
+                taken.extend(scale.as_ref().map(|(_, covers)| *covers));
+                let mut beside = below..image.height;
                 if let Some(aimed) = &aimed {
-                    parcad_core::close_up::inset(&mut image, &surface, bounds, &aimed.aim, &face_colors)
+                    let corner = parcad_core::close_up::inset(&mut image, &surface, bounds, &aimed.aim, &face_colors, &cut_bodies)
                         .map_err(|e| format!("drawing where the close-up is: {e:#}"))?;
+                    beside.end = corner.map_or(image.height, |[_, top, ..]| top);
+                    taken.extend(corner);
                 }
+                parcad_core::cut_bodies::name(&mut image, &buffer, &cut_bodies, Some(beside), &taken);
             }
             let framed_on_the_part = has_references && aimed.is_none();
             let references_out_of_view = framed_on_the_part.then(|| {
@@ -462,9 +473,10 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
                         at_mm: round_mm(cut.at_mm),
                         keep: cut.keep.name().to_string(),
                         cut_fraction: round_fraction(buffer.cut_fraction()),
+                        bodies: parcad_core::cut_bodies::bodies_said(&cut_bodies, !regions),
                     }),
-                    scale_mm: scale.as_ref().map(|bar| round_mm(bar.mm)),
-                    scale_px: scale.as_ref().map(|bar| bar.px),
+                    scale_mm: scale.as_ref().map(|(bar, _)| round_mm(bar.mm)),
+                    scale_px: scale.as_ref().map(|(bar, _)| bar.px),
                     framed_on: framed_on_the_part.then(|| framed_on.clone()),
                     references_out_of_view,
                     framing: has_references.then(|| {
@@ -4442,6 +4454,26 @@ pub(crate) mod tests {
         assert!(far.contains("nothing of the part is near") && far.contains("[-20, -20, -3]"), "{far}");
         let hidden = drawn(&[shot(serde_json::json!({ "tag": "bore", "from": "front" }))]).unwrap();
         assert!(hidden[0].summary.close_up.as_ref().unwrap().hidden.is_some());
+    }
+
+    /// A clip closed up in a case is drawn by itself, and the picture and the reply say what was left out.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_close_up_inside_an_assembly_leaves_out_what_hides_it() {
+        let script = "const cavity = box(26, 26, 20).at(0, 0, 2);\nconst shell_ = box(30, 30, 20).cut(cavity);\nconst lid = box(30, 30, 2).at(0, 0, 11);\nconst clip = box(4, 4, 10).at(0, 0, -3).tag(\"clip\");\nreturn { case: shell_, lid, clip };";
+        let doc = doc(crate::script::build_graph(script).unwrap());
+        let evaluated = brep(&doc);
+        let look = |asked: serde_json::Value| {
+            let shots = [Shot::parse(&serde_json::from_value(asked).unwrap(), None).unwrap()];
+            let views = render(&evaluated, &doc, &RenderSpec { views: &shots, size: 256, regions: false, materials: false }).unwrap().views;
+            views.into_iter().next().unwrap().summary
+        };
+        let alone = look(serde_json::json!({ "tag": "clip" })).close_up.unwrap();
+        assert_eq!((alone.only, alone.hidden), (Some(vec!["clip".to_string()]), None));
+        let cut = look(serde_json::json!({ "tag": "clip", "section": { "axis": "y" } }));
+        assert_eq!(cut.close_up.unwrap().only, None, "a cut shows it in its place");
+        let named: Vec<String> = cut.section.unwrap().bodies.iter().map(|said| said.split(" #").next().unwrap().to_string()).collect();
+        assert!(named.contains(&"clip".to_string()) && named.contains(&"case".to_string()), "each body cut is told by its colour: {named:?}");
     }
 
     /// A region map colours each pixel by the face under it, and a face's tag

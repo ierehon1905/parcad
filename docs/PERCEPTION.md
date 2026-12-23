@@ -3068,5 +3068,63 @@ trials wrote both.
 A label is one place, not a place a letter, and a point on a small mark means
 the mark.
 
+**A place inside an assembly is drawn without what hides it.** On a saved
+assembly of 66 bodies, 6 of 8 tagged places were closed in: the picture was of
+the housing in front of them. Where other bodies hide more than half of what
+would show, only the body that carries the place is drawn, and the picture
+(ONLY BASE DRAWN, OTHER BODIES HIDDEN) and the reply (`only`) say so. All eight
+show their place now. A close-up with a `section` keeps every body: the cut
+opens the way.
+
 **Not measured:** the ChatGPT app and claude.ai themselves, and a part built
 from an unseen script, where a gain in answers could show.
+
+## 47. Each body cut in a colour of its own, with its name
+
+A cut through an assembly was one flat orange: two bodies that touch had no line
+between them, and nothing said whose material was whose. Since 2026-12-23 a
+picture that cuts two bodies or more draws each in its own colour, with a line
+where they meet and its name on it. A name that fits on no cut face stands at
+the side with its colour, and `section.bodies` in the reply lists them all. A
+part of one body keeps the one cut colour.
+
+Eight small assemblies of one to five bodies, the picture alone, "how many
+separate parts are cut through": right answers of Haiku 5.5, thinking off, and
+GPT-6.2 Sol, low effort.
+
+| the cut | Haiku | GPT |
+|---|---|---|
+| one colour | 3/24 | 2/8 |
+| and a line between bodies | 18/24 | 6/8 |
+| and a colour each | 22/24 | 7/8 |
+| and their names, as it ships | **24/24** | **8/8** |
+
+Asked which part is where (six assemblies, twelve questions), names on the
+bodies and all names in a list at the side read the same: 35/36 and 36/36 for
+Haiku, 12/12 and 12/12 for GPT. They ship on the bodies, where a person needs no
+matching by colour.
+
+**Over the tools.** On the assembly of 66 bodies, "whose tongue stands in this
+slot", four Haiku trials and three of GPT at a time: Haiku 3/4 at first, GPT 3/3
+from one call each. Most asked for `regions` beside the cut, whose colours are
+the tags', and the wrong answer came from one where a wire had no name. Telling
+them in the parameter's description to leave `regions` out changed nothing: all
+eight asked for it again, and all eight answered right. So the names are drawn
+there too.
+
+What a picture without names costs a stronger model is tokens, not the answer.
+GPT was right in both arms: 240,000 to 990,000 input tokens and 2 to 5 calls a
+trial while the `regions` picture had no names, 67,000 to 69,000 and one call
+with them. Three trials an arm.
+
+It is not an option to ask for: a model that does not know the picture is
+ambiguous does not ask.
+
+- Twelve bodies get a colour, the largest cut faces first; the rest keep the
+  plain cut colour and are counted in the reply. A body can change colour
+  between two pictures of a part with more, so read the name.
+- A `regions` picture is coloured by tag, so there the bodies are named and not
+  coloured, and a name that does not fit is only in the reply.
+
+**Not measured:** the same questions over the tools on the host before this
+one, so what the colours add to answers there is not known.

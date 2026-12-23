@@ -4,6 +4,7 @@
 //! Every choice here was made by asking models about pictures whose answer was
 //! known: docs/PERCEPTION.md §46.
 
+use crate::cut_bodies::{CutBody, Spot};
 use crate::graph::V3;
 use crate::measure::Aabb;
 use crate::render::{raster, shade_view, GeometryBuffer, RenderOptions, Rgb, Surface};
@@ -32,6 +33,8 @@ const HIDDEN_FROM_CORNERS: f64 = 0.35;
 const DRAWING_SHARE: f64 = 0.2;
 /// How deep a drawing may be, against the narrower way across it: deeper is a pocket or a post.
 const DRAWING_DEPTH: f64 = 0.5;
+/// The least of what shows round a drawing that lies the same way: a mark is on a face, a clip's nose is not.
+const ON_A_FACE: f64 = 0.5;
 /// Places a gap this much of the smaller one's diagonal apart are one feature: the letters of a label, the slots of a grille.
 const ONE_FEATURE_GAP: f64 = 0.6;
 /// How close to one way a triangle must face to count as facing it: within 11°.
@@ -39,6 +42,8 @@ const FACES_THE_SAME_WAY: f64 = 0.98;
 /// How many times wider than what shows of the place the picture is.
 const AROUND: f64 = 2.0;
 const NARROWEST_MM: f64 = 3.0;
+/// Bodies in front of a place are taken away when it shows less than this share of what it does without them.
+const HIDDEN_BY_OTHERS: f64 = 0.5;
 /// Of the whole part's width, what a point is framed at when nobody said.
 const POINT_SHARE: f64 = 0.2;
 /// Pixels a side while looking for the best side.
@@ -124,6 +129,59 @@ pub fn aim(surface: &Surface, bounds: Aabb, place: Place, wish: Wish) -> Result<
         _ => frame,
     };
     Ok(Some(Aim { view, frame, section, seen_mm2 }))
+}
+
+/// Some bodies of a part without the others.
+pub struct Alone {
+    /// By the number [`Surface::bodies`] uses.
+    pub bodies: Vec<u32>,
+    indices: Vec<u32>,
+    faces: Vec<u32>,
+    body_of: Vec<u32>,
+}
+
+impl Alone {
+    /// The bodies `place` is on, or `None` when that is all of them.
+    pub fn with(surface: &Surface, place: Place) -> Option<Self> {
+        let body = |t: usize| surface.bodies.get(t).copied().unwrap_or(0);
+        let mut bodies: Vec<u32> = match place {
+            Place::Faces(faces) => surface.faces.iter().enumerate().filter(|(_, face)| faces.contains(face)).map(|(t, _)| body(t)).collect(),
+            Place::Point(at) => {
+                let (face, _) = nearest_face(surface, at)?;
+                surface.faces.iter().position(|f| *f == face).map(body).into_iter().collect()
+            }
+        };
+        bodies.sort_unstable();
+        bodies.dedup();
+        let kept: Vec<usize> = (0..surface.indices.len() / 3).filter(|t| bodies.contains(&body(*t))).collect();
+        if kept.len() * 3 == surface.indices.len() {
+            return None;
+        }
+        Some(Self {
+            indices: kept.iter().flat_map(|t| surface.indices[t * 3..t * 3 + 3].iter().copied()).collect(),
+            faces: kept.iter().filter_map(|t| surface.faces.get(*t).copied()).collect(),
+            body_of: kept.iter().map(|t| body(*t)).collect(),
+            bodies,
+        })
+    }
+
+    pub fn surface<'a>(&'a self, whole: &Surface<'a>) -> Surface<'a> {
+        Surface { indices: &self.indices, faces: &self.faces, bodies: &self.body_of, ..*whole }
+    }
+}
+
+/// [`aim`], with the bodies in front of the place taken away where they hide it: a clip inside a case is no picture of the case.
+pub fn aim_uncovered(surface: &Surface, bounds: Aabb, place: Place, wish: Wish) -> Result<Option<(Aim, Option<Alone>)>> {
+    let Some(covered) = aim(surface, bounds, place, wish)? else { return Ok(None) };
+    if wish.section.is_some() {
+        return Ok(Some((covered, None)));
+    }
+    let Some(alone) = Alone::with(surface, place) else { return Ok(Some((covered, None))) };
+    let bare = aim(&alone.surface(surface), bounds, place, wish)?;
+    Ok(Some(match bare {
+        Some(bare) if covered.seen_mm2 < HIDDEN_BY_OTHERS * bare.seen_mm2 => (bare, Some(alone)),
+        _ => (covered, None),
+    }))
 }
 
 /// The face nearest `at` and how far off it is.
@@ -245,7 +303,20 @@ fn onto_the_drawing(surface: &Surface, bounds: Aabb, frame: Frame, place: Place)
     let named = SQUARE_ON.into_iter().find(|view| -view.axes().2.dot(&facing) > 0.9999);
     let Some(view) = named.or_else(|| View::toward([facing.x, facing.y, facing.z])) else { return Ok(None) };
     let (seen, _) = seen_from(surface, bounds, frame, place, None, view)?;
-    Ok((seen >= flat / 2.0).then_some((view, seen)))
+    Ok((seen >= flat / 2.0 && lies_on_a_face(surface, bounds, frame, faces, view)?).then_some((view, seen)))
+}
+
+/// Whether what `view` shows round these faces is mostly square to it, or nothing is round them.
+fn lies_on_a_face(surface: &Surface, bounds: Aabb, frame: Frame, faces: &[u32], view: View) -> Result<bool> {
+    let buffer = scout(surface, bounds, frame, None, view)?;
+    let pixels = (0..buffer.size).flat_map(|y| (0..buffer.size).map(move |x| (x, y)));
+    let round: Vec<f32> = pixels
+        .filter(|(x, y)| buffer.face_at(*x, *y).is_some_and(|face| !faces.contains(&face)))
+        .map(|(x, y)| buffer.image[(y as usize, x as usize)].normal)
+        .map(|[x, y, z]| z / (x * x + y * y + z * z).sqrt())
+        .collect();
+    let same_way = round.iter().filter(|toward| f64::from(**toward) >= FACES_THE_SAME_WAY).count();
+    Ok(same_way as f64 >= ON_A_FACE * round.len() as f64)
 }
 
 /// Whether these triangles reach along `way` much less than they do across it.
@@ -344,6 +415,10 @@ fn shown(buffer: &GeometryBuffer, frame: Frame, place: Place, x: u32, y: u32) ->
     if let Place::Faces(faces) = place {
         buffer.face_at(x, y).filter(|face| faces.contains(face))?;
     }
+    // Behind the see-through blue of a reference body a small feature cannot be read.
+    if buffer.front_at(x, y).is_some() {
+        return None;
+    }
     let point = buffer.model_point(x, y)?.map(f64::from);
     let point = Vector3::new(point[0], point[1], point[2]);
     match place {
@@ -380,8 +455,8 @@ pub fn cut_captions(cut: Cut, view: View) -> [String; 2] {
 }
 
 /// Write `lines` down the picture's top left corner, each in the first of its
-/// wordings that fits; one that fits in no wording is left out.
-pub fn caption(image: &mut Rgb, lines: &[Vec<String>]) {
+/// wordings that fits; one that fits in no wording is left out. Returns where they end.
+pub fn caption(image: &mut Rgb, lines: &[Vec<String>]) -> u32 {
     let scale = (image.width / 256).max(1);
     let margin = 3 * scale;
     let mut y = margin;
@@ -391,21 +466,24 @@ pub fn caption(image: &mut Rgb, lines: &[Vec<String>]) {
         image.label(margin, y, text, scale, INK, PLATE);
         y += crate::font::text_height(scale) + 6 * scale;
     }
+    y
 }
 
 /// The whole part small in the bottom right corner, from the same side, with
 /// what the picture shows boxed. Nothing where the picture shows most of the
-/// part, or is too small to hold it.
-pub fn inset(image: &mut Rgb, surface: &Surface, bounds: Aabb, aim: &Aim, face_colors: &[Option<[u8; 3]>]) -> Result<()> {
+/// part, or is too small to hold it. Returns the corner it took.
+pub fn inset(image: &mut Rgb, surface: &Surface, bounds: Aabb, aim: &Aim, face_colors: &[Option<[u8; 3]>], cut: &[CutBody]) -> Result<Option<Spot>> {
     let whole = Frame::whole(bounds);
     if image.width < NARROWEST_WITH_INSET_PX || aim.frame.across_mm() > NEEDS_INSET_BELOW * whole.across_mm() {
-        return Ok(());
+        return Ok(None);
     }
     let size = image.width * INSET_SHARE.0 / INSET_SHARE.1;
     let line = (image.width / 256).max(1);
     let options = RenderOptions { size, section: aim.section, ..Default::default() };
     let buffer = raster(surface, bounds, aim.view, &options)?;
-    let mut small = shade_view(&buffer, &options, face_colors).downsample(options.supersample);
+    let mut small = shade_view(&buffer, &options, face_colors);
+    crate::cut_bodies::paint(&mut small, &buffer, cut);
+    let mut small = small.downsample(options.supersample);
 
     let (right, up, _) = aim.view.axes();
     let off = V3 { x: aim.frame.centre.x - whole.centre.x, y: aim.frame.centre.y - whole.centre.y, z: aim.frame.centre.z - whole.centre.z };
@@ -423,7 +501,7 @@ pub fn inset(image: &mut Rgb, surface: &Surface, bounds: Aabb, aim: &Aim, face_c
     let at = image.width - size - 3 * line;
     image.rect(at - line, at - line, at + size + line, at + size + line, INSET_BORDER);
     image.blit(&small, at, at);
-    Ok(())
+    Ok(Some([at - line, at - line, image.width, image.height]))
 }
 
 #[cfg(test)]
@@ -509,6 +587,47 @@ mod tests {
         assert_eq!(aimed(Place::Faces(&[0]), Wish::default()).view, View::Left);
     }
 
+    /// A clip's nose is as flat as a mark, and square on it is a rectangle: what is round it slopes away.
+    #[test]
+    fn a_small_flat_face_among_others_is_looked_at_from_a_corner() {
+        let mut nose = Block { positions: vec![], normals: vec![], indices: vec![], faces: vec![] };
+        nose.square(2, 0.0, 1.0, 2.0, [0.0, 0.0], 0);
+        for out in [-1.0f32, 1.0] {
+            let first = (nose.positions.len() / 3) as u32;
+            nose.positions.extend([[2.0, -2.0, 0.0], [12.0, -2.0, -10.0], [12.0, 2.0, -10.0], [2.0, 2.0, 0.0]].iter().flat_map(|[x, y, z]| [x * out, *y, *z]));
+            nose.normals.extend([out * 0.707, 0.0, 0.707].repeat(4));
+            nose.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+            nose.faces.extend([1; 2]);
+        }
+        let bounds = Aabb { min: V3::new(-12.0, -2.0, -10.0), max: V3::new(12.0, 2.0, 0.0) };
+        let look = |faces: &[u32]| aim(&nose.surface(), bounds, Place::Faces(faces), Wish::default()).unwrap().unwrap().view;
+        assert_eq!(look(&[0]), View::Iso);
+    }
+
+    /// A clip inside a case: from every side the case is in front, so the picture is of the clip's own body.
+    #[test]
+    fn a_place_another_body_hides_is_drawn_without_it() {
+        let mut parts = Block { positions: vec![], normals: vec![], indices: vec![], faces: vec![] };
+        parts.square(2, 0.0, 1.0, 2.0, [0.0, 0.0], 0);
+        for axis in 0..3 {
+            for out in [-1.0, 1.0] {
+                parts.square(axis, out * 20.0, out, 20.0, [0.0, 0.0], 1);
+            }
+        }
+        let bodies: Vec<u32> = parts.faces.clone();
+        let surface = Surface { bodies: &bodies, ..parts.surface() };
+        let bounds = Aabb::from_center_half(V3::new(0.0, 0.0, 0.0), V3::new(20.0, 20.0, 20.0));
+        let looked = |faces: &[u32], wish| aim_uncovered(&surface, bounds, Place::Faces(faces), wish).unwrap().unwrap();
+
+        let (clip, alone) = looked(&[0], Wish::default());
+        assert_eq!(alone.map(|alone| alone.bodies), Some(vec![0]));
+        assert!(clip.seen_mm2 > 0.0 && clip.view == View::Top, "{clip:?}");
+        let (_, case) = looked(&[1], Wish::default());
+        assert!(case.is_none(), "what shows as it stands is drawn with everything round it");
+        let cut = Wish { section: Some(Section { axis: Axis::Y, at_mm: None, keep: None }), ..Wish::default() };
+        assert!(looked(&[0], cut).1.is_none(), "a cut opens the case by itself");
+    }
+
     /// Each letter of an engraved word is faces of its own, and the holes in a plate's corners are not one feature.
     #[test]
     fn what_stands_close_together_is_one_feature() {
@@ -587,7 +706,7 @@ mod tests {
         let block = Block::new();
         let close = aimed(Place::Faces(&[6]), Wish { from: Some(View::Top), ..Wish::default() });
         let mut image = Rgb::new(512, 512, [0, 0, 0]);
-        inset(&mut image, &block.surface(), bounds(), &close, &[]).unwrap();
+        inset(&mut image, &block.surface(), bounds(), &close, &[], &[]).unwrap();
         let boxed: Vec<(u32, u32)> = (0..512).flat_map(|y| (0..512).map(move |x| (x, y))).filter(|(x, y)| image.get(*x, *y) == BOX).collect();
         let middle = |axis: fn(&(u32, u32)) -> u32| boxed.iter().map(|p| axis(p) as f64).sum::<f64>() / boxed.len() as f64;
         let size = 512.0 * 11.0 / 32.0;
@@ -598,7 +717,7 @@ mod tests {
 
         let mut most = Rgb::new(512, 512, [0, 0, 0]);
         let wide = Aim { frame: Frame::whole(bounds()), ..close };
-        inset(&mut most, &block.surface(), bounds(), &wide, &[]).unwrap();
+        inset(&mut most, &block.surface(), bounds(), &wide, &[], &[]).unwrap();
         assert!(most.get(400, 400) == [0, 0, 0], "a picture of most of the part needs none");
     }
 }

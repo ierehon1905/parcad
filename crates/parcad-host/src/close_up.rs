@@ -3,7 +3,7 @@
 //! measured on the built part (`parcad_core::close_up`).
 
 use crate::mcp::SectionRequest;
-use parcad_core::close_up::{Aim, Place, Wish};
+use parcad_core::close_up::{Aim, Alone, Place, Wish};
 use parcad_core::graph::V3;
 use parcad_core::measure::Aabb;
 use parcad_core::render::Surface;
@@ -212,7 +212,12 @@ impl Shot {
     /// The close-up measured out on the built part, `None` for a view of all of it.
     pub fn aim(&self, surface: &Surface, bounds: Aabb, evaluated: &Evaluated) -> Result<Option<Aimed>, String> {
         let wish = Wish { centre: None, across_mm: self.across_mm, from: self.from, section: self.section };
-        let look_so = |place: Place, wish: Wish| parcad_core::close_up::aim(surface, bounds, place, wish).map_err(|e| format!("looking for the close-up's side: {e:#}"));
+        let look_so = |place: Place, wish: Wish| parcad_core::close_up::aim_uncovered(surface, bounds, place, wish).map_err(|e| format!("looking for the close-up's side: {e:#}"));
+        let side_given = self.from.is_some();
+        let named = |alone: &Option<Alone>| {
+            let name = |body: &u32| evaluated.body_names.get(*body as usize).cloned();
+            alone.as_ref().map(|alone| alone.bodies.iter().filter_map(name).collect::<Vec<_>>())
+        };
         match &self.spot {
             None => Ok(None),
             Some(Spot::Point(at)) => {
@@ -222,14 +227,15 @@ impl Shot {
                     Some(faces) => look_so(Place::Faces(&faces), Wish { centre: Some(point), across_mm: Some(across), ..wish })?,
                     None => look_so(Place::Point(point), wish)?,
                 };
-                let aim = aim.ok_or_else(|| {
+                let (aim, alone) = aim.ok_or_else(|| {
                     format!(
                         "nothing of the part is near {at:?}: it spans {} to {} mm. `at` is a point on the part, such as a tag's `center` in `tag_extents`",
                         corner(bounds.min),
                         corner(bounds.max)
                     )
                 })?;
-                Ok(Some(Aimed { aim, caption: at.map(parcad_core::close_up::plain_mm).join(", "), of: None, places: 1 }))
+                let caption = at.map(parcad_core::close_up::plain_mm).join(", ");
+                Ok(Some(Aimed { aim, only: named(&alone), alone, caption, of: None, places: 1, side_given }))
             }
             Some(Spot::Tag(tag, near)) => {
                 let places = places_of(surface, evaluated, tag);
@@ -240,15 +246,21 @@ impl Shot {
                         places.iter().min_by(|a, b| off(a).total_cmp(&off(b))).into_iter().collect()
                     }
                 };
-                let mut best: Option<Aim> = None;
+                let open_to_view = |(aim, alone): &(Aim, Option<Alone>)| alone.is_none() && aim.seen_mm2 > 0.0;
+                let mut best: Option<(Aim, Option<Alone>)> = None;
                 for faces in candidates {
-                    let Some(aim) = look_so(Place::Faces(faces), wish)? else { continue };
-                    if best.as_ref().is_none_or(|so_far| aim.seen_mm2 > so_far.seen_mm2 * CLEARLY_MORE) {
-                        best = Some(aim);
+                    let Some(looked) = look_so(Place::Faces(faces), wish)? else { continue };
+                    let better = best.as_ref().is_none_or(|so_far| match (open_to_view(&looked), open_to_view(so_far)) {
+                        (true, false) => true,
+                        (false, true) => false,
+                        _ => looked.0.seen_mm2 > so_far.0.seen_mm2 * CLEARLY_MORE,
+                    });
+                    if better {
+                        best = Some(looked);
                     }
                 }
-                let aim = best.ok_or_else(|| no_such_tag(evaluated, tag))?;
-                Ok(Some(Aimed { aim, caption: tag.clone(), of: Some(tag.clone()), places: places.len() }))
+                let (aim, alone) = best.ok_or_else(|| no_such_tag(evaluated, tag))?;
+                Ok(Some(Aimed { aim, only: named(&alone), alone, caption: tag.clone(), of: Some(tag.clone()), places: places.len(), side_given }))
             }
         }
     }
@@ -312,12 +324,29 @@ fn places_of(surface: &Surface, evaluated: &Evaluated, tag: &str) -> Vec<Vec<u32
 /// A close-up ready to draw, and what the reply says about it.
 pub struct Aimed {
     pub aim: Aim,
-    pub caption: String,
+    /// The bodies drawn, when not all are.
+    pub alone: Option<Alone>,
+    only: Option<Vec<String>>,
+    caption: String,
     of: Option<String>,
     places: usize,
+    side_given: bool,
 }
 
 impl Aimed {
+    /// What the picture says it is of, each line in the wordings it may take.
+    pub fn captions(&self) -> Vec<Vec<String>> {
+        let mut lines = vec![vec![format!("CLOSE-UP: {}", self.caption), "CLOSE-UP".to_string()]];
+        if let Some(only) = &self.only {
+            let hidden = "OTHER BODIES HIDDEN".to_string();
+            lines.push(match only.as_slice() {
+                [one] => vec![format!("ONLY {one} DRAWN, {hidden}"), hidden],
+                _ => vec![hidden],
+            });
+        }
+        lines
+    }
+
     pub fn report(&self) -> CloseUp {
         let round = |v: f64| (v * 100.0).round() / 100.0 + 0.0;
         let centre = self.aim.frame.centre;
@@ -327,8 +356,15 @@ impl Aimed {
             across_mm: round(self.aim.frame.across_mm()),
             from: self.aim.view.sides_seen(),
             one_of: (self.places > 1).then_some(self.places),
-            hidden: (self.aim.seen_mm2 == 0.0 && self.aim.section.is_none())
-                .then(|| "the spot does not show from this side; leave `from` out for one that sees it".to_string()),
+            only: self.only.clone(),
+            hidden: (self.aim.seen_mm2 == 0.0 && self.aim.section.is_none()).then(|| {
+                let fix = if self.side_given {
+                    "the spot does not show from this side; leave `from` out for one that sees it"
+                } else {
+                    "the spot is closed in and shows from no side; give this picture a `section`"
+                };
+                fix.to_string()
+            }),
         }
     }
 }
