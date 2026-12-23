@@ -3112,6 +3112,24 @@ them in the parameter's description to leave `regions` out changed nothing: all
 eight asked for it again, and all eight answered right. So the names are drawn
 there too.
 
+**What stands behind the cut is kept, at half its brightness.** Ten assemblies
+with something behind the cut or an empty gap in it, each drawn with the back as
+bright as it was, dimmed, and left out. Sonnet 5.6 was asked too, thinking off.
+
+| asked | behind the cut | Haiku | Sonnet | GPT |
+|---|---|---|---|---|
+| is this gap empty, or a part | as bright as the rest | 18/27 | 18/18 | 3/3 |
+| | half as bright, as it ships | **15/15** | 9/9 | 9/9 |
+| | left out | 27/27 | 18/18 | 3/3 |
+| what stands behind the cut | as bright as the rest | 18/18 | 12/12 | 6/6 |
+| | half as bright, as it ships | **30/30** | 18/18 | 17/18 |
+| | left out | 6/18 | 5/12 | 2/6 |
+
+Haiku took a grey wall seen through an empty gap for one more part. At 0.35 of
+the brightness GPT took a post before a dark wall for an opening in 3 of 6; at
+half, in 1 of 6. A cut through one body has nothing to tell apart and is drawn
+as before.
+
 What a picture without names costs a stronger model is tokens, not the answer.
 GPT was right in both arms: 240,000 to 990,000 input tokens and 2 to 5 calls a
 trial while the `regions` picture had no names, 67,000 to 69,000 and one call

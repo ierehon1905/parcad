@@ -1580,6 +1580,25 @@ mod tests {
         assert_ne!(cut[0].color, cut[1].color);
         assert!(crate::cut_bodies::bodies_cut(&cut_area(&vec![0; bodies.len()]).1, &names).is_empty());
 
+        // Looked at from above, the plate behind the cut post is half as bright; with one body cut nothing changes.
+        let above = |bodies: &[u32]| {
+            let opts = RenderOptions { section: Some(Section { axis: Axis::Z, at_mm: Some(10.0), keep: Some(Keep::Below) }), ..opts };
+            raster(&Surface { bodies, ..mesh.surface() }, bounds, View::Top, &opts).expect("raster")
+        };
+        let buf = above(&bodies);
+        let plain = shade_view(&buf, &opts, &[]);
+        let painted = |cut: &[crate::cut_bodies::CutBody]| {
+            let mut image = shade_view(&buf, &opts, &[]);
+            crate::cut_bodies::paint(&mut image, &buf, cut);
+            image
+        };
+        let beside = (buf.size / 2 + buf.size / 5, buf.size / 2);
+        assert!(!buf.is_cut(beside.0, beside.1) && buf.model_point(beside.0, beside.1).is_some());
+        let halfway = |c: usize| (plain.get(beside.0, beside.1)[c] as f32 + BACKGROUND[c] as f32) / 2.0;
+        let dimmed = painted(&cut).get(beside.0, beside.1);
+        assert!((0..3).all(|c| (dimmed[c] as f32 - halfway(c)).abs() <= 1.0), "{dimmed:?}");
+        assert_eq!(painted(&[]).get(beside.0, beside.1), plain.get(beside.0, beside.1));
+
         let (as_one, _, _) = cut_area(&[]);
         assert!((as_one - 500.0).abs() < 500.0 * 0.03, "read as one shell, the overlap is uncapped: {as_one:.1} mm²");
     }

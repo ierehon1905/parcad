@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use crate::render::{GeometryBuffer, Rgb, CUT_FACE, LABEL_INK, LABEL_PLATE, NO_BODY};
+use crate::render::{GeometryBuffer, Rgb, BACKGROUND, CUT_FACE, LABEL_INK, LABEL_PLATE, NO_BODY};
 use crate::tags::{assign_colors, PALETTE};
 
 /// Cut face smaller than this share of all of it is a speck: coloured, and named only in the reply.
@@ -55,14 +55,27 @@ pub fn bodies_said(bodies: &[CutBody], coloured: bool) -> Vec<String> {
     all
 }
 
-/// Paint each body's cut face, on the picture before it is scaled down.
+/// How bright what stands behind the cut is left, of what it was: at full brightness an empty
+/// gap with a wall behind it was read as one more part.
+const BEHIND_THE_CUT: f32 = 0.5;
+
+/// Paint each body's cut face and dim what is behind the cut, on the picture before it is
+/// scaled down. A picture with no bodies to tell apart is left as it is.
 pub fn paint(image: &mut Rgb, buf: &GeometryBuffer, bodies: &[CutBody]) {
+    if bodies.is_empty() {
+        return;
+    }
     for y in 0..buf.size {
         for x in 0..buf.size {
+            let was = image.get(x, y);
             let body = buf.cut_body.get((y * buf.size + x) as usize).copied().unwrap_or(NO_BODY);
-            let Some(cut) = bodies.iter().find(|cut| cut.body == body) else { continue };
-            let light = image.get(x, y)[0] as f32 / CUT_FACE[0] as f32;
-            image.set(x, y, cut.color.map(|c| (c as f32 * light).clamp(0.0, 255.0) as u8));
+            if let Some(cut) = bodies.iter().find(|cut| cut.body == body) {
+                let light = was[0] as f32 / CUT_FACE[0] as f32;
+                image.set(x, y, cut.color.map(|c| (c as f32 * light).clamp(0.0, 255.0) as u8));
+            } else if !buf.is_cut(x, y) {
+                let dimmed = |c: usize| (was[c] as f32 * BEHIND_THE_CUT + BACKGROUND[c] as f32 * (1.0 - BEHIND_THE_CUT)).round() as u8;
+                image.set(x, y, [dimmed(0), dimmed(1), dimmed(2)]);
+            }
         }
     }
 }
