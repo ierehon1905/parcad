@@ -1,16 +1,7 @@
 import { expect, test } from "bun:test";
-import * as THREE from "three";
 
-import { corners, jumped, loopOf, loopTriangles, patches, pathLength, resample, strip, trailRuns, type Screen, type Spot } from "./mark-geometry";
+import { corners, loopOf, loopSamples, pathLength, resample, type Screen, type Spot } from "./mark-geometry";
 import { describe } from "./mark-words";
-
-const triangulate = (outline: Screen[]) =>
-  THREE.ShapeUtils.triangulateShape(outline.map(([x, y]) => new THREE.Vector2(x, y)), []) as [number, number, number][];
-
-/** A plate at z = 0 seen from straight above, one millimetre to a pixel: the surface under a screen point. */
-function plate(body = "plate"): (at: Screen) => Spot {
-  return ([x, y]) => ({ point: [x, y, 0], normal: [0, 0, 1], face: 1, body, mmPerPixel: 1 });
-}
 
 function circle(radius: number, steps = 64): Screen[] {
   return Array.from({ length: steps + 1 }, (_, i) => {
@@ -110,60 +101,10 @@ test("going round twice is one loop by its outer line", () => {
   expect(loop.length).toBeLessThan(resample(twice, 6).length * 0.7);
 });
 
-test("a painted hairpin keeps its width through the turn", () => {
-  const at = plate();
-  const hairpin = [...[0, 5, 10, 15].map((x) => at([x, 0])), ...[15, 10, 5, 0].map((x) => at([x, 4]))];
-  const { positions } = strip(hairpin, 2);
-  for (let i = 0; i < positions.length; i += 6) {
-    const width = Math.hypot(positions[i]! - positions[i + 3]!, positions[i + 1]! - positions[i + 4]!);
-    expect(width).toBeCloseTo(2, 6);
-  }
-});
-
-test("a loop's patch covers its inside and nothing past its line", () => {
-  const radius = 40;
-  const inside = loopTriangles(circle(radius), 5, triangulate);
-  let area = 0;
-  for (const [a, b, c] of inside) {
-    area += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2;
-    for (const [x, y] of [a, b, c]) expect(Math.hypot(x, y)).toBeLessThanOrEqual(radius + 1e-9);
-    const sides = [Math.hypot(a[0] - b[0], a[1] - b[1]), Math.hypot(b[0] - c[0], b[1] - c[1]), Math.hypot(c[0] - a[0], c[1] - a[1])];
-    expect(Math.max(...sides)).toBeLessThanOrEqual(5 * 1.5 + 1e-9);
-  }
-  // The outline is a polygon inside the circle: within a percent of it at this spacing.
-  expect(area / (Math.PI * radius * radius)).toBeGreaterThan(0.99);
-});
-
-test("a loop that crosses onto another body is cut into a patch on each", () => {
-  const onTwo = ([x, y]: Screen): Spot => ({ point: [x, y, 0], normal: [0, 0, 1], body: x < 0 ? "lid" : "tray", mmPerPixel: 1 });
-  const byBody = patches(loopTriangles(circle(30), 5, triangulate), onTwo);
-  expect([...byBody.keys()].sort()).toEqual(["lid", "tray"]);
-});
-
-test("neighbours far apart on the part sit across an edge; a surface seen at a slant is not one", () => {
-  const near: Spot = { point: [0, 0, 0], normal: [0, 0, 1], body: "b", mmPerPixel: 0.1 };
-  const slanted: Spot = { ...near, point: [0, 0, 2] };
-  const behind: Spot = { ...near, point: [0, 0, 30] };
-  expect(jumped(near, slanted, 3)).toBe(false);
-  expect(jumped(near, behind, 3)).toBe(true);
-  expect(jumped(near, { ...near, body: "other" }, 3)).toBe(true);
-});
-
-test("a line breaks where it leaves the part or jumps an edge, and keeps every run that has length", () => {
-  const at = plate();
-  const behind = (s: Screen): Spot => ({ ...at(s), point: [s[0], s[1], 50] });
-  const trail = [at([0, 0]), at([3, 0]), undefined, at([9, 0]), at([12, 0]), behind([15, 0]), behind([18, 0])];
-  expect(trailRuns(trail, 3).map((run) => run.length)).toEqual([2, 2, 2]);
-});
-
-test("a strip keeps its width in millimetres along a line on the surface", () => {
-  const at = plate();
-  const { positions } = strip([at([0, 0]), at([10, 0]), at([20, 5])], 2);
-  for (let i = 0; i < positions.length; i += 6) {
-    const width = Math.hypot(positions[i]! - positions[i + 3]!, positions[i + 1]! - positions[i + 4]!, positions[i + 2]! - positions[i + 5]!);
-    expect(width).toBeCloseTo(2, 9);
-    expect(positions[i + 2]).toBe(0);
-  }
+test("a loop is read all over its inside and nowhere else", () => {
+  const samples = loopSamples(circle(40), 5);
+  for (const at of samples) expect(Math.hypot(...at)).toBeLessThanOrEqual(40);
+  expect((samples.length * 25) / (Math.PI * 40 * 40)).toBeCloseTo(1, 1);
 });
 
 test("the model is told each mark by number, with the ids list_entities gives", () => {

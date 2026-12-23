@@ -7,7 +7,7 @@
 
 import * as THREE from "three";
 
-import { strip, type Spot } from "./mark-geometry";
+import type { Spot } from "./mark-geometry";
 
 /** How see-through the inside of a pin or a loop is, and a painted stroke. */
 const INSIDE_OPACITY = 0.32;
@@ -15,13 +15,14 @@ const STROKE_OPACITY = 0.45;
 /** A number's disc on screen, in pixels. */
 const NUMBER_PX = 26;
 /**
- * How far each layer of a mark is drawn in front of the surface it lies on, and
- * when: all after the lit face under the pointer (`faceHighlight`: -4, order
- * 3 and 4), and a line over its own inside. Two layers at one offset show
- * through each other in specks.
+ * A mark lies in the surface itself, so it is drawn this little in front of it,
+ * clear of the see-through part's own offset (`SEE_THROUGH_OFFSET`, -1). More would pull it
+ * through whatever stands just before a slanted face.
  */
-const INSIDE_LAYER = { offset: -6, order: 5 };
-const LINE_LAYER = { offset: -8, order: 6 };
+const IN_FRONT = -2;
+/** All after the lit face under the pointer (`faceHighlight`: 3 and 4), and a line over its own inside. */
+const INSIDE_ORDER = 5;
+const LINE_ORDER = 6;
 
 let markColour: string | undefined;
 /** `--color-mark` from the stylesheet, read once it has loaded. */
@@ -43,8 +44,8 @@ export function dome(spot: Spot, radius: number): THREE.Object3D {
     new THREE.MeshBasicMaterial({ color: colour(), transparent: true, opacity: INSIDE_OPACITY, depthWrite: false }),
   );
   cap.scale.set(1, 0.45, 1);
-  cap.renderOrder = INSIDE_LAYER.order;
-  const rim = onTheSurface(new THREE.RingGeometry(radius * 0.9, radius * 1.05, 48), 1, LINE_LAYER);
+  cap.renderOrder = INSIDE_ORDER;
+  const rim = onTheSurface(new THREE.RingGeometry(radius * 0.9, radius * 1.05, 48), 1, LINE_ORDER);
   rim.rotation.x = -Math.PI / 2;
   pin.add(cap, rim);
   pin.position.set(...spot.point);
@@ -52,24 +53,24 @@ export function dome(spot: Spot, radius: number): THREE.Object3D {
   return pin;
 }
 
-/** A line lying on the surface at one width: a loop's outline in full colour, a painted stroke see-through. */
-export function line(run: readonly Spot[], widthMm: number, outline: boolean): THREE.Object3D {
-  const { positions, index } = strip(run, widthMm);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(index);
-  return onTheSurface(geometry, outline ? 1 : STROKE_OPACITY, LINE_LAYER);
+/** A loop's outline, or a painted stroke, which is see-through; `triangles` lie in the surface. */
+export function line(triangles: readonly number[], outline: boolean): THREE.Object3D {
+  return onTheSurface(asGeometry(triangles), outline ? 1 : STROKE_OPACITY, LINE_ORDER);
 }
 
-/** A loop's inside, laid on the surface. */
+/** A loop's inside; `triangles` lie in the surface. */
 export function patch(triangles: readonly number[]): THREE.Object3D {
+  return onTheSurface(asGeometry(triangles), INSIDE_OPACITY, INSIDE_ORDER);
+}
+
+function asGeometry(triangles: readonly number[]): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(triangles, 3));
-  return onTheSurface(geometry, INSIDE_OPACITY, INSIDE_LAYER);
+  return geometry;
 }
 
 /** Drawn over the surface it was laid on, in depth only, so the surface never shows through it and nothing is lifted off it. */
-function onTheSurface(geometry: THREE.BufferGeometry, opacity: number, layer: { offset: number; order: number }): THREE.Object3D {
+function onTheSurface(geometry: THREE.BufferGeometry, opacity: number, order: number): THREE.Object3D {
   const material = new THREE.MeshBasicMaterial({
     color: colour(),
     // Even at full opacity: three draws opaque things first, and the lit face would then tint it.
@@ -78,11 +79,11 @@ function onTheSurface(geometry: THREE.BufferGeometry, opacity: number, layer: { 
     depthWrite: false,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: layer.offset,
-    polygonOffsetUnits: layer.offset,
+    polygonOffsetFactor: IN_FRONT,
+    polygonOffsetUnits: IN_FRONT,
   });
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.renderOrder = layer.order;
+  mesh.renderOrder = order;
   return mesh;
 }
 

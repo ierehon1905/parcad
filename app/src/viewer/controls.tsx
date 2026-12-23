@@ -16,12 +16,13 @@ import { bodyPoses, drawnDrive, valueAt, type Mechanism, type Move } from "../mo
 import { Icon } from "../ui/icons";
 import { Slider } from "../ui/components/Slider";
 import { Glass } from "../ui/components/Glass";
+import { IconButton } from "../ui/components/IconButton";
 import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { TooltipLayer, tip } from "../ui/tooltip";
 import { ViewToolsPanel, type SectionSignals } from "../ui/view-tools-panel";
 import { standAsDrawn, standOnBed, type PrintLayout } from "../print-view";
 import type { Bounds, Viewport } from "../viewport";
-import { clearMarks, heard, markCount } from "./marks";
+import { clearMarks, drawing, heard, markCount, pencil, takePencil } from "./marks";
 import { count } from "./tally";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
@@ -146,7 +147,7 @@ export function frameResized() {
   reframe = setTimeout(() => framed?.lookAgain(), SETTLED_MS);
 }
 
-// Along the top, as in the window: Model or Print on the left, what changes the view down the right.
+// Along the top, as in the window: Model or Print on the left, what changes the view on the right, and the tools under it.
 function OnView({
   viewport,
   onRequestDisplayMode,
@@ -214,24 +215,46 @@ function OnView({
             <ViewToolsPanel section={section} bounds={partBounds} viewport={viewportRef} />
           </div>
         )}
-        {target && onRequestDisplayMode && (
-          <Glass variant="hud" layout="pointer-events-auto p-1">
-            {/* As tall as a row of segments, so it stands level with the glass beside it. */}
-            <button
-              type="button"
-              class="flex size-[30px] items-center justify-center rounded text-ink-dim hover:text-ink cursor-pointer"
-              aria-label={modeLabel}
-              {...tip({ title: modeLabel })}
-              onClick={() => onRequestDisplayMode(target)}
-            >
-              <Icon name={expanded ? "collapse" : "expand"} class="size-4 shrink-0" />
-            </button>
-          </Glass>
-        )}
+        <div class="flex flex-col items-end gap-2">
+          {target && onRequestDisplayMode && (
+            <Glass variant="hud" layout="pointer-events-auto p-1">
+              <IconButton icon={expanded ? "collapse" : "expand"} label={modeLabel} onClick={() => onRequestDisplayMode(target)} {...tip({ title: modeLabel })} />
+            </Glass>
+          )}
+          <Tools />
+        </div>
       </div>
       <TooltipLayer />
     </>
   );
+}
+
+/** What the pointer does to the part, one under the other down the right edge, where there is room for the next one. */
+function Tools() {
+  // Where the chat passes no marks on, there is nobody to draw for.
+  if (!heard.value) return null;
+  return (
+    <Glass variant="hud" layout="pointer-events-auto flex flex-col gap-1 p-1">
+      <IconButton
+        icon="pencil"
+        label="Draw on the part"
+        pressed={drawing.value}
+        onClick={() => takePencil(!pencil.value)}
+        {...tip({
+          title: "Draw on the part",
+          text: "Circle or paint a place, and the assistant reads where it is. Press again to turn the part.",
+          key: "Shift",
+        })}
+      />
+    </Glass>
+  );
+}
+
+/** What a press on the part does now, in as many words as the line has room for. */
+function howToMark(): string {
+  if (!wide.value) return drawing.value ? "Drag to draw" : "Tap to pin a spot";
+  if (drawing.value) return "Drag to circle or paint an area · click to pin a spot";
+  return heard.value ? "Click to pin a spot · take the pencil to circle or paint an area" : "Click to pin a spot";
 }
 
 /** What is marked for the assistant, on the status line under the part rather than over it. */
@@ -239,16 +262,15 @@ function Marks() {
   if (!partShown.value) return null;
   const count = markCount.value;
   if (count === 0) {
-    const how = wide.value ? "Click to pin a spot · Shift-drag to circle or paint an area" : "Click to pin · Shift-drag to draw";
-    return <span class="truncate text-ink-dim">{how}</span>;
+    return <span class="truncate text-ink-dim">{howToMark()}</span>;
   }
-  const what = count === 1 ? "1 spot marked" : `${count} spots marked`;
+  const what = !wide.value ? `${count} marked` : count === 1 ? "1 spot marked" : `${count} spots marked`;
   return (
     <span class="flex min-w-0 items-center gap-1.5">
       <span class="size-1.5 shrink-0 rounded-full bg-accent" />
       <span class="truncate text-ink">
         {what}
-        <span class="text-ink-dim">{heard.value ? " for the assistant" : " · this chat does not pass marks on"}</span>
+        {(wide.value || !heard.value) && <span class="text-ink-dim">{heard.value ? " for the assistant" : " · this chat does not pass marks on"}</span>}
       </span>
       <button
         type="button"

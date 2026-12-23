@@ -112,13 +112,14 @@ export function ViewToolsPanel({
 
       {travel.value && (
         <div class={ROW}>
+          {/* As long as the row above leaves it: the glass keeps its width, or it covers what stands beside it in a narrow card. */}
           <input
             type="range"
             min={travel.value.min}
             max={travel.value.max}
             step={travel.value.step}
             value={section.at.value}
-            class="w-[112px] p-0"
+            class="w-0 min-w-0 flex-1 p-0"
             onInput={(e) => (section.at.value = Number(e.currentTarget.value))}
           />
           {/* Holds its width as the slider moves, so the flip button beside it

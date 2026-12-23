@@ -49,6 +49,8 @@ pub(crate) const TALLIED: &[&str] = &[
     // A spot pinned and an area drawn; `face_marked` is what 0.0.71's viewer, still cached in some chats, sends for a pin.
     "pin_placed",
     "area_drawn",
+    // The pencil taken by its button; an area drawn without one was drawn with Shift held.
+    "pencil_taken",
     "face_marked",
     "marks_cleared",
     // Marks handed to the model with the user's next message.

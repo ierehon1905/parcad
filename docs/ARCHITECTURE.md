@@ -1244,21 +1244,28 @@ on dark glass.
 
 A click pins the spot under it for the assistant: the exact point, and the
 face, edge or corner it lands on, smallest first, as the window's hover picks
-them. Shift adds a pin. A drag with Shift held draws: a loop marks the surface
-inside it, an open stroke the surface along it. A click off the part or Esc
-clears them (`viewer/marks.ts`). There is no marking mode: the gestures that
-mark are not the ones that turn the part.
+them. With the pencil taken, or Shift held, a drag draws instead of turning the
+part: a loop marks the surface inside it, an open stroke the surface along it,
+and a click adds a pin rather than replacing them. The pencil is a button under
+the full screen one, for a phone and for whoever would never guess Shift; while
+it is taken two fingers turn the part. A click off the part or Esc clears the
+marks (`viewer/marks.ts`).
 
-What is drawn is never a picture projected onto the part. Every point of a line
-and every corner of a loop's inside is the surface under that screen point
-(`Viewport.surfaceAt`), so a drawing lies where the hand went however the view
-was turned. A loop is cut into triangles on screen along its own line, so the
-fill ends exactly at the outline; a line is a strip of one width in
-millimetres in the surface's own plane. Neighbours that land far further apart
-than their distance on screen allows sit either side of an edge of the part,
-and the line breaks there rather than bridging it (`viewer/mark-geometry.ts`,
-tested in bun). Each piece hangs on the body it lies on (`Viewport.overlay`),
-so it turns with the part, moves with a motion and is cut by a section.
+What is drawn is cut out of the part's own triangles, so it lies in the surface
+itself wherever that bends or ends. The first version joined points sampled on
+the surface with triangles of its own: they cut the corner under every rounding,
+which showed as grey diamonds in the fill, and stopped short at each edge and
+seam in teeth. Now the part is taken as it stood on screen (`Viewport.seenFrom`,
+`viewer/mark-view.ts`): each triangle is cut to the loop, then by everything
+that stood in front of it. On screen a flat triangle's `1 / depth` is even from
+corner to corner, so each of those is a cut by a straight line, exact at any
+slant. A line is every place seen within half its width of where it runs, in
+millimetres on the surface (`viewer/mark-band.ts`), so it keeps that width, turns
+over an edge and crosses a seam between two bodies without a gap, and breaks
+only where the surface behind is farther away. Each piece hangs on the body it
+lies on (`Viewport.overlay`), so it turns with the part, moves with a motion and
+is cut by a section. The three are pure numbers, tested in bun: what a loop
+covers is held to the loop's own area on screen, with no gap and nothing twice.
 
 The marks reach the model through `ui/update-model-context`, numbered as the
 viewer numbers them (`viewer/mark-words.ts`): a pin's point in the part's own

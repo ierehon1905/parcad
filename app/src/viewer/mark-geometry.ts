@@ -1,8 +1,8 @@
 /**
- * The geometry of what a person draws over the part: the path on screen, the
- * triangles a loop is cut into, and how points that landed on the surface are
- * joined into strips and patches. Pure arithmetic on numbers, so it runs in
- * bun; the viewport only says what lies under a screen point.
+ * The geometry of what a person draws over the part: whether a path on screen
+ * is a loop or a line, and the few points it is told by. Pure arithmetic on
+ * numbers, so it runs in bun. What of the part it covers is `mark-view.ts`, the
+ * line laid on it `mark-band.ts`.
  */
 
 export type Screen = [number, number];
@@ -32,12 +32,6 @@ export const LOOP_GAP_SHARE = 0.35;
 export const LOOP_OF_STROKE = 0.5;
 /** The path is read for its shape at this spacing, so a shaky hand's jitter adds no turning. */
 const SHAPE_STEP_PX = 6;
-/**
- * Neighbours on screen this many times farther apart on the part than their
- * distance on screen allows sit either side of an edge of the part, on surfaces
- * at different depths. A surface seen nearly edge-on stretches them less.
- */
-export const JUMP = 10;
 
 export function pathLength(path: readonly Screen[]): number {
   let total = 0;
@@ -241,32 +235,14 @@ export function resample(path: readonly Screen[], step: number): Screen[] {
   return out;
 }
 
-/**
- * A loop cut into triangles on screen, each split until no side is longer than
- * `step`: the loop's own outline is the edge of the patch, and every corner is
- * close enough to its neighbours to follow a curved surface.
- * `triangulate` is earcut over the outline, handed in so this stays pure.
- */
-export function loopTriangles(
-  path: readonly Screen[],
-  step: number,
-  triangulate: (outline: Screen[]) => [number, number, number][],
-): [Screen, Screen, Screen][] {
-  const outline = resample([...path, path[0]!], step).slice(0, -1);
-  const out: [Screen, Screen, Screen][] = [];
-  const split = (a: Screen, b: Screen, c: Screen) => {
-    const sides: [number, Screen, Screen, Screen][] = [
-      [distance(a, b), a, b, c],
-      [distance(b, c), b, c, a],
-      [distance(c, a), c, a, b],
-    ];
-    const [longest, p, q, r] = sides.reduce((best, side) => (side[0] > best[0] ? side : best));
-    if (longest <= step * 1.5) return void out.push([a, b, c]);
-    const middle: Screen = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    split(p, middle, r);
-    split(middle, q, r);
-  };
-  for (const [i, j, k] of triangulate(outline)) split(outline[i]!, outline[j]!, outline[k]!);
+/** Screen points inside a loop, on a grid `step` apart. */
+export function loopSamples(loop: readonly Screen[], step: number): Screen[] {
+  const xs = loop.map(([x]) => x);
+  const ys = loop.map(([, y]) => y);
+  const out: Screen[] = [];
+  for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
+    for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) if (inside([x, y], loop)) out.push([x, y]);
+  }
   return out;
 }
 
@@ -288,48 +264,6 @@ export function brushSamples(path: readonly Screen[], radius: number, step: numb
     }
   }
   return out;
-}
-
-/** Whether two spots that were `screenPx` apart on screen are on surfaces either side of an edge. */
-export function jumped(a: Spot, b: Spot, screenPx: number): boolean {
-  return a.body !== b.body || distance3(a.point, b.point) > screenPx * Math.max(a.mmPerPixel, b.mmPerPixel) * JUMP;
-}
-
-/** A line's spots split into runs that each lie on one body without crossing an edge or leaving the part. */
-export function trailRuns(trail: readonly (Spot | undefined)[], stepPx: number): Spot[][] {
-  const runs: Spot[][] = [];
-  let run: Spot[] = [];
-  for (const spot of trail) {
-    const last = run[run.length - 1];
-    if (!spot || (last && jumped(last, spot, stepPx))) {
-      if (run.length > 1) runs.push(run);
-      run = [];
-    }
-    if (spot) run.push(spot);
-  }
-  if (run.length > 1) runs.push(run);
-  return runs;
-}
-
-/**
- * A strip `widthMm` wide lying on the surface along a run: each spot gives two
- * corners, out to either side in the surface's own plane, so the strip keeps
- * its width however the run was seen when it was drawn.
- */
-export function strip(run: readonly Spot[], widthMm: number): { positions: number[]; index: number[] } {
-  const positions: number[] = [];
-  run.forEach(({ point, normal }, i) => {
-    // The two segments' directions, each of unit length, added: a hairpin's two halves cancel in a chord, never in these.
-    const coming = i > 0 ? normalise(sub(point, run[i - 1]!.point)) : undefined;
-    const going = i < run.length - 1 ? normalise(sub(run[i + 1]!.point, point)) : undefined;
-    const along = coming && going ? add(coming, going) : (coming ?? going)!;
-    const heading = Math.hypot(...along) > 1e-6 ? along : coming!;
-    const side = scale(normalise(cross(heading, normal)), widthMm / 2);
-    positions.push(...add(point, side), ...sub(point, side));
-  });
-  const index: number[] = [];
-  for (let i = 0; i < run.length - 1; i++) index.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
-  return { positions, index };
 }
 
 /**
@@ -359,57 +293,33 @@ export function corners(outline: readonly Point3[], most: number, slack = 0.05):
   return kept.map((i) => outline[i]!);
 }
 
-/** How far a point is from the segment between two others. */
-function offSegment(p: Point3, a: Point3, b: Point3): number {
-  const run = sub(b, a);
-  const length = Math.hypot(...run);
-  if (length === 0) return distance3(p, a);
-  const [x, y, z] = sub(p, a);
-  const t = Math.min(1, Math.max(0, (x * run[0] + y * run[1] + z * run[2]) / (length * length)));
-  return distance3(p, add(a, scale(run, t)));
-}
-
-/** A loop's triangles laid on the surface, one patch per body, leaving out any that crosses an edge or misses the part. */
-export function patches(triangles: readonly [Screen, Screen, Screen][], spotAt: (at: Screen) => Spot | undefined): Map<string, number[]> {
-  const byBody = new Map<string, number[]>();
-  for (const corners of triangles) {
-    const spots = corners.map(spotAt);
-    if (spots.some((spot) => !spot)) continue;
-    const [a, b, c] = spots as [Spot, Spot, Spot];
-    const longest = Math.max(distance(corners[0], corners[1]), distance(corners[1], corners[2]), distance(corners[2], corners[0]));
-    if (jumped(a, b, longest) || jumped(b, c, longest) || jumped(c, a, longest)) continue;
-    const patch = byBody.get(a.body) ?? [];
-    patch.push(...a.point, ...b.point, ...c.point);
-    byBody.set(a.body, patch);
-  }
-  return byBody;
+/** How far a point is from the segment between two others. Written out: laying a line on the part asks it a million times. */
+export function offSegment(p: Point3, a: Point3, b: Point3): number {
+  const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const [vx, vy, vz] = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+  const length2 = ux * ux + uy * uy + uz * uz;
+  const t = length2 === 0 ? 0 : Math.min(1, Math.max(0, (vx * ux + vy * uy + vz * uz) / length2));
+  const [x, y, z] = [vx - t * ux, vy - t * uy, vz - t * uz];
+  return Math.sqrt(x * x + y * y + z * z);
 }
 
 function distance(a: Screen, b: Screen) {
   return Math.hypot(a[0] - b[0], a[1] - b[1]);
 }
 
-function distance3(a: Point3, b: Point3) {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+export function distance3(a: Point3, b: Point3): number {
+  const [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  return Math.sqrt(x * x + y * y + z * z);
 }
 
-function add(a: Point3, b: Point3): Point3 {
+export function add(a: Point3, b: Point3): Point3 {
   return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 }
 
-function sub(a: Point3, b: Point3): Point3 {
+export function sub(a: Point3, b: Point3): Point3 {
   return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 }
 
-function scale(a: Point3, k: number): Point3 {
+export function scale(a: Point3, k: number): Point3 {
   return [a[0] * k, a[1] * k, a[2] * k];
-}
-
-function cross(a: Point3, b: Point3): Point3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-function normalise(a: Point3): Point3 {
-  const length = Math.hypot(...a);
-  return length ? scale(a, 1 / length) : a;
 }

@@ -20,6 +20,7 @@ export type Tallied =
   | "motion_played"
   | "pin_placed"
   | "area_drawn"
+  | "pencil_taken"
   | "marks_cleared"
   | "marks_told"
   | "theme_light"

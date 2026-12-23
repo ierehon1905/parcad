@@ -16,6 +16,7 @@ import { verticesFromEdges, type VertexPoint } from "./entities";
 import { disposeFaceHighlight, faceHighlight } from "./face-highlight";
 import { OutlineRenderer } from "./outline";
 import { edgeLines, goldHex, targetVertexMarkers, vertexMarkers, vertexMaterial, type WideEdges } from "./viewport-entities";
+import type { SeenFrom } from "./viewer/mark-view";
 
 export interface Geometry {
   positions: Float32Array;
@@ -270,7 +271,7 @@ const DEPTH_RANGE = 2000;
 const CUT_VEIL_OPACITY = 0.45;
 const CUT_WALL_OPACITY = 0.55;
 
-/** How far the pointer may travel between down and up and still be a click. */
+/** How far the pointer may stray between down and up and still be a click. */
 const DRAG_SLOP_PX = 4;
 
 /** How long a change keeps the loop drawing after it: past a hover's settle, a slider's last move, a resize. */
@@ -330,8 +331,8 @@ export class Viewport {
   private pointedFace?: number;
   private hoveredVertex?: THREE.Points;
   private selectedVertex?: THREE.Points;
-  /** Where the pointer went down, to tell a click apart from an orbit drag. */
-  private pointerDownAt?: { x: number; y: number };
+  /** Whether the pointer strayed since it went down, to tell a click apart from an orbit drag. */
+  private dragged = false;
   /** The section plane, or none. At most one — see `setSection`. */
   private readonly clipPlanes: THREE.Plane[] = [];
   /** Stencil helpers and the cap quad. Kept out of `partGroup` on purpose. */
@@ -424,23 +425,28 @@ export class Viewport {
     });
     // An orbit drag also ends in a `click`, wherever the pointer stopped, so
     // without the distance test orbiting to see the selection is what clears it.
+    // Tested all along the way: a loop drawn on the part ends where it began.
     this.renderer.domElement.addEventListener("pointerdown", (event) => {
-      this.pointerDownAt = { x: event.clientX, y: event.clientY };
+      this.dragged = false;
+      const move = ({ clientX, clientY }: PointerEvent) => {
+        if (Math.hypot(clientX - event.clientX, clientY - event.clientY) > DRAG_SLOP_PX) this.dragged = true;
+      };
       // An orbit that leaves the canvas would otherwise select its way across
       // whatever panel it crosses.
       const release = beginDrag();
-      const end = () => {
+      const end = (last: PointerEvent) => {
+        move(last);
         release();
+        window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", end);
         window.removeEventListener("pointercancel", end);
       };
+      window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", end);
       window.addEventListener("pointercancel", end);
     });
     this.renderer.domElement.addEventListener("click", (event) => {
-      const down = this.pointerDownAt;
-      this.pointerDownAt = undefined;
-      if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_SLOP_PX) return;
+      if (this.dragged) return;
       // A tap moves no pointer first: pick at the click itself, or it lands on whatever was last hovered.
       this.pickEntity(event);
       if ((event.metaKey || event.ctrlKey) && this.edgeCallbacks.onCommandClick?.(this.pointedFace)) return;
@@ -676,7 +682,7 @@ export class Viewport {
   }
 
   /** What lies under a spot on screen: the visible surface and, when asked, the corner and edge within reach. Changes nothing. */
-  private pick(clientX: number, clientY: number, entities: boolean) {
+  private pick(clientX: number, clientY: number, entities = true) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.edgeRaycaster.setFromCamera(pointer, this.camera);
@@ -722,16 +728,45 @@ export class Viewport {
     this.setHoveredFace(faceWanted && triangle !== undefined ? this.faceAt(triangle) : undefined);
   };
 
-  /** The surface under a spot on screen, in its body's own frame (the kernel's, whatever pose a motion has it in): the point, the outward normal there, its face and body. */
-  surfaceAt(clientX: number, clientY: number): SurfaceHit | undefined {
-    return this.surfaceHit(this.pick(clientX, clientY, false).surface);
-  }
-
-  /** As `surfaceAt`, with the corner or edge within reach of the pointer: the smallest thing a click there means. */
+  /**
+   * What a click at a spot on screen means: the surface there, in its body's own
+   * frame (the kernel's, whatever pose a motion has it in), and the corner or
+   * edge within reach of the pointer.
+   */
   entityAt(clientX: number, clientY: number): (SurfaceHit & { corner?: VertexPoint; edge?: EdgeCurve }) | undefined {
-    const { surface, vertex, edge } = this.pick(clientX, clientY, true);
+    const { surface, vertex, edge } = this.pick(clientX, clientY);
     const hit = this.surfaceHit(surface);
     return hit && { ...hit, corner: vertex?.userData.vertex as VertexPoint | undefined, edge: edge?.userData.edge as EdgeCurve | undefined };
+  }
+
+  /** The bodies shown and where the camera stands to them now, for a drawing to be cut out of the surface it was made on. */
+  seenFrom(): SeenFrom {
+    const { left, top, width, height } = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateMatrixWorld();
+    const view = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    return {
+      bodies: this.bodies
+        .filter((drawn) => drawn.group.visible)
+        .map(({ name, start, count, group, mesh }) => {
+          group.updateWorldMatrix(true, false);
+          return {
+            body: name,
+            positions: mesh.geometry.getAttribute("position").array,
+            index: mesh.geometry.getIndex()!.array,
+            start,
+            count,
+            toClip: new THREE.Matrix4().multiplyMatrices(view, group.matrixWorld).elements,
+            toScene: group.matrixWorld.toArray(),
+          };
+        }),
+      left,
+      top,
+      width,
+      height,
+      mmPerPixelPerDepth: (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / height,
+      cuts: this.clipPlanes.map(({ normal, constant }) => [normal.x, normal.y, normal.z, constant] as const),
+      faceOf: (triangle) => this.faceAt(triangle)?.face,
+    };
   }
 
   private surfaceHit(surface?: THREE.Intersection): SurfaceHit | undefined {
@@ -1212,6 +1247,9 @@ export class Viewport {
   /** Draw every face faint and let the edges show through, or go back to solid. */
   /** Stop a drag turning the view, while the caller uses it for something else. */
   holdOrbit = (held: boolean) => void (this.controls.enabled = !held);
+
+  /** Two fingers zoom and slide the view; `on`, they zoom and turn it, for a caller that takes one finger for itself. */
+  turnWithTwoFingers = (on: boolean) => void (this.controls.touches.TWO = on ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN);
 
   setXray(on: boolean) {
     if (on === this.xray) return;
