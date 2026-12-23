@@ -120,7 +120,7 @@ test("the model is told each mark by number, with the ids list_entities gives", 
   const told = describe(
     [
       { kind: "pin", spot },
-      { kind: "area", circled: true, covers: [spot, { ...spot, point: [-2, 9, 18] }] },
+      { kind: "area", circled: true, covers: [spot, { ...spot, point: [-2, 9, 18] }], along: [[-8, 13, 18], [-2, 9, 18], [-5, 8, 18]] },
     ],
     faces as never,
     "board-case",
@@ -129,4 +129,5 @@ test("the model is told each mark by number, with the ids list_entities gives", 
   expect(told).toContain("1. a pin at (-8.4, 13.3, 18.0) mm on face@67 (a plane facing +z, 2290.3 mm²");
   expect(told).toContain("2. a region circled on the surface, spanning 6.4 × 4.3 × 0 mm");
   expect(told).toContain("100 % on face@67");
+  expect(told).toContain("its outline through (-8.0, 13.0, 18.0)");
 });

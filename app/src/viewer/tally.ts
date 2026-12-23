@@ -11,6 +11,7 @@
 export type Tallied =
   | "drawn"
   | "drawn_beside"
+  | "redrawn_live"
   | "expanded"
   | "back_to_chat"
   | "print_view"

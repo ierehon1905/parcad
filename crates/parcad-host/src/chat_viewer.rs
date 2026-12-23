@@ -38,6 +38,8 @@ pub(crate) const TALLIED: &[&str] = &[
     // Drawn at all, and drawn straight into a pane beside the chat rather than in it.
     "drawn",
     "drawn_beside",
+    // Drawn again in place after the part was saved, without a second view.
+    "redrawn_live",
     "expanded",
     "back_to_chat",
     "print_view",

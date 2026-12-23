@@ -22,10 +22,14 @@ export interface Area {
   circled: boolean;
   /** Points of the surface it covers, for what it is on and how big it is. */
   covers: Spot[];
+  /** The line as drawn, in order along it: where a stroke runs, or the way round a loop. */
+  along: Point3[];
 }
 
 /** At most this many faces are named for one area, the most covered first. */
 const FACES_PER_AREA = 4;
+/** A loop's outline is told as this many of its points, evenly round it. */
+const OUTLINE_POINTS = 6;
 
 const mm = (n: number) => (Math.abs(n) < 0.05 ? "0" : n.toFixed(1));
 const point = ([x, y, z]: Point3) => `(${mm(x)}, ${mm(y)}, ${mm(z)})`;
@@ -75,7 +79,16 @@ function areaWords(faces: readonly FaceSummary[], area: Area): string {
   const span = [0, 1, 2].map((i) => mm(high[i]! - low[i]!)).join(" × ");
   const what = area.circled ? "a region circled" : "a stroke painted";
   const on = ranked.map(([face, n]) => `${Math.round((100 * n) / area.covers.length)} % on ${faceWords(faces, face)}`).join("; ");
-  return `${what} on the surface, spanning ${span} mm (x × y × z) around ${point(centre)} mm: ${on}`;
+  return `${what} on the surface, spanning ${span} mm (x × y × z) around ${point(centre)} mm${shape(area)}: ${on}`;
+}
+
+/** Where the line runs: a stroke from one end to the other, a loop through points round it. */
+function shape(area: Area): string {
+  const along = area.along;
+  if (along.length < 2) return "";
+  if (!area.circled) return `, drawn from ${point(along[0]!)} to ${point(along[along.length - 1]!)} mm`;
+  const round = Array.from({ length: OUTLINE_POINTS }, (_, i) => along[Math.floor((i * along.length) / OUTLINE_POINTS)]!);
+  return `, its outline through ${round.map(point).join(", ")} mm`;
 }
 
 /** Every mark in one passage for the model's context, numbered as the viewer numbers them. */

@@ -30,6 +30,18 @@ pub enum View {
     Bottom,
     /// Front-top-right isometric. The default single view.
     Iso,
+    /// From the side a person was looking at the part: the direction toward
+    /// the viewer, in thousandths of a unit vector so it compares exactly.
+    Toward([i32; 3]),
+}
+
+/// A camera's screen right, up and toward-the-viewer axes, for a viewer at `toward` with +Z kept up; one looking straight down or up keeps +Y up instead.
+fn looking_from(toward: Vector3<f64>) -> (Vector3<f64>, Vector3<f64>, Vector3<f64>) {
+    let toward = toward.normalize();
+    let world_up = if toward.z.abs() > 0.999 { Vector3::new(0.0, 1.0, 0.0) } else { Vector3::new(0.0, 0.0, 1.0) };
+    let right = world_up.cross(&toward).normalize();
+    let up = toward.cross(&right).normalize();
+    (right, up, toward)
 }
 
 impl View {
@@ -52,6 +64,7 @@ impl View {
             View::Top => "top",
             View::Bottom => "bottom",
             View::Iso => "iso",
+            View::Toward(_) => "as seen",
         }
     }
 
@@ -102,14 +115,8 @@ impl View {
                 Vector3::new(0.0, -1.0, 0.0),
                 Vector3::new(0.0, 0.0, -1.0),
             ),
-            View::Iso => {
-                // Viewer sits front-top-right, looking at the origin.
-                let toward = Vector3::new(1.0, -1.0, 1.0).normalize();
-                let world_up = Vector3::new(0.0, 0.0, 1.0);
-                let right = world_up.cross(&toward).normalize();
-                let up = toward.cross(&right).normalize();
-                (right, up, toward)
-            }
+            View::Iso => looking_from(Vector3::new(1.0, -1.0, 1.0)),
+            View::Toward([x, y, z]) => looking_from(Vector3::new(x as f64, y as f64, z as f64)),
         };
 
         let mut m = Matrix4::identity();

@@ -17,7 +17,7 @@ import * as THREE from "three";
 import type { FaceSummary } from "../state";
 import type { Viewport } from "../viewport";
 import { dispose, dome, line, number, patch } from "./mark-drawing";
-import { brushSamples, loopOf, loopTriangles, pathLength, patches, resample, trailRuns, type Screen, type Spot } from "./mark-geometry";
+import { brushSamples, loopOf, loopTriangles, pathLength, patches, resample, trailRuns, type Point3, type Screen, type Spot } from "./mark-geometry";
 import { describe, type Area, type Pin } from "./mark-words";
 import { count } from "./tally";
 
@@ -59,7 +59,13 @@ const PIN_RADIUS_OF_DIAGONAL = 0.014;
 const TELL_AFTER_MS = 350;
 
 /** Hands the marks to the model's context: the sentence and a picture of them, or nothing once none are marked. */
-type Tell = (text: string | undefined, picture: () => string | undefined) => void;
+type Tell = (text: string | undefined, picture: Picture | undefined) => void;
+
+/** What the host draws the marks from (`marked_view`): the side the person looked from, and each mark's points, numbered as here. */
+export interface Picture {
+  toward: Point3;
+  marks: ({ kind: "pin"; at: Point3; number: number } | { kind: "line"; points: Point3[]; closed: boolean; breaks: number[]; number: number })[];
+}
 
 /** Wire the marks to the part's canvas, their drawing on the part, and the model's context. */
 export function mountMarks(viewport: Viewport, stage: HTMLElement, tell: Tell) {
@@ -85,7 +91,9 @@ export function mountMarks(viewport: Viewport, stage: HTMLElement, tell: Tell) {
     told = setTimeout(() => {
       if (text === lastTold) return;
       lastTold = text;
-      tell(text, () => (text ? viewport.snapshot(768) : undefined));
+      // A pin's words are exact; a picture only says where a drawn area's edge runs, which no list of faces does.
+      const drawn = marks.value.some((mark) => mark.kind === "area");
+      tell(text, text && drawn ? pictureOf(viewport, marks.value) : undefined);
     }, TELL_AFTER_MS);
   });
 
@@ -152,8 +160,38 @@ function drawArea(viewport: Viewport, path: Screen[]) {
   const covers = [...new Set(sampled.map(spotAt))].filter((spot): spot is Spot => spot !== undefined);
   if (!covers.length) return;
   const widthPx = circled ? OUTLINE_PX : BRUSH_PX * 2;
-  marks.value = [...marks.value, { kind: "area", circled, covers, runs, widthPx, patches: patches(inside, spotAt) }];
+  const along = runs.flat().map((spot) => spot.point);
+  marks.value = [...marks.value, { kind: "area", circled, covers, along, runs, widthPx, patches: patches(inside, spotAt) }];
   count("area_drawn");
+}
+
+/** The marks as the host draws them, from the side the person is looking at now. */
+function pictureOf(viewport: Viewport, all: readonly Mark[]): Picture {
+  const { azimuthDeg, elevationDeg } = viewport.lookingFrom();
+  const [az, el] = [azimuthDeg, elevationDeg].map((deg) => (deg * Math.PI) / 180) as [number, number];
+  const toward: Point3 = [Math.sin(az) * Math.cos(el), -Math.cos(az) * Math.cos(el), Math.sin(el)];
+  return {
+    toward,
+    marks: all.flatMap((mark, i): Picture["marks"] =>
+      mark.kind === "pin"
+        ? [{ kind: "pin" as const, at: mark.spot.point, number: i + 1 }]
+        : mark.circled
+          ? [loopOutline(mark.runs, i + 1)]
+          : mark.runs.map((run) => ({ kind: "line" as const, points: run.map((spot) => spot.point), closed: false, breaks: [], number: i + 1 })),
+    ),
+  };
+}
+
+/** A loop as one outline round its region, its runs end to end, with a break wherever it left the surface between them. */
+function loopOutline(runs: Spot[][], number: number): Picture["marks"][number] {
+  const points: Point3[] = [];
+  const breaks: number[] = [];
+  for (const run of runs) {
+    points.push(...run.map((spot) => spot.point));
+    breaks.push(points.length - 1);
+  }
+  if (runs.length === 1) breaks.length = 0;
+  return { kind: "line", points, closed: true, breaks, number };
 }
 
 /** The surface under each screen point, asked once: a loop's triangles share their corners. */

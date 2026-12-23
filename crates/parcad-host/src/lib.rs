@@ -52,4 +52,6 @@ pub mod tenant;
 mod unbuilt;
 pub mod variants;
 pub mod versions;
+mod marked_view;
+mod part_watch;
 mod viewer_pack;

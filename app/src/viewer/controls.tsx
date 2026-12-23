@@ -93,17 +93,24 @@ export function mountControls(
   render(<Marks />, marksLine);
 }
 
-/** A new part: every body shown, every mechanism at the pose it was drawn in. */
-export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout: PrintLayout | undefined, bounds: Bounds) {
+/** A part to show: every body shown, every mechanism at its drawn pose; `again`, the same part after a save, keeps how it was being looked at. */
+export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout: PrintLayout | undefined, bounds: Bounds, again = false) {
   partBounds.value = bounds;
-  section.axis.value = "";
   playing.value = undefined;
-  printing.value = false;
   layout.value = printLayout;
-  hidden.value = new Set();
   bodies.value = partBodies;
   mechanisms.value = partMechanisms;
-  drives.value = partMechanisms.map(drawnDrive);
+  if (again) {
+    const names = new Set(partBodies.map((body) => body.name));
+    hidden.value = new Set([...hidden.value].filter((name) => names.has(name)));
+    if (!printLayout) printing.value = false;
+    if (drives.value.length !== partMechanisms.length) drives.value = partMechanisms.map(drawnDrive);
+  } else {
+    section.axis.value = "";
+    printing.value = false;
+    hidden.value = new Set();
+    drives.value = partMechanisms.map(drawnDrive);
+  }
   partShown.value = true;
 }
 

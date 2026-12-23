@@ -1264,8 +1264,26 @@ The marks reach the model through `ui/update-model-context`, numbered as the
 viewer numbers them (`viewer/mark-words.ts`): a pin's point in the part's own
 frame and the `face@N` or `edge@N` under it, an area's extent and the faces it
 covers, by the numbers `list_entities` gives, together with what the page drew,
-since a host keeps only the latest context. Where the host says it takes
-images, a picture of the marks goes too. They go with the user's next message;
+since a host keeps only the latest context. An area's words carry its shape as
+well: where a stroke starts and ends, and points round a loop's outline. Where
+the host takes images and an area is drawn, a picture goes too, and it is the
+renderer's own view of the part, not a screenshot of the viewer: the viewer
+sends the marks' points and the side it was looking from (`view_part` with
+`marks`), and `marked_view.rs` draws them into the agent's high-contrast render
+with the ruler, only where the depth buffer shows them (`parcad_core::overlay`,
+from `View::Toward`). Tested on small models against the viewer's screenshot
+and a two-view sheet: the text alone found every mark once it carried the
+shape; one rendered picture settled a loop round a port; a second view added
+doubt and tokens.
+
+The open viewer stays live. It asks `view_part` with `after`, the project's
+digest it drew, and the host holds the call until the project is saved again
+(`part_watch.rs`, woken from `projects::counted_save`) or 12 seconds pass, then
+the viewer redraws in place with the view, section and hidden bodies kept. Such
+a wait takes no slot, rate or total. The viewer lets go of it while the page
+is out of sight, so a write's reply can say truly whether a view is open in
+that client (`chat_view`): one that is redraws by itself, and with none the
+model opens the part again, one card where one was lost. They go with the user's next message;
 the page says so under the part.
 
 What people do in the viewer is counted (`viewer/tally.ts`): one number a day

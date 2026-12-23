@@ -394,6 +394,15 @@ pub struct ViewRequest {
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub tally: Option<crate::chat_viewer::Tally>,
+    // The `version` the viewer drew: the call builds nothing and answers once the project is saved again (`part_watch`).
+    // Out of the schema: only the viewer sends it, and no model needs to read it.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub after: Option<String>,
+    // The viewer's marks and the side it saw them from: the reply is the renderer's picture of them (`marked_view`).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub marks: Option<crate::marked_view::Asked>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1222,6 +1231,10 @@ pub struct Saved {
     path: String,
     /// Whether the saved script builds in the exact kernel.
     built: bool,
+    /// Out of the schema, which is held to a budget; a model reads it in the reply, where it appears only when it applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    chat_view: Option<&'static str>,
     /// Why it does not, when it does not. The file is saved either way.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -1333,6 +1346,9 @@ impl Parcad {
         look.markdown = !the_chat_draws_the_part();
         let focus = reply_budget::Focus::new(request.bodies, request.tags);
         let checked = focus.clone();
+        let edited_project = request.project.clone();
+        let draws = the_chat_draws_the_part();
+        let connection = connection();
         let (mut measured, pictures, written, changed, edits_applied, passed) = blocking(move || {
             let source = service::resolve_file(
                 None,
@@ -1402,6 +1418,9 @@ impl Parcad {
             if let Some(snapshot) = snapshot {
                 measured["snapshot"] = serde_json::json!(snapshot);
             }
+            if let Some(said) = chat_view(&edited_project, &connection, draws) {
+                measured["chat_view"] = serde_json::json!(said);
+            }
         }
         if let Some(changed) = changed {
             let shown = on_screen(changed, request.wait_s, false).await;
@@ -1426,6 +1445,20 @@ impl Parcad {
             if request.script.is_none() && request.project.is_none() {
                 return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("Counted.")]));
             }
+        }
+        if let (Some(drawn), Some(project)) = (&request.after, &request.project) {
+            // A browser tab's host has no clock to wait on: it answers at once, and the viewer asks again a little later.
+            let within = if crate::page::active() { std::time::Duration::ZERO } else { crate::part_watch::WAIT };
+            let now = crate::part_watch::changed(project, &connection(), drawn, within).await.map_err(invalid)?;
+            let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(if now.is_some() { "Changed." } else { "Unchanged." })]);
+            result.structured_content = Some(serde_json::json!({ "version": now.as_deref().unwrap_or(drawn), "changed": now.is_some() }));
+            return Ok(result);
+        }
+        if let Some(asked) = request.marks {
+            let project = request.project.ok_or_else(|| invalid("marks are drawn on a saved project; send `project`".to_string()))?;
+            let png = blocking(move || crate::marked_view::of_project(&project, request.variant, &asked)).await?;
+            let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
+            return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::image(data, "image/png")]));
         }
         let format = MeshFormat::asked(request.format.as_deref());
         let viewed = blocking(move || {
@@ -1858,6 +1891,8 @@ impl Parcad {
         &self,
         Parameters(Args(request)): Parameters<Args<SaveRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<Saved>, ErrorData> {
+        let draws = the_chat_draws_the_part();
+        let connection = connection();
         let saved = blocking(move || {
             // Built before anything is written: a tab's host may pause at the
             // kernel and run this again, and a write must not happen twice.
@@ -1891,6 +1926,7 @@ impl Parcad {
                 person.saved_a_built_part();
             }
             Ok(Saved {
+                chat_view: chat_view(&request.name, &connection, draws),
                 name: request.name,
                 path,
                 built,
@@ -2263,6 +2299,13 @@ impl ServerHandler for Parcad {
             .and_then(|agent| agent.to_str().ok())
             .map(str::to_string);
         let client = stats::client_of(named.as_deref(), agent.as_deref());
+        // Its session where the client keeps one; otherwise who the client says it is, which no two chat apps share.
+        let connection = context
+            .extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.headers.get("mcp-session-id"))
+            .and_then(|id| id.to_str().ok())
+            .map_or_else(|| format!("{}|{}", named.as_deref().unwrap_or_default(), agent.as_deref().unwrap_or_default()), str::to_string);
         if tenant.id.is_visitor() {
             return Err(ErrorData::invalid_request(
                 "sign in first: this server lists its tools to anyone and runs them for an account",
@@ -2281,6 +2324,16 @@ impl ServerHandler for Parcad {
         let draws = renders_the_viewer(&context);
         // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
         let counting = request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key("tally"));
+        // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
+        if request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.contains_key("after")) {
+            // rmcp marks a cancelled request and runs on: a view that let go of its wait is gone, so the wait ends with it.
+            let let_go = context.ct.clone();
+            let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+            return tokio::select! {
+                replied = CONNECTION.scope(connection, tenant::scoped(tenant, self.tool_router.call(call))) => replied.or_else(refused_in_the_result),
+                () = let_go.cancelled() => Err(ErrorData::invalid_request("the view let go of its wait", None)),
+            };
+        }
         let ask = limits::Ask {
             tool: &request.name,
             arguments: &arguments,
@@ -2307,7 +2360,7 @@ impl ServerHandler for Parcad {
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let replied = limits::within(
             admitted.clone(),
-            PAGE_READS.scope(MeshFormat::inline_for(client), DRAWS_THE_PART.scope(draws, tenant::scoped(tenant.clone(), self.tool_router.call(call)))),
+            CONNECTION.scope(connection, PAGE_READS.scope(MeshFormat::inline_for(client), DRAWS_THE_PART.scope(draws, tenant::scoped(tenant.clone(), self.tool_router.call(call))))),
         )
         .await;
         let (outcome, replied) = match (replied, admitted.limited()) {
@@ -3264,6 +3317,13 @@ tokio::task_local! {
     static DRAWS_THE_PART: bool;
     /// The mesh the page that client keeps can read.
     static PAGE_READS: MeshFormat;
+    /// The client connection the call came through (its `Mcp-Session-Id`): a chat's view and its model share one.
+    static CONNECTION: String;
+}
+
+/// The connection of the call in progress, empty outside one.
+fn connection() -> String {
+    CONNECTION.try_with(String::clone).unwrap_or_default()
 }
 
 /// False outside a call, where no client has said what it can draw.
@@ -3291,6 +3351,18 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
 /// through the page, so the work runs here and may pause for it (`page.rs`).
 /// Elsewhere the request's tenant is a task-local, which no blocking thread
 /// sees until it is re-entered there (`tenant.rs`).
+/// What a write's reply tells the model about the chat's 3D view of the part, in a chat that draws one: a view still
+/// open redraws by itself, and only a part with none open needs open_project, so a chat gains one card when it lost its view and none otherwise.
+fn chat_view(project: &str, connection: &str, draws: bool) -> Option<&'static str> {
+    draws.then(|| {
+        if crate::part_watch::watched(project, connection) {
+            "the 3D view of this part open in the chat redraws by itself with this change; do not open the part again"
+        } else {
+            "no 3D view of this part is open in the chat any more: open_project it to show this change"
+        }
+    })
+}
+
 async fn blocking<T, F>(work: F) -> Result<T, ErrorData>
 where
     T: Send + 'static,
