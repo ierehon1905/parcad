@@ -23,6 +23,7 @@ pub mod loft_walls;
 pub mod measure;
 pub mod mechanism;
 pub mod mesh;
+pub mod nearest;
 mod occlusion;
 pub mod par;
 pub mod open_fit;

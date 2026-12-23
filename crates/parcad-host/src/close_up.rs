@@ -242,7 +242,7 @@ impl Shot {
                 let candidates: Vec<&Vec<u32>> = match near {
                     None => places.iter().take(PLACES_LOOKED_AT).collect(),
                     Some(at) => {
-                        let off = |faces: &Vec<u32>| parcad_core::close_up::off_faces(surface, point(*at), faces);
+                        let off = |faces: &Vec<u32>| parcad_core::nearest::off_faces(surface, point(*at), faces);
                         places.iter().min_by(|a, b| off(a).total_cmp(&off(b))).into_iter().collect()
                     }
                 };
@@ -288,7 +288,7 @@ fn no_such_tag(evaluated: &Evaluated, tag: &str) -> String {
 
 /// The tagged feature a point is on, when all of it fits in a picture `across` wide: a point on an engraved mark means the mark.
 fn feature_at(surface: &Surface, evaluated: &Evaluated, point: V3, across: f64) -> Option<Vec<u32>> {
-    let (face, _) = parcad_core::close_up::nearest_face(surface, point).filter(|(_, off)| *off <= across / 2.0)?;
+    let (face, _) = parcad_core::nearest::nearest_face(surface, point).filter(|(_, off)| *off <= across / 2.0)?;
     let tag = evaluated.faces.get(face as usize)?.tags.first()?;
     let place = places_of(surface, evaluated, tag).into_iter().find(|place| place.contains(&face))?;
     (parcad_core::close_up::span(surface, &place)? <= across).then_some(place)

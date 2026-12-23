@@ -3001,14 +3001,27 @@ fn evaluated_variants(
         let swept = variants::sweep(&source, declared, &Which::Several(judging), within)?;
         let mut report = swept.report();
         if !look.views.is_empty() {
+            let mut undrawn = None;
             for (row, of) in report["rows"].as_array_mut().into_iter().flatten().zip(&swept.rows) {
                 let (Some((built, doc)), Some(_)) = (of.built(), of.judged()) else { continue };
                 let evaluated = service::evaluate_naming(doc, None, &[], look.mesh_for()).map_err(|e| located(built, doc, e))?;
                 let spec = service::RenderSpec { views: &look.views, size: look.size, regions: look.regions, materials: look.materials };
-                let renders = service::render(&evaluated, doc, &spec).map_err(|e| located(built, doc, e))?;
+                // A feature only some variants have is no reason to lose what was judged of the others.
+                let renders = match service::render(&evaluated, doc, &spec) {
+                    Ok(renders) => renders,
+                    Err(e) => {
+                        let why = located(built, doc, e);
+                        row["not_drawn"] = serde_json::json!(why);
+                        undrawn.get_or_insert(why);
+                        continue;
+                    }
+                };
                 let (summaries, drawn) = kept_views(renders, &source, Some(&of.name), look)?;
                 row["views"] = serde_json::to_value(summaries).map_err(|e| format!("serialising the views: {e}"))?;
                 pictures.extend(drawn);
+            }
+            if let Some(why) = undrawn.filter(|_| pictures.is_empty()) {
+                return Err(why);
             }
         }
         reply["variants"] = report;
@@ -5158,6 +5171,25 @@ mod tests {
         let rows = &all.structured_content.unwrap()["variants"]["rows"];
         assert_eq!(rows[2]["views"][0]["view"], "iso");
         assert!(rows[0].get("named_bodies").is_none(), "a row is short");
+    }
+
+    /// A close-up of a feature one variant lacks is refused in that row, and in the whole reply only where none has it.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_variant_without_the_feature_is_the_only_one_not_drawn() {
+        let script = "const { lug } = partParams({ lug: 1 }, { variants: { full: {}, plain: { lug: 0 } } });\n\
+                      const plate = box(40, 40, 6);\nreturn lug ? plate.union(box(8, 8, 8).at(0, 0, 6).tag(\"lug\")) : plate;";
+        let evaluate = |tag: &str| {
+            let request = serde_json::json!({ "script": script, "variant": "all", "views": [{ "tag": tag }], "image_size": 128 });
+            run(Parcad::new().evaluate_part(Parameters(serde_json::from_value(request).unwrap())))
+        };
+        let reply = evaluate("lug").expect("one of them has it");
+        assert_eq!(reply.content.len(), 2, "the rows, and one picture");
+        let rows = &reply.structured_content.unwrap()["variants"]["rows"];
+        assert_eq!(rows[0]["views"][0]["close_up"]["of"], "lug");
+        assert!(rows[1]["not_drawn"].as_str().unwrap().contains("no close-up of tag \"lug\""), "{rows}");
+        assert!(rows[1].get("views").is_none());
+        assert!(evaluate("slot").err().expect("none has it").message.contains("no close-up of tag \"slot\""));
     }
 
     /// An edit to the screen is an ordinary revision: every window is told,

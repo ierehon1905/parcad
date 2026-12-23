@@ -4447,6 +4447,10 @@ pub(crate) mod tests {
         let on_the_bore = drawn(&[shot(serde_json::json!({ "at": [4, 0, 0], "across_mm": 20 }))]).unwrap();
         assert_eq!(on_the_bore[0].summary.close_up.as_ref().unwrap().center, [4.0, 0.0, 0.0]);
 
+        // Farther from every wall than the picture is wide: open to view all the same.
+        let in_the_middle = drawn(&[shot(serde_json::json!({ "at": [0, 0, 0], "across_mm": 4 }))]).unwrap();
+        assert_eq!(in_the_middle[0].summary.close_up.as_ref().unwrap().hidden, None);
+
         let refused = |asked| drawn(&[shot(asked)]).err().expect("refused");
         let unknown = refused(serde_json::json!({ "tag": "slot" }));
         assert!(unknown.contains("no close-up of tag \"slot\"") && unknown.contains("bore"), "{unknown}");

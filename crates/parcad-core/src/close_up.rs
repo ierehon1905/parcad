@@ -7,6 +7,7 @@
 use crate::cut_bodies::{CutBody, Spot};
 use crate::graph::V3;
 use crate::measure::Aabb;
+use crate::nearest::{corner, holds, nearest_face, nearest_off};
 use crate::render::{raster, shade_view, GeometryBuffer, RenderOptions, Rgb, Surface, BACKGROUND};
 use crate::view::{Axis, Cut, Frame, Keep, Section, View};
 use anyhow::Result;
@@ -42,6 +43,8 @@ const FACES_THE_SAME_WAY: f64 = 0.98;
 /// How many times wider than what shows of the place the picture is.
 const AROUND: f64 = 2.0;
 const NARROWEST_MM: f64 = 3.0;
+/// The same round the walls of a hole a point is in the middle of.
+const AROUND_A_HOLE: f64 = 1.3;
 /// Bodies in front of a place are taken away when it shows less than this share of what it does without them.
 const HIDDEN_BY_OTHERS: f64 = 0.5;
 /// Of the whole part's width, what a point is framed at when nobody said.
@@ -108,9 +111,13 @@ pub fn aim(surface: &Surface, bounds: Aabb, place: Place, wish: Wish) -> Result<
     let from = wish.from.or(section.map(onto_the_cut));
     let across = wish.across_mm.unwrap_or_else(|| match spot {
         Some(spot) => diagonal(spot) * 1.3,
-        None => around_a_point(bounds),
+        // Wide enough to reach the walls of the hole a point is in the middle of.
+        None => around_a_point(bounds).max(2.0 * nearest_off(surface, centre) * AROUND_A_HOLE),
     });
     let frame = fitted(centre, across);
+    if spot.is_none() && !holds(bounds, centre) && nearest_off(surface, centre) > frame.half_mm {
+        return Ok(None);
+    }
     let (view, seen_mm2) = match from {
         Some(view) => (view, seen_from(surface, bounds, frame, place, section, view)?.0),
         None => match onto_the_drawing(surface, bounds, frame, place)? {
@@ -183,43 +190,6 @@ pub fn aim_uncovered(surface: &Surface, bounds: Aabb, place: Place, wish: Wish) 
         Some(bare) if covered.seen_mm2 < HIDDEN_BY_OTHERS * bare.seen_mm2 => (bare, Some(alone)),
         _ => (covered, None),
     }))
-}
-
-/// The face nearest `at` and how far off it is.
-pub fn nearest_face(surface: &Surface, at: V3) -> Option<(u32, f64)> {
-    let at = Vector3::new(at.x, at.y, at.z);
-    surface
-        .indices
-        .chunks_exact(3)
-        .zip(surface.faces)
-        .map(|(t, face)| (*face, off_triangle(at, corner(surface, t[0]), corner(surface, t[1]), corner(surface, t[2]))))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-}
-
-/// How far `at` is from the nearest of `faces`.
-pub fn off_faces(surface: &Surface, at: V3, faces: &[u32]) -> f64 {
-    let at = Vector3::new(at.x, at.y, at.z);
-    let theirs = surface.indices.chunks_exact(3).zip(surface.faces).filter(|(_, face)| faces.contains(face));
-    theirs.map(|(t, _)| off_triangle(at, corner(surface, t[0]), corner(surface, t[1]), corner(surface, t[2]))).fold(f64::INFINITY, f64::min)
-}
-
-fn corner(surface: &Surface, i: u32) -> Vector3<f64> {
-    Vector3::from([0, 1, 2].map(|k| surface.positions[i as usize * 3 + k] as f64))
-}
-
-/// How far `p` is from the triangle `a b c`.
-fn off_triangle(p: Vector3<f64>, a: Vector3<f64>, b: Vector3<f64>, c: Vector3<f64>) -> f64 {
-    let normal = (b - a).cross(&(c - a));
-    let inside = [(a, b), (b, c), (c, a)].iter().all(|(from, to)| (to - from).cross(&(p - from)).dot(&normal) >= 0.0);
-    if inside && normal.norm() > 0.0 {
-        return (p - a).dot(&normal).abs() / normal.norm();
-    }
-    let off_edge = |from: Vector3<f64>, to: Vector3<f64>| {
-        let along = to - from;
-        let t = ((p - from).dot(&along) / along.norm_squared().max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-        (p - from - along * t).norm()
-    };
-    off_edge(a, b).min(off_edge(b, c)).min(off_edge(c, a))
 }
 
 /// How far across `faces` reach, corner to corner.
@@ -392,9 +362,15 @@ fn seen_from(
     let mut low = [f64::MAX; 3];
     let mut high = [f64::MIN; 3];
     let mut pixels = 0u32;
+    let pixel_mm = frame.across_mm() / SCOUT_PX as f64;
+    // With no surface near it a point shows where what is drawn stands behind it: the middle of a wide hole.
+    let in_the_open = match place {
+        Place::Point(at) if nearest_off(surface, at) > frame.half_mm / 2.0 => Some(Vector3::new(at.x, at.y, at.z).dot(&toward) + pixel_mm),
+        _ => None,
+    };
     for y in 0..buffer.size {
         for x in 0..buffer.size {
-            let Some(point) = shown(&buffer, frame, place, x, y) else { continue };
+            let Some(point) = shown(&buffer, frame, place, x, y).filter(|_| in_the_open.is_none()).or_else(|| behind(&buffer, toward, in_the_open?, x, y)) else { continue };
             pixels += 1;
             for (k, axis) in [right, up, toward].iter().enumerate() {
                 let along = point.dot(axis);
@@ -403,7 +379,6 @@ fn seen_from(
             }
         }
     }
-    let pixel_mm = frame.across_mm() / SCOUT_PX as f64;
     let shows = (pixels > 0).then(|| {
         let middle = right * (low[0] + high[0]) / 2.0 + up * (low[1] + high[1]) / 2.0 + toward * (low[2] + high[2]) / 2.0;
         (V3 { x: middle.x, y: middle.y, z: middle.z }, (high[0] - low[0]).max(high[1] - low[1]) + pixel_mm)
@@ -426,6 +401,13 @@ fn shown(buffer: &GeometryBuffer, frame: Frame, place: Place, x: u32, y: u32) ->
         Place::Faces(_) => Some(point),
         Place::Point(at) => ((point - Vector3::new(at.x, at.y, at.z)).norm() <= frame.half_mm / 2.0).then_some(point),
     }
+}
+
+/// The point drawn at a pixel, when it is no nearer the viewer than `depth` along `toward`.
+fn behind(buffer: &GeometryBuffer, toward: Vector3<f64>, depth: f64, x: u32, y: u32) -> Option<Vector3<f64>> {
+    let point = buffer.model_point(x, y).filter(|_| buffer.front_at(x, y).is_none())?.map(f64::from);
+    let point = Vector3::from(point);
+    (point.dot(&toward) <= depth).then_some(point)
 }
 
 fn best_side(surface: &Surface, bounds: Aabb, frame: Frame, place: Place, section: Option<Section>) -> Result<(View, f64)> {
@@ -523,6 +505,7 @@ fn drawn(image: &Rgb, round: u32) -> Spot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nearest::{off_faces, off_triangle};
 
     /// A 100 mm cube of faces 0 to 5 (-x, +x, -y, +y, -z, +z), a 4 mm square just above its top, face 6, and a 4 mm
     /// cube standing on it, face 7.
@@ -665,6 +648,23 @@ mod tests {
         assert_eq!(off_faces(&block.surface(), V3::new(-20.0, -17.0, 52.0), &[5]), 2.0);
         let corner = off_triangle(Vector3::new(4.0, 3.0, 0.0), Vector3::zeros(), Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
         assert!((corner - 18f64.sqrt()).abs() < 1e-12, "{corner}");
+    }
+
+    /// The middle of a wide hole is open to view though no wall is near it; the middle of a block is not.
+    #[test]
+    fn a_point_in_the_middle_of_a_hole_shows_and_one_inside_the_material_does_not() {
+        let mut tube = Block { positions: vec![], normals: vec![], indices: vec![], faces: vec![] };
+        for (face, (axis, out)) in [(0, -1.0), (0, 1.0), (1, -1.0), (1, 1.0)].into_iter().enumerate() {
+            tube.square(axis, out * 10.0, -out, 10.0, [0.0, 0.0], face as u32);
+        }
+        let bounds = Aabb::from_center_half(V3::new(0.0, 0.0, 0.0), V3::new(10.0, 10.0, 10.0));
+        let middle = V3::new(0.0, 0.0, 0.0);
+        let look = |wish| aim(&tube.surface(), bounds, Place::Point(middle), wish).unwrap().expect("a picture");
+        let narrow = look(Wish { across_mm: Some(12.0), ..Wish::default() });
+        assert!(narrow.seen_mm2 > 0.0 && narrow.frame.across_mm() == 12.0, "{narrow:?}");
+        assert!(look(Wish::default()).frame.across_mm() >= 20.0, "wide enough for the walls");
+        let inside = Wish { across_mm: Some(12.0), ..Wish::default() };
+        assert_eq!(aimed(Place::Point(middle), inside).seen_mm2, 0.0);
     }
 
     #[test]
