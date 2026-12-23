@@ -252,8 +252,8 @@ light_lane() {
 # plain run has no worker. The workspace selection is the same as the run before
 # it, so nothing recompiles.
 kernel_worker() {
-  lane_step "tools/build-worker.sh"
-  tools/build-worker.sh
+  lane_step "tools/build-worker.sh $*"
+  tools/build-worker.sh "$@"
   # Out of target/: the workspace run below selects parcad-occt without
   # `kernel`, and cargo deletes the worker beside it.
   worker_dir=$(mktemp -d "${TMPDIR:-/tmp}/parcad-worker.XXXXXX")
@@ -268,11 +268,13 @@ host_tests_with_the_kernel() {
 }
 
 host_lane() {
-  lane_step "test (iterate): workspace (non-kernel)"
-  run_tests --workspace --exclude occt-sys --exclude opencascade-sys --exclude opencascade
+  # One package selection for every step: cargo unifies features over what is
+  # selected, so another selection compiles our crates again. See docs/GOTCHAS.md.
+  lane_step "test (iterate): workspace"
+  run_tests --workspace --exclude occt-sys
 
-  lane_step "build (iterate): parcad-cli"
-  cargo build --locked --profile iterate -p parcad-cli
+  lane_step "build (iterate): parcad"
+  cargo build --locked --profile iterate --workspace --exclude occt-sys --bin parcad
 
   lane_step "relay"
   (cd relay && bun x tsc --noEmit && bun test test)
@@ -280,7 +282,7 @@ host_lane() {
   lane_step "edge"
   (cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/iterate/parcad" bun test test)
 
-  kernel_worker
+  kernel_worker --with-workspace
   host_tests_with_the_kernel
 }
 
@@ -333,7 +335,9 @@ release_lane() {
   local jobs
   jobs=$(eval_jobs)
   lane_step "eval corpus (--jobs $jobs)"
-  cargo run -q --locked --release -p parcad-eval -- --jobs "$jobs"
+  # The binary built above: `cargo run -p parcad-eval` is another selection and
+  # compiles it, the core and the kernel's host half again.
+  "${CARGO_TARGET_DIR:-target}/release/parcad-eval" --jobs "$jobs"
 }
 
 iterate_lane() {
