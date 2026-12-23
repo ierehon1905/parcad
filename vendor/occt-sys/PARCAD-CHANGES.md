@@ -354,6 +354,21 @@ at all, in a file no other patch touches. The header has the counts. Held by
 `eval/cases/lead-in-over-a-tangent-floor.json`; docs/GOTCHAS.md, "A vertex on
 the seam that no seam edge reaches", the mechanism. Not yet offered upstream.
 
+`patches/0017-look-up-solved-sections-in-a-map.patch`,
+`patches/0018-fit-a-blend-short-of-the-fold-it-stopped-on.patch` and
+`patches/0019-turn-a-fillet-s-seam-away-from-its-corner.patch`: one fillet on a
+23-edge outline took 31 s, and was built, refused or broken by where in space
+the solid stood. The time went into bisecting a linked list of solved sections
+(`BRepBlend_AppFuncRoot`), now a map, for the same surface. The answer moved for
+two reasons at the corners that turn inwards: a walk past the corner stopped on
+a fold of the extrapolated wall, where no polynomial fits, and is now fitted
+again short of it (`ChFi3d_Builder::CompleteData`); and the corner's curve began
+on the seam of the fillet's own cylinder, and is now found again with the seam
+turned away where it came out a whole turn wrong (`ChFi3d_ComputeCurves`). 33 of
+150 builds were sound before and 150 are now. Held by
+`eval/cases/fillet-wherever-it-stands.json`; docs/GOTCHAS.md, "A fillet built or
+refused by where the solid stood", the mechanism. Not yet offered upstream.
+
 `patches/0004-concat-closed-chain-appends.patch`: `Geom2dConvert::ConcatC1`
 joins each piece of a chain with `CompCurveToBSplineCurve::Add`, whose `After`
 argument defaults to `false`; on a chain that closes, the last piece meets both
