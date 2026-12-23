@@ -54,5 +54,12 @@ The marketplaces that list it are at the repository root:
   with `agy plugin install`; its marketplace lists only Google's plugins and
   partners', through Google's partner form. Check it with
   `agy plugin validate packaging/antigravity-plugin`.
+- **Cursor**: `packaging/cursor-plugin/`, the same skill in Cursor's manifest,
+  with the server pointed at `https://mcp.parcad.dev/mcp`. The marketplace reads
+  it from this repository through `.cursor-plugin/marketplace.json` at the root;
+  ask marketplace-publishing@cursor.com to re-index after a release that changes
+  it. The folder is MIT, because the publisher terms take no copyleft licence.
+  Try it by copying the folder to `~/.cursor/plugins/local/parcad` and reloading
+  Cursor.
 - **MCP Registry**: listed from the release's `.mcpb` bundle, not from this
   plugin; `packaging/mcpb/README.md` says how.
