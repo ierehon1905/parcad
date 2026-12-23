@@ -7,7 +7,7 @@
 import type { VertexPoint } from "../entities";
 import type { FaceSummary } from "../state";
 import type { EdgeCurve } from "../viewport";
-import type { Point3, Spot } from "./mark-geometry";
+import { corners, type Point3, type Spot } from "./mark-geometry";
 
 export interface Pin {
   kind: "pin";
@@ -28,8 +28,8 @@ export interface Area {
 
 /** At most this many faces are named for one area, the most covered first. */
 const FACES_PER_AREA = 4;
-/** A loop's outline is told as this many of its points, evenly round it. */
-const OUTLINE_POINTS = 6;
+/** A loop's outline is told by its corners, at most this many: a five-pointed star has ten. */
+const OUTLINE_CORNERS = 12;
 
 const mm = (n: number) => (Math.abs(n) < 0.05 ? "0" : n.toFixed(1));
 const point = ([x, y, z]: Point3) => `(${mm(x)}, ${mm(y)}, ${mm(z)})`;
@@ -72,7 +72,7 @@ function pinWords(faces: readonly FaceSummary[], pin: Pin): string {
 function areaWords(faces: readonly FaceSummary[], area: Area): string {
   const shares = new Map<number, number>();
   for (const spot of area.covers) if (spot.face !== undefined) shares.set(spot.face, (shares.get(spot.face) ?? 0) + 1);
-  const ranked = [...shares.entries()].sort((a, b) => b[1] - a[1]).slice(0, FACES_PER_AREA);
+  const ranked = [...shares.entries()].sort((a, b) => b[1] - a[1]).filter(([, n], i) => i === 0 || n / area.covers.length >= 0.005).slice(0, FACES_PER_AREA);
   const low = [0, 1, 2].map((i) => Math.min(...area.covers.map((spot) => spot.point[i]!)));
   const high = [0, 1, 2].map((i) => Math.max(...area.covers.map((spot) => spot.point[i]!)));
   const centre = [0, 1, 2].map((i) => (low[i]! + high[i]!) / 2) as Point3;
@@ -82,13 +82,12 @@ function areaWords(faces: readonly FaceSummary[], area: Area): string {
   return `${what} on the surface, spanning ${span} mm (x × y × z) around ${point(centre)} mm${shape(area)}: ${on}`;
 }
 
-/** Where the line runs: a stroke from one end to the other, a loop through points round it. */
+/** Where the line runs: a stroke from one end to the other, a loop by its corners. */
 function shape(area: Area): string {
   const along = area.along;
   if (along.length < 2) return "";
   if (!area.circled) return `, drawn from ${point(along[0]!)} to ${point(along[along.length - 1]!)} mm`;
-  const round = Array.from({ length: OUTLINE_POINTS }, (_, i) => along[Math.floor((i * along.length) / OUTLINE_POINTS)]!);
-  return `, its outline through ${round.map(point).join(", ")} mm`;
+  return `, its outline round ${corners(along, OUTLINE_CORNERS).map(point).join(", ")} mm`;
 }
 
 /** Every mark in one passage for the model's context, numbered as the viewer numbers them. */

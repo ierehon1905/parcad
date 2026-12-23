@@ -28,7 +28,7 @@ export const LOOP_MIN_PX = 90;
 export const LOOP_TURN_RAD = 1.5 * Math.PI;
 /** A stroke that turns at least half way round and ends this close to its start, as a share of its size, is a loop left a little open. */
 export const LOOP_GAP_SHARE = 0.35;
-/** A stroke that crosses itself is a loop when the loop is at least this share of it; a smaller one is a curl in a line. */
+/** A stroke that crosses itself is a loop when at least this share of it lies on or in what it encloses; less is a curl in a line. */
 export const LOOP_OF_STROKE = 0.5;
 /** The path is read for its shape at this spacing, so a shaky hand's jitter adds no turning. */
 const SHAPE_STEP_PX = 6;
@@ -47,27 +47,27 @@ export function pathLength(path: readonly Screen[]): number {
 
 /**
  * The region a stroke was drawn round, as a closed outline, or nothing for a
- * line drawn across the part. A stroke that crosses itself is closed where it
- * crosses, the overshoot past the crossing let go; one that turns most of the
- * way round, or comes back near its start, is closed by joining its ends.
+ * line drawn across the part. A stroke that crosses itself is everything it
+ * encloses, by its outermost line: a star drawn in one go keeps its points, and
+ * an overshoot past the crossing is let go. One that turns most of the way
+ * round, or comes back near its start, is closed by joining its ends.
  */
 export function loopOf(path: readonly Screen[]): Screen[] | undefined {
   if (pathLength(path) < LOOP_MIN_PX) return undefined;
   const shape = resample(path, SHAPE_STEP_PX);
-  const crossing = widestCrossing(shape);
-  if (crossing) {
-    const loop: Screen[] = [crossing.at, ...shape.slice(crossing.from + 1, crossing.to + 1)];
-    const round = pathLength(loop);
-    if (round >= LOOP_MIN_PX && round >= pathLength(shape) * LOOP_OF_STROKE) return loop;
-    // The curl taken out, the rest is read for its own shape.
-    return loopOf([...shape.slice(0, crossing.from + 1), crossing.at, ...shape.slice(crossing.to + 1)]);
+  const crossings = crossingsOf(shape);
+  if (crossings.length > 0) {
+    const loop = outermostLoop(endsMeant(shape, crossings) ? [...shape, shape[0]!] : shape);
+    if (loop && pathLength(loop) >= LOOP_MIN_PX && shareWithin(shape, loop) >= LOOP_OF_STROKE) return loop;
+    // The widest curl taken out, the rest is read for its own shape.
+    const curl = crossings.reduce((widest, crossing) => (crossing.to - crossing.from > widest.to - widest.from ? crossing : widest));
+    return loopOf([...shape.slice(0, curl.from + 1), curl.at, ...shape.slice(curl.to + 1)]);
   }
   const turned = Math.abs(turning(shape));
-  const xs = shape.map(([x]) => x);
-  const ys = shape.map(([, y]) => y);
-  const size = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
   const gap = distance(shape[0]!, shape[shape.length - 1]!);
-  return turned >= LOOP_TURN_RAD || (turned >= Math.PI && gap <= size * LOOP_GAP_SHARE) ? shape : undefined;
+  const goesRound = turned >= LOOP_TURN_RAD || (turned >= Math.PI && gap <= sizeOf(shape) * LOOP_GAP_SHARE);
+  // The line that joins a spiral's ends can cross it.
+  return goesRound ? outermostLoop([...shape, shape[0]!]) : undefined;
 }
 
 /** The signed angle a path turns through from its first segment to its last. */
@@ -82,17 +82,132 @@ export function turning(path: readonly Screen[]): number {
   return total;
 }
 
-/** Where a path crosses itself, between the two segments farthest apart along it: the largest loop it closes. */
-function widestCrossing(path: readonly Screen[]): { from: number; to: number; at: Screen } | undefined {
-  let widest: { from: number; to: number; at: Screen } | undefined;
+/** One name for one point of the screen, however it was reached. */
+function keyOf([x, y]: Screen): string {
+  return `${x.toFixed(4)},${y.toFixed(4)}`;
+}
+
+/** A crossing of a path with itself: the two segments that meet, by their first points, and where. */
+interface Crossing {
+  from: number;
+  to: number;
+  at: Screen;
+}
+
+function crossingsOf(path: readonly Screen[]): Crossing[] {
+  const found: Crossing[] = [];
   for (let i = 0; i < path.length - 1; i++) {
-    for (let j = path.length - 2; j > i + 1; j--) {
-      if (widest && j - i <= widest.to - widest.from) break;
+    for (let j = i + 2; j < path.length - 1; j++) {
       const at = segmentsCross(path[i]!, path[i + 1]!, path[j]!, path[j + 1]!);
-      if (at) widest = { from: i, to: j, at };
+      if (at) found.push({ from: i, to: j, at });
     }
   }
-  return widest;
+  return found;
+}
+
+/**
+ * Whether a stroke that crosses itself was meant to end where it began, as a
+ * star's last point is: its ends are close, and each runs out from a crossing
+ * of its own. Two ends past one crossing are an overshoot.
+ */
+function endsMeant(path: readonly Screen[], crossings: readonly Crossing[]): boolean {
+  const firstMet = Math.min(...crossings.map((crossing) => crossing.from));
+  const lastMet = Math.max(...crossings.map((crossing) => crossing.to));
+  if (crossings.some((crossing) => crossing.from === firstMet && crossing.to === lastMet)) return false;
+  return distance(path[0]!, path[path.length - 1]!) <= sizeOf(path) * LOOP_GAP_SHARE;
+}
+
+/**
+ * The outermost line of what a path encloses: the path cut at its crossings
+ * into a map, walked round the outside. Where the walk comes back to a point it
+ * has closed a loop there, so a loose end or a loop hanging off by one point
+ * falls away and the largest is left.
+ */
+function outermostLoop(path: readonly Screen[]): Screen[] | undefined {
+  const map = new Map<string, { at: Screen; next: Map<string, Screen> }>();
+  const node = (at: Screen) => {
+    const key = keyOf(at);
+    if (!map.has(key)) map.set(key, { at, next: new Map() });
+    return map.get(key)!;
+  };
+  const cuts = new Map<number, Screen[]>();
+  for (const { from, to, at } of crossingsOf(path)) {
+    for (const segment of [from, to]) cuts.set(segment, [...(cuts.get(segment) ?? []), at]);
+  }
+  for (let i = 0; i < path.length - 1; i++) {
+    const start = path[i]!;
+    const along = [...(cuts.get(i) ?? [])].sort((a, b) => distance(start, a) - distance(start, b));
+    [start, ...along, path[i + 1]!].reduce((a, b) => {
+      if (keyOf(a) !== keyOf(b)) {
+        node(a).next.set(keyOf(b), b);
+        node(b).next.set(keyOf(a), a);
+      }
+      return b;
+    });
+  }
+
+  // The topmost point is on the outside, and nothing lies above it: the walk starts as if come from there.
+  const top = [...map.values()].reduce((best, { at }) => (at[1] < best[1] ? at : best), path[0]!);
+  const above: Screen = [top[0], top[1] - 1];
+  let from = above;
+  let at = top;
+  const walked: Screen[] = [];
+  const placed = new Map<string, number>();
+  const loops: Screen[][] = [];
+  const steps = [...map.values()].reduce((n, { next }) => n + next.size, 0);
+  for (let step = 0; step <= steps; step++) {
+    const seen = placed.get(keyOf(at));
+    if (seen === undefined) {
+      placed.set(keyOf(at), walked.length);
+      walked.push(at);
+    } else {
+      loops.push(walked.slice(seen));
+      for (const gone of walked.splice(seen + 1)) placed.delete(keyOf(gone));
+    }
+    const back = Math.atan2(from[1] - at[1], from[0] - at[0]);
+    const turnTo = (to: Screen) => {
+      const turned = (Math.atan2(to[1] - at[1], to[0] - at[0]) - back) % (2 * Math.PI);
+      return turned > 1e-9 ? turned : turned + 2 * Math.PI;
+    };
+    const onward = [...node(at).next.values()];
+    if (onward.length === 0) break;
+    const to = onward.reduce((best, next) => (turnTo(next) < turnTo(best) ? next : best));
+    from = at;
+    at = to;
+  }
+  const largest = loops.reduce<Screen[]>((best, loop) => (areaOf(loop) > areaOf(best) ? loop : best), []);
+  return largest.length >= 3 ? largest : undefined;
+}
+
+/** How much of a path lies on or inside a loop. */
+function shareWithin(path: readonly Screen[], loop: readonly Screen[]): number {
+  const outline = new Set(loop.map(keyOf));
+  const within = path.filter((at) => outline.has(keyOf(at)) || inside(at, loop));
+  return within.length / path.length;
+}
+
+function inside([x, y]: Screen, loop: readonly Screen[]): boolean {
+  let odd = false;
+  loop.forEach(([bx, by], i) => {
+    const [ax, ay] = loop[(i + loop.length - 1) % loop.length]!;
+    if (ay > y !== by > y && x < ax + ((y - ay) * (bx - ax)) / (by - ay)) odd = !odd;
+  });
+  return odd;
+}
+
+function areaOf(loop: readonly Screen[]): number {
+  const twice = loop.reduce((sum, [bx, by], i) => {
+    const [ax, ay] = loop[(i + loop.length - 1) % loop.length]!;
+    return sum + ax * by - ay * bx;
+  }, 0);
+  return Math.abs(twice) / 2;
+}
+
+/** The diagonal of the box a path fills. */
+function sizeOf(path: readonly Screen[]): number {
+  const xs = path.map(([x]) => x);
+  const ys = path.map(([, y]) => y);
+  return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
 }
 
 function segmentsCross(a: Screen, b: Screen, c: Screen, d: Screen): Screen | undefined {
@@ -215,6 +330,43 @@ export function strip(run: readonly Spot[], widthMm: number): { positions: numbe
   const index: number[] = [];
   for (let i = 0; i < run.length - 1; i++) index.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
   return { positions, index };
+}
+
+/**
+ * The corners a closed outline is told by: its two farthest points, then
+ * whichever point strays most from the shape so far, until none strays by more
+ * than `slack` of its size or there are `most` of them. A star comes back as
+ * its points and the corners between, which evenly spaced points miss.
+ */
+export function corners(outline: readonly Point3[], most: number, slack = 0.05): Point3[] {
+  const farthestFrom = (from: Point3) => outline.reduce((best, p, i) => (distance3(p, from) > distance3(outline[best]!, from) ? i : best), 0);
+  const first = farthestFrom(outline[0]!);
+  const kept = [first, farthestFrom(outline[first]!)].sort((a, b) => a - b);
+  const size = distance3(outline[kept[0]!]!, outline[kept[1]!]!);
+  while (kept.length < most) {
+    let furthest = { off: size * slack, index: -1 };
+    kept.forEach((from, k) => {
+      const to = kept[(k + 1) % kept.length]!;
+      for (let i = (from + 1) % outline.length; i !== to; i = (i + 1) % outline.length) {
+        const off = offSegment(outline[i]!, outline[from]!, outline[to]!);
+        if (off > furthest.off) furthest = { off, index: i };
+      }
+    });
+    if (furthest.index < 0) break;
+    kept.push(furthest.index);
+    kept.sort((a, b) => a - b);
+  }
+  return kept.map((i) => outline[i]!);
+}
+
+/** How far a point is from the segment between two others. */
+function offSegment(p: Point3, a: Point3, b: Point3): number {
+  const run = sub(b, a);
+  const length = Math.hypot(...run);
+  if (length === 0) return distance3(p, a);
+  const [x, y, z] = sub(p, a);
+  const t = Math.min(1, Math.max(0, (x * run[0] + y * run[1] + z * run[2]) / (length * length)));
+  return distance3(p, add(a, scale(run, t)));
 }
 
 /** A loop's triangles laid on the surface, one patch per body, leaving out any that crosses an edge or misses the part. */
