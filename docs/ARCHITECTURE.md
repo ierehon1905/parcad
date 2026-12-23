@@ -1259,29 +1259,41 @@ set of its own, sent every 15 seconds of use and when the card closes as
 `view_part` rather than a tool of its own because a tool costs every model that
 lists the server's tools what it reads: the field's schema is one bare object.
 
-The mesh goes through the client, not a socket, so its size matters.
-The mesh travels as Draco and the rest of the window's reply (edges,
-faces, the snapshot) as zstd JSON, both base64: the twisted planter's 5.3 MB of
-JSON arrives as 0.53 MB, the wash bottle's 4.7 MB as 0.43, the bracket's 0.31
-as 0.034. Zstd alone reached 2.0, 2.7 and 0.08. Draco holds each vertex to 14
-bits of the part's extent, 0.005 mm on the planter, inside the mesher's own
-0.01; it reorders triangles, so each vertex carries its kernel face number and
-the page rebuilds the runs the viewport colours and picks by. `draco-core`
-(pure Rust) encodes the planter in about 40 ms. A part over 300 000 triangles
-is refused.
+The mesh goes through the client, not a socket, so its size matters. It
+travels as a walk over its triangles (`mesh_walk.rs` writes it,
+`app/src/viewer/mesh.ts` reads it), and the rest of the window's reply (edges,
+faces, the snapshot) as JSON; both are zstd in base64. Each kernel face is
+walked from triangle to neighbour, as Rossignac's Edgebreaker does: the reader
+repeats the walk, so a triangle costs one step, and a vertex only its distance
+from where the triangle behind it would be mirrored to. Coordinates are held to
+14 bits of the part's extent, 0.006 mm on the planter, inside the mesher's own
+0.01, and normals to 10 bits a side of an octahedron. The triangles stay in runs
+by face, which is what the viewport picks and colours by. The planter's whole
+reply is 159 KB against 397 KB as Draco, the bracket's 18 against 32, and no part
+measured came out heavier; it is written in about 20 ms. A part over 300 000
+triangles is refused. `eval/viewer-mesh.json` holds the writer and the reader to
+each other.
 
-The page decodes Draco with three's plain-JavaScript decoder: an MCP Apps
-host's default policy allows inline script and not WebAssembly. That decoder
-and the page's own bundle stand in `viewer.html` as plain text with their names
-kept, 1.78 MB: 0.39 where something on the way gzips it, which this host does
-not. A client keeps it for a day, and it draws the bracket 141 ms after it
-loads. They used to travel as zstd in base64, 0.49 MB and 161 ms, and
-Claude's directory refused the connector for it on 2026-12-21: its scanner
-wants each page under 2048 KB, all of them together under 2 MB, and code that is
-not scrambled. `vite.viewer.config.ts` fails the build past 1.95 MB. The same
-scanner takes a `tools/list` under 120 KB, which `TOOL_LIST_WIRE_BUDGET_CHARS`
-holds, and it judges the list it last read: read the tools again in the
-directory's editor before resubmitting.
+**Draco still goes to pages from before 0.0.74.** ChatGPT serves the page its
+directory last reviewed, and any client may keep a page for a day. `view_part`
+returns the walk to a page that asks for `parcad-mesh/3` and Draco to one that
+names no format. open_project's reply carries Draco to ChatGPT under
+`parcad/viewer`, and the walk to everyone else under `parcad/part`, where an
+older page finds nothing and asks `view_part`. `draco-core` can go once ChatGPT
+has reviewed a page that reads the walk.
+
+`viewer.html` is 1.29 MB of plain text with its names kept and its lines short
+(0.30 MB where something on the way gzips it, which this host does not). Claude's
+directory refused the connector twice over this page: it wants each page under
+2048 KB, all of them together under 2 MB, no payment form, and code that is not
+scrambled, and it does not say which it found. So the build fails on a page past
+1.95 MB, on a word for a payment, and on a long run of packed data. Three things
+had to go: three's Draco decoder, 500 KB of compiled code nobody can read; the
+names of card and bank formats, which zod loads with its messages; and the pay
+button Tailwind tells Safari by. Only `open_project` names the page, so it is
+counted once. The same scanner takes a `tools/list` under 120 KB, which
+`TOOL_LIST_WIRE_BUDGET_CHARS` holds, and it judges the list and the page it last
+read: read the tools again in the directory's editor before resubmitting.
 
 To try it without a chat client, run the reference host from
 `modelcontextprotocol/ext-apps` (`examples/basic-host`, `SERVERS=...`) against

@@ -1,8 +1,9 @@
-//! The part packed for the chat viewer: the mesh as Draco, the rest of the
-//! window's reply as zstd JSON, and whether it fits inline in open_project's
-//! reply. Served through `mcp.rs`'s `open_project` and `view_part`.
+//! The part packed for the chat viewer: the mesh as a walk over its triangles
+//! (`mesh_walk.rs`), the rest of the window's reply as zstd JSON, and whether it
+//! fits inline in open_project's reply. Served through `mcp.rs`'s
+//! `open_project` and `view_part`.
 
-use crate::{mcp::located, service};
+use crate::{mcp::located, mesh_walk, service};
 use serde::Serialize;
 
 /// The largest mesh `view_part` sends through a chat client.
@@ -18,22 +19,57 @@ pub(crate) const VIEWER_INLINE_MAX_BYTES: usize = 768 * 1024;
 /// the only one the user sees.
 pub(crate) const VIEWER_KERNEL_S: f64 = 60.0;
 
+/// How a part's mesh is written: a page reads one of these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum MeshFormat {
+    /// `mesh_walk.rs`'s, which today's page reads.
+    Walk,
+    /// What the pages before 0.0.74 read. ChatGPT serves the page its directory
+    /// last reviewed, and any client may keep a page for a day.
+    Draco,
+}
+
+impl MeshFormat {
+    /// The one `view_part` was asked for: a page from before the field asks for none.
+    pub(crate) fn asked(format: Option<&str>) -> Self {
+        if format == Some(VIEWER_FORMAT) { Self::Walk } else { Self::Draco }
+    }
+
+    /// The one open_project's reply carries to `client` (`stats::client_of`).
+    pub(crate) fn inline_for(client: &str) -> Self {
+        if client == "chatgpt" { Self::Draco } else { Self::Walk }
+    }
+
+    /// Where open_project's reply carries it: a page finding only the other one's asks `view_part`.
+    pub(crate) fn meta_key(self) -> &'static str {
+        match self {
+            Self::Walk => VIEWER_WALK_META,
+            Self::Draco => VIEWER_META,
+        }
+    }
+}
+
 /// The part `script` or `project` names, built and packed for the viewer.
-pub(crate) fn viewer_mesh(script: Option<&str>, project: Option<&str>, variant: Option<String>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
+pub(crate) fn viewer_mesh(
+    script: Option<&str>,
+    project: Option<&str>,
+    variant: Option<String>,
+    timeout_s: Option<f64>,
+    format: MeshFormat,
+) -> Result<serde_json::Value, String> {
     let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
     let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
     let built = source.build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
-    let mut viewed = viewed(&evaluated)?;
+    let mut viewed = viewed(&evaluated, format)?;
     viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
     Ok(viewed)
 }
 
-/// An evaluation packed for the viewer: the mesh as Draco, and the rest of the
-/// window's reply as zstd JSON. On the twisted planter that is 0.35 MB against
-/// 5.3 MB of JSON; Draco holds each vertex to 14 bits of the part's extent.
-pub(crate) fn viewed(evaluated: &service::Evaluated) -> Result<serde_json::Value, String> {
+/// An evaluation packed for the viewer: its mesh in `format`, and the rest of
+/// the window's reply as zstd JSON.
+pub(crate) fn viewed(evaluated: &service::Evaluated, format: MeshFormat) -> Result<serde_json::Value, String> {
     let triangles = evaluated.indices.len() / 3;
     if triangles > VIEWER_MAX_TRIANGLES {
         return Err(format!(
@@ -50,13 +86,20 @@ pub(crate) fn viewed(evaluated: &service::Evaluated) -> Result<serde_json::Value
     .map_err(|e| format!("serialising the part for the viewer: {e}"))?;
     let header = zstd::encode_all(header.as_slice(), VIEWER_ZSTD_LEVEL)
         .map_err(|e| format!("compressing the part for the viewer: {e}"))?;
-    let mesh = draco_mesh(&evaluated.positions, &evaluated.normals, &evaluated.indices, &evaluated.face_runs)?;
     let base64 = |bytes: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
-    Ok(serde_json::json!({
-        "format": VIEWER_FORMAT,
-        "header": base64(&header),
-        "draco": base64(&mesh),
-    }))
+    let (positions, normals, indices, face_runs) = (&evaluated.positions, &evaluated.normals, &evaluated.indices, &evaluated.face_runs);
+    Ok(match format {
+        MeshFormat::Walk => {
+            let walked = mesh_walk::walk(positions, normals, indices, face_runs);
+            let mesh = zstd::encode_all(walked.as_slice(), VIEWER_MESH_ZSTD_LEVEL)
+                .map_err(|e| format!("compressing the part's mesh for the viewer: {e}"))?;
+            serde_json::json!({ "format": VIEWER_FORMAT, "header": base64(&header), "mesh": base64(&mesh) })
+        }
+        MeshFormat::Draco => {
+            let mesh = draco_mesh(positions, normals, indices, face_runs)?;
+            serde_json::json!({ "format": VIEWER_DRACO_FORMAT, "header": base64(&header), "draco": base64(&mesh) })
+        }
+    })
 }
 
 /// Draco reorders triangles, and the viewport colours and picks faces by runs
@@ -109,7 +152,11 @@ pub(crate) fn draco_mesh(
 pub(crate) const VIEWER_ZSTD_LEVEL: i32 = 3;
 /// Speed 4 measured smallest on every mesh `draco-core` was tried on.
 pub(crate) const VIEWER_DRACO_SPEED: i32 = 4;
-pub(crate) const VIEWER_FORMAT: &str = "parcad-mesh/2";
+/// Level 9: a few milliseconds more than 3 on the largest part, and 1-4 % smaller.
+pub(crate) const VIEWER_MESH_ZSTD_LEVEL: i32 = 9;
+/// `app/src/viewer/main.ts` asks for it by this name.
+pub(crate) const VIEWER_FORMAT: &str = "parcad-mesh/3";
+pub(crate) const VIEWER_DRACO_FORMAT: &str = "parcad-mesh/2";
 /// Zero-allocation byte counter for serialized JSON sizing.
 pub(crate) struct ByteCount(usize);
 
@@ -176,9 +223,11 @@ pub(crate) fn inline_viewer_fits(reply: &serde_json::Value, viewer: &serde_json:
         <= VIEWER_INLINE_MAX_BYTES
 }
 
-/// Where open_project's reply carries the packed part, or `{ error }`, to the
-/// viewer: `_meta` reaches the page and not the model, and a host that does
-/// not proxy the page's own tool calls (Claude's Code tab) still draws it.
+/// Where open_project's reply carries the packed part to the viewer: `_meta`
+/// reaches the page and not the model, and a host that does not proxy the
+/// page's own tool calls (Claude's Code tab) still draws it.
+pub(crate) const VIEWER_WALK_META: &str = "parcad/part";
+/// The same for a page that reads Draco; `{ error }` goes here for every page.
 pub(crate) const VIEWER_META: &str = "parcad/viewer";
 
 #[derive(Serialize)]
@@ -190,4 +239,21 @@ pub(crate) struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
     /// measured: its volume is then the mesh's, which the viewer does not show.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     measuring: &'a [parcad_evaluation::Pending],
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ChatGPT serves the page its directory last reviewed, which reads Draco
+    /// and asks for no format; that page keeps drawing until a newer one passes.
+    #[test]
+    fn a_page_from_before_the_walk_is_still_sent_draco() {
+        assert_eq!(MeshFormat::asked(None), MeshFormat::Draco);
+        assert_eq!(MeshFormat::asked(Some("parcad-mesh/3")), MeshFormat::Walk);
+        let chatgpt = MeshFormat::inline_for(crate::stats::client_of(None, Some("openai-mcp/1.0.0")));
+        assert_eq!((chatgpt, chatgpt.meta_key()), (MeshFormat::Draco, "parcad/viewer"));
+        let claude = MeshFormat::inline_for(crate::stats::client_of(Some("claude-ai"), None));
+        assert_eq!((claude, claude.meta_key()), (MeshFormat::Walk, "parcad/part"));
+    }
 }

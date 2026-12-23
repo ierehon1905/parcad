@@ -1918,11 +1918,11 @@ mod tests {
 
         let drawn = open_project_for(port, &acme, "bracket", draws_mcp_apps());
         assert_eq!(drawn["structuredContent"]["shown_in_chat"], true, "{drawn}");
-        let viewer = &drawn["_meta"]["parcad/viewer"];
-        assert_eq!(viewer["format"], "parcad-mesh/2", "{drawn}");
-        assert!(viewer["draco"].as_str().is_some_and(|draco| !draco.is_empty()), "{drawn}");
+        let viewer = &drawn["_meta"]["parcad/part"];
+        assert!(viewer["format"] == "parcad-mesh/3" && viewer["mesh"].as_str().is_some_and(|mesh| !mesh.is_empty()), "{drawn}");
         assert_eq!(viewer["script_sha256"], drawn["structuredContent"]["script_sha256"]);
-        assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("draco"), "the mesh stays out of what the model reads");
+        assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("parcad-mesh"), "the mesh stays out of what the model reads");
+        assert!(drawn["_meta"].get("parcad/viewer").is_none(), "an older page finds nothing it cannot read, and asks view_part: {drawn}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

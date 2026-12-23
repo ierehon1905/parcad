@@ -20,7 +20,8 @@ pub(crate) fn tool_meta(tool: &str) -> Option<serde_json::Value> {
             "com.google.antigravity/ui": { "entrypoints": [{ "type": "aux_pane", "title": "ParCAD" }] },
         })),
         "view_part" => {
-            Some(serde_json::json!({ "ui": { "resourceUri": VIEWER_URI, "visibility": ["app"] } }))
+            // No page of its own: Claude's directory adds up the pages tools name, against 2 MB in all.
+            Some(serde_json::json!({ "ui": { "visibility": ["app"] } }))
         }
         _ => None,
     }

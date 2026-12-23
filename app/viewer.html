@@ -6,7 +6,11 @@
     <title>ParCAD part</title>
   </head>
   <!-- The part inside a chat client, built into one file by vite.viewer.config.ts
-       and served by the MCP server as the resource ui://parcad/viewer. -->
+       and served by the MCP server as the resource ui://parcad/viewer.
+       It draws a 3D part from the result of the chat's own tool call: src/viewer/mesh.ts
+       unpacks the triangles and three.js draws them. It loads nothing from the network,
+       asks the user for no details and sells nothing. The source is
+       https://github.com/ierehon1905/parcad, in app/src/viewer. -->
   <!-- Sized by its content, not the frame: the client sizes the frame from what this page reports. -->
   <body class="group/root m-0 h-auto bg-bg text-ink font-sans data-[fill=true]:flex data-[fill=true]:h-screen data-[fill=true]:flex-col" data-display-mode="inline" data-fill="false">
     <!-- The part, and under it the motions, and the bodies where the frame is too narrow to float them over the part. -->

@@ -528,8 +528,9 @@ export class Viewport {
       this.wake();
     });
     ro.observe(container);
-    const seen = new IntersectionObserver(([entry]) => {
-      this.onScreen = entry.isIntersecting;
+    // The last entry is how it stands: a frame laid out as it loads reports "not seen" and "seen" in one call.
+    const seen = new IntersectionObserver((entries) => {
+      this.onScreen = entries[entries.length - 1].isIntersecting;
       this.wake();
     });
     seen.observe(container);

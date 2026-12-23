@@ -16,37 +16,14 @@ import { decompress } from "fzstd";
 import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
 import type { EvaluationSnapshot, FaceSummary, Pending } from "../state";
-import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial, type FaceRun } from "../viewport";
+import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial } from "../viewport";
 import { frameResized, mountControls, setDisplayMode, showPart } from "./controls";
 import { clickFace, heard, markOn, mountMarks } from "./marks";
+import { readMesh } from "./mesh";
 import { count, reportWith } from "./tally";
 
-/** Defined by the Draco decoder script vite.viewer.config.ts loads ahead of this one. */
-declare const DracoDecoderModule: (options: object) => Promise<Draco>;
-
-// The decoder's own API, as much of it as this page calls.
-interface Draco {
-  DecoderBuffer: new () => { Init(data: Int8Array, length: number): void };
-  Decoder: new () => DracoDecoder;
-  Mesh: new () => { num_points(): number; num_faces(): number };
-  POSITION: number;
-  NORMAL: number;
-  GENERIC: number;
-  DT_FLOAT32: number;
-  DT_UINT32: number;
-  HEAPF32: Float32Array;
-  HEAPU32: Uint32Array;
-  _malloc(bytes: number): number;
-  _free(pointer: number): void;
-  destroy(object: unknown): void;
-}
-interface DracoDecoder {
-  DecodeBufferToMesh(buffer: unknown, mesh: unknown): { ok(): boolean; error_msg(): string };
-  GetAttributeId(mesh: unknown, kind: number): number;
-  GetAttribute(mesh: unknown, id: number): unknown;
-  GetAttributeDataArrayForAllPoints(mesh: unknown, attribute: unknown, type: number, bytes: number, pointer: number): boolean;
-  GetTrianglesUInt32Array(mesh: unknown, bytes: number, pointer: number): boolean;
-}
+/** The mesh this page reads, by `viewer_pack.rs`'s name for it. */
+const MESH_FORMAT = "parcad-mesh/3";
 
 /** What `view_part` packs beside the mesh: the window's reply, less its arrays. */
 interface ViewedHeader {
@@ -66,14 +43,13 @@ const spinner = document.getElementById("spinner")!;
 const viewport = new Viewport(document.getElementById("viewport")!, { onFaceClick: clickFace }, true);
 // Handle for poking at the scene from the console, as the window has.
 (window as unknown as Record<string, unknown>).__viewport = viewport;
-const draco = DracoDecoderModule({});
 /** What `view_part` builds from: the project opened, or a script when the reply carried one. */
 type Source = { project: string } | { script: string };
 /** The part as open_project's `_meta` and `view_part` both carry it, or why it did not build. */
 interface Packed {
   format?: string;
   header?: string;
-  draco?: string;
+  mesh?: string;
   script_sha256?: string;
   error?: string;
 }
@@ -91,65 +67,6 @@ let named: string | undefined;
 
 function bytesOf(base64: string): Uint8Array {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-}
-
-/**
- * The mesh `view_part` encoded: positions, normals, and each vertex's kernel
- * face number, which Draco carries while it reorders the triangles. The
- * triangles are put back in runs by face, which is what the viewport picks and
- * colours by, and the faces in runs by `rank` — their body — so each body's
- * triangles are one span.
- */
-async function decodeMesh(bytes: Uint8Array, rank: (face: number) => number) {
-  const d = await draco;
-  const buffer = new d.DecoderBuffer();
-  const decoder = new d.Decoder();
-  const mesh = new d.Mesh();
-  try {
-    buffer.Init(new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length), bytes.length);
-    const decoded = decoder.DecodeBufferToMesh(buffer, mesh);
-    if (!decoded.ok()) throw new Error(`the part's mesh did not decode: ${decoded.error_msg()}`);
-    const points = mesh.num_points();
-    const triangles = mesh.num_faces();
-    const copy = <T extends Float32Array | Uint32Array>(heap: () => T, count: number, fill: (pointer: number, bytes: number) => boolean): T => {
-      const bytes = count * 4;
-      const pointer = d._malloc(bytes);
-      try {
-        if (!fill(pointer, bytes)) throw new Error("the part's mesh is missing an attribute");
-        return heap().slice(pointer / 4, pointer / 4 + count) as T;
-      } finally {
-        d._free(pointer);
-      }
-    };
-    const attribute = (kind: number, type: number, heap: () => Float32Array | Uint32Array, components: number) => {
-      const found = decoder.GetAttribute(mesh, decoder.GetAttributeId(mesh, kind));
-      return copy(heap, points * components, (p, n) => decoder.GetAttributeDataArrayForAllPoints(mesh, found, type, n, p));
-    };
-    const positions = attribute(d.POSITION, d.DT_FLOAT32, () => d.HEAPF32, 3) as Float32Array;
-    const normals = attribute(d.NORMAL, d.DT_FLOAT32, () => d.HEAPF32, 3) as Float32Array;
-    const faceOf = attribute(d.GENERIC, d.DT_UINT32, () => d.HEAPU32, 1) as Uint32Array;
-    const decodedIndices = copy(() => d.HEAPU32, triangles * 3, (p, n) => decoder.GetTrianglesUInt32Array(mesh, n, p));
-
-    const order = Array.from({ length: triangles }, (_, t) => t).sort((a, b) => {
-      const faceA = faceOf[decodedIndices[a * 3]];
-      const faceB = faceOf[decodedIndices[b * 3]];
-      return rank(faceA) - rank(faceB) || faceA - faceB;
-    });
-    const indices = new Uint32Array(triangles * 3);
-    const faceRuns: FaceRun[] = [];
-    order.forEach((t, at) => {
-      indices.set(decodedIndices.subarray(t * 3, t * 3 + 3), at * 3);
-      const face = faceOf[decodedIndices[t * 3]];
-      const run = faceRuns[faceRuns.length - 1];
-      if (run?.face === face) run.count++;
-      else faceRuns.push({ face, start: at, count: 1 });
-    });
-    return { positions, normals, indices, faceRuns };
-  } finally {
-    d.destroy(mesh);
-    d.destroy(decoder);
-    d.destroy(buffer);
-  }
 }
 
 function say(message: string, bad = false) {
@@ -226,7 +143,7 @@ async function fetchPart(source: Source, reply: Opened | undefined): Promise<Pac
   progress("Building the part…");
   let result;
   try {
-    result = await app.callServerTool({ name: "view_part", arguments: source });
+    result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: MESH_FORMAT } });
   } catch {
     notPassed(reply);
     return undefined;
@@ -252,7 +169,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>) {
     fail(reply.error);
     return;
   }
-  if (reply.format !== "parcad-mesh/2" || !reply.header || !reply.draco) {
+  if (reply.format !== MESH_FORMAT || !reply.header || !reply.mesh) {
     fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`);
     return;
   }
@@ -263,8 +180,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>) {
   const snapshot = header.snapshot;
   const named = snapshot.named_bodies ?? [];
   const bodyOfFace = (header.faces ?? []).map((face) => named.findIndex((body) => body.name === face.body));
-  const mesh = await decodeMesh(bytesOf(reply.draco), (face) => bodyOfFace[face] ?? -1);
-  if (key !== shown) return;
+  const mesh = readMesh(decompress(bytesOf(reply.mesh)), (face) => bodyOfFace[face] ?? -1);
   const v = ([x, y, z]: [number, number, number]) => ({ x, y, z });
   const bounds = { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
   const motions = slidersOf(snapshot);
@@ -370,7 +286,9 @@ app.addEventListener("toolresult", (result) => {
   }
   const reply = (result.structuredContent ?? replyText(result.content)) as Opened | undefined;
   named = typeof reply?.name === "string" ? reply.name : requested;
-  const packed = result._meta?.["parcad/viewer"] as Packed | undefined;
+  // "parcad/viewer" is also where a page from before this format finds its mesh.
+  const other = result._meta?.["parcad/viewer"] as Packed | undefined;
+  const packed = (result._meta?.["parcad/part"] as Packed | undefined) ?? (other?.error !== undefined ? other : undefined);
   if (packed) {
     show(`mesh:${packed.script_sha256 ?? packed.error}`, async () => packed).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
     return;

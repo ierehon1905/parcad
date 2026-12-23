@@ -387,6 +387,9 @@ pub struct ViewRequest {
     /// Seconds the kernel may take, as evaluate_part's.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
+    // The mesh format the page reads (`viewer_pack::MeshFormat`); one from before the field names none.
+    #[serde(default)]
+    pub format: Option<String>,
     // The viewer's own counts of its use (`chat_viewer::Tally`); alone, nothing is built.
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
@@ -1412,7 +1415,7 @@ impl Parcad {
     #[tool(
         name = "view_part",
         annotations(title = "Draw a part in the chat", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Only for parcad's in-chat 3D viewer, which calls it itself: it returns a mesh as binary arrays, no use to read. To build, measure or look at a part, call evaluate_part."
+        description = "Only for parcad's in-chat 3D viewer, which calls it itself: it returns a mesh, no use to read. To build, measure or look at a part, call evaluate_part."
     )]
     async fn view_part(
         &self,
@@ -1424,7 +1427,11 @@ impl Parcad {
                 return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("Counted.")]));
             }
         }
-        let viewed = blocking(move || viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s)).await?;
+        let format = MeshFormat::asked(request.format.as_deref());
+        let viewed = blocking(move || {
+            viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s, format)
+        })
+        .await?;
         let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
             "The part's mesh, for the viewer.",
         )]);
@@ -2005,11 +2012,12 @@ impl Parcad {
         let project = request.name.clone();
         // A tab's host runs a kernel request by running the whole call again,
         // which would open the project twice; its viewer asks view_part instead.
+        let format = PAGE_READS.try_with(|format| *format).unwrap_or(MeshFormat::Walk);
         let for_the_chat = async move {
             if !the_chat_draws_the_part() || crate::page::active() {
                 return None;
             }
-            Some(blocking(move || viewer_mesh(None, Some(&project), None, None)).await)
+            Some(blocking(move || viewer_mesh(None, Some(&project), None, None, format)).await)
         };
         let (shown, packed) = tokio::join!(on_screen(opened, request.wait_s, request.script), for_the_chat);
         let viewer = packed.map(|packed| match packed {
@@ -2023,13 +2031,14 @@ impl Parcad {
             viewer.get("error").is_some() || inline_viewer_fits(&reply, viewer)
         });
         let carried = viewer.as_ref().is_some_and(|viewer| viewer.get("error").is_none());
+        let key = if carried { format.meta_key() } else { VIEWER_META };
         if !carried {
             if let Some(obj) = reply.as_object_mut() {
                 obj.remove("shown_in_chat");
             }
         }
         Ok(rmcp::model::CallToolResult::structured(reply)
-            .with_meta(viewer.map(|viewer| rmcp::model::MetaObject(meta(serde_json::json!({ VIEWER_META: viewer }))))))
+            .with_meta(viewer.map(|viewer| rmcp::model::MetaObject(meta(serde_json::json!({ key: viewer }))))))
     }
 
     /// Change what is on the user's screen, as an ordinary edit.
@@ -2298,7 +2307,7 @@ impl ServerHandler for Parcad {
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let replied = limits::within(
             admitted.clone(),
-            DRAWS_THE_PART.scope(draws, tenant::scoped(tenant.clone(), self.tool_router.call(call))),
+            PAGE_READS.scope(MeshFormat::inline_for(client), DRAWS_THE_PART.scope(draws, tenant::scoped(tenant.clone(), self.tool_router.call(call)))),
         )
         .await;
         let (outcome, replied) = match (replied, admitted.limited()) {
@@ -3253,6 +3262,8 @@ tokio::task_local! {
     /// Whether the client calling this tool draws open_project's part in 3D
     /// itself, set per call by `call_tool` the way the tenant is.
     static DRAWS_THE_PART: bool;
+    /// The mesh the page that client keeps can read.
+    static PAGE_READS: MeshFormat;
 }
 
 /// False outside a call, where no client has said what it can draw.
@@ -4135,19 +4146,19 @@ mod tests {
         let small = serde_json::json!({
             "format": VIEWER_FORMAT,
             "header": "h",
-            "draco": "a".repeat(1024),
+            "mesh": "a".repeat(1024),
             "script_sha256": "0123456789ab",
         });
         assert!(inline_viewer_fits(&reply, &small));
 
-        // Exact boundary: calculate overhead with an empty `draco` string.
-        let base_viewer = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "" });
+        // Exact boundary: calculate overhead with an empty `mesh` string.
+        let base_viewer = serde_json::json!({ "format": VIEWER_FORMAT, "mesh": "" });
         let reply_bytes = json_byte_len(&reply);
         let escaped_bytes = json_byte_len(&serde_json::Value::String(serde_json::to_string(&reply).unwrap()));
         let base_bytes = json_byte_len(&base_viewer);
         let exact_pad = VIEWER_INLINE_MAX_BYTES - reply_bytes - escaped_bytes - base_bytes - 256;
-        let at_limit = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "a".repeat(exact_pad) });
-        let over_limit = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "a".repeat(exact_pad + 1) });
+        let at_limit = serde_json::json!({ "format": VIEWER_FORMAT, "mesh": "a".repeat(exact_pad) });
+        let over_limit = serde_json::json!({ "format": VIEWER_FORMAT, "mesh": "a".repeat(exact_pad + 1) });
         assert!(inline_viewer_fits(&reply, &at_limit));
         assert!(!inline_viewer_fits(&reply, &over_limit));
 
@@ -4207,7 +4218,7 @@ mod tests {
         crate::projects::tests::scoped(|_| {
             let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
             let header = |script: &str| {
-                let viewed = viewer_mesh(Some(script), None, None, None).expect("the part should build");
+                let viewed = viewer_mesh(Some(script), None, None, None, MeshFormat::Walk).expect("the part should build");
                 let packed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, viewed["header"].as_str().unwrap()).unwrap();
                 serde_json::from_slice::<serde_json::Value>(&zstd::decode_all(packed.as_slice()).unwrap()).unwrap()
             };
