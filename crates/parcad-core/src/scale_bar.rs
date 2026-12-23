@@ -33,7 +33,7 @@ impl ScaleBar {
 
     pub(crate) fn draw(&self, img: &mut Rgb, scale: u32) {
         let thickness = (2 * scale).max(2);
-        let margin = 4 * scale;
+        let margin = scale;
         let text = if self.mm >= 1.0 {
             format!("{:.0} MM", self.mm)
         } else {
@@ -63,9 +63,9 @@ impl ScaleBar {
 
     /// The plate the ruler and its number are drawn on, so both read on a pale cut face.
     fn covers(&self, height: u32, scale: u32) -> Spot {
-        let tall = 4 * scale + (2 * scale).max(2) + 3 * scale + crate::font::text_height(scale) + 3 * scale;
+        let tall = scale + (2 * scale).max(2) + 3 * scale + scale + crate::font::text_height(scale) + scale;
         let wide = self.px.max(crate::font::text_width("0.05 MM", scale));
-        [2 * scale, height.saturating_sub(tall), 6 * scale + wide, height.saturating_sub(2 * scale)]
+        [0, height.saturating_sub(tall), 2 * scale + wide, height]
     }
 }
 
@@ -80,7 +80,7 @@ impl ScaleBar {
 /// white bar across it would be a region that is not one.
 pub fn draw_scale(image: &mut Rgb, frame: Frame) -> (ScaleBar, Spot) {
     let bar = ScaleBar::for_frame(frame, image.width);
-    let scale = (image.width / 160).max(1);
+    let scale = (image.width / 256).max(1);
     bar.draw(image, scale);
     let covers = bar.covers(image.height, scale);
     (bar, covers)

@@ -7,7 +7,7 @@
 use crate::cut_bodies::{CutBody, Spot};
 use crate::graph::V3;
 use crate::measure::Aabb;
-use crate::render::{raster, shade_view, GeometryBuffer, RenderOptions, Rgb, Surface};
+use crate::render::{raster, shade_view, GeometryBuffer, RenderOptions, Rgb, Surface, BACKGROUND};
 use crate::view::{Axis, Cut, Frame, Keep, Section, View};
 use anyhow::Result;
 use nalgebra::Vector3;
@@ -48,7 +48,8 @@ const HIDDEN_BY_OTHERS: f64 = 0.5;
 const POINT_SHARE: f64 = 0.2;
 /// Pixels a side while looking for the best side.
 const SCOUT_PX: u32 = 128;
-/// The small picture of the whole part, of the picture's width.
+/// The width of the whole part's small picture before it is cropped to the part, of the picture's
+/// width: at 8 of 32 Haiku mistook the wall a place was on.
 const INSET_SHARE: (u32, u32) = (11, 32);
 /// Above this share of the whole part's width the picture shows where it is by itself.
 const NEEDS_INSET_BELOW: f64 = 0.6;
@@ -458,20 +459,20 @@ pub fn cut_captions(cut: Cut, view: View) -> [String; 2] {
 /// wordings that fits; one that fits in no wording is left out. Returns where they end.
 pub fn caption(image: &mut Rgb, lines: &[Vec<String>]) -> u32 {
     let scale = (image.width / 256).max(1);
-    let margin = 3 * scale;
-    let mut y = margin;
+    let mut y = 0;
     for wordings in lines {
-        let fits = |text: &&String| 2 * margin + 4 * scale + crate::font::text_width(text, scale) <= image.width;
+        let fits = |text: &&String| 2 * scale + crate::font::text_width(text, scale) <= image.width;
         let Some(text) = wordings.iter().find(fits) else { continue };
-        image.label(margin, y, text, scale, INK, PLATE);
-        y += crate::font::text_height(scale) + 6 * scale;
+        image.label(0, y, text, scale, INK, PLATE);
+        y += crate::font::text_height(scale) + 2 * scale;
     }
     y
 }
 
 /// The whole part small in the bottom right corner, from the same side, with
-/// what the picture shows boxed. Nothing where the picture shows most of the
-/// part, or is too small to hold it. Returns the corner it took.
+/// what the picture shows boxed, and none of the empty room beside the part.
+/// Nothing where the picture shows most of the part, or is too small to hold
+/// it. Returns the corner it took.
 pub fn inset(image: &mut Rgb, surface: &Surface, bounds: Aabb, aim: &Aim, face_colors: &[Option<[u8; 3]>], cut: &[CutBody]) -> Result<Option<Spot>> {
     let whole = Frame::whole(bounds);
     if image.width < NARROWEST_WITH_INSET_PX || aim.frame.across_mm() > NEEDS_INSET_BELOW * whole.across_mm() {
@@ -498,10 +499,25 @@ pub fn inset(image: &mut Rgb, surface: &Surface, bounds: Aabb, aim: &Aim, face_c
     small.rect(x0, y0, (x0 + line).min(x1), y1, BOX);
     small.rect(x1.saturating_sub(line), y0, x1, y1, BOX);
 
-    let at = image.width - size - 3 * line;
-    image.rect(at - line, at - line, at + size + line, at + size + line, INSET_BORDER);
-    image.blit(&small, at, at);
-    Ok(Some([at - line, at - line, image.width, image.height]))
+    let [left, top, right, bottom] = drawn(&small, line);
+    let (x, y) = (image.width - (right - left), image.height - (bottom - top));
+    image.rect(x - line, y - line, image.width, image.height, INSET_BORDER);
+    for row in top..bottom {
+        for column in left..right {
+            image.set(x + column - left, y + row - top, small.get(column, row));
+        }
+    }
+    Ok(Some([x - line, y - line, image.width, image.height]))
+}
+
+/// What of a picture is drawn on, and `round` pixels beside it; the whole of an empty one.
+fn drawn(image: &Rgb, round: u32) -> Spot {
+    let on = (0..image.height).flat_map(|y| (0..image.width).map(move |x| (x, y))).filter(|(x, y)| image.get(*x, *y) != BACKGROUND);
+    let [x0, y0, x1, y1] = on.fold([image.width, image.height, 0, 0], |[x0, y0, x1, y1], (x, y)| [x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1)]);
+    if x0 >= x1 {
+        return [0, 0, image.width, image.height];
+    }
+    [x0.saturating_sub(round), y0.saturating_sub(round), (x1 + round).min(image.width), (y1 + round).min(image.height)]
 }
 
 #[cfg(test)]
@@ -706,14 +722,19 @@ mod tests {
         let block = Block::new();
         let close = aimed(Place::Faces(&[6]), Wish { from: Some(View::Top), ..Wish::default() });
         let mut image = Rgb::new(512, 512, [0, 0, 0]);
-        inset(&mut image, &block.surface(), bounds(), &close, &[], &[]).unwrap();
+        let took = inset(&mut image, &block.surface(), bounds(), &close, &[], &[]).unwrap().unwrap();
         let boxed: Vec<(u32, u32)> = (0..512).flat_map(|y| (0..512).map(move |x| (x, y))).filter(|(x, y)| image.get(*x, *y) == BOX).collect();
         let middle = |axis: fn(&(u32, u32)) -> u32| boxed.iter().map(|p| axis(p) as f64).sum::<f64>() / boxed.len() as f64;
-        let size = 512.0 * 11.0 / 32.0;
-        let corner = 512.0 - size - 6.0;
-        let per_mm = size / Frame::whole(bounds()).across_mm();
-        assert!((middle(|p| p.0) - (corner + size / 2.0 + 30.0 * per_mm)).abs() < 1.5, "right of the middle: {}", middle(|p| p.0));
-        assert!((middle(|p| p.1) - (corner + size / 2.0 + 30.0 * per_mm)).abs() < 1.5, "below the middle: {}", middle(|p| p.1));
+        let per_mm = 512.0 * 11.0 / 32.0 / Frame::whole(bounds()).across_mm();
+        let line = 2.0;
+        let part_middle = 512.0 - line - 50.0 * per_mm;
+        assert!((middle(|p| p.0) - (part_middle + 30.0 * per_mm)).abs() < 1.5, "right of the middle: {}", middle(|p| p.0));
+        assert!((middle(|p| p.1) - (part_middle + 30.0 * per_mm)).abs() < 1.5, "below the middle: {}", middle(|p| p.1));
+        let [left, top, right, bottom] = took.map(f64::from);
+        assert!((512.0 - left - (100.0 * per_mm + 3.0 * line)).abs() < 2.5, "no wider than the part: {left}");
+        assert!((left, right) == (top, bottom), "{took:?}");
+
+        assert_eq!(drawn(&Rgb::new(9, 9, BACKGROUND), 2), [0, 0, 9, 9]);
 
         let mut most = Rgb::new(512, 512, [0, 0, 0]);
         let wide = Aim { frame: Frame::whole(bounds()), ..close };

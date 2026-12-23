@@ -3039,6 +3039,22 @@ What each row decided:
   A bigger picture of the whole does not replace it.
 - A close-up carries a small picture of the whole part with the place boxed, and
   the side in words. Either one alone scored lower.
+- That small picture is cropped to the part and not made smaller. "Which wall is
+  this opening in", twelve openings, Haiku and Sonnet:
+
+  | the small picture | of the picture | Haiku | Sonnet |
+  |---|---|---|---|
+  | square, with room round the part | 12 % | 33/36 | 24/24 |
+  | **cropped, as it ships** | 6 to 7 % | **64/72** | 24/24 |
+  | cropped and shrunk to 8/11 | 3 to 4 % | 27/36 | 24/24 |
+  | cropped and shrunk to 6/11 | 2 % | 20/36 | 24/24 |
+  | none, the side in words | | 25/36 | 12/24 |
+  | cropped, "WHOLE PART" over it | | 61/72 | 24/24 |
+  | cropped, "WHOLE PART 1:16" over it | | 52/72 | 24/24 |
+
+- Labels stand at the picture's edges with no room round them. Asked for the
+  colour of each of 36 names on three crowded cuts, Haiku was right 105 times of
+  108 with none and 104 with it, Sonnet every time in both.
 - A cut and a drawing on a surface are looked at square on; anything else from
   the corner that sees it best.
 - Words on a cut picture lower the misreading and do not end it, so a picture is
@@ -3127,13 +3143,16 @@ bright as it was, dimmed, and left out. Sonnet 5.6 was asked too, thinking off.
 
 Haiku took a grey wall seen through an empty gap for one more part. At 0.35 of
 the brightness GPT took a post before a dark wall for an opening in 3 of 6; at
-half, in 1 of 6. A cut through one body has nothing to tell apart and is drawn
+half, in 1 of 6. Opus 5.6 was right in every picture that kept the back, and in 4
+of 12 about what stands there when it was left out. A cut through one body has nothing to tell apart and is drawn
 as before.
 
 What a picture without names costs a stronger model is tokens, not the answer.
 GPT was right in both arms: 240,000 to 990,000 input tokens and 2 to 5 calls a
 trial while the `regions` picture had no names, 67,000 to 69,000 and one call
-with them. Three trials an arm.
+with them. Opus 5.6, thinking on, was right in both too: 86,000 to 94,000 tokens
+and 3 calls without names, 50,000 to 54,000 and one call with them. Three trials
+an arm.
 
 It is not an option to ask for: a model that does not know the picture is
 ambiguous does not ask.

@@ -81,9 +81,9 @@ impl Rgb {
     }
 
     /// Draw `text` over a filled plate, so a label stays readable whatever is
-    /// behind it.
+    /// behind it. The plate is as small as that takes: it covers the part.
     pub fn label(&mut self, x: u32, y: u32, text: &str, scale: u32, ink: [u8; 3], plate: [u8; 3]) {
-        let pad = 2 * scale;
+        let pad = scale;
         let w = crate::font::text_width(text, scale);
         let h = crate::font::text_height(scale);
         self.rect(x, y, x + w + 2 * pad, y + h + 2 * pad, plate);
@@ -1265,8 +1265,8 @@ fn contact_sheet_with(
 
         let mut panel = render(view)?;
         panel.label(
-            label_scale * 3,
-            label_scale * 3,
+            0,
+            0,
             &view.name().to_uppercase(),
             label_scale,
             LABEL_INK,

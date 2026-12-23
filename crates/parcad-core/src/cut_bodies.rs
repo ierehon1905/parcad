@@ -12,6 +12,9 @@ use crate::tags::{assign_colors, PALETTE};
 /// Cut face smaller than this share of all of it is a speck: coloured, and named only in the reply.
 const WORTH_NAMING: f64 = 0.004;
 
+/// How much of the body shows round its name, in the text's own pixels, so its colour is seen beside the name.
+const BODY_ROUND_A_NAME: u32 = 3;
+
 /// One body's cut face in one picture.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CutBody {
@@ -94,10 +97,12 @@ pub fn name(image: &mut Rgb, buf: &GeometryBuffer, bodies: &[CutBody], beside: O
     let mut taken = taken.to_vec();
     let mut unwritten = Vec::new();
     for cut in bodies.iter().filter(|cut| cut.fraction >= WORTH_NAMING) {
-        let wide = crate::font::text_width(&cut.name, scale) + 4 * scale;
-        let high = crate::font::text_height(scale) + 4 * scale;
-        match room_for(size, wide, high, &taken, |x, y| buf.cut_body[(y * finer * buf.size + x * finer) as usize] == cut.body) {
+        let wide = crate::font::text_width(&cut.name, scale) + 2 * scale;
+        let high = crate::font::text_height(scale) + 2 * scale;
+        let round = BODY_ROUND_A_NAME * scale;
+        match room_for(size, wide + 2 * round, high + 2 * round, &taken, |x, y| buf.cut_body[(y * finer * buf.size + x * finer) as usize] == cut.body) {
             Some([x, y]) => {
+                let [x, y] = [x + round, y + round];
                 image.label(x, y, &cut.name, scale, LABEL_INK, LABEL_PLATE);
                 taken.push([x, y, x + wide, y + high]);
             }
@@ -140,17 +145,17 @@ fn room_for(size: u32, wide: u32, high: u32, taken: &[Spot], on: impl Fn(u32, u3
 
 /// Colour and name, a row a body, down the picture's right side.
 fn legend(image: &mut Rgb, bodies: &[&CutBody], rows: Range<u32>, scale: u32) {
-    let row = crate::font::text_height(scale) + 6 * scale;
     let swatch = crate::font::text_height(scale);
+    let row = swatch + 2 * scale;
     for (cut, y) in bodies.iter().filter(|cut| cut.color != CUT_FACE).zip(rows.clone().step_by(row as usize)) {
         if y + row > rows.end {
             break;
         }
-        let wide = swatch + crate::font::text_width(&cut.name, scale) + 8 * scale;
-        let x = image.width.saturating_sub(wide + 3 * scale);
+        let wide = swatch + crate::font::text_width(&cut.name, scale) + 4 * scale;
+        let x = image.width.saturating_sub(wide);
         image.rect(x, y, x + wide, y + row, LABEL_PLATE);
-        image.rect(x + 2 * scale, y + 3 * scale, x + 2 * scale + swatch, y + 3 * scale + swatch, cut.color);
-        image.text(x + swatch + 6 * scale, y + 3 * scale, &cut.name, scale, LABEL_INK);
+        image.rect(x + scale, y + scale, x + scale + swatch, y + scale + swatch, cut.color);
+        image.text(x + swatch + 3 * scale, y + scale, &cut.name, scale, LABEL_INK);
     }
 }
 
