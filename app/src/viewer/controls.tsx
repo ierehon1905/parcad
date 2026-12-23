@@ -239,7 +239,8 @@ function Marks() {
   if (!partShown.value) return null;
   const count = markCount.value;
   if (count === 0) {
-    return <span class="truncate text-ink-dim">Click to pin a spot · Shift-drag to circle or paint an area</span>;
+    const how = wide.value ? "Click to pin a spot · Shift-drag to circle or paint an area" : "Click to pin · Shift-drag to draw";
+    return <span class="truncate text-ink-dim">{how}</span>;
   }
   const what = count === 1 ? "1 spot marked" : `${count} spots marked`;
   return (
