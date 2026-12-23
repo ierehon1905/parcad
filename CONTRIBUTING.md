@@ -33,7 +33,7 @@ why, and never loosens `volume_pct` to do it.
 ```bash
 tools/check.sh              # release binaries, tests, the B-rep worker, the eval corpus
 tools/check.sh --no-corpus  # workspace tests, host tests on the iterate worker, relay/edge, app, browser host (no release build, no corpus)
-tools/check.sh --fast       # kernel crates, editor tests, file sizes, selftest, plugins (parallel)
+tools/check.sh --fast       # every test that needs no worker, editor tests, file sizes, selftest, plugins (parallel)
 ```
 
 `pre-commit` runs `--fast`. `pre-push` scopes itself to what changed: docs/CI-only

@@ -37,7 +37,7 @@ a component reported as progress.
 ```bash
 tools/check.sh                         # everything below that gates a change, in three parallel lanes
 tools/check.sh --no-corpus             # workspace tests, host tests on the iterate worker, relay/edge, app, browser host (no release build, no corpus)
-tools/check.sh --fast                  # kernel crates + frontend + checks in parallel (iterate profile)
+tools/check.sh --fast                  # every test that needs no worker + frontend + checks in parallel (iterate profile)
 cargo build --locked --profile iterate -p parcad-cli   # the CLI, for the local loop
 tools/build-worker.sh                  # B-rep worker, iterate profile: ~3 s after an edit
 tools/build-worker.sh --release        # the worker the corpus, benchmarks and bundles run
@@ -78,13 +78,12 @@ path is a local config.
 git config core.hooksPath .githooks
 ```
 
-**`--fast` builds no worker and runs no geometry.** It runs the kernel crates in
-the `iterate` profile — incremental, optimised, no LTO, using `cargo-nextest`
-when installed — in parallel with the frontend and script checks, warming the
-same `target/iterate` cache the full gate uses instead of a separate `target/debug`
-tree. It deliberately skips `parcad-host`'s tests (except its `read_docs` size
-tests when a served file changed), `parcad-app`, and `tools/build-worker.sh`
-(relinking 26 MB of OpenCASCADE). Release uses ThinLTO with parallel codegen
+**`--fast` builds no worker and runs no geometry.** It runs every test that needs
+no worker, in the `iterate` profile — incremental, optimised, no LTO, using
+`cargo-nextest` when installed — in parallel with the frontend and script checks.
+It selects the packages the push check does, so a push finds them compiled;
+without a ready OpenCASCADE it keeps to the kernel crates. It skips
+`tools/build-worker.sh` (relinking 26 MB of OpenCASCADE). Release uses ThinLTO with parallel codegen
 units; the edit loop stays on `iterate`: a one-line kernel edit relinks the
 worker in ~3 s. A worker refuses a host of the other profile or of other sources,
 naming the rebuild. See the profile comments in `Cargo.toml`.

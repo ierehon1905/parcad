@@ -6,7 +6,7 @@
 #
 #     tools/check.sh              # release binaries, tests, relay/edge, browser host, worker, eval corpus
 #     tools/check.sh --no-corpus  # everything except the release build and the eval corpus
-#     tools/check.sh --fast       # kernel crates, editor tests, file sizes, selftest, plugins (parallel)
+#     tools/check.sh --fast       # every test that needs no worker, editor tests, file sizes, selftest, plugins (parallel)
 #
 # The full pass runs three lanes at once: `release` builds what ships and runs
 # the corpus on that worker; `iterate` runs every test; `light` runs the
@@ -179,6 +179,14 @@ run_lanes() {
 }
 
 fast_rust_lane() {
+  # The selection the push check compiles, so a push finds it built. It links
+  # OpenCASCADE, so without a ready one only the kernel crates below are tested.
+  if [ -n "${PARCAD_OCCT_PREBUILT:-}" ]; then
+    lane_step "test (iterate): workspace"
+    run_tests --workspace --exclude occt-sys
+    return
+  fi
+
   # Kernel crates only (`parcad-host` tests and `parcad-app` are left to the
   # full / --no-corpus pass), built in `iterate` so --fast warms target/iterate
   # instead of maintaining a separate target/debug tree.
@@ -213,7 +221,7 @@ if [ "$mode" = "fast" ]; then
   need_frontend_deps
   run_lanes fast_rust fast_front
   auto_prune
-  printf '\n\033[1mok\033[0m — kernel only, no worker, no corpus (%ss). Run tools/check.sh before pushing.\n' "$(($(date +%s) - started))"
+  printf '\n\033[1mok\033[0m — no worker, no corpus (%ss). Run tools/check.sh before pushing.\n' "$(($(date +%s) - started))"
   exit 0
 fi
 
