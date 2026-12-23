@@ -140,24 +140,22 @@ function notPassed(reply: Opened | undefined) {
 
 /** The part from the server, for a reply that arrived without it. */
 async function fetchPart(source: Source, reply: Opened | undefined, quietly = false): Promise<Packed | undefined> {
-  if (!app.getHostCapabilities()?.serverTools) {
-    notPassed(reply);
+  // Redrawing quietly, a call that fails leaves the part on screen as it was.
+  const lost = () => {
+    if (!quietly) notPassed(reply);
     return undefined;
-  }
+  };
+  if (!app.getHostCapabilities()?.serverTools) return lost();
   if (!quietly) progress("Building the part…");
   let result;
   try {
     result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: MESH_FORMAT } });
   } catch {
-    notPassed(reply);
-    return undefined;
+    return lost();
   }
   if (result.isError) {
     // parcad's own refusals carry `parcad/refusal` or `parcad/limit`; a host that would not forward the call writes neither.
-    if (!result._meta?.["parcad/refusal"] && !result._meta?.["parcad/limit"]) {
-      notPassed(reply);
-      return undefined;
-    }
+    if (!result._meta?.["parcad/refusal"] && !result._meta?.["parcad/limit"]) return lost();
     const text = result.content.find((block) => block.type === "text");
     return { error: text && "text" in text ? text.text : "The part did not build." };
   }
@@ -166,20 +164,25 @@ async function fetchPart(source: Source, reply: Opened | undefined, quietly = fa
 
 /**
  * Draw a part. `again` is the same project redrawn after a save: the view,
- * the section and what is hidden stay as the person left them.
+ * the section and what is hidden stay as the person left them. Says whether
+ * the part was drawn, refused with its reason shown, or never arrived.
  */
-async function show(key: string, load: () => Promise<Packed | undefined>, project?: string, again = false) {
-  if (key === shown) return;
+async function show(key: string, load: () => Promise<Packed | undefined>, project?: string, again = false): Promise<"drawn" | "refused" | "lost"> {
+  if (key === shown) return "lost";
   shown = key;
   const reply = await load();
-  if (key !== shown || !reply) return;
+  if (key !== shown) return "lost";
+  if (!reply) {
+    shown = undefined;
+    return "lost";
+  }
   if (reply.error !== undefined) {
     fail(reply.error);
-    return;
+    return "refused";
   }
   if (reply.format !== MESH_FORMAT || !reply.header || !reply.mesh) {
     fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`);
-    return;
+    return "refused";
   }
   if (!again) {
     progress("Unpacking the mesh…");
@@ -217,6 +220,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   say(`${size} mm${volume}`);
   tell(again ? `redrew ${partName()} after it was saved again, as the user now sees it: ${size} mm${volume}.` : `drew ${partName()} for the user: ${size} mm${volume}.`);
   if (project && reply.version) watch(project, reply.version);
+  return "drawn";
 }
 
 /** A failed wait is asked again after this long, and given up after this many in a row: a chat that refuses it refuses it every time. */
@@ -259,6 +263,20 @@ function inSight(): Promise<void> {
   });
 }
 
+let letGo = () => {};
+let ahead: Promise<unknown> = Promise.resolve();
+/**
+ * Make a call without queueing behind the wait: a chat that relays a page's
+ * calls one at a time would hold it until the wait ends. The wait is let go,
+ * and asked again once this call has answered.
+ */
+function aheadOfTheWait<T>(call: () => Promise<T>): Promise<T> {
+  letGo();
+  const answer = call();
+  ahead = answer.catch(() => undefined);
+  return answer;
+}
+
 /**
  * Keep the drawn project live: ask the server to answer once it is saved
  * again, which it does the moment the save lands, and redraw in place. The
@@ -272,8 +290,10 @@ async function watch(project: string, version: string) {
   let failed = 0;
   while (run === watching && failed < WAIT_GIVE_UP && app.getHostCapabilities()?.serverTools) {
     await inSight();
+    await ahead;
     if (run !== watching) return;
     const leave = new AbortController();
+    letGo = () => leave.abort();
     const gone = () => {
       if (!inView) leave.abort();
     };
@@ -291,12 +311,22 @@ async function watch(project: string, version: string) {
       await pause(WAIT_RETRY_MS);
       continue;
     }
-    failed = 0;
     if (reply.changed) {
       const source = { project };
-      show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, true).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
-      return;
+      const outcome = await show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, true).catch((e: unknown) => {
+        fail(e instanceof Error ? e.message : String(e));
+        return "refused" as const;
+      });
+      // Drawn, the part is watched by a wait of its own. A save that does not build is waited past: the next one may.
+      if (run !== watching) return;
+      if (outcome === "refused") version = reply.version;
+      if (outcome === "lost") {
+        failed += 1;
+        await pause(WAIT_RETRY_MS);
+      }
+      continue;
     }
+    failed = 0;
     const quick = Date.now() - asked;
     if (quick < WAIT_FLOOR_MS) await pause(WAIT_FLOOR_MS - quick);
   }
@@ -428,7 +458,8 @@ mountMarks(viewport, document.getElementById("viewport")!.parentElement!, async 
   if (words && app.getHostCapabilities()?.updateModelContext) count("marks_told");
   // A picture of the marks only where the chat takes pictures and can ask the host for one: the words carry the ids either way.
   if (!picture || !named || !app.getHostCapabilities()?.updateModelContext?.image || !app.getHostCapabilities()?.serverTools) return;
-  const drawn = await app.callServerTool({ name: "view_part", arguments: { project: named, marks: picture } }).catch(() => undefined);
+  const asked = { project: named, marks: { ...picture } };
+  const drawn = await aheadOfTheWait(() => app.callServerTool({ name: "view_part", arguments: asked })).catch(() => undefined);
   const image = drawn?.content?.find((block) => block.type === "image");
   if (turn !== told || !image || !("data" in image)) return;
   markPicture = `data:image/png;base64,${image.data}`;
