@@ -33,8 +33,8 @@ case "${1:-}" in
 esac
 
 # One check of a kind at a time on this machine, and none of content that has passed.
-# A CI runner has nobody to share with.
-if [ -z "${PARCAD_CHECK_TURN:-}" ] && [ -z "${CI:-}" ]; then
+# A CI runner has nobody to share with, and Windows has no fcntl to share by.
+if [ -z "${PARCAD_CHECK_TURN:-}" ] && [ -z "${CI:-}" ] && python3 -c 'import fcntl' 2>/dev/null; then
   exec python3 tools/check-turn.py "$mode" tools/check.sh "$@"
 fi
 

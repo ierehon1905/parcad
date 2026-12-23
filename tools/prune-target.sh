@@ -12,8 +12,8 @@
 # Usage:
 #   tools/prune-target.sh                    # this checkout: dead versions, and spare copies older than 5 days
 #   tools/prune-target.sh --days 3           # another age for the spare copies
-#   tools/prune-target.sh --auto 12          # what the gate runs: spare copies only over 12 GB, then
-#                                            # the worktrees and Bun's leftovers, once an hour
+#   tools/prune-target.sh --auto 12          # what the gate runs: dead versions only, a word when over
+#                                            # 12 GB, and once an hour the worktrees and Bun's leftovers
 #   tools/prune-target.sh --worktrees        # also clear target/ in every idle worktree now
 #   tools/prune-target.sh --dry-run          # show what would be removed
 set -euo pipefail
@@ -239,8 +239,11 @@ def last_build(target):
 
 def running_programs():
     """A host started days ago changes nothing in target/ but still needs its worker."""
-    asked = subprocess.run(["lsof", "-d", "txt", "-Fn"], capture_output=True, text=True, errors="replace")
-    return asked.stdout
+    try:
+        asked = subprocess.run(["lsof", "-d", "txt", "-Fn"], capture_output=True, text=True, errors="replace")
+    except OSError:
+        return None
+    return asked.stdout or None
 
 
 def say(freed, what):
@@ -249,14 +252,16 @@ def say(freed, what):
 
 
 def prune_worktrees(idle_for):
-    running = None
+    running = running_programs()
+    if running is None:
+        print("prune-target: kept every worktree's target/, lsof cannot say what runs from them")
+        return
     for checkout in listed(Path(".claude/worktrees")):
         target = checkout / "target"
         if target.is_symlink() or not target.is_dir():
             continue
         idle = now - last_build(target)
         if idle > idle_for:
-            running = running if running is not None else running_programs()
             if f"{target.resolve()}/" in running:
                 print(f"prune-target: kept {target}, a program is running from it")
             else:
@@ -291,12 +296,11 @@ if main_target.is_dir():
         freed = prune_dead_versions(main_target, version)
         say(freed, f"versions past in {main_target}")
     size = size_of(main_target) - (freed if dry_run else 0)
-    if size > cap_gb * GB:
-        spares = prune_spares(main_target)
-        say(spares, f"spare copies in {main_target}")
-        size -= spares
-        if cap_gb and size > cap_gb * GB:
-            print(f"prune-target: {main_target} is {size / GB:.0f} GB, over {cap_gb}; what is left is this version, the last one and third-party crates")
+    # Cargo does not date a build it reuses, so an old spare may be in use: only a run by hand takes them.
+    if not cap_gb:
+        say(prune_spares(main_target), f"spare copies in {main_target}")
+    elif size > cap_gb * GB:
+        print(f"prune-target: {main_target} is {size / GB:.0f} GB, over {cap_gb}; what is left is this version, the last one and third-party crates")
 
 if asked_for_worktrees:
     prune_worktrees(WORKTREE_IDLE_ASKED)

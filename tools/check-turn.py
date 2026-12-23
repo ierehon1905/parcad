@@ -89,10 +89,12 @@ def content():
             }
             subprocess.run(["git", "add", "-A"], env=aside, check=True, capture_output=True)
             tree = output_of("git", "write-tree", env=aside)
-            tools = [output_of("rustc", "-V"), output_of("bun", "--version"), str(shutil.which("cargo-nextest"))]
+            # OpenCASCADE's own .gitignore hides a new source from git, so its cache key speaks for it.
+            kernel = output_of("tools/occt-cache.sh", "--key") if Path("tools/occt-cache.sh").exists() else ""
+            tools = [kernel, output_of("rustc", "-V"), output_of("bun", "--version"), str(shutil.which("cargo-nextest"))]
         except (OSError, subprocess.CalledProcessError):
             return None
-    switches = [f"{name}={os.environ.get(name, '')}" for name in ("PARCAD_NO_NEXTEST", "RUSTFLAGS", "EMSDK")]
+    switches = [f"{name}={os.environ.get(name, '')}" for name in ("PARCAD_NO_NEXTEST", "PARCAD_OCCT_PREBUILT", "RUSTFLAGS", "EMSDK")]
     return hashlib.sha256("\n".join([tree, *tools, *switches]).encode()).hexdigest()[:32]
 
 
@@ -114,8 +116,11 @@ def remember(kind, name):
     PASSED.mkdir(parents=True, exist_ok=True)
     (PASSED / f"{name}.{kind}").touch()
     for old in PASSED.iterdir():
-        if time.time() - old.stat().st_mtime > PASS_LASTS:
-            old.unlink(missing_ok=True)
+        try:
+            if time.time() - old.stat().st_mtime > PASS_LASTS:
+                old.unlink()
+        except FileNotFoundError:
+            continue  # the other line cleared it first
 
 
 def ago(seconds):
@@ -201,21 +206,26 @@ def described(about):
 
 def wait_for(turn, kind, name):
     """The turn, or the pass another checkout earned on this very content meanwhile."""
-    started, said, told = time.time(), None, 0.0
+    asked_by = os.getppid()
+    started = time.time()
+    said = None
+    told = 0.0
     while True:
         ahead = turn.ahead()
         if not ahead:
             if said:
                 say(f"its turn after {ago(time.time() - started)}")
             return None
-        if passed_before(kind, name) and content() == name:
-            return passed_before(kind, name)
+        already = passed_before(kind, name)
+        if already and content() == name:
+            return already
         who = [about["pid"] for about in ahead]
         if who != said or time.time() - told > SAY_EVERY:
             say(f"{len(ahead)} ahead: " + "; ".join(described(about) for about in ahead))
             said, told = who, time.time()
-        if os.getppid() == 1:
-            sys.exit(1)  # whoever asked is gone
+        if os.getppid() != asked_by:
+            say("whoever asked for this check is gone, so it leaves the line")
+            sys.exit(1)
         time.sleep(LOOK_EVERY)
 
 
