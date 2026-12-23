@@ -13,6 +13,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { AxisTriad } from "./axes";
 import { beginDrag } from "./drag";
 import { verticesFromEdges, type VertexPoint } from "./entities";
+import { disposeFaceHighlight, faceHighlight } from "./face-highlight";
 import { OutlineRenderer } from "./outline";
 import { edgeLines, goldHex, targetVertexMarkers, vertexMarkers, vertexMaterial, type WideEdges } from "./viewport-entities";
 
@@ -598,7 +599,7 @@ export class Viewport {
       this.renderer.render(this.scene, this.camera);
     } else {
       // Only the part gets edges; the grid is scenery, not geometry.
-      this.outline.render([this.partGroup]);
+      this.outline.render([this.partGroup], this.sectionGroup);
     }
     if (moving || this.flight || performance.now() < this.awakeUntil) this.schedule();
   };
@@ -659,7 +660,7 @@ export class Viewport {
     if (DEBUG === "noedge" || DEBUG === "normals") {
       this.renderer.render(this.scene, this.camera);
     } else {
-      this.outline.render([this.partGroup]);
+      this.outline.render([this.partGroup], this.sectionGroup);
     }
   }
 
@@ -805,7 +806,7 @@ export class Viewport {
   private showFaceHighlight(face?: FacePick) {
     if (this.faceHighlight) {
       this.faceHighlight.parent?.remove(this.faceHighlight);
-      this.faceHighlight.geometry.dispose();
+      disposeFaceHighlight(this.faceHighlight);
       this.faceHighlight = undefined;
     }
     const body = face && this.bodyOf(face.run.start);
@@ -815,55 +816,8 @@ export class Viewport {
     const index = source.getIndex();
     if (!index) return;
 
-    const patch = new THREE.BufferGeometry();
-    patch.setAttribute("position", source.getAttribute("position"));
-    patch.setIndex(
-      new THREE.Uint32BufferAttribute(
-        Array.from(index.array).slice(face.run.start * 3, (face.run.start + face.run.count) * 3),
-        1,
-      ),
-    );
-
-    const mesh = new THREE.Mesh(
-      patch,
-      new THREE.MeshBasicMaterial({
-        color: HALO,
-        transparent: true,
-        opacity: 0.22,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        // Coplanar with the face it covers, so it z-fights without this.
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-        side: THREE.DoubleSide,
-        clippingPlanes: this.clipPlanes.length > 0 ? this.clipPlanes : null,
-      }),
-    );
-    mesh.renderOrder = 3;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.raycast = () => {};
-
-    // `EdgesGeometry` drops near-coplanar edges, which is what leaves the
-    // patch boundary — except onto a *tangent* neighbour, where there is no
-    // angle to find and the tint alone has to carry the highlight.
-    const outline = new THREE.LineSegments(
-      new THREE.EdgesGeometry(patch, 25),
-      new THREE.LineBasicMaterial({
-        color: HALO,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        clippingPlanes: this.clipPlanes.length > 0 ? this.clipPlanes : null,
-      }),
-    );
-    outline.renderOrder = 4;
-    outline.raycast = () => {};
-    mesh.add(outline);
-
-    this.faceHighlight = mesh;
-    body.mesh.add(mesh);
+    this.faceHighlight = faceHighlight(source, index, face.run, HALO, this.clipPlanes.length > 0 ? this.clipPlanes : null);
+    body.mesh.add(this.faceHighlight);
   }
 
   private setHoveredEdge(next?: THREE.LineSegments) {

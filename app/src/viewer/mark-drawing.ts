@@ -14,6 +14,14 @@ const INSIDE_OPACITY = 0.32;
 const STROKE_OPACITY = 0.45;
 /** A number's disc on screen, in pixels. */
 const NUMBER_PX = 26;
+/**
+ * How far each layer of a mark is drawn in front of the surface it lies on, and
+ * when: all after the lit face under the pointer (`faceHighlight`: -4, order
+ * 3 and 4), and a line over its own inside. Two layers at one offset show
+ * through each other in specks.
+ */
+const INSIDE_LAYER = { offset: -6, order: 5 };
+const LINE_LAYER = { offset: -8, order: 6 };
 
 let markColour: string | undefined;
 /** `--color-mark` from the stylesheet, read once it has loaded. */
@@ -35,10 +43,8 @@ export function dome(spot: Spot, radius: number): THREE.Object3D {
     new THREE.MeshBasicMaterial({ color: colour(), transparent: true, opacity: INSIDE_OPACITY, depthWrite: false }),
   );
   cap.scale.set(1, 0.45, 1);
-  const rim = new THREE.Mesh(
-    new THREE.RingGeometry(radius * 0.9, radius * 1.05, 48),
-    new THREE.MeshBasicMaterial({ color: colour(), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
-  );
+  cap.renderOrder = INSIDE_LAYER.order;
+  const rim = onTheSurface(new THREE.RingGeometry(radius * 0.9, radius * 1.05, 48), 1, LINE_LAYER);
   rim.rotation.x = -Math.PI / 2;
   pin.add(cap, rim);
   pin.position.set(...spot.point);
@@ -52,30 +58,31 @@ export function line(run: readonly Spot[], widthMm: number, outline: boolean): T
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(index);
-  return onTheSurface(geometry, outline ? 1 : STROKE_OPACITY, -6);
+  return onTheSurface(geometry, outline ? 1 : STROKE_OPACITY, LINE_LAYER);
 }
 
 /** A loop's inside, laid on the surface. */
 export function patch(triangles: readonly number[]): THREE.Object3D {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(triangles, 3));
-  return onTheSurface(geometry, INSIDE_OPACITY, -4);
+  return onTheSurface(geometry, INSIDE_OPACITY, INSIDE_LAYER);
 }
 
 /** Drawn over the surface it was laid on, in depth only, so the surface never shows through it and nothing is lifted off it. */
-function onTheSurface(geometry: THREE.BufferGeometry, opacity: number, offset: number): THREE.Object3D {
+function onTheSurface(geometry: THREE.BufferGeometry, opacity: number, layer: { offset: number; order: number }): THREE.Object3D {
   const material = new THREE.MeshBasicMaterial({
     color: colour(),
-    transparent: opacity < 1,
+    // Even at full opacity: three draws opaque things first, and the lit face would then tint it.
+    transparent: true,
     opacity,
     depthWrite: false,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: offset,
-    polygonOffsetUnits: offset,
+    polygonOffsetFactor: layer.offset,
+    polygonOffsetUnits: layer.offset,
   });
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.renderOrder = 5;
+  mesh.renderOrder = layer.order;
   return mesh;
 }
 
