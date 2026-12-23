@@ -42,6 +42,7 @@ WORKSPACE_VERSION_MANIFESTS = [
     "plugin/.codex-plugin/plugin.json",
     "claude-plugin/.claude-plugin/plugin.json",
     "antigravity-plugin/plugin.json",
+    "cursor-plugin/.cursor-plugin/plugin.json",
     "mcpb/manifest.json",
 ]
 
@@ -54,6 +55,8 @@ COMPANION_JSON_FILES = [
     "packaging/plugin/codex.mcp.json",
     "packaging/chatgpt-plugin/mcp.json",
     "packaging/antigravity-plugin/mcp_config.json",
+    "packaging/cursor-plugin/mcp.json",
+    ".cursor-plugin/marketplace.json",
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
 ]
@@ -65,11 +68,13 @@ TEMPLATE_JSON_FILES = [
 ICON_SOURCE = REPO / "app/public/icon-512.png"
 # (relative path under packaging/, must_be_regular_file)
 # tools/publish-claude-plugin.sh uses `rsync -a` without -L, so claude-plugin
-# cannot store a symlink.
+# cannot store a symlink; Cursor reads its logo off raw.githubusercontent.com,
+# which serves a symlink as text.
 PLUGIN_ICONS = [
     ("antigravity-plugin/assets/icon.png", False),
     ("chatgpt-plugin/assets/icon.png", False),
     ("claude-plugin/.claude-plugin/icon.png", True),
+    ("cursor-plugin/assets/icon.png", True),
 ]
 
 LOCAL_PLUGIN = "plugin"
@@ -77,6 +82,7 @@ HOSTED_PLUGINS = [
     "claude-plugin",
     "chatgpt-plugin",
     "antigravity-plugin",
+    "cursor-plugin",
 ]
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -264,6 +270,9 @@ def check_manifests(expected: str | None, errors: list[str]) -> None:
     # Verify local path references inside plugin manifests.
     if (d := loaded.get("antigravity-plugin/plugin.json")):
         check_ref_exists(PACKAGING / "antigravity-plugin", d.get("logo"), "antigravity-plugin/plugin.json logo", errors)
+    if (d := loaded.get("cursor-plugin/.cursor-plugin/plugin.json")):
+        for field in ("logo", "skills", "mcpServers"):
+            check_ref_exists(PACKAGING / "cursor-plugin", d.get(field), f"cursor-plugin/.cursor-plugin/plugin.json {field}", errors)
     if (d := loaded.get("claude-plugin/.claude-plugin/plugin.json")):
         check_ref_exists(PACKAGING / "claude-plugin", d.get("icon"), "claude-plugin/.claude-plugin/plugin.json icon", errors)
     if (d := loaded.get("chatgpt-plugin/plugin.json")):
