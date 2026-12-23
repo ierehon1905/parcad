@@ -113,4 +113,4 @@ that directory's `PARCAD-CHANGES.md`. See [NOTICE.md](NOTICE.md).
 
 ParCAD is AGPL-3.0-or-later, with the part exception in
 [NOTICE.md](NOTICE.md). A contribution you submit is licensed the same way, and
-a contribution to `examples/` under MIT. You keep the copyright.
+a contribution to `examples/` or `packaging/cursor-plugin/` under MIT. You keep the copyright.

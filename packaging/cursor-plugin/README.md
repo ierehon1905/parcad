@@ -40,5 +40,6 @@ To run ParCAD on your own machine instead, with no account, see
 
 ## License
 
-AGPL-3.0-or-later, the same as ParCAD. Made by Leon Minasian and Maging Studio.
+This plugin is under the [MIT licence](LICENSE). ParCAD itself, the server it
+connects to, is AGPL-3.0-or-later. Made by Leon Minasian and Maging Studio.
 Support: contact@parcad.dev.

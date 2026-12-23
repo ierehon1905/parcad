@@ -9,7 +9,7 @@
   },
   "homepage": "https://parcad.dev",
   "repository": "https://github.com/ierehon1905/parcad",
-  "license": "AGPL-3.0-or-later",
+  "license": "MIT",
   "logo": "assets/icon.png",
   "keywords": [
     "cad",
