@@ -35,6 +35,13 @@ itself, the DSL's implementation included.
 The seed parts in `examples/` are under the [MIT licence](LICENSE-MIT), so a
 part started from one of them can be used for anything.
 
+### `packaging/cursor-plugin/` — MIT
+
+The Cursor plugin, its copy of the skill and the icon included, is under the
+[MIT licence](packaging/cursor-plugin/LICENSE): Cursor's marketplace takes only
+permissively licensed plugins. It connects to ParCAD's server and contains none
+of ParCAD's code.
+
 ### Earlier releases
 
 Every release through v0.0.9, and every commit before the one that added this

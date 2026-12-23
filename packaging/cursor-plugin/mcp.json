@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "parcad": {
+      "type": "http",
+      "url": "https://mcp.parcad.dev/mcp"
+    }
+  }
+}

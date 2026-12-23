@@ -133,12 +133,31 @@ export function enterCode(state: string, email: string, back: string | undefined
     `<h1>Check your email</h1>
 <p>We sent a six-digit code to ${escape(email)}. It works for 10 minutes.</p>
 ${error ? `<p class="bad">${escape(error)}</p>` : ""}
-<form method="get" action="/callback/email">
+<form method="get" action="/callback/email" id="code-form">
 <input type="hidden" name="state" value="${escape(state)}">
 <label for="code">Code</label>
 <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code">
 <button class="primary" type="submit">Sign in</button></form>
-${startOver(back, "Use another address")}`,
+${startOver(back, "Use another address")}
+<script>
+// A second press would replace the answer to the first, which carries the sign-in.
+let sent = false;
+document.getElementById("code-form").addEventListener("submit", (event) => {
+  if (sent) event.preventDefault();
+  sent = true;
+});
+addEventListener("pageshow", () => { sent = false; });
+</script>`,
+  );
+}
+
+/** For a code sent a second time, by Back or a reload: the first one went through. */
+export function signedInAlready(site: string): string {
+  return page(
+    "You're signed in",
+    `<h1>You're signed in</h1>
+<p>This code has done its job. ${site ? "You can close this page." : "Go back to your app."}</p>
+${site ? `<form method="get" action="${escape(site)}"><button class="primary" type="submit">Open ${escape(new URL(site).host)}</button></form>` : ""}`,
   );
 }
 

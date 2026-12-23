@@ -292,7 +292,7 @@ ParCAD is free software under the [GNU AGPL-3.0](LICENSE) or later: use it,
 change it and share it, but a modified ParCAD you distribute or run as a service
 must publish its source too. **The parts you make are yours** — part scripts and
 everything ParCAD exports from them can be licensed however you like, and the
-seed parts in `examples/` are MIT. Releases through v0.0.9 stay MIT or
+seed parts in `examples/` and the Cursor plugin are MIT. Releases through v0.0.9 stay MIT or
 Apache-2.0.
 
 Built on components under other licences: OpenCASCADE

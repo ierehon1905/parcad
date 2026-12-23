@@ -1,0 +1,24 @@
+{
+  "name": "parcad",
+  "displayName": "ParCAD",
+  "version": "0.0.75",
+  "description": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL.",
+  "author": {
+    "name": "Leon Minasian",
+    "email": "contact@parcad.dev"
+  },
+  "homepage": "https://parcad.dev",
+  "repository": "https://github.com/ierehon1905/parcad",
+  "license": "MIT",
+  "logo": "assets/icon.png",
+  "keywords": [
+    "cad",
+    "3d-printing",
+    "step",
+    "3mf",
+    "stl",
+    "parametric"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json"
+}
