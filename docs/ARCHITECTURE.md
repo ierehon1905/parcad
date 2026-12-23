@@ -1242,14 +1242,31 @@ chat's own colours from `hostContext.styles` (`wearHostColours` in `main.ts`);
 the scene and the glass over it keep ours, or a light chat would put dark text
 on dark glass.
 
-A click on a face marks it for the assistant, Shift adds one, Shift and a drag
-paint several, a click off the part or Esc clears them (`viewer/marks.ts`).
-There is no marking mode: the gestures that mark are not the ones that turn
-the part. The marks reach the model through `ui/update-model-context` as
-`face@N` with what each face is and where, the same numbers `list_entities`
-gives, together with what the page drew, since a host keeps only the latest
-context. They go with the user's next message; the page says so under the
-part.
+A click pins the spot under it for the assistant: the exact point, and the
+face, edge or corner it lands on, smallest first, as the window's hover picks
+them. Shift adds a pin. A drag with Shift held draws: a loop marks the surface
+inside it, an open stroke the surface along it. A click off the part or Esc
+clears them (`viewer/marks.ts`). There is no marking mode: the gestures that
+mark are not the ones that turn the part.
+
+What is drawn is never a picture projected onto the part. Every point of a line
+and every corner of a loop's inside is the surface under that screen point
+(`Viewport.surfaceAt`), so a drawing lies where the hand went however the view
+was turned. A loop is cut into triangles on screen along its own line, so the
+fill ends exactly at the outline; a line is a strip of one width in
+millimetres in the surface's own plane. Neighbours that land far further apart
+than their distance on screen allows sit either side of an edge of the part,
+and the line breaks there rather than bridging it (`viewer/mark-geometry.ts`,
+tested in bun). Each piece hangs on the body it lies on (`Viewport.overlay`),
+so it turns with the part, moves with a motion and is cut by a section.
+
+The marks reach the model through `ui/update-model-context`, numbered as the
+viewer numbers them (`viewer/mark-words.ts`): a pin's point in the part's own
+frame and the `face@N` or `edge@N` under it, an area's extent and the faces it
+covers, by the numbers `list_entities` gives, together with what the page drew,
+since a host keeps only the latest context. Where the host says it takes
+images, a picture of the marks goes too. They go with the user's next message;
+the page says so under the part.
 
 What people do in the viewer is counted (`viewer/tally.ts`): one number a day
 per thing from the closed set `chat_viewer::TALLIED`, per chat from a closed

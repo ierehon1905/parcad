@@ -232,9 +232,9 @@ function Marks() {
   if (!partShown.value) return null;
   const count = markCount.value;
   if (count === 0) {
-    return <span class="truncate text-ink-dim">{heard.value ? "Click a face to point it out to the assistant" : "Click a face to mark it"}</span>;
+    return <span class="truncate text-ink-dim">Click to pin a spot · Shift-drag to circle or paint an area</span>;
   }
-  const what = count === 1 ? "1 face marked" : `${count} faces marked`;
+  const what = count === 1 ? "1 spot marked" : `${count} spots marked`;
   return (
     <span class="flex min-w-0 items-center gap-1.5">
       <span class="size-1.5 shrink-0 rounded-full bg-accent" />

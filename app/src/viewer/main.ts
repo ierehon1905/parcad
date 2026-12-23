@@ -18,7 +18,7 @@ import { slidersOf, travelPoses } from "../motion";
 import type { EvaluationSnapshot, FaceSummary, Pending } from "../state";
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial } from "../viewport";
 import { frameResized, mountControls, setDisplayMode, showPart } from "./controls";
-import { clickFace, heard, markOn, mountMarks } from "./marks";
+import { heard, markOn, mountMarks } from "./marks";
 import { readMesh } from "./mesh";
 import { count, reportWith } from "./tally";
 
@@ -40,7 +40,7 @@ const loading = document.getElementById("loading")!;
 const loadingText = document.getElementById("loading-text")!;
 const spinner = document.getElementById("spinner")!;
 // The window's own scene, so a part in a chat looks as it does in ParCAD.
-const viewport = new Viewport(document.getElementById("viewport")!, { onFaceClick: clickFace }, true);
+const viewport = new Viewport(document.getElementById("viewport")!, {}, true);
 // Handle for poking at the scene from the console, as the window has.
 (window as unknown as Record<string, unknown>).__viewport = viewport;
 /** What `view_part` builds from: the project opened, or a script when the reply carried one. */
@@ -111,11 +111,13 @@ function tell(what: string) {
 }
 let drawnWords = "";
 let markWords: string | undefined;
+let markPicture: string | undefined;
 /** A host keeps only the latest context, so what was drawn and what is marked go together. */
 function sendContext() {
   if (!app.getHostCapabilities()?.updateModelContext) return;
   const text = `ParCAD's viewer beside the open_project call ${drawnWords}${markWords ? ` ${markWords}` : ""}`;
-  app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
+  const picture = markPicture ? [{ type: "image" as const, data: markPicture.slice(markPicture.indexOf(",") + 1), mimeType: "image/png" }] : [];
+  app.updateModelContext({ content: [{ type: "text", text }, ...picture] }).catch(() => {});
 }
 
 /** The overlay with no part behind it and nothing wrong with the part. */
@@ -197,7 +199,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>) {
   viewport.setTravel(travelPoses(motions));
   viewport.look(VIEWS.threeQuarter, false);
   showPart(shownBodies, motions, snapshot.print_layout, bounds);
-  markOn(openedName(), header.faces);
+  markOn(openedName(), header.faces, Math.hypot(...snapshot.bounds_max.map((hi, i) => hi - snapshot.bounds_min[i]!)));
   count("drawn");
   if (document.body.dataset.fill === "true") count("drawn_beside");
   const size = snapshot.bounds_max.map((hi, i) => (hi - snapshot.bounds_min[i]).toFixed(1)).join(" × ");
@@ -321,8 +323,10 @@ function replyText(content: { type: string; text?: string }[] | undefined): unkn
   }
   return undefined;
 }
-mountMarks(viewport, document.getElementById("viewport")!.parentElement!, (words) => {
+mountMarks(viewport, document.getElementById("viewport")!.parentElement!, (words, picture) => {
   markWords = words;
+  // A picture of the marks only where the chat says it takes pictures: the words carry the ids either way.
+  markPicture = words && app.getHostCapabilities()?.updateModelContext?.image ? picture() : undefined;
   sendContext();
   if (words && app.getHostCapabilities()?.updateModelContext) count("marks_told");
 });
