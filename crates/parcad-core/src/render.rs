@@ -7,7 +7,7 @@
 
 use crate::measure::Aabb;
 use crate::occlusion::{blur_ssao, compute_ssao};
-use crate::view::{Cut, Section, View};
+use crate::view::{Cut, Frame, Section, View};
 use anyhow::Result;
 
 /// An RGB image, row-major from the top-left.
@@ -178,8 +178,6 @@ pub struct RenderOptions {
     /// Pixels per side of the finished image. Views are square so that framing
     /// stays isotropic.
     pub size: u32,
-    /// Voxel samples along the view axis. More is slower and slightly crisper.
-    pub depth_samples: u32,
     /// Ambient occlusion. Worth the cost — it is what makes pockets and fillets
     /// legible.
     pub ssao: bool,
@@ -198,16 +196,18 @@ pub struct RenderOptions {
     /// visible from any of the seven views, and no amount of orbiting reaches
     /// it; a section is the only picture that shows it at all.
     pub section: Option<Section>,
+    /// What the picture is of; `None` is the whole part, framed as every other view of it.
+    pub frame: Option<Frame>,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
         Self {
             size: 512,
-            depth_samples: 512,
             ssao: true,
             supersample: 2,
             section: None,
+            frame: None,
         }
     }
 }
@@ -277,14 +277,13 @@ impl std::ops::IndexMut<(usize, usize)> for DepthImage {
 /// across the smallest dimension, with y flipped. Kept to the letter of the
 /// framing renders had before the rasteriser was the only renderer, so a
 /// picture taken then lands on the same pixels now.
-fn screen_to_model(bounds: Aabb, view: View, size: u32, depth: u32) -> nalgebra::Matrix4<f32> {
-    let m = size.min(depth) as f32;
-    let scale = 2.0 / m;
+fn screen_to_model(frame: Frame, view: View, size: u32, depth: u32) -> nalgebra::Matrix4<f32> {
+    let scale = 2.0 / size as f32;
     let centre = nalgebra::Vector3::new(size as f32 / 2.0, size as f32 / 2.0 - 1.0, depth as f32 / 2.0);
     let mut screen_to_world = nalgebra::Matrix4::<f32>::identity();
     screen_to_world.append_translation_mut(&(-centre));
     screen_to_world.append_nonuniform_scaling_mut(&nalgebra::Vector3::new(scale, -scale, scale));
-    crate::view::view_transform(bounds, view) * screen_to_world
+    crate::view::view_transform(frame, view) * screen_to_world
 }
 
 /// Depth and normal at every pixel, plus the transform back to model space.
@@ -594,9 +593,10 @@ pub fn raster(
 ) -> Result<GeometryBuffer> {
     let ss = opts.ss();
     let size = opts.size * ss;
-    let depth_samples = opts.depth_samples * ss;
+    let frame = opts.frame.unwrap_or_else(|| Frame::whole(bounds));
+    let depth_samples = size * frame.depth_factor(bounds, view);
 
-    let screen_to_model = screen_to_model(bounds, view, size, depth_samples);
+    let screen_to_model = screen_to_model(frame, view, size, depth_samples);
     let model_to_screen = screen_to_model
         .try_inverse()
         .ok_or_else(|| anyhow::anyhow!("the view transform is not invertible"))?;
@@ -1064,10 +1064,10 @@ fn draw_references(image: &mut Rgb, buf: &GeometryBuffer) {
                 }
             };
             if let Some(behind) = buf.behind_at(x, y) {
-                let edge = is_edge_of(&farther_at, buf.size, buf.depth_samples, x, y);
+                let edge = is_edge_of(&farther_at, buf.size, x, y);
                 under = glass(behind.surface, behind.cut, edge, under);
             }
-            let edge = is_edge_of(&nearest_at, buf.size, buf.depth_samples, x, y);
+            let edge = is_edge_of(&nearest_at, buf.size, x, y);
             image.set(x, y, glass(surface, cut, edge, under));
         }
     }
@@ -1108,21 +1108,18 @@ fn paint_faces(image: &mut Rgb, buf: &GeometryBuffer, face_colors: &[Option<[u8;
 /// changes by `n.x / n.z` per pixel across, and anything near that is smooth
 /// surface rather than an edge.
 fn is_depth_edge(buf: &GeometryBuffer, x: u32, y: u32) -> bool {
-    is_edge_of(|x, y| buf.image[(y as usize, x as usize)], buf.size, buf.depth_samples, x, y)
+    is_edge_of(|x, y| buf.image[(y as usize, x as usize)], buf.size, x, y)
 }
 
 /// [`is_depth_edge`] over any one layer of surface, `at(x, y)`.
-fn is_edge_of(at: impl Fn(u32, u32) -> GeometryPixel, size: u32, depth_samples: u32, x: u32, y: u32) -> bool {
+fn is_edge_of(at: impl Fn(u32, u32) -> GeometryPixel, size: u32, x: u32, y: u32) -> bool {
     let here = at(x, y);
     if here.depth == 0 {
         return false;
     }
 
     let n = normalize(here.normal);
-    // Depth and screen axes span the same world extent, so this converts a
-    // per-pixel slope into voxels of depth.
-    let ratio = depth_samples as f32 / size.max(1) as f32;
-    let base = (depth_samples as f32 / 256.0).max(2.0);
+    let base = (size as f32 / 256.0).max(2.0);
 
     for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
         let nx = x as i32 + dx;
@@ -1142,7 +1139,7 @@ fn is_edge_of(at: impl Fn(u32, u32) -> GeometryPixel, size: u32, depth_samples: 
         // Near-zero n.z means we are looking along the surface, where any step is
         // plausible and only the silhouette test above can be trusted.
         let expected = if n[2].abs() > 1e-3 {
-            ((n[0] * dx as f32 + n[1] * dy as f32) / n[2]).abs() * ratio
+            ((n[0] * dx as f32 + n[1] * dy as f32) / n[2]).abs()
         } else {
             f32::INFINITY
         };
@@ -1223,9 +1220,8 @@ pub struct ScaleBar {
 }
 
 impl ScaleBar {
-    fn for_bounds(bounds: Aabb, cell: u32) -> ScaleBar {
-        // The view fits a sphere of this radius across the frame.
-        let mm_across = 2.0 * crate::view::fit_scale(bounds);
+    fn for_frame(frame: Frame, cell: u32) -> ScaleBar {
+        let mm_across = frame.across_mm();
         let px_per_mm = cell as f64 / mm_across;
 
         // Pick the roundest length that covers something like a quarter of the frame.
@@ -1276,8 +1272,8 @@ impl ScaleBar {
 ///
 /// Only on a shaded view: a region map is an instrument read by colour, and a
 /// white bar across it would be a region that is not one.
-pub fn draw_scale(image: &mut Rgb, bounds: Aabb) -> ScaleBar {
-    let bar = ScaleBar::for_bounds(bounds, image.width);
+pub fn draw_scale(image: &mut Rgb, frame: Frame) -> ScaleBar {
+    let bar = ScaleBar::for_frame(frame, image.width);
     bar.draw(image, (image.width / 160).max(1));
     bar
 }
@@ -1330,7 +1326,7 @@ fn contact_sheet_with(
     let mut panels = Vec::new();
 
     // Every view shares one framing, so one scale bar is valid for all of them.
-    let scale = ScaleBar::for_bounds(bounds, cell);
+    let scale = ScaleBar::for_frame(Frame::whole(bounds), cell);
     let label_scale = (cell / 160).max(1);
 
     for (i, view) in views.into_iter().enumerate() {
@@ -1503,10 +1499,10 @@ mod tests {
     fn small(section: Option<Section>) -> RenderOptions {
         RenderOptions {
             size: 128,
-            depth_samples: 128,
             ssao: false,
             supersample: 1,
             section,
+            frame: None,
         }
     }
 
@@ -1619,10 +1615,10 @@ mod tests {
         let bounds = Aabb { min: V3::new(-20.0, -20.0, -5.0), max: V3::new(20.0, 20.0, 20.0) };
         let opts = RenderOptions {
             size: 256,
-            depth_samples: 256,
             ssao: false,
             supersample: 1,
             section: Some(Section { axis: Axis::Y, at_mm: Some(0.0), keep: Some(Keep::Above) }),
+            frame: None,
         };
         let cut_area = |bodies: &[u32]| {
             let surface = Surface { bodies, ..mesh.surface() };
@@ -1803,10 +1799,10 @@ mod tests {
             let bounds = Aabb { min: V3::new(-2.0 * r as f64, -2.0 * r as f64, -15.0), max: V3::new(2.0 * r as f64, 2.0 * r as f64, 15.0) };
             let opts = RenderOptions {
                 size,
-                depth_samples: size,
                 ssao: false,
                 supersample: 1,
                 section: Some(Section { axis: Axis::Y, at_mm: None, keep: None }),
+                frame: None,
             };
             let buf = raster(&mesh.surface(), bounds, View::Iso, &opts).expect("raster");
             let holes: Vec<_> = uncapped_between_cut(&buf).into_iter().filter(|(x, _)| *x == buf.size / 2).collect();
@@ -2001,10 +1997,10 @@ mod tests {
         let bounds = bounds([0.0; 3], [40.0; 3]);
         let opts = RenderOptions {
             size: 128,
-            depth_samples: 128,
             ssao: true,
             supersample: 1,
             section: None,
+            frame: None,
         };
 
         let buf = raster(&mesh.surface(), bounds, View::Top, &opts).expect("raster");

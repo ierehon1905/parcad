@@ -13,6 +13,7 @@ pub mod brief;
 pub mod checks;
 pub mod compat;
 mod doc_validate;
+pub mod close_up;
 pub mod envelope;
 pub mod font;
 pub mod frame_ref;

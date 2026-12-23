@@ -3004,3 +3004,69 @@ with either text, and none of the eight trials used `between`: no loss seen, and
 no evidence on that word.
 
 **Not measured:** ChatGPT itself, and the picture's own quality.
+
+## 46. A close-up, and a cut that belongs to one picture
+
+Every picture drew the whole part, and a `section` cut every picture in its
+call. So a port was a few pixels, and asking for the back beside a look inside
+gave a back with a hole in it. Since 2026-12-23 an entry of `views` is one
+picture: a name draws the whole part as before, and an object has a spot
+(`tag`, `at`), a side (`from`) and a `section` of its own.
+
+**The pictures alone.** Models were shown one picture and asked a question whose
+answer was known, with no script and no tools. Haiku 5.5, thinking off, and
+GPT-6.2 Sol, low effort; right answers:
+
+| question | picture | Haiku | GPT |
+|---|---|---|---|
+| is the rim sharp, chamfered or rounded | whole part, 512 px | 14/60 | 15/20 |
+| | whole part, 1024 px | 20/60 | 17/20 |
+| | close-up | 37/60 | 16/20 |
+| | close-up, cut open | **60/60** | **20/20** |
+| which side of the part is this | close-up with nothing written on it | 3/36 | 2/12 |
+| | close-up as it ships | **35/36** | **12/12** |
+| which symbol is engraved | whole part, isometric | 6/15 | 4/5 |
+| | whole part, from above | 15/15 | 5/5 |
+| | close-up from a corner | 12/15 | 4/5 |
+| | close-up, square on | **15/15** | 4/5 |
+| is the back wall there, from a cut picture | nothing written on it | 5/30 | 1/5 |
+| | as it ships | 9/15 | 5/5 |
+| | not cut | 22/30 | 5/5 |
+
+What each row decided:
+
+- An edge is judged close up *and* cut open, and the tool's description says so.
+  A bigger picture of the whole does not replace it.
+- A close-up carries a small picture of the whole part with the place boxed, and
+  the side in words. Either one alone scored lower.
+- A cut and a drawing on a surface are looked at square on; anything else from
+  the corner that sees it best.
+- Words on a cut picture lower the misreading and do not end it, so a picture is
+  cut only when its own entry says so.
+
+**Over the tools.** `what-is-engraved-here`, `the-back-and-a-cut` and
+`does-the-label-read`, the released host against this one. Haiku in both
+thinking arms, 8 trials a case and 24 of the second on the new host; GPT-6.2
+Sol, 3 a case:
+
+| | before | after |
+|---|---|---|
+| trials that asked for a close-up, nobody naming it | not offered | 40/40 and 9/9 |
+| trials that cut open the back view asked for whole | 5/8 and 2/3 | 0/24 and 0/3 |
+| right answers | 24/24 and 9/9 | 40/40 and 9/9 |
+
+The answers are at their ceiling on both: each script gives its own answer away,
+so these cases show the close-up being used and no gain in answers.
+
+**A side is offered in words only.** While `from` also offered [x, y, z], 3 of
+36 trials wrote `[1, 0, 0]` for the back, got the right side and answered that
+the wall was open, though the picture said SEEN FROM RIGHT. With words alone, 0
+of 24. The numbers are still read. `"above"` and `"right, front, above"` are
+taken as the captions write them, and a tag may come with a point, because
+trials wrote both.
+
+A label is one place, not a place a letter, and a point on a small mark means
+the mark.
+
+**Not measured:** the ChatGPT app and claude.ai themselves, and a part built
+from an unseen script, where a gain in answers could show.

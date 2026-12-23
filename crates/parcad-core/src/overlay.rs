@@ -152,7 +152,7 @@ mod tests {
         let (positions, normals) = ([-5.0, -5.0, 0.0, 5.0, -5.0, 0.0, 0.0, 5.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
         let surface = Surface { positions: &positions, normals: &normals, indices: &[0, 1, 2], faces: &[], bodies: &[], reference_bodies: &[] };
         let bounds = crate::measure::Aabb::from_center_half(crate::graph::V3 { x: 0.0, y: 0.0, z: 0.0 }, crate::graph::V3 { x: 5.0, y: 5.0, z: 1.0 });
-        let opts = RenderOptions { size: 64, depth_samples: 64, supersample: 1, ..Default::default() };
+        let opts = RenderOptions { size: 64, supersample: 1, ..Default::default() };
         let buf = raster(&surface, bounds, View::Top, &opts).expect("raster");
         let drawn = |mark: Overlay| {
             let mut image = Rgb::new(64, 64, [0, 0, 0]);

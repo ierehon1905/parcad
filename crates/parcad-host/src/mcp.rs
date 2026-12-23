@@ -19,6 +19,7 @@
 //! Scripts arrive from a model and run in `script`'s sandbox, never in the
 //! webview. That is the precondition this server was blocked on.
 
+use crate::close_up::{Picture, Shot};
 use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, script, service, session, stats, stopped, tenant, variants};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -434,11 +435,10 @@ pub struct EvaluateRequest {
     /// `variant` names, with the saved part, body by body: "unchanged", or what moved.
     #[serde(default)]
     pub against: Option<String>,
-    /// Also draw the part from these viewpoints: `iso`, `front`, `back`,
-    /// `left`, `right`, `top`, `bottom`: absolute, `front` looking along +Y
-    /// whatever way the part is turned, as each view's `axes` says.
+    /// The pictures to draw.
     #[serde(default)]
-    pub views: Option<Vec<String>>,
+    #[schemars(schema_with = "crate::close_up::pictures_schema")]
+    pub views: Option<Vec<Picture>>,
     /// Colour each view by the tag that owns the surface, and name every
     /// tag's colour and share, `visible: false` for one hidden from there. A
     /// face takes the tag nearest the node that made it.
@@ -447,8 +447,9 @@ pub struct EvaluateRequest {
     /// Draw each face in its `.material()` colour.
     #[serde(default)]
     pub materials: Option<bool>,
-    /// Cut the part open on a plane, for the views only.
+    /// A cut through every view, for a caller from when a cut belonged to the call; the schema offers a view's own.
     #[serde(default)]
+    #[schemars(skip)]
     pub section: Option<SectionRequest>,
     /// Pixels per side, 128 to 1024; 512 by default.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
@@ -469,12 +470,11 @@ pub struct EvaluateRequest {
 }
 
 /// Where to cut a part open for the picture.
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SectionRequest {
-    /// `x`, `y` or `z`, the axis the plane is square to. Look from a view
-    /// along it — `x` from `left` or `right`, `y` from `front` or `back`, `z`
-    /// from `top` or `bottom`, or `iso`; a view along the plane shows no cut.
+    /// `x`, `y` or `z`, the axis the plane is square to. Omit `from` to look
+    /// square onto the cut; a view along the plane shows no cut.
     pub axis: String,
     /// Where the plane sits on that axis, in mm. Omit to cut through the
     /// middle.
@@ -873,15 +873,17 @@ pub struct EditRequest {
     pub expect_sha256: Option<String>,
     /// Also draw the edited part, as evaluate_part's `views`.
     #[serde(default)]
-    pub views: Option<Vec<String>>,
+    #[schemars(schema_with = "crate::close_up::pictures_in_brief")]
+    pub views: Option<Vec<Picture>>,
     /// Colour each view by the tag that owns the surface, as evaluate_part's.
     #[serde(default)]
     pub regions: Option<bool>,
     /// Draw each face in its `.material()`, as evaluate_part's.
     #[serde(default)]
     pub materials: Option<bool>,
-    /// Cut the part open on a plane for the views, as evaluate_part's.
+    /// As evaluate_part's.
     #[serde(default)]
+    #[schemars(skip)]
     pub section: Option<SectionRequest>,
     /// Pixels per side, 128 to 1024, as evaluate_part's. Defaults to 512.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
@@ -1283,7 +1285,7 @@ impl Parcad {
     #[tool(
         name = "evaluate_part",
         annotations(title = "Build and measure a part", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Build a part from a parcad DSL script, or a saved `project` without sending it, and report what the kernel built. Before modelling, write the request's numbers as checks: [...] in the script (read_docs dsl `Check`): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, { feature: { tag: \"notch\", center: [0, 21, 0] } }; a hinge or drawer in motion: { turns: { body, about, at, degrees }, clearOf, atLeast }. The reply opens with the verdicts: those `checks` (read `checks.verdict` first), `brief` (what the part is for, judged on the build: write `brief({ envelope: [x, y, z] })` in the first build), and `print_check` — loose pieces, thin walls (`failed` under 0.3 mm, which export_part and save_project refuse without `allow_failing`), cuts into another feature, overhang; and `form` on a part with every outside edge sharp: finish it or tell the user. Then size, volume, area, faces, edges, `bodies` (free-standing pieces: one for a part), `voids`, `stands_on`, `tags`, `tag_extents`, and `anchors`: each frame `.anchor(name, frame)` names, `off_surface_mm` 0 on its body, `z_points` out of it.\n\nRead `tag_extents` before any picture: it is the only number that says whether a feature is where you meant it, since every other one is unchanged when a feature faces the wrong way. Compare each tag's `center` with the part's `centroid` and with the script; a tag in `unlocated_tags` owns no face of the finished part.\n\nA part in several solids returns named shapes, `return { base, lid }`: `named_bodies` measures each alone (`pieces` above 1 is a body its own booleans split) and `between_bodies` each pair on the exact solids — `clear` with `clearance_mm`, `touching` with `contact_mm2` and `gap_mm`, `interfering` with `depth_mm`. Read depth, contact and gap, not the verdict. Bodies are never fused; selectors and treatments work inside one body. `.reference()` marks a body that is not the part, such as the coins it holds: measured against every body, left out of size, volume, the print check and exports. A reply lists at most 6 bodies and 16 pairs, the deepest interference first; `named_bodies_unlisted` and `between_bodies_unlisted` count the rest, and `bodies: [names]` lists those. Checks, motion and mechanisms are written in the script (read_docs dsl `Check`, `TurnCheck`, `Mechanism`): `{ clear: [\"lid\", \"base\"], atLeast: 0.2 }` holds at one pose, `{ touching: [\"lid\", \"base\"], gapAtLeast: 0.2, gapAtMost: 0.5 }` a seated fit, `{ turns: { body, about, at, degrees }, clearOf: [\"base\"], atLeast: 0.3 }` over a whole travel. A failed check never stops this tool.\n\nPass `views` (`iso`, `front`, `top`, …) to see it too; `size` is still the number to quote. Pass `section: { axis, at_mm }` with a view to cut it open: flat orange is material the plane passed through, anything darker inside it is void, and `cut_fraction` 0 means the plane missed. To show the user the part, save_project and open_project it.\n\n`edits` with `project` builds it with lines changed and nothing saved, 'what if the wall were 1.2 mm' in one call; edit_part is the tool that saves. `timeout_s` gives a heavy part longer than 20 s.\n\nOne part made in several forms is one script, `partParams({ width: 80 }, { variants: { full: {}, small: { width: 50 } } })`, never a flag: `variant: \"all\"` builds and judges every one, a row each, and one left `pending` is not judged, so never passed. `against: \"saved\"` with `edits` says which variants the change left `unchanged`, measured on both builds.\n\nA surface (surfaceLoft, trim, patch, …) reports `kind: \"surface\"` and `surface` — area, `free_edges`, `boundary_loops` — instead of a volume; `.thicken(t)` makes it a solid. Curved outlines are never faked with short straight edges: a section entry `{ through }`, `{ radius }`, `{ spline }`, `{ fit, tolerance }` or `{ curve: (t) => [x, y], from, to, tolerance }`, and spurGearOutline for a gear (read_docs dsl `SectionEntry`); `deviation_mm` and `curve_bound_mm` measure what was built."
+        description = "Build a part from a parcad DSL script, or a saved `project` without sending it, and report what was built. Before modelling, write the request's numbers as checks: [...] in the script (read_docs dsl `Check`): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, { feature: { tag: \"notch\", center: [0, 21, 0] } }; a hinge or drawer in motion: { turns: { body, about, at, degrees }, clearOf, atLeast }. The reply opens with the verdicts: those `checks` (read `checks.verdict` first), `brief` (what the part is for, judged on the build: write `brief({ envelope: [x, y, z] })` in the first build), and `print_check` — loose pieces, thin walls (`failed` under 0.3 mm, which export_part and save_project refuse without `allow_failing`), cuts into another feature, overhang; and `form` on a part with every outside edge sharp: finish it or tell the user. Then size, volume, area, faces, edges, `bodies` (free-standing pieces: one for a part), `voids`, `stands_on`, `tags`, `tag_extents`, and `anchors`: each frame `.anchor(name, frame)` names, `off_surface_mm` 0 on its body, `z_points` out of it.\n\nRead `tag_extents` before any picture: it is the only number that says whether a feature is where you meant it, every other is unchanged when a feature faces the wrong way. Compare each tag's `center` with the part's `centroid` and with the script; a tag in `unlocated_tags` owns no face of the finished part.\n\nA part in several solids returns named shapes, `return { base, lid }`: `named_bodies` measures each alone (`pieces` above 1 is a body its own booleans split) and `between_bodies` each pair on the exact solids — `clear` with `clearance_mm`, `touching` with `contact_mm2` and `gap_mm`, `interfering` with `depth_mm`. Read depth, contact and gap, not the verdict. Bodies are never fused; selectors and treatments work inside one body. `.reference()` marks a body that is not the part, such as the coins it holds: measured against every body, left out of size, volume, the print check and exports. A reply lists at most 6 bodies and 16 pairs, the deepest interference first; `named_bodies_unlisted` and `between_bodies_unlisted` count the rest, and `bodies: [names]` lists those. Checks, motion and mechanisms are written in the script (read_docs dsl `Check`, `TurnCheck`, `Mechanism`): `{ clear: [\"lid\", \"base\"], atLeast: 0.2 }` holds at one pose, `{ touching: [\"lid\", \"base\"], gapAtLeast: 0.2, gapAtMost: 0.5 }` a seated fit, `{ turns: { body, about, at, degrees }, clearOf: [\"base\"], atLeast: 0.3 }` over a whole travel. A failed check never stops this tool.\n\nPass `views` to see it: `\"iso\"`, `\"front\"`, … whole; `{ tag: \"port\" }` or `{ at: [x, y, z], across_mm: 20 }` close up, from its best side. Judge an edge or a hole close up and cut open, never on a whole view: `section: { axis: \"y\" }` in the entry cuts that picture, flat orange is material, darker is void, `cut_fraction` 0 is a miss. Quote `size`, not a picture. To show the user the part, save_project and open_project it.\n\n`edits` with `project` builds it with lines changed, nothing saved, 'what if the wall were 1.2 mm' in one call; edit_part is the tool that saves.\n\nA part in several forms is one script, `partParams({ width: 80 }, { variants: { full: {}, small: { width: 50 } } })`, never a flag: `variant: \"all\"` builds and judges every one, a row each; one left `pending` is not judged, never passed. `against: \"saved\"` with `edits` says which variants the change left `unchanged`, measured on both builds.\n\nA surface (surfaceLoft, trim, patch, …) reports `kind: \"surface\"` and `surface` — area, `free_edges`, `boundary_loops` — instead of a volume; `.thicken(t)` makes it a solid. Curved outlines are never faked with short straight edges: a section entry `{ through }`, `{ radius }`, `{ spline }`, `{ fit, tolerance }` or `{ curve: (t) => [x, y], from, to, tolerance }`, and spurGearOutline for a gear (read_docs dsl `SectionEntry`); `deviation_mm` and `curve_bound_mm` measure what was built."
     )]
     async fn evaluate_part(
         &self,
@@ -2241,8 +2243,7 @@ their words to parcad's developer.";
 const PICTURES: &str = " The user may not see a tool's pictures: to show one, paste its \
 `markdown` line.";
 
-const WHERE: &str = "Which tag a view shows: regions: true; what is inside: a section; where a tag is: \
-tag_extents.";
+const WHERE: &str = "Up close: views [{ tag }]; inside: { tag, section }; tag colours: regions; places: tag_extents.";
 
 /// Where the user sees what a model builds, which is what the instructions
 /// differ on.
@@ -2747,10 +2748,9 @@ fn keep_screen(next: &str) {
 /// How evaluate_part and edit_part draw a part: their shared arguments, checked
 /// before any build so a bad combination costs no kernel time.
 struct Look {
-    views: Vec<parcad_core::view::View>,
+    views: Vec<Shot>,
     regions: bool,
     materials: bool,
-    section: Option<parcad_core::view::Section>,
     size: u32,
     timeout_s: Option<f64>,
     /// Off for a client that draws the part in 3D itself, where a pasted
@@ -2760,14 +2760,23 @@ struct Look {
 
 impl Look {
     fn checked(
-        views: Option<&[String]>,
+        views: Option<&[Picture]>,
         regions: Option<bool>,
         materials: Option<bool>,
         section: Option<&SectionRequest>,
         image_size: Option<u32>,
         timeout_s: Option<f64>,
     ) -> Result<Self, ErrorData> {
-        let views = service::parse_views(views.unwrap_or(&[])).map_err(invalid)?;
+        let section = section
+            .map(|s| service::parse_section(&s.axis, s.at_mm, s.keep.as_deref()))
+            .transpose()
+            .map_err(invalid)?;
+        let views = views
+            .unwrap_or(&[])
+            .iter()
+            .map(|picture| Shot::parse(picture, section))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(invalid)?;
         let regions = regions.unwrap_or(false);
         let materials = materials.unwrap_or(false);
         if materials && regions {
@@ -2788,25 +2797,27 @@ impl Look {
                  view; pass views: [\"iso\"]",
             ));
         }
-        let section = section
-            .map(|s| service::parse_section(&s.axis, s.at_mm, s.keep.as_deref()))
-            .transpose()
-            .map_err(invalid)?;
         if section.is_some() && views.is_empty() {
             return Err(invalid(
                 "a section is something to look at, so it needs at least one \
-                 view; pass views: [\"iso\"]",
+                 view; pass views: [{ \"section\": { \"axis\": \"y\" } }]",
             ));
         }
         Ok(Self {
             views,
             regions,
             materials,
-            section,
             size: image_size.unwrap_or(512).clamp(128, 1024),
             timeout_s,
             markdown: true,
         })
+    }
+}
+
+impl Look {
+    /// How finely the part is meshed for these pictures: a close-up zooms in as a window does.
+    fn mesh_for(&self) -> service::MeshFor {
+        if self.views.iter().any(Shot::is_close_up) { service::MeshFor::Showing } else { service::MeshFor::Overview }
     }
 }
 
@@ -2826,7 +2837,7 @@ fn measure(
     let doc = service::parse_graph(built.graph.clone())?;
     // A reply's numbers and views read an overview mesh; a window about to show the part would mesh it finer.
     let windowed = to_screen && !session::viewers().is_empty();
-    let mesh_for = if windowed { service::MeshFor::Showing } else { service::MeshFor::Overview };
+    let mesh_for = if windowed { service::MeshFor::Showing } else { look.mesh_for() };
     let mut evaluated =
         service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies, mesh_for).map_err(|e| located(&built, &doc, e))?;
     evaluated.snapshot.notes = built.notes.clone();
@@ -2850,7 +2861,6 @@ fn measure(
             size: look.size,
             regions: look.regions,
             materials: look.materials,
-            section: look.section,
         },
     )
     .map_err(|e| located(&built, &doc, e))?;
@@ -2882,12 +2892,12 @@ fn kept_views(
     look: &Look,
 ) -> Result<(Vec<parcad_evaluation::RenderedView>, Vec<Vec<u8>>), String> {
     let drawn = variant.map_or_else(|| source.script.clone(), |variant| format!("{variant}\0{}", source.script));
-    let stem = render_stem(&drawn, look.size, look.regions, look.materials, look.section.is_some());
+    let stem = render_stem(&drawn, look.size, look.regions, look.materials);
     let (summaries, pictures) = renders
         .views
         .into_iter()
         .map(|mut render| {
-            if let Some(kept) = keep_render(&stem, &render.summary.view, &render.image) {
+            if let Some(kept) = keep_render(&stem, &render.file_name, &render.image) {
                 // A tag-region map is for the caller to read, not a picture of the part.
                 if look.markdown && !look.regions {
                     render.summary.markdown = Some(markdown_image(&render.summary.view, kept.reference()));
@@ -2993,8 +3003,8 @@ fn evaluated_variants(
         if !look.views.is_empty() {
             for (row, of) in report["rows"].as_array_mut().into_iter().flatten().zip(&swept.rows) {
                 let (Some((built, doc)), Some(_)) = (of.built(), of.judged()) else { continue };
-                let evaluated = service::evaluate_naming(doc, None, &[], service::MeshFor::Overview).map_err(|e| located(built, doc, e))?;
-                let spec = service::RenderSpec { views: &look.views, size: look.size, regions: look.regions, materials: look.materials, section: look.section };
+                let evaluated = service::evaluate_naming(doc, None, &[], look.mesh_for()).map_err(|e| located(built, doc, e))?;
+                let spec = service::RenderSpec { views: &look.views, size: look.size, regions: look.regions, materials: look.materials };
                 let renders = service::render(&evaluated, doc, &spec).map_err(|e| located(built, doc, e))?;
                 let (summaries, drawn) = kept_views(renders, &source, Some(&of.name), look)?;
                 row["views"] = serde_json::to_value(summaries).map_err(|e| format!("serialising the views: {e}"))?;
@@ -3110,16 +3120,15 @@ fn pictured(mut measured: serde_json::Value, pictures: Vec<Vec<u8>>, focus: &rep
 
 /// A name for one script's renders that is stable across calls, so asking
 /// again replaces the file rather than filling the folder.
-fn render_stem(script: &str, size: u32, regions: bool, materials: bool, section: bool) -> String {
+fn render_stem(script: &str, size: u32, regions: bool, materials: bool) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     script.hash(&mut hasher);
     format!(
-        "{:016x}-{size}{}{}{}",
+        "{:016x}-{size}{}{}",
         hasher.finish(),
         if regions { "-regions" } else { "" },
-        if materials { "-materials" } else { "" },
-        if section { "-section" } else { "" }
+        if materials { "-materials" } else { "" }
     )
 }
 
@@ -3556,7 +3565,7 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
 /// A request for views, regions, materials or a section that [`Look::checked`]
 /// refuses.
 fn looks_wrongly(message: &str) -> bool {
-    ["unknown view ", "unknown section axis ", "regions and materials both colour"].iter().any(|start| message.starts_with(start))
+    ["unknown view ", "unknown section axis ", "regions and materials both colour", "`across_mm` is ", "`from` is ", "no close-up of ", "nothing of the part is near "].iter().any(|start| message.starts_with(start))
         || message.contains("so it needs at least one view")
 }
 
@@ -3689,7 +3698,7 @@ mod tests {
         assert_eq!(counted(script(Some("return box(1, 1, 1);"), Some("bracket"))), failed("script_and_project"));
         assert_eq!(counted(script(None, None)), failed("no_script"));
         let look = |views: &[&str], materials| {
-            let views: Vec<String> = views.iter().map(|view| view.to_string()).collect();
+            let views: Vec<Picture> = views.iter().map(|view| Picture::Named(view.to_string())).collect();
             Look::checked(Some(&views), None, materials, None, None, None).err().expect("refused").message.to_string()
         };
         assert_eq!(counted(look(&["sideways"], None)), failed("look"));
@@ -4388,17 +4397,27 @@ mod tests {
     #[test]
     fn an_unknown_argument_is_refused_by_name() {
         let refusal = serde_json::from_value::<Args<EvaluateRequest>>(serde_json::json!({
-            "script": "return box(1, 1, 1);", "views": ["iso"],
-            "section": { "axis": "x", "offset": -38 }
+            "script": "return box(1, 1, 1);", "views": [{ "from": "left", "section": { "axis": "x", "offset": -38 } }]
         }))
         .err()
         .expect("offset is not a field")
         .to_string();
         assert!(
-            refusal.starts_with("`section` has no field \"offset\" — write \"at_mm\" instead. at_mm: Where the plane sits on that axis, in mm."),
+            refusal.starts_with("`views[0].section` has no field \"offset\" — write \"at_mm\" instead. at_mm: Where the plane sits on that axis, in mm; omit for the middle."),
             "{refusal}"
         );
-        assert!(refusal.ends_with("`section` is { axis: string, at_mm?: number, keep?: string }."), "{refusal}");
+        assert!(refusal.ends_with("`views[0].section` is { axis: string, at_mm?: number, keep?: string }."), "{refusal}");
+        let refusal = serde_json::from_value::<Args<EvaluateRequest>>(serde_json::json!({
+            "script": "return box(1, 1, 1);", "views": ["iso", { "center": [1, 2, 3] }]
+        }))
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(refusal.starts_with("`views[1]` has no field \"center\" — write \"at\" instead."), "{refusal}");
+        // A cut for the whole call is no longer offered, and still drawn for a caller that learned it.
+        let asked = serde_json::json!({ "script": "return box(1, 1, 1);", "views": ["iso"], "section": { "axis": "x" } });
+        let Args(request) = serde_json::from_value::<Args<EvaluateRequest>>(asked).expect("read");
+        assert!(request.section.is_some());
         let refusal = serde_json::from_value::<Args<ThicknessRequest>>(serde_json::json!({
             "script": "return box(1, 1, 1);", "threshold": 1.2
         }))
@@ -4449,7 +4468,7 @@ mod tests {
             refuses_bogus::<SelectorRequest>(), refuses_bogus::<ExportRequest>(), refuses_bogus::<FitRequest>(),
             refuses_bogus::<StepProbeRequest>(), refuses_bogus::<DocsRequest>(), refuses_bogus::<ProjectRequest>(),
             refuses_bogus::<SetScriptRequest>(), refuses_bogus::<RestoreRequest>(), refuses_bogus::<OpenRequest>(),
-            refuses_bogus::<SaveRequest>(), refuses_bogus::<SectionRequest>(), refuses_bogus::<EditRequest>(),
+            refuses_bogus::<SaveRequest>(), refuses_bogus::<EditRequest>(),
             refuses_bogus::<FeedbackRequest>(), refuses_bogus::<PhotographRequest>(),
         ];
         assert!(refusals.iter().all(|r| *r), "{refusals:?}");
@@ -4459,10 +4478,10 @@ mod tests {
             .iter()
             .filter(|tool| serde_json::to_value(&tool.input_schema).unwrap()["properties"].as_object().is_some_and(|p| !p.is_empty()))
             .count();
-        // Twenty tools take arguments over nineteen request types (read_project
-        // and list_snapshots share one), plus the nested section.
+        // Twenty tools take arguments over nineteen request types: read_project
+        // and list_snapshots share one. A view's own fields are held in close_up.rs.
         assert_eq!(with_arguments, 20, "a tool was added; add its request type to this list");
-        assert_eq!(refusals.len(), 20);
+        assert_eq!(refusals.len(), 19);
     }
 
     /// The tool functions are async; the tests run them to completion here.

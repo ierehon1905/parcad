@@ -72,6 +72,47 @@ impl View {
         View::ALL.into_iter().find(|v| v.name() == s)
     }
 
+    /// The view from `direction`, which points from the part to the viewer. `None` for no direction at all.
+    pub fn toward(direction: [f64; 3]) -> Option<View> {
+        let v = Vector3::from(direction);
+        let length = v.norm();
+        (length.is_finite() && length > 1e-9).then(|| View::Toward([v.x, v.y, v.z].map(|c| (c / length * 1000.0).round() as i32)))
+    }
+
+    /// The view from the sides named, as [`View::sides_seen`] writes them or as axes: `right, front, above`, `above`, `+z`.
+    pub fn from_sides(words: &str) -> Option<View> {
+        let mut toward = [0.0; 3];
+        for word in words.split([',', ' ']).filter(|word| !word.is_empty()) {
+            let (axis, way) = match word {
+                "right" | "+x" => (0, 1.0),
+                "left" | "-x" => (0, -1.0),
+                "back" | "+y" => (1, 1.0),
+                "front" | "-y" => (1, -1.0),
+                "above" | "top" | "+z" => (2, 1.0),
+                "below" | "bottom" | "-z" => (2, -1.0),
+                _ => return None,
+            };
+            toward[axis] = way;
+        }
+        let view = View::toward(toward)?;
+        Some(View::ALL.into_iter().find(|named| named.sides_seen() == view.sides_seen()).unwrap_or(view))
+    }
+
+    /// Which sides of the part this view sees, in words: `right, front, above` for the isometric.
+    pub fn sides_seen(self) -> String {
+        let (_, _, looking) = self.axes();
+        let side = |along: f64, positive: &'static str, negative: &'static str| match along {
+            a if a < -0.3 => Some(positive),
+            a if a > 0.3 => Some(negative),
+            _ => None,
+        };
+        [side(looking.x, "right", "left"), side(looking.y, "back", "front"), side(looking.z, "above", "below")]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Rotation taking world axes to model axes.
     ///
     /// The renderer looks down world -Z with world +X to the right and +Y up, so
@@ -263,7 +304,7 @@ impl Keep {
 /// one, and a caller made to state it will state it wrongly: the half that has
 /// to go is the half between the plane and the viewer, and that depends on the
 /// view, not on the part. See [`Section::resolve`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Section {
     pub axis: Axis,
     /// Where the plane sits on that axis, mm. `None` cuts through the middle of
@@ -371,17 +412,46 @@ pub fn mesh_transform(bounds: Aabb) -> Matrix4<f32> {
     nalgebra::convert(m)
 }
 
-/// World-to-model transform for a given view: fit the part, then orient it.
-pub fn view_transform(bounds: Aabb, view: View) -> Matrix4<f32> {
-    nalgebra::convert(fit_transform_f64(bounds, view.rotation()))
+/// What a picture is taken of: the point in the middle of it, and half its width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub centre: V3,
+    pub half_mm: f64,
 }
 
-fn fit_transform_f64(bounds: Aabb, rotation: Matrix4<f64>) -> Matrix4<f64> {
-    let c: V3 = bounds.center();
-    let s = fit_scale(bounds);
+impl Frame {
+    /// The whole part, at the one size every view of it shares.
+    pub fn whole(bounds: Aabb) -> Self {
+        Self { centre: bounds.center(), half_mm: fit_scale(bounds) }
+    }
 
+    /// `across_mm` of the part round `centre`.
+    pub fn close_up(centre: V3, across_mm: f64) -> Self {
+        Self { centre, half_mm: non_degenerate(across_mm / 2.0) }
+    }
+
+    pub fn across_mm(self) -> f64 {
+        2.0 * self.half_mm
+    }
+
+    /// How many times deeper than it is wide the picture's box must be to hold all of the part from `view`: 1 for the whole part.
+    pub fn depth_factor(self, bounds: Aabb, view: View) -> u32 {
+        let (_, _, looking) = view.axes();
+        let part = bounds.center();
+        let along = Vector3::new(part.x - self.centre.x, part.y - self.centre.y, part.z - self.centre.z).dot(&looking).abs();
+        ((along + fit_scale(bounds)) / self.half_mm - 1e-6).ceil().max(1.0) as u32
+    }
+}
+
+/// World-to-model transform for a given view: fit the frame, then orient it.
+pub fn view_transform(frame: Frame, view: View) -> Matrix4<f32> {
+    nalgebra::convert(fit_transform_f64(frame, view.rotation()))
+}
+
+fn fit_transform_f64(frame: Frame, rotation: Matrix4<f64>) -> Matrix4<f64> {
+    let c = frame.centre;
     let translate = Matrix4::new_translation(&Vector3::new(c.x, c.y, c.z));
-    let scale = Matrix4::new_scaling(s);
+    let scale = Matrix4::new_scaling(frame.half_mm);
 
     // Read right to left: rotate the world cube into the view orientation, blow
     // it up to the size of the part, then move it onto the part.
@@ -394,6 +464,18 @@ mod tests {
 
     /// The sentence is derived from the camera rather than written beside it, so
     /// a view that is re-aimed cannot keep describing where it used to point.
+    /// What a reply calls a side is what a caller may ask for.
+    #[test]
+    fn a_side_reads_back_as_it_is_written() {
+        for view in View::ALL {
+            assert_eq!(View::from_sides(&view.sides_seen()), Some(view));
+        }
+        assert_eq!(View::from_sides("+z"), Some(View::Top));
+        assert_eq!(View::from_sides("above"), Some(View::Top));
+        assert_eq!(View::from_sides("left, below").map(View::sides_seen), Some("left, below".to_string()));
+        assert_eq!([View::from_sides("isometric"), View::from_sides("")], [None, None]);
+    }
+
     #[test]
     fn every_view_says_which_way_it_looks() {
         for view in View::ALL {

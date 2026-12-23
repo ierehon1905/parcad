@@ -36,12 +36,12 @@ pub fn png(evaluated: &Evaluated, toward: [f64; 3], marks: &[Overlay]) -> Result
         bodies: &evaluated.triangle_bodies,
         reference_bodies: &reference_of_body,
     };
-    let opts = RenderOptions { size: SIZE, depth_samples: SIZE, ..Default::default() };
+    let opts = RenderOptions { size: SIZE, ..Default::default() };
     let buffer = parcad_core::render::raster(&surface, evaluated.bounds, view, &opts).map_err(|e| format!("drawing the marked view: {e:#}"))?;
     let ss = opts.supersample.clamp(1, 4);
     let mut image = parcad_core::render::shade_view(&buffer, &opts, &[]).downsample(ss);
     parcad_core::overlay::draw(&mut image, &buffer, ss, marks);
-    parcad_core::render::draw_scale(&mut image, evaluated.bounds);
+    parcad_core::render::draw_scale(&mut image, parcad_core::view::Frame::whole(evaluated.bounds));
     image.to_png().map_err(|e| format!("encoding the marked view: {e:#}"))
 }
 

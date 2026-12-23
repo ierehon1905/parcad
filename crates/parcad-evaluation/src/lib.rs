@@ -16,6 +16,7 @@ use serde::Serialize;
 /// Read an intent graph, naming the fix if it will not parse.
 pub mod brief;
 pub mod checks;
+mod close_up;
 pub mod form;
 pub mod holes;
 mod symmetry;
@@ -26,6 +27,7 @@ pub mod variants;
 
 pub use brief::BriefReport;
 pub use checks::{ChecksReport, FailedCheck};
+pub use close_up::{CloseUp, REFERENCE_IN_CLOSE_UP};
 pub use form::FormReport;
 pub use holes::{HoleReport, SizedHole};
 pub use symmetry::{SymmetryReport, UnmirroredPair};
@@ -1160,8 +1162,11 @@ pub struct Treatment {
 /// What one image shows, in the snapshot.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct RenderedView {
-    /// `iso`, `front`, `top`, …
+    /// `iso`, `front`, `top`, …, or `close-up`.
     pub view: String,
+    /// What a close-up is of and where it is taken from. Absent on a view of the whole part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub close_up: Option<CloseUp>,
     pub width: u32,
     pub height: u32,
     /// Which way this view looks, in model axes.
