@@ -94,9 +94,10 @@ one line for `--fast`, one for the two heavier passes, shared by every checkout,
 and never two in one checkout. It prints who is ahead; wait, and do not start
 cargo beside it to get there sooner. A pass is remembered for a week by the
 content it ran on, so a commit and a push of what just passed run nothing.
-`PARCAD_CHECK_AGAIN=1` runs it anyway, `PARCAD_CHECK_NOW=1` skips the line. A
-branch from before 2026-12-24 has no line until it merges `main`. The tests
-themselves take seconds: a slow check is waiting for a build.
+`PARCAD_CHECK_AGAIN=1` runs it anyway, `PARCAD_CHECK_NOW=1` skips the line. Never
+start a check, or a `git push`, under `taskpolicy`: it takes several times as
+long, and is refused. A branch from before 2026-12-24 has no line until it merges
+`main`. The tests themselves take seconds: a slow check is waiting for a build.
 
 **Before cargo by hand on `--workspace` or `--features kernel`, run
 `source tools/occt-cache.sh && occt_cache_resolve`.** Our scripts do it for you.
