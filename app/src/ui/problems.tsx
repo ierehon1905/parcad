@@ -305,7 +305,7 @@ function failures(snapshot: Snapshot): Problem[] {
   const dead = snapshot.unused_nodes ?? 0;
 
   snapshot.checks?.failed?.forEach((f) =>
-    bad(`check/${f.check}`, [], (
+    bad(`check/${f.check}`, f.between ?? [], (
       <>
         Check fails: <Code>{f.check}</Code>
         {f.measured_mm !== undefined && (
@@ -318,6 +318,13 @@ function failures(snapshot: Snapshot): Problem[] {
             , measured <Strong>{fmt(f.measured_mm3)}</Strong> mm³
           </>
         )}
+        {f.between && (
+          <>
+            {" "}
+            between {f.between[0]} and {f.between[1]}
+          </>
+        )}
+        {f.also_failing && <>, and {f.also_failing}</>}
       </>
     )),
   );

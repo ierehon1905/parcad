@@ -1,7 +1,7 @@
 import { isObject, list, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
 import { type Brief } from "./brief";
-import { bodiesNamedBy, checkShapeError, judgedInOneBuild, mechanismOf, type Check, type GraphMechanism, type Part } from "./checks";
+import { checkNamesError, checkShapeError, judgedInOneBuild, mechanismOf, type BodyNames, type Check, type GraphMechanism, type Part } from "./checks";
 import { stamped } from "./features";
 import { frameToAst, serializeFrameRef, type VisitShape } from "./frame-ref";
 import { Frame, symbolicRefOf } from "./frames";
@@ -138,13 +138,77 @@ export function printedTogether(bodies: Record<string, Shape>): PrintedTogether 
   return new PrintedTogether(bodies);
 }
 
-/** A returned object's bodies by name, those inside a `printedTogether` one by one with the object they print in. */
-function returnedBodies(object: Record<string, unknown>): { name: string; value: unknown; object?: string }[] {
+/** One body of a returned object: its own name, the groups it is nested in, outermost first, and the object it prints in. */
+interface Returned {
+  name: string;
+  value: unknown;
+  group: string[];
+  object?: string;
+}
+
+/** A returned object's bodies in the order written, those in a nested object or a `printedTogether` one by one. */
+function returnedBodies(object: Record<string, unknown>, group: string[] = []): Returned[] {
   return Object.entries(object)
-    .filter(([name]) => !PART_KEYS.includes(name))
-    .flatMap(([name, value]) =>
-      value instanceof PrintedTogether ? Object.entries(value.bodies).map(([inner, shape]) => ({ name: inner, value: shape as unknown, object: name })) : [{ name, value }],
-    );
+    .filter(([name]) => group.length > 0 || !PART_KEYS.includes(name))
+    .flatMap(([name, value]): Returned[] => {
+      if (value instanceof PrintedTogether) return Object.entries(value.bodies).map(([inner, shape]) => ({ name: inner, value: shape, group, object: name }));
+      // An empty one stays an entry, and one of the whole part's keys in a group too, for `build` to refuse by name.
+      if (isGroup(value) && Object.keys(value).length > 0 && !PART_KEYS.includes(name)) return returnedBodies(value, [...group, name]);
+      return [{ name, value, group }];
+    });
+}
+
+/** Whether a value of the returned object is a plain object, which groups the bodies in it. */
+function isGroup(value: unknown): value is Record<string, unknown> {
+  return isObject(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+}
+
+/** The bodies under each name that stands for several: a group, or the object a `printedTogether` prints as. */
+function namesOfSeveral(bodies: Returned[]): Map<string, string[]> {
+  const under = new Map<string, string[]>();
+  for (const { name, group, object } of bodies) {
+    for (const several of object === undefined ? group : [...group, object]) under.set(several, [...(under.get(several) ?? []), name]);
+  }
+  return under;
+}
+
+/** Refuse a name used twice, among the bodies and the groups together: a check says one name and means one thing. */
+function refuseRepeatedNames(bodies: Returned[]): void {
+  const places = new Map<string, string>();
+  for (const { name, group, object } of bodies) {
+    if (group.length > 0 && PART_KEYS.includes(name)) {
+      throw new Error(
+        `the group "${group.at(-1)}" holds "${name}", which is about the whole part; write it beside the groups, return { ${group[0]}, ${name} }. ` +
+          `For an imported part: const { ${name}, ...${group.at(-1)} } = importPart(...)`,
+      );
+    }
+    const inside = object ?? group.at(-1);
+    const where = object ? `inside printedTogether "${object}"` : inside ? `in the group "${inside}"` : undefined;
+    const before = places.get(name);
+    if (before !== undefined) {
+      const said = where ?? before;
+      throw new Error(`two bodies are both named "${name}"${said ? `, one ${said}` : ""}; give each body its own name`);
+    }
+    places.set(name, where ?? "");
+  }
+  const groupsAt = new Map<string, string>();
+  for (const { group } of bodies) {
+    group.forEach((name, depth) => {
+      const path = JSON.stringify(group.slice(0, depth + 1));
+      if (places.has(name)) throw new Error(`"${name}" names a body and a group of them; a check could mean either, so rename one`);
+      if (groupsAt.has(name) && groupsAt.get(name) !== path) throw new Error(`two groups are both named "${name}"; give each group its own name`);
+      groupsAt.set(name, path);
+    });
+  }
+  const objectsAt = new Map<string, string>();
+  for (const { group, object } of bodies) {
+    if (object === undefined) continue;
+    const place = JSON.stringify(group);
+    if ((objectsAt.get(object) ?? place) !== place) throw new Error(`two printedTogether objects are both named "${object}"; give each its own name`);
+    objectsAt.set(object, place);
+  }
+  const twice = bodies.find(({ object }) => object !== undefined && groupsAt.has(object));
+  if (twice) throw new Error(`"${twice.object}" names a printedTogether and a group; rename one`);
 }
 
 const RETURN_HINT =
@@ -263,18 +327,18 @@ export function build(
         : "the script returned checks and no bodies; name each body beside them: return { base, lid, checks }",
     );
   }
-  const objectOf = new Map<string, string | undefined>();
-  const bodies = entries.map(({ name, value: shape, object }) => {
-    if (objectOf.has(name)) {
-      const inside = object ?? objectOf.get(name);
-      throw new Error(`two bodies are both named "${name}"${inside ? `, one inside printedTogether "${inside}"` : ""}; give each body its own name`);
-    }
-    objectOf.set(name, object);
+  refuseRepeatedNames(entries);
+  const bodies = entries.map(({ name, value: shape, group, object }) => {
     if (!(shape instanceof Shape)) {
+      if (isGroup(shape) && Object.keys(shape).length === 0) {
+        throw new Error(`"${name}" is an empty object, neither a body nor a group of any; give it bodies, or leave it out — where only some variants have it, ...(has && { ${name}: { … } })`);
+      }
+      const holder = group.length ? `the group "${group.at(-1)}"` : "the returned object";
       throw new Error(
-        `body "${name}" is not a shape (it is ${describe(shape)}); every value in the returned object must be one, or a printedTogether({ … })`,
+        `body "${name}" is not a shape (it is ${describe(shape)}); every value in ${holder} must be one, a printedTogether({ … }), or a group of them: { display: { ring, glass } }`,
       );
     }
+    if (group.some((g) => !g.trim())) throw new Error("a group has an empty name; name each group: return { display: { ring, glass } }");
     if (!name.trim()) throw new Error("a body has an empty name; name each body: return { base, lid }");
     if (shape.referenceBody && shape.printedUpDirection) {
       throw new Error(
@@ -305,6 +369,7 @@ export function build(
       ...(made && { made: { kind: made.kind, thickness_mm: made.thickness, ...(made.material !== undefined && { material: made.material }) } }),
       ...(shape.boughtName && { bought: shape.boughtName }),
       ...(object && { printed_together: object }),
+      ...(group.length && { group }),
     };
   });
   if (bodies.every((body) => body.reference)) {
@@ -315,20 +380,15 @@ export function build(
   }
   const rootId = nodes.length;
   nodes.push({ op: "bodies", bodies });
+  const names: BodyNames = { bodies: bodies.map((body) => body.name), several: namesOfSeveral(entries) };
   if (checks !== undefined) {
-    const names = bodies.map((body) => body.name);
     checks.forEach((check, index) => {
-      for (const name of bodiesNamedBy(check as Record<string, unknown>)) {
-        if (!names.includes(name)) {
-          throw new Error(
-            `check ${index + 1} names a body "${name}" the returned object does not have; its bodies are ${list(names.map((n) => `"${n}"`))}`,
-          );
-        }
-      }
+      const error = checkNamesError(check as Record<string, unknown>, index, names);
+      if (error !== undefined) throw new Error(error);
     });
   }
-  const judged = checks && judgedInOneBuild(checks);
-  const mechanism = mechanismOf(root, bodies.map((body) => body.name));
+  const judged = checks && judgedInOneBuild(checks, names);
+  const mechanism = mechanismOf(root, names);
   const overMechanism = (checks ?? []).findIndex((check) => check.moves !== undefined || check.pushes !== undefined);
   if (overMechanism >= 0 && mechanism === undefined) {
     throw new Error(

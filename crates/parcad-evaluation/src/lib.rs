@@ -7,6 +7,7 @@
 //! a tab (`crates/parcad-wasm-host`). Nothing may assemble a summary of its own
 //! — see docs/ARCHITECTURE.md, "One application, two windows, and one with none".
 
+pub use pairs::pairs_exactly;
 use parcad_core::{
     graph::{Doc, Op},
     mesh::Tessellation,
@@ -22,6 +23,7 @@ pub mod holes;
 mod joints;
 mod symmetry;
 pub mod press_fit;
+mod pairs;
 pub mod print;
 pub mod print_layout;
 pub mod variants;
@@ -817,6 +819,10 @@ pub struct BodyReport {
     /// interference checks like any body, never judged as a print.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bought: Option<String>,
+    /// The groups the script returned it in, outermost first, the object a
+    /// `printedTogether` prints as the last of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub group: Vec<String>,
     pub size: [f64; 3],
     pub bounds_min: [f64; 3],
     pub bounds_max: [f64; 3],
@@ -856,6 +862,7 @@ impl BodyReport {
             reference: b.reference,
             made: None,
             bought: None,
+            group: Vec::new(),
             size: round_point([size.x, size.y, size.z]),
             bounds_min: round_point([b.bounds.min.x, b.bounds.min.y, b.bounds.min.z]),
             bounds_max: round_point([b.bounds.max.x, b.bounds.max.y, b.bounds.max.z]),
@@ -939,18 +946,6 @@ pub struct BodyFit {
 /// lists and the first it leaves out, whose clearance is the least of the
 /// rest. Every pair that could touch or interfere is measured too.
 pub const NEAREST_PAIRS: usize = 17;
-
-/// Which body pairs a build of `doc` measures exactly: the nearest
-/// [`NEAREST_PAIRS`], the ones its checks read, and the nearest of each of
-/// `bodies`, which a reply that names them lists. Every other pair is
-/// bounded, and certainly clear.
-pub fn pairs_exactly(doc: &Doc, bodies: &[String]) -> parcad_occt::Exactly {
-    parcad_occt::Exactly {
-        nearest: NEAREST_PAIRS,
-        bodies: bodies.to_vec(),
-        pairs: doc.checks.iter().filter_map(|check| check.pair().cloned()).collect(),
-    }
-}
 
 impl From<&parcad_occt::BodyFit> for BodyFit {
     fn from(f: &parcad_occt::BodyFit) -> Self {
@@ -1284,14 +1279,15 @@ pub struct Region {
     pub visible: bool,
 }
 
-/// Copy each body's `.made()` and `.bought()` from the graph onto its report,
-/// where the print check and a reader find them.
+/// Copy onto each body's report what the graph says of it that no measurement
+/// can: how it is made or bought, what it prints with, the groups it is in.
 pub fn declare_processes(doc: &Doc, named_bodies: &mut [BodyReport]) {
     let Some(declared) = doc.bodies() else { return };
     for report in named_bodies {
         if let Some(body) = declared.iter().find(|b| b.name == report.name) {
             report.made = body.made.as_ref().map(parcad_core::graph::Process::describe);
             report.bought = body.bought.clone();
+            report.group = body.group.iter().chain(&body.printed_together).cloned().collect();
         }
     }
 }

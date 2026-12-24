@@ -727,6 +727,38 @@ mod tests {
     }
 
     #[test]
+    fn a_group_is_a_place_whose_name_nothing_else_has() {
+        let doc = two_bodies(2);
+        fn grouped(doc: &Doc, first: &[&str], second: &[&str]) -> Doc {
+            let mut doc = doc.clone();
+            let Op::Bodies { bodies } = &mut doc.nodes[2].op else { unreachable!() };
+            for (body, group) in bodies.iter_mut().zip([first, second]) {
+                body.group = group.iter().map(|g| g.to_string()).collect();
+            }
+            doc
+        }
+        let name = doc.bodies().unwrap()[1].name.clone();
+        let err = |doc: &Doc| doc.topo_order().unwrap_err().to_string();
+
+        let nested = grouped(&doc, &["face"], &["face", "dial"]);
+        nested.topo_order().unwrap();
+        let names = nested.names();
+        assert_eq!(names.under("face").unwrap().len(), 2);
+        assert_eq!(names.under("dial").unwrap(), [name.as_str()]);
+
+        let bodies_name = grouped(&doc, &[&name], &[]);
+        assert!(err(&bodies_name).contains("names a body and a group"), "{}", err(&bodies_name));
+        let twice = grouped(&doc, &["near", "screws"], &["far", "screws"]);
+        assert!(err(&twice).contains("two groups are both named \"screws\""), "{}", err(&twice));
+        let mut one_object = grouped(&doc, &["near"], &["far"]);
+        let Op::Bodies { bodies } = &mut one_object.nodes[2].op else { unreachable!() };
+        bodies.iter_mut().for_each(|body| body.printed_together = Some("tag".into()));
+        assert!(err(&one_object).contains("from two different groups"), "{}", err(&one_object));
+        let nameless = grouped(&doc, &[" "], &[]);
+        assert!(err(&nameless).contains("a group with an empty name"), "{}", err(&nameless));
+    }
+
+    #[test]
     fn vertex_target_preserves_the_authored_corner_intent() {
         let op: Op = serde_json::from_str(
             r#"{"op":"fillet","child":0,"radius":2,"vertices":">X and >Y and >Z","expect":{"count":1}}"#,
@@ -1446,6 +1478,11 @@ pub struct NamedBody {
     /// places. Absent is an object of its own. Written by `printedTogether()`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printed_together: Option<String>,
+    /// The groups the script returned it in, outermost first: `display` for
+    /// `return { display: { ring } }`. A reader's: a row to fold, a name a
+    /// check may use for every body in it. Nothing built or printed reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group: Vec<String>,
 }
 
 impl NamedBody {
@@ -3246,6 +3283,11 @@ impl Doc {
                 None
             })
             .collect()
+    }
+
+    /// The names a check may use: every body, and every group of them.
+    pub fn names(&self) -> crate::checks::Names<'_> {
+        crate::checks::Names::of(self.bodies().unwrap_or_default())
     }
 
     /// The names of the reference bodies, in the script's order; empty for a

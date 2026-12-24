@@ -139,6 +139,7 @@ fn every_graph_feature_is_stamped_and_read() {
         ("split-seam", "const [left, right] = box(60, 20, 6).splitAt(0, { up: \"x\", seam: \"puzzle\" }); return { left, right };".to_owned()),
         ("loose-pins", "const [lower, upper, pin] = box(40, 40, 60).splitAt(0, { pins: 1 }); return { lower, upper, pin };".to_owned()),
         ("cut-marks", "const [lower, upper] = box(40, 40, 60).splitAt(0, { mark: true }); return { lower, upper };".to_owned()),
+        ("body-groups", "return { base: box(20, 20, 4), display: { ring: box(8, 8, 4).at(20, 0, 0) } };".to_owned()),
         ("drop-in", "return dropIn({ body: box(40, 40, 10), coat: box(10, 10, 4).at(0, 0, 3) });".to_owned()),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();

@@ -2440,14 +2440,14 @@ mod tests {
     fn measured(doc: &parcad_core::graph::Doc) -> Vec<MechanismMeasure> {
         let part = backend::build_part(doc).unwrap();
         let linkage = doc.mechanism.as_ref().unwrap().resolve().unwrap();
-        let bodies: Vec<&str> = doc.bodies().unwrap().iter().map(|b| b.name.as_str()).collect();
+        let names = doc.names();
         let checks = doc
             .checks
             .iter()
             .map(|check| match &check.pushes {
                 Some(pair) => MechanismCheck::Pushes { pair: pair.clone(), within_mm: check.within.unwrap() },
                 None => MechanismCheck::Moves {
-                    pairs: check.moving_pairs(&linkage, &bodies, &doc.checks).into_iter().map(|[a, b]| [a.to_owned(), b.to_owned()]).collect(),
+                    pairs: check.moving_pairs(&linkage, &names, &doc.checks).into_iter().map(|[a, b]| [a.to_owned(), b.to_owned()]).collect(),
                     at_least_mm: check.at_least.unwrap_or(0.0),
                 },
             })

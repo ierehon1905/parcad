@@ -556,7 +556,8 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
  * an anchor on whichever body has it; not enumerable, so they are never bodies.
  */
 function withBodyAnchors(part: string, object: Record<string, unknown>): void {
-  const bodies = () => returnedBodies(object).flatMap(({ name, value }): [string, Shape][] => (value instanceof Shape ? [[name, value]] : []));
+  // By the path a script reads each one by: `lid`, or `display.ring` for one in a group.
+  const bodies = () => returnedBodies(object).flatMap(({ name, value, group }): [string, Shape][] => (value instanceof Shape ? [[[...group, name].join("."), value]] : []));
   const holding = (anchor: string) => bodies().filter(([, body]) => Shape.anchorNamesOf(body).includes(anchor));
   const anchor = (anchorName: string, ...rest: unknown[]): Frame => {
     if (rest.length > 0) {

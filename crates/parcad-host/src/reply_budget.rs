@@ -10,6 +10,10 @@
 
 use serde_json::{json, Map, Value};
 
+mod focus;
+pub use focus::Focus;
+use focus::group_sizes;
+
 /// The whole reply's text, at most, in characters as a client counts them:
 /// docs/WRITING_FOR_MODELS.md rule 1, which `read_docs` meets at 12,000, and
 /// under the 10,000 bytes Codex keeps of a reply by default once an ordinary
@@ -77,56 +81,6 @@ const REGIONS: usize = 16;
 /// Names, nodes or checks an `_unlisted` record spells out.
 const NAMES: usize = 24;
 
-/// What the caller asked to see in full: the `bodies` and `tags` arguments.
-#[derive(Debug, Default, Clone)]
-pub struct Focus {
-    pub bodies: Vec<String>,
-    pub tags: Vec<String>,
-}
-
-impl Focus {
-    pub fn new(bodies: Option<Vec<String>>, tags: Option<Vec<String>>) -> Self {
-        Self { bodies: bodies.unwrap_or_default(), tags: tags.unwrap_or_default() }
-    }
-
-    fn body(&self, name: &str) -> bool {
-        self.bodies.iter().any(|b| b == name)
-    }
-
-    fn tag(&self, name: &str) -> bool {
-        self.tags.iter().any(|t| t == name)
-    }
-
-    /// Refuse a name the part does not have, naming the ones it does, before
-    /// anything is drawn or written: a filter on a misspelt body would list
-    /// nothing and read as a part with nothing to say about it.
-    pub fn check(&self, bodies: &[&str], tags: &[&str]) -> Result<(), String> {
-        if !self.bodies.is_empty() && bodies.is_empty() {
-            return Err("`bodies` names bodies of a part that returns several, `return { base, lid }`; \
-                        this part is one solid, so leave `bodies` out"
-                .to_string());
-        }
-        if let Some(missing) = self.bodies.iter().find(|b| !bodies.contains(&b.as_str())) {
-            return Err(format!("this part has no body named `{missing}`; its bodies are {}", spelled(bodies)));
-        }
-        if let Some(missing) = self.tags.iter().find(|t| !tags.contains(&t.as_str())) {
-            return Err(if tags.is_empty() {
-                format!("this part has no tags, so none is named `{missing}`; leave `tags` out")
-            } else {
-                format!("this part has no tag named `{missing}`; its tags are {}", spelled(tags))
-            });
-        }
-        Ok(())
-    }
-
-    /// [`Focus::check`] against a part's measured snapshot.
-    pub fn check_snapshot(&self, snapshot: &parcad_evaluation::EvaluationSnapshot) -> Result<(), String> {
-        let bodies: Vec<&str> = snapshot.named_bodies.iter().map(|b| b.name.as_str()).collect();
-        let tags: Vec<&str> = snapshot.tags.iter().chain(&snapshot.unlocated_tags).map(String::as_str).collect();
-        self.check(&bodies, &tags)
-    }
-}
-
 /// The order lists give way in when a reply is still over its budget: each
 /// tier's caps start halving that many rounds in, so detail goes first and
 /// the evidence for a failed check last — and a list the caller named with
@@ -192,6 +146,7 @@ pub fn hold(reply: &mut Value, focus: &Focus) {
             None => None,
         })
         .collect();
+    let focus = &focus.in_bodies(long.get("named_bodies").map_or(&[], Vec::as_slice));
     let trimmed = |rounds: &Rounds| {
         let mut held = whole.clone();
         trim(&mut held, &long, focus, rounds);
@@ -275,7 +230,18 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
         if references > 0 {
             record.insert("references".into(), json!(references));
         }
-        record.insert("ask".into(), json!(format!("evaluate_part with bodies: {} lists those bodies", example(&names))));
+        // A few groups say what a long part is made of, where the first of its bodies do not.
+        // To a caller who named bodies the ones left out are the answer still owed.
+        let groups = if focus.bodies.is_empty() { group_sizes(long.get("named_bodies").map_or(&[], Vec::as_slice)) } else { Map::new() };
+        let largest = groups.iter().max_by_key(|(_, n)| n.as_u64()).map(|(group, _)| group.clone());
+        if !groups.is_empty() && groups.len() <= NAMES {
+            record.remove("names");
+            record.insert("groups".into(), Value::Object(groups));
+        }
+        record.insert("ask".into(), json!(match largest {
+            Some(group) => format!("evaluate_part with bodies: [\"{group}\"] lists the bodies of that group"),
+            None => format!("evaluate_part with bodies: {} lists those bodies", example(&names)),
+        }));
         record
     });
 
@@ -684,7 +650,7 @@ fn name<'a>(v: &'a Value, key: &str) -> &'a str {
 
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn body(i: usize, reference: bool) -> Value {
@@ -736,7 +702,7 @@ mod tests {
 
     /// A reply with `n` bodies, a third of them references, and every other
     /// list at its worst: the shapes are copied from real replies.
-    fn reply(n: usize) -> Value {
+    pub(super) fn reply(n: usize) -> Value {
         let pairs: Vec<Value> = (0..n).flat_map(|a| (a + 1..n).map(move |b| pair(a, b))).collect();
         let tags: Vec<String> = (0..n * 2).map(|i| format!("feature_number_{i}")).collect();
         let extent = |t: &String| json!({ "tag": t, "bounds_min": [-20.0, -10.0, -5.0], "bounds_max": [20.0, 10.0, 5.0],
@@ -985,13 +951,13 @@ mod tests {
     fn a_name_the_part_lacks_is_refused_with_the_ones_it_has() {
         let bodies = ["base", "lid", "coin"];
         let tags = ["rim", "slot"];
-        let refused = Focus::new(Some(vec!["shelf".into()]), None).check(&bodies, &tags).unwrap_err();
+        let refused = Focus::new(Some(vec!["shelf".into()]), None).check(&bodies, &[], &tags).unwrap_err();
         assert_eq!(refused, "this part has no body named `shelf`; its bodies are `base`, `lid`, `coin`");
-        let refused = Focus::new(None, Some(vec!["vent".into()])).check(&bodies, &tags).unwrap_err();
+        let refused = Focus::new(None, Some(vec!["vent".into()])).check(&bodies, &[], &tags).unwrap_err();
         assert_eq!(refused, "this part has no tag named `vent`; its tags are `rim`, `slot`");
-        let refused = Focus::new(Some(vec!["lid".into()]), None).check(&[], &tags).unwrap_err();
+        let refused = Focus::new(Some(vec!["lid".into()]), None).check(&[], &[], &tags).unwrap_err();
         assert!(refused.contains("this part is one solid"), "{refused}");
-        assert!(Focus::new(Some(vec!["lid".into()]), Some(vec!["slot".into()])).check(&bodies, &tags).is_ok());
+        assert!(Focus::new(Some(vec!["lid".into()]), Some(vec!["slot".into()])).check(&bodies, &[], &tags).is_ok());
     }
 
     /// Every list the budget holds is one the snapshot has, by the names it

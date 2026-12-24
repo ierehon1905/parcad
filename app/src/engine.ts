@@ -1322,16 +1322,15 @@ export function showAssistant() {
 }
 
 /**
- * Hide a named body from the view, or show it again, and remember it: in the
+ * Hide named bodies from the view, or show them again, and remember it: in the
  * part's `parcad.json`, so the view travels with the folder, or for a loose
  * `.js`, which has no folder, in this browser.
  */
-export function setBodyHidden(name: string, hidden: boolean) {
+export function setBodiesHidden(names: readonly string[], hidden: boolean) {
   const next = new Set(S.hiddenBodies.peek());
-  if (hidden) next.add(name);
-  else next.delete(name);
+  names.forEach((name) => (hidden ? next.add(name) : next.delete(name)));
   S.hiddenBodies.value = next;
-  S.viewportRef.current?.setBodyHidden(name, hidden);
+  names.forEach((name) => S.viewportRef.current?.setBodyHidden(name, hidden));
   const path = S.openPath.peek();
   if (!path) return;
   const bodies = [...next];

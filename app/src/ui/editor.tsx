@@ -95,7 +95,7 @@ export function Editor() {
   useSignalEffect(() => {
     const names = [...S.hiddenBodies.value];
     S.editorRef.current?.dispatch({
-      effects: setHiddenBodies.of({ names, show: (name) => engine.setBodyHidden(name, false) }),
+      effects: setHiddenBodies.of({ names, show: (name) => engine.setBodiesHidden([name], false) }),
     });
   });
 

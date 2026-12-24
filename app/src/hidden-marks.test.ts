@@ -13,6 +13,17 @@ describe("bodyNameAt", () => {
     expect(bodyNameAt(source, "base")).toBe(source.indexOf("base:"));
   });
 
+  it("finds a key in a group, past what an earlier body is made of", () => {
+    const grouped = `return {\n  base: lathe({ r: 3 }),\n  display: { ring: cylinder(3, 1), glass },\n};`;
+    expect(bodyNameAt(grouped, "ring")).toBe(grouped.indexOf("ring:"));
+    expect(bodyNameAt(grouped, "glass")).toBe(grouped.indexOf("glass"));
+  });
+
+  it("finds a key in quotes, and not the same name in a check", () => {
+    const quoted = `return { checks: [{ clear: ["top-lid", "base"] }], base, "top-lid": shape };`;
+    expect(bodyNameAt(quoted, "top-lid")).toBe(quoted.lastIndexOf("top-lid"));
+  });
+
   it("names nothing it cannot find", () => {
     expect(bodyNameAt(source, "hinge")).toBeUndefined();
   });

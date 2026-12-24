@@ -225,6 +225,12 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     uses: (n) => n.op === "bodies" && Array.isArray(n.bodies) && n.bodies.some((b) => (b as GraphNode)?.printed_together !== undefined),
   },
   {
+    feature: "body-groups",
+    after: "0.0.77",
+    what: "bodies in groups (return { display: { ring, glass } })",
+    uses: (n) => n.op === "bodies" && Array.isArray(n.bodies) && n.bodies.some((b) => (b as GraphNode)?.group !== undefined),
+  },
+  {
     feature: "body-process",
     after: "0.0.24",
     what: "bodies made another way or bought (.made(sheet(18)), .bought())",

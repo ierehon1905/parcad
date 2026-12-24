@@ -457,3 +457,53 @@ fn a_mechanism_check_is_judged_on_its_worst_pair_at_its_drive_value() {
          {\"body\":\"pusher\",\"kind\":\"slide\",\"axis\":[1.0,0.0,0.0],\"knots\":[[0.0,0.0],[1.0,12.0]]}]}"
     );
 }
+
+/// `clear` on a group is one check over every pair it stands for: it holds
+/// when all do, and fails once, at the worst of them.
+#[test]
+fn a_check_on_a_group_fails_once_at_its_worst_pair() {
+    let doc = parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 3,
+        "checks": [{ "clear": ["cable", "wires"], "atLeast": 2 }],
+        "nodes": [
+            { "op": "cuboid", "size": { "x": 10, "y": 10, "z": 10 } },
+            { "op": "cuboid", "size": { "x": 5, "y": 5, "z": 5 } },
+            { "op": "cuboid", "size": { "x": 4, "y": 5, "z": 5 } },
+            { "op": "bodies", "bodies": [
+                { "name": "cable", "child": 0 },
+                { "name": "red", "child": 1, "group": ["wires"] },
+                { "name": "black", "child": 2, "group": ["wires"] }
+            ] }
+        ] }))
+    .unwrap();
+    assert_eq!(crate::pairs_exactly(&doc, &[]).pairs, [["cable", "red"], ["cable", "black"]], "each pair is measured exactly");
+    let fit = |a: &str, b: &str, verdict: &str, interference_mm3: f64, clearance_mm: Option<f64>| BodyFit {
+        a: a.into(),
+        b: b.into(),
+        verdict: verdict.into(),
+        interference_mm3,
+        clearance_mm,
+        closest_mm: None,
+        depth_mm: None,
+        deepest_mm: None,
+        contact_mm2: None,
+        contact_patches: None,
+        contact_center_mm: None,
+        gap_mm: None,
+        gap_at_mm: None,
+        clearance_at_least_mm: None,
+        press_fit: None,
+    };
+    let clear = |a: &str, b: &str, mm: f64| fit(a, b, "clear", 0.0, Some(mm));
+
+    let held = judged(&doc, &snapshot(vec![clear("cable", "red", 2.5), clear("black", "cable", 2.0)]), &mut no_wall).unwrap();
+    assert_eq!((held.verdict, held.passed), ("passed", 1));
+
+    let failed = judged(&doc, &snapshot(vec![clear("cable", "red", 1.5), clear("black", "cable", 0.4)]), &mut no_wall).unwrap();
+    assert_eq!((failed.passed, failed.failed.len()), (0, 1), "one check, one failure");
+    let worst = &failed.failed[0];
+    assert_eq!(worst.between, Some(["cable".to_string(), "black".to_string()]));
+    assert_eq!(worst.sentence(), "clear cable↔wires atLeast 2 measured 0.4 mm between cable and black, and 1 more of the 2 pairs fail");
+
+    let bites = judged(&doc, &snapshot(vec![fit("cable", "red", "interfering", 3.0, None), clear("black", "cable", 0.4)]), &mut no_wall).unwrap();
+    assert_eq!(bites.failed[0].between, Some(["cable".to_string(), "red".to_string()]), "an overlap is worse than any gap");
+}

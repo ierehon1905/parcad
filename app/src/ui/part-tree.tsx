@@ -4,11 +4,12 @@
  * time inside one part and the list of every other one is for the moment of
  * leaving it.
  *
- * Read from what the last build produced: the bodies the kernel measured, the
- * tags the graph carries. Pointing at a row singles its body out in the view;
- * pressing it puts the caret where the script writes it; the eye hides it. A
- * dot says the body has a problem, so the Problems tab is opened when there is
- * a reason to.
+ * Read from what the last build produced: the bodies the kernel measured, in
+ * the groups the script returned them in, and the tags the graph carries.
+ * Pointing at a row singles its bodies out in the view; pressing a body puts
+ * the caret where the script writes it, and pressing a group folds it; the eye
+ * hides them. A dot says one has a problem, so the Problems tab is opened when
+ * there is a reason to.
  */
 
 import { useSignal } from "@preact/signals";
@@ -17,6 +18,7 @@ import type { ComponentChildren } from "preact";
 import type * as dsl from "../dsl";
 import * as engine from "../engine";
 import { fmt } from "../engine";
+import { treeOf, type GroupNode, type TreeRow } from "../body-tree";
 import { bodyNameAt } from "../hidden-marks";
 import * as S from "../state";
 import { Icon } from "./icons";
@@ -108,20 +110,15 @@ export function PartTree() {
       ) : named ? (
         <>
           <Heading count={named.length}>Bodies</Heading>
-          {named.map((body) => {
-            const root = roots.get(body.name);
-            const tags = doc && root !== undefined ? tagsUnder(doc, root).filter((tag) => tag !== body.name) : [];
-            return (
-              <BodyRow
-                key={body.name}
-                name={body.name}
-                reference={body.reference === true}
-                pieces={body.pieces}
-                problems={problems.filter((p) => p.bodies.includes(body.name))}
-                tags={tags}
-              />
-            );
-          })}
+          <Rows
+            rows={treeOf(named)}
+            depth={0}
+            problems={problems}
+            tagsOf={(name) => {
+              const root = roots.get(name);
+              return doc && root !== undefined ? tagsUnder(doc, root).filter((tag) => tag !== name) : [];
+            }}
+          />
         </>
       ) : (
         <Features tags={doc ? tagsUnder(doc, doc.root) : snapshot.tags} />
@@ -155,29 +152,79 @@ function Features({ tags }: { tags: string[] }) {
 }
 
 const ROW = "group flex items-center gap-1.5 h-7 pr-2 cursor-pointer hover:bg-panel-2";
+/** How far in a row starts, so what is in a group stands under its name. */
+const indent = (depth: number) => ({ paddingLeft: `${8 + depth * 16}px` });
+const CHEVRON = "flex items-center justify-center size-5 shrink-0 rounded-sm text-ink-dim";
 
-function BodyRow({
-  name,
-  reference,
-  pieces,
-  problems,
-  tags,
-}: {
-  name: string;
-  reference: boolean;
-  pieces: number;
+type Named = NonNullable<S.EvaluationSnapshot["named_bodies"]>[number];
+
+interface Under {
+  depth: number;
   problems: Problem[];
-  tags: string[];
-}) {
+  tagsOf: (body: string) => string[];
+}
+
+function Rows({ rows, ...under }: Under & { rows: TreeRow<Named>[] }) {
+  return (
+    <>
+      {rows.map((row) =>
+        "group" in row ? <GroupRow key={row.group.path} group={row.group} {...under} /> : <BodyRow key={row.body.name} body={row.body} {...under} />,
+      )}
+    </>
+  );
+}
+
+function toggleGroup(key: string) {
+  const next = new Set(S.unfoldedGroups.peek());
+  if (!next.delete(key)) next.add(key);
+  S.unfoldedGroups.value = next;
+}
+
+/** Several bodies as one row: folded until it is asked for, which is what a group is for. */
+function GroupRow({ group, depth, problems, tagsOf }: Under & { group: GroupNode<Named> }) {
+  const key = `${S.openPath.value}${group.path}`;
+  const open = S.unfoldedGroups.value.has(key);
+  const names = group.bodies.map((body) => body.name);
+  const shown = names.filter((name) => !S.hiddenBodies.value.has(name)).length;
+  const focused = !open && names.some((name) => S.focusedBodies.value.includes(name));
+  const ofThese = problems.filter((p) => p.bodies.some((body) => names.includes(body)));
+
+  return (
+    <>
+      <div
+        class={`${ROW} ${focused ? "bg-panel-2" : ""}`}
+        style={indent(depth)}
+        onMouseEnter={() => engine.focusBodies(names)}
+        onMouseLeave={() => engine.focusBodies([])}
+        onClick={() => toggleGroup(key)}
+      >
+        <button type="button" aria-expanded={open} aria-label={open ? `Fold ${group.name}` : `Unfold ${group.name}`} class={`${CHEVRON} group-hover:text-ink cursor-pointer`}>
+          <Icon name="chevron" class={`size-3.5 transition-transform ${open ? "" : "-rotate-90"}`} />
+        </button>
+        <span class={`truncate font-medium ${shown ? "text-ink" : "text-ink-dim/50"}`}>{group.name}</span>
+        <span class="shrink-0 font-mono text-tiny tabular-nums text-ink-dim opacity-70">{shown && shown < names.length ? `${shown}/${names.length}` : names.length}</span>
+        {group.bodies.every((body) => body.reference) && <Reference />}
+        <span class="flex-1" />
+        {!open && <ProblemDot problems={ofThese} />}
+        <Eye name={group.name} hidden={!shown} onToggle={(hide) => engine.setBodiesHidden(names, hide)} />
+      </div>
+      {open && <Rows rows={group.rows} depth={depth + 1} problems={problems} tagsOf={tagsOf} />}
+    </>
+  );
+}
+
+function BodyRow({ body, depth, problems, tagsOf }: Under & { body: Named }) {
+  const { name } = body;
   const open = useSignal(false);
+  const tags = tagsOf(name);
   const hidden = S.hiddenBodies.value.has(name);
-  const worst = problems.some((p) => p.tone === "bad") ? "bad" : problems.length ? "note" : undefined;
   const focused = S.focusedBodies.value.includes(name);
 
   return (
     <>
       <div
-        class={`${ROW} pl-2 ${focused ? "bg-panel-2" : ""}`}
+        class={`${ROW} ${focused ? "bg-panel-2" : ""}`}
+        style={indent(depth)}
         onMouseEnter={() => engine.focusBodies([name])}
         onMouseLeave={() => engine.focusBodies([])}
         onClick={() => engine.revealInCode((source) => bodyNameAt(source, name))}
@@ -187,7 +234,7 @@ function BodyRow({
             type="button"
             aria-expanded={open.value}
             aria-label={open.value ? `Fold ${name}` : `Unfold ${name}`}
-            class="flex items-center justify-center size-5 shrink-0 rounded-sm text-ink-dim hover:text-ink cursor-pointer"
+            class={`${CHEVRON} hover:text-ink cursor-pointer`}
             onClick={(e) => {
               e.stopPropagation();
               open.value = !open.value;
@@ -199,36 +246,52 @@ function BodyRow({
           <span class="size-5 shrink-0" />
         )}
         <span class={`truncate ${hidden ? "text-ink-dim/50" : "text-ink"}`}>{name}</span>
-        {reference && <span class="shrink-0 text-tiny text-reference">reference</span>}
-        {pieces > 1 && <span class="shrink-0 text-small tabular-nums text-ink-dim">{pieces} pieces</span>}
+        {body.reference && <Reference />}
+        {body.pieces > 1 && <span class="shrink-0 text-small tabular-nums text-ink-dim">{body.pieces} pieces</span>}
         <span class="flex-1" />
-        {worst && (
-          <span
-            class={`shrink-0 size-2 rounded-full ${worst === "bad" ? "bg-bad" : "bg-note"}`}
-            role="img"
-            aria-label={`${problems.length} ${problems.length === 1 ? "problem" : "problems"}`}
-            {...tip({ title: `${problems.length} ${problems.length === 1 ? "problem" : "problems"}`, text: "Listed under Problems, beside Code." })}
-          />
-        )}
-        <button
-          type="button"
-          aria-pressed={hidden}
-          aria-label={hidden ? `Show ${name}` : `Hide ${name}`}
-          class={[
-            "flex items-center justify-center size-6 shrink-0 rounded-sm cursor-pointer hover:text-ink",
-            // Always there, so a glance at the tree says bodies can be hidden; quiet until pointed at.
-            hidden ? "text-ink-dim" : "text-ink-dim/50 group-hover:text-ink-dim",
-          ].join(" ")}
-          onClick={(e) => {
-            e.stopPropagation();
-            engine.setBodyHidden(name, !hidden);
-          }}
-        >
-          <Icon name={hidden ? "hidden" : "eye"} class="size-4" />
-        </button>
+        <ProblemDot problems={problems.filter((p) => p.bodies.includes(name))} />
+        <Eye name={name} hidden={hidden} onToggle={(hide) => engine.setBodiesHidden([name], hide)} />
       </div>
-      {open.value && tags.map((tag) => <TagRow key={tag} tag={tag} depth={1} body={name} />)}
+      {open.value && tags.map((tag) => <TagRow key={tag} tag={tag} depth={depth + 1} body={name} />)}
     </>
+  );
+}
+
+function Reference() {
+  return <span class="shrink-0 text-tiny text-reference">reference</span>;
+}
+
+function ProblemDot({ problems }: { problems: Problem[] }) {
+  if (!problems.length) return null;
+  const said = `${problems.length} ${problems.length === 1 ? "problem" : "problems"}`;
+  return (
+    <span
+      class={`shrink-0 size-2 rounded-full ${problems.some((p) => p.tone === "bad") ? "bg-bad" : "bg-note"}`}
+      role="img"
+      aria-label={said}
+      {...tip({ title: said, text: "Listed under Problems, beside Code." })}
+    />
+  );
+}
+
+function Eye({ name, hidden, onToggle }: { name: string; hidden: boolean; onToggle: (hide: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={hidden}
+      aria-label={hidden ? `Show ${name}` : `Hide ${name}`}
+      class={[
+        "flex items-center justify-center size-6 shrink-0 rounded-sm cursor-pointer hover:text-ink",
+        // Always there, so a glance at the tree says bodies can be hidden; quiet until pointed at.
+        hidden ? "text-ink-dim" : "text-ink-dim/50 group-hover:text-ink-dim",
+      ].join(" ")}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle(!hidden);
+      }}
+    >
+      <Icon name={hidden ? "hidden" : "eye"} class="size-4" />
+    </button>
   );
 }
 
@@ -236,7 +299,7 @@ function TagRow({ tag, depth, body }: { tag: string; depth: number; body?: strin
   return (
     <div
       class={ROW}
-      style={{ paddingLeft: `${16 + depth * 22}px` }}
+      style={{ paddingLeft: `${16 + depth * 16}px` }}
       onMouseEnter={() => engine.focusBodies(body ? [body] : [])}
       onMouseLeave={() => engine.focusBodies([])}
       onClick={() => engine.revealInCode(tagAt(tag))}

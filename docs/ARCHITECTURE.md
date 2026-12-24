@@ -134,6 +134,20 @@ Region maps, `tag_extents`, `probe_part` and `measure_wall_thickness` run
 body by body: a crossing, a point and a thin spot each name the `body` they
 are in.
 
+**A group is a name over bodies, and nothing built reads it.** An object
+inside the returned one, `return { base, display: { ring, glass } }`, groups
+the bodies in it, to any depth. Each body keeps its own name, unique over the
+part, and carries the groups it is in as `NamedBody::group` (the `body-groups`
+feature), so a part grouped or not is the same solids, the same files and the
+same print. What it changes is what a reader handles at once: one row to fold,
+hide or light in the window's tree and the chat viewer (`app/src/body-tree.ts`),
+one name for a tool's `bodies`, and one name in a check. A name is a body's or
+one group's and never both, so a check that says it means one thing. `clear`,
+`clearOf`, `moves` and `sameInEvery` read every body of a group: one check, which
+fails once, at its worst pair (`Check::pairs`, `judge_pairs`). A contact, an
+overlap and a motion are between two bodies, and refuse a group by listing what
+is in it. A group has no frame and moves nothing.
+
 **A part carries its own checks, and the verdict is read first.** A script
 may return `checks: [...]` beside its bodies — `{ clear: ["top", "stacks"],
 atLeast: 0.2, why }`, `{ interferes }`, `{ touching }`, `{ wall: { min },

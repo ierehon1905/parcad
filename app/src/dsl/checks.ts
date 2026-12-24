@@ -1,28 +1,46 @@
 import { isObject, list, normalize, render, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
-import { describe, motionsThroughFrames, type PrintAxis } from "./build";
+import { describe, motionsThroughFrames, type PrintAxis, type PrintedTogether } from "./build";
 import { Frame } from "./frames";
 import { Shape } from "./shape";
 
 /**
  * What a script may return: one shape, or an object naming each body of a
- * part that stays in several — `return { base, lid }` — where two keys are
- * not bodies: `checks`, a list of {@link Check}s, and `mechanism`, a
- * {@link Mechanism}.
+ * part that stays in several — `return { base, lid }`.
+ *
+ * - An object inside it is a group: `return { base, display: { ring, glass } }`.
+ *   A group is one row to fold or hide in the window and one name in a check,
+ *   and changes nothing built, measured or printed. Group past a dozen bodies,
+ *   by what goes together in the hand; groups nest.
+ * - A body keeps its own name in a group, `ring`; no name is used twice.
+ * - Two keys are not bodies: `checks`, a list of {@link Check}s, and
+ *   `mechanism`, a {@link Mechanism}, both beside the groups and never in one.
+ *
+ * @example
+ *     const base = box(40, 40, 4).at(0, 0, 2);
+ *     const ring = cylinder(12, 4).cut(cylinder(9, 6)).at(0, 0, 8);
+ *     const glass = cylinder(8.8, 2).at(0, 0, 8);
+ *     return { base, display: { ring, glass }, checks: [{ clear: ["base", "display"], atLeast: 1 }] };
  */
-export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
+export type Part = Shape | Bodies;
+
+/** @internal The named bodies of a {@link Part}, and the groups of them. */
+export interface Bodies {
+  [name: string]: Shape | PrintedTogether | Bodies | Check[] | Mechanism;
+}
 
 /**
  * One rule the built part must hold, written as `checks: [...]` beside the
  * bodies. Judged on every build and reported first: a verdict, then each
  * failure, measured and located.
  *
- * - Before modelling, write the request's numbers as checks — size, holes,
- *   where features sit — so the verdict says the part is what was asked.
+ * - Before modelling, write the request's numbers as checks: size,
+ *   holes, where features sit.
  * - One head key per check: `size`, `holes`, `feature`, `clear`,
  *   `interferes`, `touching`, `turns`, `slides`, `moves`, `pushes`, `wall`,
  *   `standsOn`, `bodies`, `watertight`, `sameInEvery`; the rest qualify it.
  *   Held to 0.01 mm.
+ * - `clear`, `clearOf`, `moves` and `sameInEvery` take a group too.
  * - evaluate_part reports a failure; export_part and save_project refuse
  *   without `allow_failing: "<reason>"`.
  *
@@ -283,8 +301,25 @@ const LAW_TOLERANCE = 0.005;
 /** The most straight pieces one law becomes. */
 const LAW_PIECES = 1024;
 
+/** The names a check may use: the part's bodies, and what is under each name that stands for several of them. */
+export interface BodyNames {
+  bodies: string[];
+  several: Map<string, string[]>;
+}
+
+const quoted = (names: Iterable<string>) => list([...names].map((name) => `"${name}"`));
+
+/** Why `name` is not one body of the part, or `undefined` when it is; `reads` says what wanted one. */
+function notOneBody(name: string, names: BodyNames, reads: string): string | undefined {
+  if (names.bodies.includes(name)) return undefined;
+  const members = names.several.get(name);
+  if (members) return `${reads}, and "${name}" is a group; name one of ${quoted(members)}`;
+  return `names a body "${name}" the returned object does not have; its bodies are ${quoted(names.bodies)}${names.several.size ? `, in the groups ${quoted(names.several.keys())}` : ""}`;
+}
+
 /** The `mechanism` of a returned object, validated and sampled, or `undefined` when there is none. */
-function mechanismOf(root: Record<string, unknown>, bodies: string[]): GraphMechanism | undefined {
+function mechanismOf(root: Record<string, unknown>, names: BodyNames): GraphMechanism | undefined {
+  const { bodies } = names;
   if (!("mechanism" in root)) return undefined;
   const declared = root.mechanism;
   const form = 'mechanism: { lever: { turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] } } }';
@@ -304,9 +339,8 @@ function mechanismOf(root: Record<string, unknown>, bodies: string[]): GraphMech
       continue;
     }
     if (DRIVE_SYNONYMS.includes(normalize(key))) throw new Error(`mechanism has no key "${key}"; the drive's range is drive: ${render(value)}`);
-    if (!bodies.includes(key)) {
-      throw new Error(`mechanism names a body "${key}" the returned object does not have; its bodies are ${list(bodies.map((n) => `"${n}"`))}`);
-    }
+    const wrong = notOneBody(key, names, 'moves one body by each key, the rest of a group riding on it as { on: "<that body>" }');
+    if (wrong) throw new Error(`mechanism ${wrong}`);
     const joint = motionsThroughFrames(value, `mechanism.${key}`);
     read[key] = joint;
     joints.push(jointOf(key, joint, bodies));
@@ -587,7 +621,7 @@ function sameBodies(check: Record<string, unknown>): string[] {
  * `checks` less its `sameInEvery` ones, which no single build can judge: they
  * go to the host beside the graph, with the variants they compare.
  */
-function judgedInOneBuild(checks: Check[]): Check[] | undefined {
+function judgedInOneBuild(checks: Check[], names: BodyNames): Check[] | undefined {
   const across = checks.filter((check) => check.sameInEvery !== undefined);
   if (across.length === 0) return checks;
   if (!runState.declaredVariants) {
@@ -597,30 +631,27 @@ function judgedInOneBuild(checks: Check[]): Check[] | undefined {
     );
   }
   runState.declaredVariants.same_in_every = across.flatMap((check) =>
-    sameBodies(check as Record<string, unknown>).map((body) => ({ body, in_place: check.inPlace === true, ...(check.why !== undefined && { why: check.why }) })),
+    [...new Set(sameBodies(check as Record<string, unknown>).flatMap((name) => (names.bodies.includes(name) ? [name] : names.several.get(name) ?? [name])))].map((body) => ({ body, in_place: check.inPlace === true, ...(check.why !== undefined && { why: check.why }) })),
   );
   const rest = checks.filter((check) => check.sameInEvery === undefined);
   return rest.length ? rest : undefined;
 }
 
-/** Every body name a check refers to, for `build` to hold against the bodies returned. */
-function bodiesNamedBy(check: Record<string, unknown>): string[] {
-  const names: string[] = [];
-  for (const key of ["clear", "interferes", "touching"]) {
-    const pair = check[key];
-    if (Array.isArray(pair)) names.push(...(pair as string[]));
+const asList = (names: unknown): string[] => (Array.isArray(names) ? (names as string[]) : typeof names === "string" ? [names] : []);
+
+/** Why the names in a check are not the part's, or `undefined` when they are. A body wins over the `printedTogether` it is in. */
+function checkNamesError(check: Record<string, unknown>, index: number, names: BodyNames): string | undefined {
+  const single: [string, string[]][] = [
+    ...["interferes", "touching", "pushes", "catches"].map((key): [string, string[]] => [`${key} reads one body against another`, asList(check[key])]),
+    ...["turns", "slides"].map((key): [string, string[]] => [`${key} moves one body`, isObject(check[key]) ? asList(check[key].body) : []]),
+  ];
+  for (const [reads, named] of single) {
+    const wrong = named.map((name) => notOneBody(name, names, reads)).find((why) => why !== undefined);
+    if (wrong) return `check ${index + 1} ${wrong}`;
   }
-  for (const key of ["turns", "slides"]) {
-    const motion = check[key];
-    if (isObject(motion) && typeof motion.body === "string") names.push(motion.body);
-  }
-  if (typeof check.clearOf === "string") names.push(check.clearOf);
-  if (Array.isArray(check.clearOf)) names.push(...(check.clearOf as string[]));
-  if (typeof check.catches === "string") names.push(check.catches);
-  if (Array.isArray(check.pushes)) names.push(...(check.pushes as string[]));
-  if (Array.isArray(check.moves)) names.push(...(check.moves as string[]));
-  names.push(...sameBodies(check));
-  return names;
+  const many = [...asList(check.clear), ...asList(check.clearOf), ...(check.moves === "all" ? [] : asList(check.moves)), ...sameBodies(check)];
+  const unknown = many.find((name) => !names.bodies.includes(name) && !names.several.has(name));
+  return unknown === undefined ? undefined : `check ${index + 1} ${notOneBody(unknown, names, "")}`;
 }
 
-export { bodiesNamedBy, checkShapeError, judgedInOneBuild, mechanismOf };
+export { checkNamesError, checkShapeError, judgedInOneBuild, mechanismOf };

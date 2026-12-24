@@ -49,6 +49,9 @@ pub fn body_doc(doc: &Doc, body: &str) -> Result<Doc, String> {
         ));
     };
     let Some(found) = bodies.iter().find(|b| b.name == body) else {
+        if let Some(under) = doc.names().under(body) {
+            return Err(format!("{body:?} is a group, and this takes one body: one of {}, or leave `body` out", under.join(", ")));
+        }
         let names: Vec<_> = bodies.iter().filter(|b| !b.reference).map(|b| format!("{:?}", b.name)).collect();
         return Err(format!(
             "no body called {body:?}; the part's bodies are {}",
@@ -3498,6 +3501,8 @@ pub(crate) mod tests {
                 measured_mm2: None,
                 measured: None,
                 mismatch: None,
+                between: None,
+                also_failing: None,
                 at: None,
                 surface_of: None,
                 opposite_surface_of: None,

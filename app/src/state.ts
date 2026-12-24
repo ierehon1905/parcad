@@ -112,7 +112,7 @@ export interface EvaluationSnapshot {
   checks?: {
     verdict: "passed" | "failed";
     passed: number;
-    failed?: { check: string; mismatch?: string; measured_mm?: number; measured_mm3?: number; why?: string }[];
+    failed?: { check: string; mismatch?: string; measured_mm?: number; measured_mm3?: number; between?: [string, string]; also_failing?: string; why?: string }[];
     /** Every `turns` and `slides` check, swept: what a viewer needs to show the motion. */
     motions?: MotionReport[];
     /** Every `moves` and `pushes` check, swept over the whole mechanism: where it is worst. */
@@ -225,6 +225,8 @@ export interface EvaluationSnapshot {
     kind: "solid" | "surface";
     /** A `.reference()` body: drawn and measured against the part, not part of it. */
     reference?: boolean;
+    /** The groups the script returned it in, outermost first; what a `printedTogether` prints as is one. */
+    group?: string[];
     volume_mm3?: number;
     faces: number;
     watertight?: boolean;
@@ -747,6 +749,9 @@ export const measuring = signal<readonly Pending[]>([]);
 
 /** Bodies the person hid from the view, by name, in the part on screen. */
 export const hiddenBodies = signal<ReadonlySet<string>>(new Set());
+
+/** The tree's unfolded groups, each by its part and its path in it, so a part come back to is as it was left. */
+export const unfoldedGroups = signal<ReadonlySet<string>>(new Set());
 
 /** Bodies drawn solid while every other one is faint: whatever the pointer is on in the tree or the problems. */
 export const focusedBodies = signal<readonly string[]>([]);

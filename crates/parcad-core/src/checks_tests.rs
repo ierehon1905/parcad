@@ -4,6 +4,10 @@ fn read(json: serde_json::Value) -> Check {
     serde_json::from_value(json).unwrap()
 }
 
+fn named<'a>(bodies: &[&'a str]) -> Names<'a> {
+    Names { bodies: bodies.to_vec(), several: Vec::new() }
+}
+
 #[test]
 fn a_check_reads_one_head_key() {
     let check = read(serde_json::json!({ "clear": ["top", "stacks"], "atLeast": 0.2, "why": "coins" }));
@@ -31,14 +35,14 @@ fn an_unknown_key_is_refused_by_serde_and_its_synonym_is_known() {
 fn a_depth_and_a_contact_belong_to_the_kinds_that_measure_them() {
     let bodies = ["coin", "arm"];
     let catch = read(serde_json::json!({ "interferes": ["coin", "arm"], "deeperThan": 0.3 }));
-    catch.validate(1, &bodies, &[], None).unwrap();
+    catch.validate(1, &named(&bodies), &[], None).unwrap();
     assert_eq!(catch.sentence(), "interferes coin↔arm deeperThan 0.3");
     let seat = read(serde_json::json!({ "touching": ["coin", "arm"], "contactAtLeast": 20 }));
-    seat.validate(1, &bodies, &[], None).unwrap();
+    seat.validate(1, &named(&bodies), &[], None).unwrap();
     let wrong = read(serde_json::json!({ "clear": ["coin", "arm"], "deeperThan": 0.3 }));
-    assert!(wrong.validate(1, &bodies, &[], None).unwrap_err().contains("only interferes and a motion with catches read"));
+    assert!(wrong.validate(1, &named(&bodies), &[], None).unwrap_err().contains("only interferes and a motion with catches read"));
     let also = read(serde_json::json!({ "interferes": ["coin", "arm"], "contactAtLeast": 1 }));
-    assert!(also.validate(1, &bodies, &[], None).unwrap_err().contains("only touching reads"));
+    assert!(also.validate(1, &named(&bodies), &[], None).unwrap_err().contains("only touching reads"));
     assert_eq!(meant("depth"), Some("deeperThan"));
     assert_eq!(meant("contact_mm2"), Some("contactAtLeast"));
 }
@@ -47,43 +51,43 @@ fn a_depth_and_a_contact_belong_to_the_kinds_that_measure_them() {
 fn a_gap_beside_a_contact_belongs_to_touching() {
     let bodies = ["lid", "base"];
     let seated = read(serde_json::json!({ "touching": ["lid", "base"], "gapAtLeast": 0.2, "gapAtMost": 0.5 }));
-    seated.validate(1, &bodies, &[], None).unwrap();
+    seated.validate(1, &named(&bodies), &[], None).unwrap();
     assert_eq!(seated.sentence(), "touching lid↔base gapAtLeast 0.2 gapAtMost 0.5");
     let apart = read(serde_json::json!({ "clear": ["lid", "base"], "gapAtMost": 0.5 }));
-    assert!(apart.validate(1, &bodies, &[], None).unwrap_err().contains("only touching reads: the gap beside a contact"));
+    assert!(apart.validate(1, &named(&bodies), &[], None).unwrap_err().contains("only touching reads: the gap beside a contact"));
     let crossed = read(serde_json::json!({ "touching": ["lid", "base"], "gapAtLeast": 0.5, "gapAtMost": 0.2 }));
-    assert!(crossed.validate(1, &bodies, &[], None).unwrap_err().contains("gapAtLeast 0.5 is above gapAtMost 0.2"));
+    assert!(crossed.validate(1, &named(&bodies), &[], None).unwrap_err().contains("gapAtLeast 0.5 is above gapAtMost 0.2"));
 }
 
 #[test]
 fn a_request_reads_as_size_holes_and_a_feature() {
     let size = read(serde_json::json!({ "size": { "is": [80, 50, 6] } }));
-    size.validate(1, &[], &[], None).unwrap();
+    size.validate(1, &Names::default(), &[], None).unwrap();
     assert_eq!(size.sentence(), "size is 80×50×6");
     let both = read(serde_json::json!({ "size": { "is": [80, 50, 6], "max": [100, 60, 10] } }));
     assert_eq!(both.sentence(), "size is 80×50×6 max 100×60×10");
     let neither = read(serde_json::json!({ "size": {} }));
-    assert!(neither.validate(1, &[], &[], None).unwrap_err().contains("size: { is: [80, 50, 6] }"));
+    assert!(neither.validate(1, &Names::default(), &[], None).unwrap_err().contains("size: { is: [80, 50, 6] }"));
 
     let holes = read(serde_json::json!({ "holes": { "diameter": 6, "through": true, "at": [[-30, -15], [30, 15]] } }));
-    holes.validate(1, &[], &[], None).unwrap();
+    holes.validate(1, &Names::default(), &[], None).unwrap();
     assert_eq!(holes.kind(), Ok(CheckKind::Holes));
     assert_eq!(holes.sentence(), "holes Ø6 ×2 through along z at (-30, -15) (30, 15)");
     let counted = read(serde_json::json!({ "holes": { "diameter": 3.4, "count": 4, "axis": "x" } }));
     assert_eq!(counted.sentence(), "holes Ø3.4 ×4 along x");
     let disagree = read(serde_json::json!({ "holes": { "diameter": 6, "count": 4, "at": [[0, 0]] } }));
-    assert!(disagree.validate(1, &[], &[], None).unwrap_err().contains("count is 4 but at lists 1 places"));
+    assert!(disagree.validate(1, &Names::default(), &[], None).unwrap_err().contains("count is 4 but at lists 1 places"));
     let radius = serde_json::from_value::<Check>(serde_json::json!({ "holes": { "radius": 3 } })).unwrap_err();
     assert!(radius.to_string().contains("unknown field `radius`"), "{radius}");
     assert_eq!(meant("hole"), Some("holes"));
 
     let notch = read(serde_json::json!({ "feature": { "tag": "notch", "size": [10, 8, 6], "center": [0, 21, 0] } }));
-    notch.validate(1, &[], &["notch"], None).unwrap();
+    notch.validate(1, &Names::default(), &["notch"], None).unwrap();
     assert_eq!(notch.sentence(), "feature notch size 10×8×6 center (0, 21, 0)");
-    let untagged = notch.validate(1, &[], &["plate"], None).unwrap_err();
+    let untagged = notch.validate(1, &Names::default(), &["plate"], None).unwrap_err();
     assert!(untagged.contains("names a tag \"notch\" nothing in the part writes"), "{untagged}");
     let empty = read(serde_json::json!({ "feature": { "tag": "notch" } }));
-    assert!(empty.validate(1, &[], &["notch"], None).unwrap_err().contains("its size: [x, y, z], its center"));
+    assert!(empty.validate(1, &Names::default(), &["notch"], None).unwrap_err().contains("its size: [x, y, z], its center"));
 }
 
 #[test]
@@ -93,30 +97,30 @@ fn a_motion_names_its_body_its_axis_and_what_it_moves_against() {
         "turns": { "body": "lid", "about": "x", "at": [0, -28, 16.2], "degrees": [0, -170] },
         "clearOf": ["base", "object"], "atLeast": 0.3
     }));
-    fold.validate(1, &bodies, &[], None).unwrap();
+    fold.validate(1, &named(&bodies), &[], None).unwrap();
     assert_eq!(fold.kind(), Ok(CheckKind::Turns));
     assert_eq!(fold.sentence(), "turns lid about x at (0, -28, 16.2) 0° to -170° clearOf base,object atLeast 0.3");
-    assert_eq!(fold.against(&bodies), vec!["base", "object"]);
+    assert_eq!(fold.against(&named(&bodies)), vec!["base", "object"]);
     assert_eq!(fold.turns.as_ref().unwrap().about.as_ref().unwrap().unit().unwrap(), [1.0, 0.0, 0.0]);
 
     let latch = read(serde_json::json!({
         "turns": { "body": "lid", "about": "-x", "at": [0, -28, 16.2], "degrees": [-170, -180] },
         "catches": "base", "deeperThan": 0.2
     }));
-    latch.validate(2, &bodies, &[], None).unwrap();
+    latch.validate(2, &named(&bodies), &[], None).unwrap();
     assert_eq!(latch.sentence(), "turns lid about -x at (0, -28, 16.2) -170° to -180° catches base deeperThan 0.2");
-    assert_eq!(latch.against(&bodies), vec!["base"]);
+    assert_eq!(latch.against(&named(&bodies)), vec!["base"]);
     assert_eq!(latch.turns.as_ref().unwrap().about.as_ref().unwrap().unit().unwrap(), [-1.0, 0.0, 0.0]);
 
     let drawer = read(serde_json::json!({ "slides": { "body": "lid", "along": [0, 2, 0], "mm": [0, 60] }, "clearOf": "base" }));
-    drawer.validate(3, &bodies, &[], None).unwrap();
+    drawer.validate(3, &named(&bodies), &[], None).unwrap();
     assert_eq!(drawer.kind(), Ok(CheckKind::Slides));
     assert_eq!(drawer.sentence(), "slides lid along (0, 2, 0) 0 mm to 60 mm clearOf base");
     assert_eq!(drawer.slides.as_ref().unwrap().along.as_ref().unwrap().unit().unwrap(), [0.0, 1.0, 0.0]);
 
     let unnamed = read(serde_json::json!({ "slides": { "body": "lid", "along": "y", "mm": [0, 60] }, "atLeast": 0.5 }));
-    unnamed.validate(4, &bodies, &[], None).unwrap();
-    assert_eq!(unnamed.against(&bodies), vec!["base", "object"]);
+    unnamed.validate(4, &named(&bodies), &[], None).unwrap();
+    assert_eq!(unnamed.against(&named(&bodies)), vec!["base", "object"]);
     assert_eq!(unnamed.sentence(), "slides lid along y 0 mm to 60 mm atLeast 0.5");
 
     // Symbolic frame-backed turns and slides checks validate cleanly.
@@ -124,17 +128,17 @@ fn a_motion_names_its_body_its_axis_and_what_it_moves_against() {
         "turns": { "body": "lid", "frame": { "kind": "of_face", "shape": 0, "selector": { "facing": "+x" } }, "degrees": [0, 90] },
         "clearOf": ["base"], "atLeast": 0.2
     }));
-    sym_turn.validate(1, &bodies, &[], None).unwrap();
+    sym_turn.validate(1, &named(&bodies), &[], None).unwrap();
     assert!(sym_turn.sentence().contains("turns lid about frame 0° to 90°"));
 
     let sym_slide = read(serde_json::json!({
         "slides": { "body": "lid", "frame": { "kind": "anchor", "shape": 0, "name": "rail" }, "mm": [0, 40] },
         "clearOf": ["base"]
     }));
-    sym_slide.validate(1, &bodies, &[], None).unwrap();
+    sym_slide.validate(1, &named(&bodies), &[], None).unwrap();
     assert!(sym_slide.sentence().contains("slides lid along frame 0 mm to 40 mm"));
 
-    let err = |json: serde_json::Value| read(json).validate(5, &bodies, &[], None).unwrap_err();
+    let err = |json: serde_json::Value| read(json).validate(5, &named(&bodies), &[], None).unwrap_err();
     let turn = |extra: serde_json::Value| {
         let mut check = serde_json::json!({ "turns": { "body": "lid", "about": "x", "at": [0, -28, 16.2], "degrees": [0, -170] } });
         for (k, v) in extra.as_object().unwrap() {
@@ -157,11 +161,11 @@ fn a_motion_names_its_body_its_axis_and_what_it_moves_against() {
     let diagonal = err(serde_json::json!({ "turns": { "body": "lid", "about": "xy", "at": [0, 0, 0], "degrees": [0, 90] } }));
     assert!(diagonal.contains("\"xy\" is not an axis"), "{diagonal}");
     let missing = err(serde_json::json!({ "turns": { "body": "pin", "about": "x", "at": [0, 0, 0], "degrees": [0, 90] } }));
-    assert!(missing.contains("moves a body \"pin\" the part does not return"), "{missing}");
+    assert!(missing.contains("names a body \"pin\" the part does not return"), "{missing}");
     let alone = read(serde_json::json!({ "turns": { "body": "lid", "about": "x", "at": [0, 0, 0], "degrees": [0, 90] } }));
-    assert!(alone.validate(1, &[], &[], None).unwrap_err().contains("the part returns one shape"));
+    assert!(alone.validate(1, &Names::default(), &[], None).unwrap_err().contains("the part returns one shape"));
     let only = read(serde_json::json!({ "turns": { "body": "lid", "about": "x", "at": [0, 0, 0], "degrees": [0, 90] } }));
-    assert!(only.validate(1, &["lid"], &[], None).unwrap_err().contains("no body to read \"lid\" against"));
+    assert!(only.validate(1, &named(&["lid"]), &[], None).unwrap_err().contains("no body to read \"lid\" against"));
     let stray = err(serde_json::json!({ "clear": ["base", "lid"], "clearOf": ["object"] }));
     assert!(stray.contains("has clearOf, which only turns and slides read"), "{stray}");
     assert_eq!(meant("rotates"), Some("turns"));
@@ -175,22 +179,22 @@ fn a_motion_names_its_body_its_axis_and_what_it_moves_against() {
 fn validation_names_the_body_and_the_tag_it_cannot_find() {
     let bodies = ["top", "stacks"];
     let check = read(serde_json::json!({ "clear": ["top", "stack"] }));
-    let err = check.validate(1, &bodies, &[], None).unwrap_err();
+    let err = check.validate(1, &named(&bodies), &[], None).unwrap_err();
     assert_eq!(
         err,
         "check 1 (clear top↔stack) names a body \"stack\" the part does not return; its bodies are \"top\", \"stacks\""
     );
     let wall = read(serde_json::json!({ "wall": { "min": 1 }, "on": ["cups"] }));
-    let err = wall.validate(2, &bodies, &["lip"], None).unwrap_err();
+    let err = wall.validate(2, &named(&bodies), &["lip"], None).unwrap_err();
     assert!(err.starts_with("check 2 (wall min 1 on cups) scopes the wall to a tag \"cups\" nothing in the part writes; its tags are \"lip\""), "{err}");
     let feather = read(serde_json::json!({ "wall": { "min": 1 }, "ignore": ["feather"] }));
-    feather.validate(3, &bodies, &[], None).unwrap();
+    feather.validate(3, &named(&bodies), &[], None).unwrap();
     let one = read(serde_json::json!({ "clear": ["top", "stacks"] }));
-    assert!(one.validate(1, &[], &[], None).unwrap_err().contains("the part returns one shape"));
+    assert!(one.validate(1, &Names::default(), &[], None).unwrap_err().contains("the part returns one shape"));
     let least = read(serde_json::json!({ "touching": ["top", "stacks"], "atLeast": 1 }));
-    assert!(least.validate(1, &bodies, &[], None).unwrap_err().contains("only clear, interferes, moves and a motion with clearOf read"));
+    assert!(least.validate(1, &named(&bodies), &[], None).unwrap_err().contains("only clear, interferes, moves and a motion with clearOf read"));
     let open = read(serde_json::json!({ "watertight": false }));
-    assert!(open.validate(1, &[], &[], None).unwrap_err().contains("watertight: true is the only value"));
+    assert!(open.validate(1, &Names::default(), &[], None).unwrap_err().contains("watertight: true is the only value"));
 }
 
 #[test]
@@ -206,26 +210,26 @@ fn a_mechanism_check_reads_its_pairs_and_refuses_what_it_cannot_prove() {
     .resolve()
     .unwrap();
     let all = read(serde_json::json!({ "moves": "all", "atLeast": 0.3 }));
-    all.validate(1, &bodies, &[], Some(&linkage)).unwrap();
+    all.validate(1, &named(&bodies), &[], Some(&linkage)).unwrap();
     assert_eq!(all.kind(), Ok(CheckKind::Moves));
     assert_eq!(all.sentence(), "moves all atLeast 0.3");
     let push = read(serde_json::json!({ "pushes": ["lever", "pusher"], "within": 0.15 }));
-    push.validate(2, &bodies, &[], Some(&linkage)).unwrap();
+    push.validate(2, &named(&bodies), &[], Some(&linkage)).unwrap();
     assert_eq!(push.kind(), Ok(CheckKind::Pushes));
     assert_eq!(push.sentence(), "pushes lever↔pusher within 0.15");
     let checks = [all.clone(), push.clone()];
-    let pairs = all.moving_pairs(&linkage, &bodies, &checks);
+    let pairs = all.moving_pairs(&linkage, &named(&bodies), &checks);
     assert!(!pairs.contains(&["lever", "pusher"]), "a pushed pair is meant to touch");
     assert!(!pairs.contains(&["lift", "glasses"]), "riding together");
     assert!(pairs.contains(&["box", "lever"]) && pairs.contains(&["pusher", "glasses"]));
     assert_eq!(pairs.len(), 8);
     let some = read(serde_json::json!({ "moves": ["glasses"], "atLeast": 0.3 }));
-    some.validate(3, &bodies, &[], Some(&linkage)).unwrap();
+    some.validate(3, &named(&bodies), &[], Some(&linkage)).unwrap();
     assert_eq!(some.sentence(), "moves glasses atLeast 0.3");
-    assert_eq!(some.moving_pairs(&linkage, &bodies, &checks), [["box", "glasses"], ["lever", "glasses"], ["pusher", "glasses"]]);
+    assert_eq!(some.moving_pairs(&linkage, &named(&bodies), &checks), [["box", "glasses"], ["lever", "glasses"], ["pusher", "glasses"]]);
 
-    let err = |json: serde_json::Value| read(json).validate(4, &bodies, &[], Some(&linkage)).unwrap_err();
-    assert!(all.validate(1, &bodies, &[], None).unwrap_err().contains("declares none"));
+    let err = |json: serde_json::Value| read(json).validate(4, &named(&bodies), &[], Some(&linkage)).unwrap_err();
+    assert!(all.validate(1, &named(&bodies), &[], None).unwrap_err().contains("declares none"));
     assert!(err(serde_json::json!({ "moves": "lever" })).contains("write moves: [\"lever\"]"));
     assert!(err(serde_json::json!({ "moves": [] })).contains("names no body"));
     assert!(err(serde_json::json!({ "moves": ["pin"] })).contains("names a body \"pin\""));
@@ -241,4 +245,52 @@ fn a_mechanism_check_reads_its_pairs_and_refuses_what_it_cannot_prove() {
     assert_eq!(meant("drives"), Some("pushes"));
     assert_eq!(meant("contacts"), Some("pushes"));
     assert_eq!(meant("tolerance"), Some("within"));
+}
+
+/// `return { cable, wires: { red, black }, face: { ring, dial: { hand } } }`.
+fn grouped() -> Names<'static> {
+    Names {
+        bodies: vec!["cable", "red", "black", "ring", "hand"],
+        several: vec![("wires", vec!["red", "black"]), ("face", vec!["ring", "hand"]), ("dial", vec!["hand"])],
+    }
+}
+
+#[test]
+fn a_group_stands_for_every_body_in_it() {
+    let names = grouped();
+    let clear = read(serde_json::json!({ "clear": ["cable", "wires"], "atLeast": 2 }));
+    clear.validate(1, &names, &[], None).unwrap();
+    assert_eq!(clear.sentence(), "clear cable↔wires atLeast 2", "said as written");
+    assert_eq!(clear.pairs(&names), [["cable", "red"], ["cable", "black"]]);
+    let two = read(serde_json::json!({ "clear": ["wires", "face"] }));
+    assert_eq!(two.pairs(&names).len(), 4);
+    // Something in a group against the group is that against the rest, whichever is written first.
+    for pair in [["ring", "face"], ["face", "ring"], ["dial", "face"]] {
+        let read = read(serde_json::json!({ "clear": pair })).pairs(&names);
+        assert!(read.len() == 1 && read[0].contains(&"ring".to_string()) && read[0].contains(&"hand".to_string()), "{read:?}");
+    }
+    let turn = |clear_of: serde_json::Value| {
+        read(serde_json::json!({ "turns": { "body": "ring", "about": "z", "at": [0, 0, 0], "degrees": [0, 90] }, "clearOf": clear_of }))
+    };
+    assert_eq!(turn(serde_json::json!(["wires", "red", "face"])).against(&names), ["red", "black", "hand"], "each once, and never itself");
+    turn(serde_json::json!(["face"])).validate(1, &names, &[], None).unwrap();
+    assert!(turn(serde_json::json!(["ring"])).validate(1, &names, &[], None).unwrap_err().contains("against itself"));
+}
+
+#[test]
+fn a_group_is_refused_where_one_body_is_read() {
+    let names = grouped();
+    for check in [
+        serde_json::json!({ "touching": ["cable", "wires"] }),
+        serde_json::json!({ "interferes": ["wires", "cable"] }),
+        serde_json::json!({ "slides": { "body": "wires", "along": "z", "mm": [0, 5] }, "clearOf": ["cable"] }),
+        serde_json::json!({ "slides": { "body": "cable", "along": "z", "mm": [0, 5] }, "catches": "wires", "deeperThan": 1 }),
+    ] {
+        let why = read(check.clone()).validate(1, &names, &[], None).unwrap_err();
+        assert!(why.contains("reads one body, and \"wires\" is a group; name one of \"red\", \"black\""), "{check}: {why}");
+    }
+    let why = read(serde_json::json!({ "clear": ["cable", "wire"] })).validate(1, &names, &[], None).unwrap_err();
+    assert!(why.contains("does not return; its bodies are \"cable\"") && why.contains("in the groups \"wires\", \"face\", \"dial\""), "{why}");
+    let same = read(serde_json::json!({ "clear": ["dial", "hand"] }));
+    assert!(same.validate(1, &names, &[], None).unwrap_err().contains("are the same bodies"));
 }

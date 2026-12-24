@@ -8,7 +8,7 @@
 //! taken: what the author asked and what the kernel found, in one place.
 
 use crate::{round_mm, round_point, BodyFit, EvaluationSnapshot};
-use parcad_core::checks::{dimensions, Check, CheckKind, Motion as CheckMotion, MATCH_MM};
+use parcad_core::checks::{dimensions, Check, CheckKind, Motion as CheckMotion, Names, MATCH_MM};
 use parcad_core::graph::Doc;
 use parcad_core::mechanism::{JointKind, Linkage};
 use parcad_core::view::Axis;
@@ -235,6 +235,13 @@ pub struct FailedCheck {
     /// what differs from it, in words: `2 Ø6 holes along z, not 4`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mismatch: Option<String>,
+    /// For a check on a group: the pair the numbers are about, the worst of
+    /// those it stands for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub between: Option<[String; 2]>,
+    /// For a check on a group: how many of its other pairs fail too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also_failing: Option<String>,
     /// What was measured, for a check about a distance: the clearance found,
     /// the thinnest wall, in mm.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -271,6 +278,8 @@ impl FailedCheck {
             measured_mm2: None,
             measured: None,
             mismatch: None,
+            between: None,
+            also_failing: None,
             at: None,
             surface_of: None,
             opposite_surface_of: None,
@@ -293,6 +302,9 @@ impl FailedCheck {
         } else {
             "not measurable on this build".to_string()
         };
+        let between = self.between.as_ref().map(|[a, b]| format!(" between {a} and {b}")).unwrap_or_default();
+        let also = self.also_failing.as_ref().map(|also| format!(", and {also} fail")).unwrap_or_default();
+        let measured = format!("{measured}{between}{also}");
         match &self.why {
             Some(why) => format!("{} {measured} ({why})", self.check),
             None => format!("{} {measured}", self.check),
@@ -339,14 +351,14 @@ impl Judged {
 /// the snapshot does not carry.
 pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Result<Judged, String> {
     let Measures { wall, holes, moving } = measure;
-    let body_names: Vec<&str> = doc.bodies().map(|bodies| bodies.iter().map(|b| b.name.as_str()).collect()).unwrap_or_default();
-    let specs: Vec<MotionSpec> = doc.checks.iter().filter_map(|check| motion_spec(check, &body_names)).collect();
+    let names = doc.names();
+    let specs: Vec<MotionSpec> = doc.checks.iter().filter_map(|check| motion_spec(check, &names)).collect();
     let linkage = match (&doc.mechanism, doc.checks.iter().any(|c| c.moves.is_some() || c.pushes.is_some())) {
         (Some(declared), true) => Some(declared.resolve()?),
         _ => None,
     };
     let mechanism_spec = linkage.as_ref().map(|linkage| {
-        let checks = doc.checks.iter().filter_map(|check| mechanism_check(check, linkage, &body_names, &doc.checks)).collect();
+        let checks = doc.checks.iter().filter_map(|check| mechanism_check(check, linkage, &names, &doc.checks)).collect();
         MechanismSpec { linkage: linkage.clone(), checks }
     });
     let (motions, mechanism) = if specs.is_empty() && mechanism_spec.is_none() {
@@ -366,7 +378,7 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
     for check in &doc.checks {
         let kind = check.kind().map_err(|why| format!("check {}: {why}", check.sentence()))?;
         let failure = match kind {
-            CheckKind::Clear | CheckKind::Interferes | CheckKind::Touching => judge_pair(check, kind, snapshot),
+            CheckKind::Clear | CheckKind::Interferes | CheckKind::Touching => judge_pairs(check, kind, &names, snapshot),
             CheckKind::Turns | CheckKind::Slides => {
                 let measured = measured_motions
                     .next()
@@ -431,9 +443,9 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
 /// What the kernel is asked to sweep for a mechanism check: the pairs a
 /// `moves` check reads once the pushed pairs are out, or the pair `pushes`
 /// names, each with its limit. `None` for every other kind of check.
-fn mechanism_check(check: &Check, linkage: &Linkage, bodies: &[&str], checks: &[Check]) -> Option<MechanismCheck> {
+fn mechanism_check(check: &Check, linkage: &Linkage, names: &Names, checks: &[Check]) -> Option<MechanismCheck> {
     if check.moves.is_some() {
-        let pairs = check.moving_pairs(linkage, bodies, checks).into_iter().map(|[a, b]| [a.to_owned(), b.to_owned()]).collect();
+        let pairs = check.moving_pairs(linkage, names, checks).into_iter().map(|[a, b]| [a.to_owned(), b.to_owned()]).collect();
         return Some(MechanismCheck::Moves { pairs, at_least_mm: check.at_least.unwrap_or(0.0) });
     }
     let pair = check.pushes.clone()?;
@@ -540,7 +552,7 @@ fn judge_mechanism(check: &Check, linkage: &Linkage, measured: &MechanismMeasure
 /// What the kernel is asked to sweep for a motion check: the motion with
 /// its axis resolved to a unit vector, the bodies it is read against, and
 /// which reading. `None` for every other kind of check.
-fn motion_spec(check: &Check, bodies: &[&str]) -> Option<MotionSpec> {
+fn motion_spec(check: &Check, names: &Names) -> Option<MotionSpec> {
     let motion = check.motion()?;
     // Validated by the envelope before the build; an unreadable axis here
     // is a motion the kernel is not asked about, and the judge says so.
@@ -562,7 +574,7 @@ fn motion_spec(check: &Check, bodies: &[&str]) -> Option<MotionSpec> {
         body: motion.body().to_owned(),
         motion: path,
         frame,
-        against: check.against(bodies).into_iter().map(str::to_owned).collect(),
+        against: check.against(names).into_iter().map(str::to_owned).collect(),
         reading,
     })
 }
@@ -798,8 +810,32 @@ fn judge_feature(check: &Check, snapshot: &EvaluationSnapshot) -> Option<FailedC
     })
 }
 
-fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> Option<FailedCheck> {
-    let [a, b] = check.pair().expect("a pair check names a pair");
+/// A check on a pair, or for a group on every pair it stands for: one failure,
+/// the worst pair's, naming it and how many others fail beside it.
+fn judge_pairs(check: &Check, kind: CheckKind, names: &Names, snapshot: &EvaluationSnapshot) -> Option<FailedCheck> {
+    let pairs = check.pairs(names);
+    if let [pair] = pairs.as_slice() {
+        let named = check.pair() == Some(pair);
+        return judge_pair(check, kind, pair, snapshot).map(|mut f| {
+            f.between = (!named).then(|| pair.clone());
+            f
+        });
+    }
+    // Clearest last: the deepest overlap, then a touch, then the least gap.
+    let badness = |f: &FailedCheck| f.measured_mm3.unwrap_or(0.0) - f.measured_mm.unwrap_or(0.0);
+    let failed: Vec<([String; 2], FailedCheck)> =
+        pairs.iter().filter_map(|pair| judge_pair(check, kind, pair, snapshot).map(|f| (pair.clone(), f))).collect();
+    let more = failed.len().saturating_sub(1);
+    let of = pairs.len();
+    let (pair, mut worst) = failed.into_iter().max_by(|(_, a), (_, b)| badness(a).total_cmp(&badness(b)))?;
+    if more > 0 {
+        worst.also_failing = Some(format!("{more} more of the {of} pairs"));
+    }
+    worst.between = Some(pair);
+    Some(worst)
+}
+
+fn judge_pair(check: &Check, kind: CheckKind, [a, b]: &[String; 2], snapshot: &EvaluationSnapshot) -> Option<FailedCheck> {
     let fit: Option<&BodyFit> = snapshot
         .between_bodies
         .iter()

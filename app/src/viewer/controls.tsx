@@ -12,6 +12,7 @@ import { computed, effect, signal, useSignal } from "@preact/signals";
 import { render } from "preact";
 import { useRef } from "preact/hooks";
 
+import { treeOf, type Grouped, type GroupNode, type TreeRow } from "../body-tree";
 import { holdTouches } from "../hold-touches";
 import { bodyPoses, drawnDrive, valueAt, type Mechanism, type Move } from "../motion";
 import { Icon, type IconName } from "../ui/icons";
@@ -30,8 +31,7 @@ import { count } from "./tally";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
 
-export interface ShownBody {
-  name: string;
+export interface ShownBody extends Grouped {
   reference: boolean;
 }
 
@@ -322,10 +322,8 @@ function FloatingBodies() {
   return (
     <Glass variant="hud" layout="pointer-events-auto flex min-h-0 w-40 flex-col py-1.5 px-1">
       <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">Bodies</h3>
-      <div class="flex min-h-0 flex-col overflow-y-auto">
-        {bodies.value.map((body) => (
-          <BodyChip key={body.name} body={body} />
-        ))}
+      <div class="min-h-0 overflow-y-auto">
+        <BodyRows rows={treeOf(bodies.value)} layout="column" />
       </div>
     </Glass>
   );
@@ -395,13 +393,7 @@ function Panel() {
   if (printing.value || (!many && mechanisms.value.length === 0)) return null;
   return (
     <div class="flex flex-col gap-1 border-t border-line bg-panel px-2 py-1.5">
-      {many && (
-        <div class="flex flex-wrap gap-x-1">
-          {bodies.value.map((body) => (
-            <BodyChip key={body.name} body={body} />
-          ))}
-        </div>
-      )}
+      {many && <BodyRows rows={treeOf(bodies.value)} layout="strip" />}
       {mechanisms.value.map((mechanism, i) => (
         <MotionRow key={i} mechanism={mechanism} index={i} />
       ))}
@@ -418,22 +410,82 @@ const CHIP_COLOURS = {
   hidden: "text-ink-dim line-through decoration-ink-dim/60",
 };
 
+/** Show these bodies, or hide them. */
+function setShown(names: string[], shown: boolean) {
+  const next = new Set(hidden.value);
+  for (const name of names) {
+    if (shown) next.delete(name);
+    else next.add(name);
+  }
+  if (!shown) count("body_hidden");
+  hidden.value = next;
+}
+
+/** Down the side of the part, or across the strip under it. */
+type Layout = "column" | "strip";
+
+const hasGroup = (rows: TreeRow<ShownBody>[]) => rows.some((row) => "group" in row);
+
+/** Groups under the part stand in columns: wrapped as bodies are, their chevrons read as a path of links. */
+function rowsLayout(rows: TreeRow<ShownBody>[], layout: Layout): string {
+  if (layout === "column") return "flex flex-col";
+  return hasGroup(rows) ? "grid grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]" : "flex flex-wrap gap-x-1";
+}
+
+function BodyRows({ rows, layout, nested = false }: { rows: TreeRow<ShownBody>[]; layout: Layout; nested?: boolean }) {
+  const beside = hasGroup(rows);
+  return (
+    <div class={`${rowsLayout(rows, layout)} ${nested ? "col-span-full pl-9" : ""}`}>
+      {rows.map((row) =>
+        "group" in row ? (
+          <GroupChip key={row.group.path} group={row.group} layout={layout} />
+        ) : (
+          <BodyChip key={row.body.name} body={row.body} place={beside ? "ml-5" : ""} />
+        ),
+      )}
+    </div>
+  );
+}
+
+/** A group's name, which shows or hides every body in it, and a chevron for the bodies themselves. */
+function GroupChip({ group, layout }: { group: GroupNode<ShownBody>; layout: Layout }) {
+  const open = useSignal(false);
+  const names = group.bodies.map((body) => body.name);
+  const shown = names.filter((name) => !hidden.value.has(name)).length;
+  const tone = !shown ? "hidden" : group.bodies.every((body) => body.reference) ? "reference" : "shown";
+  return (
+    <>
+      <div class="flex min-w-0 items-center">
+        <button
+          type="button"
+          aria-expanded={open.value}
+          aria-label={open.value ? `Fold ${group.name}` : `Unfold ${group.name}`}
+          class="flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-ink-dim hover:bg-panel-2 hover:text-ink"
+          onClick={() => (open.value = !open.value)}
+        >
+          <Icon name="chevron" class={`size-3.5 transition-transform ${open.value ? "" : "-rotate-90"}`} />
+        </button>
+        <button type="button" aria-pressed={shown > 0} class={`${CHIP} flex-1 ${CHIP_COLOURS[tone]}`} onClick={() => setShown(names, !shown)}>
+          <Icon name={shown ? "eye" : "hidden"} class="size-3.5 shrink-0" />
+          <span class="truncate font-medium">{group.name}</span>
+          <span class="shrink-0 font-mono tabular-nums text-ink-dim">{shown && shown < names.length ? `${shown}/${names.length}` : names.length}</span>
+        </button>
+      </div>
+      {open.value && <BodyRows rows={group.rows} layout={layout} nested />}
+    </>
+  );
+}
+
 /** A body's name, which shows or hides it. */
-function BodyChip({ body }: { body: ShownBody }) {
+function BodyChip({ body, place }: { body: ShownBody; place: string }) {
   const shown = !hidden.value.has(body.name);
   const tone = !shown ? "hidden" : body.reference ? "reference" : "shown";
   return (
     <button
       type="button"
       aria-pressed={shown}
-      class={`${CHIP} ${CHIP_COLOURS[tone]}`}
-      onClick={() => {
-        const next = new Set(hidden.value);
-        if (shown) count("body_hidden");
-        if (shown) next.add(body.name);
-        else next.delete(body.name);
-        hidden.value = next;
-      }}
+      class={`${CHIP} ${place} ${CHIP_COLOURS[tone]}`}
+      onClick={() => setShown([body.name], !shown)}
     >
       <Icon name={shown ? "eye" : "hidden"} class="size-3.5 shrink-0" />
       <span class="truncate">{body.name}</span>

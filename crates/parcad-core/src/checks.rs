@@ -461,6 +461,71 @@ pub const SYNONYMS: [(&str, &str); 59] = [
     ("only", "on"),
 ];
 
+/// The names a check may use: the part's bodies, in order, and the names that
+/// stand for several of them — a group, or the object a `printedTogether`
+/// prints as.
+#[derive(Debug, Clone, Default)]
+pub struct Names<'a> {
+    pub bodies: Vec<&'a str>,
+    several: Vec<(&'a str, Vec<&'a str>)>,
+}
+
+impl<'a> Names<'a> {
+    pub fn of(declared: &'a [crate::graph::NamedBody]) -> Self {
+        let mut names = Self { bodies: declared.iter().map(|b| b.name.as_str()).collect(), several: Vec::new() };
+        for body in declared {
+            for over in body.group.iter().chain(&body.printed_together) {
+                match names.several.iter_mut().find(|(name, _)| name == over) {
+                    Some((_, under)) => under.push(&body.name),
+                    None => names.several.push((over, vec![&body.name])),
+                }
+            }
+        }
+        names
+    }
+
+    /// The names that stand for several bodies, each with those under it.
+    pub fn groups(&self) -> &[(&'a str, Vec<&'a str>)] {
+        &self.several
+    }
+
+    /// Whether `name` stands for several. A body wins over an object of its name, which `printedTogether` allows.
+    pub fn is_group(&self, name: &str) -> bool {
+        !self.bodies.contains(&name) && self.several.iter().any(|(group, _)| *group == name)
+    }
+
+    /// The bodies `name` stands for: itself, or those of a group. `None` for a name the part does not have.
+    pub fn under(&self, name: &str) -> Option<Vec<&'a str>> {
+        if let Some(body) = self.bodies.iter().find(|b| **b == name) {
+            return Some(vec![body]);
+        }
+        self.several.iter().find(|(group, _)| *group == name).map(|(_, under)| under.clone())
+    }
+
+    /// Refuse a name that is neither a body nor a group.
+    fn some(&self, name: &str) -> Result<(), String> {
+        if self.under(name).is_some() {
+            return Ok(());
+        }
+        let groups: Vec<&str> = self.several.iter().map(|(group, _)| *group).collect();
+        let in_groups = if groups.is_empty() { String::new() } else { format!(", in the groups {}", quoted(&groups)) };
+        Err(format!("names a body \"{name}\" the part does not return; its bodies are {}{in_groups}", quoted(&self.bodies)))
+    }
+
+    /// Refuse a name that is not one body.
+    fn one(&self, name: &str) -> Result<(), String> {
+        if self.is_group(name) {
+            let under = self.under(name).unwrap_or_default();
+            return Err(format!("reads one body, and \"{name}\" is a group; name one of {}", quoted(&under)));
+        }
+        self.some(name)
+    }
+}
+
+fn quoted(names: &[&str]) -> String {
+    names.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ")
+}
+
 impl Check {
     /// Which head key this check carries, or why it carries none or several.
     pub fn kind(&self) -> Result<CheckKind, String> {
@@ -513,31 +578,63 @@ impl Check {
     /// whose relative pose changes, involving a body it names when it names
     /// some, less every pair a `pushes` check in `checks` names. Empty for
     /// any other kind of check.
-    pub fn moving_pairs<'a>(&self, linkage: &Linkage, bodies: &[&'a str], checks: &[Check]) -> Vec<[&'a str; 2]> {
+    pub fn moving_pairs<'a>(&self, linkage: &Linkage, names: &Names<'a>, checks: &[Check]) -> Vec<[&'a str; 2]> {
         let Some(moves) = &self.moves else {
             return Vec::new();
         };
         let pushed: Vec<&[String; 2]> = checks.iter().filter_map(|c| c.pushes.as_ref()).collect();
+        let watched: Option<Vec<&str>> = moves.bodies().map(|named| named.iter().filter_map(|n| names.under(n)).flatten().collect());
         linkage
-            .moving_pairs(bodies)
+            .moving_pairs(&names.bodies)
             .into_iter()
-            .filter(|[a, b]| moves.bodies().is_none_or(|named| named.iter().any(|n| n == a || n == b)))
+            .filter(|[a, b]| watched.as_ref().is_none_or(|watched| watched.contains(a) || watched.contains(b)))
             .filter(|[a, b]| !pushed.iter().any(|[p, q]| (p == a && q == b) || (p == b && q == a)))
             .collect()
     }
 
-    /// The bodies a motion check reads the moving body against: `clearOf`
-    /// as written, every other body when it is absent, or the one it
-    /// `catches`. `bodies` are the part's, in order.
-    pub fn against<'a>(&'a self, bodies: &[&'a str]) -> Vec<&'a str> {
+    /// The bodies a motion check reads the moving body against: `clearOf`,
+    /// a group in it as the rest of that group, every other body when it is
+    /// absent, or the one it `catches`.
+    pub fn against<'a>(&'a self, names: &Names<'a>) -> Vec<&'a str> {
         if let Some(caught) = &self.catches {
             return vec![caught.as_str()];
         }
-        match (&self.clear_of, self.motion()) {
-            (Some(named), _) => named.iter().map(String::as_str).collect(),
-            (None, Some(motion)) => bodies.iter().copied().filter(|b| *b != motion.body()).collect(),
+        let moving = self.motion().map(|motion| motion.body().to_owned());
+        match (&self.clear_of, moving) {
+            (Some(named), moving) => {
+                let mut read: Vec<&str> = Vec::new();
+                for name in named {
+                    let of_a_group = names.is_group(name);
+                    let all = names.under(name).unwrap_or_else(|| vec![name.as_str()]);
+                    for body in all {
+                        let itself = of_a_group && moving.as_deref() == Some(body);
+                        if !itself && !read.contains(&body) {
+                            read.push(body);
+                        }
+                    }
+                }
+                read
+            }
+            (None, Some(moving)) => names.bodies.iter().copied().filter(|b| *b != moving).collect(),
             (None, None) => Vec::new(),
         }
+    }
+
+    /// The pairs of bodies a `clear`, `interferes` or `touching` check reads:
+    /// the two it names, or for a group each body of it against the other
+    /// side. A group and something inside it is that against the rest.
+    pub fn pairs(&self, names: &Names) -> Vec<[String; 2]> {
+        let Some([a, b]) = self.pair() else { return Vec::new() };
+        let side = |name: &String| -> Vec<String> {
+            names.under(name).map_or_else(|| vec![name.clone()], |all| all.into_iter().map(str::to_owned).collect())
+        };
+        let (mut left, mut right) = (side(a), side(b));
+        if left.len() > right.len() {
+            left.retain(|body| !right.contains(body));
+        } else {
+            right.retain(|body| !left.contains(body));
+        }
+        left.iter().flat_map(|a| right.iter().map(move |b| [a.clone(), b.clone()])).collect()
     }
 
     /// The check as one phrase, the way a reply names it: `clear top↔stacks
@@ -632,10 +729,11 @@ impl Check {
 
     /// Whether this check reads as written: its numbers are positive where
     /// they must be, its qualifiers belong to its kind, and the bodies and
-    /// tags it names exist. `bodies` are the part's named bodies, `tags`
+    /// tags it names exist. `names` are the part's bodies and groups, `tags`
     /// every tag the graph writes, `linkage` the part's mechanism when it
     /// declares one; `index` is 1-based, for the message.
-    pub fn validate(&self, index: usize, bodies: &[&str], tags: &[&str], linkage: Option<&Linkage>) -> Result<(), String> {
+    pub fn validate(&self, index: usize, names: &Names, tags: &[&str], linkage: Option<&Linkage>) -> Result<(), String> {
+        let bodies = names.bodies.as_slice();
         let at = format!("check {index}");
         let kind = self.kind().map_err(|why| format!("{at} {why}"))?;
         if matches!(kind, CheckKind::Moves | CheckKind::Pushes) {
@@ -645,18 +743,6 @@ impl Check {
                      mechanism: {{ lever: {{ turns: {{ about: \"y\", at: [0, 0, 40], degrees: [0, -18] }} }} }}",
                     self.sentence()
                 ));
-            };
-            let names = |named: &[String]| -> Result<(), String> {
-                for name in named {
-                    if !bodies.contains(&name.as_str()) {
-                        return Err(format!(
-                            "{at} ({}) names a body \"{name}\" the part does not return; its bodies are {}",
-                            self.sentence(),
-                            bodies.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ")
-                        ));
-                    }
-                }
-                Ok(())
             };
             match &self.moves {
                 Some(Moves::Word(word)) if word != "all" => {
@@ -669,13 +755,14 @@ impl Check {
                     if named.is_empty() {
                         return Err(format!("{at} ({}) names no body; write moves: \"all\" for every moving pair", self.sentence()));
                     }
-                    names(named)?;
+                    named.iter().try_for_each(|name| names.some(name).map_err(|why| format!("{at} ({}) {why}", self.sentence())))?;
                 }
                 _ => {}
             }
             if let Some([a, b]) = &self.pushes {
-                names(std::slice::from_ref(a))?;
-                names(std::slice::from_ref(b))?;
+                for name in [a, b] {
+                    names.one(name).map_err(|why| format!("{at} ({}) {why}", self.sentence()))?;
+                }
                 if a == b {
                     return Err(format!("{at} ({}) names the same body twice", self.sentence()));
                 }
@@ -715,21 +802,20 @@ impl Check {
                 ));
             }
             for name in [a, b] {
-                if !bodies.contains(&name.as_str()) {
-                    return Err(format!(
-                        "{at} ({}) names a body \"{name}\" the part does not return; its bodies are {}",
-                        self.sentence(),
-                        bodies.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ")
-                    ));
-                }
+                // Every pair of a group stays clear or one of them does not; which of them is to touch, a group does not say.
+                let known = if kind == CheckKind::Clear { names.some(name) } else { names.one(name) };
+                known.map_err(|why| format!("{at} ({}) {why}", self.sentence()))?;
             }
             if a == b {
                 return Err(format!("{at} ({}) names the same body twice", self.sentence()));
             }
+            if self.pairs(names).is_empty() {
+                return Err(format!("{at} ({}) reads no pair: \"{a}\" and \"{b}\" are the same bodies", self.sentence()));
+            }
         }
         let motion_kind = matches!(kind, CheckKind::Turns | CheckKind::Slides);
         if let Some(motion) = self.motion() {
-            motion.validate(&at, &self.sentence(), bodies)?;
+            motion.validate(&at, &self.sentence(), names)?;
             let body = motion.body();
             if self.clear_of.is_some() && self.catches.is_some() {
                 return Err(format!(
@@ -738,19 +824,16 @@ impl Check {
                     self.sentence()
                 ));
             }
-            for name in self.against(bodies) {
-                if !bodies.contains(&name) {
-                    return Err(format!(
-                        "{at} ({}) names a body \"{name}\" the part does not return; its bodies are {}",
-                        self.sentence(),
-                        bodies.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ")
-                    ));
-                }
+            if let Some(caught) = &self.catches {
+                names.one(caught).map_err(|why| format!("{at} ({}) {why}", self.sentence()))?;
+            }
+            for name in self.against(names) {
+                names.some(name).map_err(|why| format!("{at} ({}) {why}", self.sentence()))?;
                 if name == body {
                     return Err(format!("{at} ({}) reads \"{body}\" against itself", self.sentence()));
                 }
             }
-            if self.against(bodies).is_empty() {
+            if self.against(names).is_empty() {
                 return Err(format!(
                     "{at} ({}) has no body to read \"{body}\" against; the part returns no other body",
                     self.sentence()
@@ -1026,20 +1109,15 @@ impl Motion<'_> {
         }
     }
 
-    fn validate(&self, at: &str, sentence: &str, bodies: &[&str]) -> Result<(), String> {
+    fn validate(&self, at: &str, sentence: &str, names: &Names) -> Result<(), String> {
         let body = self.body();
-        if bodies.is_empty() {
+        if names.bodies.is_empty() {
             return Err(format!(
                 "{at} ({sentence}) moves a body, but the part returns one shape; return an object of named \
                  bodies — return {{ base, lid, checks }} — for a check that moves one against another"
             ));
         }
-        if !bodies.contains(&body) {
-            return Err(format!(
-                "{at} ({sentence}) moves a body \"{body}\" the part does not return; its bodies are {}",
-                bodies.iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", ")
-            ));
-        }
+        names.one(body).map_err(|why| format!("{at} ({sentence}) {why}"))?;
         match self {
             Motion::Turn(t) => match (&t.frame, &t.about, t.at) {
                 (Some(f), None, None) => f.validate().map_err(|why| format!("{at} ({sentence}): turns.frame {why}"))?,

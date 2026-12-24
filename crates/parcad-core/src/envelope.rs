@@ -73,6 +73,7 @@ pub const FEATURES: &[&str] = &[
     "split-seam",
     "loose-pins",
     "cut-marks",
+    "body-groups",
     "drop-in",
 ];
 

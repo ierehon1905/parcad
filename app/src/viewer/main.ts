@@ -197,7 +197,11 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   const v = ([x, y, z]: [number, number, number]) => ({ x, y, z });
   const bounds = { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
   const motions = slidersOf(snapshot);
-  const shownBodies = named.map((body) => ({ name: body.name, reference: body.reference === true }));
+  const shownBodies = named.map((body) => ({
+    name: body.name,
+    reference: body.reference === true,
+    group: body.group,
+  }));
   viewport.setGeometry(
     {
       ...mesh,
