@@ -2,6 +2,8 @@
 const RADIUS = 60;
 const SHELL = 2;
 const LINER = 1;
+const LINER_GAP = 0.1; // air between the dome and its lining, so the lining slides in
+const LINER_RADIUS = RADIUS - SHELL - LINER_GAP;
 const MOUTH = -34; // height of the open rim
 const HOLES = 60;
 const GOLDEN_ANGLE = 137.50776;
@@ -24,7 +26,7 @@ for (let n = 0; n < HOLES; n++) {
 }
 
 const dome = sphere(RADIUS).cut(sphere(RADIUS - SHELL), belowTheMouth, ...holes).tag("dome");
-const liner = sphere(RADIUS - SHELL).cut(sphere(RADIUS - SHELL - LINER), belowTheMouth, ...holes).tag("liner");
+const liner = sphere(LINER_RADIUS).cut(sphere(LINER_RADIUS - LINER), belowTheMouth, ...holes).tag("liner");
 const cap = revolve([
   [0, 59.5],
   [13, 58.6],

@@ -8,9 +8,10 @@ install copies. Measure one from a shell:
 parcad showcase/armillary-sphere.js --timeout 600
 ```
 
-The sphere takes about half a minute and the F-1 about two. The whole J-5 does not finish
-in ten: its clearances between bodies are too many, so it has been drawn and photographed
-but never measured in one piece.
+The sphere takes about half a minute and the F-1 about two. The J-5 takes
+about three and a half in the app or over MCP, with `timeout_s: 600`. This command does not
+finish it in ten, because it measures the clearance of every pair of its 146 bodies, and the
+app only of those that could matter.
 
 | file | part |
 |---|---|

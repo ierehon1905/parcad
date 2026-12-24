@@ -1,0 +1,26 @@
+{
+  "name": "ship-screw",
+  "script": "examples/showpieces/ship-screw.js",
+  "why": "The seeded ship's screw: seven blades, each one smooth loft through foils from a table of chord and thickness, joined to a revolved hub. No closed form, so the volume and box are recorded as measured. One body means every blade root still meets the hub.",
+  "brep": {
+    "timeout_s": 120.0,
+    "requires": [
+      "section-curves",
+      "fitted-sections"
+    ],
+    "volume_mm3": 127304.13,
+    "size": [
+      224.384,
+      222.439,
+      73.0
+    ],
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "tolerance": {
+      "size_mm": 0.02,
+      "volume_pct": 0.2,
+      "triangles_pct": 5.0
+    }
+  }
+}
