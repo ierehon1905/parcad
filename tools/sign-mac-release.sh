@@ -43,7 +43,8 @@ mkdir "$work/app" "$work/out"
 ditto -x -k "$work/in/$zip" "$work/app"
 tar xzf "$work/in/$cli.tar.gz" -C "$work/app"
 
-tools/sign-mac.sh "$work/app/ParCAD.app" "$work/app/$cli/parcad" "$work/app/$cli/parcad-occt-worker"
+shopt -s nullglob
+tools/sign-mac.sh "$work/app/ParCAD.app" "$work/app/$cli"/parcad* "$work/app/$cli"/ospray/*.dylib
 
 # Packed exactly as release.yml's "Collect the bundles" and "Stage the headless CLI" do.
 ditto -c -k --keepParent "$work/app/ParCAD.app" "$work/out/$zip"

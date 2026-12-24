@@ -16,6 +16,7 @@ import { AxisTriad } from "./axes";
 import { beginDrag } from "./drag";
 import { verticesFromEdges, type VertexPoint } from "./entities";
 import { OutlineRenderer } from "./outline";
+import { accentHex, gold, goldHex, noteHex } from "./scene-tokens";
 
 export interface Geometry {
   positions: Float32Array;
@@ -198,63 +199,8 @@ export interface SectionPlane {
 /** The cut face, in the raster's own colour. See `CUT_FACE` in render.rs. */
 const CUT_FACE = 0xc99454;
 
-/**
- * `--color-gold` from the stylesheet rather than a second copy of it.
- *
- * Gold means the same thing in the scene as it does in the DOM — *this is the
- * one you are pointing at* — and the editor's treatment mark and the target
- * preview already read it from the theme. Every other colour in this file is
- * the scene's own shading palette and is deliberately not a token: nothing in
- * the DOM wears them.
- *
- * Read lazily, because a custom property does not resolve until the CSS is in.
- */
-let goldCache: string | undefined;
-function gold(): string {
-  if (goldCache === undefined) {
-    goldCache = getComputedStyle(document.documentElement).getPropertyValue("--color-gold").trim();
-    if (!/^#[0-9a-f]{6}$/i.test(goldCache)) {
-      throw new Error(
-        `--color-gold read as ${goldCache || "nothing"}. The viewport takes it from ` +
-          `the @theme block in app/src/style.css; a renamed or removed token lands here.`,
-      );
-    }
-  }
-  return goldCache;
-}
-
-const goldHex = () => Number.parseInt(gold().slice(1), 16);
-
-/**
- * `--color-accent`, read the way `gold` is. What a line of the script made is
- * drawn in it: gold vanishes on a part's own warm colours, the accent does not.
- */
-const accentHex = () => tokenHex("--color-accent");
-
 /** What every patch drawn over the part's own faces shares. */
 type PatchLook = Pick<THREE.MaterialParameters, "polygonOffset" | "polygonOffsetFactor" | "polygonOffsetUnits" | "side" | "clippingPlanes" | "depthWrite">;
-
-/** `--color-note`: what the print check flags, the colour its row wears in Problems. */
-const noteHex = () => tokenHex("--color-note");
-
-/** A token's colour for a material: `#rrggbb`. */
-export const tokenColor = (token: string) => `#${tokenHex(token).toString(16).padStart(6, "0")}`;
-
-const tokenCache = new Map<string, number>();
-function tokenHex(token: string): number {
-  let hex = tokenCache.get(token);
-  if (hex === undefined) {
-    const read = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-    if (!/^#[0-9a-f]{6}$/i.test(read)) {
-      throw new Error(`${token} read as ${read || "nothing"}; the viewport takes it from @theme in app/src/style.css.`);
-    }
-    hex = Number.parseInt(read.slice(1), 16);
-    tokenCache.set(token, hex);
-  }
-  return hex;
-}
-
-
 
 /** The highlight's two colours: neither survives alone against both a bright background and dark material. */
 const INK = 0x0b0e13;
@@ -287,6 +233,13 @@ const DRAG_SLOP_PX = 4;
 
 /** How long a change keeps the loop drawing after it: past a hover's settle, a slider's last move, a resize. */
 const AWAKE_MS = 300;
+
+/** A camera as the photo renderer takes it (`Eye` in crates/parcad-photo). */
+export interface Eye {
+  position: [number, number, number];
+  direction: [number, number, number];
+  fovy_deg: number;
+}
 
 export class Viewport {
   private readonly renderer: THREE.WebGLRenderer;
@@ -369,6 +322,7 @@ export class Viewport {
   private nearCut?: { world: THREE.Group; screen: THREE.Group };
   /** Set by the ResizeObserver; applied by the frame that then draws. */
   private pendingResize = false;
+  private picking = true;
 
   /**
    * Where the camera looks from, as a photo takes it: degrees round from the
@@ -380,6 +334,29 @@ export class Viewport {
       azimuthDeg: THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.y)),
       elevationDeg: THREE.MathUtils.radToDeg(Math.asin(d.z)),
     };
+  }
+
+  /** Exactly where the camera stands, for a photo to be taken from there. */
+  eye(): Eye {
+    const direction = this.camera.getWorldDirection(new THREE.Vector3());
+    return { position: this.camera.position.toArray(), direction: direction.toArray(), fovy_deg: this.camera.fov };
+  }
+
+  /** Calls `moved` whenever the camera does, until the returned stop. */
+  onCamera(moved: () => void): () => void {
+    this.controls.addEventListener("change", moved);
+    return () => this.controls.removeEventListener("change", moved);
+  }
+
+  /** Whether the pointer picks edges, corners and faces. */
+  setPicking(on: boolean) {
+    this.picking = on;
+    if (on) return;
+    this.setHoveredEdge();
+    this.setHoveredVertex();
+    this.setHoveredFace(undefined);
+    this.setSelectedEdge(undefined);
+    this.setSelectedVertex(undefined);
   }
 
   constructor(
@@ -453,6 +430,7 @@ export class Viewport {
       const down = this.pointerDownAt;
       this.pointerDownAt = undefined;
       if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_SLOP_PX) return;
+      if (!this.picking) return;
       // A tap moves no pointer first: pick at the click itself, or it lands on whatever was last hovered.
       this.pickEntity(event);
       if ((event.metaKey || event.ctrlKey) && this.edgeCallbacks.onCommandClick?.(this.pointedFace)) return;
@@ -689,6 +667,7 @@ export class Viewport {
 
   /** Find the visible B-rep entity beneath the pointer. */
   private pickEntity = (event: PointerEvent | MouseEvent) => {
+    if (!this.picking) return;
     // A finger has no hover: its moves are an orbit, and would leave an edge lit.
     if (this.edgeLines.length === 0 || ("pointerType" in event && event.pointerType === "touch")) return;
 

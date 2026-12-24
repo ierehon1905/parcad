@@ -8,7 +8,7 @@
 //! capabilities and both hosts are `parcad-host`, which `parcad serve` embeds
 //! too, with no window.
 
-use parcad_host::{http, mcp, projects, routes, service, session, variants};
+use parcad_host::{http, live_photo, mcp, photo, projects, routes, service, session, variants};
 use service::Evaluated;
 
 #[tauri::command]
@@ -103,6 +103,46 @@ fn write_and_reveal(
     let written = service::write_export(export, &path.to_string_lossy())?;
     let _ = service::reveal(&written);
     Ok(written)
+}
+
+#[tauri::command(async)]
+fn photo_offered() -> serde_json::Value {
+    photo::offered()
+}
+
+#[tauri::command(async)]
+fn trace_photos_on(on: photo::Processor) -> Result<serde_json::Value, String> {
+    photo::choose_processor(on)?;
+    Ok(photo::offered())
+}
+
+#[tauri::command(async)]
+fn stage_photo(asked: live_photo::Staging) -> Result<live_photo::Staged, String> {
+    live_photo::stage(asked)
+}
+
+/// Raw bytes: a frame is megabytes, many times a second.
+#[tauri::command(async)]
+fn look_at_photo(at: live_photo::LookAt) -> Result<tauri::ipc::Response, String> {
+    live_photo::look(at).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command(async)]
+fn let_go_of_photo(window: String) {
+    live_photo::let_go(&window);
+}
+
+/// The picture on screen, kept beside the part it is of.
+#[tauri::command(async)]
+fn keep_photo(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("a photo is sent as its bytes".into());
+    };
+    let project = request.headers().get("project").ok_or("which part is the photo of?")?;
+    let project = percent_encoding::percent_decode(project.as_bytes()).decode_utf8().map_err(|e| e.to_string())?;
+    let kept = photo::keep(&project, png)?.to_string_lossy().into_owned();
+    let _ = service::reveal(&kept);
+    Ok(kept)
 }
 
 /// The project folder, shared with the browser host and with MCP.
@@ -480,6 +520,12 @@ pub fn run() {
             export_stl,
             export_3mf,
             export_step,
+            photo_offered,
+            trace_photos_on,
+            stage_photo,
+            look_at_photo,
+            let_go_of_photo,
+            keep_photo,
             list_projects,
             read_project,
             save_project,

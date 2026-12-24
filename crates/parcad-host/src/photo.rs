@@ -3,8 +3,10 @@
 //! and handed to `parcad-photo` (crates/parcad-photo).
 
 use parcad_evaluation::Evaluated;
-use parcad_photo::{scene::linear_from_hex, Body, Finish, Material, Photo, Scene, View};
-use serde::Serialize;
+pub use parcad_photo::Processor;
+use parcad_photo::{scene::linear_from_hex, Body, Finish, Layers, Material, Photo, Scene, View};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// The window's body colours (`--color-body-N` in app/src/style.css, held to
@@ -25,6 +27,101 @@ pub struct Asked {
     pub samples: u32,
     /// One body alone, by name.
     pub body: Option<String>,
+    /// Bodies left out, by name.
+    pub without: Vec<String>,
+    /// Exactly where the camera stands, over `view`.
+    pub eye: Option<parcad_photo::Eye>,
+    /// The printed bodies and the way up of each, to show their layer lines; empty for none.
+    pub printed: Vec<(String, [f32; 3])>,
+}
+
+/// A photo as a window or a script asks for it, over whichever transport.
+#[derive(Deserialize)]
+pub struct Request {
+    graph: serde_json::Value,
+    #[serde(default)]
+    scene: Option<String>,
+    #[serde(default)]
+    material: Option<String>,
+    #[serde(default)]
+    colour: Option<String>,
+    #[serde(default)]
+    azimuth_deg: Option<f32>,
+    #[serde(default)]
+    elevation_deg: Option<f32>,
+    #[serde(default)]
+    focal_length_mm: Option<f32>,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    #[serde(default)]
+    samples: Option<u32>,
+    /// Bodies the window hides.
+    #[serde(default)]
+    without: Vec<String>,
+    /// The lines a printer leaves, on the bodies it makes.
+    #[serde(default)]
+    layer_lines: bool,
+}
+
+impl Request {
+    pub fn read(self) -> Result<(parcad_core::graph::Doc, Asked), String> {
+        let doc = crate::service::parse_graph(self.graph)?;
+        let view = View::default();
+        let printed = if self.layer_lines { printed(&doc) } else { Vec::new() };
+        let asked = Asked {
+            scene: self.scene.as_deref().map(scene_named).transpose()?.unwrap_or_default(),
+            material: self.material.as_deref().map(material_named).transpose()?,
+            colour: self.colour,
+            view: View {
+                azimuth_deg: self.azimuth_deg.unwrap_or(view.azimuth_deg),
+                elevation_deg: self.elevation_deg.unwrap_or(view.elevation_deg),
+                focal_length_mm: self.focal_length_mm.unwrap_or(view.focal_length_mm),
+            },
+            width: self.width.unwrap_or(1280),
+            height: self.height.unwrap_or(720),
+            samples: self.samples.unwrap_or(parcad_photo::DEFAULT_SAMPLES),
+            body: None,
+            without: self.without,
+            eye: None,
+            printed,
+        };
+        Ok((doc, asked))
+    }
+}
+
+/// Keeps a photo beside its part, under a name no earlier photo has.
+pub fn keep(project: &str, png: &[u8]) -> Result<std::path::PathBuf, String> {
+    if !png.starts_with(b"\x89PNG") {
+        return Err("a photo is kept as a PNG, and this is none".into());
+    }
+    for number in 1..=MOST_KEPT {
+        let label = if number == 1 { "photo".to_string() } else { format!("photo-{number}") };
+        let path = crate::projects::export_path(project, Some(&label), "png")?;
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                std::io::Write::write_all(&mut file, png).map_err(|e| format!("writing {}: {e}", path.display()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("writing {}: {e}", path.display())),
+        }
+    }
+    Err(format!("{project} has {MOST_KEPT} photos beside it already: move some elsewhere first"))
+}
+
+const MOST_KEPT: usize = 999;
+
+/// The layer height a printer is set to unless somebody changes it.
+const LAYER_MM: f32 = 0.2;
+const WHOLE: &str = "part";
+
+/// The bodies a printer makes, and the way up of each.
+pub fn printed(doc: &parcad_core::graph::Doc) -> Vec<(String, [f32; 3])> {
+    let Some(bodies) = doc.bodies() else { return vec![(WHOLE.to_string(), [0.0, 0.0, 1.0])] };
+    let up = |b: &parcad_core::graph::NamedBody| [b.up().x as f32, b.up().y as f32, b.up().z as f32];
+    bodies.iter().filter(|b| b.printed()).map(|b| (b.name.clone(), up(b))).collect()
 }
 
 /// How one body was dressed, as the reply says it.
@@ -40,7 +137,7 @@ pub struct Dressed {
 
 pub fn scene_named(name: &str) -> Result<Scene, String> {
     serde_json::from_value(serde_json::Value::String(name.to_string()))
-        .map_err(|_| format!("unknown scene {name:?}; expected \"studio\", \"clay\", \"dark\" or \"outdoor\""))
+        .map_err(|_| format!("unknown scene {name:?}; expected \"studio\", \"window\", \"clay\", \"dark\" or \"outdoor\""))
 }
 
 pub fn material_named(name: &str) -> Result<Material, String> {
@@ -53,6 +150,7 @@ pub fn material_named(name: &str) -> Result<Material, String> {
 pub fn scene_word(scene: Scene) -> &'static str {
     match scene {
         Scene::Studio => "studio",
+        Scene::Window => "window",
         Scene::Clay => "clay",
         Scene::Dark => "dark",
         Scene::Outdoor => "outdoor",
@@ -69,8 +167,13 @@ pub fn offered() -> serde_json::Value {
     let available = parcad_photo::available();
     serde_json::json!({
         "available": available,
-        "scenes": if available { vec!["studio", "clay", "dark", "outdoor"] } else { vec![] },
+        // Turning a part live holds the machine's own graphics card, which a shared server has none of.
+        "live": cfg!(feature = "gpu-photo") && available && !hosted(),
+        "processors": Processor::here().collect::<Vec<_>>(),
+        "trace_on": processor(),
+        "scenes": if available { vec!["studio", "window", "clay", "dark", "outdoor"] } else { vec![] },
         "materials": if available { Material::ALL.iter().map(|m| material_name(*m)).collect::<Vec<_>>() } else { vec![] },
+        "printed_in_lines": Material::ALL.iter().filter(|m| m.printed_in_lines()).map(|m| material_name(*m)).collect::<Vec<_>>(),
     })
 }
 
@@ -86,7 +189,7 @@ pub fn bodies(evaluated: &Evaluated, asked: &Asked) -> Result<(Vec<Body>, Vec<Dr
             }
         }
     }
-    let names: Vec<String> = if evaluated.body_names.is_empty() { vec!["part".to_string()] } else { evaluated.body_names.clone() };
+    let names: Vec<String> = if evaluated.body_names.is_empty() { vec![WHOLE.to_string()] } else { evaluated.body_names.clone() };
     if let Some(wanted) = &asked.body {
         if !names.contains(wanted) || evaluated.reference_bodies.contains(wanted) {
             let known: Vec<&str> = names.iter().filter(|n| !evaluated.reference_bodies.contains(n)).map(String::as_str).collect();
@@ -101,7 +204,7 @@ pub fn bodies(evaluated: &Evaluated, asked: &Asked) -> Result<(Vec<Body>, Vec<Dr
     let mut bodies = Vec::new();
     let mut dressed = Vec::new();
     for (index, name) in names.iter().enumerate() {
-        if evaluated.reference_bodies.contains(name) || asked.body.as_ref().is_some_and(|b| b != name) {
+        if evaluated.reference_bodies.contains(name) || asked.without.contains(name) || asked.body.as_ref().is_some_and(|b| b != name) {
             continue;
         }
         let mine: Vec<usize> = (0..triangles)
@@ -115,11 +218,14 @@ pub fn bodies(evaluated: &Evaluated, asked: &Asked) -> Result<(Vec<Body>, Vec<Dr
             .find_map(|&t| evaluated.faces.get(face_of[t]).and_then(|f| f.material.clone()));
         let palette = PALETTE[index % PALETTE.len()];
         let (finish, look) = dress(asked.material, colour_asked, asked.colour.as_deref(), drawn.as_ref(), palette);
-        bodies.push(compact(name, &mine, evaluated, finish));
+        let mut body = compact(name, &mine, evaluated, finish);
+        let up = asked.printed.iter().find(|(printed, _)| printed == name).map(|(_, up)| *up);
+        body.layers = up.filter(|_| parcad_photo::scene::laid_in_lines(&finish)).map(|up| standing(&body.positions, up));
+        bodies.push(body);
         dressed.push(Dressed { body: name.clone(), ..look });
     }
     if bodies.is_empty() {
-        return Err("the part has no body to photograph: every body is a .reference()".into());
+        return Err("the part has no body to photograph: every body is a .reference() or hidden".into());
     }
     Ok((bodies, dressed))
 }
@@ -159,6 +265,12 @@ fn dress(
     }
 }
 
+fn standing(positions: &[f32], up: [f32; 3]) -> Layers {
+    let along = |p: &[f32]| p.iter().zip(up).map(|(a, b)| a * b).sum::<f32>();
+    let bed_mm = positions.chunks_exact(3).map(along).fold(f32::INFINITY, f32::min);
+    Layers { up, bed_mm, height_mm: LAYER_MM }
+}
+
 /// One body's triangles with only the vertices they use.
 fn compact(name: &str, triangles: &[usize], evaluated: &Evaluated, finish: Finish) -> Body {
     let mut renumbered = std::collections::HashMap::new();
@@ -182,17 +294,53 @@ pub struct Taken {
     pub png: Vec<u8>,
     pub timings: parcad_photo::Timings,
     pub dressed: Vec<Dressed>,
+    pub on: Processor,
+    /// Why the processor asked for did not take it.
+    pub fell_back: Option<String>,
 }
 
 /// Photographs a built part. A hosted server lets the renderer have half its
 /// cores: a photo holds one build slot, and the builds beside it need theirs.
 pub fn take(evaluated: &Evaluated, asked: &Asked, timeout: Duration) -> Result<Taken, String> {
+    let (photo, dressed) = set_up(evaluated, asked)?;
+    let parcad_photo::Taken { png, timings, on, fell_back } = develop(&photo, processor(), timeout, None)?;
+    Ok(Taken { png, timings, dressed, on, fell_back })
+}
+
+pub(crate) fn set_up(evaluated: &Evaluated, asked: &Asked) -> Result<(Photo, Vec<Dressed>), String> {
     let (bodies, dressed) = bodies(evaluated, asked)?;
-    let photo = Photo { scene: asked.scene, view: asked.view, width: asked.width, height: asked.height, samples: asked.samples, bodies };
-    let hosted = crate::tenant::current().mode == crate::tenant::Mode::Hosted;
-    let threads = hosted.then(|| std::thread::available_parallelism().map_or(2, |n| n.get().div_ceil(2)));
-    let (png, timings) = parcad_photo::render(&photo, timeout, threads).map_err(|e| e.to_string())?;
-    Ok(Taken { png, timings, dressed })
+    let (width, height, samples) = (asked.width, asked.height, asked.samples);
+    Ok((Photo { scene: asked.scene, view: asked.view, eye: asked.eye, width, height, samples, bodies }, dressed))
+}
+
+pub(crate) fn develop(photo: &Photo, on: Processor, timeout: Duration, stop: Option<&AtomicBool>) -> Result<parcad_photo::Taken, String> {
+    let threads = hosted().then(|| std::thread::available_parallelism().map_or(2, |n| n.get().div_ceil(2)));
+    parcad_photo::render(photo, on, parcad_photo::Within { timeout, threads, stop }).map_err(|e| e.to_string())
+}
+
+pub(crate) fn hosted() -> bool {
+    crate::tenant::current().mode == crate::tenant::Mode::Hosted
+}
+
+/// What the person set photos to be traced on, kept beside their parts so that
+/// the window and an agent's `photograph_part` read the same choice.
+const CHOICE: &str = ".photo.json";
+
+#[derive(Default, Serialize, serde::Deserialize)]
+struct Choice {
+    trace_on: Processor,
+}
+
+/// The graphics card unless the person chose otherwise; a photo falls back where there is none.
+pub fn processor() -> Processor {
+    let kept = std::fs::read(crate::tenant::current().root.join(CHOICE)).ok();
+    kept.and_then(|bytes| serde_json::from_slice::<Choice>(&bytes).ok()).unwrap_or_default().trace_on
+}
+
+pub fn choose_processor(trace_on: Processor) -> Result<(), String> {
+    let path = crate::tenant::current().root.join(CHOICE);
+    let bytes = serde_json::to_vec(&Choice { trace_on }).map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| format!("could not keep the choice in {}: {e}", path.display()))
 }
 
 /// A smaller copy for the reply itself, lossless WebP: a model sees what the

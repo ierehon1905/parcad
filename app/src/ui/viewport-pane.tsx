@@ -24,6 +24,7 @@ import * as S from "../state";
 import { Viewport } from "../viewport";
 import { EntityInspector } from "./entity-inspector";
 import { KernelLoading } from "./kernel-loading";
+import { PhotoCanvas, PhotoTools } from "./photo-pane";
 import { PrintSwitch } from "./print-switch";
 import { TargetPreview } from "./target-preview";
 import { ViewTools } from "./view-tools";
@@ -74,17 +75,24 @@ export function ViewportPane() {
     // In a narrow window the part is above the editor pane, at a height that leaves the pane the larger share;
     // while a phone's keyboard is up over the assistant it has whatever the field leaves (`state.askingOnPhone`).
     <section
-      class={`relative flex-1 min-w-0 max-md:order-first max-md:min-h-0 ${
+      class={`@container relative flex-1 min-w-0 max-md:order-first max-md:min-h-0 ${
         S.codeVisible.value && !S.askingOnPhone.value ? "max-md:flex-none max-md:h-[40%]" : ""
       }`}
     >
       <div id="viewport" ref={host} class="absolute inset-0" />
+      {S.photoView.value && <PhotoCanvas />}
 
       {/* Everything that changes what you are looking at, and then everything
           that describes what you are pointing at, down one edge. */}
       <div class="absolute top-3.5 right-3.5 flex flex-col items-end gap-2.5 max-md:top-2 max-md:right-2">
-        {/* A section cuts the part as drawn; on the bed there is none to place. */}
-        {!S.printView.value && <ViewTools />}
+        {/* A section cuts the part as drawn; on the bed and in a photo there is none to place. */}
+        {S.view.value === "model" && <ViewTools />}
+        {S.photoView.value && (
+          // Too narrow for both, the choices go under the switch between the views.
+          <div class="@max-[570px]:mt-[50px]">
+            <PhotoTools />
+          </div>
+        )}
         <EntityInspector />
       </div>
 

@@ -45,20 +45,23 @@ if [ "$notarize" = 1 ] && ! xcrun notarytool history --keychain-profile "$profil
 fi
 
 tools/build-worker.sh --release
+tools/build-photo.sh --bundle
+photo=src-tauri/tauri.photo.conf.json
 
 config=$(jq -nc --arg id "$identity" \
-  '{build: {beforeBuildCommand: "bun run build"}, bundle: {macOS: {signingIdentity: $id, hardenedRuntime: true}}}')
+  '{build: {beforeBuildCommand: "bun run build"}, bundle: {macOS: {signingIdentity: $id, hardenedRuntime: true, entitlements: null}}}')
 
-(cd app && bun install --frozen-lockfile && bun run tauri build --no-bundle --config "$config" \
+(cd app && bun install --frozen-lockfile && bun run tauri build --no-bundle --config "$photo" --config "$config" \
   -- -p parcad-app -p parcad-cli --locked)
 
-# The bundler signs the app and its externalBin, but copies `files` as they are:
-# MacOS/parcad would ship linker-signed, and notarisation rejects the whole app
-# for it. Signed here, after cargo's last link, since cargo relinks it on build.
-codesign --force --options runtime --timestamp --sign "$identity" target/release/parcad
+# The bundler signs the app and its externalBin, but copies `files` and resources as they
+# are: MacOS/parcad and the photo renderers' libraries would ship linker-signed, and
+# notarisation rejects the whole app for it. Signed here, after cargo's last link, since
+# cargo relinks it on build.
+codesign --force --options runtime --timestamp --sign "$identity" target/release/parcad app/src-tauri/photo/ospray/*.dylib
 
 # `tauri bundle` packages what `tauri build` compiled without compiling again.
-(cd app && bun run tauri bundle --bundles app,dmg --config "$config")
+(cd app && bun run tauri bundle --bundles app,dmg --config "$photo" --config "$config")
 
 version=$(jq -r .version app/src-tauri/tauri.conf.json)
 app=target/release/bundle/macos/ParCAD.app
