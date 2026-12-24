@@ -650,18 +650,25 @@ export class Shape {
    *
    * - `height` is along +z or `up`: the one `print_check` gives.
    * - `seam` needs a sideways cut, `up: "x"` or `"y"`. `"puzzle"` and
-   *   `"dovetail"` size themselves to the cut face.
+   *   `"dovetail"` size themselves.
    * - Or draw it: an open line of `[out, across]`, `out` along `up`, `across`
    *   from the middle of the face. It locks when wider past its neck.
-   * - `gap` along the seam is the brief's `jointGapMm`, else 0.2 mm.
-   * - The reply's `joints` says if they lock. No `seam`: add screws or glue.
-   * - Return each side as a body; one in several pieces is `under.pieces(4)`.
+   * - `pins: 2` lines up a flat cut for glue: loose pins, returned last.
+   * - `mark: true` numbers both sides where it is hidden.
+   * - The reply's `joints` says if they hold. Plain: add screws or glue.
+   * - Return every side and pin as a body.
    *
    * @example
    *     // a 300 mm rail for a 256 mm bed: two halves that lock
    *     const rail = box(300, 40, 6).at(0, 0, 3);
    *     const [left, right] = rail.splitAt(0, { up: "x", seam: "puzzle" });
    *     return { left, right };
+   *
+   * @example
+   *     // a tower too tall to print: flat halves on two loose pins, numbered
+   *     const tower = cylinder(30, 340).at(0, 0, 170);
+   *     const [lower, upper, pinA, pinB] = tower.splitAt(170, { pins: 2, mark: true });
+   *     return { lower, upper, pinA, pinB };
    *
    * @example
    *     // the user's own seam: one smooth wave with a round head
@@ -671,7 +678,9 @@ export class Shape {
    *     return { left, right };
    *
    * @remarks
-   * Refused when the plane misses the shape.
+   * Refused when the plane misses the shape. A side in several pieces is
+   * `under.pieces(4)`. The kernel finds room for the pins and sizes them;
+   * state `{ count, across, deep }` to choose.
    * Each side is the shape's intersection with a region the kernel sizes from
    * the built solid, so no box has to be drawn around the part. `up` is read
    * when `splitAt` is called: a `.printedUp()` given to a piece afterwards
@@ -681,7 +690,7 @@ export class Shape {
    * face over about 80 mm gets several knobs, and each post of a frame its
    * own. How strong the neck is is not measured.
    */
-  splitAt(height: number, options: SplitOptions = {}): [Shape, Shape] {
+  splitAt(height: number, options: SplitOptions = {}): [Shape, Shape, ...Shape[]] {
     return shape_splitAt(this, height, options);
   }
 

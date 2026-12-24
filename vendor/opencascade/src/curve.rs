@@ -2,7 +2,7 @@
 //! outline stepped inward, and a loft that may close onto a point. Added for
 //! parcad; see PARCAD-CHANGES.md.
 
-use crate::primitives::{Edge, Shape, Wire};
+use crate::primitives::{Edge, Face, Shape, Wire};
 use glam::DVec3;
 
 /// What [`Edge::fit`] measured on the curve it built.
@@ -57,6 +57,13 @@ pub enum InsetOutcome {
     Split { loops: usize },
     /// The offset builder gave up on this outline at this distance.
     NotBuilt,
+}
+
+impl Face {
+    /// The wire round each hole in the face; [`Face::outer_wire`] is the one they lie inside.
+    pub fn hole_wires(&self) -> Vec<Wire> {
+        (0..).map(|index| ffi::parcad_hole_wire(&self.inner, index)).take_while(|wire| !wire.is_null()).map(|inner| Wire { inner }).collect()
+    }
 }
 
 impl Edge {
@@ -114,7 +121,8 @@ impl Wire {
         Shape { inner: opencascade_sys::ffi::TopoDS_Shape_to_owned(shape) }
     }
 
-    /// This closed planar outline stepped inward by `distance`
+    /// This closed planar outline stepped inward by `distance`, or outward
+    /// where it is under zero
     /// (`BRepOffsetAPI_MakeOffset`, intersection joins), as one closed wire;
     /// an outline of one edge comes back as one edge. The report's distances
     /// are measured on the wire returned, every point of which should lie
@@ -194,6 +202,7 @@ pub(crate) mod ffi {
         type TopoDS_Shape = opencascade_sys::ffi::TopoDS_Shape;
         type TopoDS_Wire = opencascade_sys::ffi::TopoDS_Wire;
         type TopoDS_Edge = opencascade_sys::ffi::TopoDS_Edge;
+        type TopoDS_Face = opencascade_sys::ffi::TopoDS_Face;
         type ParcadLoft;
         type ParcadFit;
         type ParcadInset;
@@ -207,6 +216,8 @@ pub(crate) mod ffi {
         ) -> Result<UniquePtr<TopoDS_Edge>>;
 
         fn parcad_edge_written_out(edge: &TopoDS_Edge, tolerance: f64) -> Result<UniquePtr<TopoDS_Edge>>;
+
+        fn parcad_hole_wire(face: &TopoDS_Face, index: i32) -> UniquePtr<TopoDS_Wire>;
 
         fn parcad_edge_deviation(edge: &TopoDS_Edge, points: &[f64]) -> Result<f64>;
 

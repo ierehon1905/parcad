@@ -43,6 +43,10 @@ pub mod serve;
 #[cfg(feature = "kernel")]
 pub mod overhang;
 #[cfg(feature = "kernel")]
+mod dropped_in;
+#[cfg(feature = "kernel")]
+mod room;
+#[cfg(feature = "kernel")]
 mod skinned;
 #[cfg(feature = "kernel")]
 mod stepped;

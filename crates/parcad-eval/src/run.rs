@@ -195,7 +195,7 @@ pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std:
             .map(crate::case::HoleExpect::from)
             .collect(),
         unmirrored: parcad_evaluation::SymmetryReport::of(&s.unmirrored, None).map(|report| report.unmirrored.into_iter().map(|pair| pair.what).collect()).unwrap_or_default(),
-        joints: parcad_evaluation::JointsReport::of(&s.joints).map(|report| report.joints.into_iter().map(|joint| joint.what).collect()).unwrap_or_default(),
+        joints: parcad_evaluation::JointsReport::of(doc, &s.joints, &s.dropped_in, &parcad_evaluation::body_reports(&s).1).map(|report| report.joints.into_iter().map(|joint| joint.what).collect()).unwrap_or_default(),
         overhang: s
             .overhang
             .iter()

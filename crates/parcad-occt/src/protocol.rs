@@ -971,6 +971,21 @@ pub struct JointMeasured {
     pub slides_in: bool,
 }
 
+/// A piece let into another body's pocket, measured on the finished bodies:
+/// `dropped_in.rs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DroppedInMeasured {
+    pub host: String,
+    pub piece: String,
+    /// The way it comes out, a unit vector.
+    pub up: [f64; 3],
+    /// The least room round it, mm; absent where nothing stands beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_mm: Option<f64>,
+    /// The most it runs into the other on the way out, mm³; 0 where it goes.
+    pub blocked_mm3: f64,
+}
+
 /// One place where a body's edge finish is not carried through, measured on
 /// the built solid: like edges that are not finished alike, or a blend that
 /// ends where its outline goes on. What counts is in `finish.rs`; whether it
@@ -1380,6 +1395,9 @@ pub struct Success {
     /// Each pair of bodies cut apart along a seam and left where they were cut.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joints: Vec<JointMeasured>,
+    /// Each piece let into another body's pocket with room round it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_in: Vec<DroppedInMeasured>,
     /// Each anchor the graph names, measured against its body; empty from a
     /// worker older than the field and for a part drawn before it is measured.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

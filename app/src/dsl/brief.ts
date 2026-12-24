@@ -488,6 +488,7 @@ export function __parcadTakeNotes(): { values: { label: string; value: number | 
   // behind; the brief is the other such leaving, and `build` consumes it.
   runState.declaredBrief = undefined;
   runState.jointGapMm = undefined;
+  runState.cutsMarked = 0;
   runState.importing = [];
   runState.importCallStack = undefined;
   runState.topLevelDeclared = false;

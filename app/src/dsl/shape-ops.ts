@@ -5,7 +5,8 @@ import { type KernelAnchorStatus, declareKernelAnchor, mateShapeSymbolic, placeS
 import { ANCHOR_NAME, CARRYING_OPS, DROPPING_OPS, FACE_WORDS, Frame, MOVES_SURFACES, add3, anchorSides, anchorsInWorld, anchorsOwnTo, axisNamed, byNearness, column, dot3, faceFrame, hullReach, inverse3, isLocalFrame, isPoint, makeSymbolicFrame, moveHull, moveSite, mulMV, outlineOf, reflectionMatrix, rotationMatrix, sub3, symbolicRefOf, times3, type FaceDirection, type LocalAnchor, type M3, type Site } from "./frames";
 import { type ImportedPart } from "./imports";
 import { requireSizes, split } from "./primitives";
-import { seamOf } from "./seams";
+import { loosePins, markedOnTheCut, vector } from "./joints";
+import { markOf, pinsOf, seamOf } from "./seams";
 import { FaceSelection, assertChamferOptions, assertEdgeExpectation, assertFilletOptions, assertTreatmentSelector, assertVertexSelector, axisVector, chamferFields, describeArgument, faceSelectionData, fullHex, isChamferOptions, normalizeFaceSelector, sizeFirst, treatmentSource } from "./selections";
 import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
@@ -530,29 +531,26 @@ function shape_teardropHoles(self: Shape, options: { on?: string | string[]; fla
     return Shape.keepingAnchors(pointed, self);
   }
 
-function shape_splitAt(self: Shape, height: number, options: SplitOptions = {}): [Shape, Shape] {
+function shape_splitAt(self: Shape, height: number, options: SplitOptions = {}): [Shape, Shape, ...Shape[]] {
     requireSizes(".splitAt", "splitAt takes the height of the plane in mm: .splitAt(3)", [height], "any");
     const seam = seamOf(self.__s.printUp, options);
     const up = options.up === undefined ? self.__s.printUp : upOnThePrinter("splitAt's up", options.up);
     const asDrawn = up === undefined || (up[0] === 0 && up[1] === 0 && up[2] === 1);
+    const pins = pinsOf(up ?? [0, 0, 1], options);
+    const mark = markOf(options);
+    const cut = { level: height, ...(!asDrawn && { up: vector(up) }) };
     const side = (over: boolean): Shape => {
       const kept = new Shape(
-        ([child]) => ({
-          op: "split_at",
-          child,
-          level: height,
-          ...(over && { over }),
-          ...(!asDrawn && { up: { x: up[0], y: up[1], z: up[2] } }),
-          ...(seam && { seam: seam() }),
-        }),
+        ([child]) => ({ op: "split_at", child, ...cut, ...(over && { over }), ...(seam && { seam: seam() }), ...(pins && { pins: pins.fields() }) }),
         [self],
       );
-      kept.__s.printUp = self.__s.printUp;
-      kept.__s.steppedUp = self.__s.steppedUp;
-      kept.__s.steppedBy = self.__s.steppedBy;
-      return kept;
+      const marked = mark === undefined ? kept : markedOnTheCut(kept, mark, up ?? [0, 0, 1], over, seam && (self.__s.printUp ?? [0, 0, 1]));
+      marked.__s.printUp = self.__s.printUp;
+      marked.__s.steppedUp = self.__s.steppedUp;
+      marked.__s.steppedBy = self.__s.steppedBy;
+      return marked;
     };
-    return [side(false), side(true)];
+    return [side(false), side(true), ...loosePins(self, cut, pins)];
   }
 
 function shape_pieces(self: Shape, count: number): Shape[] {

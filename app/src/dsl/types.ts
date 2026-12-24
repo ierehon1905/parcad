@@ -95,6 +95,27 @@ export interface SplitOptions {
   seam?: ReadySeamName | SectionEntry[];
   /** Room left between the halves all along the seam, mm; the brief's `jointGapMm` unless given, else 0.2. */
   gap?: number;
+  /** Loose pins across a flat cut, returned after the two sides: how many, or their sizes too. */
+  pins?: number | PinOptions;
+  /**
+   * The same number cut into both sides where it does not show: `true` counts
+   * 1, 2, 3 over the part's cuts, or give your own word. On a hidden cut face,
+   * or by a seam on the side that lies on the bed.
+   */
+  mark?: true | string;
+}
+
+/** Loose pins that keep the two sides of a flat cut in line. Each prints lying down, so its layers run along it. */
+export interface PinOptions {
+  count: number;
+  /** Width across the flats, mm; what the cut face has room for unless given, at most 12. */
+  across?: number;
+  /** How far each goes into each side, mm; up to twice `across` unless given. */
+  deep?: number;
+  /** Your own outline about [0, 0] in place of the ready eight-sided one, its y up as the pin prints. */
+  outline?: SectionEntry[];
+  /** Room left all round, mm; the brief's `jointGapMm` unless given, else 0.2. */
+  gap?: number;
 }
 
 /** Options for `Shape.shell`: faces to open and how inside corners meet. */

@@ -370,6 +370,7 @@ function tracedPrimitives(attempt: () => unknown): number[][] | undefined {
     roundPrimitives: runState.roundPrimitives,
     briefHoles: runState.briefHoles,
     jointGapMm: runState.jointGapMm,
+    cutsMarked: runState.cutsMarked,
   };
   runState.tracingHoles = true;
   try {

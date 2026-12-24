@@ -455,7 +455,12 @@ made of arcs and splines.
   with parameters in millimetres it fitted nothing but the first sliver of
   the range and fell back to interpolation while reporting done, and driven
   correctly it still reports done on the interpolation fallback.
-- `Wire::inset(distance, tolerance)` — a closed planar outline stepped inward
+- `Face::hole_wires()` — the wire round each hole of a face, over
+  `TopExp_Explorer`, every wire but `BRepTools::OuterWire`'s: a piece let into
+  a pocket steps its holes outward as it steps its outline in.
+- `Wire::inset(distance, tolerance)` — a closed planar outline stepped inward,
+  or outward by a distance below zero, where the corners that turn the other
+  way are the ones the rule below allows for,
   with `BRepOffsetAPI_MakeOffset` on the face the wire bounds,
   `GeomAbs_Intersection` joins so a polygon keeps its edge count,
   `Perform(-distance)`. Measured, not trusted: an `InsetOutcome` is `Built`

@@ -313,7 +313,8 @@ pub(in crate::backend) enum InsetRefusal {
 /// to build; where the kernel is wrong, it says so and where.
 pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, place: &impl Fn([f64; 2]) -> DVec3) -> Result<Wire> {
     use opencascade::curve::InsetOutcome;
-    breadcrumb(&format!("stepping the {what} inward by {distance} mm"));
+    let (way, by) = if distance < 0.0 { ("outward", -distance) } else { ("inward", distance) };
+    breadcrumb(&format!("stepping the {what} {way} by {by} mm"));
     let in_section = |p: DVec3| -> String {
         let [x, y] = in_section_plane(&[p], place)[0];
         format!("({x:.2}, {y:.2})")
@@ -322,11 +323,11 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
         let (wire, report) = match outline.inset(d, SLIP_TOLERANCE_MM).map_err(InsetRefusal::Defect)? {
             InsetOutcome::Built(wire, report) => (wire, report),
             InsetOutcome::NothingLeft => {
-                return Err(InsetRefusal::TooNarrow(format!("nothing is left {d} mm inside the outline")));
+                return Err(InsetRefusal::TooNarrow(format!("nothing is left of the outline {} mm {way}", d.abs())));
             }
             InsetOutcome::Split { loops } => {
                 return Err(InsetRefusal::TooNarrow(format!(
-                    "stepping inward by {d} mm splits the outline into {loops} loops"
+                    "stepping {way} by {} mm splits the outline into {loops} loops", d.abs()
                 )));
             }
             InsetOutcome::NotBuilt => return Err(InsetRefusal::NotBuilt),
@@ -345,22 +346,24 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
         ));
         if report.short_mm > SLIP_TOLERANCE_MM {
             return Err(InsetRefusal::TooNarrow(format!(
-                "the inset comes within {:.3} mm of the outline at {}, where the wall was to be {d} mm",
-                d - report.short_mm,
-                in_section(report.short_at)
+                "the inset comes within {:.3} mm of the outline at {}, where the wall was to be {} mm",
+                d.abs() - report.short_mm,
+                in_section(report.short_at),
+                d.abs()
             )));
         }
         if report.excess_mm > SLIP_TOLERANCE_MM {
             return Err(InsetRefusal::Defect(format!(
-                "the kernel's inset lies {:.3} mm from the outline at {}, {:.3} mm beyond the {d} mm asked, and the outline has no inward corner there to explain it",
-                d + report.excess_mm,
+                "the kernel's inset lies {:.3} mm from the outline at {}, {:.3} mm beyond the {} mm asked, and the outline has no inward corner there to explain it",
+                d.abs() + report.excess_mm,
                 in_section(report.excess_at),
-                report.excess_mm
+                report.excess_mm,
+                d.abs()
             )));
         }
-        if report.area_mm2 >= report.outline_area_mm2 {
+        if (report.area_mm2 >= report.outline_area_mm2) != (distance < 0.0) {
             return Err(InsetRefusal::Defect(format!(
-                "the kernel's inset grew the outline from {:.2} to {:.2} mm² instead of shrinking it",
+                "the kernel took the outline from {:.2} to {:.2} mm², the wrong way for a step {way}",
                 report.outline_area_mm2, report.area_mm2
             )));
         }
@@ -385,7 +388,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
                 }
             }
         }
-        (lo > 0.0).then_some(lo)
+        (lo != 0.0).then_some(lo.abs())
     };
     match attempt(distance) {
         Ok(wire) => {
@@ -411,7 +414,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
                 None => "no smaller inset built either".to_string(),
             };
             bail!(
-                "the {what} cannot be stepped inward by {distance} mm: {reason}; {most}. A wall thicker than the narrowest lobe or valley of the outline is half that lobe's width, so widen the outline there or thin the wall"
+                "the {what} cannot be stepped {way} by {by} mm: {reason}; {most}. A wall thicker than the narrowest lobe or valley of the outline is half that lobe's width, so widen the outline there or thin the wall"
             )
         }
         Err(InsetRefusal::NotBuilt) => {
@@ -421,13 +424,13 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
                 None => "nor at any smaller distance".to_string(),
             };
             bail!(
-                "the {what} cannot be stepped inward by {distance} mm: the kernel's offset builder could not step this outline inward, {smaller}. This is a limit of the kernel on this outline rather than of the outline's width; simplifying the outline where its pieces meet (one curve in place of two that join tangent) is the one change known to help"
+                "the {what} cannot be stepped {way} by {by} mm: the kernel's offset builder could not step this outline {way}, {smaller}. This is a limit of the kernel on this outline rather than of the outline's width; simplifying the outline where its pieces meet (one curve in place of two that join tangent) is the one change known to help"
             )
         }
         Err(InsetRefusal::Defect(reason)) => {
             breadcrumb(&format!("inset of {distance} mm refused: {reason}"));
             bail!(
-                "the {what} cannot be stepped inward by {distance} mm: {reason}. This is the kernel's inset being wrong rather than the outline being too narrow, so no smaller distance is offered; simplifying the outline near that point (one curve in place of two that join tangent) is the one change known to help"
+                "the {what} cannot be stepped {way} by {by} mm: {reason}. This is the kernel's inset being wrong rather than the outline being too narrow, so no smaller distance is offered; simplifying the outline near that point (one curve in place of two that join tangent) is the one change known to help"
             )
         }
     }

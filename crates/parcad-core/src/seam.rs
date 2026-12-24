@@ -341,31 +341,13 @@ impl Doc {
     }
 
     fn seams_under(&self, root: NodeId) -> Vec<Side<'_>> {
-        let mut out: Vec<Side> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        let mut stack = vec![(root, Some(V3::new(0.0, 0.0, 0.0)))];
-        while let Some((id, by)) = stack.pop() {
-            let Some(node) = self.nodes.get(id) else { continue };
-            if !seen.insert(id) {
-                continue;
-            }
-            let mut below = by;
-            match &node.op {
-                Op::SplitAt { child, level, over, up, seam: Some(seam) } => {
-                    out.push(Side { child: *child, level: *level, up: *up, seam, over: *over, by });
-                }
-                Op::Translate { by: step, .. } => below = by.map(|b| V3::new(b.x + step.x, b.y + step.y, b.z + step.z)),
-                Op::Rotate { .. } | Op::Mirror { .. } | Op::Scale { .. } | Op::Place { .. } => below = None,
-                _ => {}
-            }
-            // What a body was cut with keeps no side of a seam.
-            let children = match &node.op {
-                Op::Difference { base, .. } => vec![*base],
-                _ => self.geometry_children_of(id).unwrap_or_default(),
-            };
-            stack.extend(children.into_iter().map(|child| (child, below)));
-        }
-        out
+        self.came_through(root)
+            .into_iter()
+            .filter_map(|(op, by)| match op {
+                Op::SplitAt { child, level, over, up, seam: Some(seam), .. } => Some(Side { child: *child, level: *level, up: *up, seam, over: *over, by }),
+                _ => None,
+            })
+            .collect()
     }
 }
 

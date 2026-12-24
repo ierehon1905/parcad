@@ -30,6 +30,8 @@ interface RunState {
   sizings: Map<string, Sizing>;
   roundPrimitives: RoundPrimitive[];
   briefHoles: HoleCalibration | undefined;
+  /** How many cuts were numbered with `mark: true`. */
+  cutsMarked: number;
   /** The outermost brief's, read as the graph is built. */
   jointGapMm: number | undefined;
   seededHoles: HoleCalibration | undefined;
@@ -63,6 +65,7 @@ const runState: RunState = {
   sizings: new Map<string, Sizing>(),
   roundPrimitives: [],
   briefHoles: undefined,
+  cutsMarked: 0,
   jointGapMm: undefined,
   seededHoles: undefined,
   tracingHoles: false,

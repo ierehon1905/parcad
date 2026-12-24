@@ -1105,6 +1105,47 @@ pub enum Op {
         /// The line to cut along in place of the plane, so the sides lock.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seam: Option<crate::seam::Seam>,
+        /// Holes in the cut face for loose pins, each an [`Op::Pin`] of the
+        /// same cut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pins: Option<crate::pins::Pins>,
+    },
+    /// One loose pin of a cut: `child`, `level`, `up` and `pins` are the
+    /// cut's own, and `index` counts along the cut face.
+    Pin {
+        child: NodeId,
+        level: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
+        pins: crate::pins::Pins,
+        index: usize,
+    },
+    /// `mark`, drawn flat about the origin and reading along x, cut `deep`
+    /// into the flat of the child furthest out along `out`, where there is room.
+    Mark {
+        child: NodeId,
+        mark: NodeId,
+        out: V3,
+        /// As far this way as there is room; the roomiest place when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<V3>,
+        deep: f64,
+    },
+    /// The child with every wall that runs along `up` moved in by `gap`, and
+    /// its top and bottom left as they are: a piece that drops into the
+    /// [`Op::PocketFor`] the child itself.
+    StepIn {
+        child: NodeId,
+        gap: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
+    },
+    /// The room the child drops into along `up`: its outline, straight from
+    /// its bottom to its top, so an edge rounded on the piece never closes it in.
+    PocketFor {
+        child: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
     },
     /// One solid of a child in `of` pieces, counted along x, then y, then z.
     Piece {
@@ -3351,7 +3392,11 @@ impl Doc {
             | Op::BridgeHoles { child, .. }
             | Op::TeardropHoles { child, .. }
             | Op::SplitAt { child, .. }
+            | Op::Pin { child, .. }
+            | Op::StepIn { child, .. }
+            | Op::PocketFor { child, .. }
             | Op::Piece { child, .. } => vec![*child],
+            Op::Mark { child, mark, .. } => vec![*child, *mark],
         })
     }
 
@@ -3383,6 +3428,7 @@ impl Doc {
                 }
                 Op::SurfaceLoft { sections, .. } => sections.iter().flat_map(|s| s.curve.iter()).collect(),
                 Op::SplitAt { seam: Some(seam), .. } => seam.line.iter().collect(),
+                Op::SplitAt { pins: Some(pins), .. } | Op::Pin { pins, .. } => pins.outline.iter().flatten().collect(),
                 _ => Vec::new(),
             }
         });

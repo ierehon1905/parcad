@@ -1,5 +1,6 @@
 use crate::backend::*;
 
+mod joints;
 mod shapes;
 mod shell;
 mod transforms;
@@ -282,7 +283,18 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         }
         Op::BridgeHoles { child, layer, up, on } => treatments::lower_bridge_holes(doc, node, id, label, offset, child, layer, up, on)?,
         Op::TeardropHoles { child, flat, up, on } => treatments::lower_teardrop_holes(doc, node, id, label, offset, child, flat, up, on)?,
-        Op::SplitAt { child, level, over, up, seam } => treatments::lower_split_at(doc, node, id, label, offset, child, level, over, up, seam.as_ref())?,
+        Op::SplitAt { child, level, over, up, seam, pins } => {
+            let side = treatments::lower_split_at(doc, node, id, label, offset, child, level, over, up, seam.as_ref())?;
+            match pins {
+                Some(pins) if seam.is_none() => joints::with_pin_holes(doc, node, id, label, offset, *child, *level, *up, pins, side)?,
+                Some(_) => bail!("node {id} ({label}) cuts along a seam and asks for pins: a seam locks by itself, so leave one of the two out"),
+                None => side,
+            }
+        }
+        Op::Pin { child, level, up, pins, index } => joints::lower_pin(doc, node, id, label, offset, *child, *level, *up, pins, *index)?,
+        Op::Mark { child, mark, out, toward, deep } => joints::lower_mark(doc, node, id, label, offset, *child, *mark, *out, *toward, *deep)?,
+        Op::StepIn { child, gap, up } => joints::lower_step_in(doc, node, id, label, offset, *child, *gap, *up)?,
+        Op::PocketFor { child, up } => joints::lower_pocket_for(doc, node, id, label, offset, *child, *up)?,
         Op::Piece { child, index, of } => treatments::lower_piece(doc, node, id, label, offset, child, index, of)?,
         Op::SurfaceExtrude { curve, closed, height } => surfaces::surface_extrude(node, id, offset, curve, *closed, *height)?.with_frame(KernelAnchor::at(offset)),
         Op::SurfaceRevolve { curve, closed, degrees } => surfaces::surface_revolve(node, id, offset, curve, *closed, *degrees)?.with_frame(KernelAnchor::at(offset)),

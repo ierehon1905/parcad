@@ -41,7 +41,7 @@ version. So:
 
 - **`requires` lists the features a graph uses that an older host cannot
   read**, each as `{ feature, after, what }`, stamped by `build()` in
-  `app/src/dsl.ts` from `GRAPH_FEATURES`. Only features a graph actually uses
+  `app/src/dsl/features.ts` from `GRAPH_FEATURES`. Only features a graph actually uses
   are listed, and only features newer than the version that started reading
   `requires` exist at all.
 - **A host refuses an id it does not know, in the writer's words**:
@@ -1767,6 +1767,44 @@ is geometry the script draws on the halves, not another option of `splitAt`.
 
 How much load a neck carries is not measured, and the reply says so. No seam
 has been printed yet.
+
+### Pins, numbers and pieces that drop in
+
+Three more ways to put printed pieces together, each a graph op that says what
+is wanted and leaves the place to the solid the kernel has:
+
+| what a script writes | the ops | what the kernel finds |
+|---|---|---|
+| `.splitAt(150, { pins: 2 })` | `SplitAt`'s `pins`, one `Pin` a pin | where the pins stand, and how large |
+| `.splitAt(150, { mark: true })` | `Mark` on each side | a flat place for the number, and its size |
+| `dropIn({ body, coat })` | `PocketFor` in the body, `StepIn` on the piece | the outline both share |
+
+- **A place** comes from `crates/parcad-occt/src/room.rs`: the solid is sliced
+  at every height the thing reaches, and a place is good where every slice has
+  material round it. Pins stand well inside the edge and as far apart as that
+  lets them. Both sides of a cut and each pin ask the same question of the same
+  uncut shape, so they agree without the graph carrying an answer; the last
+  answer is kept, and the whole of each hole is measured inside the solid
+  before it is cut.
+- **A pin** prints lying down, its layers along it, so bending does not peel
+  them: `lying` is in the graph, and a pin's body says it as its `printedUp`.
+  The ready outline has eight sides and lies on one. Its hole ends in a point,
+  because a flat roof sags onto the pin; an outline of the script's own gets a
+  flat end, since no one point suits every outline.
+- **A number** goes on the cut face, which the join hides. A seam's cut is seen
+  from above, so there it goes on the side that lies on the bed, near the seam.
+  `mark: true` counts in the order the script cuts, an imported part's own
+  cuts included, and a script run again counts from the start.
+- **A piece that drops in** is stepped in from its walls, and its pocket is its
+  outline taken straight from its foot to its top. Cut with the piece itself, a
+  rounded top edge closed the pocket over it, which the measurement caught.
+- **The reply** is the same `joints` verdict. Pins are read from the distances
+  between bodies; a dropped-in piece is lifted out along `up` and must run into
+  nothing (`crates/parcad-occt/src/dropped_in.rs`). Neither holds by itself, and
+  the verdict says glue does.
+
+The gap of all of them is `brief({ jointGapMm })`, as a seam's is (`jointGap` in
+`app/src/dsl/seams.ts`). None has been printed yet.
 
 ### A part in several variants
 

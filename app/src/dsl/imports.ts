@@ -487,7 +487,7 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
   if (label) throw new Error(`${name}: ${label.message}`);
 
   const frame: ImportFrame = { name, given: params, declared: false, run: ++runState.importRuns };
-  const before = { notes: runState.notes.length, notesChars: runState.notesChars, notesDropped: runState.notesDropped, asked: runState.holesAsked.length, primitives: runState.roundPrimitives.length };
+  const before = { notes: runState.notes.length, notesChars: runState.notesChars, notesDropped: runState.notesDropped, asked: runState.holesAsked.length, cutsMarked: runState.cutsMarked, primitives: runState.roundPrimitives.length };
   const outerBrief = runState.declaredBrief;
   const outerCallStack = runState.importCallStack;
   runState.importCallStack ??= new Error().stack;
@@ -504,6 +504,7 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
       runState.notesChars = before.notesChars;
       runState.notesDropped = before.notesDropped;
       runState.holesAsked.length = before.asked;
+      runState.cutsMarked = before.cutsMarked;
       for (const [key, index] of runState.holesAskedAt) if (index >= before.asked) runState.holesAskedAt.delete(key);
       for (const [key, sized] of runState.sizings) if (sized.frames.includes(frame)) runState.sizings.delete(key);
       runState.roundPrimitives.length = before.primitives;
