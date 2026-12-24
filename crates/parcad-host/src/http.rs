@@ -539,7 +539,7 @@ fn described(challenge: &str, message: &str) -> header::HeaderValue {
 fn health(capability: service::Capability) -> Json<serde_json::Value> {
     let mut body = json!({
         "app": "parcad",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": parcad_core::envelope::HOST_VERSION,
         // The frontend reads this to confirm it is talking to a real host
         // before it decides it has a backend at all.
         "transport": "http",

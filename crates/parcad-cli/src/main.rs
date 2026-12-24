@@ -142,7 +142,7 @@ fn parse_args() -> Result<Args> {
                 ))
             }
             "--version" => {
-                println!("parcad {}", env!("CARGO_PKG_VERSION"));
+                println!("parcad {}", parcad_core::envelope::HOST_VERSION);
                 std::process::exit(0);
             }
             "-h" | "--help" => {

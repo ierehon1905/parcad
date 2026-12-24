@@ -2028,7 +2028,7 @@ impl Parcad {
             "opened_by": about_part.and(opened_by),
             // Named only with a part the user opened to the developer.
             "account": about_part.map(|_| tenant.id.as_str()),
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": parcad_core::envelope::HOST_VERSION,
             "delivered": format!("Delivered to parcad's developer. {answer} Say so to the user."),
         });
         Ok(rmcp::model::CallToolResult::structured(reply(format!(
@@ -2449,7 +2449,7 @@ impl ServerHandler for Parcad {
     fn get_info(&self) -> ServerInfo {
         let mut server_info = Implementation::default();
         server_info.name = "parcad".into();
-        server_info.version = env!("CARGO_PKG_VERSION").into();
+        server_info.version = parcad_core::envelope::HOST_VERSION.into();
 
         // What this host can do beyond its version, under the name a client
         // switches on: `capabilities.experimental.parcad`. Evaluate `viewer`

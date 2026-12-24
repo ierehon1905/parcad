@@ -309,7 +309,7 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(&text).unwrap();
             assert_eq!(
                 json["version"],
-                env!("CARGO_PKG_VERSION"),
+                parcad_core::envelope::HOST_VERSION,
                 "packaging/{manifest} names another version; set it to the workspace's"
             );
         }

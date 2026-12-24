@@ -73,7 +73,7 @@ pub const FEATURES: &[&str] = &[
 ];
 
 /// The version of parcad reading the graph.
-pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const HOST_VERSION: &str = env!("PARCAD_VERSION");
 
 /// For a graph known to need a newer host.
 fn update_now() -> String {

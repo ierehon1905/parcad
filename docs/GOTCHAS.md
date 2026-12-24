@@ -3404,6 +3404,28 @@ worker. The corpus had the same fault in release: `cargo run -p parcad-eval`
 after `cargo build -p parcad-cli -p parcad-eval` compiled 20 units again, so the
 gate runs the binary. A new step reuses a selection already there.
 
+### A release bump compiled everything from nothing
+
+Found on 2026-12-24. Every crate took `version.workspace = true`, and cargo
+hashes a crate by its version, so after a bump none of our crates had a build to
+start from, in any checkout. A push check right after 0.0.77 took 287 s, about
+170 s of it compiling; the ordinary tests took 12 s.
+
+Building every test after a bump, machine at load 37 to 76:
+
+| who takes the release's version | |
+|---|---|
+| the two programs, and `parcad-core` by its build script | 39 s, 33 s |
+| `parcad-core` alone, by its build script | 27 s, 25 s |
+
+So every crate of ours stays at 0.0.0, and `crates/parcad-core/build.rs` reads
+the number out of the root `Cargo.toml` into `envelope::HOST_VERSION`, which
+everything else quotes. A bump then compiles as an edit to `parcad-core` does. A
+release changes the files it did before, except `Cargo.lock`.
+`packaging/check_plugins.py` fails when a crate takes the version again. Setting
+it when a program starts would save the rest, and a program that forgot would
+report the wrong version, so it is compiled in.
+
 ### A check started at low priority takes several times as long
 
 Measured on 2026-12-24 on a 14-core M4 Pro at load 48, with other builds
