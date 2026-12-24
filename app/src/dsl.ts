@@ -54,6 +54,7 @@ export {
   printedTogether,
   build,
 } from "./dsl/build";
+export { dropIn } from "./dsl/joints";
 export {
   type Part,
   type Check,
@@ -227,6 +228,7 @@ export {
   type FaceSelector,
   type ShellOptions,
   type SplitOptions,
+  type PinOptions,
   type EdgeQuery,
   type EdgeSelector,
   type VertexQuery,

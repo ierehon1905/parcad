@@ -66,7 +66,7 @@ jobs:
           sudo apt-get update
           # WebKitGTK for the window; libclang for rquickjs's bindgen.
           # squashfs-tools reads the AppImage's file modes in "Collect the bundles".
-          # ninja for OSPRay's superbuild, which the photo renderer links.
+          # ninja for the photo renderers' libraries (tools/build-photo.sh).
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
             librsvg2-dev patchelf libclang-dev squashfs-tools ninja-build
 
@@ -88,10 +88,10 @@ jobs:
         if: steps.occt.outputs.cache-hit == 'true'
         run: echo "PARCAD_OCCT_PREBUILT=$PWD/occt-prebuilt" >> "$GITHUB_ENV"
 
-      # OSPRay is built from source once per change to how it is built: the
-      # install is under target/ospray, named for the version and options.
-      - name: Restore the OSPRay install
-        if: runner.os == 'Linux'
+      # The photo renderers' libraries are built from source once per change to
+      # how they are built: the install is under target/ospray, named for the
+      # versions and options.
+      - name: Restore the photo renderers' libraries
         uses: actions/cache@v4
         with:
           path: target/ospray/install-*
@@ -138,6 +138,11 @@ jobs:
       - name: Measure the geometry this release would ship
         run: cargo run --locked --release -p parcad-eval
 
+      - name: Build the photo renderers
+        run: |
+          [ "$RUNNER_OS" != macOS ] || command -v ninja >/dev/null || brew install ninja
+          tools/build-photo.sh --bundle
+
       # The bundler writes AppRun as 0770 and fetches it only when missing (docs/GOTCHAS.md).
       - name: Hand the AppImage bundler a launcher everyone can run
         if: runner.os == 'Linux'
@@ -157,6 +162,7 @@ jobs:
       - name: Bundle the app
         run: |
           cd app && bun run tauri build --bundles ${{ matrix.bundles }} \
+            --config src-tauri/tauri.photo${{ runner.os == 'Windows' && '.windows' || '' }}.conf.json \
             --config '{"build":{"beforeBuildCommand":"bun run build"}}' \
             -- -p parcad-app -p parcad-cli --locked
 
@@ -186,11 +192,7 @@ jobs:
           # Its own folder: this LICENSE and ParCAD's share a name.
           mkdir -p "$out/licenses/opencascade-rs"
           cp vendor/opencascade/LICENSE "$out/licenses/opencascade-rs/"
-          # The photo renderer and the OSPRay libraries it loads ride in the
-          # Linux archive alone: the hosted server is built from it.
-          if [ "$RUNNER_OS" = Linux ]; then
-            tools/build-photo.sh --into "$out"
-          fi
+          tools/build-photo.sh --into "$out"
           if [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip "$out.zip" "$out" > /dev/null
           else
@@ -213,13 +215,37 @@ jobs:
             ./parcad$exe call evaluate_part --set script=@examples/bracket.js > reply.json
           jq '{volume_mm3, faces, watertight, backend}' reply.json
           jq -e '.backend == "brep" and .faces == 22 and .watertight and (.volume_mm3 - 55074.791 | fabs) < 30' reply.json > /dev/null
-          # The photo renderer loads OSPRay from the archive's ospray/, nowhere else.
-          if [ "$RUNNER_OS" = Linux ]; then
-            if ldd parcad-photo ospray/*.so* | grep "not found"; then echo "a library of the photo renderer is missing from ospray/" >&2; exit 1; fi
-            PARCAD_PROJECTS_DIR="$away/projects" PARCAD_HTTP_PORT=4390 \
-              ./parcad call photograph_part --set script=@examples/bracket.js --set width:=160 --set height:=90 --set samples:=1 > photo.json
-            jq -e '.width == 160 and (.bodies | length) == 1' photo.json > /dev/null
+          # The photo renderers load their libraries from the archive's ospray/, nowhere else.
+          if [ "$RUNNER_OS" = Linux ] && ldd parcad-photo ospray/*.so* | grep "not found"; then
+            echo "a library of the photo renderer is missing from ospray/" >&2; exit 1
           fi
+          # First as a user has it, then with the CPU chosen, whose failure the card would otherwise hide.
+          for chosen in gpu cpu; do
+            echo "{\"trace_on\": \"$chosen\"}" > "$away/projects/.photo.json"
+            PARCAD_PROJECTS_DIR="$away/projects" PARCAD_HTTP_PORT=4390 \
+              ./parcad$exe call photograph_part --set script=@examples/bracket.js --set width:=160 --set height:=90 --set samples:=1 > photo.json
+            jq -c '{chosen: "'$chosen'", seconds, fell_back}' photo.json
+            jq -e '.width == 160 and (.bodies | length) == 1' photo.json > /dev/null
+          done
+          jq -e '.fell_back == null' photo.json > /dev/null
+
+      # What a hosted server is: the same host without the half that traces a photo
+      # on a graphics card (`gpu-photo` in crates/parcad-cli/Cargo.toml), nor its
+      # renderer. Built last, since it replaces target/release/parcad.
+      - name: Stage the server archive
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          out="parcad-server-${{ matrix.triple }}"
+          cargo build --locked --release -p parcad-cli --no-default-features
+          mkdir -p "$out"
+          cp target/release/parcad target/release/parcad-occt-worker "$out/"
+          cp -R "parcad-cli-${{ matrix.triple }}/examples" "parcad-cli-${{ matrix.triple }}/licenses" "$out/"
+          tools/build-photo.sh --server --into "$out"
+          PARCAD_PROJECTS_DIR="$RUNNER_TEMP/server" PARCAD_HTTP_PORT=4391 \
+            "$out/parcad" call photograph_part --set script=@examples/bracket.js --set width:=160 --set height:=90 --set samples:=1 > server-photo.json
+          jq -e '.width == 160' server-photo.json > /dev/null
+          tar czf "$out.tar.gz" "$out"
 
       # The same files as the tarball plus the plugin's launcher, as an MCP
       # bundle: what Claude Desktop installs and what the MCP Registry lists. The
@@ -300,7 +326,7 @@ jobs:
               cp target/release/bundle/msi/*.msi target/release/bundle/nsis/*.exe dist/
               ;;
           esac
-          cp parcad-cli-*.tar.gz parcad-cli-*.zip parcad-mcp-*.mcpb dist/ 2>/dev/null || true
+          cp parcad-cli-*.tar.gz parcad-cli-*.zip parcad-server-*.tar.gz parcad-mcp-*.mcpb dist/ 2>/dev/null || true
           ls parcad-cli-* >/dev/null
           ls -lh dist
 
@@ -330,7 +356,7 @@ jobs:
     env: *bundle-env
     steps: *bundle-steps
 
-  # The hosted server's image (packaging/docker) from the Linux archive the draft
+  # The hosted server's image (packaging/docker) from the server archive the draft
   # will carry, as `<version>` only; publish.yml moves `latest` onto it.
   image:
     needs: bundle-linux
@@ -351,13 +377,13 @@ jobs:
           path: dist
 
       # PARCAD_SOURCE=local: a draft's files have no download URL until it is published.
-      - name: Build the image from the Linux archive
+      - name: Build the image from the server archive
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
-          asset=parcad-cli-x86_64-unknown-linux-gnu
+          asset=parcad-server-x86_64-unknown-linux-gnu
           sha256sum "dist/$asset.tar.gz"
           mkdir unpacked
           tar -xzf "dist/$asset.tar.gz" -C unpacked
@@ -480,12 +506,13 @@ jobs:
             | Linux x86_64 | `.deb` or `.AppImage` | `parcad-cli-x86_64-unknown-linux-gnu.tar.gz` |
             | Windows x86_64 | `.msi` or `-setup.exe` | `parcad-cli-x86_64-pc-windows-msvc.zip` |
 
-            A `parcad-cli-*` archive is `parcad serve`, its B-rep worker, the
-            seed parts and the licence texts; keep the worker beside `parcad`.
+            A `parcad-cli-*` archive is `parcad serve`, its B-rep worker, its
+            photo renderers, the seed parts and the licence texts; keep them
+            beside `parcad`.
             `parcad-mcp-*.mcpb` is the same host as an MCP bundle, for Claude
             Desktop and the MCP Registry. `SHA256SUMS.txt` checksums all of it.
-            The Linux archive as one server for many accounts is
-            `ghcr.io/ierehon1905/parcad:<version>` (docs/HOSTING.md).
+            `parcad-server-*` is one server for many accounts, as
+            `ghcr.io/ierehon1905/parcad:<version>` runs it (docs/HOSTING.md).
 
             Contains LGPL-2.1 and MPL-2.0 components — see NOTICE.md. You may
             replace the OpenCASCADE inside this program with your own build;

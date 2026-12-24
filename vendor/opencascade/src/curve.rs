@@ -2,7 +2,7 @@
 //! outline stepped inward, and a loft that may close onto a point. Added for
 //! parcad; see PARCAD-CHANGES.md.
 
-use crate::primitives::{Edge, Shape, Wire};
+use crate::primitives::{Edge, Face, Shape, Wire};
 use glam::DVec3;
 
 /// What [`Edge::fit`] measured on the curve it built.
@@ -59,6 +59,13 @@ pub enum InsetOutcome {
     NotBuilt,
 }
 
+impl Face {
+    /// The wire round each hole in the face; [`Face::outer_wire`] is the one they lie inside.
+    pub fn hole_wires(&self) -> Vec<Wire> {
+        (0..).map(|index| ffi::parcad_hole_wire(&self.inner, index)).take_while(|wire| !wire.is_null()).map(|inner| Wire { inner }).collect()
+    }
+}
+
 impl Edge {
     /// A non-rational, non-periodic B-spline through `poles`, with its knot
     /// vector given as distinct values and their multiplicities.
@@ -74,6 +81,14 @@ impl Edge {
     pub fn deviation_from(&self, points: &[DVec3]) -> Result<f64, String> {
         let flat: Vec<f64> = points.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
         ffi::parcad_edge_deviation(&self.inner, &flat).map_err(|e| e.what().to_string())
+    }
+
+    /// The same edge between the same vertices, an offset curve written out as
+    /// a B-spline within `tolerance`: what an edge taken from [`Wire::inset`]
+    /// needs before it is joined to edges made afresh.
+    pub fn written_out(&self, tolerance: f64) -> Result<Edge, String> {
+        let inner = ffi::parcad_edge_written_out(&self.inner, tolerance).map_err(|e| e.what().to_string())?;
+        Ok(Edge { inner })
     }
 
     /// A B-spline fitted through `points` in order (`AppDef_BSplineCompute`
@@ -106,7 +121,8 @@ impl Wire {
         Shape { inner: opencascade_sys::ffi::TopoDS_Shape_to_owned(shape) }
     }
 
-    /// This closed planar outline stepped inward by `distance`
+    /// This closed planar outline stepped inward by `distance`, or outward
+    /// where it is under zero
     /// (`BRepOffsetAPI_MakeOffset`, intersection joins), as one closed wire;
     /// an outline of one edge comes back as one edge. The report's distances
     /// are measured on the wire returned, every point of which should lie
@@ -186,6 +202,7 @@ pub(crate) mod ffi {
         type TopoDS_Shape = opencascade_sys::ffi::TopoDS_Shape;
         type TopoDS_Wire = opencascade_sys::ffi::TopoDS_Wire;
         type TopoDS_Edge = opencascade_sys::ffi::TopoDS_Edge;
+        type TopoDS_Face = opencascade_sys::ffi::TopoDS_Face;
         type ParcadLoft;
         type ParcadFit;
         type ParcadInset;
@@ -197,6 +214,10 @@ pub(crate) mod ffi {
             mults: &[i32],
             degree: i32,
         ) -> Result<UniquePtr<TopoDS_Edge>>;
+
+        fn parcad_edge_written_out(edge: &TopoDS_Edge, tolerance: f64) -> Result<UniquePtr<TopoDS_Edge>>;
+
+        fn parcad_hole_wire(face: &TopoDS_Face, index: i32) -> UniquePtr<TopoDS_Wire>;
 
         fn parcad_edge_deviation(edge: &TopoDS_Edge, points: &[f64]) -> Result<f64>;
 

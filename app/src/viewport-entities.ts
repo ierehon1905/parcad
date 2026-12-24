@@ -8,34 +8,8 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { VertexPoint } from "./entities";
+import { gold, goldHex } from "./scene-tokens";
 import type { EdgeCurve, SceneLook, TargetVertex } from "./viewport";
-
-/**
- * `--color-gold` from the stylesheet rather than a second copy of it.
- *
- * Gold means the same thing in the scene as it does in the DOM — *this is the
- * one you are pointing at* — and the editor's treatment mark and the target
- * preview already read it from the theme. Every other colour in this file is
- * the scene's own shading palette and is deliberately not a token: nothing in
- * the DOM wears them.
- *
- * Read lazily, because a custom property does not resolve until the CSS is in.
- */
-let goldCache: string | undefined;
-export function gold(): string {
-  if (goldCache === undefined) {
-    goldCache = getComputedStyle(document.documentElement).getPropertyValue("--color-gold").trim();
-    if (!/^#[0-9a-f]{6}$/i.test(goldCache)) {
-      throw new Error(
-        `--color-gold read as ${goldCache || "nothing"}. The viewport takes it from ` +
-          `the @theme block in app/src/style.css; a renamed or removed token lands here.`,
-      );
-    }
-  }
-  return goldCache;
-}
-
-export const goldHex = () => Number.parseInt(gold().slice(1), 16);
 
 /**
  * Turn logical edges into a body's drawn sets — creases and tangents, one draw

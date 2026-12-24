@@ -8,6 +8,11 @@ description = "What parcad can do, and the HTTP and MCP hosts that expose it —
 [build-dependencies]
 serde_json.workspace = true
 
+[features]
+# Photos on this machine's graphics card and the live photo in the window: for
+# hosts on somebody's own computer. A hosted server is built without it.
+gpu-photo = ["parcad-photo/gpu"]
+
 [dependencies]
 parcad-core = { path = "../parcad-core" }
 # Default features only: this pulls in the host half, which spawns a worker and

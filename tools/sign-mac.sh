@@ -46,11 +46,12 @@ sign() { codesign --force --options runtime --timestamp --sign "$identity" "$@";
 # Inside out: every Mach-O in the bundle before the bundle, whose seal covers them.
 while IFS= read -r -d '' f; do
   if file -b "$f" | grep -q '^Mach-O'; then sign "$f"; fi
-done < <(find "$app/Contents" -type f -perm -u+x -print0)
+done < <(find "$app/Contents" -type f -print0)
 sign "$app"
 for bin in "${binaries[@]}"; do sign "$bin"; done
 
-for bin in "$app"/Contents/MacOS/* "${binaries[@]}"; do
+shopt -s nullglob
+for bin in "$app"/Contents/MacOS/* "$app"/Contents/Resources/ospray/*.dylib "${binaries[@]}"; do
   details=$(codesign -dvv "$bin" 2>&1)
   grep -q "^Authority=$identity\$" <<<"$details" && grep -q 'flags=.*(runtime)' <<<"$details" \
     || { echo "$bin is not signed by $identity with the hardened runtime; notarisation would refuse it" >&2; exit 1; }

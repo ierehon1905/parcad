@@ -141,6 +141,10 @@ const CARRYING_OPS = [
 /** The script's word for a graph op that makes a new shape from others and so carries no anchors. */
 const DROPPING_OPS: Record<string, string> = {
   split_at: "splitAt",
+  pin: "splitAt",
+  mark: "splitAt",
+  step_in: "dropIn",
+  pocket_for: "dropIn",
   piece: "pieces",
   patch: "patch",
   stitch: "stitchSurfaces",

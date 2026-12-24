@@ -455,7 +455,12 @@ made of arcs and splines.
   with parameters in millimetres it fitted nothing but the first sliver of
   the range and fell back to interpolation while reporting done, and driven
   correctly it still reports done on the interpolation fallback.
-- `Wire::inset(distance, tolerance)` — a closed planar outline stepped inward
+- `Face::hole_wires()` — the wire round each hole of a face, over
+  `TopExp_Explorer`, every wire but `BRepTools::OuterWire`'s: a piece let into
+  a pocket steps its holes outward as it steps its outline in.
+- `Wire::inset(distance, tolerance)` — a closed planar outline stepped inward,
+  or outward by a distance below zero, where the corners that turn the other
+  way are the ones the rule below allows for,
   with `BRepOffsetAPI_MakeOffset` on the face the wire bounds,
   `GeomAbs_Intersection` joins so a polygon keeps its edge count,
   `Perform(-distance)`. Measured, not trusted: an `InsetOutcome` is `Built`
@@ -835,6 +840,17 @@ normal from one `BRepGProp_Face`: the same projection and the same normal,
 to the bit, for every point (the grid is built once and nothing else a point
 computes is left for the next). Used for an edge's two faces wherever parcad
 lists a shape's edges with their faces.
+
+## `Edge::written_out`
+
+`parcad_edge_written_out` returns an edge between the same vertices with a
+`Geom_OffsetCurve` written as the B-spline it is within a tolerance
+(`GeomConvert_ApproxCurve`, held to its `MaxError`); any other curve is kept.
+C2, so two pieces of one curve still meet with one curvature: at C1 the wall they
+make showed an edge at four of the joins.
+An edge out of `Wire::inset` needs it before it is wired to edges made afresh:
+on a plane other than the offset builder's own, ProjLib puts an offset curve
+0.0068 mm off, and its neighbours cross.
 
 ## `Edge::curve_info`, `Face::surface_info`, `Shape::edge_face_map` (`inspect.rs` / `inspect.hxx`)
 

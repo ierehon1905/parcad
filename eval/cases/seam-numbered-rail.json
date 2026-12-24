@@ -1,0 +1,131 @@
+{
+  "name": "seam-numbered-rail",
+  "script": "eval/scripts/seam-numbered-rail.js",
+  "why": "The same number under both sides of each seam, near the seam and clear of a hole.",
+  "brep": {
+    "size": [
+      360.0,
+      40.0,
+      8.0
+    ],
+    "volume_mm3": 113312.963,
+    "area_mm2": 37376.285,
+    "triangles": 2804,
+    "bodies": 3,
+    "voids": 0,
+    "stands_on_mm2": 14066.454,
+    "stands_on_patches": 3,
+    "watertight": true,
+    "faces": 80,
+    "edges": 420,
+    "curves": 198,
+    "tangent_curves": 18,
+    "requires": [
+      "split-at",
+      "split-seam",
+      "cut-marks",
+      "section-curves",
+      "bspline-knots"
+    ],
+    "joints": [
+      "`a` and `b` lock: pulled apart along x they catch after 0.375 mm, and no pull in the plane of the seam frees them until the plastic gives 2.549 mm. One drops into the other along z, 0.197 mm of room between them",
+      "`b` and `c` lock: pulled apart along x they catch after 0.654 mm, and no pull in the plane of the seam frees them until the plastic gives 1.91 mm. One drops into the other along z, 0.2 mm of room between them"
+    ],
+    "named_bodies": {
+      "a": {
+        "size": [
+          134.701,
+          40.0,
+          8.0
+        ],
+        "volume_mm3": 37937.285,
+        "faces": 26,
+        "edges": 138,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "b": {
+        "size": [
+          132.528,
+          40.0,
+          8.0
+        ],
+        "volume_mm3": 38465.736,
+        "faces": 31,
+        "edges": 162,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "c": {
+        "size": [
+          120.0,
+          40.0,
+          8.0
+        ],
+        "volume_mm3": 36909.943,
+        "faces": 23,
+        "edges": 120,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "a/b": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "a/c": {
+        "verdict": "clear",
+        "clearance_mm": 105.65,
+        "interference_mm3": 0.0
+      },
+      "b/c": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "a": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 18.556,
+        "bed_mm2": 4725.163,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 11.129
+      },
+      "b": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 52.889,
+        "bed_mm2": 4759.309,
+        "faces": 2,
+        "bridges": 2,
+        "support_mm3": 32.544
+      },
+      "c": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 34.333,
+        "bed_mm2": 4581.983,
+        "faces": 1,
+        "bridges": 1,
+        "support_mm3": 20.584
+      }
+    }
+  }
+}

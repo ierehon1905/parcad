@@ -45,7 +45,7 @@ use axum::{
     http::{header, StatusCode, Uri},
     middleware::Next,
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -74,30 +74,6 @@ struct EvaluateRequest {
     /// Reply once the part is meshed, leaving the rest to `/api/measure`.
     #[serde(default)]
     measure_later: bool,
-}
-
-/// A photo of the part the window shows, and how to take it.
-#[derive(Deserialize)]
-struct PhotoRequest {
-    graph: serde_json::Value,
-    #[serde(default)]
-    scene: Option<String>,
-    #[serde(default)]
-    material: Option<String>,
-    #[serde(default)]
-    colour: Option<String>,
-    #[serde(default)]
-    azimuth_deg: Option<f32>,
-    #[serde(default)]
-    elevation_deg: Option<f32>,
-    #[serde(default)]
-    focal_length_mm: Option<f32>,
-    #[serde(default)]
-    width: Option<u32>,
-    #[serde(default)]
-    height: Option<u32>,
-    #[serde(default)]
-    samples: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -155,9 +131,10 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
         std::future::ready(health(cap))
     };
     let Some(accounts) = accounts else {
-        return Router::new()
-            .route("/api/health", get(health))
-            .merge(api())
+        let here = Router::new().route("/api/health", get(health)).merge(api());
+        #[cfg(feature = "gpu-photo")]
+        let here = here.merge(live::routes());
+        return here
             // The same application again, for a model rather than a person. It
             // reaches `service` through the same functions, and the scripts it
             // sends run in `script`'s sandbox rather than the webview.
@@ -316,6 +293,7 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/export/step", post(export_step))
         // A path-traced photo, where the host has the renderer; GET says whether it has.
         .route("/api/photo", get(photo_offered).post(photo))
+        .route("/api/photo/trace-on", put(photo_trace_on))
         // What export_part and a reply's `markdown` wrote, back as a download:
         // the only way a file in a hosted account's folder reaches its client.
         .route("/api/exports/{*name}", get(export_file))
@@ -686,23 +664,8 @@ async fn photo_offered() -> Json<serde_json::Value> {
     Json(crate::photo::offered())
 }
 
-async fn photo(Json(request): Json<PhotoRequest>) -> Result<Response, Failed> {
-    let doc = service::parse_graph(request.graph).map_err(Failed)?;
-    let view = parcad_photo::View::default();
-    let asked = crate::photo::Asked {
-        scene: request.scene.as_deref().map(crate::photo::scene_named).transpose().map_err(Failed)?.unwrap_or_default(),
-        material: request.material.as_deref().map(crate::photo::material_named).transpose().map_err(Failed)?,
-        colour: request.colour,
-        view: parcad_photo::View {
-            azimuth_deg: request.azimuth_deg.unwrap_or(view.azimuth_deg),
-            elevation_deg: request.elevation_deg.unwrap_or(view.elevation_deg),
-            focal_length_mm: request.focal_length_mm.unwrap_or(view.focal_length_mm),
-        },
-        width: request.width.unwrap_or(1280),
-        height: request.height.unwrap_or(720),
-        samples: request.samples.unwrap_or(parcad_photo::DEFAULT_SAMPLES),
-        body: None,
-    };
+async fn photo(Json(request): Json<crate::photo::Request>) -> Result<Response, Failed> {
+    let (doc, asked) = request.read().map_err(Failed)?;
     let png = blocking(move || {
         let evaluated = service::evaluate_first(&doc, None)?;
         let taken = crate::photo::take(&evaluated, &asked, std::time::Duration::from_secs(60))?;
@@ -711,6 +674,46 @@ async fn photo(Json(request): Json<PhotoRequest>) -> Result<Response, Failed> {
     })
     .await?;
     Ok(([(header::CONTENT_TYPE, "image/png")], png).into_response())
+}
+
+#[derive(Deserialize)]
+struct TraceOn {
+    trace_on: parcad_photo::Processor,
+}
+
+async fn photo_trace_on(Json(chosen): Json<TraceOn>) -> Result<Json<serde_json::Value>, Failed> {
+    blocking(move || crate::photo::choose_processor(chosen.trace_on)).await?;
+    Ok(Json(crate::photo::offered()))
+}
+
+/// The photo that follows the window's camera, where this build has one.
+#[cfg(feature = "gpu-photo")]
+mod live {
+    use super::*;
+    use crate::live_photo;
+
+    pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+        Router::new().route("/api/photo/live", post(stage).put(look).delete(let_go))
+    }
+
+    async fn stage(Json(request): Json<live_photo::Staging>) -> Result<Json<live_photo::Staged>, Failed> {
+        Ok(Json(blocking(move || live_photo::stage(request)).await?))
+    }
+
+    async fn look(Json(at): Json<live_photo::LookAt>) -> Result<Response, Failed> {
+        let picture = blocking(move || live_photo::look(at)).await?;
+        Ok(([(header::CONTENT_TYPE, "application/octet-stream")], picture).into_response())
+    }
+
+    #[derive(Deserialize)]
+    struct LetGo {
+        window: String,
+    }
+
+    async fn let_go(Json(LetGo { window }): Json<LetGo>) -> Json<serde_json::Value> {
+        live_photo::let_go(&window);
+        Json(serde_json::json!({}))
+    }
 }
 
 /// An export handed back whole, counted as one of the account's exports.

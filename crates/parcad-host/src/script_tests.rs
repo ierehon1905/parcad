@@ -1,6 +1,6 @@
 use super::*;
 
-/// `GRAPH_FEATURES` in dsl.ts and `envelope::FEATURES` are one list kept
+/// `GRAPH_FEATURES` in features.ts and `envelope::FEATURES` are one list kept
 /// in two languages: every id the DSL can stamp is one this host reads,
 /// and every id the host reads is one the DSL stamps when it is used.
 #[test]
@@ -57,6 +57,10 @@ fn every_graph_feature_is_stamped_and_read() {
         (
             "part-brief",
             "brief({ envelope: [95, 70, 16], budgetCm3: 12 });\nreturn box(10, 10, 10);".to_owned(),
+        ),
+        (
+            "printer-bed",
+            "brief({ printer: { name: \"Voron 2.4\", bed: [300, 300, 280] } });\nreturn box(10, 10, 10);".to_owned(),
         ),
         (
             "query-not",
@@ -133,6 +137,9 @@ fn every_graph_feature_is_stamped_and_read() {
             "const p = box(40, 30, 10).cut(box(20, 14, 6).at(0, 0, 4).tag(\"pocket\")); return p.union(cylinder(3, 5).in(p.faces({ on: \"pocket\", facing: \"+z\" }).frame(), \"bottom\"));".to_owned(),
         ),
         ("split-seam", "const [left, right] = box(60, 20, 6).splitAt(0, { up: \"x\", seam: \"puzzle\" }); return { left, right };".to_owned()),
+        ("loose-pins", "const [lower, upper, pin] = box(40, 40, 60).splitAt(0, { pins: 1 }); return { lower, upper, pin };".to_owned()),
+        ("cut-marks", "const [lower, upper] = box(40, 40, 60).splitAt(0, { mark: true }); return { lower, upper };".to_owned()),
+        ("drop-in", "return dropIn({ body: box(40, 40, 10), coat: box(10, 10, 4).at(0, 0, 3) });".to_owned()),
         (
             "hole-sections",
             "return { plate: box(20, 20, 6).cut(box(5, 8, 10)), checks: [{ holes: { across: [5, 8] } }] };".to_owned(),

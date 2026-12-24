@@ -70,7 +70,8 @@ pub struct PrintCheck {
     pub failed: Vec<PrintFinding>,
     /// What is flagged: a named body in several pieces, a ceiling no bridge
     /// carries whole, walls between `floor_mm` and `minimum_mm`, every cut
-    /// into a feature it was not for, and any other overhang.
+    /// into a feature it was not for, and any other overhang but a ceiling a
+    /// few lines across, such as an engraving's on the bed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flagged: Vec<PrintFinding>,
     /// Print tricks in the script, whatever the verdict: each op that
@@ -300,6 +301,9 @@ fn is_nothing(n: &f64) -> bool {
 /// A face at or under this angle to the bed is a ceiling: `overhang.rs`'s own.
 const CEILING_DEG: f64 = 1.0;
 
+/// A ceiling this far from wall to wall is five lines of a 0.4 nozzle at the most: it closes on any printer, mm.
+const SHORT_BRIDGE_MM: f64 = 2.0;
+
 /// The tag that says most about a face: of those it carries, the one on the
 /// fewest faces of the part, the nearest of equals. A tag on a whole body is
 /// on every face of it and tells none apart.
@@ -387,13 +391,20 @@ impl BodyPrint {
         self.bridge_of(worst).is_none_or(|b| b.hanging_mm2 > 0.0).then_some(worst)
     }
 
+    /// Whether all that faces down is the floor of an engraving or the like:
+    /// ceilings a few lines of plastic across, each carried from wall to wall.
+    fn laid_in_a_few_lines(&self) -> bool {
+        let short = |b: &BridgeReport| b.span_mm <= SHORT_BRIDGE_MM && b.hanging_mm2 <= 0.0;
+        self.overhanging_faces == self.overhangs.len() && self.overhangs.iter().all(|f| f.angle_deg <= CEILING_DEG && self.bridge_of(f).is_some_and(short))
+    }
+
     fn bridge_of(&self, face: &OverhangFaceReport) -> Option<&BridgeReport> {
         self.bridges.iter().find(|b| b.at == face.at)
     }
 
     /// The flag, when anything overhangs.
     fn finding(&self, angle: OverhangAngle) -> Option<PrintFinding> {
-        if self.unsupported_mm2 <= 0.0 {
+        if self.unsupported_mm2 <= 0.0 || self.laid_in_a_few_lines() {
             return None;
         }
         let worst = self.overhangs.first();

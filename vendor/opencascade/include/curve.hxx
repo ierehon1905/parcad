@@ -16,7 +16,9 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepOffsetAPI_MakeOffset.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
@@ -24,13 +26,16 @@
 #include <GeomAbs_JoinType.hxx>
 #include <GeomAbs_Shape.hxx>
 #include <GeomConvert.hxx>
+#include <GeomConvert_ApproxCurve.hxx>
 #include <GeomConvert_CompCurveToBSplineCurve.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_Curve.hxx>
+#include <Geom_OffsetCurve.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <NCollection_Array1.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_Orientation.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
@@ -549,6 +554,58 @@ inline TopoDS_Wire parcad_one_edge(const TopoDS_Wire& inset, const TopoDS_Wire& 
   return make_wire.Wire();
 }
 
+// The edge with an offset curve written out as the B-spline it is within
+// `tolerance`, between the same vertices. The offset builder leaves a
+// Geom_OffsetCurve beside its exact image on the builder's own plane; joined
+// to an edge that lacks that image, the wire is laid on a new plane, onto
+// which ProjLib was measured to put an offset curve 0.0068 mm off, far enough
+// for neighbours to cross. A B-spline's poles go onto a plane exactly.
+inline std::unique_ptr<TopoDS_Edge> parcad_edge_written_out(const TopoDS_Edge& edge, double tolerance) {
+  double first = 0.0;
+  double last = 0.0;
+  Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+  if (curve.IsNull()) {
+    throw std::runtime_error("the edge carries no 3D curve");
+  }
+  double error = 0.0;
+  if (curve->IsKind(STANDARD_TYPE(Geom_OffsetCurve))) {
+    GeomConvert_ApproxCurve written(new Geom_TrimmedCurve(curve, first, last), tolerance, GeomAbs_C2, 200, 14);
+    if (!written.HasResult() || written.MaxError() > tolerance) {
+      throw std::runtime_error("an offset curve could not be written as a B-spline within " + std::to_string(tolerance) +
+                               " mm");
+    }
+    error = written.MaxError();
+    curve = written.Curve();
+    first = curve->FirstParameter();
+    last = curve->LastParameter();
+  }
+  TopoDS_Vertex begins;
+  TopoDS_Vertex ends;
+  TopExp::Vertices(TopoDS::Edge(edge.Oriented(TopAbs_FORWARD)), begins, ends);
+  BRep_Builder builder;
+  TopoDS_Edge result;
+  builder.MakeEdge(result, curve, std::max(error, BRep_Tool::Tolerance(edge)));
+  builder.Add(result, begins.Oriented(TopAbs_FORWARD));
+  builder.Add(result, ends.Oriented(TopAbs_REVERSED));
+  builder.Range(result, first, last);
+  result.Orientation(edge.Orientation());
+  for (const TopoDS_Vertex& vertex : {begins, ends}) {
+    builder.UpdateVertex(vertex, BRep_Tool::Tolerance(result));
+  }
+  return std::unique_ptr<TopoDS_Edge>(new TopoDS_Edge(result));
+}
+
+// The wire round the `index`th hole of a face, null past the last.
+inline std::unique_ptr<TopoDS_Wire> parcad_hole_wire(const TopoDS_Face& face, int index) {
+  const TopoDS_Wire outer = BRepTools::OuterWire(face);
+  for (TopExp_Explorer it(face, TopAbs_WIRE); it.More(); it.Next()) {
+    if (!it.Current().IsSame(outer) && index-- == 0) {
+      return std::unique_ptr<TopoDS_Wire>(new TopoDS_Wire(TopoDS::Wire(it.Current())));
+    }
+  }
+  return nullptr;
+}
+
 // The inset's edges rewired to begin and run as the outline does.
 inline TopoDS_Wire parcad_aligned_wire(const TopoDS_Wire& inset, const TopoDS_Wire& outline) {
   BRepBuilderAPI_MakeWire make_wire;
@@ -650,12 +707,17 @@ inline std::vector<ParcadCorner> parcad_corners(const TopoDS_Wire& wire, const g
 // wall thinner than asked), `excess` the most any point lies beyond it with
 // no valley to explain it (a dropped stretch), `valley` the furthest a point
 // in a valley is from its corner, each with the point it was measured at. The
-// two areas say which way the inset went.
+// two areas say which way the inset went. A `distance` under zero steps
+// outward: the same rule with outside and outward corners for inside and
+// inward ones.
 class ParcadInsetMeasure {
  public:
   ParcadInsetMeasure() = default;
 
-  ParcadInsetMeasure(const TopoDS_Wire& outline, const TopoDS_Wire& inset, double distance, double tolerance) {
+  ParcadInsetMeasure(const TopoDS_Wire& outline, const TopoDS_Wire& inset, double stepped_in, double tolerance) {
+    const bool outward = stepped_in < 0.0;
+    const double side = outward ? -1.0 : 1.0;
+    const double distance = std::abs(stepped_in);
     try {
       const gp_Vec outline_area = parcad_sampled_area_vector(outline);
       outline_area_ = outline_area.Magnitude() / 2.0;
@@ -690,12 +752,12 @@ class ParcadInsetMeasure {
           }
           double from_corner = std::numeric_limits<double>::infinity();
           for (const ParcadCorner& corner : corners) {
-            if (!corner.inward) {
+            if (corner.inward == outward) {
               continue;
             }
             const gp_Vec away(corner.at, p);
-            const bool on_an_offset_line = std::abs(away.Dot(corner.inside[0]) - distance) <= tolerance ||
-                                           std::abs(away.Dot(corner.inside[1]) - distance) <= tolerance;
+            const bool on_an_offset_line = std::abs(side * away.Dot(corner.inside[0]) - distance) <= tolerance ||
+                                           std::abs(side * away.Dot(corner.inside[1]) - distance) <= tolerance;
             if (on_an_offset_line && away.Magnitude() <= distance / std::cos(corner.turn / 2.0) + tolerance) {
               from_corner = std::min(from_corner, away.Magnitude());
             }
@@ -761,7 +823,8 @@ enum class ParcadInsetOutcome : int { Built = 0, NothingLeft = 1, Split = 2, Not
 // A closed planar outline stepped inward by `distance` with
 // BRepOffsetAPI_MakeOffset (intersection joins, so a corner stays a corner
 // and the edge count of a polygon is kept), then measured against the
-// outline as `ParcadInsetMeasure` does. Loops the offset removed leave
+// outline as `ParcadInsetMeasure` does; stepped outward where `distance` is
+// under zero. Loops the offset removed leave
 // corners; loops it failed to remove show up as short.
 class ParcadInset {
  public:

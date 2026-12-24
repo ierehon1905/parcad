@@ -118,7 +118,7 @@ export interface EvaluationSnapshot {
     /** Every `moves` and `pushes` check, swept over the whole mechanism: where it is worst. */
     mechanism?: MechanismReport[];
   };
-  /** What the part is for, judged on every build; the verdict is `meets`,
+  /** What the part is for, judged on every build; the verdict is `meets`, `unjudged`,
    *  `over: ...`, or the one line that says there is no brief to judge it by. */
   brief?: {
     verdict: string;
@@ -136,8 +136,8 @@ export interface EvaluationSnapshot {
     stated?: string;
     unmirrored: { what: string; body?: string; holes: boolean; alike: number; diameters_mm: number[]; at: [number, number, number][]; faces?: number[] }[];
   };
-  /** Whether the halves of each cut along a seam lock, pulled apart by the kernel. */
-  joints?: { verdict: string; joints: { bodies: [string, string]; locks: boolean; goes_together: boolean; what: string; fix?: string }[] };
+  /** Whether halves cut along a seam lock, pins line up a cut and pieces go into their pockets, measured by the kernel. */
+  joints?: { verdict: string; joints: { by: "seam" | "pins" | "pocket"; bodies: [string, string]; locks: boolean; goes_together: boolean; what: string; fix?: string }[] };
   /** Whether the part prints, judged on every build: `failed` where nothing
    *  prints (under `floor_mm`), `flagged` for what may not print as drawn. */
   print_check?: {
@@ -570,8 +570,10 @@ export const targetPreview = signal<
 // with the exact kernel, whose mesh is a deflection bound and not a grid. A
 // kernel toggle and a detail slider both lived here once and are gone rather
 // than dimmed — see CLAUDE.md, "A control that cannot do anything is deleted".
-/** Whether the pieces stand on the printer's bed, or the part is as it is used. */
-export const printView = signal(false);
+/** The part as it is used, its pieces on the printer's bed, or a photo of it. */
+export const view = signal<"model" | "print" | "photo">("model");
+export const printView = computed(() => view.value === "print");
+export const photoView = computed(() => view.value === "photo");
 
 export const sectionAxis = signal<"" | "x" | "y" | "z">("");
 export const sectionAt = signal(0);

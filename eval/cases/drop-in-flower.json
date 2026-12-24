@@ -1,0 +1,95 @@
+{
+  "name": "drop-in-flower",
+  "script": "eval/scripts/drop-in-flower.js",
+  "why": "A ring with a hole in it and a five-petalled piece dropped into one tile: both sides of the ring's wall step by the gap, a rounded top edge stays, and each piece is measured going out.",
+  "brep": {
+    "size": [
+      64.0,
+      63.99,
+      8.0
+    ],
+    "volume_mm3": 25475.855,
+    "area_mm2": 12838.095,
+    "triangles": 9908,
+    "bodies": 3,
+    "voids": 0,
+    "stands_on_mm2": 3216.323,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 26,
+    "edges": 98,
+    "curves": 42,
+    "tangent_curves": 2,
+    "requires": [
+      "drop-in"
+    ],
+    "joints": [
+      "`ring` drops into `tile` against +z, 0.199 mm of room round it",
+      "`flower` drops into `tile` against +z, 0.199 mm of room round it"
+    ],
+    "named_bodies": {
+      "flower": {
+        "size": [
+          27.876,
+          28.715,
+          3.0
+        ],
+        "volume_mm3": 1662.966,
+        "faces": 7,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "ring": {
+        "size": [
+          51.6,
+          51.6,
+          3.0
+        ],
+        "volume_mm3": 2021.425,
+        "faces": 6,
+        "edges": 20,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "tile": {
+        "size": [
+          64.0,
+          63.99,
+          8.0
+        ],
+        "volume_mm3": 21796.514,
+        "faces": 13,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "ring/flower": {
+        "verdict": "clear",
+        "clearance_mm": 6.4,
+        "interference_mm3": 0.0
+      },
+      "tile/flower": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 554.322,
+        "contact_patches": 1,
+        "gap_mm": 0.2
+      },
+      "tile/ring": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 679.212,
+        "contact_patches": 1,
+        "gap_mm": 0.2
+      }
+    }
+  }
+}

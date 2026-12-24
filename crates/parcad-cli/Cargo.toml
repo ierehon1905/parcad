@@ -9,6 +9,10 @@ description = "Headless driver for parcad: graph in, renders and measurements ou
 name = "parcad"
 path = "src/main.rs"
 
+[features]
+default = ["gpu-photo"]
+gpu-photo = ["parcad-host/gpu-photo"]
+
 [dependencies]
 parcad-core = { path = "../parcad-core" }
 parcad-occt = { path = "../parcad-occt" }

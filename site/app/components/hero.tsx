@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ADD_TO_CLAUDE, CHATGPT, GH, HERO_CLIP, HOSTED, HUE, NAV, REFUSAL, SHOWCASE, WEB, asset } from "../content";
+import { ADD_TO_CLAUDE, CHATGPT, FILM, GH, HERO_CLIP, HOSTED, HUE, NAV, REFUSAL, SHOWCASE, WEB, asset } from "../content";
 import { MediaFrame } from "./clip";
 import { Code } from "./code";
 import { Button, Rail, SectionHead, Square, cn } from "./frame";
@@ -71,7 +71,12 @@ export function Hero() {
       </Rail>
       <Rail className="mt-12 md:mt-16">
         <MediaFrame media={HERO_CLIP} eager />
-        <p className="mt-4 text-center text-[13.5px] text-ink-dim">A desk knob drawn in ParCAD, opened in ChatGPT. Its keys press.</p>
+        <p className="mt-4 text-center text-[13.5px] text-ink-dim">
+          Red is what won't print. ParCAD finds it, your AI fixes it.{" "}
+          <a href={FILM} target="_blank" rel="noreferrer" className="whitespace-nowrap text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+            Watch the film
+          </a>
+        </p>
       </Rail>
     </section>
   );

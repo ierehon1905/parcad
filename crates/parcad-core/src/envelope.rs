@@ -29,7 +29,7 @@ pub struct Requirement {
 }
 
 /// Every feature id this host reads. A feature is added here, and to
-/// `GRAPH_FEATURES` in `app/src/dsl.ts`, in the change that adds it to the
+/// `GRAPH_FEATURES` in `app/src/dsl/features.ts`, in the change that adds it to the
 /// graph; `parcad-host`'s `every_graph_feature_is_stamped_and_read` holds the
 /// two lists together.
 pub const FEATURES: &[&str] = &[
@@ -47,6 +47,7 @@ pub const FEATURES: &[&str] = &[
     "reference-bodies",
     "print-orientation",
     "part-brief",
+    "printer-bed",
     "query-not",
     "request-checks",
     "motion-checks",
@@ -70,6 +71,9 @@ pub const FEATURES: &[&str] = &[
     "shell-open-faces",
     "frame-ref",
     "split-seam",
+    "loose-pins",
+    "cut-marks",
+    "drop-in",
     "hole-sections",
 ];
 

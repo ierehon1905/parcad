@@ -6,19 +6,32 @@ license.workspace = true
 description = "A built part path traced in a studio, in a child process"
 
 # The host half — describe a photo, start the renderer, read its PNG — links
-# nothing native. Only the renderer binary links OSPRay (Apache-2.0, a prebuilt
-# release), found through PARCAD_OSPRAY_DIR; tools/build-photo.sh fetches it.
+# nothing native. Only the renderer binary links OSPRay (Apache-2.0), found
+# through PARCAD_OSPRAY_DIR; tools/build-photo.sh builds it from source.
 [features]
 default = []
-renderer = ["dep:png"]
+renderer = ["dep:png", "dep:libloading"]
+# The host half of a photo on this machine's graphics card: absent from a hosted server's build, which has none.
+gpu = []
+# The renderer that half starts, `parcad-photo-gpu`.
+gpu-renderer = ["gpu", "dep:png", "dep:wgpu", "dep:pollster", "dep:bytemuck", "dep:libloading"]
 
 [[bin]]
 name = "parcad-photo"
 path = "src/bin/parcad-photo.rs"
 required-features = ["renderer"]
 
+[[bin]]
+name = "parcad-photo-gpu"
+path = "src/bin/parcad-photo-gpu.rs"
+required-features = ["gpu-renderer"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 glam.workspace = true
 png = { version = "0.18", optional = true }
+wgpu = { version = "30.0.2", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1.23", features = ["derive"], optional = true }
+libloading = { version = "0.8", optional = true }

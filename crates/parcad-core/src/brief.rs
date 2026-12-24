@@ -14,6 +14,7 @@
 //! designed, and a door there would only teach an author to leave the brief
 //! out.
 
+use crate::printers::{Bed, Printer};
 use serde::{Deserialize, Serialize};
 
 /// The brief a part carries. Every field is optional; a brief with nothing in
@@ -35,9 +36,10 @@ pub struct Brief {
     /// How it is handled — "one hand, thumb only". Prose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gesture: Option<String>,
-    /// The machine it is for, which narrows `prints_on` to one bed.
+    /// The machine it is for, by name or by its own bed, which narrows
+    /// `prints_on` to one bed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub printer: Option<String>,
+    pub printer: Option<Printer>,
     /// The filament it is for: a name, or a name with the strain its
     /// datasheet states and where that number is from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +187,7 @@ pub const KEYS: [&str; 11] = [
 
 /// A key an author might write for one of [`KEYS`], and the key they meant.
 /// `app/src/dsl.ts` carries the same table for the editor's own refusal.
-pub const SYNONYMS: [(&str, &str); 34] = [
+pub const SYNONYMS: [(&str, &str); 37] = [
     ("budget", "budgetCm3"),
     ("budgetcm", "budgetCm3"),
     ("budgetmm3", "budgetCm3"),
@@ -215,6 +217,9 @@ pub const SYNONYMS: [(&str, &str); 34] = [
     ("asymmetrical", "asymmetric"),
     ("unmirrored", "asymmetric"),
     ("notmirrored", "asymmetric"),
+    ("bed", "printer"),
+    ("bedsize", "printer"),
+    ("buildvolume", "printer"),
     ("holeshrink", "holesPrintSmallerByMm"),
     ("holeundersize", "holesPrintSmallerByMm"),
     ("holesundersize", "holesPrintSmallerByMm"),
@@ -259,6 +264,9 @@ impl Brief {
         if let Some(material) = &self.material {
             material.validate()?;
         }
+        if let Some(printer) = &self.printer {
+            printer.validate()?;
+        }
         if let Some(mm) = self.holes_print_smaller_by_mm {
             if !(mm > -1.0 && mm < 2.0) {
                 return Err(format!("brief holesPrintSmallerByMm is {HOLES_RULE}, not {mm}"));
@@ -272,6 +280,11 @@ impl Brief {
             ));
         }
         Ok(())
+    }
+
+    /// The bed of the printer it names or states, when its size is known.
+    pub fn bed(&self) -> Option<Bed> {
+        self.printer.as_ref()?.bed()
     }
 
     fn is_empty(&self) -> bool {
@@ -401,7 +414,7 @@ mod tests {
             assert!(refused.contains("above 0 and under 90") && refused.contains("90 less its number"), "{refused}");
         }
         assert_eq!(OverhangAngle::of(Some(&at(30.0))), OverhangAngle { deg: 30.0, stated: true, supports: false });
-        assert_eq!(OverhangAngle::of(Some(&Brief { printer: Some("Bambu A1".into()), ..Brief::default() })), OverhangAngle::DEFAULT);
+        assert_eq!(OverhangAngle::of(Some(&Brief { printer: Some(Printer::Named("Bambu A1".into())), ..Brief::default() })), OverhangAngle::DEFAULT);
         assert_eq!(OverhangAngle::of(None).deg, 45.0);
         let written: Brief = serde_json::from_str(r#"{ "overhangFromBedDeg": 30 }"#).unwrap();
         assert_eq!(written.overhang_from_bed_deg, Some(30.0));

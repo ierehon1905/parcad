@@ -8,9 +8,9 @@ import { useComputed, useSignalEffect, type Signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 
 import type { Bounds, Viewport } from "../viewport";
-import { SEGMENT_TROUGH, Toggle } from "./components/Toggle";
 import { Glass } from "./components/Glass";
-import { Icon, type IconName } from "./icons";
+import { Segments } from "./components/Segments";
+import { Icon } from "./icons";
 import { tip } from "./tooltip";
 
 /** A row: an icon that names the setting, then the setting; as tall as a row of segments, so every glass on the view is one height. */
@@ -139,33 +139,5 @@ export function ViewToolsPanel({
       )}
       {children}
     </Glass>
-  );
-}
-
-/** A closed set of choices, all of them visible at once. */
-function Segments({
-  value,
-  options,
-  onPick,
-}: {
-  value: string;
-  options: { value: string; icon?: IconName; label: string; tip?: { title: string; text: string } }[];
-  onPick: (value: string) => void;
-}) {
-  return (
-    <div class={SEGMENT_TROUGH}>
-      {options.map((option) => (
-        <Toggle
-          key={option.value}
-          size="segment"
-          pressed={option.value === value}
-          onClick={() => onPick(option.value)}
-          {...(option.tip ? tip(option.tip) : {})}
-        >
-          {option.icon && <Icon name={option.icon} class="size-3.5 shrink-0" />}
-          <span>{option.label}</span>
-        </Toggle>
-      ))}
-    </div>
   );
 }

@@ -1,7 +1,7 @@
 # ParCAD in a container
 
 `parcad serve --hosted` and its OpenCASCADE worker on Linux x86_64, from a
-published release's `parcad-cli-x86_64-unknown-linux-gnu.tar.gz`: one server
+published release's `parcad-server-x86_64-unknown-linux-gnu.tar.gz`: one server
 for many accounts, each behind a bearer token, with its parts in a folder of
 its own. The image downloads the archive itself and checks it against that
 release's `SHA256SUMS.txt`; nothing from this checkout goes in but the
@@ -11,7 +11,7 @@ how the image is run.
 ## Build
 
 The published image is `ghcr.io/ierehon1905/parcad:<version>`, built by
-`release.yml` from a tag's Linux archive as soon as that build passes, before
+`release.yml` from a tag's server archive as soon as that build passes, before
 the release is published; `latest` follows when it is. To build the same thing
 from a published release here:
 
@@ -29,11 +29,13 @@ hands the Dockerfile an unpacked archive as a second build context:
 
 ```bash
 docker build --platform linux/amd64 --build-arg PARCAD_SOURCE=local --build-arg PARCAD_VERSION=0.0.14 \
-  --build-context archive=/path/to/parcad-cli-x86_64-unknown-linux-gnu -t parcad:0.0.14 packaging/docker
+  --build-context archive=/path/to/parcad-server-x86_64-unknown-linux-gnu -t parcad:0.0.14 packaging/docker
 ```
 
 The directory is laid out as `release.yml` stages it: `parcad`,
-`parcad-occt-worker`, `examples/`, `licenses/`. Only `x86_64` is published
+`parcad-occt-worker`, `parcad-photo`, `ospray/`, `examples/`, `licenses/`. It is
+the headless archive without what traces a photo on a graphics card, which a
+server has none of. Only `x86_64` is published
 for Linux; on Apple Silicon the image runs emulated, correct but about seven
 times slower in the kernel (the bracket: ~1 s against 146 ms native).
 

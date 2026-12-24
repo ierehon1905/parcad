@@ -4,6 +4,13 @@ import * as THREE from "three";
 
 import type { Geometry } from "./viewport";
 
+/** A camera as the photo renderer takes it (`Eye` in crates/parcad-photo). */
+export interface Eye {
+  position: [number, number, number];
+  direction: [number, number, number];
+  fovy_deg: number;
+}
+
 /** The eight corners of a box. */
 export function boxCorners(box: THREE.Box3): THREE.Vector3[] {
   const corners: THREE.Vector3[] = [];

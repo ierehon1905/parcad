@@ -113,16 +113,18 @@ repository does. Do not move code between it and the AGPL files.
 all MPL-2.0 on the same terms. No dependency of this project is GPL, AGPL or
 SSPL.
 
-## OSPRay, for photos — Apache-2.0
+## OSPRay and Open Image Denoise, for photos — Apache-2.0
 
-The hosted server's photo renderer (`parcad-photo`, `crates/parcad-photo`) links
-[OSPRay](https://github.com/RenderKit/ospray) 3.2 and ships the libraries it
-loads beside it in `ospray/`: OSPRay, Embree, Open Image Denoise, Open VKL,
-rkcommon and oneTBB, each under the **Apache License 2.0**. `tools/build-photo.sh` builds
-them from their sources, unchanged, with OSPRay's own superbuild; Intel's
-prebuilt releases are not used, being under a different, binary licence. The
-Linux archive carries each project's licence in `licenses/ospray/`. No other
-build of ParCAD contains them.
+The photo renderers (`crates/parcad-photo`) load the libraries in `ospray/`
+beside them: Open Image Denoise 2.3, and for the one on the processor
+[OSPRay](https://github.com/RenderKit/ospray) 3.2, Embree, Open VKL, rkcommon and
+oneTBB, each under the **Apache License 2.0**. `tools/build-photo.sh` builds them
+from their sources, unchanged; Intel's prebuilt releases are not used, being
+under a different, binary licence. The two `.tza` files there are networks from
+Open Image Denoise's own weights, under the same licence. Every app and archive
+carries each project's licence in `licenses/ospray/`; Windows has Open Image
+Denoise alone. The renderer for the graphics card also contains
+[wgpu](https://github.com/gfx-rs/wgpu), MIT or Apache-2.0.
 
 ## What this means for a binary you ship
 

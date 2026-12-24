@@ -1,0 +1,67 @@
+{
+  "name": "seam-puzzle-dog",
+  "script": "eval/scripts/seam-puzzle-dog.js",
+  "why": "A puzzle seam across a curved outline, at the place where the gap was refused (docs/GOTCHAS.md, \"A seam's gap is stepped near its line\"). Both halves are measured, and that they lock.",
+  "brep": {
+    "size": [
+      193.438,
+      61.04,
+      8.0
+    ],
+    "volume_mm3": 41504.344,
+    "area_mm2": 15135.936,
+    "triangles": 2308,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 5188.033,
+    "stands_on_patches": 2,
+    "watertight": true,
+    "faces": 42,
+    "edges": 228,
+    "curves": 102,
+    "tangent_curves": 11,
+    "requires": [
+      "split-at",
+      "split-seam",
+      "section-curves"
+    ],
+    "joints": [
+      "`tail` and `head` lock: pulled apart along x they catch after 0.376 mm, and no pull in the plane of the seam frees them until the plastic gives 1.58 mm. One drops into the other along z, 0.197 mm of room between them"
+    ],
+    "named_bodies": {
+      "head": {
+        "size": [
+          139.726,
+          57.078,
+          8.0
+        ],
+        "volume_mm3": 28499.559,
+        "faces": 17,
+        "edges": 90,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "tail": {
+        "size": [
+          64.148,
+          61.04,
+          8.0
+        ],
+        "volume_mm3": 13004.785,
+        "faces": 25,
+        "edges": 138,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "tail/head": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    }
+  }
+}

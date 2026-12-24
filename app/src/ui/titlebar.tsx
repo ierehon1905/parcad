@@ -197,7 +197,8 @@ function Export() {
 
   useDismiss(host, () => (open.value = false));
   useEffect(() => {
-    void photosOffered().then((offered) => (photos.value = offered));
+    // A host with the live photo has it on the view, with the camera it is taken from.
+    void photosOffered().then((offer) => (photos.value = offer !== undefined && !offer.live));
   }, []);
 
   return (

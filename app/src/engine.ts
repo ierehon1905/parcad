@@ -553,7 +553,8 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
   const snapshot = result.snapshot;
   S.measuring.value = result.measuring ?? [];
   if (shownPath !== S.openPath.value) {
-    [S.hiddenBodies.value, S.printView.value] = [hiddenIn(S.openPath.value), false];
+    // Another part is looked at as a photo too; the bed was the last one's.
+    [S.hiddenBodies.value, S.view.value] = [hiddenIn(S.openPath.value), S.printView.peek() ? "model" : S.view.peek()];
     focusBodies([]);
   }
   shownPath = S.openPath.value;

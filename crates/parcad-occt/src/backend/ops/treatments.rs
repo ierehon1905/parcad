@@ -295,12 +295,16 @@ fn under_the_seam(shape: &Shape, frame: [DVec3; 3], (lo, hi): (DVec3, DVec3), pl
     breadcrumb(&format!("a seam across {centred:.3?} about {middle:.3} mm"));
     let beside = (hi.x - middle).max(middle - lo.x);
     let region = seam.region(&centred, beside, plane - lo.z).map_err(|e| anyhow::anyhow!(e))?;
-    let section = if over { &region.under } else { region.under_with_gap.as_ref().unwrap_or(&region.under) };
     let at = |along: f64| move |[out, a]: [f64; 2]| across * (a + middle) + up * (plane + out) + depth * along;
     let (from, to) = (lo.y - beyond, hi.y + beyond);
-    let (bottom, fitted) = section_wire_fitted(section, at(from), "seam")?;
-    checked_face(section, &bottom, &fitted, "seam")?;
-    let top = section_wire(section, at(to), "seam")?;
+    let (bottom, top) = match &region.under_with_gap {
+        Some(stepped) if !over => (stepped_seam_wire(stepped, at(from))?, stepped_seam_wire(stepped, at(to))?),
+        _ => {
+            let (bottom, fitted) = section_wire_fitted(&region.under, at(from), "seam")?;
+            checked_face(&region.under, &bottom, &fitted, "seam")?;
+            (bottom, section_wire(&region.under, at(to), "seam")?)
+        }
+    };
     // Ruled between its two ends, as a curved extrude is, for the volume integral's sake: see `lower_extrude`.
     let prism = Shape::loft_through(&[LoftProfile::Wire(&bottom), LoftProfile::Wire(&top)], true).map_err(|e| anyhow::anyhow!(e))?;
     facing_outward(prism.single_solid().unwrap_or(prism), &|| "the seam's prism".to_owned())

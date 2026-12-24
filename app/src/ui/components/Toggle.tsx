@@ -29,11 +29,13 @@ const ON: Record<Size, string> = {
 export interface ToggleProps extends Omit<JSX.IntrinsicElements["button"], "class"> {
   pressed: boolean;
   size?: Size;
+  /** Takes its share of the room left in the row. */
+  grow?: boolean;
 }
 
-export function Toggle({ pressed, size = "group", ...rest }: ToggleProps) {
+export function Toggle({ pressed, size = "group", grow = false, ...rest }: ToggleProps) {
   const tone = pressed ? ON[size] : OFF[size];
-  return <button type="button" aria-pressed={pressed} class={`${SHAPE[size]} ${tone}`} {...rest} />;
+  return <button type="button" aria-pressed={pressed} class={`${SHAPE[size]} ${tone}${grow ? " flex-auto" : ""}`} {...rest} />;
 }
 
 /** The trough a row of `segment` toggles sits in. */

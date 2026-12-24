@@ -1,0 +1,13 @@
+{
+  "name": "refuse-drop-in-drafted",
+  "script": "eval/scripts/refuse-drop-in-drafted.js",
+  "why": "A piece widest in its middle: no straight pocket takes it, and the refusal says why.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "its walls do not run straight that way"
+      ]
+    }
+  }
+}

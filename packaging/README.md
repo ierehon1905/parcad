@@ -15,7 +15,7 @@ one costs something every release.
 | Cursor plugin | `cursor-plugin/`, listed by `.cursor-plugin/marketplace.json` | the repository itself, once the marketplace application is accepted; each update is reviewed | none |
 | Claude Desktop extension | `mcpb/manifest.json` | `release.yml` packs it per platform | none |
 | the desktop app's updater | `updater-manifest.py` | `release.yml`'s draft job signs each bundle and attaches `latest.json` | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
-| the hosted server's image, `ghcr.io/ierehon1905/parcad` | `docker/` | `release.yml` builds `<version>` from the tag's Linux archive and pushes it once that build passes, before the draft exists; `publish.yml` points `latest` at it | none: the workflow's own token; the package is made public once, by hand |
+| the hosted server's image, `ghcr.io/ierehon1905/parcad` | `docker/` | `release.yml` builds `<version>` from the tag's server archive and pushes it once that build passes, before the draft exists; `publish.yml` points `latest` at it | none: the workflow's own token; the package is made public once, by hand |
 
 ## Templates
 
