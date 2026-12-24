@@ -1,7 +1,8 @@
 //! Photographs a part's mesh as `parcad PART.js --geometry G.json` wrote it:
 //!     cargo run -p parcad-photo --example photograph -- G.json OUT.png [scene] [material] [#rrggbb] [elevation] [azimuth] [lens mm]
+//! On the graphics card, or with CPU=1 in the environment on the processor.
 //! The renderer is found as the host finds it: PARCAD_PHOTO, or beside this binary.
-use parcad_photo::{scene, Body, Finish, Material, Photo, Scene, View};
+use parcad_photo::{scene, Body, Finish, Material, Photo, Processor, Scene, View};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -22,6 +23,7 @@ fn main() {
         normals: floats("normals"),
         indices: g["indices"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect(),
         finish: Finish::Preset { material, colour },
+        layers: None,
     };
     let number = |i: usize, usual: f32| args.get(i).map_or(usual, |n| n.parse().expect("a number"));
     let usual = View::default();
@@ -30,12 +32,13 @@ fn main() {
         azimuth_deg: number(7, usual.azimuth_deg),
         focal_length_mm: number(8, usual.focal_length_mm),
     };
-    let photo = Photo { scene, view, width: 1280, height: 720, samples: 4, bodies: vec![body] };
+    let photo = Photo { scene, view, eye: None, width: 1280, height: 720, samples: 4, bodies: vec![body] };
     let started = Instant::now();
-    let (png, timings) = parcad_photo::render(&photo, Duration::from_secs(60), None).unwrap_or_else(|e| {
+    let on = if std::env::var_os("CPU").is_some() { Processor::Cpu } else { Processor::Gpu };
+    let taken = parcad_photo::render(&photo, on, parcad_photo::Within { timeout: Duration::from_secs(60), threads: None, stop: None }).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1)
     });
-    std::fs::write(out, png).expect("writable");
-    println!("{timings:?}  whole call {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
+    std::fs::write(out, taken.png).expect("writable");
+    println!("{:?} {:?}  whole call {:.0} ms", taken.timings, taken.fell_back, started.elapsed().as_secs_f64() * 1000.0);
 }

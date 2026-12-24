@@ -570,8 +570,10 @@ export const targetPreview = signal<
 // with the exact kernel, whose mesh is a deflection bound and not a grid. A
 // kernel toggle and a detail slider both lived here once and are gone rather
 // than dimmed — see CLAUDE.md, "A control that cannot do anything is deleted".
-/** Whether the pieces stand on the printer's bed, or the part is as it is used. */
-export const printView = signal(false);
+/** The part as it is used, its pieces on the printer's bed, or a photo of it. */
+export const view = signal<"model" | "print" | "photo">("model");
+export const printView = computed(() => view.value === "print");
+export const photoView = computed(() => view.value === "photo");
 
 export const sectionAxis = signal<"" | "x" | "y" | "z">("");
 export const sectionAt = signal(0);

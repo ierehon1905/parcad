@@ -9,7 +9,8 @@
 
 import * as THREE from "three";
 
-import { tokenColor, type Stage, type Viewport } from "./viewport";
+import { tokenColor } from "./scene-tokens";
+import type { Stage, Viewport } from "./viewport";
 
 type Vec3 = [number, number, number];
 

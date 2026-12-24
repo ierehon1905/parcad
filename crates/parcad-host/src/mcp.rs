@@ -666,7 +666,7 @@ pub struct PhotographRequest {
     /// The variant to build, for a part that declares them.
     #[serde(default)]
     pub variant: Option<String>,
-    /// `studio` (default), `clay`, `dark` or `outdoor`.
+    /// `studio` (default), `window`, `clay`, `dark` or `outdoor`.
     #[serde(default)]
     pub scene: Option<String>,
     /// Every body in one material, over the script's `.material()`.
@@ -678,6 +678,9 @@ pub struct PhotographRequest {
     /// One body alone, by name.
     #[serde(default)]
     pub body: Option<String>,
+    /// Shows the 0.2 mm lines a printer leaves, on plastic bodies, along each one's way up; default false.
+    #[serde(default)]
+    pub layer_lines: bool,
     /// Degrees round from the part's front (−Y) towards +X; default 35.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub azimuth_deg: Option<f64>,
@@ -1090,6 +1093,9 @@ pub struct Photographed {
     bodies: Vec<crate::photo::Dressed>,
     /// Seconds the renderer took, building excluded.
     seconds: f64,
+    /// Why the photo is not from the processor the user chose, GPU or CPU: tell the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fell_back: Option<String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -1724,14 +1730,14 @@ impl Parcad {
         name = "photograph_part",
         annotations(title = "Photograph a part", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("photograph_part"),
-        description = "Photographs a saved part for the user, by its `project` name: the part's own geometry, path traced, lit and denoised, as a PNG to keep, post or share. Use for any photo or nice picture of a part; an image generator would draw a different one. A part just built is saved with save_project first, and `edits` dress one photo without changing it. To check a part, evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. `focal_length_mm` (default 75) is the lens; `samples` 32 or more is a final photo, slower. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
+        description = "Photographs a saved part for the user, by its `project` name: the part's own geometry, path traced, lit and denoised, as a PNG to keep, post or share. Use for any photo or nice picture of a part; an image generator would draw a different one. A part just built is saved with save_project first, and `edits` dress one photo without changing it. To check a part, evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `window` (daylight from one side, to show ribs and layer lines), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. `focal_length_mm` (default 75) is the lens; `samples` 32 or more is a final photo, slower. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
     )]
     async fn photograph_part(
         &self,
         Parameters(Args(request)): Parameters<Args<PhotographRequest>>,
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
         let whole = |v: Option<f64>, default: u32| v.map_or(default, |v| v.round().clamp(0.0, u32::MAX as f64) as u32);
-        let asked = crate::photo::Asked {
+        let mut asked = crate::photo::Asked {
             scene: request.scene.as_deref().map(crate::photo::scene_named).transpose().map_err(invalid)?.unwrap_or_default(),
             material: request.material.as_deref().map(crate::photo::material_named).transpose().map_err(invalid)?,
             colour: request.colour.clone(),
@@ -1744,6 +1750,9 @@ impl Parcad {
             height: whole(request.height, 720),
             samples: whole(request.samples, parcad_photo::DEFAULT_SAMPLES),
             body: request.body.clone(),
+            without: Vec::new(),
+            eye: None,
+            printed: Vec::new(),
         };
         let markdown = !the_chat_draws_the_part();
         let (reply, preview) = blocking(move || {
@@ -1753,6 +1762,9 @@ impl Parcad {
             let doc = service::parse_graph(built.graph.clone())?;
             // The drawing alone: a photo measures nothing, and a 66-body part spent 90 s on what it would not read.
             let evaluated = service::evaluate_first(&doc, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?;
+            if request.layer_lines {
+                asked.printed = crate::photo::printed(&doc);
+            }
             let taken = crate::photo::take(&evaluated, &asked, budget.kernel.max(std::time::Duration::from_secs(30)))?;
             let stem = service::export_name(&source, asked.body.as_deref(), "png");
             let name = format!("{}-{}.png", stem.trim_end_matches(".png"), crate::photo::scene_word(asked.scene));
@@ -1768,6 +1780,7 @@ impl Parcad {
                 scene: crate::photo::scene_word(asked.scene).to_string(),
                 bodies: taken.dressed,
                 seconds: ((taken.timings.setup_ms + taken.timings.frame_ms) / 100.0).round() / 10.0,
+                fell_back: taken.fell_back,
             };
             let reply = serde_json::to_value(Sourced::of(photographed, &source, &built)).map_err(|e| e.to_string())?;
             Ok::<_, String>((reply, preview))

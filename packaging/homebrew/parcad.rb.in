@@ -7,7 +7,7 @@
 # path at all.
 #
 # The archives are the ones .github/workflows/release.yml stages: `parcad`, its
-# B-rep worker, the seed parts and the licence texts. Nothing here is built from
+# B-rep worker, its photo renderers, the seed parts and the licence texts. Nothing here is built from
 # source — a cold OpenCASCADE compile is not something to ask of an install.
 class Parcad < Formula
   desc "Parametric CAD you write as code, with an MCP server for agents"
@@ -35,9 +35,9 @@ class Parcad < Formula
   end
 
   def install
-    # Both binaries in libexec: the host finds its worker beside itself, and
-    # the env script below names it explicitly as well.
-    libexec.install "parcad", "parcad-occt-worker"
+    # All in libexec: the host finds its worker and its photo renderers beside
+    # itself, and the env script below names the worker explicitly as well.
+    libexec.install "parcad", "parcad-occt-worker", "parcad-photo", "parcad-photo-gpu", "ospray"
     pkgshare.install "examples"
     doc.install Dir["licenses/*"]
     (bin/"parcad").write_env_script libexec/"parcad",

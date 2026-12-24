@@ -5,7 +5,7 @@
 # PARCAD_SOURCE picks where the binaries come from: `release` (the default)
 # downloads the release named by PARCAD_VERSION and checks it against that
 # release's SHA256SUMS.txt; `local` copies an unpacked
-# parcad-cli-x86_64-unknown-linux-gnu archive handed in as the build context
+# parcad-server-x86_64-unknown-linux-gnu archive handed in as the build context
 # named `archive`, which is how a build is tried before its release exists.
 
 ARG PARCAD_SOURCE=release
@@ -18,16 +18,18 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /fetch
 RUN set -eu; \
-    asset=parcad-cli-x86_64-unknown-linux-gnu.tar.gz; \
     base="https://github.com/${PARCAD_REPO}/releases/download/v${PARCAD_VERSION}"; \
     curl -fsSLO "$base/SHA256SUMS.txt" \
       || { echo "no release v${PARCAD_VERSION} at github.com/${PARCAD_REPO}; set PARCAD_VERSION to a published version, without the v" >&2; exit 1; }; \
+    asset=parcad-server-x86_64-unknown-linux-gnu.tar.gz; \
+    # A release from before the server had an archive of its own.
+    grep -q "  $asset\$" SHA256SUMS.txt || asset=parcad-cli-x86_64-unknown-linux-gnu.tar.gz; \
     grep "  $asset\$" SHA256SUMS.txt > expected.txt \
-      || { echo "v${PARCAD_VERSION} has no $asset; set PARCAD_VERSION to a release that carries the Linux CLI archive" >&2; exit 1; }; \
+      || { echo "v${PARCAD_VERSION} has no $asset; set PARCAD_VERSION to a release that carries a Linux archive" >&2; exit 1; }; \
     curl -fsSLO "$base/$asset"; \
     sha256sum -c expected.txt; \
     tar -xzf "$asset"; \
-    mv parcad-cli-x86_64-unknown-linux-gnu /opt/parcad
+    mv "${asset%.tar.gz}" /opt/parcad
 
 # `docker build --build-arg PARCAD_SOURCE=local --build-context archive=<dir>`,
 # the directory being the unpacked archive: parcad, parcad-occt-worker,

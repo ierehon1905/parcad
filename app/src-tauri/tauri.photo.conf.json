@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "externalBin": [
+      "binaries/parcad-occt-worker",
+      "binaries/parcad-photo",
+      "binaries/parcad-photo-gpu"
+    ],
+    "resources": {
+      "photo/ospray": "ospray",
+      "photo/licenses/ospray": "licenses/ospray"
+    },
+    "macOS": {
+      "entitlements": "adhoc.entitlements.plist"
+    }
+  }
+}

@@ -19,7 +19,6 @@ pub const VEC4F: u32 = 6003;
 const OBJECT: u32 = 0x800_0000;
 pub const DATA: u32 = OBJECT + 100;
 pub const GEOMETRIC_MODEL: u32 = OBJECT + 104;
-pub const IMAGE_OPERATION: u32 = OBJECT + 107;
 pub const INSTANCE: u32 = OBJECT + 108;
 pub const LIGHT: u32 = OBJECT + 109;
 pub const MATERIAL: u32 = OBJECT + 110;
@@ -27,20 +26,21 @@ pub const TEXTURE: u32 = OBJECT + 112;
 
 pub const FB_RGBA32F: u32 = 3;
 pub const FB_COLOR: u32 = 1 << 0;
+pub const FB_DEPTH: u32 = 1 << 1;
 pub const FB_ACCUM: u32 = 1 << 2;
 pub const FB_NORMAL: u32 = 1 << 4;
 pub const FB_ALBEDO: u32 = 1 << 5;
 pub const TEXTURE_RGB32F: u32 = 5;
 pub const TEXTURE_R32F: u32 = 7;
-pub const DENOISER_QUALITY_LOW: u32 = 4;
-pub const DENOISER_QUALITY_HIGH: u32 = 6;
 const TASK_FINISHED: u32 = 100_000;
 
 extern "C" {
-    fn ospInit(argc: *mut c_int, argv: *mut *const c_char) -> c_int;
-    fn ospLoadModule(name: *const c_char) -> c_int;
-    fn ospShutdown();
     fn ospGetCurrentDevice() -> Handle;
+    fn ospDeviceSetParam(device: Handle, id: *const c_char, kind: u32, value: *const c_void);
+    fn ospDeviceCommit(device: Handle);
+    fn ospDeviceRelease(device: Handle);
+    fn ospInit(argc: *mut c_int, argv: *mut *const c_char) -> c_int;
+    fn ospShutdown();
     fn ospDeviceGetLastErrorMsg(device: Handle) -> *const c_char;
 
     fn ospNewGeometry(kind: *const c_char) -> Handle;
@@ -52,7 +52,6 @@ extern "C" {
     fn ospNewLight(kind: *const c_char) -> Handle;
     fn ospNewCamera(kind: *const c_char) -> Handle;
     fn ospNewRenderer(kind: *const c_char) -> Handle;
-    fn ospNewImageOperation(kind: *const c_char) -> Handle;
     fn ospNewTexture(kind: *const c_char) -> Handle;
     fn ospNewFrameBuffer(w: c_int, h: c_int, format: u32, channels: u32) -> Handle;
     fn ospNewSharedData(
@@ -97,7 +96,7 @@ pub fn last_error() -> String {
     }
 }
 
-/// Starts OSPRay's CPU device and its denoiser. One per process.
+/// Starts OSPRay's CPU device. One per process.
 pub struct Device;
 
 impl Device {
@@ -108,12 +107,14 @@ impl Device {
         if unsafe { ospInit(&mut argc, argv.as_mut_ptr()) } != NO_ERROR {
             return Err(format!("OSPRay would not start: {}", last_error()));
         }
-        let denoiser = CString::new("denoiser").unwrap();
-        if unsafe { ospLoadModule(denoiser.as_ptr()) } != NO_ERROR {
-            return Err(format!(
-                "OSPRay has no denoiser module beside it ({}); install the whole release's lib/",
-                last_error()
-            ));
+        // A print's lines are drawn as fine as the photo shows them: averaged again, a wall lost them.
+        let parameter = CString::new("disableMipMapGeneration").unwrap();
+        let on = true;
+        unsafe {
+            let device = ospGetCurrentDevice();
+            ospDeviceSetParam(device, parameter.as_ptr(), BOOL, (&raw const on).cast());
+            ospDeviceCommit(device);
+            ospDeviceRelease(device);
         }
         Ok(Device)
     }
@@ -156,7 +157,6 @@ constructor!(material, ospNewMaterial);
 constructor!(light, ospNewLight);
 constructor!(camera, ospNewCamera);
 constructor!(renderer, ospNewRenderer);
-constructor!(image_operation, ospNewImageOperation);
 constructor!(texture, ospNewTexture);
 
 pub fn geometric_model(geometry: &Object) -> Result<Object, String> {
@@ -260,12 +260,15 @@ pub fn render(fb: &Object, renderer: &Object, camera: &Object, world: &Object) -
     Ok(())
 }
 
-/// The frame's colour, RGBA as floats, rows from the bottom.
-pub fn pixels(fb: &Object, w: u32, h: u32) -> Vec<f32> {
+/// One channel of the frame as floats, `each` a pixel, rows from the bottom.
+pub fn pixels(fb: &Object, channel: u32, each: usize, w: u32, h: u32) -> Result<Vec<f32>, String> {
     unsafe {
-        let mapped = ospMapFrameBuffer(fb.0, FB_COLOR) as *const f32;
-        let copy = std::slice::from_raw_parts(mapped, (w * h * 4) as usize).to_vec();
+        let mapped = ospMapFrameBuffer(fb.0, channel) as *const f32;
+        if mapped.is_null() {
+            return Err(format!("OSPRay gave no picture: {}", last_error()));
+        }
+        let copy = std::slice::from_raw_parts(mapped, w as usize * h as usize * each).to_vec();
         ospUnmapFrameBuffer(mapped as *const c_void, fb.0);
-        copy
+        Ok(copy)
     }
 }

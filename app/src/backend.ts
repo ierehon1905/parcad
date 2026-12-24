@@ -25,6 +25,7 @@ import { listen } from "@tauri-apps/api/event";
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
 import type { Said } from "./assistant-log";
 import type { FontTable } from "./dsl";
+import type { Eye } from "./viewport-helpers";
 import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
 /**
@@ -863,21 +864,100 @@ export async function inspectEdgeTarget<T>(graph: unknown, node: number): Promis
  * from the project folder. It has to: this window knows which part is open and
  * not where that folder lives.
  */
-/**
- * Whether this host takes photos. Only a host with the renderer beside it
- * does — the hosted server — so a tab and the desktop window say no, and a
- * local host answers `available: false`.
- */
-export async function photosOffered(): Promise<boolean> {
-  if (inTauri || inTab) return false;
+/** What a host offers of photos: `offered` in crates/parcad-host/src/photo.rs. */
+export interface PhotoOffer {
+  available: boolean;
+  /** The photo follows the window's camera; only a host on the person's own machine. */
+  live: boolean;
+  scenes: string[];
+  materials: string[];
+  /** The materials that show the lines a printer leaves. */
+  printed_in_lines: string[];
+  processors: Processor[];
+  trace_on: Processor;
+}
+
+export type Processor = "gpu" | "cpu";
+
+export async function photosOffered(): Promise<PhotoOffer | undefined> {
+  if (inTab) return undefined;
   try {
-    return (await get<{ available?: unknown }>("photo")).available === true;
+    const offer = inTauri ? await invoke<PhotoOffer>("photo_offered") : await get<PhotoOffer>("photo");
+    return offer.available === true ? offer : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-/** A studio photo of the part on screen, from where the camera looks, as a download. */
+export const tracePhotosOn = (on: Processor): Promise<PhotoOffer> =>
+  inTauri ? invoke<PhotoOffer>("trace_photos_on", { on }) : put<PhotoOffer>("photo/trace-on", { trace_on: on });
+
+export interface PhotoStage {
+  /** This window's own renderer, whatever another one is looking at. */
+  window: string;
+  trace_on: Processor;
+  scene: string;
+  /** Every body in this, over what the script gives each. */
+  material?: string;
+  /** Bodies left out. */
+  without: string[];
+  /** The lines a printer leaves, on the bodies it makes. */
+  layer_lines: boolean;
+}
+
+export interface Staged {
+  stage: number;
+  on: Processor;
+  card: string;
+  fell_back?: string;
+}
+
+/** Puts the part in front of the live photo's camera. */
+export const stagePhoto = (graph: unknown, how: PhotoStage): Promise<Staged> =>
+  inTauri ? invoke<Staged>("stage_photo", { asked: { graph, ...how } }) : post<Staged>("photo/live", { graph, ...how });
+
+export interface PhotoLook {
+  window: string;
+  stage: number;
+  eye: Eye;
+  width: number;
+  height: number;
+  moving: boolean;
+}
+
+export interface PhotoFrame {
+  samples: number;
+  settled: boolean;
+  /** Absent where the last one still stands. */
+  image?: ImageData;
+}
+
+const LOOK_HEADER_WORDS = 4;
+
+export async function lookAtPhoto(look: PhotoLook): Promise<PhotoFrame> {
+  const bytes = inTauri
+    ? await invoke<ArrayBuffer>("look_at_photo", { at: look })
+    : await (await request("photo/live", sending("PUT", look), "the photo stopped")).arrayBuffer();
+  const [samples, settled, width, height] = new Uint32Array(bytes, 0, LOOK_HEADER_WORDS);
+  const rgba = new Uint8ClampedArray(bytes, LOOK_HEADER_WORDS * 4);
+  return { samples, settled: settled === 1, image: rgba.length > 0 ? new ImageData(rgba, width, height) : undefined };
+}
+
+/** Frees the graphics card; a host that has gone has freed it already. */
+export const letGoOfPhoto = (window: string): void =>
+  void (inTauri ? invoke("let_go_of_photo", { window }) : send("photo/live", sending("DELETE", { window }))).catch(() => undefined);
+
+/** Keeps a finished photo: beside the part on the desktop, a download in a browser. */
+export async function keepPhoto(png: Blob, project: string | undefined, name: string): Promise<string> {
+  if (inTauri && project) {
+    return invoke<string>("keep_photo", new Uint8Array(await png.arrayBuffer()), { headers: { project: encodeURIComponent(project) } });
+  }
+  const filename = `${name}.png`;
+  save(png, filename);
+  return filename;
+}
+
+/** A studio photo of the part on screen, from where the camera looks, as a download: for a host with no live one. */
 export async function photograph(graph: unknown, view: { azimuthDeg: number; elevationDeg: number }, name: string): Promise<string> {
   const filename = `${name}.png`;
   save(await download("photo", { graph, azimuth_deg: view.azimuthDeg, elevation_deg: view.elevationDeg }), filename);

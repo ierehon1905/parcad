@@ -1344,36 +1344,100 @@ sends no CORS headers, so put a proxy that adds them in between.
 
 ### A photo for a person
 
-`photograph_part` and the window's `POST /api/photo` path trace a built part
-for someone to keep or share; `evaluate_part`'s views stay the pictures that
-measure. The renderer is OSPRay, in `crates/parcad-photo`, split like
-`parcad-occt`: by default the crate is the host half (describe a `Photo`,
-start `parcad-photo`, read its PNG back from a file the host chose), and the
-`renderer` feature links OSPRay and builds the binary. It runs in a child
-process for the kernel's reason — a native library that crashes or spins
-costs one process, not the host serving every account — and it is not the
-worker: the host already holds the built mesh (`build_exact`), so a photo
-needs no new worker request, and OSPRay's own libraries and threads stay out
-of the process OCCT runs in.
+`photograph_part`, the window's photo view and `POST /api/photo` path trace a
+built part for someone to keep or share; `evaluate_part`'s views stay the
+pictures that measure. There are two renderers and one description of a photo.
+`parcad-photo-gpu` is ours: a compute shader (`trace.wgsl`) over wgpu, so Metal,
+Vulkan or DirectX 12. `parcad-photo` is OSPRay, on the processor. Both draw the
+same `scene::Stage` and the same surfaces, both clean the picture with Open
+Image Denoise, and a caller sees neither: it hands `parcad_photo::Photo` to
+`develop` and reads a PNG.
+
+`crates/parcad-photo` is split like `parcad-occt`. By default it is the host
+half: describe a `Photo`, start a renderer, read its PNG back from a file the
+host chose. The `gpu` feature lets the host start `parcad-photo-gpu` at all;
+`gpu-renderer` and `renderer` build the two programs. A renderer is a child
+process for the kernel's reason, that a native library or a graphics driver that
+crashes costs one process, and it is not the worker: the host already holds the
+built mesh, so a photo needs no new worker request.
+
+The graphics card is asked first, unless the user chose the processor in the
+photo panel. That choice is the host's (`.photo.json` beside the parts), so the
+window and `photograph_part` follow the same one. When the card is missing or
+its renderer fails, `develop` takes the photo on the processor and says why in
+`fell_back`, which the panel and the tool's reply both show.
+
+| | graphics card | processor |
+|---|---|---|
+| Mac, Linux | `parcad-photo-gpu` | `parcad-photo` (OSPRay) |
+| Windows | `parcad-photo-gpu` | the same program on Windows' own software card (WARP) |
+| hosted server | none, compiled out | `parcad-photo`, at half the box's cores |
+
+OSPRay has never been built on Windows here, and the shader needs no build of
+its own, which is why Windows has the one program. What has been run by hand:
+Metal on an M4 Pro, and Vulkan on Linux through Mesa's software card, whose
+picture is OSPRay's to 4.7 of 255 in as many seconds. No NVIDIA, AMD or Intel
+card has been tried, and DirectX 12 not at all: the shader translates to HLSL and
+the program compiles for Windows. `release.yml` takes a photo from the archives of
+all three systems before a release exists.
+
+A card that draws in software is refused as a graphics card, or a Linux machine
+with Mesa and no card would never reach OSPRay.
 
 `crates/parcad-host/src/photo.rs` splits the build into bodies, leaves
 references out, and dresses each: the script's `.material()` as it stands, a
 material the request names over it, else the window's body colour in matte
 PLA. What a scene and a material look like is `parcad_photo::scene`, plain
-numbers with tests: three soft boxes and a generated studio for reflections,
-turned with the camera so a lit panel always stands behind the part; a long
-lens framed on the projected box; four samples, one light sampled per bounce,
-Open Image Denoise at its fastest quality, and Khronos PBR Neutral to tone map
-so a plastic keeps its colour. A hosted server lets the renderer have half its
-cores, under the build slot the call holds.
+numbers with tests: a generated surrounding turned with the camera, a long lens
+framed on the projected box, and Khronos PBR Neutral to tone map so a plastic
+keeps its colour.
 
-Only the Linux archive, and so the server image, carries the renderer and its
-`ospray/` folder; `tools/build-photo.sh` builds OSPRay from source with its
-superbuild (below, "Intel's prebuilt OSPRay is not ours to ship").
-A host with no renderer beside it lists no `photograph_part`, and
-`GET /api/photo` answers `available: false`, so the window shows no control.
-docs/notes on the server render hold the measurements: about a second a frame
-on the hosted box at 1280 × 720.
+#### The photo view follows the camera
+
+In the window the photo is the third view beside Model and Print. It keeps one
+renderer running per window (`parcad-photo-gpu --live`, `live.rs`), which holds
+the part on the card and answers each look with the picture so far: a turning
+part gets a small quick frame, a still one refines to 128 samples and then
+stops. `live_photo.rs` seats at most four windows and gives a renderer up after
+a minute with nobody looking. On the processor there is nothing fast enough to
+follow a hand, so the view takes one still once the camera rests.
+
+The picture lies over the model's own canvas, which keeps the camera and the
+pointer, so turning the part is one gesture in every view. A hosted server has
+no such view; its window keeps the still photo.
+
+#### Printed layers are a texture of normals
+
+`layer_lines` shows the 0.2 mm lines of a print on plastic bodies. Nothing is
+added to the mesh. `layers.rs` makes one table of beads that both tracers read:
+a bead turns the normal, and the light draws the line. Walls get the layers
+along each body's way up, faces that lie flat get the outline and the straight
+fill (`flats.rs`), and `edges.rs` turns the normals over a narrow strip beside
+each sharp edge, since a nozzle leaves none. A line too fine for its pixels
+becomes a duller gloss instead, or the denoiser smears it into scratches.
+
+#### What the renderers weigh
+
+On an Apple silicon Mac, installed: 23 MB of libraries, 1.0 MB for
+`parcad-photo` and 6.3 MB for `parcad-photo-gpu`: the app grows from 109 to
+139 MB, its download from 43 to 57 MB. The Linux libraries are 16 MB on ARM.
+Three things keep it there, all in `tools/build-photo.sh`:
+
+- Open Image Denoise carries 49 MB of networks, 24 of them. A photo with its
+  albedo and normals uses one, and a turning part a smaller one. It is built with
+  none, and those two are 2.5 MB of files beside it that `denoise.rs` hands over.
+- OSPRay is built without its own denoiser, which would bring them back.
+- The libraries lose the names of what is inside them, 4 MB.
+
+At 1280 × 720 on an M4 Pro with other builds running, a knob of 5 000 triangles
+takes 0.9 s on either renderer at 4 samples, building excluded. What the card
+buys is the final photo: 64 samples in 0.7 to 1.1 s, where OSPRay takes 9 to 19 s
+for 32.
+
+A bundled Mac app keeps the libraries in `Resources/ospray`, outside the folder
+of its programs. Signed ad hoc, as CI signs it, its hardened runtime refuses them
+("different Team IDs"), so `tauri.photo.conf.json` adds the entitlement that
+allows it; a Developer ID signature covers both and goes without.
 
 #### Intel's prebuilt OSPRay is not ours to ship
 
@@ -1385,7 +1449,8 @@ forbids linking it so that it "becomes subject to the license requirements of
 Reciprocal Open Source Software" and making it "available for the use or
 benefit of third parties". The first prototype used it, which is internal
 use and allowed; shipping it in an AGPL archive, or serving accounts with it,
-is not. `tools/build-photo.sh` therefore builds everything from source with
+is not. `tools/build-photo.sh` therefore builds everything from source: Open
+Image Denoise by itself, the rest with
 OSPRay's superbuild, with each `BUILD_*_FROM_SOURCE` on — the superbuild's
 defaults download Intel's prebuilt Embree, Open Image Denoise, Open VKL and
 oneTBB. Open VKL is built though no photo draws a volume: without it OSPRay
@@ -1410,6 +1475,30 @@ Each found by a picture that came out wrong, and each now set or measured in
 - **A flat top seen from 22° up reflects what is 22° up behind the part**, not
   the overhead box: the generated studio puts a lit panel there and turns with
   the camera (`scene::environment`).
+- **A texture is averaged into smaller copies on load**, which drew a wall of
+  layer lines as a plain one: `disableMipMapGeneration` is set, and the table
+  carries its own copies, whose lost lines come back as roughness.
+
+#### A photo's dark wedges
+
+Dark wedges ran along flat faces in the graphics card's photos and in none of
+OSPRay's. They were the kernel's long needle triangles. The shader places a hit
+from its distances along two sides of the triangle, and a needle's two long sides
+are nearly one line, so at 32 bits the point landed below the surface and the
+next ray hit the face it had just left. `from_the_widest_corner` in `gpu.rs`
+starts each triangle at the corner opposite its longest side, which leaves the
+two sides that are measured along as far apart as the triangle allows.
+
+#### Two programs built by one cargo command link each other's libraries
+
+`cargo build --bin parcad-photo --bin parcad-photo-gpu --features
+renderer,gpu-renderer` gives both programs every feature, so the one for the
+graphics card links OSPRay too and will not start where OSPRay is broken, which
+is when it is needed. `tools/build-photo.sh` builds them one at a time.
+
+A failure like that is also easy to miss: a processor renderer that cannot load
+its libraries is answered by the graphics card, and the photo looks right. Read
+`fell_back` in the reply, as `release.yml` does with the processor chosen.
 
 #### The floor thins out before its horizon
 
