@@ -4,37 +4,40 @@
 //! An opening is what a face is missing: a loop of edges inside a face whose
 //! far side turns into the material. The faces past that loop, up to the next
 //! such loop, are its walls, so a counterbore is a blind opening above a
-//! through one, as `HoleMeasure` reads it. Its section is what a caliper reads
-//! across those walls that run along it: the least width, and the width square
-//! to that one. Nothing here knows what the opening was meant to be.
+//! through one, as `HoleMeasure` reads it. Where the mouth runs over several
+//! faces no one face misses it, and `rings` finds the walls that close round.
+//! `section` reads what a caliper does across the walls that run along it, the
+//! least width and the width square to that one, and the bar that goes in.
+//! Nothing here knows what the opening was meant to be.
+
+mod bulges;
+mod rings;
+mod section;
 
 use crate::perceive::Body;
 use crate::protocol::{FaceSummary, OpeningMeasure};
 use glam::{DVec2, DVec3};
-use opencascade::inspect::EdgeFaceMap;
+use opencascade::inspect::{EdgeAdjacentFace, EdgeFaceMap, SurfaceType};
 use opencascade::primitives::{Edge, Face, PointState, SolidProbe};
 use parcad_core::graph::Doc;
-use std::cell::OnceCell;
+use bulges::{clear_of, Bulging, BULGE_MM};
+use section::{calipers, circle_through, ribbed_round, round_section, to_segment, widest_bar, within, Hull, Segment, CHORD_MM, RIM_MM, ROUND_MM};
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::f64::consts::{PI, TAU};
 
-/// How far a sampled edge's chords may stray from it, mm: under the third
-/// decimal a reply carries.
-const CHORD_MM: f64 = 2e-4;
 /// A wall runs along the opening within this sine.
 const ALONG: f64 = 1e-3;
 /// An opening may lean this far from square to its mouth, as a cosine.
 const STEEPEST_LEAN: f64 = 0.3;
+/// Walls that leave half the way round open, less this in radians, do not close.
+const LEAST_TURN: f64 = 0.02;
+/// A pocket's floor leans at most this far from square to it, as a cosine: a boss's flank is steeper.
+const FLOOR_LEAN: f64 = 0.7;
 /// Two faces that meet flatter than this turn no corner.
 const SMOOTH_COS: f64 = 0.999_847_7;
 /// Two edges end at one point within this.
 const SAME_POINT_MM: f64 = 1e-5;
-/// A point this near the mouth's outline is inside it.
-const RIM_MM: f64 = 1e-3;
-/// A section this near a circle everywhere is round.
-const ROUND_MM: f64 = 2e-3;
-/// A caliper's jaw turns this far to sit on a flat, 25°, as a cosine: a key's
-/// corner is 12 to 14° off its middle, a teardrop's roof 45°.
-const JAW_TURN: f64 = 0.906;
 /// How far past an opening's end it is tested for material, mm, and how far
 /// out toward its wall, as a share of the bar's radius: `perceive`'s own.
 const END_STEP_MM: f64 = 0.05;
@@ -44,9 +47,10 @@ const CLASSIFY_MM: f64 = 1e-6;
 /// for, as a share of the bar that goes in: a bushing has no middle.
 const HELD_AT: f64 = 0.85;
 
-/// One loop of edges missing from a face, whose far side goes into the body.
+/// One loop of edges missing from a face, or from several that meet round it,
+/// whose far side goes into the body.
 struct Mouth {
-    /// The face the loop is in.
+    /// The face the loop is in, or the first of those it runs over.
     host: usize,
     /// The host's outward normal at the loop.
     out: DVec3,
@@ -64,6 +68,8 @@ struct Skin<'a> {
     /// Each edge's points once asked for: a rim is read by every wall it bounds.
     sampled: Vec<OnceCell<Vec<DVec3>>>,
     straight: Vec<OnceCell<Option<DVec3>>>,
+    /// Each edge's faces, found by an integral along it.
+    beside: Vec<OnceCell<Vec<EdgeAdjacentFace>>>,
 }
 
 impl<'a> Skin<'a> {
@@ -83,7 +89,12 @@ impl<'a> Skin<'a> {
             .collect();
         let sampled = vec![OnceCell::new(); map.edge_count()];
         let straight = vec![OnceCell::new(); map.edge_count()];
-        Self { faces, summaries, map, of_face, of_edge, sampled, straight }
+        let beside = vec![OnceCell::new(); map.edge_count()];
+        Self { faces, summaries, map, of_face, of_edge, sampled, straight, beside }
+    }
+
+    fn beside(&self, edge: usize) -> &[EdgeAdjacentFace] {
+        self.beside[edge].get_or_init(|| self.map.adjacent_faces_at(edge))
     }
 
     fn other(&self, edge: usize, face: usize) -> Option<usize> {
@@ -164,18 +175,20 @@ impl<'a> Skin<'a> {
         runs
     }
 
-    /// The loop as a mouth, or nothing where it is the foot of a boss.
-    fn mouth(&self, host: usize, edges: Vec<usize>) -> Option<Mouth> {
+    /// The loop as a mouth, or nothing where it is the foot of a boss. Which
+    /// of an edge's two faces is the opening's own, `walled` says.
+    fn mouth(&self, edges: Vec<usize>, walled: impl Fn(usize) -> bool) -> Option<Mouth> {
+        let mut host = None;
         let mut into = 0.0;
         let mut out = DVec3::ZERO;
         let mut walls = BTreeSet::new();
         for &e in &edges {
-            let edge = self.map.edge(e);
-            let sides = self.map.adjacent_faces(&edge);
-            let here = sides.iter().find(|s| s.face == host)?;
-            let there = sides.iter().find(|s| s.face != host)?;
+            let sides = self.beside(e);
+            let here = sides.iter().find(|s| !walled(s.face))?;
+            let there = sides.iter().find(|s| walled(s.face))?;
+            host.get_or_insert(here.face);
             walls.insert(there.face);
-            let length = length_of(&edge);
+            let length = length_of(&self.map.edge(e));
             out += here.normal * length;
             let turns_in = if here.normal.dot(there.normal) >= SMOOTH_COS {
                 (DVec3::from(self.summaries[there.face].centroid) - here.at).dot(here.normal) < 0.0
@@ -184,11 +197,16 @@ impl<'a> Skin<'a> {
             };
             into += if turns_in { length } else { -length };
         }
-        (into > 0.0).then(|| Mouth { host, out: out.normalize_or_zero(), edges, walls })
+        (into > 0.0).then_some(Mouth { host: host?, out: out.normalize_or_zero(), edges, walls })
     }
 
     fn points(&self, edge: usize) -> &[DVec3] {
         self.sampled[edge].get_or_init(|| self.map.edge(edge).approximation_within(CHORD_MM).collect())
+    }
+
+    /// `edges` as `flat` sees them, chord by chord.
+    fn drawn(&self, edges: impl Iterator<Item = usize>, flat: impl Fn(DVec3) -> DVec2) -> Vec<Segment> {
+        edges.flat_map(|e| self.points(e).windows(2).map(|w| [flat(w[0]), flat(w[1])]).collect::<Vec<_>>()).collect()
     }
 
     /// A straight edge's direction.
@@ -208,14 +226,44 @@ impl<'a> Skin<'a> {
         }
     }
 
-    /// Whether a free-form face is a wall along `axis`: every straight edge it
-    /// has runs that way. A twisted wall has two that lean apart.
+    fn is_wall_along(&self, face: usize, axis: DVec3) -> bool {
+        self.runs_along(face, axis) || self.swept_along(face, axis)
+    }
+
+    fn is_free_form(&self, face: usize) -> bool {
+        !matches!(self.summaries[face].surface.kind.as_str(), "plane" | "cylinder" | "cone" | "sphere" | "torus")
+    }
+
+    /// Whether `face` is a flat across `axis`, one scaled out of its plane's kind too.
+    fn is_square_to(&self, face: usize, axis: DVec3) -> bool {
+        let surface = &self.summaries[face].surface;
+        let across = |n: DVec3| n.cross(axis).length() <= ALONG;
+        let rims = || self.of_face[face].iter().flat_map(|&e| self.beside(e)).filter(|side| side.face == face);
+        surface.kind == "plane" && surface.direction.is_some_and(|n| across(n.into()))
+            || self.is_free_form(face) && rims().all(|side| across(side.normal)) && rims().next().is_some()
+    }
+
+    /// Whether a free-form face is a wall along `axis`: one of its edges runs
+    /// that way, and it faces square to it at the middle of every edge. A flat
+    /// scaled more one way than another is such a face, its rims straight.
     fn swept_along(&self, face: usize, axis: DVec3) -> bool {
-        if matches!(self.summaries[face].surface.kind.as_str(), "plane" | "cylinder" | "cone" | "sphere" | "torus") {
+        if !self.is_free_form(face) {
             return false;
         }
-        let mut straight = self.of_face[face].iter().filter_map(|&e| self.straight(e)).peekable();
-        straight.peek().is_some() && straight.all(|d| d.cross(axis).length() <= ALONG)
+        let edges = &self.of_face[face];
+        let square = |e: usize| self.beside(e).iter().filter(|side| side.face == face).all(|side| side.normal.dot(axis).abs() <= ALONG);
+        edges.iter().any(|&e| self.straight(e).is_some_and(|d| d.cross(axis).length() <= ALONG)) && edges.iter().all(|&e| square(e))
+    }
+
+    /// The directions of the flats among `walls`, square to `axis`.
+    fn flats(&self, walls: &[usize], axis: DVec3) -> Vec<DVec3> {
+        let of_wall = |&f: &usize| {
+            let surface = &self.summaries[f].surface;
+            let normal = surface.direction.filter(|_| surface.kind == "plane").map(DVec3::from);
+            let rims = self.of_face[f].iter().filter_map(|&e| self.straight(e)).filter(|d| d.dot(axis).abs() <= ALONG);
+            normal.map(|n| axis.cross(n).normalize_or_zero()).into_iter().chain(rims).collect::<Vec<_>>()
+        };
+        walls.iter().flat_map(of_wall).collect()
     }
 }
 
@@ -250,7 +298,7 @@ fn regions(skin: &Skin, mouths: &[Mouth]) -> Vec<usize> {
 /// The way the opening past `mouth` runs: the direction most of its walls'
 /// area runs along, of those that leave through the mouth.
 fn runs(skin: &Skin, mouth: &Mouth, walls: &[usize]) -> DVec3 {
-    let mut candidates = vec![mouth.out];
+    let mut candidates = Vec::new();
     for &f in walls {
         let surface = &skin.summaries[f].surface;
         if matches!(surface.kind.as_str(), "cylinder" | "cone") {
@@ -263,11 +311,17 @@ fn runs(skin: &Skin, mouth: &Mouth, walls: &[usize]) -> DVec3 {
         }
     }
     let mut best = (mouth.out, -1.0);
-    for d in candidates {
+    // The mouth's own way last: over a curved face it is a sum, a hair off the walls'.
+    for d in candidates.into_iter().chain([mouth.out]) {
         if d.dot(mouth.out).abs() < STEEPEST_LEAN {
             continue;
         }
-        let area: f64 = walls.iter().filter(|&&f| skin.runs_along(f, d) || skin.swept_along(f, d)).map(|&f| skin.summaries[f].area_mm2).sum();
+        let along: Vec<usize> = walls.iter().copied().filter(|&f| skin.is_wall_along(f, d)).collect();
+        let area: f64 = along.iter().map(|&f| skin.summaries[f].area_mm2).sum();
+        // The corner of a drafted pocket runs along two of its walls, and the others lean.
+        if d.cross(mouth.out).length() > ALONG && !stand_all_round(skin, &along, d) {
+            continue;
+        }
         if area > best.1 * (1.0 + 1e-9) {
             best = (d, area);
         }
@@ -275,162 +329,34 @@ fn runs(skin: &Skin, mouth: &Mouth, walls: &[usize]) -> DVec3 {
     if best.0.dot(mouth.out) < 0.0 { -best.0 } else { best.0 }
 }
 
-fn cross(o: DVec2, a: DVec2, b: DVec2) -> f64 {
-    (a - o).perp_dot(b - o)
-}
-
-fn angle(d: DVec2) -> f64 {
-    d.y.atan2(d.x)
-}
-
-/// The convex hull of `points`, anticlockwise.
-fn hull(mut points: Vec<DVec2>) -> Vec<DVec2> {
-    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-    points.dedup_by(|a, b| a.distance(*b) <= 1e-9);
-    if points.len() < 3 {
-        return points;
-    }
-    let half = |points: &mut dyn Iterator<Item = DVec2>| {
-        let mut side: Vec<DVec2> = Vec::new();
-        for p in points {
-            while side.len() >= 2 && cross(side[side.len() - 2], side[side.len() - 1], p) <= 0.0 {
-                side.pop();
-            }
-            side.push(p);
+/// Whether `walls`, all along `axis`, face it from every side.
+fn stand_all_round(skin: &Skin, walls: &[usize], axis: DVec3) -> bool {
+    let (u, v) = axis.any_orthonormal_pair();
+    let flat = |p: DVec3| DVec2::new(p.dot(u), p.dot(v));
+    // A wall faces square to its rims, to the side it does at the middle of each. Seen along
+    // the walls a rim may turn back over itself, and the wall still faces the way it did.
+    let facing = |f: usize, e: usize| -> Vec<DVec2> {
+        let Some(side) = skin.beside(e).iter().find(|side| side.face == f) else { return Vec::new() };
+        let mut rim = skin.drawn(std::iter::once(e), flat);
+        rim.retain(|[a, b]| a.distance(*b) > SAME_POINT_MM);
+        let at = flat(side.at);
+        let Some(middle) = (0..rim.len()).min_by(|&a, &b| to_segment(at, rim[a]).total_cmp(&to_segment(at, rim[b]))) else { return Vec::new() };
+        let mut across: Vec<DVec2> = rim.iter().map(|[a, b]| (*b - *a).perp()).collect();
+        let toward = |n: DVec2, way: DVec2| if n.dot(way) < 0.0 { -n } else { n };
+        across[middle] = toward(across[middle], flat(side.normal));
+        for i in (0..middle).rev() {
+            across[i] = toward(across[i], across[i + 1]);
         }
-        side.pop();
-        side
+        for i in middle + 1..across.len() {
+            across[i] = toward(across[i], across[i - 1]);
+        }
+        across
     };
-    let mut lower = half(&mut points.iter().copied());
-    lower.extend(half(&mut points.iter().rev().copied()));
-    lower
-}
-
-/// What a caliper reads across `hull`: the least width and the width square to
-/// it, and the middle of the two. A round bore with a keyway is 10 across in a
-/// whole fan of directions; of those the second width is the longest, taken
-/// square to a flat where one of `flats`, the walls' own directions, is within
-/// [`JAW_TURN`] of it: 11.4 over the key, not 11.57 to its corner.
-fn calipers(hull: &Hull, flats: &[DVec2]) -> ([f64; 2], DVec2) {
-    let span = |d: DVec2| hull.corners.iter().map(|p| d.dot(*p)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)));
-    let width = |d: DVec2| span(d).1 - span(d).0;
-    let both_ways = |d: DVec2| [d, d.perp()].map(|d| (d, width(d)));
-    let sides: Vec<(DVec2, f64)> =
-        hull.sides().map(|[a, b]| (b - a).normalize_or_zero()).filter(|d| *d != DVec2::ZERO).flat_map(both_ways).collect();
-    let on_flats: Vec<(DVec2, f64)> = flats.iter().copied().flat_map(both_ways).collect();
-    let least = sides.iter().chain(&on_flats).map(|(_, w)| *w).fold(f64::INFINITY, f64::min);
-    let as_narrow = |jaws: &[(DVec2, f64)]| jaws.iter().filter(|(_, w)| *w <= least + ROUND_MM).map(|(d, _)| *d).collect::<Vec<_>>();
-    let (sides, on_flats) = (as_narrow(&sides), as_narrow(&on_flats));
-    let Some(longest) = sides.iter().chain(&on_flats).copied().max_by(|a, b| width(a.perp()).total_cmp(&width(b.perp()))) else {
-        return ([0.0; 2], DVec2::ZERO);
-    };
-    let turned = |d: &DVec2| d.dot(longest).abs();
-    let across = on_flats.into_iter().filter(|d| turned(d) >= JAW_TURN).max_by(|a, b| turned(a).total_cmp(&turned(b))).unwrap_or(longest);
-    let middle = [across, across.perp()].into_iter().map(|d| d * (span(d).0 + span(d).1) / 2.0).sum();
-    ([width(across), width(across.perp())], middle)
-}
-
-/// The corners of the box around `points`.
-fn extents(points: &[DVec2]) -> (DVec2, DVec2) {
-    points.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
-}
-
-/// A convex outline that says of a point where it stands without walking the
-/// whole of it: a rim sampled to [`CHORD_MM`] has a thousand corners.
-struct Hull {
-    /// Corners anticlockwise, the least angle about `centre` first.
-    corners: Vec<DVec2>,
-    centre: DVec2,
-    angles: Vec<f64>,
-}
-
-impl Hull {
-    /// The hull of `points`; nothing where they enclose no area.
-    fn of(points: impl Iterator<Item = DVec2>) -> Option<Self> {
-        let mut corners = hull(points.collect());
-        if corners.len() < 3 {
-            return None;
-        }
-        let centre = corners.iter().sum::<DVec2>() / corners.len() as f64;
-        let least = (0..corners.len()).min_by(|&a, &b| angle(corners[a] - centre).total_cmp(&angle(corners[b] - centre)))?;
-        corners.rotate_left(least);
-        let angles = corners.iter().map(|c| angle(*c - centre)).collect();
-        Some(Self { corners, centre, angles })
-    }
-
-    fn sides(&self) -> impl Iterator<Item = [DVec2; 2]> + '_ {
-        (0..self.corners.len()).map(|i| [self.corners[i], self.corners[(i + 1) % self.corners.len()]])
-    }
-
-    /// How far `p` is past the side it faces; negative inside.
-    fn past(&self, p: DVec2) -> f64 {
-        let n = self.corners.len();
-        let from = (self.angles.partition_point(|a| *a <= angle(p - self.centre)) + n - 1) % n;
-        let (a, b) = (self.corners[from], self.corners[(from + 1) % n]);
-        -cross(a, b, p) / a.distance(b)
-    }
-}
-
-fn to_segment(p: DVec2, [a, b]: [DVec2; 2]) -> f64 {
-    let ab = b - a;
-    let t = if ab.length_squared() > 0.0 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-    p.distance(a + ab * t)
-}
-
-/// The largest circle inside `hull` that no segment enters: its centre and radius.
-fn widest_bar(hull: &Hull, segments: &[[DVec2; 2]]) -> (DVec2, f64) {
-    let (lo, hi) = extents(&hull.corners);
-    // Runs of neighbours with the box round each, so a point far from a run skips it whole.
-    let runs: Vec<(DVec2, DVec2, &[[DVec2; 2]])> = segments
-        .chunks(16)
-        .map(|run| {
-            let (lo, hi) = extents(run.as_flattened());
-            (lo, hi, run)
-        })
-        .collect();
-    // The clear radius at `p`, or anything no more than `beat` once it cannot be more.
-    let room = |p: DVec2, beat: f64| {
-        if hull.past(p) > 0.0 {
-            return -1.0;
-        }
-        let mut clear = f64::INFINITY;
-        for (lo, hi, run) in &runs {
-            if p.distance(p.clamp(*lo, *hi)) < clear {
-                clear = run.iter().map(|s| to_segment(p, *s)).fold(clear, f64::min);
-                if clear <= beat {
-                    break;
-                }
-            }
-        }
-        clear
-    };
-    let mut best = (hull.centre, -1.0);
-    best.1 = room(best.0, -1.0);
-    const GRID: usize = 24;
-    for i in 1..GRID {
-        for j in 1..GRID {
-            let p = lo + (hi - lo) * DVec2::new(i as f64, j as f64) / GRID as f64;
-            let r = room(p, best.1);
-            if r > best.1 {
-                best = (p, r);
-            }
-        }
-    }
-    let mut step = (hi - lo).max_element() / GRID as f64;
-    while step > 1e-6 {
-        let from = best.0;
-        for k in 0..16 {
-            let p = from + DVec2::from_angle(k as f64 * std::f64::consts::TAU / 16.0) * step;
-            let r = room(p, best.1);
-            if r > best.1 {
-                best = (p, r);
-            }
-        }
-        if best.0 == from {
-            step *= 0.5;
-        }
-    }
-    best
+    let rims = walls.iter().flat_map(|&f| skin.of_face[f].iter().map(move |&e| (f, e)));
+    let mut ways: Vec<f64> = rims.flat_map(|(f, e)| facing(f, e)).map(|n| n.y.atan2(n.x)).collect();
+    ways.sort_by(f64::total_cmp);
+    let turns = ways.iter().zip(ways.iter().skip(1).copied().chain(ways.first().map(|first| first + TAU))).map(|(a, b)| b - a);
+    !ways.is_empty() && turns.fold(0.0, f64::max) < PI - LEAST_TURN
 }
 
 /// The far end of one opening, and the mouths that may leave it there.
@@ -447,50 +373,43 @@ struct Onward<'a> {
 }
 
 impl Onward<'_> {
-    /// Whether a bar whose sides are `bar` leaves past the far end, read off
-    /// the topology; nothing where that does not settle it. Asking the solid
-    /// about a point costs tens of milliseconds on a part with free-form faces.
-    fn lets_through(&self, mouth: &Mouth, walls: &[usize], flat: impl Fn(DVec3) -> DVec2, bar: &[DVec2]) -> Option<bool> {
+    /// The mouths this opening could leave by, besides its own.
+    fn ways_out(&self, mouth: &Mouth) -> Vec<&Mouth> {
+        let led_to = |other: &Mouth| self.region[other.host] == self.of || other.walls.iter().any(|&f| self.region[f] == self.of);
+        self.mouths.iter().filter(|other| !std::ptr::eq(*other, mouth) && led_to(other)).collect()
+    }
+
+    /// Whether the walls close everywhere but at `mouth`.
+    fn is_a_pocket(&self, mouth: &Mouth) -> bool {
+        !self.leaks && self.ways_out(mouth).is_empty()
+    }
+
+    /// Whether a bar standing at a centre, with its radius, leaves past the far
+    /// end, read off the topology; nothing where that does not settle it. Asking
+    /// the solid about a point costs tens of milliseconds on a part with
+    /// free-form faces.
+    fn lets_through(&self, mouth: &Mouth, walls: &[usize], flat: impl Fn(DVec3) -> DVec2, (centre, radius): (DVec2, f64)) -> Option<bool> {
         if self.leaks {
             return None;
         }
-        let mut others = self
-            .mouths
-            .iter()
-            .filter(|other| !std::ptr::eq(*other, mouth))
-            .filter(|other| self.region[other.host] == self.of || other.walls.iter().any(|&f| self.region[f] == self.of))
-            .peekable();
-        // Walls closed everywhere but at this mouth are a pocket's.
-        if others.peek().is_none() {
-            return Some(false);
-        }
+        let square_on = |f: usize| self.skin.is_square_to(f, self.axis);
         let passes = |other: &Mouth| {
-            let rim: Vec<[DVec2; 2]> = other
-                .edges
-                .iter()
-                .flat_map(|&e| {
-                    let points: Vec<DVec2> = self.skin.points(e).iter().copied().map(&flat).collect();
-                    points.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>()
-                })
-                .collect();
-            bar.iter().all(|&p| within(&rim, p))
+            // One across the bar's way has no outline from here.
+            if other.out.dot(self.axis).abs() < STEEPEST_LEAN {
+                return false;
+            }
+            let rim = self.skin.drawn(other.edges.iter().copied(), &flat);
+            let room = rim.iter().map(|&s| to_segment(centre, s)).fold(f64::INFINITY, f64::min);
+            // A counterbore is blind whatever bar a lip lets reach its pilot; one drill's hole in the far wall is this same hole.
+            let in_a_ledge = walls.contains(&other.host) && square_on(other.host);
+            within(&rim, centre) && room >= radius && (!in_a_ledge || room - radius <= END_STEP_MM)
         };
-        if others.any(passes) {
+        if self.ways_out(mouth).into_iter().any(passes) {
             return Some(true);
         }
-        let floored = walls.iter().any(|&f| {
-            let face = &self.skin.summaries[f];
-            face.surface.kind == "plane"
-                && face.surface.direction.is_some_and(|n| DVec3::from(n).cross(self.axis).length() <= ALONG)
-                && (DVec3::from(face.centroid).dot(self.axis) - self.foot).abs() <= END_STEP_MM
-        });
-        floored.then_some(false)
+        let at_the_foot = |f: usize| (DVec3::from(self.skin.summaries[f].centroid).dot(self.axis) - self.foot).abs() <= END_STEP_MM;
+        walls.iter().any(|&f| square_on(f) && at_the_foot(f)).then_some(false)
     }
-}
-
-/// Whether `p` is inside the outline `rim` draws, its segments in any order.
-fn within(rim: &[[DVec2; 2]], p: DVec2) -> bool {
-    rim.iter().filter(|[a, b]| (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y)).count() % 2 == 1
 }
 
 /// Every opening of `body`, in the order of the faces their mouths are in.
@@ -501,12 +420,18 @@ pub fn openings(body: &Body, summaries: &[FaceSummary], first_face: usize) -> Ve
         return Vec::new();
     }
     let skin = Skin::of(body, &faces, summaries);
-    let mouths: Vec<Mouth> =
-        (0..faces.len()).flat_map(|f| skin.inner_loops(f).into_iter().map(move |edges| (f, edges))).filter_map(|(f, edges)| skin.mouth(f, edges)).collect();
+    let mut mouths: Vec<Mouth> = (0..faces.len())
+        .flat_map(|f| skin.inner_loops(f).into_iter().map(move |edges| (f, edges)))
+        .filter_map(|(f, edges)| skin.mouth(edges, |wall| wall != f))
+        .collect();
+    mouths.extend(rings::mouths_of_rings(&skin, &mouths));
     if mouths.is_empty() {
         return Vec::new();
     }
     let region = regions(&skin, &mouths);
+    // Loading a body of free-form faces costs far more than a point asked of it.
+    let probe: RefCell<Option<SolidProbe>> = RefCell::new(None);
+    let state_of = |p: DVec3| probe.borrow_mut().get_or_insert_with(|| body.shape.solid_probe()).classify_points(&[p], CLASSIFY_MM)[0];
 
     // Mouths of one region that run the same way over the same place are two ends of one opening.
     let mut found: Vec<(usize, DVec3, Hull, OpeningMeasure)> = Vec::new();
@@ -517,57 +442,128 @@ pub fn openings(body: &Body, summaries: &[FaceSummary], first_face: usize) -> Ve
         let walls: Vec<usize> = if leaks { mouth.walls.iter().copied().collect() } else { (0..faces.len()).filter(|&f| region[f] == of).collect() };
         let axis = runs(&skin, mouth, &walls);
         let (u, v) = axis.any_orthonormal_pair();
-        let flat = |p: &DVec3| DVec2::new(p.dot(u), p.dot(v));
+        let flat = |p: DVec3| DVec2::new(p.dot(u), p.dot(v));
         let rim: Vec<DVec3> = mouth.edges.iter().flat_map(|&e| skin.points(e)).copied().collect();
-        let Some(mouth_hull) = Hull::of(rim.iter().map(flat)) else { continue };
+        let Some(mouth_hull) = Hull::of(rim.iter().copied().map(flat)) else { continue };
         let near = |p: DVec2| mouth_hull.past(p) <= RIM_MM;
 
         let edges_of = |set: &[usize]| set.iter().flat_map(|&f| skin.of_face[f].iter().copied()).collect::<BTreeSet<usize>>();
         // A wall counts where the mouth can see it: a wider cavity below is another size.
-        let seen = |set: &[usize]| edges_of(set).into_iter().flat_map(|e| skin.points(e)).filter(|p| near(flat(p))).copied().collect::<Vec<DVec3>>();
-        let along: Vec<usize> = walls.iter().copied().filter(|&f| skin.runs_along(f, axis) || skin.swept_along(f, axis)).collect();
+        let seen = |set: &[usize]| edges_of(set).into_iter().flat_map(|e| skin.points(e)).filter(|p| near(flat(**p))).copied().collect::<Vec<DVec3>>();
+        let along: Vec<usize> = walls.iter().copied().filter(|&f| skin.is_wall_along(f, axis)).collect();
         let straight_walls = seen(&along);
-        let Some(section_hull) = Hull::of(if straight_walls.len() < 3 { &rim } else { &straight_walls }.iter().map(flat)) else { continue };
-        if found.iter().any(|(r, d, h, _)| !leaks && *r == of && d.cross(axis).length() <= ALONG && {
+        let Some(section_hull) = Hull::of(if straight_walls.len() < 3 { &rim } else { &straight_walls }.iter().copied().map(flat)) else { continue };
+        let twin = found.iter().position(|(r, d, h, _)| !leaks && *r == of && d.cross(axis).length() <= ALONG && {
             let c = section_hull.centre;
             let (hu, hv) = d.any_orthonormal_pair();
             let p = u * c.x + v * c.y;
             h.past(DVec2::new(p.dot(hu), p.dot(hv))) <= 0.0
-        }) {
+        });
+        // A taper is as wide as its wider end; straight walls read the same from both.
+        if twin.is_some_and(|i| straight_walls.len() >= 3 || section_hull.reach() <= found[i].2.reach()) {
             continue;
         }
         // What a bar meets on its way: every edge of the walls, less the mouths of openings further in.
-        let further: HashSet<usize> = mouths.iter().filter(|m| region[m.host] == of && !leaks).flat_map(|m| m.edges.iter().copied()).collect();
-        let mut meets: Vec<[DVec2; 2]> = Vec::new();
-        for e in edges_of(&walls).into_iter().filter(|e| !further.contains(e)) {
-            let points = skin.points(e);
-            meets.extend(points.windows(2).map(|w| [flat(&w[0]), flat(&w[1])]).filter(|s| near(s[0]) && near(s[1])));
-        }
-        let flats: Vec<DVec2> = along
-            .iter()
-            .map(|&f| &skin.summaries[f].surface)
-            .filter(|surface| surface.kind == "plane")
-            .filter_map(|surface| surface.direction)
-            .map(|normal| flat(&axis.cross(DVec3::from(normal)).normalize_or_zero()))
-            .collect();
+        let further: BTreeSet<usize> = mouths.iter().filter(|m| region[m.host] == of && !leaks).flat_map(|m| m.edges.iter().copied()).collect();
+        let in_sight = |segment: &Segment| segment.iter().all(|p| near(*p));
+        let inward: Vec<usize> = edges_of(&walls).difference(&further).copied().collect();
+        let mut meets = skin.drawn(inward.iter().copied(), flat);
+        meets.retain(in_sight);
+        let outline = skin.drawn(mouth.edges.iter().copied(), flat);
+        let flats: Vec<DVec2> = skin.flats(&along, axis).into_iter().map(flat).collect();
+        let circle_of = |&f: &usize| match faces[f].surface_info() {
+            Some(surface) if surface.kind == SurfaceType::Cylinder => Some((flat(surface.origin?), surface.radius?)),
+            Some(surface) if surface.kind == SurfaceType::Plane => None,
+            _ => circle_through(&skin.of_face[f].iter().flat_map(|&e| skin.points(e)).map(|p| flat(*p)).collect::<Vec<_>>()),
+        };
+        let circles: Vec<(DVec2, f64)> = along.iter().filter_map(circle_of).collect();
+        let mut along_walls = skin.drawn(edges_of(&along).into_iter(), flat);
+        along_walls.retain(in_sight);
+        let gaps = section_hull.gaps(if straight_walls.len() < 3 { &outline } else { &along_walls });
         let round = round_section(&section_hull).map(|(d, middle)| (on_a_cylinder(&skin, &along, d).unwrap_or(d), middle));
-        let (across, middle) = round.map_or_else(|| calipers(&section_hull, &flats), |(d, middle)| ([d, d], middle));
-        let (centre, bar) = widest_bar(&section_hull, &meets);
+        let round = round.or_else(|| ribbed_round(&section_hull, &gaps, &circles));
+        let (across, middle) = round.map_or_else(|| calipers(&section_hull, &gaps, &flats), |(d, middle)| ([d, d], middle));
         let leaning: Vec<usize> = walls.iter().copied().filter(|&f| !matches!(skin.summaries[f].surface.kind.as_str(), "plane" | "cylinder")).collect();
         let ends: Vec<f64> = straight_walls.iter().chain(&seen(&leaning)).chain(&rim).map(|p| p.dot(axis)).collect();
         let lo = ends.iter().copied().fold(f64::INFINITY, f64::min);
         let hi = ends.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let bar_sides = [DVec2::X, DVec2::NEG_X, DVec2::Y, DVec2::NEG_Y].map(|side| centre + side * bar * END_RADIUS);
+        let place_at = |p: DVec2, level: f64| u * p.x + v * p.y + axis * level;
+        let bulging: Vec<Bulging> = walls
+            .iter()
+            .filter(|&f| skin.summaries[*f].surface.kind != "plane" && !along.contains(f))
+            .map(|&f| Bulging::of(&faces[f], skin.is_free_form(f)))
+            .collect();
+        let faces_the_mouth = |normal: DVec3| normal.dot(axis).abs() >= FLOOR_LEAN * normal.length();
+        // The largest bar that gets as far as `foot`.
+        let bar_to = |foot: f64, meets: &[Segment], of_the_floor: &dyn Fn(DVec3, DVec3) -> bool| {
+            let edges_leave = widest_bar(&section_hull, &outline, meets);
+            let past_bulges = |bulges: &[DVec3]| {
+                let met: Vec<Segment> = meets.iter().copied().chain(bulges.iter().map(|&p| [flat(p); 2])).collect();
+                widest_bar(&section_hull, &outline, &met)
+            };
+            clear_of(&bulging, edges_leave, |p| [place_at(p, foot), place_at(p, hi)], past_bulges, of_the_floor)
+        };
+        // Under a pocket's straight walls is its floor, rounded or pointed, and a bar stops there;
+        // a bowl or a taper is floor from its mouth down.
+        let floor = straight_walls.iter().map(|p| p.dot(axis)).fold(hi, f64::min);
+        // A floor may rise from its walls: under it all is material, where under a lip there is room.
+        let over_material = |p: DVec3| {
+            let above = p.dot(axis) - floor;
+            above <= SAME_POINT_MM || state_of(p - axis * above) == PointState::Inside
+        };
+        let to_the_floor = |meets: &[Segment]| bar_to(floor, meets, &|p, normal| faces_the_mouth(normal) && over_material(p));
+        let down_to_the_floor = || {
+            let mut met = outline.clone();
+            // The floor's own ridge or seam, or a lip's: which is asked only of one the bar runs into, since a thread takes long to answer.
+            let mut unsettled: Vec<(DVec3, Vec<Segment>)> = Vec::new();
+            for &e in &inward {
+                let points = skin.points(e);
+                let Some(top) = points.iter().copied().max_by(|a, b| a.dot(axis).total_cmp(&b.dot(axis))) else { continue };
+                if top.dot(axis) <= floor + RIM_MM {
+                    continue;
+                }
+                let above = |w: &&[DVec3]| w[0].dot(axis).max(w[1].dot(axis)) > floor + RIM_MM;
+                let drawn: Vec<Segment> = points.windows(2).filter(above).map(|w| [flat(w[0]), flat(w[1])]).filter(in_sight).collect();
+                let on_a_wall = skin.of_edge[e].iter().any(|f| along.contains(f));
+                if !on_a_wall && skin.beside(e).iter().all(|side| faces_the_mouth(side.normal)) {
+                    unsettled.push((top, drawn));
+                } else {
+                    met.extend(drawn);
+                }
+            }
+            let mut bar = to_the_floor(&met);
+            let runs_into = |bar: (DVec2, f64), drawn: &[Segment]| drawn.iter().any(|&s| to_segment(bar.0, s) < bar.1 - BULGE_MM);
+            while let Some(i) = unsettled.iter().position(|(_, drawn)| runs_into(bar, drawn)) {
+                let (top, drawn) = unsettled.swap_remove(i);
+                if !over_material(top) {
+                    met.extend(drawn);
+                    bar = to_the_floor(&met);
+                }
+            }
+            bar.1
+        };
         let onward = Onward { skin: &skin, mouths: &mouths, region: &region, of, leaks, axis, foot: lo };
-        let through = onward.lets_through(mouth, &walls, |p| flat(&p), &bar_sides).unwrap_or_else(|| {
-            let past = bar_sides.map(|p| u * p.x + v * p.y + axis * (lo - END_STEP_MM));
-            body.shape.classify_points(&past, CLASSIFY_MM).iter().all(|state| *state == PointState::Outside)
-        });
-        let place = its_own_circle(&skin, &along, axis, across).map_or(middle, |c| flat(&c));
+        let all_the_way = |(centre, bar): (DVec2, f64)| {
+            onward.lets_through(mouth, &walls, flat, (centre, bar * END_RADIUS)).unwrap_or_else(|| {
+                let past = |k: usize| place_at(centre + DVec2::from_angle(k as f64 * TAU / 8.0) * bar * END_RADIUS, lo - END_STEP_MM);
+                (0..8).map(past).all(|p| state_of(p) == PointState::Outside)
+            })
+        };
+        // A bar to a pocket's lowest point settles nothing, and against a free-form floor costs seconds.
+        let (bar, through) = if onward.is_a_pocket(mouth) {
+            (down_to_the_floor(), false)
+        } else {
+            let whole = bar_to(lo, &meets, &|p, normal| p.dot(axis) - lo <= SAME_POINT_MM && faces_the_mouth(normal));
+            match all_the_way(whole) {
+                true => (whole.1, true),
+                false => (down_to_the_floor(), false),
+            }
+        };
+        let place = its_own_circle(&skin, &along, axis, across).map_or(middle, flat);
         let leading = axis.to_array().into_iter().fold(0.0_f64, |best, c| if c.abs() > best.abs() { c } else { best });
         let mut numbers: Vec<u32> = walls.iter().map(|&f| (first_face + f) as u32).collect();
         numbers.sort_unstable();
-        found.push((
+        let opening = (
             of,
             axis,
             section_hull,
@@ -577,25 +573,20 @@ pub fn openings(body: &Body, summaries: &[FaceSummary], first_face: usize) -> Ve
                 bar_mm: if 2.0 * bar >= across[0] - ROUND_MM { across[0] } else { 2.0 * bar },
                 round: round.is_some(),
                 axis: (if leading < 0.0 { -axis } else { axis }).to_array(),
-                center: (u * place.x + v * place.y + axis * (lo + hi) / 2.0).to_array(),
+                center: place_at(place, (lo + hi) / 2.0).to_array(),
                 depth_mm: hi - lo,
                 through,
                 tags: tags_of(summaries, if along.is_empty() { &walls } else { &along }),
                 faces: numbers,
                 holds: Vec::new(),
             },
-        ));
+        );
+        match twin {
+            Some(i) => found[i] = opening,
+            None => found.push(opening),
+        }
     }
     found.into_iter().map(|(.., opening)| opening).collect()
-}
-
-/// The diameter of a section that is a circle all the way round, and its middle.
-fn round_section(hull: &Hull) -> Option<(f64, DVec2)> {
-    let (lo, hi) = extents(&hull.corners);
-    let centre = (lo + hi) / 2.0;
-    let most = hull.corners.iter().map(|p| p.distance(centre)).fold(0.0, f64::max);
-    let least = hull.sides().map(|side| to_segment(centre, side)).fold(f64::INFINITY, f64::min);
-    (most - least <= ROUND_MM).then_some((2.0 * most, centre))
 }
 
 /// That diameter off the exact cylinder it was sampled from.
@@ -667,53 +658,4 @@ fn where_it_would_stand(opening: &OpeningMeasure) -> [DVec3; 7] {
     let out = opening.bar_mm / 2.0 * HELD_AT;
     let part_way = axis * opening.depth_mm * 0.45;
     [centre, centre + u * out, centre - u * out, centre + v * out, centre - v * out, centre + part_way, centre - part_way]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Points on a circle of `r` from `from` to `to` degrees.
-    fn arc(r: f64, from: f64, to: f64) -> impl Iterator<Item = DVec2> {
-        (0..=720).map(move |i| DVec2::from_angle((from + (to - from) * i as f64 / 720.0).to_radians()) * r)
-    }
-
-    fn reads(points: impl Iterator<Item = DVec2>, flats: &[DVec2]) -> [f64; 2] {
-        calipers(&Hull::of(points).unwrap(), flats).0
-    }
-
-    fn near(got: [f64; 2], want: [f64; 2]) {
-        assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 3e-3), "{got:?} is not {want:?}");
-    }
-
-    #[test]
-    fn a_caliper_reads_the_section_a_request_names() {
-        let half = (9.0_f64 - 6.25).sqrt();
-        let flat_at = 2.5_f64.atan2(half).to_degrees();
-        near(reads(arc(3.0, 180.0 - flat_at, 360.0 + flat_at), &[DVec2::X]), [5.5, 6.0]);
-        near(reads((0..6).map(|i| DVec2::from_angle(f64::from(i) * std::f64::consts::FRAC_PI_3) * 10.0 / 3f64.sqrt()), &[]), [10.0, 20.0 / 3f64.sqrt()]);
-        let key = [DVec2::new(1.5, 6.4), DVec2::new(-1.5, 6.4)];
-        near(reads(arc(5.0, 0.0, 360.0).chain(key), &[DVec2::X, DVec2::Y]), [10.0, 11.4]);
-    }
-
-    /// A roof at 45° is a flat the jaws could sit on, and 6.6 across both ways.
-    #[test]
-    fn a_teardrop_is_read_to_its_point() {
-        let roof = [DVec2::from_angle(std::f64::consts::FRAC_PI_4), DVec2::from_angle(3.0 * std::f64::consts::FRAC_PI_4)];
-        near(reads(arc(3.3, 0.0, 360.0).chain([DVec2::new(0.0, 3.3 * 2f64.sqrt())]), &roof), [6.6, 3.3 + 3.3 * 2f64.sqrt()]);
-        let cut = [DVec2::new(-0.6, 4.0), DVec2::new(0.6, 4.0)];
-        near(reads(arc(3.3, 0.0, 360.0).chain(cut), &[roof[0], roof[1], DVec2::X]), [6.6, 7.3]);
-    }
-
-    #[test]
-    fn a_hull_knows_which_side_a_point_is_past() {
-        let square = Hull::of([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0), (2.0, 2.0)].into_iter().map(|(x, y)| DVec2::new(x, y))).unwrap();
-        assert_eq!(square.corners.len(), 4);
-        for (p, past) in [((2.0, 2.0), -2.0), ((5.0, 2.0), 1.0), ((-1.0, 2.0), 1.0), ((2.0, 4.5), 0.5), ((3.5, 2.0), -0.5), ((2.0, -0.25), 0.25)] {
-            assert!((square.past(DVec2::new(p.0, p.1)) - past).abs() < 1e-12, "{p:?}");
-        }
-        assert!(round_section(&square).is_none());
-        let (d, middle) = round_section(&Hull::of(arc(3.0, 0.0, 360.0).map(|p| p + DVec2::X)).unwrap()).unwrap();
-        assert!((d - 6.0).abs() < 1e-9 && middle.distance(DVec2::X) < 1e-9);
-    }
 }

@@ -19,6 +19,7 @@
     "faces": 108,
     "edges": 444,
     "curves": 129,
+    "openings": [],
     "named_bodies": {
       "bolt": {
         "size": [

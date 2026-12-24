@@ -910,18 +910,23 @@ thickness, and nothing joins them into "this cracks".
 A knob with a 0.5 mm slit where a D-shaft goes passed every verdict. The reply
 now measures every hole and pocket and names the ones no check reads
 (`openings`), and `holes: { across: [5.5, 6] }` checks one that is not round:
-docs/PERCEPTION.md §49, with what it does not see.
+docs/PERCEPTION.md §49, with the sections and conditions it was held to and
+what it does not see.
 
 - **The window does not say it.** The verdict is in the reply a model reads.
   A line in the Problems tab, lighting the opening's walls, wants a design of
   its own first; the worker already sends the faces. It must also call
   `service::read_sized_holes`, as every tool does, or a hole its helper sized
   is listed as unread.
-- **A mouth that is not a closed loop in one face is not found.** A slot open
-  at an edge and a notch are left to `feature`; a rim on a cone, or rounded
-  over from both sides, is a hole the reply says nothing about.
-- **A taper has one size.** A countersink's rim and a cone's far end are not
-  in the line, so a countersink of the wrong depth is still silent.
+- **A slot open at an edge and a notch are left to `feature`**: no walls close
+  round them.
+- **A countersink has one size**, its hole's, so one of the wrong depth is still
+  silent.
+- **`union` leaves a ball on a bore's wall as a body of its own.** A
+  `sphere(0.9)` centred on the wall of a D-bore, away from the flat, comes back
+  whole and unfused: 12981.63 mm³ in 2 separate bodies, where 12980.05 mm³ in
+  one is right and is what the same ball turned a quarter about x gives. The
+  7 of the 796 holes measured in §49 that read wrong are these.
 - **`role: "hole"` still selects only full circles** (docs/DSL_GAPS.md §6). The
   loops `openings.rs` finds are the inner boundaries that fix asks for.
 

@@ -400,6 +400,91 @@ fn a_hole_that_is_not_round_is_checked_by_its_two_widths() {
     assert_eq!(slit.failed[0].mismatch.as_deref(), Some("0 holes 6×5.5 across along z, not 1; none at (0, 0)"));
 }
 
+/// Two bores of one width, one with ribs in it, are told apart by the bar
+/// that goes in; and a round hole through a ball, with no circular rim, is
+/// still a Ø10 hole.
+#[test]
+fn a_hole_is_checked_by_the_bar_that_goes_in() {
+    let bore = |bar_mm: f64, x: f64| OpeningMeasure {
+        body: None,
+        across_mm: [10.0, 10.0],
+        bar_mm,
+        round: true,
+        axis: [0.0, 0.0, 1.0],
+        center: [x, 0.0, 9.0],
+        depth_mm: 18.0,
+        through: true,
+        tags: Vec::new(),
+        faces: Vec::new(),
+        holds: Vec::new(),
+    };
+    let judged = |holes: serde_json::Value| {
+        let doc = parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 0, "nodes": [
+            { "op": "cylinder", "r": 20, "h": 18 }
+        ], "checks": [{ "holes": holes }] }))
+        .unwrap();
+        let mut snap = snapshot(Vec::new());
+        snap.openings = vec![bore(9.8, 0.0), bore(10.0, 20.0)];
+        judge(&doc, &snap, Measures { wall: &mut no_wall, holes: &mut || Ok(Vec::new()), moving: &mut |_, _| panic!("no motion check here") })
+            .and_then(Judged::done)
+            .unwrap()
+            .failed
+            .into_iter()
+            .next()
+            .and_then(|f| f.mismatch)
+    };
+    assert_eq!(judged(serde_json::json!({ "diameter": 10, "count": 2, "through": true })), None);
+    assert_eq!(judged(serde_json::json!({ "diameter": 10, "bar": 9.8, "count": 1, "at": [[0, 0]] })), None);
+    assert_eq!(
+        judged(serde_json::json!({ "diameter": 10, "bar": 9.8, "at": [[20, 0]] })).as_deref(),
+        Some("none at (20, 0); the one at (20, 0) lets a Ø10 bar in")
+    );
+    assert_eq!(
+        judged(serde_json::json!({ "diameter": 10, "bar": 9.5 })).as_deref(),
+        Some("no Ø10 hole letting a Ø9.5 bar in along z; the one at (0, 0) lets a Ø9.8 bar in; the one at (20, 0) lets a Ø10 bar in")
+    );
+}
+
+/// Both lugs of a clevis are one square hole, as two rims are one round one;
+/// a hole on the same line in another body is another hole.
+#[test]
+fn a_hole_through_two_walls_of_a_body_is_one_and_through_two_bodies_is_two() {
+    let lug = |body: &str, x: f64, through: bool| OpeningMeasure {
+        body: Some(body.into()),
+        across_mm: [6.0, 6.0],
+        bar_mm: 6.0,
+        round: false,
+        axis: [1.0, 0.0, 0.0],
+        center: [x, 0.0, 9.0],
+        depth_mm: 4.0,
+        through,
+        tags: Vec::new(),
+        faces: Vec::new(),
+        holds: Vec::new(),
+    };
+    let judged = |holes: serde_json::Value, openings: Vec<OpeningMeasure>| {
+        let doc = parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 0, "nodes": [
+            { "op": "cylinder", "r": 20, "h": 18 }
+        ], "checks": [{ "holes": holes }] }))
+        .unwrap();
+        let mut snap = snapshot(Vec::new());
+        snap.openings = openings;
+        judge(&doc, &snap, Measures { wall: &mut no_wall, holes: &mut || Ok(Vec::new()), moving: &mut |_, _| panic!("no motion check here") })
+            .and_then(Judged::done)
+            .unwrap()
+            .failed
+            .into_iter()
+            .next()
+            .and_then(|f| f.mismatch)
+    };
+    let one = serde_json::json!({ "across": [6, 6], "axis": "x", "count": 1, "through": true });
+    assert_eq!(judged(one.clone(), vec![lug("fork", -13.0, true), lug("fork", 13.0, true)]), None);
+    assert_eq!(judged(one.clone(), vec![lug("fork", -13.0, true), lug("fork", 13.0, false)]).as_deref(), Some("the one at (0, 9) is blind"));
+    assert_eq!(judged(one, vec![lug("fork", -13.0, true), lug("link", 13.0, true)]).as_deref(), Some("2 holes 6×6 across along x, not 1"));
+    let with_bar = serde_json::json!({ "across": [6, 6], "bar": 6, "axis": "x", "count": 2 });
+    assert_eq!(judged(with_bar, vec![lug("fork", -13.0, true), lug("link", 13.0, true)]), None);
+}
+
 /// The key-hook mechanism's checks against what a sweep measured: the
 /// pairs the kernel is asked for, the sentences a failure is written in,
 /// the poses a viewer jumps to, and a budget that ran out judged

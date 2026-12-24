@@ -327,9 +327,9 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   {
     feature: "hole-sections",
     after: "0.0.77",
-    what: "a check of a hole that is not round (holes: { across })",
+    what: "a check of a hole that is not round, or of the bar that goes in (holes: { across, bar })",
     uses: () => false,
-    doc: (doc) => (doc.checks ?? []).some((c) => c.holes?.across !== undefined),
+    doc: (doc) => (doc.checks ?? []).some((c) => c.holes?.across !== undefined || c.holes?.bar !== undefined),
   },
   {
     feature: "frame-ref",

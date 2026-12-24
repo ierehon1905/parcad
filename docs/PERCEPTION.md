@@ -1650,9 +1650,8 @@ carry the design (`checks.rs` in `parcad-core`, judged in `parcad-evaluation`):
   Ø11 above a through Ø6. Asked of the worker only when a part carries a
   `holes` check, once for any number of them, so a part without one costs
   nothing more. A hole with one circular rim, its other end on a slanted or
-  curved face, is found but `through` is not measured for it; a hole whose
-  both ends leave through such faces has no rim and is not a hole here —
-  refused by absence, named in the failure's list, never approximated.
+  curved face, is found by it, and one whose both ends leave through such
+  faces has no rim: both are read off the hole's walls since §49.
 - **`feature: { tag: "notch", size: [10, 8, 6], center: [0, 21, 0] }`**,
   read off `tag_extents`: the faces carrying the tag in the finished part,
   which for a cutter are the walls it cut.
@@ -3212,9 +3211,51 @@ Two things were missing, and both are now there:
   walls that run along it: the least width and the width square to that one (a
   D-bore 5.5 × 6, a hexagon its flats and its corners, a slot its width and
   length), with the largest round bar that goes in where that is less.
+  A hole through a ball, or between two ridges, is missing from no one face,
+  so there the ring of walls itself is looked for: walls that run one way, close
+  round it and face it.
 - **A check that states it.** `holes` took a diameter alone, so a model that
   wanted to check a D had nowhere to write it. `{ holes: { across: [5.5, 6] } }`
-  is the same check for any other section.
+  is the same check for any other section, and `bar` says what goes in where
+  that is less than the width: `{ diameter: 10, bar: 9.8 }` is a magnet pocket
+  with crush ribs, and a second Ø10 bore without them is another hole.
+
+**No shape is known by name.** The first version read a D, a hexagon and a slot
+right, and a ball on a bore's wall wrong, so the rule was put to a grid: 19
+sections (round, D, double D, hexagon, triangle, pentagon, square, rectangle,
+slot, keyway, teardrop, cross, star, three lobes, spline shaft, ellipse, a free
+curve, an L, a C), each through and blind, chamfered, filleted, tilted, crossed by
+another hole, in 1 mm sheet, a fifth of the size and eight times it, with a rib,
+a bead, a lug, one bump, a long one or six pimples on its wall, with a floor that rises,
+slants or has a boss on it, in a ball, a cone or the side of a cylinder, and with
+its mouths over a ridge; then the holes a shop drills, countersunk,
+tapered, with a drill's point, a detent, a snap lip, crush ribs, an L of 0.4 mm
+legs in a 40 mm box. Each reading is compared with the widths and the bar worked
+out from the drawing's own outline. Of the 796 holes that build, the first
+version read 494 right and this one reads 789 (2026-12-24). What it took is
+general too:
+
+- the widest bar is found against every edge of the walls and every face that
+  bulges between them, so a pimple counts wherever it stands. A free-form face is
+  asked point by point along the bar, at a step that misses nothing reaching
+  more than 0.005 mm in: asked for the whole line at once, the kernel took 57 s
+  on `pleated-shade.js`, and this takes 0.7 s;
+- a round wall keeps its diameter where all that is off its circle stands on it,
+  so a rib is a narrowing and the bore is still Ø10;
+- a caliper's jaw does not bridge a gap, so an L is 12 × 13 and a cross 12 × 12;
+- a pocket's bar goes as far as its straight walls do, and its floor takes
+  nothing from it, domed, pointed or risen: a floor faces the mouth and has only
+  material under it, where a lip has room under it and a boss has a flank;
+- above a ledge an opening is blind, whatever bar a lip in it would let past,
+  unless the hole in the ledge is the same drill's.
+
+Two walls of one body that one drill goes through are one hole, whatever its
+section, and a hole on the same line in another body is another. The check the
+verdict asks for has `axis` in it where a hole is not along z, and is a
+`feature` for one on a slant, which no `holes` check can read.
+
+The other 7 are the kernel's: `union` leaves some balls on a wall as bodies of
+their own, which is in docs/NEXT.md.
 
 The reply then names what is left. `openings`, after the print check, lists
 each size of hole or pocket no check of the part reads, and asks for it to be
@@ -3222,11 +3263,13 @@ compared with the request. What reads an opening is a `holes` of its size, a
 `feature` with a `size` whose tag is that opening's walls and nothing else, a
 fit or motion check with the body that stands in it, or the hole helper whose
 cutter left its wall: a hole drawn by hand at a helper's diameter is not that
-helper's. A stepped bore needs both its diameters read. `moves` reads no
-pair that rides on one link, since nothing sweeps it. It is never a door: whether 5.5 is right is in the request, which
-no measurement has read. The wording asks for the size that was *asked for*,
-since a measured size copied into a check passes for ever, and it carries no
-example with numbers in it (below). `save_project` and
+helper's. One that lets in a thinner bar than its width needs that read too, by
+`bar` or, in a stepped bore, by the narrower diameter; a rounded floor or the
+posts in a box are no such narrowing. `moves` reads no pair that rides on one
+link, since nothing sweeps it. It is never a door: whether 5.5 is right is in
+the request, which no measurement has read. The wording asks for the size that
+was *asked for*, since a measured size copied into a check passes for ever, and
+it carries no example with numbers in it (below). `save_project` and
 `export_part` carry it too, and a sweep over variants names each size once with
 the variants it is in.
 
@@ -3258,21 +3301,20 @@ narrowest and 3.317 mm square to that` in place of `0.5 × 3.317 mm across`. Bot
 knobs again, sixteen trials each: 16/16 refuse the slit, 16/16 pass the right
 bore.
 
-**On the parts there are.** Of the 295 scripts of `examples/` and
-`eval/scripts/` that build in time, 128 have an opening, 638 in all, and 61
-have one that is not round, 138 of them. The older reading, `holes`, counts
-round rims: 17 of its 469 have no opening here. Those have a mouth the list
-below says is not seen, or are two rims of one stepped hole. A teardrop is read
-to its point, 6.6 × 7.967. The measurement takes 3 to 26 ms of a build of 0.2 to
-1.4 s, and 0.23 s of 1.4 on `screw-top-jar.js`, where asking whether the cap
-stands in the jar's mouth meets a thread.
+**On the parts there are.** Of the 301 graphs of `examples/` and `eval/` that
+build, 136 have an opening, 884 in all, and 63 have one that is not round, 296 of
+them, most of those engraved digits. The older reading, `holes`, counts round
+rims: 9 of its 546 have no opening here. Those have a mouth the list below says
+is not seen, or are two rims of one stepped hole. A teardrop is read to its
+point, 6.6 × 7.967. The measurement takes 9 ms on the middle one of the 38
+examples and under 0.15 s on nine in ten; the dearest are `pipe-tee.js` at 0.2 s,
+`screw-top-jar.js` at 0.3 s, where asking whether the cap stands in the jar's
+mouth meets a thread, and `pleated-shade.js` at 0.7 s.
 
 **What it does not see.**
 
-- An opening whose mouth is not a closed loop inside one face: a notch, a slot
-  open at an edge, a hole that breaks out of the side, a mouth on a cone or a
-  rim rounded over from both sides, the end of a thickened surface, which the
-  kernel leaves in two halves. A notch is a `feature`.
+- An opening its walls do not close round: a notch, a slot open at an edge, a
+  hole that breaks out of the side. A notch is a `feature`.
 - A blind opening under 1 mm deep is taken for lettering or a grip mark and is
   not listed, so a 0.8 mm seat for a label is not either.
 - A hole too big for the body drawn in it. A `clear` or motion check holds the
@@ -3280,7 +3322,8 @@ stands in the jar's mouth meets a thread.
   `between_bodies`.
 - A thread, which is held to its closed form where it is cut, and the holes of
   a `.bought()` body, which are its maker's. A check can still state those.
-- The size at the far end: a taper or a countersink reads as its straight
-  walls, or as its mouth where it has none.
+- Both ends of a taper. It reads as its wider end, with the bar that gets
+  through its narrow one where it has one; a countersink reads as its straight
+  walls, so one of the wrong depth is still silent.
 - The window. The verdict is in the reply a model reads; the Problems tab does
   not list it.

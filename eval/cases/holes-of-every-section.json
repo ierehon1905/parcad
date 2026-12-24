@@ -1,7 +1,7 @@
 {
   "name": "holes-of-every-section",
   "script": "eval/scripts/holes-of-every-section.js",
-  "why": "One hole of each section a request names by its widths, each a `holes: { across }` check in the request's own numbers: a 6 mm D-bore 5.5 across its flat, a hexagon 10 across flats and so 11.547 across corners, a 5 × 20 slot, a blind 8 mm square pocket, and a 10 mm bore with a keyway to 11.4. The D-bore and the keyed bore are placed by the axis of the circle they are cut from, the others by their middle. The D-bore asked for as `diameter: 6` fails and the failure names the check that reads it. `openings` then names what no check reads: the cross, whose least width is 6·√2 = 8.485 while the bar that goes in is Ø3·√2 = 4.243, and the Ø4.4 hole with no pin in it; the other Ø4.4 is read by the pin's clearance, and the 0.4 mm mark is too shallow to be a fit.",
+  "why": "One hole of each section a request names by its widths, each a `holes: { across }` check in the request's own numbers: a 6 mm D-bore 5.5 across its flat, a hexagon 10 across flats and so 11.547 across corners, a 5 × 20 slot, a blind 8 mm square pocket, and a 10 mm bore with a keyway to 11.4. The D-bore and the keyed bore are placed by the axis of the circle they are cut from, the others by their middle. The D-bore asked for as `diameter: 6` fails and the failure names the check that reads it. `openings` then names what no check reads: the cross, 9 mm over its arms either way while the bar that goes in is Ø3·√2 = 4.243, and the Ø4.4 hole with no pin in it; the other Ø4.4 is read by the pin's clearance, and the 0.4 mm mark is too shallow to be a fit.",
   "brep": {
     "size": [
       150.0,
@@ -26,7 +26,7 @@
       "hole-sections"
     ],
     "openings": [
-      "8.485 mm at its narrowest and 8.485 mm square to that, not round, narrowed inside to a Ø4.243 bar, through, along z at (26, 0) in plate",
+      "9 mm at its narrowest and 9 mm square to that, not round, narrowed inside to a Ø4.243 bar, through, along z at (26, 0) in plate",
       "Ø4.4, through, along z at (58, 0) in plate"
     ],
     "named_bodies": {

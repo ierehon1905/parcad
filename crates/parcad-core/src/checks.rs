@@ -268,8 +268,8 @@ pub struct SizeCheck {
 }
 
 /// The holes of one size running along one axis, measured on the exact solid:
-/// round ones by their circular rims, any other section by its walls. One of
-/// `diameter` and `across`, never both.
+/// round ones by their circular rims, any other section, and a round one with
+/// no rim, by its walls. One of `diameter` and `across`, never both.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HolesCheck {
@@ -282,6 +282,11 @@ pub struct HolesCheck {
     /// [width, length], a hexagon [across flats, across corners].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub across: Option<[f64; 2]>,
+    /// The largest round bar that goes in, mm, to [`MATCH_MM`]: less than
+    /// the width where ribs, a detent or a narrower step stand in the hole.
+    /// Part of the size: a hole that lets another bar in is not one of these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar: Option<f64>,
     /// Exactly this many. Absent: as many as `at` lists, or at least one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
@@ -933,6 +938,19 @@ impl Check {
                 }
                 _ => {}
             }
+            if let Some(bar) = holes.bar.filter(|bar| !(*bar > 0.0) || !bar.is_finite()) {
+                return Err(format!(
+                    "{at} ({sentence}): holes.bar is the diameter in mm of the largest round bar that goes in, not {bar}: a \
+                     Ø10 bore with ribs that leave 9.8 between them is diameter: 10, bar: 9.8"
+                ));
+            }
+            let least = holes.across.map_or(holes.diameter, |[a, b]| Some(a.min(b)));
+            if let (Some(bar), Some(least)) = (holes.bar.filter(|bar| least.is_some_and(|w| *bar > w + MATCH_MM)), least) {
+                return Err(format!(
+                    "{at} ({sentence}): no Ø{bar} bar goes into a hole {least} across: holes.bar is what ribs, bumps or a \
+                     narrower step leave of that width; leave it out where nothing does"
+                ));
+            }
             if holes.count == Some(0) {
                 return Err(format!(
                     "{at} ({sentence}): holes.count must be 1 or more; a part with no hole of a size has \
@@ -1158,6 +1176,9 @@ impl HolesCheck {
     /// `holes Ø6 ×4 through along z at (-30, -15) (30, -15) …`.
     pub fn sentence(&self) -> String {
         let mut s = format!("holes {}", self.size());
+        if let Some(bar) = self.bar {
+            s.push_str(&format!(" letting a Ø{bar} bar in"));
+        }
         if let Some(n) = self.wanted() {
             s.push_str(&format!(" ×{n}"));
         }

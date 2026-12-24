@@ -601,8 +601,9 @@ matched at all".
 
 **Half done (2026-12-23):** a hole of any section can be *checked*, with
 `{ holes: { across: [5.5, 6] } }`, and is measured in every reply where no
-check reads it (docs/PERCEPTION.md §49). Those holes are found by exactly the
-inner boundaries this section asks for. The selector still wants a full circle.
+check reads it (docs/PERCEPTION.md §49). Those holes are found by the inner
+boundaries this section asks for, and, where a mouth runs over several faces,
+by the walls that close round. The selector still wants a full circle.
 
 ## 7. Small things
 

@@ -598,8 +598,10 @@ pub struct OpeningMeasure {
     /// diameter, a slot its width and its length.
     pub across_mm: [f64; 2],
     /// The largest round bar that goes in, mm: less than the least width
-    /// where something stands in the way.
+    /// where something stands in the way. Into a pocket, as far as its
+    /// straight walls go.
     pub bar_mm: f64,
+    /// Its section is a circle, whatever ribs or teeth stand on it.
     pub round: bool,
     /// Unit, along the opening, its largest component positive.
     pub axis: [f64; 3],

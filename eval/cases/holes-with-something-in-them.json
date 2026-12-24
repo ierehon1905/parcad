@@ -1,0 +1,122 @@
+{
+  "name": "holes-with-something-in-them",
+  "script": "eval/scripts/holes-with-something-in-them.js",
+  "why": "Holes a width alone does not describe, each beside what goes in it. Three crush ribs 0.1 mm proud leave a magnet pocket Ø10 and let in a Ø9.8 bar; a detent ring 0.4 mm proud leaves a Ø8 bore a Ø7.2 bar, and six 0.5 mm pimples leave the other Ø8 bore Ø7, which `openings` names since the detent's check is of one hole; a cross of 12 × 4 slots is 12 × 12 and lets in 4·√2 = 5.657; an L 12 × 13 with 5 mm legs lets in 5·2√2/(1 + √2) = 5.858 at its corner, narrower than either width, so its check without a `bar` leaves it named; a pocket with a round floor is Ø10 to that floor, and a square one whose floor rises 0.27 mm to its middle lets in Ø8; a bore tapering from Ø10 to Ø8 is Ø10 and lets in Ø8. The Ø8 bore of the ball and the hexagon through the lens have mouths on no one flat face and are found by the ring of their walls.",
+  "brep": {
+    "size": [
+      162.0,
+      75.0,
+      22.627
+    ],
+    "volume_mm3": 73884.679,
+    "area_mm2": 24349.799,
+    "triangles": 19622,
+    "bodies": 4,
+    "voids": 0,
+    "stands_on_mm2": 0.0,
+    "stands_on_patches": 0,
+    "watertight": true,
+    "faces": 69,
+    "edges": 374,
+    "curves": 168,
+    "tangent_curves": 1,
+    "requires": [
+      "part-checks",
+      "request-checks",
+      "hole-sections"
+    ],
+    "openings": [
+      "12 mm at its narrowest and 13 mm square to that, not round, narrowed inside to a Ø5.858 bar, through, along z at (34, 0) in plate: its width is checked, the bar that goes in is not",
+      "Ø8, narrowed inside to a Ø7 bar, through, along z at (-28, 0) in plate: its width is checked, the bar that goes in is not"
+    ],
+    "named_bodies": {
+      "ball": {
+        "size": [
+          23.995,
+          23.99,
+          22.627
+        ],
+        "volume_mm3": 6066.016,
+        "faces": 2,
+        "edges": 8,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lens": {
+        "size": [
+          40.0,
+          30.0,
+          20.0
+        ],
+        "volume_mm3": 10462.394,
+        "faces": 12,
+        "edges": 72,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plate": {
+        "size": [
+          156.0,
+          30.0,
+          12.0
+        ],
+        "volume_mm3": 50673.964,
+        "faces": 44,
+        "edges": 241,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "socketed": {
+        "size": [
+          24.0,
+          24.0,
+          12.0
+        ],
+        "volume_mm3": 6682.305,
+        "faces": 11,
+        "edges": 53,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "ball/lens": {
+        "verdict": "clear",
+        "clearance_mm": 18.0,
+        "interference_mm3": 0.0
+      },
+      "ball/socketed": {
+        "verdict": "clear",
+        "clearance_mm": 66.0,
+        "interference_mm3": 0.0
+      },
+      "lens/socketed": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "plate/ball": {
+        "verdict": "clear",
+        "clearance_mm": 13.0,
+        "interference_mm3": 0.0
+      },
+      "plate/lens": {
+        "verdict": "clear",
+        "clearance_mm": 15.0,
+        "interference_mm3": 0.0
+      },
+      "plate/socketed": {
+        "verdict": "clear",
+        "clearance_mm": 18.0,
+        "interference_mm3": 0.0
+      }
+    },
+    "checks": {
+      "passed": 6
+    }
+  }
+}

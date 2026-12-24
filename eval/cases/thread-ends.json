@@ -20,6 +20,7 @@
     "edges": 460,
     "curves": 140,
     "tangent_curves": 0,
+    "openings": [],
     "named_bodies": {
       "bolt": {
         "size": [

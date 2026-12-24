@@ -14,6 +14,13 @@ use std::collections::BTreeSet;
 /// A blind opening shallower than this is a mark, not a fit, mm: lettering
 /// and grip lines are 0.2 to 0.8 deep.
 const SHALLOW_MM: f64 = 1.0;
+/// A blind pocket is narrowed where its bar is at least this share of its
+/// width: crush ribs in a magnet's or a nut's. Under it something stands in the
+/// pocket, as a box has its posts, and a round one has posts less often.
+const ROUND_FIT_SHARE: f64 = 0.5;
+const FIT_SHARE: f64 = 0.95;
+/// A bar this little under the width is a fitted curve's own waver, mm.
+const WAVER_MM: f64 = 0.05;
 /// Sizes named one by one, and places of each.
 const SIZES_LISTED: usize = 6;
 const PLACES_LISTED: usize = 4;
@@ -43,24 +50,25 @@ impl OpeningsReport {
         let linkage = doc.mechanism.as_ref().and_then(|mechanism| mechanism.resolve().ok());
         let helped = walls_of(doc, faces, &sized.iter().flat_map(|hole| hole.nodes.iter().copied()).collect::<Vec<_>>());
         let part = Part { doc, faces, openings: &fits, linkage, helped };
-        let mut unread: Vec<&OpeningMeasure> = fits.iter().copied().filter(|o| !widths(o, faces).iter().all(|&width| part.reads(o, width))).collect();
+        let mut unread: Vec<(&OpeningMeasure, Unread)> = fits.iter().filter_map(|o| Some((*o, part.leaves(o)?))).collect();
         if unread.is_empty() {
             return None;
         }
         // The section most easily drawn wrong first, then the deepest.
-        unread.sort_by(|a, b| (a.round, !a.through).cmp(&(b.round, !b.through)).then(b.depth_mm.total_cmp(&a.depth_mm)));
-        let mut alike: Vec<Vec<&OpeningMeasure>> = Vec::new();
-        for opening in &unread {
-            match alike.iter_mut().find(|group| same_size(group[0], opening)) {
-                Some(group) => group.push(opening),
-                None => alike.push(vec![opening]),
+        unread.sort_by(|(a, _), (b, _)| (a.round, !a.through).cmp(&(b.round, !b.through)).then(b.depth_mm.total_cmp(&a.depth_mm)));
+        let mut alike: Vec<(Vec<&OpeningMeasure>, Unread)> = Vec::new();
+        for &(opening, what) in &unread {
+            match alike.iter_mut().find(|(group, of)| *of == what && same_size(group[0], opening)) {
+                Some((group, _)) => group.push(opening),
+                None => alike.push((vec![opening], what)),
             }
         }
-        let mut unchecked: Vec<String> = alike.iter().take(SIZES_LISTED).map(|group| described(group)).collect();
+        let mut unchecked: Vec<String> = alike.iter().take(SIZES_LISTED).map(|(group, what)| described(group, *what, faces)).collect();
         if alike.len() > SIZES_LISTED {
             unchecked.push(format!("and {} more sizes; probe_part with holes: true lists the round ones", alike.len() - SIZES_LISTED));
         }
-        Some(Self { verdict: verdict(&unread, fits.len()), unchecked })
+        let narrow = unread.iter().any(|(o, _)| narrowed(o, faces));
+        Some(Self { verdict: verdict(&unread, fits.len(), narrow), unchecked })
     }
 }
 
@@ -73,7 +81,7 @@ impl EvaluationSnapshot {
     }
 }
 
-fn verdict(unread: &[&OpeningMeasure], of: usize) -> String {
+fn verdict(unread: &[(&OpeningMeasure, Unread)], of: usize, narrow: bool) -> String {
     let (what, they) = match (unread.len(), of) {
         (1, 1) => ("the part's one opening".to_string(), "it is"),
         (1, of) => (format!("1 of the part's {of} openings"), "it is"),
@@ -81,15 +89,20 @@ fn verdict(unread: &[&OpeningMeasure], of: usize) -> String {
         (n, of) => (format!("{n} of the part's {of} openings"), "they are"),
     };
     // No numbers of its own: a reader sets the slit it measured against an example's D-bore and finds them alike.
-    let form = match (unread.iter().any(|o| !o.round), unread.iter().any(|o| o.round)) {
+    let form = match (unread.iter().any(|(o, _)| !o.round), unread.iter().any(|(o, _)| o.round)) {
         (true, false) => "{ holes: { across: [least width, the width square to it] } }",
         (false, _) => "{ holes: { diameter } }",
         (true, true) => "{ holes: { diameter } }, or for one that is not round { holes: { across: [least width, the width square to it] } }",
     };
+    let along = |axis: Axis| unread.iter().any(|(o, _)| runs_along(o.axis, axis));
+    let sideways = if along(Axis::X) || along(Axis::Y) { ", with axis: \"x\" or \"y\" for one along it" } else { "" };
+    let slanted = unread.iter().any(|(o, _)| !Axis::ALL.into_iter().any(|axis| runs_along(o.axis, axis)));
+    let slanted = if slanted { "; one on a slant as { feature: { tag, size } }, its cutter tagged" } else { "" };
+    let bar = if narrow { "; one narrowed inside takes bar too, the round bar that has to go in" } else { "" };
     format!(
         "unchecked: no check reads the size of {what}, so nothing above says {they} right: a wrong one passes. Before \
          saying the part is done, compare each below with what has to go in it, and fix or tell the user of any that is \
-         not what was asked. Then write the size asked for, never the one measured, as a check: {form}. Where nobody gave \
+         not what was asked. Then write the size asked for, never the one measured, as a check: {form}{sideways}{bar}{slanted}. Where nobody gave \
          a size, tell the user what it measures."
     )
 }
@@ -101,20 +114,36 @@ fn threaded(doc: &Doc, opening: &OpeningMeasure, faces: &[FaceSummary]) -> bool 
     first_makers.filter_map(|&node| doc.nodes.get(node as usize)).any(|node| matches!(node.op, Op::Thread { .. }))
 }
 
-/// The widths something has to read before nothing is left unsaid: a round
-/// bore with a narrower one further in has two diameters. A dome's or a
-/// taper's narrow end is no bore, and no check could state it.
-fn widths(opening: &OpeningMeasure, faces: &[FaceSummary]) -> Vec<f64> {
-    let [least, _] = opening.across_mm;
+/// Whether its widths leave unsaid what goes in: a rib, a detent, a narrower
+/// step or the arms of a cross let a thinner bar in than the least width. The
+/// foot of a pocket is no such place, and a box with posts in it is no fit.
+fn narrowed(opening: &OpeningMeasure, faces: &[FaceSummary]) -> bool {
+    let least = opening.across_mm[0];
     let bored = |face: &FaceSummary| {
         face.surface.kind == "cylinder" && face.surface.radius.is_some_and(|r| (2.0 * r - opening.bar_mm).abs() <= MATCH_MM)
     };
-    let stepped = opening.round && least - opening.bar_mm > MATCH_MM && walls(opening, faces).any(bored);
-    if stepped { vec![least, opening.bar_mm] } else { vec![least] }
+    let a_fit = opening.bar_mm >= least * if opening.round { ROUND_FIT_SHARE } else { FIT_SHARE };
+    let stepped = opening.round && walls(opening, faces).any(bored);
+    least - opening.bar_mm > WAVER_MM && (opening.through || a_fit || stepped)
 }
 
 fn walls<'a>(opening: &'a OpeningMeasure, faces: &'a [FaceSummary]) -> impl Iterator<Item = &'a FaceSummary> {
     opening.faces.iter().filter_map(|&f| faces.get(f as usize))
+}
+
+/// The two things a check can read of an opening.
+#[derive(Clone, Copy, PartialEq)]
+enum Of {
+    Width,
+    Bar,
+}
+
+/// What of an opening is left for the reply to name.
+#[derive(Clone, Copy, PartialEq)]
+enum Unread {
+    Size,
+    /// Its widths are read, and the thinner bar that goes in is not.
+    Bar,
 }
 
 /// What decides whether an opening of the part is read.
@@ -128,15 +157,29 @@ struct Part<'a> {
 }
 
 impl Part<'_> {
-    fn reads(&self, opening: &OpeningMeasure, width: f64) -> bool {
-        self.sized(opening, width) || self.doc.checks.iter().any(|check| self.checks(check, opening, width))
+    /// What of `opening` nothing reads; none when everything is read.
+    fn leaves(&self, opening: &OpeningMeasure) -> Option<Unread> {
+        let reads = |of: Of| {
+            let width = if of == Of::Width { opening.across_mm[0] } else { opening.bar_mm };
+            self.sized(opening, width) || self.doc.checks.iter().any(|check| self.checks(check, opening, of))
+        };
+        match reads(Of::Width) {
+            false => Some(Unread::Size),
+            true if narrowed(opening, self.faces) && !reads(Of::Bar) => Some(Unread::Bar),
+            true => None,
+        }
     }
 
-    /// Whether `check` fails when this opening is another size than `width`.
-    fn checks(&self, check: &Check, opening: &OpeningMeasure, width: f64) -> bool {
+    /// Whether `check` fails when that measure of this opening is another.
+    fn checks(&self, check: &Check, opening: &OpeningMeasure, of: Of) -> bool {
         if let Some(holes) = &check.holes {
-            let round = holes.diameter.is_some_and(|d| opening.round && (d - width).abs() <= MATCH_MM);
-            return runs_along(opening.axis, holes.axis()) && (round || is_across(holes, opening));
+            let bored = |to: f64| holes.diameter.is_some_and(|d| opening.round && (d - to).abs() <= MATCH_MM);
+            let read = match of {
+                Of::Width => is_sized(holes, opening),
+                // A step's own bore has a rim a diameter finds.
+                Of::Bar => bored(opening.bar_mm) || is_sized(holes, opening) && holes.bar.is_some_and(|bar| (bar - opening.bar_mm).abs() <= MATCH_MM),
+            };
+            return runs_along(opening.axis, holes.axis()) && read;
         }
         if let Some(feature) = check.feature.as_ref().filter(|feature| feature.size.is_some()) {
             // A box around several holes says where they are, not how wide each is.
@@ -161,10 +204,15 @@ impl Part<'_> {
     }
 }
 
-/// Whether the opening is one a `holes: { across }` check counts.
-pub(crate) fn is_across(want: &HolesCheck, opening: &OpeningMeasure) -> bool {
+/// Whether the opening is one of the size a `holes` check asks for. A round
+/// wall with ribs along it is still of its diameter.
+pub(crate) fn is_sized(want: &HolesCheck, opening: &OpeningMeasure) -> bool {
     let near = |a: f64, b: f64| (a - b).abs() <= MATCH_MM;
-    !opening.round && want.across.is_some_and(|[a, b]| near(a.min(b), opening.across_mm[0]) && near(a.max(b), opening.across_mm[1]))
+    let [least, square] = opening.across_mm;
+    // A spline's bore is round between its teeth, and 13 × 13 to whoever drew it.
+    let by_widths = !opening.round || least - opening.bar_mm > MATCH_MM;
+    want.diameter.is_some_and(|d| opening.round && near(d, least))
+        || by_widths && want.across.is_some_and(|[a, b]| near(a.min(b), least) && near(a.max(b), square))
 }
 
 pub(crate) fn runs_along(axis: [f64; 3], along: Axis) -> bool {
@@ -205,25 +253,34 @@ fn place(opening: &OpeningMeasure) -> (String, String) {
 }
 
 /// One line for openings of one size: `4 of Ø3.4, through, along z at …`.
-fn described(alike: &[&OpeningMeasure]) -> String {
+fn described(alike: &[&OpeningMeasure], what: Unread, faces: &[FaceSummary]) -> String {
     let first = alike[0];
-    let mut s = if alike.len() > 1 { format!("{} of ", alike.len()) } else { String::new() };
+    // The two lugs of a clevis are one hole, as a `holes` check counts them.
+    let mut apart: Vec<(Option<&str>, String)> = Vec::new();
+    for spot in alike.iter().map(|o| (o.body.as_deref(), place(o).1)) {
+        if !apart.contains(&spot) {
+            apart.push(spot);
+        }
+    }
+    let mut s = if apart.len() > 1 { format!("{} of ", apart.len()) } else { String::new() };
     s.push_str(&size(first));
-    // A pocket's bar only says what stands on its floor.
-    if (first.through || first.round) && first.across_mm[0] - first.bar_mm > MATCH_MM {
+    if narrowed(first, faces) {
         s.push_str(&format!(", narrowed inside to a Ø{} bar", round_mm(first.bar_mm)));
     }
     s.push_str(&if first.through { ", through".to_string() } else { format!(", {} mm deep", round_mm(first.depth_mm)) });
     s.push_str(&format!(", {} at ", place(first).0));
-    let places: Vec<String> = alike.iter().take(PLACES_LISTED).map(|o| place(o).1).collect();
+    let places: Vec<&str> = apart.iter().take(PLACES_LISTED).map(|(_, at)| at.as_str()).collect();
     s.push_str(&places.join(" "));
-    if alike.len() > PLACES_LISTED {
-        s.push_str(&format!(" and {} more", alike.len() - PLACES_LISTED));
+    if apart.len() > PLACES_LISTED {
+        s.push_str(&format!(" and {} more", apart.len() - PLACES_LISTED));
     }
-    let mut bodies: Vec<&str> = alike.iter().filter_map(|o| o.body.as_deref()).collect();
+    let mut bodies: Vec<&str> = apart.iter().filter_map(|(body, _)| *body).collect();
     bodies.dedup();
     if !bodies.is_empty() {
         s.push_str(&format!(" in {}", bodies.iter().take(PLACES_LISTED).copied().collect::<Vec<_>>().join(", ")));
+    }
+    if what == Unread::Bar {
+        s.push_str(": its width is checked, the bar that goes in is not");
     }
     s
 }
@@ -296,9 +353,30 @@ mod tests {
         assert_eq!(left(serde_json::json!([narrow]), &bored), 1, "the narrow end alone");
         assert_eq!(left(diameter.clone(), &bored), 1, "the wide end alone");
         assert_eq!(left(serde_json::json!([narrow, { "holes": { "diameter": 6 } }]), &bored), 0);
-        assert_eq!(left(diameter.clone(), &wall("dome")), 0, "a taper's far end is no bore a check could state");
         let square = opening([6.0, 6.0], false, 18.0, true);
         assert_eq!(unread(diameter, &[square], &[]).len(), 1, "a square is no Ø6");
+    }
+
+    /// Crush ribs, a detent, the arms of a cross: a width is no word on them.
+    #[test]
+    fn a_bar_thinner_than_the_width_is_read_by_name() {
+        let ribbed = OpeningMeasure { bar_mm: 9.8, ..opening([10.0, 10.0], true, 5.0, false) };
+        let bore = serde_json::json!([{ "holes": { "diameter": 10 } }]);
+        let left = unread(bore, std::slice::from_ref(&ribbed), &[]);
+        assert_eq!(left.len(), 1);
+        assert!(left[0].starts_with("Ø10, narrowed inside to a Ø9.8 bar, 5 mm deep"), "{left:?}");
+        assert!(left[0].ends_with("its width is checked, the bar that goes in is not"), "{left:?}");
+        let stated = serde_json::json!([{ "holes": { "diameter": 10, "bar": 9.8 } }]);
+        assert!(unread(stated, std::slice::from_ref(&ribbed), &[]).is_empty());
+        let another = serde_json::json!([{ "holes": { "diameter": 10, "bar": 9.5 } }]);
+        assert_eq!(unread(another, std::slice::from_ref(&ribbed), &[]).len(), 1, "said of another hole of that width");
+        let posts = OpeningMeasure { bar_mm: 12.0, ..opening([44.0, 64.0], false, 20.0, false) };
+        assert!(unread(serde_json::json!([{ "holes": { "across": [44, 64] } }]), &[posts], &[]).is_empty(), "a box with posts in it");
+        let nut_trap = OpeningMeasure { bar_mm: 5.3, ..opening([5.5, 6.351], false, 3.0, false) };
+        assert_eq!(unread(serde_json::json!([{ "holes": { "across": [5.5, 6.351] } }]), &[nut_trap], &[]).len(), 1, "crush ribs in a hexagon");
+        let cross = OpeningMeasure { bar_mm: 5.657, ..opening([12.0, 12.0], false, 18.0, true) };
+        assert_eq!(unread(serde_json::json!([{ "holes": { "across": [12, 12] } }]), std::slice::from_ref(&cross), &[]).len(), 1);
+        assert!(unread(serde_json::json!([{ "holes": { "across": [12, 12], "bar": 5.657 } }]), &[cross], &[]).is_empty());
     }
 
     #[test]
@@ -375,11 +453,24 @@ mod tests {
         assert_eq!(unread(&[bore(1)]), 1, "the same diameter is not the same hole");
     }
 
+    /// A check is along z until told otherwise, and along no slant at all.
+    #[test]
+    fn the_check_it_asks_for_can_pass_on_a_hole_that_is_not_along_z() {
+        let along = |axis: [f64; 3]| {
+            let hole = OpeningMeasure { axis, ..opening([3.3, 3.3], true, 5.0, true) };
+            OpeningsReport::of(&doc(serde_json::json!([])), &[hole], &[], &[]).unwrap().verdict
+        };
+        assert!(along([0.0, 0.0, 1.0]).contains("as a check: { holes: { diameter } }. Where"));
+        assert!(along([1.0, 0.0, 0.0]).contains("{ holes: { diameter } }, with axis: \"x\" or \"y\" for one along it. Where"));
+        assert!(along([0.5, 0.0, 0.866]).contains("; one on a slant as { feature: { tag, size } }, its cutter tagged. Where"));
+    }
+
     #[test]
     fn alike_openings_are_one_line_and_a_shallow_mark_is_none() {
         let plate = [
             opening([3.4, 3.4], true, 5.0, true),
-            opening([3.4, 3.4], true, 5.0, true),
+            OpeningMeasure { center: [30.0, 2.75, 9.0], ..opening([3.4, 3.4], true, 5.0, true) },
+            OpeningMeasure { center: [30.0, 2.75, 40.0], ..opening([3.4, 3.4], true, 5.0, true) },
             opening([4.0, 6.0], false, 0.6, false),
             opening([20.0, 50.0], false, 12.0, false),
         ];
@@ -387,9 +478,9 @@ mod tests {
             unread(serde_json::json!([]), &plate, &[]),
             [
                 "20 mm at its narrowest and 50 mm square to that, not round, 12 mm deep, along z at (0, 2.75)",
-                "2 of Ø3.4, through, along z at (0, 2.75) (0, 2.75)",
+                "2 of Ø3.4, through, along z at (0, 2.75) (30, 2.75)",
             ]
         );
-        assert!(unread(serde_json::json!([]), &plate[2..3], &[]).is_empty(), "lettering alone is no verdict");
+        assert!(unread(serde_json::json!([]), &plate[3..4], &[]).is_empty(), "lettering alone is no verdict");
     }
 }

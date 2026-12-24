@@ -17,9 +17,9 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
  * bodies. Judged on every build and reported first, each failure measured
  * and located.
  *
- * - Before modelling, write the request's numbers as checks: size, every
- *   hole, where features sit. The reply's `openings` names each hole and
- *   pocket no check sizes.
+ * - Before modelling, write the request's numbers as checks: size, holes,
+ *   where features sit. `openings` then names each hole or pocket left
+ *   unsized.
  * - One head key per check: `size`, `holes`, `feature`, `clear`,
  *   `interferes`, `touching`, `turns`, `slides`, `moves`, `pushes`, `wall`,
  *   `standsOn`, `bodies`, `watertight`, `sameInEvery`; the rest qualify it.
@@ -45,13 +45,15 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
  * while every other verdict passes: a Ø6 read as a radius, a notch on the
  * short edge (research_notes/hands-on/h2h). A hole is found by its circular rims —
  * the closed circles `role: "hole"` selects — so rims of one diameter on one
- * axis line are one hole, and a hole whose ends both leave through slanted
- * or curved faces has no rim to find. `through` tests just past each
- * outermost rim, near the wall, so a counterbore reads as a blind hole above
- * a through one. A hole that is not round is found by its walls
+ * axis line of a body are one hole, and so are walls of one section; one through a ball or a ridge has no rim, and is
+ * found by its walls. `through` tests just past each outermost rim, near the
+ * wall, so a counterbore reads as a blind hole above a through one. A hole
+ * that is not round is found by its walls too
  * (docs/PERCEPTION.md §49): `across` is what a caliper reads, the least width
  * and the one square to it, so a hexagon is [across flats, across corners]
- * and `at` is the axis of the circle a D-bore is cut from. `feature` reads
+ * and `at` is the axis of the circle a D-bore is cut from. A Ø10 pocket with
+ * crush ribs is still Ø10, so its ribs are said by `bar`: 9.8 between them.
+ * `feature` reads
  * `tag_extents`: the faces carrying the tag in the finished part, which for a
  * cutter are the walls it cut.
  *
@@ -91,11 +93,11 @@ export interface Check {
   wall?: { min: number };
   /** The part is `is` [x, y, z] mm, or fits in `max`. */
   size?: { is?: number[]; max?: number[] };
-  /** Along `axis` (default z): Ø`diameter`, or not round, `across` [least width, width square to it]; one per `at` [x, y]. */
-  holes?: { diameter?: number; across?: number[]; count?: number; through?: boolean; at?: number[][]; axis?: "x" | "y" | "z" };
+  /** Along `axis` (default z): Ø`diameter`, or not round, `across` [least width, width square to it]; one per `at` [x, y]. `bar`: the round bar that fits past ribs or bumps. */
+  holes?: { diameter?: number; across?: number[]; bar?: number; count?: number; through?: boolean; at?: number[][]; axis?: "x" | "y" | "z" };
   /** The faces tagged `tag` span `size` centred at `center`; tag the cutter. */
   feature?: { tag: string; size?: number[]; center?: number[] };
-  /** This much of the footprint is on the bed, 0 to 1. */
+  /** Share of the footprint on the bed, 0 to 1. */
   standsOn?: { atLeast: number };
   /** Free-standing pieces. */
   bodies?: number;
@@ -117,7 +119,7 @@ export interface Check {
   gapAtMost?: number;
   /** For `wall`: tags left out, or `"feather"`/`"edge"`. */
   ignore?: string[];
-  /** For `wall`: only material on these tags. */
+  /** For `wall`: only on these tags. */
   on?: string[];
   /** Echoed on failure. */
   why?: string;

@@ -1876,18 +1876,9 @@ mod tests {
         parse_graph(json).unwrap()
     }
 
-    /// A slab with eight nubs answered `"tags": ["nub", … ×8, "holder"]` while
-    /// `tag_extents` beside it carried one `nub`. Selectors match by name.
-    #[test]
-    fn a_tag_written_by_many_nodes_is_one_name_and_counts_its_nodes() {
-        let doc = doc(serde_json::json!({ "units": "mm", "root": 3, "nodes": [
-            { "op": "cuboid", "size": { "x": 10, "y": 10, "z": 2 }, "tag": "holder" },
-            { "op": "cylinder", "r": 1, "h": 1, "tag": "nub" },
-            { "op": "cylinder", "r": 1, "h": 1, "tag": "nub" },
-            { "op": "union", "children": [0, 1, 2], "blend": 0 },
-        ] }));
-        assert_eq!(selector_names(&doc), ["holder", "nub"]);
-        let success = Success {
+    /// A worker's answer with nothing in it, for a test to fill the fields it reads.
+    fn nothing_built() -> Success {
+        Success {
             positions: Vec::new(),
             normals: Vec::new(),
             indices: Vec::new(),
@@ -1909,10 +1900,7 @@ mod tests {
             between: Vec::new(),
             pairs_left: 0,
             drawing: false,
-            tag_extents: vec![
-                TagBounds { tag: "holder".into(), min: [0.0; 3], max: [10.0, 10.0, 2.0], faces: 6 },
-                TagBounds { tag: "nub".into(), min: [0.0; 3], max: [2.0, 2.0, 1.0], faces: 4 },
-            ],
+            tag_extents: Vec::new(),
             unlocated_tags: Vec::new(),
             collisions: Vec::new(),
             overhang: Vec::new(),
@@ -1928,6 +1916,26 @@ mod tests {
             timings: Timings::default(),
             step_path: None,
             stl_path: None,
+        }
+    }
+
+    /// A slab with eight nubs answered `"tags": ["nub", … ×8, "holder"]` while
+    /// `tag_extents` beside it carried one `nub`. Selectors match by name.
+    #[test]
+    fn a_tag_written_by_many_nodes_is_one_name_and_counts_its_nodes() {
+        let doc = doc(serde_json::json!({ "units": "mm", "root": 3, "nodes": [
+            { "op": "cuboid", "size": { "x": 10, "y": 10, "z": 2 }, "tag": "holder" },
+            { "op": "cylinder", "r": 1, "h": 1, "tag": "nub" },
+            { "op": "cylinder", "r": 1, "h": 1, "tag": "nub" },
+            { "op": "union", "children": [0, 1, 2], "blend": 0 },
+        ] }));
+        assert_eq!(selector_names(&doc), ["holder", "nub"]);
+        let success = Success {
+            tag_extents: vec![
+                TagBounds { tag: "holder".into(), min: [0.0; 3], max: [10.0, 10.0, 2.0], faces: 6 },
+                TagBounds { tag: "nub".into(), min: [0.0; 3], max: [2.0, 2.0, 1.0], faces: 4 },
+            ],
+            ..nothing_built()
         };
         let (extents, _) = tag_extents(&doc, &success);
         let nodes: Vec<(&str, usize)> = extents.iter().map(|e| (e.tag.as_str(), e.nodes)).collect();
@@ -1969,42 +1977,10 @@ mod tests {
         };
         let success = Success {
             positions,
-            normals: Vec::new(),
             indices,
-            face_runs: Vec::new(),
-            faces: Vec::new(),
-            deflection_mm: 0.01,
-            deviation_mm: None,
-            loft_wall_mm: None,
-            facet_sag_mm: None,
-            thickened_mm: None,
-            offset_mm: None,
-            patch_gap_mm: None,
-            curvature_jump_per_mm: None,
-            kind: BodyKind::default(),
-            surfaces: Vec::new(),
-            edges: Vec::new(),
             topology: Topology { faces: 6, edges: 12 },
             bodies: vec![span("near", false, 0), span("far", true, 12)],
-            between: Vec::new(),
-            pairs_left: 0,
-            drawing: false,
-            tag_extents: Vec::new(),
-            unlocated_tags: Vec::new(),
-            collisions: Vec::new(),
-            overhang: Vec::new(),
-            treatment_edges: Vec::new(),
-            uneven_finish: Vec::new(),
-            openings: Vec::new(),
-            unmirrored: Vec::new(),
-            joints: Vec::new(),
-            anchors: Vec::new(),
-            anchors_unmeasured: 0,
-            edge_finish: Default::default(),
-            mass: None,
-            timings: Timings::default(),
-            step_path: None,
-            stl_path: None,
+            ..nothing_built()
         };
         let doc = doc(serde_json::json!({ "units": "mm", "root": 2, "nodes": [
             { "op": "cuboid", "size": { "x": 1, "y": 1, "z": 1 } },

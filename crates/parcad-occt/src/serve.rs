@@ -437,19 +437,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                     let census = crate::finish::census(body, &measured.faces, &measured.logical, &doc, &others);
                     uneven_finish.extend(census.uneven);
                     edge_finish += census.finish;
-                    let mut pairs = crate::mirror::unmirrored(body.name, &measured.faces, whole.numbered_faces);
-                    // Rims are read only for a body with a pair to name.
-                    if !pairs.is_empty() {
-                        let rims: Vec<_> = crate::backend::hole_rims(body.shape)
-                            .unwrap_or_default()
-                            .iter()
-                            .map(|rim| (rim.centre.to_array(), rim.axis.to_array(), rim.radius))
-                            .collect();
-                        for pair in &mut pairs {
-                            pair.holes = crate::mirror::bored(pair, &rims);
-                        }
-                    }
-                    unmirrored.extend(pairs);
+                    unmirrored.extend(crate::mirror::of_body(body, &measured.faces, whole.numbered_faces));
                 }
                 // A bought body's too: a `holes` check counts the holes of every body but a reference.
                 if !request.drawing && !reference && measured.kind == BodyKind::Solid {
