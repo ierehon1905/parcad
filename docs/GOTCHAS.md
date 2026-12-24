@@ -3404,6 +3404,22 @@ worker. The corpus had the same fault in release: `cargo run -p parcad-eval`
 after `cargo build -p parcad-cli -p parcad-eval` compiled 20 units again, so the
 gate runs the binary. A new step reuses a selection already there.
 
+### A check started at low priority takes several times as long
+
+Measured on 2026-12-24 on a 14-core M4 Pro at load 48, with other builds
+running: the same 26 corpus cases, `parcad-eval --jobs 6`, alternated twice.
+
+| started | wall time |
+|---|---|
+| plainly | 0.7 s, 0.6 s |
+| under `taskpolicy -c utility` | 4.7 s, 4.5 s |
+
+A whole gate under it was still in its corpus six minutes in, its workers at
+6 to 28% of a core each, with 42% of the processor idle. Every child inherits
+the clamp and none can lift it, so `git push` under `taskpolicy` clamps the
+gate too. `tools/check-turn.py` refuses such a start and names the fix. The low
+priority was for several checks at once, and only one of a kind runs now.
+
 ## A fit's reference was built from the part's cache
 
 Found on 2026-09-17, and there since the warm worker (`fdd010e7`,
