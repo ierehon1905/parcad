@@ -285,6 +285,10 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unmirrored: Option<Vec<String>>,
 
+    /// Each joint cut along a seam (`joints` in the reply), its sentence word
+    /// for word. Leaving this out is a claim: the part has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joints: Option<Vec<String>>,
     /// What the reply says of the holes and pockets no check of the part reads
     /// (`openings.unchecked`), word for word. Compared only in a case that
     /// states it; an empty list claims every opening is read.
@@ -1106,6 +1110,8 @@ pub struct Observed {
     pub uneven_finish: Vec<UnevenExpect>,
     /// Each unmirrored pair's sentence, as the reply reports it.
     pub unmirrored: Vec<String>,
+    /// Each joint's sentence, as the reply reports it.
+    pub joints: Vec<String>,
     /// Each size of opening no check reads, as the reply reports it.
     pub openings: Vec<String>,
     /// Each anchor, measured, as the reply reports it.
@@ -1657,6 +1663,10 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         });
     }
 
+    let want = expect.joints.as_deref().unwrap_or(&[]);
+    if want != observed.joints {
+        out.push(Mismatch { field: "joints".into(), detail: format!("expected {want:?}, got {:?}", observed.joints) });
+    }
     if let Some(want) = expect.openings.as_ref().filter(|want| **want != observed.openings) {
         out.push(Mismatch { field: "openings".into(), detail: format!("expected {want:?}, got {:?}", observed.openings) });
     }
@@ -2004,6 +2014,10 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     // See `Expect::unmirrored`.
     if expect.unmirrored.is_some() || !observed.unmirrored.is_empty() {
         expect.unmirrored = Some(observed.unmirrored.clone());
+    }
+    // See `Expect::joints`.
+    if expect.joints.is_some() || !observed.joints.is_empty() {
+        expect.joints = Some(observed.joints.clone());
     }
     if expect.openings.is_some() {
         expect.openings = Some(observed.openings.clone());

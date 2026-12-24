@@ -49,7 +49,7 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
  * or curved faces has no rim to find. `through` tests just past each
  * outermost rim, near the wall, so a counterbore reads as a blind hole above
  * a through one. A hole that is not round is found by its walls
- * (docs/PERCEPTION.md §45): `across` is what a caliper reads, the least width
+ * (docs/PERCEPTION.md §49): `across` is what a caliper reads, the least width
  * and the one square to it, so a hexagon is [across flats, across corners]
  * and `at` is the axis of the circle a D-bore is cut from. `feature` reads
  * `tag_extents`: the faces carrying the tag in the finished part, which for a

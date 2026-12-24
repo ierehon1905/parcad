@@ -68,7 +68,6 @@ const HOLES: usize = 12;
 const TREATMENTS: usize = 16;
 const COLLISIONS: usize = 8;
 const UNEVEN_FINISH: usize = 6;
-const UNMIRRORED: usize = 4;
 const FAILED_CHECKS: usize = 8;
 const MOTIONS: usize = 6;
 const MECHANISM_CHECKS: usize = 6;
@@ -511,19 +510,7 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
         record
     });
 
-    if let Some(symmetry) = top.get_mut("symmetry").and_then(Value::as_object_mut) {
-        // What a window lights and words its own line from; the sentence carries all of it.
-        for pair in symmetry.get_mut("unmirrored").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
-            for window_only in ["faces", "diameters_mm", "alike", "holes"] {
-                pair.remove(window_only);
-            }
-        }
-        // As the kernel ranked them, the plane most pairs mirror about first; a pair is a question for the user at any size of part.
-        held_list(symmetry, "unmirrored", None, UNMIRRORED, |_| false, |_| (0, 0.0), |unlisted| {
-            Map::from_iter([("unlisted".to_string(), json!(unlisted.len()))])
-        });
-    }
-
+    crate::verdict_reply::trim(top);
     // A blend that stops, then a sharp sibling; within each, as the kernel found them.
     held_list(top, "uneven_finish", None, cap("uneven_finish", UNEVEN_FINISH, by_body(Tier::Body)), |f| !focus.bodies.is_empty() && !focus.body(name(f, "body")), |f| {
         ((f["kind"] != "blend_ends") as u8, 0.0)
@@ -594,7 +581,7 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
 /// the focus leaves, and count what the cap cut in `<key>_unlisted`, right
 /// after the list, where it is read. What the focus left out was asked to
 /// be, and is not counted. The list is the reply's own, or `long`'s.
-fn held_list(
+pub(crate) fn held_list(
     object: &mut Map<String, Value>,
     key: &str,
     long: Option<&Vec<Value>>,

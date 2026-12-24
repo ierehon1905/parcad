@@ -702,7 +702,7 @@ fn route(method: &str, path: &str, body: Value) -> Reply {
     let result: Result<Reply, String> = inline(|| match (method.as_str(), head) {
         ("GET", "health") => Ok(Reply::Json(json!({
             "app": "parcad",
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": parcad_core::envelope::HOST_VERSION,
             "transport": "page",
         }))),
         ("GET", "mcp") => json_of(&mcp::status()),

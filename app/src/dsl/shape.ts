@@ -10,7 +10,7 @@ import { EdgeSelection, FaceSelection, VertexSelection, assertEdgeSelector, asse
 import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
 import { type V3, unit3 } from "./text-layout";
-import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FaceSelector, type FilletOptions, type Material, type ShellOptions, type SourceLocation, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
+import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FaceSelector, type FilletOptions, type Material, type ShellOptions, type SourceLocation, type SplitOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
 import { cutting, type ShapeState, upOnThePrinter, shape_material, shape_translate, shape_rotate, shape_mirror, shape_scale, shape_face, shape_frame, shape_in, shape_anchor, shape_anchors, shape_mate, shape_shell, shape_bridgeHoles, shape_teardropHoles, shape_splitAt, shape_pieces, shape_thicken, shape_trim, shape_fillet, shape_chamfer, shape_filletVertices, shape_chamferVertices, shape_expect, shape_cut } from "./shape-ops";
 
 /**
@@ -645,32 +645,43 @@ export class Shape {
   }
 
   /**
-   * Split the shape at a plane square to the way it prints, to print it as
-   * several bodies: returns what lies under the plane and what lies over it.
+   * Split the shape in two to print it as separate bodies: what lies under a
+   * plane, and over it. With `seam` the cut is a curve and the halves lock.
    *
-   * - `height` is where the plane is, along +z as drawn or along `up`: the
-   *   height `print_check` gives for a ceiling it flags.
-   * - Return each side as a body of its own; each then prints on its own bed.
-   * - A side that comes out in several pieces is several bodies:
-   *   `under.pieces(4)`. Returned whole it is flagged as a body in pieces.
-   * - The cut faces have to be joined again: screws, pins or glue are yours to add.
-   * - Refused when the plane misses the shape.
+   * - `height` is along +z or along `up`: the one `print_check` gives.
+   * - `seam` needs a sideways cut, `up: "x"` or `"y"`. `"puzzle"` and
+   *   `"dovetail"` size themselves to the cut face.
+   * - Or draw it: an open line of `[out, across]`, `out` along `up`, `across`
+   *   from the middle of the face. It locks when wider past its neck.
+   * - `gap` along the seam is 0.2 mm unless given. No pegs.
+   * - The reply's `joints` says whether they lock. No `seam`: add screws or glue.
+   * - Return each side as a body; one in several pieces is `under.pieces(4)`.
    *
    * @example
-   *     // a stool printed as its seat and the four legs under it
-   *     const leg = (x, y) => cylinder(4, 30).at(x, y, 15);
-   *     const stool = union(cylinder(30, 6).at(0, 0, 33), leg(15, 15), leg(-15, 15), leg(15, -15), leg(-15, -15));
-   *     const [under, over] = stool.splitAt(30);
-   *     const [legA, legB, legC, legD] = under.pieces(4);
-   *     return { seat: over, legA, legB, legC, legD };
+   *     // a 300 mm rail for a 256 mm bed: two halves that lock
+   *     const rail = box(300, 40, 6).at(0, 0, 3);
+   *     const [left, right] = rail.splitAt(0, { up: "x", seam: "puzzle" });
+   *     return { left, right };
+   *
+   * @example
+   *     // the user's own seam: one smooth wave with a round head
+   *     const rail = box(300, 40, 6).at(0, 0, 3);
+   *     const wave = [[2, -26], { spline: [[1, -20], [-1, -13], [0, -6], [6, -6], [12, -7], [15, 0], [12, 7], [6, 6], [0, 6], [-1, 13], [1, 20]] }, [2, 26]];
+   *     const [left, right] = rail.splitAt(0, { up: "x", seam: wave });
+   *     return { left, right };
    *
    * @remarks
-   * Each side is the shape's intersection with a slab the kernel sizes from
+   * Refused when the plane misses the shape.
+   * Each side is the shape's intersection with a region the kernel sizes from
    * the built solid, so no box has to be drawn around the part. `up` is read
    * when `splitAt` is called: a `.printedUp()` given to a piece afterwards
-   * turns that piece on the printer and leaves the cut where it was.
+   * turns that piece on the printer and leaves the cut where it was. A
+   * seam's walls run along `.printedUp()` as given before the cut, +z
+   * otherwise. Past its ends the line goes straight on across the part. A
+   * face over about 80 mm gets several knobs, and each post of a frame its
+   * own. How strong the neck is is not measured.
    */
-  splitAt(height: number, options: { up?: PrintAxis | [number, number, number] } = {}): [Shape, Shape] {
+  splitAt(height: number, options: SplitOptions = {}): [Shape, Shape] {
     return shape_splitAt(this, height, options);
   }
 

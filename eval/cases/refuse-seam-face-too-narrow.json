@@ -1,0 +1,14 @@
+{
+  "name": "refuse-seam-face-too-narrow",
+  "script": "eval/scripts/refuse-seam-face-too-narrow.js",
+  "why": "A named seam on a cut face 8 mm across: the neck would be two beads wide. Refused with the width, before anything is cut.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "10 mm across or more",
+        "8.0 mm"
+      ]
+    }
+  }
+}

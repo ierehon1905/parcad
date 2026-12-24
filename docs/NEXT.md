@@ -910,7 +910,7 @@ thickness, and nothing joins them into "this cracks".
 A knob with a 0.5 mm slit where a D-shaft goes passed every verdict. The reply
 now measures every hole and pocket and names the ones no check reads
 (`openings`), and `holes: { across: [5.5, 6] }` checks one that is not round:
-docs/PERCEPTION.md §45, with what it does not see.
+docs/PERCEPTION.md §49, with what it does not see.
 
 - **The window does not say it.** The verdict is in the reply a model reads.
   A line in the Problems tab, lighting the opening's walls, wants a design of

@@ -1,5 +1,5 @@
 // One plate, a hole of each section a request names by its widths, each
-// written as a check in the request's numbers (docs/PERCEPTION.md §45). What
+// written as a check in the request's numbers (docs/PERCEPTION.md §49). What
 // no check reads is left for the reply to name: the cross, whose arms let a
 // bar half its width in, and the second Ø4.4 hole, which has no pin in it.
 const thick = 10;

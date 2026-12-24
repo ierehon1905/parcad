@@ -1586,7 +1586,7 @@ fn on_convex_edge(nearest: &mut NearestBoundary, p: DVec3, inward: DVec3) -> boo
         .is_some_and(|hit| (hit.point - p).dot(inward) > 0.0)
 }
 
-fn point_segment_distance(x: DVec3, a: DVec3, b: DVec3) -> f64 {
+pub(crate) fn point_segment_distance(x: DVec3, a: DVec3, b: DVec3) -> f64 {
     let ab = b - a;
     let t = if ab.length_squared() > 0.0 { ((x - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
     (x - (a + ab * t)).length()

@@ -23,6 +23,8 @@ services:
       PARCAD_EDGE_KEY: ${PARCAD_EDGE_KEY:-}
       PARCAD_EDGE_ORIGIN: ${PARCAD_EDGE_ORIGIN:-}
       PARCAD_REVOKED: ${PARCAD_REVOKED:-}
+      # Your own, a test's and a reviewer's accounts, left out of the counts: "me smoke review-*".
+      PARCAD_SERVICE_ACCOUNTS: ${PARCAD_SERVICE_ACCOUNTS:-}
       PARCAD_LIST_WITHOUT_SIGN_IN: ${PARCAD_LIST_WITHOUT_SIGN_IN:-}
       # The page where a user opens their account's parts, e.g. https://parcad.dev/app.
       PARCAD_WINDOW: ${PARCAD_WINDOW:-}

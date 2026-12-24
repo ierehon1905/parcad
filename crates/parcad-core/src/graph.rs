@@ -1102,6 +1102,9 @@ pub enum Op {
         /// Which way is up on the printer; +z when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         up: Option<V3>,
+        /// The line to cut along in place of the plane, so the sides lock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seam: Option<crate::seam::Seam>,
     },
     /// One solid of a child in `of` pieces, counted along x, then y, then z.
     Piece {
@@ -3379,6 +3382,7 @@ impl Doc {
                     curve.iter().collect()
                 }
                 Op::SurfaceLoft { sections, .. } => sections.iter().flat_map(|s| s.curve.iter()).collect(),
+                Op::SplitAt { seam: Some(seam), .. } => seam.line.iter().collect(),
                 _ => Vec::new(),
             }
         });

@@ -1,0 +1,14 @@
+{
+  "name": "refuse-seam-lying-down",
+  "script": "eval/scripts/refuse-seam-lying-down.js",
+  "why": "A seam on a cut square to the way the part prints: its walls would lie on the bed with the knob hanging in air. Refused, naming the two ways on.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "a seam's walls stand up on the bed",
+        "Cut with up: \"x\" or \"y\""
+      ]
+    }
+  }
+}

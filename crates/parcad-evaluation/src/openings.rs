@@ -1,5 +1,5 @@
 //! The openings whose size nothing reads: what "passed" leaves unsaid until
-//! the reply names it. docs/PERCEPTION.md §45.
+//! the reply names it. docs/PERCEPTION.md §49.
 
 use crate::holes::{hole_reports, walls_of, Built};
 use crate::{round_mm, EvaluationSnapshot, SizedHole};

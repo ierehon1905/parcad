@@ -272,7 +272,7 @@ evidence for parcad.
   trials told the user it was ready. Nothing in the reply was false; it did not
   say what no check had read. One more verdict that names each hole nobody
   checks, with its measured size and what to compare it with, took that to eight
-  of eight saying no, and cost a sound part nothing (docs/PERCEPTION.md §45).
+  of eight saying no, and cost a sound part nothing (docs/PERCEPTION.md §49).
   A verdict says what it did not look at.
 - **A number in an example is taken for the part's.** The same verdict first
   showed the check to write with a D-bore's own numbers, and one trial read the

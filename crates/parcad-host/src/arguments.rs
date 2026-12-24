@@ -56,8 +56,8 @@ impl<'de, P: DeserializeOwned + JsonSchema> Deserialize<'de> for Args<P> {
 }
 
 /// What a caller meant by a field this surface does not have. Keyed by the
-/// unknown field's path — `section.offset` — or its bare name at the top
-/// level. A name not here is still matched to a field it is a prefix of
+/// end of the unknown field's path, list places left out — `section.offset`
+/// for `views[0].section.offset` — or its bare name at the top level. A name not here is still matched to a field it is a prefix of
 /// (`threshold` → `threshold_mm`) or the plural of (`view` → `views`).
 const SYNONYMS: &[(&str, &str)] = &[
     ("section.plane", "axis"),
@@ -68,6 +68,19 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("section.distance", "at_mm"),
     ("section.side", "keep"),
     ("section.half", "keep"),
+    ("views.center", "at"),
+    ("views.point", "at"),
+    ("views.position", "at"),
+    ("views.name", "tag"),
+    ("views.feature", "tag"),
+    ("views.width", "across_mm"),
+    ("views.size", "across_mm"),
+    ("views.zoom", "across_mm"),
+    ("views.view", "from"),
+    ("views.side", "from"),
+    ("views.direction", "from"),
+    ("views.cut", "section"),
+    ("section", "views"),
     ("size", "image_size"),
     ("resolution", "image_size"),
     ("pixels", "image_size"),
@@ -157,6 +170,10 @@ fn check(path: &str, schema: &Value, root: &Value, value: &Value) -> Option<Stri
             (Some(only), None) => check(path, only, root, value),
             _ => None,
         };
+    }
+    // A name or a list, a name or an object: the name is one of the ways to write it.
+    if value.is_string() && allows(&schema, "string") {
+        return None;
     }
     if let Some(properties) = schema.get("properties").and_then(Value::as_object) {
         let Some(given) = value.as_object() else {
@@ -254,10 +271,11 @@ fn unknown(
 }
 
 fn synonym<'a>(path: &str, key: &str, properties: &'a serde_json::Map<String, Value>) -> Option<&'a str> {
-    let full = join(path, key);
+    let full: String = join(path, key).split('[').enumerate().map(|(i, part)| if i == 0 { part } else { part.split_once(']').map_or("", |(_, rest)| rest) }).collect();
+    let ends_so = |from: &str| full == from || (from.contains('.') && full.strip_suffix(from).is_some_and(|before| before.ends_with('.')));
     let table = SYNONYMS
         .iter()
-        .find(|(from, _)| *from == full)
+        .find(|(from, _)| ends_so(from))
         .map(|(_, to)| *to)
         .filter(|to| properties.contains_key(*to));
     table
@@ -323,10 +341,12 @@ fn type_words(schema: &Value, root: &Value) -> String {
             .collect();
         let mut keys: Vec<&str> = properties.keys().map(String::as_str).collect();
         keys.sort_by_key(|key| !required.contains(key));
-        return format!("{{ {} }}", keys.join(", "));
+        let object = format!("{{ {} }}", keys.join(", "));
+        return if allows(&schema, "string") { format!("(string | {object})") } else { object };
     }
     if let Some(items) = schema.get("items") {
-        return format!("{}[]", type_words(items, root));
+        let list = format!("{}[]", type_words(items, root));
+        return if allows(&schema, "string") { format!("string | {list}") } else { list };
     }
     let named: Vec<&str> = types(&schema).into_iter().filter(|kind| *kind != "null").collect();
     if named.is_empty() { "any".to_string() } else { named.join(" | ") }

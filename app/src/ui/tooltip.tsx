@@ -122,6 +122,8 @@ function delegate() {
   let current: HTMLElement | undefined;
   /** When the last tip was hidden, so a hop to a neighbour skips the wait. */
   let last = 0;
+  /** Where the pointer was pressed: a press that moves the layout puts another control under it, which nobody pointed at. */
+  let pressed: { x: number; y: number } | undefined;
 
   const hide = () => {
     window.clearTimeout(timer);
@@ -135,6 +137,8 @@ function delegate() {
   const over = (event: PointerEvent) => {
     const target = (event.target as Element | null)?.closest?.(SELECTOR) as HTMLElement | null;
     if (!target || target === current) return;
+    if (pressed && event.clientX === pressed.x && event.clientY === pressed.y) return;
+    pressed = undefined;
     hide();
     current = target;
     timer = window.setTimeout(
@@ -161,6 +165,11 @@ function delegate() {
     if (to !== current) hide();
   };
 
+  const down = (event: PointerEvent) => {
+    pressed = { x: event.clientX, y: event.clientY };
+    hide();
+  };
+
   const escape = (event: KeyboardEvent) => {
     if (event.key === "Escape") hide();
   };
@@ -169,7 +178,7 @@ function delegate() {
   document.addEventListener("pointerout", out);
   // A tooltip that outlives the thing it describes is a lie about the screen.
   // Clicking, scrolling and leaving the window all end it.
-  document.addEventListener("pointerdown", hide, true);
+  document.addEventListener("pointerdown", down, true);
   document.addEventListener("scroll", hide, true);
   document.addEventListener("keydown", escape);
   window.addEventListener("blur", hide);
@@ -178,7 +187,7 @@ function delegate() {
     hide();
     document.removeEventListener("pointerover", over);
     document.removeEventListener("pointerout", out);
-    document.removeEventListener("pointerdown", hide, true);
+    document.removeEventListener("pointerdown", down, true);
     document.removeEventListener("scroll", hide, true);
     document.removeEventListener("keydown", escape);
     window.removeEventListener("blur", hide);

@@ -43,6 +43,8 @@
      editor's matching underline. It is never used for anything else, because
      its whole job is that it means one thing. */
   --color-gold: #f5b942;
+  /* What a person marks on the part for the assistant: pins and drawn areas in the chat viewer. */
+  --color-mark: #3b82f6;
   --color-gold-edge: #8f6d2a;
   /* A `.reference()` body — the thing a part holds, not the part: the chat
      viewer's chip for one. The kernel paints the body itself the same colour,

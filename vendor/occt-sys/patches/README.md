@@ -124,3 +124,18 @@ dropping it.
   a seam edge ending there. A hole across the seam that touches the face's
   outer boundary had that boundary closed as a wire of its own. Header inside
   the patch, with the measurements; not yet offered upstream.
+- `0017-look-up-solved-sections-in-a-map.patch` — `BRepBlend_AppFuncRoot` keeps
+  the sections it solves in a `std::map`, where it bisected a linked list. The
+  same surface; a sweep that asks for 150,000 of them took 30 s and takes one.
+  Header inside the patch; not yet offered upstream.
+- `0018-fit-a-blend-short-of-the-fold-it-stopped-on.patch` —
+  `ChFi3d_Builder::CompleteData` fits a sweep again, short of the end, where its
+  walk ran past the part and stopped on a fold of the extrapolated face and the
+  fit missed its tolerance. Whether that fit was refused depended on where the
+  solid stood. Header inside the patch, with the measurements; not yet offered
+  upstream.
+- `0019-turn-a-fillet-s-seam-away-from-its-corner.patch` —
+  `ChFi3d_ComputeCurves` finds a corner curve that ends a whole turn out again
+  on the same cylinder with its seam turned away. A fillet's cylinder starts on
+  its seam, so the curve's first point was read on either side of it by a
+  rounding error. Header inside the patch; not yet offered upstream.

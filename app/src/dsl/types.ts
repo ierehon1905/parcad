@@ -1,4 +1,7 @@
+import { type PrintAxis } from "./build";
 import { type Frame } from "./frames";
+import { type SectionEntry } from "./section";
+import { type ReadySeamName } from "./seams";
 import { type FaceSelection } from "./selections";
 import { Shape } from "./shape";
 import { runState } from "./state";
@@ -80,6 +83,19 @@ export interface FaceQuery {
 
 /** A query over B-rep faces, resolved anew on every build. */
 export type FaceSelector = FaceQuery;
+
+/** Options for `Shape.splitAt`: which way the cut goes, and the seam it follows. */
+export interface SplitOptions {
+  /** The direction `height` is measured along and the cut is square to; the way the shape prints unless given. */
+  up?: PrintAxis | [number, number, number];
+  /**
+   * The curve the cut follows so the halves lock: `"puzzle"`, `"dovetail"`, or
+   * an open line of `[out, across]` entries.
+   */
+  seam?: ReadySeamName | SectionEntry[];
+  /** Room left between the halves all along the seam, mm; 0.2 unless given. */
+  gap?: number;
+}
 
 /** Options for `Shape.shell`: faces to open and how inside corners meet. */
 export interface ShellOptions {

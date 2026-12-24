@@ -1,7 +1,7 @@
 {
   "name": "a-set-screw-into-the-bore",
   "script": "eval/scripts/a-set-screw-into-the-bore.js",
-  "why": "Two hubs with a set screw drilled from +x, along the seam of every round face it crosses. There the hole's rim is in the face's outer wire, joined by the seam, and the walls of the shaft's bore run out through it: before the seam was put aside, examples/shaft-coupler.js read its 10 mm bore as an 11.6 mm opening 0.8 mm deep, the lead-in alone. Held here: the collar's D-bore is found by its check, and the coupler's bore and both screw holes are named as unread. Volume by integration: the collar's disc less a D segment and the screw's hole from the flat out, 4171.394 mm3; the coupler's less its bore, the screw's hole from the bore out and the lead-in's cone, 3943.735 mm3; 8115.129 mm3 together. docs/PERCEPTION.md §45.",
+  "why": "Two hubs with a set screw drilled from +x, along the seam of every round face it crosses. There the hole's rim is in the face's outer wire, joined by the seam, and the walls of the shaft's bore run out through it: before the seam was put aside, examples/shaft-coupler.js read its 10 mm bore as an 11.6 mm opening 0.8 mm deep, the lead-in alone. Held here: the collar's D-bore is found by its check, and the coupler's bore and both screw holes are named as unread. Volume by integration: the collar's disc less a D segment and the screw's hole from the flat out, 4171.394 mm3; the coupler's less its bore, the screw's hole from the bore out and the lead-in's cone, 3943.735 mm3; 8115.129 mm3 together. docs/PERCEPTION.md §49.",
   "brep": {
     "size": [
       63.995,

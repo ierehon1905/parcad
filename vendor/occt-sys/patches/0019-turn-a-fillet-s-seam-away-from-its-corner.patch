@@ -1,0 +1,174 @@
+Turn a fillet cylinder's seam away from the corner curve it starts.
+
+What it fixes
+  The cylinder of a rolling-ball fillet is made with U = 0 at one contact
+  line, so the range the fillet uses starts on the cylinder's own seam. The
+  curve where that fillet meets the next at a corner starts there too, and the
+  intersection reads its first point as U = 0 or as U = 2*PI, by the sign of a
+  rounding error, then fits one curve through all the points, jump included.
+  ChFi3d_ComputeCurves moved the result to the known start and returned it: a
+  curve whose far end is a whole turn from where it should be, on a face none
+  of whose wires closes. The solid had BRepCheck_UnorientableShape on the
+  cylinder, or ran into itself at the corner, with IsDone() == true.
+
+  Which way the sign falls depends on where the solid stands. The same
+  extrusion with the same fillet was sound at x = 0 and broken at x = 0.1.
+
+  A curve that ends a whole turn out is now found again on the same cylinder
+  with its frame turned so that the seam is opposite the middle of the range,
+  its parameters turned back, and taken if it ends where it should. A corner
+  whose curve was right has the curve it had.
+
+  Only a cylinder is turned. A torus has a second seam that turning it does
+  not move, and none has been seen to fail this way.
+
+Measured
+  See the table in 0018. At 1 mm, where no walk stops on a fold, this patch
+  alone takes it from 9 of 30 positions sound to 30.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
+@@ -64,6 +64,7 @@
+ #include <GeomLProp_CLProps.hxx>
+ #include <Geom_Ellipse.hxx>
+ #include <Geom_Line.hxx>
++#include <Geom_CylindricalSurface.hxx>
+ #include <Geom_RectangularTrimmedSurface.hxx>
+ #include <IntAna_QuadQuadGeo.hxx>
+ #include <IntCurveSurface_HInter.hxx>
+@@ -4733,6 +4734,112 @@ static void CurveCleaner(occ::handle<Geom_BSplineCurve>& BS, const double Tol, c
+   }
+ }
+ 
++//=======================================================================
++// function : isTurnOut
++// purpose  : True if the curve ends on the known point of the surface but
++//           a whole turn of its parameter away from it
++//=======================================================================
++static bool isTurnOut(const occ::handle<Adaptor3d_Surface>& theS,
++                      const occ::handle<Geom2d_Curve>&      thePc,
++                      const double                          theUEnd)
++{
++  return theS->GetType() == GeomAbs_Cylinder
++         && std::abs(thePc->Value(thePc->LastParameter()).X() - theUEnd) > M_PI;
++}
++
++//=======================================================================
++// function : seamTurnedAway
++// purpose  : The same cylinder with its seam opposite the middle of the used
++//           range; theShift is what its U is less than the U of theS.
++//           Returns theS itself where the seam is there already, where the
++//           range is a whole turn, and for any other surface
++//=======================================================================
++static occ::handle<Adaptor3d_Surface> seamTurnedAway(const occ::handle<Adaptor3d_Surface>& theS,
++                                                     double& theShift)
++{
++  theShift = 0.;
++  if (theS->GetType() != GeomAbs_Cylinder)
++  {
++    return theS;
++  }
++  const double aU1 = theS->FirstUParameter();
++  const double aU2 = theS->LastUParameter();
++  const double aD  = 0.5 * (aU1 + aU2) - M_PI;
++  if (aU2 - aU1 > 1.9 * M_PI || std::abs(aD) < Precision::Angular())
++  {
++    return theS;
++  }
++  gp_Cylinder aCyl = theS->Cylinder();
++  gp_Ax3      aPos = aCyl.Position();
++  aPos.Rotate(aCyl.Axis(), aPos.Direct() ? aD : -aD);
++  aCyl.SetPosition(aPos);
++  theShift = aD;
++  return new GeomAdaptor_Surface(new Geom_CylindricalSurface(aCyl),
++                                 aU1 - aD,
++                                 aU2 - aD,
++                                 theS->FirstVParameter(),
++                                 theS->LastVParameter());
++}
++
++//=======================================================================
++// function : computeAwayFromSeam
++// purpose  : A fillet's cylinder starts at U = 0, on its own seam, so the
++//           intersection may read the first point of a corner curve as 0 or
++//           as 2*PI, by the sign of a rounding error, and fit one curve
++//           through the jump. The curve is found again with the seam turned
++//           away, and replaces the one given if it ends where it should
++//=======================================================================
++static void computeAwayFromSeam(const occ::handle<Adaptor3d_Surface>& theS1,
++                                const occ::handle<Adaptor3d_Surface>& theS2,
++                                const NCollection_Array1<double>&     theDeb,
++                                const NCollection_Array1<double>&     theFin,
++                                occ::handle<Geom_Curve>&              theC3d,
++                                occ::handle<Geom2d_Curve>&            thePc1,
++                                occ::handle<Geom2d_Curve>&            thePc2,
++                                const double                          theTol3d,
++                                const double                          theTol2d,
++                                double&                               theTolReached,
++                                const bool                            theWhole)
++{
++  double                               aD1 = 0., aD2 = 0.;
++  const occ::handle<Adaptor3d_Surface> aS1 = seamTurnedAway(theS1, aD1);
++  const occ::handle<Adaptor3d_Surface> aS2 = seamTurnedAway(theS2, aD2);
++  if (aS1 == theS1 && aS2 == theS2)
++  {
++    return;
++  }
++  NCollection_Array1<double> aDeb(theDeb), aFin(theFin);
++  aDeb(1) -= aD1;
++  aFin(1) -= aD1;
++  aDeb(3) -= aD2;
++  aFin(3) -= aD2;
++
++  occ::handle<Geom_Curve>   aC3d;
++  occ::handle<Geom2d_Curve> aPc1, aPc2;
++  double                    aTolReached = theTolReached;
++  if (!ChFi3d_ComputeCurves(aS1,
++                            aS2,
++                            aDeb,
++                            aFin,
++                            aC3d,
++                            aPc1,
++                            aPc2,
++                            theTol3d,
++                            theTol2d,
++                            aTolReached,
++                            theWhole)
++      || isTurnOut(aS1, aPc1, aFin(1)) || isTurnOut(aS2, aPc2, aFin(3)))
++  {
++    return;
++  }
++  aPc1->Translate(gp_Vec2d(aD1, 0.));
++  aPc2->Translate(gp_Vec2d(aD2, 0.));
++  theC3d        = aC3d;
++  thePc1        = aPc1;
++  thePc2        = aPc2;
++  theTolReached = aTolReached;
++}
++
+ //=======================================================================
+ // function : ComputeCurves
+ // purpose  : Calculates intersection between two HSurfaces.
+@@ -5114,6 +5221,20 @@ bool ChFi3d_ComputeCurves(const occ::handle<Adaptor3d_Surface>& S1,
+                 Pc2->Translate(gp_Vec2d(x, y));
+               }
+               tolreached = ChFi3d_EvalTolReached(S1, Pc1, S2, Pc2, C3d);
++              if (isTurnOut(S1, Pc1, Parfin(1)) || isTurnOut(S2, Pc2, Parfin(3)))
++              {
++                computeAwayFromSeam(S1,
++                                    S2,
++                                    Pardeb,
++                                    Parfin,
++                                    C3d,
++                                    Pc1,
++                                    Pc2,
++                                    tol3d,
++                                    tol2d,
++                                    tolreached,
++                                    wholeCurv);
++              }
+               return true;
+             }
+           }

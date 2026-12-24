@@ -1,5 +1,5 @@
 //! Every opening of a finished body, holes and pockets of any section, and
-//! what each measures: docs/PERCEPTION.md §45.
+//! what each measures: docs/PERCEPTION.md §49.
 //!
 //! An opening is what a face is missing: a loop of edges inside a face whose
 //! far side turns into the material. The faces past that loop, up to the next

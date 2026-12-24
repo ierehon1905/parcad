@@ -719,6 +719,12 @@ words. `Op::SplitAt` keeps one side of the plane, `Op::Piece` one solid of a
 shape in `of` pieces, in order of their centres along x, then y, then z;
 asked for another count it refuses and names the count.
 
+A cut across the bed's own plane can follow a line that locks, `.splitAt(at, {
+up: "x", seam: "puzzle" })`. That line is cut through the whole of a part, not
+through its cut face alone: a region only as wide as the face gave a dog's head
+and tail, which stand wider than its waist, to the wrong half in three pieces
+(docs/ARCHITECTURE.md, "A seam is the user's line").
+
 What the rules came from, over 288 bodies of the corpus and the examples
 (2026-12-05, read with a hook in the measure that is not kept;
 `examples/split_survey.rs` lists the offers that remain):
@@ -3054,6 +3060,42 @@ built none that round could not and lost 5; two of today's three are parts the
 corpus gained in October, and `plate-stand`'s round offset aborts the kernel
 today.
 
+### A fillet built or refused by where the solid stood *(fixed 2026-12-23)*
+
+`.fillet(3, ">Z")` on an 18 mm slab with 23 edges round its outline built in
+31 s, or was refused with "contour 6: the kernel gave up on it without saying
+why" and 0.1 mm as the largest radius that builds. Load had no part in
+it: 200 fresh processes, eight at a time, gave one reply byte for byte. The
+refused scripts also placed the filleted body a second time, 0.05 mm aside.
+
+A move is pushed down to the primitives, so a body moved after its fillet is
+filleted again where it stands. That is sound only if the kernel's answer does
+not depend on the place, and it did, in two ways, wherever two fillets meet at
+a corner that turns inwards. Five radii at 30 positions each, 33 of 150 sound:
+
+| | what decided | what came out |
+|---|---|---|
+| the walk past the corner | each fillet is walked on over its faces extrapolated, 0.3 of its contour's length; a spline wall curls round out there, the walk stops where it turns square to the edge, and no polynomial follows the section into that point | refused, or a surface 0.3 mm off its section taken as good, by the last digits of where the walk stopped |
+| the seam | a fillet's cylinder starts at U = 0, on its own seam, so a corner curve's first point reads as 0 or 2π by the sign of a rounding error | a face whose wire does not close, or a solid that runs into itself at the corner |
+
+`vendor/occt-sys/patches/0018` fits such a walk again short of the point it
+stopped on, and `0019` finds such a curve again with the seam turned away. Both
+act only on a sweep or a curve measured to be off; every other is the one it
+was. All 150 now build, with one volume per radius; at 3 mm that is
+391151.82 mm³, the extrusion less the round's section swept along the outline
+in closed form.
+
+The 31 s were one sweep, the one ending on the fold: 151,266 sections looked up
+in a linked list. `0017` keeps them in a map: 1.4 s, and the same reply byte for
+byte. Most of what is left is the first fit of such a sweep, which still fails
+before it is cut.
+
+When a build is refused only sometimes, build it at ten offsets before looking
+at load or a warm worker. A "largest radius" is always one that was built and
+checked; a build out of time names the operation it was in and quotes none.
+
+Held by `eval/cases/fillet-wherever-it-stands.json`.
+
 ## Rust/wrapper
 
 - `offset_surface` **consumes `self`**. The fork adds `impl Clone for Shape`
@@ -3361,6 +3403,44 @@ with `--bin`; `tools/build-worker.sh --with-workspace` is that selection for the
 worker. The corpus had the same fault in release: `cargo run -p parcad-eval`
 after `cargo build -p parcad-cli -p parcad-eval` compiled 20 units again, so the
 gate runs the binary. A new step reuses a selection already there.
+
+### A release bump compiled everything from nothing
+
+Found on 2026-12-24. Every crate took `version.workspace = true`, and cargo
+hashes a crate by its version, so after a bump none of our crates had a build to
+start from, in any checkout. A push check right after 0.0.77 took 287 s, about
+170 s of it compiling; the ordinary tests took 12 s.
+
+Building every test after a bump, machine at load 37 to 76:
+
+| who takes the release's version | |
+|---|---|
+| the two programs, and `parcad-core` by its build script | 39 s, 33 s |
+| `parcad-core` alone, by its build script | 27 s, 25 s |
+
+So every crate of ours stays at 0.0.0, and `crates/parcad-core/build.rs` reads
+the number out of the root `Cargo.toml` into `envelope::HOST_VERSION`, which
+everything else quotes. A bump then compiles as an edit to `parcad-core` does. A
+release changes the files it did before, except `Cargo.lock`.
+`packaging/check_plugins.py` fails when a crate takes the version again. Setting
+it when a program starts would save the rest, and a program that forgot would
+report the wrong version, so it is compiled in.
+
+### A check started at low priority takes several times as long
+
+Measured on 2026-12-24 on a 14-core M4 Pro at load 48, with other builds
+running: the same 26 corpus cases, `parcad-eval --jobs 6`, alternated twice.
+
+| started | wall time |
+|---|---|
+| plainly | 0.7 s, 0.6 s |
+| under `taskpolicy -c utility` | 4.7 s, 4.5 s |
+
+A whole gate under it was still in its corpus six minutes in, its workers at
+6 to 28% of a core each, with 42% of the processor idle. Every child inherits
+the clamp and none can lift it, so `git push` under `taskpolicy` clamps the
+gate too. `tools/check-turn.py` refuses such a start and names the fix. The low
+priority was for several checks at once, and only one of a kind runs now.
 
 ## A fit's reference was built from the part's cache
 

@@ -332,7 +332,7 @@ impl Client {
             json!({
                 "protocolVersion": PROTOCOL,
                 "capabilities": {},
-                "clientInfo": { "name": "parcad-cli", "version": env!("CARGO_PKG_VERSION") },
+                "clientInfo": { "name": "parcad-cli", "version": parcad_core::envelope::HOST_VERSION },
             }),
         )?;
         client.post(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;

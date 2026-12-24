@@ -286,6 +286,9 @@ the service works, and nothing that names anyone
 (`crates/parcad-host/src/stats.rs`):
 
 - calls by tool name, every `/api` request as one `/api`;
+- how many different accounts called each tool that day. Which ones is held in
+  memory until the day ends and never written, so a restart can count an
+  account twice that day;
 - builds charged to an account, and their seconds;
 - failures by kind (`script`, `timeout`, `kernel_crashed`, `refused`,
   `invalid_request`, `other`), and the same failures by tool and cause: a
@@ -307,6 +310,13 @@ the service works, and nothing that names anyone
 - refusals by the limit's name, and the same refusals by what was refused:
   the tool, or the `/api` route as the router spells it
   (`GET /api/built/{*name}`: the pattern, never the path a part's name is in).
+
+An operator's own work, a smoke test and a reviewer are not use. List their
+accounts with `--service-accounts FILE` (`PARCAD_SERVICE_ACCOUNTS` in the
+image), an id a line, or its beginning and `*` where the edge makes them as it
+goes (`review-*`): they are served like any other and are in neither these
+totals nor the counts of people below. The server names the list as it starts.
+Nothing is left out unless it is listed.
 
 Integers and those closed sets of names only: no account id, token, address,
 part name or argument is written. A finished day is a line of `YYYY-MM.jsonl`;

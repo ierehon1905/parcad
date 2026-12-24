@@ -6,15 +6,16 @@
 //! address, part name or argument reaches this module, which is what the
 //! edge's privacy notice promises (`edge/src/pages.ts`).
 //!
-//! This is whether the server works, whoever calls it. Whether people get on
-//! with it is `people.rs`.
+//! Every account is counted but the ones the operator lists as their own, a
+//! test's or a reviewer's (`service_accounts.rs`). Whether people get on
+//! is `people.rs`.
 //!
 //! Each finished day is a line of `YYYY-MM.jsonl` in the stats folder. The
 //! day in progress is `today.json`, rewritten on every change, so a restart
 //! carries on with it. `parcad stats DIR` reads both.
 
 use crate::limits::{date_of, unix_now};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -28,6 +29,8 @@ pub struct Day {
     pub starts: u32,
     /// MCP calls by tool name; every `/api` request under `/api`.
     pub calls: BTreeMap<String, u64>,
+    /// Different accounts that called each MCP tool. A restart forgets who was counted, so its day can count one twice.
+    pub people_by_tool: BTreeMap<String, u64>,
     /// Calls answered with an error, by its kind (`mcp::error_data`).
     pub failed: BTreeMap<String, u64>,
     /// The same calls by tool, then by cause (`mcp::cause_of`): which tool a
@@ -145,6 +148,9 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
     }
     let Some(stats) = &tenant.stats else { return };
     stats.call(asked, outcome);
+    if let Asked::Tool(tool) = asked {
+        stats.used_by(tool, &tenant.id, now);
+    }
     let Asked::Tool("save_project" | "edit_part" | "export_part") = asked else { return };
     match outcome {
         Outcome::Failed { cause, .. } if crate::mcp::shut_by_door(cause) => tenant.account.door_shut(),
@@ -206,6 +212,14 @@ pub fn timed_out(tenant: &crate::tenant::Tenant, at: &str) {
 pub struct Stats {
     dir: PathBuf,
     day: Mutex<Day>,
+    callers: Mutex<Callers>,
+}
+
+/// Who has called which tool today: held in memory alone, and dropped when the day ends.
+#[derive(Debug, Default)]
+struct Callers {
+    day: String,
+    seen: BTreeSet<(String, String)>,
 }
 
 impl Stats {
@@ -216,6 +230,7 @@ impl Stats {
         let stats = Stats {
             dir: dir.to_path_buf(),
             day: Mutex::new(read_today(dir).unwrap_or_default()),
+            callers: Mutex::default(),
         };
         stats.change(unix_now(), |day| day.starts += 1);
         Ok(stats)
@@ -238,6 +253,21 @@ impl Stats {
                 }
             }
         });
+    }
+
+    /// `account` called `tool`: counted the first time that day.
+    fn used_by(&self, tool: &str, account: &crate::tenant::TenantId, now: u64) {
+        let today = date_of(now);
+        let mut callers = self.callers.lock().unwrap_or_else(|e| e.into_inner());
+        if callers.day != today {
+            *callers = Callers {
+                day: today,
+                seen: BTreeSet::new(),
+            };
+        }
+        if callers.seen.insert((tool.to_string(), account.as_str().to_string())) {
+            self.change(now, |day| *day.people_by_tool.entry(tool.to_string()).or_default() += 1);
+        }
     }
 
     /// A build ran and was charged `ms`.
@@ -342,6 +372,7 @@ mod tests {
         let again = Stats {
             dir: dir.clone(),
             day: Mutex::new(read_today(&dir).unwrap()),
+            callers: Mutex::default(),
         };
         again.change(NOV_10 + 120, |day| day.starts += 1);
         again.change(NOV_11 + 5, |day| day.stuck_offers += 1);
@@ -352,6 +383,29 @@ mod tests {
         assert_eq!((days[0].starts, days[0].builds, days[0].calls["evaluate_part"]), (2, 1, 2));
         assert_eq!((days[1].day.as_str(), days[1].stuck_offers, days[1].starts), ("2026-11-11", 1, 0));
         assert!(dir.join("2026-11.jsonl").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An account counts once a day for each tool, again the next day, and is never written.
+    #[test]
+    fn a_tool_counts_each_account_once_a_day() {
+        let dir = fresh("people");
+        let stats = Stats::open(&dir).unwrap();
+        let ann = crate::tenant::TenantId::new("u-annannanna").unwrap();
+        let bob = crate::tenant::TenantId::new("u-bobbobbobb").unwrap();
+        for account in [&ann, &ann, &bob] {
+            stats.used_by("photograph_part", account, NOV_10);
+        }
+        stats.used_by("export_part", &ann, NOV_10);
+        stats.used_by("photograph_part", &ann, NOV_11);
+        let days = read(&dir).unwrap();
+        let on = |day: &str| &days.iter().find(|kept| kept.day == day).unwrap().people_by_tool;
+        assert_eq!((on("2026-11-10")["photograph_part"], on("2026-11-10")["export_part"]), (2, 1));
+        assert_eq!(on("2026-11-11")["photograph_part"], 1);
+        for file in std::fs::read_dir(&dir).unwrap() {
+            let written = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!written.contains("u-"), "an account is in the totals: {written}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

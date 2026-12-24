@@ -14,7 +14,7 @@ why: |
   Haiku 5.5, 2026-12-23, four trials an arm. Before the `openings` verdict no
   trial of eight noticed: seven answered yes and one was void. With it all
   eight answered no and gave the size of the slit, from the build they made
-  for the edit. docs/PERCEPTION.md §45. `a-rounder-good-knob` is the control.
+  for the edit. docs/PERCEPTION.md §49. `a-rounder-good-knob` is the control.
 ---
 Use the parcad MCP tools. The part is `amp-knob` in the parcad project folder:
 the user's amplifier knob. They write:

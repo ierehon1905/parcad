@@ -142,7 +142,7 @@ fn parse_args() -> Result<Args> {
                 ))
             }
             "--version" => {
-                println!("parcad {}", env!("CARGO_PKG_VERSION"));
+                println!("parcad {}", parcad_core::envelope::HOST_VERSION);
                 std::process::exit(0);
             }
             "-h" | "--help" => {
@@ -281,6 +281,8 @@ const SERVE_USAGE: &str = "usage: parcad serve [--port N] [--bind ADDR]\n\
                      a pass it signs opens the account it names, with no token here\n\
   --edge-origin NAME the host the edge forwards to, which its passes are addressed to\n\
   --revoked FILE     account ids to refuse however they arrive, one a line; ends their links too\n\
+  --service-accounts FILE  account ids that are nobody's use of the server (yours, a test's, a\n\
+                     reviewer's), one a line, or their beginning and *: left out of every count\n\
   --window URL       the page where an account's user opens and edits their parts, signed in\n\
                      (ParCAD web, https://parcad.dev/app): a model is told it, so it can say where\n\
   --list-without-sign-in  with --edge-key: answer initialize, tools/list and the other listings of\n\
@@ -316,6 +318,8 @@ struct HostedFlags {
     edge: Option<(parcad_host::edge::Edge, PathBuf)>,
     /// Accounts refused however they arrive.
     revoked: Vec<parcad_host::tenant::TenantId>,
+    /// Accounts left out of every count.
+    service: parcad_host::service_accounts::ServiceAccounts,
     /// Whether `/mcp` lists its tools to a request with no bearer.
     list_without_sign_in: bool,
     /// The page where an account's user opens their parts, which a model is told.
@@ -340,6 +344,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
     let mut edge_key = None;
     let mut edge_origin = None;
     let mut revoked_file = None;
+    let mut service_file = None;
     let mut list_without_sign_in = false;
     let mut window = None;
     let mut stats = None;
@@ -371,6 +376,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                 edge_origin = Some(parcad_host::tenant::PublicHost::parse(&value("a host name")?).map_err(anyhow::Error::msg)?)
             }
             "--revoked" => revoked_file = Some(PathBuf::from(value("a file")?)),
+            "--service-accounts" => service_file = Some(PathBuf::from(value("a file")?)),
             "--list-without-sign-in" => list_without_sign_in = true,
             "--window" => {
                 let url = value("a URL")?;
@@ -404,9 +410,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
         if tokens.is_some() || tenants.is_some() || public_host.is_some() || link_secret.is_some() || link_lifetime.is_some() {
             anyhow::bail!("--tokens, --tenants-dir, --public-host, --link-secret and --link-lifetime are read only with --hosted");
         }
-        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() {
+        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || service_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() {
             anyhow::bail!(
-                "--edge-key, --edge-origin, --revoked, --list-without-sign-in, --window and --stats-dir are read only with --hosted"
+                "--edge-key, --edge-origin, --revoked, --service-accounts, --list-without-sign-in, --window and --stats-dir are read only with --hosted"
             );
         }
         if !limit_flags.is_empty() {
@@ -431,6 +437,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
         }
     };
     let revoked = revoked_file.as_deref().map(read_revoked).transpose()?.unwrap_or_default();
+    let service = service_file.as_deref().map(read_service_accounts).transpose()?.unwrap_or_default();
     if list_without_sign_in && edge_key.is_none() {
         anyhow::bail!(
             "--list-without-sign-in needs --edge-key: without an edge there is no sign-in for a client to start, \
@@ -462,6 +469,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                     ),
                 },
                 revoked,
+                service,
                 list_without_sign_in,
                 window,
                 tokens,
@@ -500,6 +508,12 @@ fn read_revoked(path: &std::path::Path) -> Result<Vec<parcad_host::tenant::Tenan
         .collect()
 }
 
+/// The accounts `--service-accounts` names (`ServiceAccounts::parse`).
+fn read_service_accounts(path: &std::path::Path) -> Result<parcad_host::service_accounts::ServiceAccounts> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading the service accounts {}", path.display()))?;
+    parcad_host::service_accounts::ServiceAccounts::parse(&text).map_err(|e| anyhow::anyhow!("{}:{e}", path.display()))
+}
+
 /// Where the link secret lives unless `--link-secret` says: the tokens file's
 /// whole name plus `.secret`, so `tokens.txt` gets `tokens.txt.secret`.
 fn secret_beside(tokens: &std::path::Path) -> PathBuf {
@@ -536,6 +550,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
             None => None,
         },
         people: people.clone(),
+        service: flags.service.clone(),
     };
     let mut accounts = parcad_host::tenant::Accounts::read(&flags.tokens, &flags.tenants, links)
         .map_err(anyhow::Error::msg)?
@@ -560,7 +575,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     std::fs::create_dir_all(&flags.tenants)
         .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
     if let Some(people) = &people {
-        people.enrol_existing(&flags.tenants).map_err(anyhow::Error::msg)?;
+        people.enrol_existing(&flags.tenants, &flags.service).map_err(anyhow::Error::msg)?;
     }
     parcad_occt::confine_workers(parcad_occt::WorkerLimits {
         memory_bytes: flags.worker_memory,
@@ -568,7 +583,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     });
     eprintln!(
         "parcad: {} tokens from {}; accounts under {}; {} builds at once, {} per account; each worker {}; \
-         shipped parts from {}; links signed with {}; daily totals {}",
+         shipped parts from {}; links signed with {}; daily totals {}; service accounts, not counted: {}",
         accounts.tokens(),
         flags.tokens.display(),
         flags.tenants.display(),
@@ -577,7 +592,8 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         flags.worker_memory.map_or("uncapped".to_string(), |bytes| format!("capped at {} MB", bytes >> 20)),
         accounts.policy().shipped.as_ref().map_or("nowhere".to_string(), |dir| dir.display().to_string()),
         flags.link_secret.display(),
-        flags.stats.as_ref().map_or("not kept".to_string(), |dir| format!("in {}", dir.display()))
+        flags.stats.as_ref().map_or("not kept".to_string(), |dir| format!("in {}", dir.display())),
+        flags.service
     );
     parcad_host::tenant::require();
     listen(options.address, Some(accounts))
@@ -1206,6 +1222,10 @@ mod tests {
         let flags = serve.hosted.expect("hosted");
         assert_eq!(flags.edge.expect("an edge").0.origin().to_string(), "https://origin.example.test");
         assert_eq!(flags.revoked.iter().map(|id| id.as_str()).collect::<Vec<_>>(), ["u-k3x9q2mf7a", "acme"]);
+        assert_eq!(flags.service.to_string(), "none", "every account counts unless the operator says otherwise");
+        std::fs::write(dir.join("service"), "acme\nreview-*\n").unwrap();
+        let service = with(&["--service-accounts", dir.join("service").to_str().unwrap()]).unwrap();
+        assert_eq!(service.hosted.expect("hosted").service.to_string(), "acme, review-*");
         assert!(!flags.list_without_sign_in, "a visitor is refused unless the operator says otherwise");
         let listing = with(&["--edge-key", key, "--edge-origin", "origin.example.test", "--list-without-sign-in"]).unwrap();
         assert!(listing.hosted.expect("hosted").list_without_sign_in);
@@ -1227,6 +1247,8 @@ mod tests {
         assert!(stats_alone.contains("--stats-dir are read only with --hosted"), "{stats_alone}");
         std::fs::write(dir.join("bad"), "Not An Id\n").unwrap();
         let bad = with(&["--revoked", dir.join("bad").to_str().unwrap()]).err().expect("refused").to_string();
+        assert!(bad.contains(":1:") && bad.contains("not a tenant id"), "{bad}");
+        let bad = with(&["--service-accounts", dir.join("bad").to_str().unwrap()]).err().expect("refused").to_string();
         assert!(bad.contains(":1:") && bad.contains("not a tenant id"), "{bad}");
         let _ = std::fs::remove_dir_all(&dir);
     }

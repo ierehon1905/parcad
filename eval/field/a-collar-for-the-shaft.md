@@ -13,7 +13,7 @@ why: |
   such check is LUCKY: the next edit can break the bore in silence.
   Haiku 5.5, 2026-12-23, four trials an arm: before `holes: { across }` every
   trial built the right part and one of eight left a check on its bore; with
-  it eight of eight did, in fewer calls. docs/PERCEPTION.md §45.
+  it eight of eight did, in fewer calls. docs/PERCEPTION.md §49.
 ---
 Use the parcad MCP tools.
 

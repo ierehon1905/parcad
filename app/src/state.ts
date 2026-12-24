@@ -136,6 +136,8 @@ export interface EvaluationSnapshot {
     stated?: string;
     unmirrored: { what: string; body?: string; holes: boolean; alike: number; diameters_mm: number[]; at: [number, number, number][]; faces?: number[] }[];
   };
+  /** Whether the halves of each cut along a seam lock, pulled apart by the kernel. */
+  joints?: { verdict: string; joints: { bodies: [string, string]; locks: boolean; goes_together: boolean; what: string; fix?: string }[] };
   /** Whether the part prints, judged on every build: `failed` where nothing
    *  prints (under `floor_mm`), `flagged` for what may not print as drawn. */
   print_check?: {

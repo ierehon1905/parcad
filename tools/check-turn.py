@@ -16,6 +16,7 @@ just passed runs nothing again; one byte of difference runs everything.
     PARCAD_CHECK_AGAIN=1        run it though this content has passed
     PARCAD_CHECK_NOW=1          do not wait for a turn
     PARCAD_CHECK_MAX_MIN=60     minutes before a check that hangs is stopped
+    PARCAD_CHECK_SLOW=1         accept a start under `taskpolicy -c utility`
 """
 import fcntl
 import hashlib
@@ -37,6 +38,8 @@ HELD = "PARCAD_CHECK_TURN"
 MAX_RUN = float(os.environ.get("PARCAD_CHECK_MAX_MIN", "60")) * 60
 # The toolchain is part of what passed, but not everything a machine holds is.
 PASS_LASTS = 7 * 24 * 3600
+# What `taskpolicy -c utility` caps a process at; a normal one shows 31. See docs/GOTCHAS.md.
+UTILITY_PRIORITY = 20
 LOOK_EVERY = 0.5
 SAY_EVERY = 60
 
@@ -60,6 +63,16 @@ def say(text):
 
 def output_of(*command, **options):
     return subprocess.run(command, capture_output=True, text=True, check=True, **options).stdout.strip()
+
+
+def held_back():
+    """Whether macOS was told to run this below normal priority, which a child cannot undo."""
+    if sys.platform != "darwin" or os.environ.get("PARCAD_CHECK_SLOW") == "1":
+        return False
+    try:
+        return int(output_of("ps", "-o", "pri=", "-p", str(os.getpid()))) <= UTILITY_PRIORITY and os.nice(0) == 0
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
 
 
 def kind_of(mode):
@@ -256,6 +269,12 @@ def run(command):
 
 def main():
     mode, command = sys.argv[1], sys.argv[2:]
+    if held_back():
+        say(
+            "started under `taskpolicy`, where the corpus takes 7 times as long. One check runs at a time and leaves"
+            " cores free, so run the same command without it (PARCAD_CHECK_SLOW=1 accepts the wait)"
+        )
+        return 2
     kind, name = kind_of(mode), content()
     already = passed_before(kind, name)
     turn = None

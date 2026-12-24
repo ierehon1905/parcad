@@ -1,0 +1,299 @@
+Fit a blend short of the fold its walk stopped on.
+
+What it fixes
+  Where two fillets meet at a re-entrant corner each is walked on past the
+  vertex, over its faces extrapolated, for the corner to cut back
+  (ChFi3d_FilBuilder::ExtentTwoCorner; 0.3 of the contour's length, so 132 mm
+  of overrun where the corner needs 1.2). A spline wall extrapolated that far
+  curls round. Where it turns square to the guide the section has no
+  continuation, and the walk stops exactly there. The section's derivative is
+  infinite at that point, so the approximation halves its intervals towards it
+  until it runs out, thousands of knots later.
+
+  It then keeps the surface or throws "Failed approximation!" by how far off
+  the last interval happens to be, 0.014 to 0.30 mm for a tolerance of 1e-4,
+  and that changes with where the walk stopped, to the last few digits. One
+  solid was filleted or refused according to where in space it stood: moved
+  by 0.001 mm it was refused.
+
+  CompleteData for two faces now fits again, where the fit missed its
+  tolerance and an end of the line stopped on such a fold, with 0.75 and then
+  0.5 of that end's overrun. The shorter line is taken only if its fit is
+  within tolerance. A sweep that fits as it is has the surface it had, and one
+  no cut helps goes on as before. The overrun counts from the last vertex, or
+  from where one foot left its face, so what the corner needs is kept.
+
+Measured
+  A 23-edge outline with Bezier walls, its top filleted by 1, 1.5, 2, 2.5 and
+  3 mm, each at 30 positions. With 0019, which the same corners need:
+
+                          built, and passed by the checker
+    neither patch                  33 of 150
+    0019 alone                    118 of 150
+    both                          150 of 150, one volume per radius
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.hxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder.hxx
+@@ -703,7 +703,8 @@ protected:
+                                     const bool                            Gd2,
+                                     const bool                            Gf1,
+                                     const bool                            Gf2,
+-                                    const bool                            Reversed = false);
++                                    const bool                            Reversed = false,
++                                    const occ::handle<ChFiDS_Spine>&      Spine = nullptr);
+ 
+   Standard_EXPORT bool CompleteData(occ::handle<ChFiDS_SurfData>&         Data,
+                                     Blend_SurfRstFunction&                Func,
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx
+@@ -33,6 +33,7 @@
+ #include <BRepBlend_ConstRad.hxx>
+ #include <BRepBlend_ConstRadInv.hxx>
+ #include <BRepBlend_CSWalking.hxx>
++#include <BRepBlend_Extremity.hxx>
+ #include <BRepBlend_Line.hxx>
+ #include <BRepBlend_RstRstLineBuilder.hxx>
+ #include <BRepBlend_SurfRstLineBuilder.hxx>
+@@ -80,6 +81,8 @@
+ 
+ #include <cstdio>
+ 
++#include <memory>
++
+ #ifdef OCCT_DEBUG
+ extern bool ChFi3d_GettraceDRAWFIL();
+ extern bool ChFi3d_GettraceDRAWWALK();
+@@ -386,6 +389,105 @@ static void UpdateLine(occ::handle<BRepBlend_Line>& Line, const bool isfirst)
+   }
+ }
+ 
++//=================================================================================================
++
++static void ExtremitiesAt(const Blend_Point&   thePoint,
++                          BRepBlend_Extremity& theOnFirst,
++                          BRepBlend_Extremity& theOnSecond)
++{
++  double aU, aV;
++  thePoint.ParametersOnS1(aU, aV);
++  theOnFirst.SetValue(thePoint.PointOnS1(), aU, aV, thePoint.Parameter(), Precision::Confusion());
++  thePoint.ParametersOnS2(aU, aV);
++  theOnSecond.SetValue(thePoint.PointOnS2(), aU, aV, thePoint.Parameter(), Precision::Confusion());
++  if (!thePoint.IsTangencyPoint())
++  {
++    theOnFirst.SetTangent(thePoint.TangentOnS1());
++    theOnSecond.SetTangent(thePoint.TangentOnS2());
++  }
++}
++
++//=======================================================================
++// function : CutFromFold
++// purpose  : A copy of Line with each end that ran past the part's edges and
++//           stopped on a fold cut back to theKeep of its overrun; null when
++//           no end did. The overrun counts from the vertex, or from where the
++//           one foot on an edge left its face, which the cut must keep: an
++//           end with both feet on edges stopped there. Past the last vertex the faces are extrapolated, and
++//           where one turns square to the guide the section has no
++//           continuation: its derivative there is infinite and no polynomial
++//           follows it, however finely it is cut.
++//=======================================================================
++
++static occ::handle<BRepBlend_Line> CutFromFold(const occ::handle<BRepBlend_Line>&  theLine,
++                                               const occ::handle<ChFiDS_Spine>&    theSpine,
++                                               const occ::handle<ChFiDS_SurfData>& theData,
++                                               const bool                          theFirstOnArc1,
++                                               const bool                          theFirstOnArc2,
++                                               const bool                          theLastOnArc1,
++                                               const bool                          theLastOnArc2,
++                                               const double                        theTol,
++                                               const double                        theKeep)
++{
++  if (theSpine.IsNull() || theSpine->IsPeriodic())
++  {
++    return nullptr;
++  }
++  constexpr int aMinNbPoints = 4; // what ComputeData asks of a path
++  const double  aFirst       = theLine->Point(1).Parameter();
++  const double  aLast        = theLine->Point(theLine->NbPoints()).Parameter();
++  double        aFirstNeeded = theSpine->FirstParameter(1);
++  double        aLastNeeded  = theSpine->LastParameter(theSpine->NbEdges());
++  if (theFirstOnArc1 != theFirstOnArc2)
++  {
++    aFirstNeeded = std::min(aFirstNeeded, theData->Vertex(true, theFirstOnArc1 ? 1 : 2).Parameter());
++  }
++  if (theLastOnArc1 != theLastOnArc2)
++  {
++    aLastNeeded = std::max(aLastNeeded, theData->Vertex(false, theLastOnArc1 ? 1 : 2).Parameter());
++  }
++
++  occ::handle<BRepBlend_Line> aCut = new BRepBlend_Line(*theLine);
++  bool                        isCut = false;
++  if (!(theFirstOnArc1 && theFirstOnArc2) && aFirst < aFirstNeeded - theTol && aFirst > theSpine->FirstParameter() + theTol)
++  {
++    const double aFrom = aFirstNeeded + theKeep * (aFirst - aFirstNeeded);
++    int          anInd = 1;
++    while (anInd < aCut->NbPoints() && aCut->Point(anInd).Parameter() < aFrom)
++    {
++      anInd++;
++    }
++    if (anInd > 1 && aCut->NbPoints() - anInd + 1 >= aMinNbPoints
++        && aCut->Point(anInd).Parameter() < aFirstNeeded - theTol)
++    {
++      aCut->Remove(1, anInd - 1);
++      BRepBlend_Extremity anOnFirst, anOnSecond;
++      ExtremitiesAt(aCut->Point(1), anOnFirst, anOnSecond);
++      aCut->SetStartPoints(anOnFirst, anOnSecond);
++      isCut = true;
++    }
++  }
++  if (!(theLastOnArc1 && theLastOnArc2) && aLast > aLastNeeded + theTol && aLast < theSpine->LastParameter() - theTol)
++  {
++    const double aTo   = aLastNeeded + theKeep * (aLast - aLastNeeded);
++    int          anInd = aCut->NbPoints();
++    while (anInd > 1 && aCut->Point(anInd).Parameter() > aTo)
++    {
++      anInd--;
++    }
++    if (anInd < aCut->NbPoints() && anInd >= aMinNbPoints
++        && aCut->Point(anInd).Parameter() > aLastNeeded + theTol)
++    {
++      aCut->Remove(anInd + 1, aCut->NbPoints());
++      BRepBlend_Extremity anOnFirst, anOnSecond;
++      ExtremitiesAt(aCut->Point(anInd), anOnFirst, anOnSecond);
++      aCut->SetEndPoints(anOnFirst, anOnSecond);
++      isCut = true;
++    }
++  }
++  return isCut ? aCut : occ::handle<BRepBlend_Line>();
++}
++
+ //=======================================================================
+ // function : CompleteData
+ // purpose  : Calculates curves and CommonPoints from the data
+@@ -523,21 +625,50 @@ bool ChFi3d_Builder::CompleteData(occ::handle<ChFiDS_SurfData>&         Data,
+                                   const bool                            Gd2,
+                                   const bool                            Gf1,
+                                   const bool                            Gf2,
+-                                  const bool                            Reversed)
++                                  const bool                            Reversed,
++                                  const occ::handle<ChFiDS_Spine>&      Spine)
+ {
+-  occ::handle<BRepBlend_AppFunc> TheFunc = new (BRepBlend_AppFunc)(lin, Func, tolapp3d, 1.e-5);
+-
+-  int                  Degmax = 20, Segmax = 5000;
+-  BRepBlend_AppSurface approx(TheFunc,
+-                              lin->Point(1).Parameter(),
+-                              lin->Point(lin->NbPoints()).Parameter(),
+-                              tolapp3d,
+-                              1.e-5,       // tolapp2d, tolerance max
+-                              tolappangle, // Contact G1
+-                              myConti,
+-                              Degmax,
+-                              Segmax);
+-  if (!approx.IsDone())
++  const int  Degmax = 20, Segmax = 5000;
++  const auto aFit   = [&](occ::handle<BRepBlend_Line>& theLine) {
++    occ::handle<BRepBlend_AppFunc> TheFunc =
++      new (BRepBlend_AppFunc)(theLine, Func, tolapp3d, 1.e-5);
++    return std::make_unique<BRepBlend_AppSurface>(TheFunc,
++                                                  theLine->Point(1).Parameter(),
++                                                  theLine->Point(theLine->NbPoints()).Parameter(),
++                                                  tolapp3d,
++                                                  1.e-5,       // tolapp2d, tolerance max
++                                                  tolappangle, // Contact G1
++                                                  myConti,
++                                                  Degmax,
++                                                  Segmax);
++  };
++  const auto isWithinTol = [this](const BRepBlend_AppSurface& theApprox) {
++    return theApprox.IsDone() && theApprox.MaxErrorOnSurf() <= tolapp3d;
++  };
++
++  std::unique_ptr<BRepBlend_AppSurface> approx = aFit(lin);
++  // A fit that misses its tolerance is done all the same when it runs out of
++  // cuts. One tried on a line that ends on a fold is tried again short of it.
++  for (const double aKeep : {0.75, 0.5})
++  {
++    if (isWithinTol(*approx))
++    {
++      break;
++    }
++    occ::handle<BRepBlend_Line> aCut =
++      CutFromFold(lin, Spine, Data, Gd1, Gd2, Gf1, Gf2, tolesp, aKeep);
++    if (aCut.IsNull())
++    {
++      continue;
++    }
++    std::unique_ptr<BRepBlend_AppSurface> anApprox = aFit(aCut);
++    if (isWithinTol(*anApprox))
++    {
++      approx = std::move(anApprox);
++      lin    = aCut;
++    }
++  }
++  if (!approx->IsDone())
+   {
+ #ifdef OCCT_DEBUG
+     std::cout << "Approximation non faite !!!" << std::endl;
+@@ -545,9 +676,9 @@ bool ChFi3d_Builder::CompleteData(occ::handle<ChFiDS_SurfData>&         Data,
+     return false;
+   }
+ #ifdef OCCT_DEBUG
+-  approx.Dump(std::cout);
++  approx->Dump(std::cout);
+ #endif
+-  return StoreData(Data, approx, lin, S1, S2, Or1, Gd1, Gd2, Gf1, Gf2, Reversed);
++  return StoreData(Data, *approx, lin, S1, S2, Or1, Gd1, Gd2, Gf1, Gf2, Reversed);
+ }
+ 
+ //=======================================================================
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_ChBuilder.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_ChBuilder.cxx
+@@ -1711,7 +1711,7 @@ bool ChFi3d_ChBuilder::PerformSurf(NCollection_Sequence<occ::handle<ChFiDS_SurfD
+     {
+       return false; // ratrappage possible PMN 14/05/1998
+     }
+-    done = CompleteData(Data, *pFunc, lin, S1, S2, Or, gd1, gd2, gf1, gf2);
++    done = CompleteData(Data, *pFunc, lin, S1, S2, Or, gd1, gd2, gf1, gf2, false, Spine);
+     if (!done)
+     {
+       throw Standard_Failure("PerformSurf : Fail of approximation!");
+@@ -1790,7 +1790,7 @@ bool ChFi3d_ChBuilder::PerformSurf(NCollection_Sequence<occ::handle<ChFiDS_SurfD
+     {
+       return false; // ratrappage possible PMN 14/05/1998
+     }
+-    done = CompleteData(Data, *pFunc, lin, S1, S2, Or, gd1, gd2, gf1, gf2);
++    done = CompleteData(Data, *pFunc, lin, S1, S2, Or, gd1, gd2, gf1, gf2, false, Spine);
+     if (!done)
+     {
+       throw Standard_Failure("PerformSurf : Fail of approximation!");
+@@ -1841,7 +1841,7 @@ bool ChFi3d_ChBuilder::PerformSurf(NCollection_Sequence<occ::handle<ChFiDS_SurfD
+     {
+       return false; // ratrappage possible PMN 14/05/1998
+     }
+-    done = CompleteData(Data, Func, lin, S1, S2, Or, gd1, gd2, gf1, gf2);
++    done = CompleteData(Data, Func, lin, S1, S2, Or, gd1, gd2, gf1, gf2, false, Spine);
+     if (!done)
+     {
+       throw Standard_Failure("PerformSurf : Fail of approximation!");
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx
+@@ -1675,7 +1675,7 @@ bool ChFi3d_FilBuilder::PerformSurf(NCollection_Sequence<occ::handle<ChFiDS_Surf
+     ChFi3d_InitChron(ch); // init  perf  CompleteData
+ #endif
+ 
+-    done = CompleteData(Data, Func, lin, S1, S2, Or, gd1, gd2, gf1, gf2);
++    done = CompleteData(Data, Func, lin, S1, S2, Or, gd1, gd2, gf1, gf2, false, Spine);
+ 
+ #ifdef OCCT_DEBUG
+     ChFi3d_ResultChron(ch, t_completedata); // result perf CompleteData
+@@ -1742,7 +1742,7 @@ bool ChFi3d_FilBuilder::PerformSurf(NCollection_Sequence<occ::handle<ChFiDS_Surf
+     ChFi3d_InitChron(ch); // init perf CompleteData
+ #endif
+ 
+-    done = CompleteData(Data, Func, lin, S1, S2, Or, gd1, gd2, gf1, gf2);
++    done = CompleteData(Data, Func, lin, S1, S2, Or, gd1, gd2, gf1, gf2, false, Spine);
+ 
+ #ifdef OCCT_DEBUG
+     ChFi3d_ResultChron(ch, t_completedata); // result perf CompleteData

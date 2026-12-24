@@ -1,7 +1,7 @@
 {
   "name": "a-slit-where-the-shaft-goes",
   "script": "eval/scripts/a-slit-where-the-shaft-goes.js",
-  "why": "A knob for a 6 mm D-shaft whose bore is the sliver outside the flat: 0.5 mm wide, 3.317 mm long. Its checks (size, one body, watertight) and the print check all pass, as they did when a model shipped it (docs/PERCEPTION.md §45), so the verdict they give is held here beside the line that says what they did not read: `openings`, with the slit's two widths measured on the solid. 3.317 is the chord 0.5 mm in from a Ø6 circle's edge, 2·√(3² − 2.5²). If the slit stops being named, a wrong hole passes in silence again.",
+  "why": "A knob for a 6 mm D-shaft whose bore is the sliver outside the flat: 0.5 mm wide, 3.317 mm long. Its checks (size, one body, watertight) and the print check all pass, as they did when a model shipped it (docs/PERCEPTION.md §49), so the verdict they give is held here beside the line that says what they did not read: `openings`, with the slit's two widths measured on the solid. 3.317 is the chord 0.5 mm in from a Ø6 circle's edge, 2·√(3² − 2.5²). If the slit stops being named, a wrong hole passes in silence again.",
   "brep": {
     "size": [
       39.995,

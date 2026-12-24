@@ -44,9 +44,15 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut stuck_offers = 0u64;
     let mut written_after_refusal = 0u64;
     let mut viewer = causes.clone();
+    let mut people = std::collections::BTreeMap::<String, (u64, u64)>::new();
     for day in shown {
         stuck_offers += day.stuck_offers;
         written_after_refusal += day.written_after_refusal;
+        for (tool, count) in &day.people_by_tool {
+            let (most, days) = people.entry(tool.clone()).or_default();
+            *most = (*most).max(*count);
+            *days += 1;
+        }
         let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
         println!(
             "{:<10} {:>6} {:>6} {:>8.0} {:>6} {:>7} {:>6}",
@@ -89,6 +95,12 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     println!("\noffers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
     println!("door:     {written_after_refusal} saves, edits or exports went through after a failing verdict refused one");
     println!("\ncalls:    {}", ranked(tools));
+    println!("people:   the most in one day, and the days anyone called it");
+    let mut people: Vec<_> = people.into_iter().collect();
+    people.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (tool, (most, days)) in people {
+        println!("  {tool}: {most}, {days} days");
+    }
     println!("failed:   {}", ranked(failures));
     by_tool(causes);
     println!("refused:  {}", ranked(refused));

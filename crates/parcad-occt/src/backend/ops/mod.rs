@@ -282,7 +282,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         }
         Op::BridgeHoles { child, layer, up, on } => treatments::lower_bridge_holes(doc, node, id, label, offset, child, layer, up, on)?,
         Op::TeardropHoles { child, flat, up, on } => treatments::lower_teardrop_holes(doc, node, id, label, offset, child, flat, up, on)?,
-        Op::SplitAt { child, level, over, up } => treatments::lower_split_at(doc, node, id, label, offset, child, level, over, up)?,
+        Op::SplitAt { child, level, over, up, seam } => treatments::lower_split_at(doc, node, id, label, offset, child, level, over, up, seam.as_ref())?,
         Op::Piece { child, index, of } => treatments::lower_piece(doc, node, id, label, offset, child, index, of)?,
         Op::SurfaceExtrude { curve, closed, height } => surfaces::surface_extrude(node, id, offset, curve, *closed, *height)?.with_frame(KernelAnchor::at(offset)),
         Op::SurfaceRevolve { curve, closed, degrees } => surfaces::surface_revolve(node, id, offset, curve, *closed, *degrees)?.with_frame(KernelAnchor::at(offset)),

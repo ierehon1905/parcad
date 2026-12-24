@@ -731,13 +731,24 @@ pub fn write_file(path: &str, file: &str, text: &str) -> Result<String, String> 
 
 /// Save through `save`, counted by the part's age before it (`people.rs`)
 /// where the account is a person's on a server that counts them.
+/// Every save of a project passes here, and so tells whoever waits on the part (`part_watch`).
 fn counted_save(path: &str, save: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let tenant = tenant::current();
-    let Some(person) = &tenant.person else { return save() };
+    let Some(person) = &tenant.person else {
+        save()?;
+        crate::part_watch::saved(path);
+        return Ok(());
+    };
     let life = life_of(path);
     save()?;
+    crate::part_watch::saved(path);
     person.saved(life, crate::limits::unix_now());
     Ok(())
+}
+
+/// The folder a project lives in, whichever way its path is spelled; `None` for one not there.
+pub(crate) fn root_of(path: &str) -> Option<PathBuf> {
+    Some(locate(path).ok()?.root().to_path_buf())
 }
 
 /// When a project was made and last saved; `None` for one not there yet. Made
@@ -785,6 +796,7 @@ pub fn remove_file(path: &str, file: &str) -> Result<String, String> {
     }
     std::fs::rename(&at, &target).map_err(|e| format!("moving {} to the trash: {e}", tenant::shown(&at)))?;
     crate::storage::touch(&target);
+    crate::part_watch::saved(path);
     Ok(tenant::shown(&target))
 }
 

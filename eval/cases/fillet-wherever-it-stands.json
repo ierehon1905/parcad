@@ -1,0 +1,76 @@
+{
+  "name": "fillet-wherever-it-stands",
+  "script": "eval/scripts/fillet-wherever-it-stands.js",
+  "why": "A fillet's answer must not depend on where the solid stands: a move is pushed down to the primitives, so a body moved after its fillet is filleted again there. One 18 mm silhouette with 23 edges round its top, at four places, one for each way it went wrong before vendored patches 0018 and 0019: refused with \"the kernel gave up on it\", a cylinder face whose wire does not close, and a solid running into itself at a corner. The volumes are not the kernel's: the extrusion, 393139.80, less the round's section r²(1 - π/4) swept along the outline, 1033.4956 mm long, on its centroid's own path. Each fillet took 31 s in the kernel before patch 0017. docs/GOTCHAS.md, \"A fillet built or refused by where the solid stood\".",
+  "tolerance": {
+    "size_mm": 0.01,
+    "volume_pct": 0.001,
+    "triangles_pct": 5.0
+  },
+  "brep": {
+    "size": [
+      401.553,
+      575.131,
+      18.0
+    ],
+    "volume_mm3": 1566097.253,
+    "area_mm2": 244469.879,
+    "bodies": 4,
+    "voids": 0,
+    "watertight": true,
+    "named_bodies": {
+      "asDrawn": {
+        "size": [
+          396.553,
+          125.131,
+          18.0
+        ],
+        "volume_mm3": 391151.821,
+        "faces": 48,
+        "edges": 230,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "pastAFold": {
+        "size": [
+          396.553,
+          125.131,
+          18.0
+        ],
+        "volume_mm3": 391151.821,
+        "faces": 48,
+        "edges": 230,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "onASeam": {
+        "size": [
+          396.553,
+          125.131,
+          18.0
+        ],
+        "volume_mm3": 391151.821,
+        "faces": 48,
+        "edges": 230,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "crossingItself": {
+        "size": [
+          396.553,
+          125.131,
+          18.0
+        ],
+        "volume_mm3": 392641.789,
+        "faces": 48,
+        "edges": 230,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    }
+  }
+}

@@ -132,6 +132,7 @@ fn every_graph_feature_is_stamped_and_read() {
             "frame-ref",
             "const p = box(40, 30, 10).cut(box(20, 14, 6).at(0, 0, 4).tag(\"pocket\")); return p.union(cylinder(3, 5).in(p.faces({ on: \"pocket\", facing: \"+z\" }).frame(), \"bottom\"));".to_owned(),
         ),
+        ("split-seam", "const [left, right] = box(60, 20, 6).splitAt(0, { up: \"x\", seam: \"puzzle\" }); return { left, right };".to_owned()),
         (
             "hole-sections",
             "return { plate: box(20, 20, 6).cut(box(5, 8, 10)), checks: [{ holes: { across: [5, 8] } }] };".to_owned(),

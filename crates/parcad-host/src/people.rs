@@ -129,12 +129,13 @@ impl People {
     }
 
     /// Count everyone who signed up before counting began, so a week's return
-    /// is out of all who joined and not only the ones seen since.
-    pub fn enrol_existing(self: &Arc<People>, tenants: &Path) -> Result<(), String> {
+    /// is out of all who joined and not only the ones seen since. The
+    /// operator's `service` accounts joined nothing.
+    pub fn enrol_existing(self: &Arc<People>, tenants: &Path, service: &crate::service_accounts::ServiceAccounts) -> Result<(), String> {
         let folders = std::fs::read_dir(tenants).map_err(|e| format!("reading the accounts under {}: {e}", tenants.display()))?;
         for folder in folders.filter_map(Result::ok) {
             let id = folder.file_name().to_str().and_then(|id| crate::tenant::TenantId::new(id).ok());
-            if id.is_some_and(|id| id.signed_up()) {
+            if id.is_some_and(|id| id.signed_up() && !service.includes(&id)) {
                 Person::new(self.clone(), folder.path()).enrol(None);
             }
         }
@@ -655,7 +656,7 @@ mod tests {
         }
         for _ in 0..2 {
             server.restart();
-            server.people.enrol_existing(&tenants).unwrap();
+            server.people.enrol_existing(&tenants, &Default::default()).unwrap();
         }
         assert!(!tenants.join("smoke").join(PROGRESS).exists(), "an account the operator named is no one who signed up");
         server.person("u-a", None).called(BUILD, Outcome::Answered, "claude", MON);

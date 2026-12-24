@@ -1,0 +1,66 @@
+{
+  "name": "seam-puzzle-rail",
+  "script": "eval/scripts/seam-puzzle-rail.js",
+  "why": "A cut along a named seam. The two halves are the rail's 72000 mm³ less a sliver 0.2 mm wide along the seam: 71915.314 mm³, a seam 70.6 mm long. The joint is measured on the finished halves: sliced at three heights and pulled apart every way in the plane, they catch after 0.375 mm along x. They are laid on the bed as two pieces, though they stand as close as a hinge printed in place.",
+  "brep": {
+    "size": [
+      300.0,
+      40.0,
+      6.0
+    ],
+    "volume_mm3": 71915.314,
+    "area_mm2": 28896.089,
+    "triangles": 1088,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 11985.896,
+    "stands_on_patches": 2,
+    "watertight": true,
+    "faces": 23,
+    "edges": 114,
+    "curves": 46,
+    "tangent_curves": 0,
+    "requires": [
+      "split-at",
+      "split-seam"
+    ],
+    "joints": [
+      "`left` and `right` lock: pulled apart along x they catch after 0.375 mm, and no pull in the plane of the seam frees them until the plastic gives 2.549 mm. One drops into the other along z, 0.197 mm of room between them"
+    ],
+    "named_bodies": {
+      "left": {
+        "size": [
+          164.698,
+          40.0,
+          6.0
+        ],
+        "volume_mm3": 36867.682,
+        "faces": 17,
+        "edges": 90,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "right": {
+        "size": [
+          151.528,
+          40.0,
+          6.0
+        ],
+        "volume_mm3": 35047.632,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "left/right": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    }
+  }
+}

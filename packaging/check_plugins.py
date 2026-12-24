@@ -8,7 +8,7 @@ Hard invariants (always exit 1 on failure):
     packaging/mcpb/server.json.in carry valid JSON objects.
   - Every packaging/*-plugin directory is explicitly classified.
   - Manifests tied to the workspace release match [workspace.package].version
-    in Cargo.toml, and crates/parcad-cli/Cargo.toml keeps version.workspace = true.
+    in Cargo.toml, and no crate of ours takes that version for itself.
     (packaging/chatgpt-plugin/plugin.json is intentionally decoupled: OpenAI's
     portal requires a new version per listing change.)
   - Manifest-referenced local paths (icons, logos, skills, mcpServers) exist.
@@ -164,37 +164,15 @@ def workspace_version(errors: list[str]) -> str | None:
     return None
 
 
-def check_cli_uses_workspace_version(errors: list[str]) -> None:
-    cli_toml = REPO / "crates/parcad-cli/Cargo.toml"
-    if not cli_toml.is_file():
-        errors.append("missing crates/parcad-cli/Cargo.toml")
-        return
-    try:
-        import tomllib  # Python 3.11+
-
-        data = tomllib.loads(cli_toml.read_text(encoding="utf-8"))
-        version = data.get("package", {}).get("version")
-        if not (isinstance(version, dict) and version.get("workspace") is True):
-            errors.append("crates/parcad-cli/Cargo.toml should use version.workspace = true")
-        return
-    except ImportError:
-        pass
-    except (OSError, ValueError) as exc:
-        errors.append(f"could not parse crates/parcad-cli/Cargo.toml: {exc}")
-        return
-
-    text = read_utf8(cli_toml, errors, "crates/parcad-cli/Cargo.toml")
-    if text is None:
-        return
-    in_pkg = False
-    for line in text.splitlines():
-        code = line.split("#", 1)[0].strip()
-        if code.startswith("[") and code.endswith("]"):
-            in_pkg = code[1:-1].strip() == "package"
-            continue
-        if in_pkg and re.match(r"^version\.workspace\s*=\s*true$", code):
-            return
-    errors.append("crates/parcad-cli/Cargo.toml should use version.workspace = true")
+def check_crates_keep_one_version(errors: list[str]) -> None:
+    for manifest in [*sorted((REPO / "crates").glob("*/Cargo.toml")), REPO / "app/src-tauri/Cargo.toml"]:
+        where = manifest.relative_to(REPO)
+        text = read_utf8(manifest, errors, str(where))
+        if text is not None and not re.search(r'^version = "0\.0\.0"$', text, re.M):
+            errors.append(
+                f'{where} should have version = "0.0.0": with the release\'s version every bump compiles it '
+                "from nothing. The release is parcad_core::envelope::HOST_VERSION"
+            )
 
 
 def sha256(path: pathlib.Path) -> str:
@@ -407,7 +385,7 @@ def main() -> int:
     warnings: list[str] = []
 
     expected = workspace_version(errors)
-    check_cli_uses_workspace_version(errors)
+    check_crates_keep_one_version(errors)
     check_plugin_dirs_classified(errors)
     check_manifests(expected, errors)
     check_icons(errors)
