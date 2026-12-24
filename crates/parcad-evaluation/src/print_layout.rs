@@ -6,8 +6,9 @@
 //! do (docs/NEXT.md), so nothing here packs tightly or claims to; what is ours
 //! is the piece, its way up and its size against the bed.
 
-use parcad_core::measure::{self, Bed, BedFit};
 use parcad_core::graph::{Doc, V3};
+use parcad_core::measure::{self, BedFit};
+use parcad_core::printers::{usual_bed, Bed};
 use serde::Serialize;
 
 use crate::{round_mm, BodyFit, BodyReport};
@@ -30,7 +31,7 @@ pub struct PrintLayout {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LaidBed {
-    pub name: &'static str,
+    pub name: String,
     pub x: f64,
     pub y: f64,
     pub z: f64,
@@ -96,7 +97,7 @@ impl Piece {
 
     /// Planes across its longest overrun that leave pieces the bed takes along
     /// it. A cut only ever makes a piece smaller, so the sizes hold unbuilt.
-    fn cut_for(&self, bed: &'static Bed) -> Option<String> {
+    fn cut_for(&self, bed: &Bed) -> Option<String> {
         if self.bodies.len() > 1 {
             return None;
         }
@@ -260,7 +261,7 @@ impl PrintLayout {
 }
 
 /// Whether every piece goes on `bed`, each by itself, and which is the first that does not.
-pub fn fit(pieces: &[Piece], bed: &'static Bed) -> BedFit {
+pub fn fit(pieces: &[Piece], bed: &Bed) -> BedFit {
     let each: Vec<(&Piece, BedFit)> = pieces.iter().map(|piece| (piece, measure::fits_bed(piece.size(), bed))).collect();
     if let [(piece, only)] = each.as_slice() {
         let turned_over = piece.turn != AS_DRAWN && only.lying == Some("as drawn");
@@ -271,7 +272,7 @@ pub fn fit(pieces: &[Piece], bed: &'static Bed) -> BedFit {
     const NAMED: usize = 3;
     let more = over.len().saturating_sub(NAMED);
     BedFit {
-        bed: bed.name,
+        bed: bed.name.clone(),
         fits: over.is_empty(),
         lying: over.is_empty().then_some("each piece by itself"),
         over_by: (!over.is_empty())
@@ -279,13 +280,13 @@ pub fn fit(pieces: &[Piece], bed: &'static Bed) -> BedFit {
     }
 }
 
-/// Stand `pieces` on the printer the brief names, or on the usual bed.
-pub fn lay(pieces: Vec<Piece>, printer: Option<&str>) -> Option<PrintLayout> {
+/// Stand `pieces` on the bed the brief gives, or on the usual one.
+pub fn lay(pieces: Vec<Piece>, stated: Option<Bed>) -> Option<PrintLayout> {
     if pieces.is_empty() {
         return None;
     }
-    let named = printer.and_then(measure::bed_of);
-    let bed = named.unwrap_or_else(measure::usual_bed);
+    let is_stated = stated.is_some();
+    let bed = &stated.unwrap_or_else(usual_bed);
     let laid = |piece: &Piece, pose| {
         let size = piece.size();
         LaidPiece {
@@ -298,7 +299,7 @@ pub fn lay(pieces: Vec<Piece>, printer: Option<&str>) -> Option<PrintLayout> {
             over_by: measure::fits_bed(size, bed).over_by,
         }
     };
-    let bed_out = LaidBed { name: bed.name, x: bed.x, y: bed.y, z: bed.z, stated: named.is_some() };
+    let bed_out = LaidBed { name: bed.name.clone(), x: bed.x, y: bed.y, z: bed.z, stated: is_stated };
 
     if let Some(middle) = lying_already(&pieces, bed) {
         let pieces = pieces.iter().map(|piece| laid(piece, piece.moved([0.0; 3]))).collect();
@@ -378,7 +379,7 @@ impl Plate {
 
 /// The middle of the bed under a part drawn as it prints: one piece, or pieces
 /// side by side on one plane that go on the bed together. Nothing moves then.
-fn lying_already(pieces: &[Piece], bed: &'static Bed) -> Option<[f64; 3]> {
+fn lying_already(pieces: &[Piece], bed: &Bed) -> Option<[f64; 3]> {
     let needs_a_turn = |piece: &Piece| piece.turn != AS_DRAWN || measure::fits_bed(piece.size(), bed).lying == Some("turned 90°");
     if pieces.iter().any(needs_a_turn) {
         return None;
@@ -415,6 +416,10 @@ mod tests {
         Piece::new(name.into(), vec![name.into()], up, corners(min, max))
     }
     const UP: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 };
+
+    fn printer(name: &str) -> Option<Bed> {
+        parcad_core::printers::Printer::Named(name.into()).bed()
+    }
 
     fn through(pose: &[f64; 16], v: [f64; 3]) -> [f64; 3] {
         std::array::from_fn(|r| pose[r * 4] * v[0] + pose[r * 4 + 1] * v[1] + pose[r * 4 + 2] * v[2] + pose[r * 4 + 3])
@@ -472,9 +477,9 @@ mod tests {
         let apart = lay(vec![piece("a", UP, [0.0, 0.0, 0.0], [20.0, 20.0, 5.0]), piece("b", UP, [30.0, 0.0, 0.0], [50.0, 20.0, 9.0])], None).unwrap();
         assert!(apart.pieces.iter().all(|p| p.pose == piece("", UP, [0.0; 3], [1.0; 3]).moved([0.0; 3])));
         assert_eq!(apart.beds, [[25.0, 10.0, 0.0]]);
-        let plate = lay(vec![piece("plate", UP, [0.0; 3], [300.0, 340.0, 5.0])], Some("H2D")).unwrap();
-        let (min, max) = stands(&plate.pieces[0], [0.0; 3], [300.0, 340.0, 5.0]);
-        assert!((max[0] - min[0] - 340.0).abs() < 1e-9 && (max[1] - min[1] - 300.0).abs() < 1e-9, "turned to lie on a bed deeper than wide");
+        let plate = lay(vec![piece("plate", UP, [0.0; 3], [300.0, 324.0, 5.0])], printer("H2D")).unwrap();
+        let (min, max) = stands(&plate.pieces[0], [0.0; 3], [300.0, 324.0, 5.0]);
+        assert!((max[0] - min[0] - 324.0).abs() < 1e-9 && (max[1] - min[1] - 300.0).abs() < 1e-9, "turned to lie on a bed deeper than wide");
         let centred = lay(vec![piece("part", UP, [-5.0; 3], [5.0; 3])], None).unwrap();
         assert_eq!(centred.beds, [[0.0, 0.0, -5.0]]);
     }
@@ -482,19 +487,19 @@ mod tests {
     #[test]
     fn each_piece_is_judged_by_itself() {
         let bar = |name: &str, from: f64, to: f64| piece(name, UP, [from, 0.0, 0.0], [to, 40.0, 20.0]);
-        let usual = measure::usual_bed();
+        let usual = &usual_bed();
         assert!(fit(&[bar("left", 0.0, 200.0), bar("right", 200.0, 400.0)], usual).fits);
         let over = fit(&[bar("left", 0.0, 200.0), bar("right", 200.0, 468.0)], usual);
         assert_eq!((over.fits, over.over_by.as_deref()), (false, Some("`right` 268.0 mm long against 256")));
 
         // Two that do not go on one bed together get a bed each, and the one too big is marked.
-        let laid = lay(vec![bar("left", 0.0, 200.0), bar("right", 200.0, 468.0)], Some("Bambu P1S")).unwrap();
+        let laid = lay(vec![bar("left", 0.0, 200.0), bar("right", 200.0, 468.0)], printer("Bambu P1S")).unwrap();
         assert_eq!((laid.beds.len(), laid.bed.stated), (2, true));
         assert_eq!(laid.pieces[1].cut.as_deref(), Some("cut it into 2 of 134 mm that lock: shape.splitAt(334, { up: \"x\", seam: \"puzzle\" })"));
         // Two halves of 240 mm fit a 256 mm bed; with a knob on one of them they do not.
-        let long = lay(vec![piece("long", UP, [0.0; 3], [480.0, 80.0, 20.0])], Some("Bambu P1S")).unwrap();
+        let long = lay(vec![piece("long", UP, [0.0; 3], [480.0, 80.0, 20.0])], printer("Bambu P1S")).unwrap();
         assert_eq!(long.pieces[0].cut.as_deref(), Some("cut it into 3 of 160 mm that lock: shape.splitAt(160, { up: \"x\", seam: \"puzzle\" }), then the side over it at 320"));
-        let rod = lay(vec![piece("rod", UP, [0.0; 3], [300.0, 8.0, 8.0])], Some("Bambu P1S")).unwrap();
+        let rod = lay(vec![piece("rod", UP, [0.0; 3], [300.0, 8.0, 8.0])], printer("Bambu P1S")).unwrap();
         assert_eq!(rod.pieces[0].cut.as_deref(), Some("cut it into 2 of 150 mm: shape.splitAt(150, { up: \"x\" })"), "no room for a knob");
         let mast = lay(vec![piece("mast", V3::new(0.0, -1.0, 0.0), [0.0; 3], [10.0, 600.0, 10.0])], None).unwrap();
         assert_eq!(mast.pieces[0].cut.as_deref(), Some("cut it into 3 of 200 mm: shape.splitAt(-400, { up: \"-y\" }), then the side over it at -200"));
@@ -504,10 +509,10 @@ mod tests {
     #[test]
     fn a_full_bed_starts_another() {
         let many: Vec<Piece> = (0..10).map(|i| piece(&format!("p{i}"), V3::new(0.0, 0.0, -1.0), [0.0; 3], [100.0, 100.0, 10.0])).collect();
-        let laid = lay(many, Some("A1 mini")).unwrap();
+        let laid = lay(many, printer("A1 mini")).unwrap();
         assert_eq!((laid.bed.x, laid.beds.len()), (180.0, 10));
         let small: Vec<Piece> = (0..10).map(|i| piece(&format!("p{i}"), V3::new(0.0, 0.0, -1.0), [0.0; 3], [50.0, 50.0, 10.0])).collect();
-        let laid = lay(small, Some("A1 mini")).unwrap();
+        let laid = lay(small, printer("A1 mini")).unwrap();
         assert_eq!(laid.beds.len(), 2);
         let on_first: Vec<_> = laid.pieces[..9].iter().map(|p| stands(p, [0.0; 3], [50.0, 50.0, 10.0])).collect();
         assert!(on_first.iter().all(|(min, max)| min[0] >= -90.0 && max[0] <= 90.0 && min[1] >= -90.0 && max[1] <= 90.0), "{on_first:?}");

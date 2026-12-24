@@ -12,18 +12,18 @@ import { describeArgument } from "./selections";
  * fails for a reason of its own.
  */
 /**
- * What this part is for: the requirement every build is judged against. It
- * never refuses a save.
+ * What every build is judged against; it never refuses a save. All of it is
+ * the user's word, never written to clear a flag.
  *
- * - `envelope` is `[x, y, z]` in mm, in the best of six orientations.
- * - `budgetCm3` is plastic in cm³; `printer` theirs, as "Bambu A1".
- * - `overhangFromBedDeg`: the angle from the bed they print without
- *   support, else 45; `supports: true`: they print with supports.
- * - `asymmetric`: why unmirrored holes are meant.
+ * - `envelope` is `[x, y, z]` in mm, any way round; `budgetCm3` plastic.
+ * - `printer`: theirs, "Bambu A1", or `{ name, bed: [x, y, z] }`.
+ * - `jointGapMm`: room two pieces need on a test print; else 0.2.
+ * - `overhangFromBedDeg`: the angle they print without support, else 45;
+ *   `supports: true`: they use supports.
+ * - `asymmetric`: why holes are unmirrored.
  * - `material`: a name, or `{ name, strainAtYieldPct | strainAtBreakPct,
- *   source }` for press fits; `fitsTestPrinted: true` settles them.
+ *   source }`; `fitsTestPrinted: true` settles press fits.
  * - `holeFits`, `holesPrintSmallerByMm`, `drawHolesLarger`: see `holeDiameter`.
- * - All are the user's word, never written to clear a flag.
  *
  * @example
  *     brief({ envelope: [95, 70, 16], budgetCm3: 12, holds: ["3 × 2€"] });
@@ -79,10 +79,13 @@ export function brief(declared: Brief): void {
   if (declared.asymmetric !== undefined && !(typeof declared.asymmetric === "string" && declared.asymmetric.trim() !== "")) {
     throw new Error(`brief() asymmetric is the user's reason an unmirrored pair is meant, in words; got ${describeArgument(declared.asymmetric)}`);
   }
-  for (const key of ["gesture", "printer"] as const) {
-    if (declared[key] !== undefined && typeof declared[key] !== "string") {
-      throw new Error(`brief() ${key} is a string; got ${describeArgument(declared[key])}`);
-    }
+  if (declared.gesture !== undefined && typeof declared.gesture !== "string") {
+    throw new Error(`brief() gesture is a string; got ${describeArgument(declared.gesture)}`);
+  }
+  checkPrinter(declared.printer);
+  const jointGap = declared.jointGapMm;
+  if (jointGap !== undefined && !(typeof jointGap === "number" && jointGap >= 0 && jointGap <= MOST_JOINT_GAP_MM)) {
+    throw new Error(`brief() jointGapMm is the room the user's test print showed two pieces need between them, in mm, 0 to ${MOST_JOINT_GAP_MM}; got ${describeArgument(jointGap)}`);
   }
   checkMaterial(declared.material);
   const holes = declared.holesPrintSmallerByMm;
@@ -104,12 +107,13 @@ export function brief(declared: Brief): void {
       `brief() was given nothing to judge the part against; its keys are ${list(BRIEF_KEYS)}, and envelope is the one that catches "that's too big"`,
     );
   }
-  // What the hole helpers read is spent in the script: the graph carries the
-  // diameters it came to, and stays one any host reads.
-  const { holeFits: _fits, drawHolesLarger: _larger, ...judged } = declared;
+  // What the hole helpers and the joints read is spent in the script: the graph
+  // carries the sizes it came to, and stays one any host reads.
+  const { holeFits: _fits, drawHolesLarger: _larger, jointGapMm: _gap, ...judged } = declared;
   runState.declaredBrief = Object.keys(judged).length ? judged : undefined;
   const calibration = holeCalibrationOf(declared);
   const frame = runState.importing[runState.importing.length - 1];
+  (frame ?? runState).jointGapMm = jointGap;
   if (frame) frame.holes = calibration;
   else runState.briefHoles = calibration;
   checkHolesSizedBy(calibration, frame);
@@ -187,6 +191,27 @@ function holeFitCannotWork(thread: string, kind: HoleKind, d: number): string | 
       return d <= entry.head ? `an ${size} socket head is Ø${entry.head} (ISO 4762), so it would not go in` : undefined;
     case "countersink":
       return d <= screw ? `an ${size} screw is Ø${screw}, so the countersink would be narrower than its shank` : undefined;
+  }
+}
+
+/** What a `printer` takes; `PRINTER_RULE` in `parcad-core`'s printers.rs says the same. */
+const PRINTER_RULE =
+  'its name, "Bambu P1S", or its own size, { name: "Voron 2.4", bed: [300, 300, 280] }, bed the largest [x, y, z] it prints in mm';
+
+/** Past this two pieces rattle, and a number is likelier the hole's than the joint's. */
+const MOST_JOINT_GAP_MM = 1;
+
+function checkPrinter(printer: unknown): void {
+  if (printer === undefined || (typeof printer === "string" && printer.trim())) return;
+  if (!isObject(printer)) throw new Error(`brief() printer is ${PRINTER_RULE}; got ${describeArgument(printer)}`);
+  const named = unknownKeys(printer, ["name", "bed"], (key, value) => (["size", "volume", "buildvolume", "area"].includes(normalize(key)) ? spelled("bed", value) : undefined));
+  if (named) throw new Error(`brief() printer ${named}. It is ${PRINTER_RULE}.`);
+  if (printer.name !== undefined && !(typeof printer.name === "string" && printer.name.trim())) {
+    throw new Error(`brief() printer's name is a string; got ${describeArgument(printer.name)}`);
+  }
+  const bed = printer.bed;
+  if (!Array.isArray(bed) || bed.length !== 3 || !bed.every((side) => typeof side === "number" && side > 0 && Number.isFinite(side))) {
+    throw new Error(`brief() printer is ${PRINTER_RULE}, each side above zero; got bed ${describeArgument(bed)}`);
   }
 }
 
@@ -270,8 +295,17 @@ export interface Brief {
   holds?: string[];
   /** How it is handled — "one hand, thumb only". Prose. */
   gesture?: string;
-  /** The machine it is for, as the user says it: "Bambu P1S", "A1 mini". Each piece is held to its bed. */
-  printer?: string;
+  /**
+   * The machine it is for: a common one by name, "Bambu P1S", or any other by
+   * the largest `[x, y, z]` it prints. Each piece is held to that bed.
+   */
+  printer?: string | { name?: string; bed: [number, number, number] };
+  /**
+   * Room two printed pieces need between them to go together on the user's
+   * printer, mm, from a test print. Every joint that is given no `gap` of its
+   * own is cut with it; 0.2 without it.
+   */
+  jointGapMm?: number;
   /**
    * The filament it is for: a name, or the name with one strain its
    * datasheet states and that datasheet's URL as `source`.
@@ -322,6 +356,7 @@ const BRIEF_KEYS = [
   "holds",
   "gesture",
   "printer",
+  "jointGapMm",
   "material",
   "overhangFromBedDeg",
   "supports",
@@ -374,6 +409,13 @@ const BRIEF_SYNONYMS: Record<string, string> = {
   asymmetrical: "asymmetric",
   unmirrored: "asymmetric",
   notmirrored: "asymmetric",
+  bed: "printer",
+  bedsize: "printer",
+  buildvolume: "printer",
+  jointgap: "jointGapMm",
+  seamgap: "jointGapMm",
+  gap: "jointGapMm",
+  clearance: "jointGapMm",
   holeshrink: "holesPrintSmallerByMm",
   holeundersize: "holesPrintSmallerByMm",
   holesundersize: "holesPrintSmallerByMm",
@@ -445,6 +487,7 @@ export function __parcadTakeNotes(): { values: { label: string; value: number | 
   // Called once before every run to discard what a run that threw left
   // behind; the brief is the other such leaving, and `build` consumes it.
   runState.declaredBrief = undefined;
+  runState.jointGapMm = undefined;
   runState.importing = [];
   runState.importCallStack = undefined;
   runState.topLevelDeclared = false;

@@ -59,6 +59,10 @@ fn every_graph_feature_is_stamped_and_read() {
             "brief({ envelope: [95, 70, 16], budgetCm3: 12 });\nreturn box(10, 10, 10);".to_owned(),
         ),
         (
+            "printer-bed",
+            "brief({ printer: { name: \"Voron 2.4\", bed: [300, 300, 280] } });\nreturn box(10, 10, 10);".to_owned(),
+        ),
+        (
             "query-not",
             "return box(10, 10, 10).fillet(1, { dihedral: \"convex\", not: { parallel: \"z\" } });".to_owned(),
         ),

@@ -1,9 +1,21 @@
 import { checkSection, type SectionEntry } from "./section";
 import { describeArgument } from "./selections";
+import { runState } from "./state";
 import { type SplitOptions } from "./types";
 
-/** What two printed halves push together with by hand, mm. */
-const SEAM_GAP_MM = 0.2;
+/** What two printed pieces push together with by hand, mm, when no brief says. */
+const JOINT_GAP_MM = 0.2;
+
+/**
+ * The room between two pieces of a joint, asked for as the graph is built, so
+ * a brief may come after the joint it sizes. An importer's word wins over an
+ * imported part's: one printer prints them both.
+ */
+export function jointGap(own: number | undefined): () => number {
+  if (own !== undefined) return () => own;
+  const frames = [...runState.importing];
+  return () => runState.jointGapMm ?? frames.find((frame) => frame.jointGapMm !== undefined)?.jointGapMm ?? JOINT_GAP_MM;
+}
 
 /** A line drawn once for a face `face` mm across, which the kernel scales and repeats over the one it measures (`Sized` in `seam.rs`). */
 interface ReadySeam {
@@ -37,7 +49,7 @@ const readySeam = (name: string): ReadySeam | undefined => (Object.hasOwn(READY_
 const NAMES = Object.keys(READY_SEAMS).map((name) => `"${name}"`).join(", ");
 
 /** The seam `splitAt` cuts along, as the graph carries it; `printUp` is the way the shape prints. */
-export function seamOf(printUp: readonly [number, number, number] | undefined, options: SplitOptions): Record<string, unknown> | undefined {
+export function seamOf(printUp: readonly [number, number, number] | undefined, options: SplitOptions): (() => Record<string, unknown>) | undefined {
   const stray = Object.keys(options).find((key) => !["up", "seam", "gap"].includes(key));
   if (stray !== undefined) throw new Error(`splitAt has no option "${stray}"; it takes up, seam and gap: .splitAt(0, { up: "x", seam: "puzzle" })`);
   const { seam, gap } = options;
@@ -55,10 +67,10 @@ export function seamOf(printUp: readonly [number, number, number] | undefined, o
     throw new Error(`splitAt: seam is ${example}; got ${describeArgument(seam)}`);
   }
   const asDrawn = printUp === undefined || (printUp[0] === 0 && printUp[1] === 0 && printUp[2] === 1);
-  return {
+  const drawn = {
     line: checkSection(line, "splitAt's seam", example, true),
     ...(ready && { sized: ready.sized }),
-    gap: gap ?? SEAM_GAP_MM,
-    ...(!asDrawn && { depth: { x: printUp[0], y: printUp[1], z: printUp[2] } }),
   };
+  const room = jointGap(gap);
+  return () => ({ ...drawn, gap: room(), ...(!asDrawn && { depth: { x: printUp[0], y: printUp[1], z: printUp[2] } }) });
 }

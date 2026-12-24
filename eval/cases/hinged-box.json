@@ -150,7 +150,7 @@
       ]
     },
     "brief": {
-      "verdict": "meets"
+      "verdict": "unjudged: the size of the generic FDM's bed is not known here, so nothing says the part fits it"
     },
     "overhang": {
       "base": {

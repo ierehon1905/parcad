@@ -32,7 +32,7 @@ impl PrintFinding {
             Some(cut) => format!("{cut}, and return each side as a body with a joint you draw between them"),
             None => "make it smaller, or cut it into bodies that fit".to_owned(),
         };
-        let ask = if bed.stated { "" } else { "; ask which printer it is for, and brief({ printer }) judges it on that one" };
+        let ask = if bed.stated { "" } else { "; ask which printer it is for: brief({ printer }) judges it on that one, by name or as { bed: [x, y, z] }" };
         Some(Self {
             kind: "bed",
             what: format!("`{}` does not go on {whose}: {over}", piece.name),
@@ -61,7 +61,7 @@ mod tests {
         use crate::print_layout::{LaidBed, LaidPiece, PrintLayout};
         let mut long = snapshot();
         long.print_layout = Some(PrintLayout {
-            bed: LaidBed { name: "Bambu A1 mini", x: 180.0, y: 180.0, z: 180.0, stated: true },
+            bed: LaidBed { name: "Bambu A1 mini".into(), x: 180.0, y: 180.0, z: 180.0, stated: true },
             beds: vec![[0.0; 3]],
             pieces: vec![LaidPiece {
                 name: "rail".into(),

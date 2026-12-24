@@ -115,6 +115,13 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     doc: (doc) => (doc.checks ?? []).some((c) => c.holes !== undefined || c.feature !== undefined || c.size?.is !== undefined),
   },
   {
+    feature: "printer-bed",
+    after: "0.0.77",
+    what: "a printer given by its own size (brief({ printer: { bed: [300, 300, 280] } }))",
+    uses: () => false,
+    doc: (doc) => typeof doc.brief?.printer === "object",
+  },
+  {
     feature: "motion-checks",
     after: "0.0.13",
     what: "checks over a motion (turns, slides)",

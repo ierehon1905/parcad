@@ -118,7 +118,7 @@ export interface EvaluationSnapshot {
     /** Every `moves` and `pushes` check, swept over the whole mechanism: where it is worst. */
     mechanism?: MechanismReport[];
   };
-  /** What the part is for, judged on every build; the verdict is `meets`,
+  /** What the part is for, judged on every build; the verdict is `meets`, `unjudged`,
    *  `over: ...`, or the one line that says there is no brief to judge it by. */
   brief?: {
     verdict: string;

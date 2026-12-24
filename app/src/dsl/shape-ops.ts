@@ -543,7 +543,7 @@ function shape_splitAt(self: Shape, height: number, options: SplitOptions = {}):
           level: height,
           ...(over && { over }),
           ...(!asDrawn && { up: { x: up[0], y: up[1], z: up[2] } }),
-          ...(seam && { seam }),
+          ...(seam && { seam: seam() }),
         }),
         [self],
       );

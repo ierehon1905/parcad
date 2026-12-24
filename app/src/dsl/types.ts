@@ -93,7 +93,7 @@ export interface SplitOptions {
    * an open line of `[out, across]` entries.
    */
   seam?: ReadySeamName | SectionEntry[];
-  /** Room left between the halves all along the seam, mm; 0.2 unless given. */
+  /** Room left between the halves all along the seam, mm; the brief's `jointGapMm` unless given, else 0.2. */
   gap?: number;
 }
 

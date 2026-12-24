@@ -63,6 +63,8 @@ interface ImportFrame {
   holes?: HoleCalibration;
   /** The same, from a first run of this import that stopped at it. */
   seededHoles?: HoleCalibration;
+  /** The room its brief says two pieces of a joint need, mm. */
+  jointGapMm?: number;
 }
 
 const MAX_IMPORT_DEPTH = 16;

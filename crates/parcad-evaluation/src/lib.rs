@@ -196,8 +196,8 @@ pub fn three_mf(
     let bodies = parcad_occt::body_meshes(s);
     let (reports, fits) = body_reports(s);
     let whole = ([report.bounds.min.x, report.bounds.min.y, report.bounds.min.z], [report.bounds.max.x, report.bounds.max.y, report.bounds.max.z]);
-    let printer = doc.brief.as_ref().and_then(|brief| brief.printer.as_deref());
-    let layout = print_layout::lay(print_layout::pieces(doc, s, whole, &reports, &fits), printer);
+    let bed = doc.brief.as_ref().and_then(|brief| brief.bed());
+    let layout = print_layout::lay(print_layout::pieces(doc, s, whole, &reports, &fits), bed);
     let mut objects = file_objects(doc, name, &tess, &bodies);
     for object in &mut objects {
         object.pose = layout.as_ref().and_then(|layout| layout.pose_of(object.parts[0].name));
@@ -1041,7 +1041,7 @@ pub struct PrintsOn {
 impl From<parcad_core::measure::BedFit> for PrintsOn {
     fn from(fit: parcad_core::measure::BedFit) -> Self {
         Self {
-            bed: fit.bed.to_string(),
+            bed: fit.bed,
             fits: fit.fits,
             lying: fit.lying.map(str::to_string),
             over_by: fit.over_by,
@@ -1318,6 +1318,7 @@ pub fn describe(
         [report.bounds.min.x, report.bounds.min.y, report.bounds.min.z],
         [report.bounds.max.x, report.bounds.max.y, report.bounds.max.z],
     );
+    let bed = doc.brief.as_ref().and_then(|brief| brief.bed());
     let pieces = if kind == "solid" { print_layout::pieces(doc, s, whole, &named_bodies, &between_bodies) } else { Vec::new() };
     let solids: Vec<&BodyReport> = named_bodies.iter().filter(|b| b.kind == "solid" && !b.reference).collect();
     let (volume, watertight, non_manifold, centroid) = match kind {
@@ -1418,11 +1419,12 @@ pub fn describe(
         between_bodies,
         mechanism: doc.mechanism.as_ref().and_then(|m| m.resolve().ok()).map(|linkage| checks::MechanismPath::from(&linkage)),
         stands_on: if kind == "solid" { report.stands_on.as_ref().map(StandsOn::from) } else { None },
-        prints_on: match pieces.is_empty() {
-            true => Vec::new(),
-            false => parcad_core::measure::BEDS.iter().map(|bed| print_layout::fit(&pieces, bed).into()).collect(),
+        prints_on: match (pieces.is_empty(), &bed) {
+            (true, _) => Vec::new(),
+            (false, Some(bed)) => vec![print_layout::fit(&pieces, bed).into()],
+            (false, None) => parcad_core::printers::usual_beds().iter().map(|bed| print_layout::fit(&pieces, bed).into()).collect(),
         },
-        print_layout: print_layout::lay(pieces, doc.brief.as_ref().and_then(|brief| brief.printer.as_deref())),
+        print_layout: print_layout::lay(pieces, bed),
         tags: report.tags.clone(),
         tag_extents: extents,
         unlocated_tags: unlocated,

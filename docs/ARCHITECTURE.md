@@ -1707,7 +1707,13 @@ packs tightly. A lay-flat export was built and removed in September 2026
 piece goes. What a slicer cannot know is that way up, and that is what the
 file now carries.
 
-The bed is the one `brief({ printer })` names, or 256 mm when nobody has said.
+The bed is the one `brief({ printer })` gives, or 256 mm when nobody has said.
+The size is the user's to state, `{ name, bed: [x, y, z] }`; the table of common
+printers in `printers.rs` only saves looking one up, is the one place that knows
+any of them, and a name it does not hold leaves the brief `unjudged` with the
+question to ask. `jointGapMm` beside it is the room two printed pieces need on
+that printer. Every joint reads it as the graph is built, so the graph carries
+the sizes it came to and no copy of the number.
 A piece it does not take is the print check's first flag, with the plane to
 cut it at; a cut only makes a piece smaller, so that needs no build. Overhang
 is a flag until `brief({ supports: true })`, the user's word, turns it into a

@@ -7,7 +7,6 @@
 //! rather than in user turn six (docs/COIN_HOLDER_REVIEW.md, Appendix C §1).
 
 use parcad_core::brief::{axis_name, envelope_fit, Brief};
-use parcad_core::measure::{bed_of, BEDS};
 use serde::Serialize;
 
 use crate::round_mm;
@@ -18,7 +17,7 @@ use crate::round_mm;
 /// it has just been told.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct BriefReport {
-    /// `meets`, `over` or `none`, then what is over and by how much:
+    /// `meets`, `over`, `unjudged` or `none`, then what is over and by how much:
     /// `over: 110 mm along x against a 95 mm envelope; 18.2 cm³ against 12`.
     pub verdict: String,
     /// The envelope and how the part sits in it, when one was declared.
@@ -44,8 +43,8 @@ pub struct BriefReport {
 /// What a part with no brief is told, once, in the place a brief would be.
 const NO_BRIEF: &str = "none: this script has no brief({ envelope }), so its size and volume are measured \
                         against nothing. brief({ envelope: [95, 70, 16] }) is what catches \
-                        \"that's too big\" on build one instead of in a later turn; POCKETS and \
-                        BEDS in read_docs dsl have sizes to write there.";
+                        \"that's too big\" on build one instead of in a later turn; ask the \
+                        user how big it may be, and which printer it is for.";
 
 /// The same place when a `size` check already states the size: no nudge.
 const NO_BRIEF_SIZE_CHECKED: &str = "none: this script has no brief({ envelope }); its `size` check is what the size is measured against.";
@@ -100,17 +99,21 @@ pub struct BudgetReport {
     pub over_cm3: Option<f64>,
 }
 
-/// The printer the brief names, matched against the beds this host knows.
+/// The printer the brief names or states, and its bed.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct PrinterReport {
     pub given: String,
-    /// Whether that bed takes the part as it lies. Absent when the name
-    /// matches no bed, and `note` then says which names do.
+    /// Whether that bed takes the part as it lies. Absent when its size is
+    /// not known, and `note` then says what to write.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fits: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+
+/// What to do about a printer whose size nothing here knows.
+const UNKNOWN_PRINTER: &str = "ask the user for the largest size it prints, or read it on the maker's page, and write \
+                               printer: { name, bed: [x, y, z] } in mm";
 
 /// Judge `brief` against this build's size, volume and bed fits.
 pub fn judge(brief: &Brief, size: [f64; 3], volume_mm3: Option<f64>, prints_on: &[crate::PrintsOn]) -> BriefReport {
@@ -145,8 +148,9 @@ pub fn judge(brief: &Brief, size: [f64; 3], volume_mm3: Option<f64>, prints_on: 
         Some(BudgetReport { given, measured, fits, over_cm3: (!fits).then(|| round_mm(measured - given)) })
     });
 
-    let printer = brief.printer.clone().map(|given| match bed_of(&given) {
-        Some(bed) => {
+    let mut unjudged = None;
+    let printer = brief.printer.as_ref().map(|printer| match (printer.given(), printer.bed()) {
+        (given, Some(bed)) => {
             let fits = prints_on.iter().find(|p| p.bed == bed.name).is_some_and(|p| p.fits);
             if !fits {
                 over.push(format!("off the {} bed", bed.name));
@@ -163,20 +167,17 @@ pub fn judge(brief: &Brief, size: [f64; 3], volume_mm3: Option<f64>, prints_on: 
                 }),
             }
         }
-        None => PrinterReport {
-            given,
-            fits: None,
-            note: Some(format!(
-                "no bed of that name here, so it was not judged; the beds are {}",
-                BEDS.iter().map(|b| b.name).collect::<Vec<_>>().join(", ")
-            )),
-        },
+        (given, None) => {
+            unjudged = Some(given.clone());
+            PrinterReport { given, fits: None, note: Some(UNKNOWN_PRINTER.to_string()) }
+        }
     });
 
     BriefReport {
-        verdict: match over.is_empty() {
-            true => "meets".to_string(),
-            false => format!("over: {}", over.join("; ")),
+        verdict: match (over.is_empty(), unjudged) {
+            (true, None) => "meets".to_string(),
+            (true, Some(printer)) => format!("unjudged: the size of the {printer}'s bed is not known here, so nothing says the part fits it"),
+            (false, _) => format!("over: {}", over.join("; ")),
         },
         envelope,
         budget_cm3,
@@ -190,9 +191,11 @@ pub fn judge(brief: &Brief, size: [f64; 3], volume_mm3: Option<f64>, prints_on: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parcad_core::printers::Printer;
 
     fn beds(fits: [bool; 3]) -> Vec<crate::PrintsOn> {
-        BEDS.iter()
+        parcad_core::printers::usual_beds()
+            .iter()
             .zip(fits)
             .map(|(bed, fits)| crate::PrintsOn {
                 bed: bed.name.to_string(),
@@ -232,7 +235,7 @@ mod tests {
         let brief = Brief {
             envelope: Some([120.0, 70.0, 16.0]),
             budget_cm3: Some(12.0),
-            printer: Some("A1 mini".into()),
+            printer: Some(Printer::Named("A1 mini".into())),
             ..Brief::default()
         };
         let report = judge(&brief, [105.5, 41.5, 11.9], Some(8_300.0), &beds([true, true, true]));
@@ -243,17 +246,18 @@ mod tests {
 
     #[test]
     fn a_printer_nothing_here_knows_is_named_rather_than_judged() {
-        let brief = Brief { printer: Some("Prusa MK4".into()), ..Brief::default() };
+        let brief = Brief { printer: Some(Printer::Named("Prusa MK9".into())), ..Brief::default() };
         let report = judge(&brief, [10.0, 10.0, 10.0], Some(1000.0), &beds([true, true, true]));
-        assert_eq!(report.verdict, "meets");
+        assert!(report.verdict.starts_with("unjudged: the size of the Prusa MK9's bed"), "{}", report.verdict);
+        assert!(!report.failing());
         let printer = report.printer.unwrap();
         assert_eq!(printer.fits, None);
-        assert!(printer.note.unwrap().contains("Bambu A1 mini"));
+        assert!(printer.note.unwrap().contains("bed: [x, y, z]"));
     }
 
     #[test]
     fn a_part_off_the_bed_its_brief_names_is_over_even_when_it_fits_a_bigger_one() {
-        let brief = Brief { printer: Some("Bambu A1 mini".into()), ..Brief::default() };
+        let brief = Brief { printer: Some(Printer::Named("Bambu A1 mini".into())), ..Brief::default() };
         let report = judge(&brief, [300.0, 40.0, 10.0], Some(120_000.0), &beds([false, true, true]));
         assert_eq!(report.verdict, "over: off the Bambu A1 mini bed");
         assert_eq!(report.printer.unwrap().note.as_deref(), Some("300.0 mm against 180"));

@@ -648,13 +648,13 @@ export class Shape {
    * Split the shape in two to print it as separate bodies: what lies under a
    * plane, and over it. With `seam` the cut is a curve and the halves lock.
    *
-   * - `height` is along +z or along `up`: the one `print_check` gives.
+   * - `height` is along +z or `up`: the one `print_check` gives.
    * - `seam` needs a sideways cut, `up: "x"` or `"y"`. `"puzzle"` and
    *   `"dovetail"` size themselves to the cut face.
    * - Or draw it: an open line of `[out, across]`, `out` along `up`, `across`
    *   from the middle of the face. It locks when wider past its neck.
-   * - `gap` along the seam is 0.2 mm unless given. No pegs.
-   * - The reply's `joints` says whether they lock. No `seam`: add screws or glue.
+   * - `gap` along the seam is the brief's `jointGapMm`, else 0.2 mm.
+   * - The reply's `joints` says if they lock. No `seam`: add screws or glue.
    * - Return each side as a body; one in several pieces is `under.pieces(4)`.
    *
    * @example

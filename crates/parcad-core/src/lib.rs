@@ -29,6 +29,7 @@ pub mod par;
 pub mod open_fit;
 pub mod overlay;
 pub mod planar_supports;
+pub mod printers;
 pub mod render;
 pub mod scale_bar;
 pub mod seam;

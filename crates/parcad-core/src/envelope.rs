@@ -47,6 +47,7 @@ pub const FEATURES: &[&str] = &[
     "reference-bodies",
     "print-orientation",
     "part-brief",
+    "printer-bed",
     "query-not",
     "request-checks",
     "motion-checks",
