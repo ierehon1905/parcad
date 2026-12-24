@@ -946,6 +946,9 @@ pub struct BodyFit {
     #[serde(skip)]
     #[schemars(skip)]
     pub loosest_at_mm: Option<[[f64; 3]; 2]>,
+    /// The kernel could not cut one of their holes, so its gap is not known.
+    #[serde(skip)]
+    pub is_uncut: bool,
     /// In place of `clearance_mm` for a pair farther apart than the nearest
     /// ones, which alone are measured exactly: certainly clear, by at least
     /// this much. `bodies: [a, b]` measures it.
@@ -994,6 +997,7 @@ impl From<&parcad_occt::BodyFit> for BodyFit {
             gap_at_mm: f.gap_at_mm.map(|[a, b]| [round_point(a), round_point(b)]),
             loosest_mm: None,
             loosest_at_mm: None,
+            is_uncut: false,
             // Down, so the figure stays a lower bound.
             clearance_at_least_mm: f.clearance_at_least_mm.map(|mm| (mm * 1e3).floor() / 1e3),
             press_fit: f.press_fit.clone(),

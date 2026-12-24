@@ -39,8 +39,10 @@ const SLOT_COS: f64 = 0.866;
 const BEHIND_IT: f64 = 0.1;
 /// Two steps of one hole end this near one another, mm: past the digits a depth is kept to.
 const STEPS_MEET_MM: f64 = 0.01;
-/// Past the hole's own widths the sheet it is cut with reaches this far, mm.
-const PAST_THE_WALLS_MM: f64 = 1.0;
+/// Past what it cuts a sheet reaches this far, mm.
+const PAST_THE_BODY_MM: f64 = 1.0;
+/// A body is thinner somewhere than where it fits, where it takes up less of the hole than this share of the most it does.
+const THINNER: f64 = 0.5;
 
 /// The widest gap round a body in a hole.
 #[derive(Clone, Copy)]
@@ -48,9 +50,13 @@ pub(super) struct Loosest {
     pub mm: f64,
     /// A point of the hole's wall, then the nearest of what stands in it.
     pub at: [DVec3; 2],
-    /// How much of the hole the body takes up, as a share of its section.
+    /// How much of the hole the body takes up, as a share of its section, and in mm².
     pub fills: f64,
+    takes_up: f64,
 }
+
+/// The kernel cut the hole, or what stands there, at no height.
+pub(super) struct Uncut;
 
 /// Where one opening runs, and how wide it is.
 #[derive(Clone, Copy)]
@@ -64,6 +70,10 @@ struct Bore {
 }
 
 impl Bore {
+    fn is_in_line_with(&self, other: &Bore, axis: DVec3) -> bool {
+        (self.center - other.center).cross(axis).length() < self.bar.min(other.bar) / 2.0
+    }
+
     fn meets(&self, (low, high): (DVec3, DVec3), along: DVec3) -> bool {
         let half = along * self.depth / 2.0 + DVec3::splat(self.widest / 2.0);
         low.cmple(self.center + half).all() && high.cmpge(self.center - half).all()
@@ -93,8 +103,6 @@ struct Outline {
 pub(super) struct Sheets {
     axis: DVec3,
     across: (DVec3, DVec3),
-    center: DVec3,
-    reach: f64,
     cuts: BTreeMap<(usize, i64), Option<Rc<Vec<Outline>>>>,
 }
 
@@ -106,12 +114,7 @@ impl Sheets {
             if sheets.iter().any(|sheet| sheet.takes(line)) {
                 continue;
             }
-            let axis = line.axis;
-            let along_it: Vec<&Bore> = lines.iter().filter(|other| other.axis.cross(axis).length() <= ALONG).flat_map(|other| &other.bores).collect();
-            let center = along_it.iter().map(|bore| bore.center).sum::<DVec3>() / along_it.len() as f64;
-            let past = |bore: &&Bore| (bore.center - center).cross(axis).length() + bore.widest;
-            let reach = along_it.iter().map(past).fold(0.0, f64::max) + PAST_THE_WALLS_MM;
-            sheets.push(Self { axis, across: axis.any_orthonormal_pair(), center, reach, cuts: BTreeMap::new() });
+            sheets.push(Self { axis: line.axis, across: line.axis.any_orthonormal_pair(), cuts: BTreeMap::new() });
         }
         sheets
     }
@@ -129,9 +132,13 @@ impl Sheets {
     }
 
     /// The outlines of `shape` at a height; none where the kernel gives no cut.
+    /// The sheet is wider than all of it: an outline that ran off its edge would
+    /// stay open, and what lies inside is told by the outlines round it.
     fn outlines(&self, shape: &Shape, height: f64) -> Option<Vec<Outline>> {
-        let on_axis = self.center + self.axis * (height - self.center.dot(self.axis));
-        let sheet = plane_face(on_axis, self.axis, self.reach).ok()?;
+        let (low, high) = shape.bounds_enclosing()?;
+        let center = (low + high) / 2.0;
+        let on_axis = center + self.axis * (height - center.dot(self.axis));
+        let sheet = plane_face(on_axis, self.axis, low.distance(high) / 2.0 + PAST_THE_BODY_MM).ok()?;
         Some(outlines(edges(&BooleanShape::section(&sheet, shape)?, |p| self.flat(p))))
     }
 
@@ -161,9 +168,8 @@ impl InLine {
                 bar: o.bar_mm,
             };
             let goes_on = |other: &Bore| {
-                let between = bore.center - other.center;
-                between.cross(axis).length() < bore.bar.min(other.bar) / 2.0
-                    && between.dot(axis).abs() <= (bore.depth + other.depth) / 2.0 + STEPS_MEET_MM
+                let between = (bore.center - other.center).dot(axis).abs();
+                bore.is_in_line_with(other, axis) && between <= (bore.depth + other.depth) / 2.0 + STEPS_MEET_MM
             };
             let (steps, apart): (Vec<Self>, Vec<Self>) =
                 lines.into_iter().partition(|line| line.axis.cross(axis).length() <= ALONG && line.bores.iter().any(goes_on));
@@ -171,6 +177,12 @@ impl InLine {
             lines.push(Self { bores: steps.into_iter().flat_map(|line| line.bores).chain([bore]).collect(), axis });
         }
         lines
+    }
+
+    /// Whether the two look through one another, as the lugs of a clevis do.
+    pub fn is_in_line_with(&self, other: &InLine) -> bool {
+        let one_axis = self.axis.cross(other.axis).length() <= ALONG;
+        one_axis && self.bores.iter().any(|bore| other.bores.iter().any(|next| bore.is_in_line_with(next, self.axis)))
     }
 
     pub fn openings(&self) -> impl Iterator<Item = usize> + '_ {
@@ -227,32 +239,41 @@ impl InLine {
 
     /// The widest gap round `held`; none where it does not stand in the hole. `walls` are the hole's own faces,
     /// `beside` whatever else may stand there: a key let into its keyway.
-    pub fn loosest(&self, sheets: &mut Sheets, walls: Vec<Face>, held: Numbered, beside: &[Numbered]) -> Option<Loosest> {
+    pub fn loosest(&self, sheets: &mut Sheets, walls: Vec<Face>, held: Numbered, beside: &[Numbered]) -> Result<Option<Loosest>, Uncut> {
         let walls = Shape::from(Compound::from_shapes(walls.into_iter().map(Shape::from)));
         let mut cuts: Vec<Loosest> = Vec::new();
         let mut missed = 0;
+        let mut is_cut = true;
         for height in self.heights(sheets.axis, held.1) {
             let mut cut = |body: Numbered| -> Option<Vec<Outline>> {
                 let whole = sheets.cut(body, height)?;
                 Some(whole.iter().filter(|outline| self.is_near(outline, sheets)).cloned().collect())
             };
-            let Some(held_outlines) = cut(held) else { continue };
+            let Some(held_outlines) = cut(held) else {
+                is_cut = false;
+                continue;
+            };
             let held_edges = every_edge(&held_outlines);
             let held_there = drawn(&held_edges);
             if held_there.is_empty() {
                 continue;
             }
-            let Some(others) = beside.iter().map(|other| cut(*other)).collect::<Option<Vec<_>>>() else { continue };
-            let Some(wall_outlines) = sheets.outlines(&walls, height) else { continue };
+            // A key that is not seen would leave its keyway open.
+            let others = beside.iter().map(|other| cut(*other)).collect::<Option<Vec<_>>>();
+            let (Some(others), Some(wall_outlines)) = (others, sheets.outlines(&walls, height)) else {
+                is_cut = false;
+                continue;
+            };
             let rings = around(wall_outlines, &held_there);
             if rings.is_empty() {
                 missed += 1;
                 if cuts.is_empty() && missed == BESIDE_IT {
-                    return None;
+                    return Ok(None);
                 }
                 continue;
             }
-            let fills = filled(&rings, &held_outlines);
+            let takes_up = taken_up(&rings, &held_outlines);
+            let fills = takes_up / rings.iter().map(|ring| area(&ring.hull)).sum::<f64>();
             let held_in: Vec<DVec2> = held_there.iter().map(|[p, _]| *p).filter(|p| rings.iter().any(|ring| ring.goes_round(*p))).collect();
             let mut inside = vec![sharpened(&held_edges)];
             // A bushing round the shaft is another fit: what it leaves of this one is not filled by it.
@@ -261,14 +282,16 @@ impl InLine {
             let mut near = inside.clone();
             near.iter_mut().for_each(|outline| outline.retain(|side| side.iter().any(|p| rings.iter().any(|ring| ring.goes_round(*p)))));
             let wall: Vec<Segment> = rings.iter().flat_map(|ring| ring.drawn.iter().copied()).collect();
-            cuts.extend(widest(&wall, &inside, &near).map(|(mm, at)| Loosest { mm, at: at.map(|p| sheets.placed(p, height)), fills }));
+            cuts.extend(widest(&wall, &inside, &near).map(|(mm, at)| Loosest { mm, at: at.map(|p| sheets.placed(p, height)), fills, takes_up }));
+        }
+        if cuts.is_empty() {
+            return if is_cut { Ok(None) } else { Err(Uncut) };
         }
         // A lid fits by its lip, and its posts reach further down than that.
-        if cuts.iter().any(|cut| cut.fills >= FITS_FROM) {
-            cuts.retain(|cut| cut.fills >= FITS_FROM);
-        }
+        let most = cuts.iter().map(|cut| cut.takes_up).fold(0.0, f64::max);
+        cuts.retain(|cut| cut.fills >= FITS_FROM || cut.takes_up >= THINNER * most);
         cuts.sort_by(|a, b| a.mm.total_cmp(&b.mm));
-        cuts.get(cuts.len().checked_sub(1)? / 2).copied()
+        Ok(Some(cuts[(cuts.len() - 1) / 2]))
     }
 }
 
@@ -398,10 +421,9 @@ fn around(outlines: Vec<Outline>, held: &[Segment]) -> Vec<Ring> {
     rings
 }
 
-/// How much of the hole what is held takes up, each outline of it as if it were
+/// How much of the hole what is held takes up, mm², each outline of it as if it were
 /// filled out: a hollow lip is as good as a whole one, four posts are four posts.
-fn filled(rings: &[Ring], held: &[Outline]) -> f64 {
-    let of_the_hole: f64 = rings.iter().map(|ring| area(&ring.hull)).sum();
+fn taken_up(rings: &[Ring], held: &[Outline]) -> f64 {
     let in_it = |outline: &Outline| Hull::of(outline.edges.iter().flatten().copied().filter(|p| rings.iter().any(|ring| ring.goes_round(*p))));
     let mut hulls: Vec<Hull> = held.iter().filter_map(in_it).collect();
     hulls.sort_by(|a, b| area(b).total_cmp(&area(a)));
@@ -411,7 +433,7 @@ fn filled(rings: &[Ring], held: &[Outline]) -> f64 {
             apart.push(hull);
         }
     }
-    apart.iter().map(area).sum::<f64>() / of_the_hole
+    apart.iter().map(area).sum()
 }
 
 fn area(hull: &Hull) -> f64 {
@@ -525,8 +547,8 @@ mod tests {
         assert_eq!(rings.len(), 1);
         assert!(rings[0].closed);
         let square = |half: f64, x: f64| edge(&[[x - half, -half], [x + half, -half], [x + half, half], [x - half, half], [x - half, -half]]);
-        assert!((filled(&rings, &outlines(vec![square(8.0, 0.0), square(7.0, 0.0)])) - 256.0 / 324.0).abs() < 1e-9, "hollow");
-        assert!((filled(&rings, &outlines(vec![square(1.0, -7.0), square(1.0, 7.0)])) - 8.0 / 324.0).abs() < 1e-9, "two posts");
+        assert!((taken_up(&rings, &outlines(vec![square(8.0, 0.0), square(7.0, 0.0)])) - 256.0).abs() < 1e-9, "hollow");
+        assert!((taken_up(&rings, &outlines(vec![square(1.0, -7.0), square(1.0, 7.0)])) - 8.0).abs() < 1e-9, "two posts");
     }
 
     #[test]
@@ -557,6 +579,8 @@ mod tests {
         let stepped = [opening(1.0, 2.0, 9.0), opening(9.0, 2.0, 9.0), opening(5.0, 6.0, 5.0)];
         assert_eq!(InLine::of(&stepped, &[0, 1, 2]).len(), 1);
         let clevis = [opening(4.0, 8.0, 5.2), opening(17.0, 6.0, 7.0)];
-        assert_eq!(InLine::of(&clevis, &[0, 1]).len(), 2);
+        let lugs = InLine::of(&clevis, &[0, 1]);
+        assert_eq!(lugs.len(), 2);
+        assert!(lugs[0].is_in_line_with(&lugs[1]));
     }
 }

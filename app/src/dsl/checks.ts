@@ -53,7 +53,8 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
  * crush ribs is still Ø10, so its ribs are said by `bar`: 9.8 between them.
  * `atMost` is measured on cuts square to the hole, wall to wall, and the
  * middle one of nine answers, so a chamfer or a groove over less than half the
- * length is no gap; a square pocket's corner round a rounded body is one.
+ * length is no gap. A rounded corner of the body counts as if it were sharp; a
+ * slot or a notch in it is a gap.
  * `feature` reads
  * `tag_extents`: the faces carrying the tag in the finished part, which for a
  * cutter are the walls it cut.

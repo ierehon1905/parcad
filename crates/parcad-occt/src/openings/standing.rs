@@ -1,10 +1,10 @@
 //! What stands in a part's openings, and how loosely: a body one of its checks
 //! names with the opening's own. docs/PERCEPTION.md §49.
 
-use super::loosest::{InLine, Sheets};
+use super::loosest::{InLine, Sheets, Uncut};
 use super::{openings, CLASSIFY_MM, HELD_AT};
 use crate::perceive::Body;
-use crate::protocol::{FaceSummary, LoosestGap, OpeningMeasure};
+use crate::protocol::{FaceSummary, LoosestGap, OpeningMeasure, WidestGap};
 use glam::DVec3;
 use opencascade::primitives::{Face, PointState, SolidProbe};
 use parcad_core::checks::{Check, CheckKind};
@@ -93,6 +93,7 @@ fn pairs_held(doc: &Doc) -> Vec<&[String; 2]> {
 /// noting the body too: a lid's lip is hollow where [`note_what_stands_in`] looks.
 fn loosest_gaps(openings: &mut [OpeningMeasure], bodies: &[Body], first_faces: &BTreeMap<String, usize>, doc: &Doc) -> Vec<LoosestGap> {
     let mut gaps = Vec::new();
+    let mut axes = 0;
     for (hole, held) in pairs_held(doc).iter().flat_map(|[a, b]| [(a, b), (b, a)]) {
         let one = |name: &str| bodies.iter().position(|b| b.name == Some(name));
         let (Some(of), Some(inside), Some(&first_face)) = (one(hole), one(held), first_faces.get(hole)) else { continue };
@@ -102,12 +103,19 @@ fn loosest_gaps(openings: &mut [OpeningMeasure], bodies: &[Body], first_faces: &
         let faces: Vec<Face> = bodies[of].shape.faces().collect();
         let lines: Vec<InLine> = InLine::of(openings, &own).into_iter().filter_map(|line| line.reached_by(bodies[inside].shape)).collect();
         let mut sheets = Sheets::over(&lines);
-        for line in lines {
-            let Some(sheets) = sheets.iter_mut().find(|sheets| sheets.takes(&line)) else { continue };
+        let mut numbers: Vec<u32> = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let number = (0..i).find(|&j| lines[j].is_in_line_with(line)).map_or(axes + i as u32, |j| numbers[j]);
+            numbers.push(number);
+            let Some(sheets) = sheets.iter_mut().find(|sheets| sheets.takes(line)) else { continue };
             let walls: Vec<u32> = line.openings().flat_map(|i| openings[i].faces.iter().copied()).collect();
             let wall_faces: Vec<Face> = walls.iter().filter_map(|&face| faces.get(face as usize - first_face).cloned()).collect();
             let near: Vec<_> = others.iter().map(|i| numbered(*i)).filter(|(_, other)| line.has_in_reach(other)).collect();
-            let Some(widest) = line.loosest(sheets, wall_faces, numbered(inside), &near) else { continue };
+            let widest = match line.loosest(sheets, wall_faces, numbered(inside), &near) {
+                Ok(None) => continue,
+                Ok(Some(widest)) => Some(WidestGap { mm: widest.mm, at_mm: widest.at.map(|p| p.to_array()), fills: widest.fills }),
+                Err(Uncut) => None,
+            };
             for i in line.openings() {
                 if !openings[i].holds.contains(held) {
                     openings[i].holds.push(held.clone());
@@ -116,12 +124,12 @@ fn loosest_gaps(openings: &mut [OpeningMeasure], bodies: &[Body], first_faces: &
             gaps.push(LoosestGap {
                 hole: hole.clone(),
                 body: held.clone(),
-                mm: widest.mm,
-                at_mm: widest.at.map(|p| p.to_array()),
-                fills: widest.fills,
+                on_axis: number,
                 walls,
+                widest,
             });
         }
+        axes += lines.len() as u32;
     }
     gaps
 }

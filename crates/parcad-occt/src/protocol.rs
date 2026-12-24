@@ -1023,21 +1023,29 @@ pub struct DroppedInMeasured {
 /// The share of a hole's section a body has to take up to be what the hole is for.
 pub const FITS_FROM: f64 = 0.5;
 
-/// The widest gap round a body standing in a hole of another, over most of
-/// the length it reaches in: `openings/loosest.rs`.
+/// How loosely a body stands in a hole of another: `openings/loosest.rs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoosestGap {
     /// The body the hole is in, and the one that stands in it.
     pub hole: String,
     pub body: String,
+    /// Holes of the pair on one axis have one number: the lugs of a clevis.
+    pub on_axis: u32,
+    /// The hole's walls, in the part's face numbers.
+    pub walls: Vec<u32>,
+    /// None where the kernel could not cut the two.
+    pub widest: Option<WidestGap>,
+}
+
+/// The widest gap round a body in its hole, over most of the length it reaches in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WidestGap {
     pub mm: f64,
     /// A point on the hole's wall, then the nearest of what stands in it.
     pub at_mm: [[f64; 3]; 2],
     /// How much of the hole's section the body takes up, 0 to 1: a post in a
     /// box is no fit, and a shaft in its bore is most of it.
     pub fills: f64,
-    /// The hole's walls, in the part's face numbers.
-    pub walls: Vec<u32>,
 }
 
 /// One place where a body's edge finish is not carried through, measured on

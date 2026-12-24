@@ -2,12 +2,13 @@
 //! the reply names it. docs/PERCEPTION.md §49.
 
 use crate::holes::{hole_reports, walls_of, Built};
+use crate::loosest::gaps_of_the_fit;
 use crate::{round_mm, EvaluationSnapshot, SizedHole};
 use parcad_core::checks::{Check, HolesCheck, MATCH_MM};
 use parcad_core::graph::{Doc, Op};
 use parcad_core::mechanism::Linkage;
 use parcad_core::view::Axis;
-use parcad_occt::protocol::{FaceSummary, LoosestGap, OpeningMeasure, FITS_FROM};
+use parcad_occt::protocol::{FaceSummary, LoosestGap, OpeningMeasure, WidestGap, FITS_FROM};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -231,12 +232,15 @@ impl Part<'_> {
             .any(|held| self.holds_the_widest(check, opening, held))
     }
 
-    /// Whether a check of the pair says enough of the hole: the body fills it,
-    /// and the check names the widest gap, or that is as small as a fit's. A
-    /// post in a box, or a key beside its shaft, says nothing of the hole.
+    /// Whether a check of the pair says enough of the hole: it names the widest
+    /// gap, or that is as small as a fit's all round. The least gap of a post
+    /// in a box, or of a key beside its shaft, says nothing of the hole.
     fn holds_the_widest(&self, check: &Check, opening: &OpeningMeasure, held: &str) -> bool {
         let Some(gap) = self.gaps_in(opening).map(|(_, gap)| gap).find(|gap| gap.body == held) else { return check.at_most.is_none() };
-        gap.fills >= FITS_FROM && (check.at_most.is_some() || gap.mm <= FIT_GAP_MM + MATCH_MM)
+        if check.at_most.is_some() {
+            return gaps_of_the_fit(self.loosest, &gap.hole, held).iter().any(|judged| std::ptr::eq(*judged, gap));
+        }
+        gap.widest.as_ref().is_some_and(|widest| widest.mm <= FIT_GAP_MM + MATCH_MM)
     }
 
     /// The gaps measured in this opening.
@@ -247,7 +251,8 @@ impl Part<'_> {
 
     /// The gap in it to name, wider than a fit's.
     fn loose_in(&self, opening: &OpeningMeasure) -> Option<usize> {
-        self.gaps_in(opening).filter(|(_, gap)| gap.fills >= FITS_FROM && gap.mm > FIT_GAP_MM + MATCH_MM).map(|(i, _)| i).next()
+        let is_loose = |gap: &LoosestGap| gap.widest.as_ref().is_some_and(|widest| widest.fills >= FITS_FROM && widest.mm > FIT_GAP_MM + MATCH_MM);
+        self.gaps_in(opening).find(|(_, gap)| is_loose(gap)).map(|(i, _)| i)
     }
 
     /// Whether a hole helper sized it: a wall its own cutter left stands at
@@ -340,9 +345,11 @@ fn described(alike: &[&OpeningMeasure], what: Unread, faces: &[FaceSummary], loo
         Unread::Size => {}
         Unread::Bar => s.push_str(": its width is checked, the bar that goes in is not"),
         Unread::Loose(gap) => {
-            let LoosestGap { body, mm, at_mm: [wall, _], .. } = &loosest[gap];
-            let [x, y, z] = crate::round_point(*wall);
-            s.push_str(&format!(": the gap round {body} is up to {} mm wide, at ({x}, {y}, {z}), and no check says how wide it may be", round_mm(*mm)));
+            let LoosestGap { body, widest, .. } = &loosest[gap];
+            if let Some(WidestGap { mm, at_mm: [wall, _], .. }) = widest {
+                let [x, y, z] = crate::round_point(*wall);
+                s.push_str(&format!(": the gap round {body} is up to {} mm wide, at ({x}, {y}, {z}), and no check says how wide it may be", round_mm(*mm)));
+            }
         }
     }
     s
@@ -444,10 +451,9 @@ mod tests {
         let gap = |mm: f64, fills: f64| LoosestGap {
             hole: "hub".into(),
             body: "shaft".into(),
-            mm,
-            at_mm: [[3.0, 5.81, 0.0], [1.5, 5.81, 0.0]],
-            fills,
+            on_axis: 0,
             walls: vec![0],
+            widest: Some(WidestGap { mm, at_mm: [[3.0, 5.81, 0.0], [1.5, 5.81, 0.0]], fills }),
         };
         let left = |check: serde_json::Value, gap: LoosestGap| {
             OpeningsReport::of(&bodied(serde_json::json!([check])), std::slice::from_ref(&keyed), &[gap], &[], &[])
@@ -461,8 +467,10 @@ mod tests {
         assert!(post.verdict.starts_with("unchecked: no check reads the size"), "a post in a box is no fit: {}", post.verdict);
         let widest = serde_json::json!({ "clear": ["hub", "shaft"], "atLeast": 0.05, "atMost": 0.2 });
         assert!(left(widest.clone(), gap(1.5, 0.9)).is_none(), "the check itself fails");
-        let posted = left(widest, gap(18.0, 0.1)).unwrap();
-        assert!(posted.verdict.starts_with("unchecked: no check reads the size"), "{}", posted.verdict);
+        assert!(left(widest, gap(18.0, 0.1)).is_none(), "and so it does of a post in a box");
+        let least = serde_json::json!({ "clear": ["hub", "shaft"], "atLeast": 0.05 });
+        let uncut = left(least, LoosestGap { widest: None, ..gap(0.0, 0.0) }).unwrap();
+        assert!(uncut.verdict.starts_with("unchecked: no check reads the size"), "what is not measured is not read: {}", uncut.verdict);
     }
 
     /// Crush ribs, a detent, the arms of a cross: a width is no word on them.

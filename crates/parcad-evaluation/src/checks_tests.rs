@@ -111,6 +111,7 @@ fn a_failed_clearance_is_named_measured_and_located() {
         gap_at_mm: None,
         loosest_mm: None,
         loosest_at_mm: None,
+        is_uncut: false,
         clearance_at_least_mm: None,
         press_fit: None,
     }]);
@@ -153,6 +154,7 @@ fn a_part_whose_checks_hold_says_so_in_four_words() {
         gap_at_mm: None,
         loosest_mm: None,
         loosest_at_mm: None,
+        is_uncut: false,
         clearance_at_least_mm: None,
         press_fit: None,
     }]);
@@ -187,6 +189,7 @@ fn a_depth_and_a_contact_are_judged_on_their_own_numbers() {
         gap_at_mm: None,
         loosest_mm: None,
         loosest_at_mm: None,
+        is_uncut: false,
         clearance_at_least_mm: None,
         press_fit: None,
     }]);
@@ -217,6 +220,7 @@ fn a_depth_and_a_contact_are_judged_on_their_own_numbers() {
         gap_at_mm: None,
         loosest_mm: None,
         loosest_at_mm: None,
+        is_uncut: false,
         clearance_at_least_mm: None,
         press_fit: None,
     }]);
@@ -248,6 +252,7 @@ fn a_seated_fit_is_judged_on_the_gap_beside_its_contact() {
             gap_at_mm: gap_mm.map(|gap| [[28.0, 0.0, 18.0], [28.0 - gap, 0.0, 18.0]]),
             loosest_mm: None,
             loosest_at_mm: None,
+            is_uncut: false,
             clearance_at_least_mm: None,
             press_fit: None,
         }])
@@ -282,6 +287,7 @@ fn the_widest_gap_fails_a_hole_that_is_not_the_shape_of_its_shaft() {
             clearance_mm: Some(0.1),
             loosest_mm,
             loosest_at_mm: loosest_mm.map(|_| [[3.0, 5.81, 0.0], [1.5, 5.81, 0.0]]),
+            is_uncut: false,
             ..bodies
         }])
     };
