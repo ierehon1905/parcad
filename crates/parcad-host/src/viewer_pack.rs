@@ -58,12 +58,18 @@ pub(crate) fn viewer_mesh(
     format: MeshFormat,
 ) -> Result<serde_json::Value, String> {
     let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
+    // Read before the build, so a save during it is newer than what is drawn and wakes the viewer's wait.
+    let version = project.filter(|project| *project != "@session").map(crate::projects::digest).transpose()?;
     let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
     let built = source.build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
     let mut viewed = viewed(&evaluated, format)?;
     viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
+    // What a viewer waits past to be told the part was saved again (`part_watch`); the screen's script has none.
+    if let Some(version) = version {
+        viewed["version"] = serde_json::json!(version);
+    }
     Ok(viewed)
 }
 

@@ -51,7 +51,7 @@ pub struct RegionMap {
 /// that did not — the old periwinkle 13.9 from blue, slate 17.8 from teal,
 /// salmon 20.7 from red and sand 31.3 from amber — were replaced rather than
 /// merely reordered.
-const PALETTE: [[u8; 3]; 12] = [
+pub(crate) const PALETTE: [[u8; 3]; 12] = [
     [232, 93, 78],   // red
     [86, 156, 231],  // blue
     [242, 178, 62],  // amber
@@ -99,7 +99,7 @@ fn fnv1a(s: &str) -> u64 {
 /// so the outcome depends on the *set* of names and not on the order the script
 /// wrote them. Past twelve tags there are more tags than colours and a repeat is
 /// unavoidable; the reply's `color` says so plainly in that case.
-fn assign_colors(tags: &[String]) -> Vec<[u8; 3]> {
+pub(crate) fn assign_colors(tags: &[String]) -> Vec<[u8; 3]> {
     let mut wanted: Vec<(u64, usize)> = tags.iter().map(|t| fnv1a(t)).zip(0..).collect();
     wanted.sort();
 
