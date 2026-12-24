@@ -22,6 +22,7 @@ import * as flagged from "../flagged";
 import * as madeBy from "../made-by";
 import * as S from "../state";
 import { Viewport } from "../viewport";
+import { ViewBar } from "./components/ViewBar";
 import { EntityInspector } from "./entity-inspector";
 import { KernelLoading } from "./kernel-loading";
 import { PhotoCanvas, PhotoTools } from "./photo-pane";
@@ -75,30 +76,35 @@ export function ViewportPane() {
     // In a narrow window the part is above the editor pane, at a height that leaves the pane the larger share;
     // while a phone's keyboard is up over the assistant it has whatever the field leaves (`state.askingOnPhone`).
     <section
-      class={`@container relative flex-1 min-w-0 max-md:order-first max-md:min-h-0 ${
+      class={`relative flex-1 min-w-0 max-md:order-first max-md:min-h-0 ${
         S.codeVisible.value && !S.askingOnPhone.value ? "max-md:flex-none max-md:h-[40%]" : ""
       }`}
     >
       <div id="viewport" ref={host} class="absolute inset-0" />
       {S.photoView.value && <PhotoCanvas />}
 
-      {/* Everything that changes what you are looking at, and then everything
-          that describes what you are pointing at, down one edge. */}
-      <div class="absolute top-3.5 right-3.5 flex flex-col items-end gap-2.5 max-md:top-2 max-md:right-2">
-        {/* A section cuts the part as drawn; on the bed and in a photo there is none to place. */}
-        {S.view.value === "model" && <ViewTools />}
-        {S.photoView.value && (
-          // Too narrow for both, the choices go under the switch between the views.
-          <div class="@max-[570px]:mt-[50px]">
-            <PhotoTools />
+      {/* What you are looking at along the top, and under it what describes the thing you are pointing at. */}
+      <div class="pointer-events-none absolute inset-x-3.5 top-3.5 flex flex-col gap-2.5 max-md:inset-x-2 max-md:top-2">
+        <ViewBar
+          shown={
+            <div class="pointer-events-auto">
+              <PrintSwitch />
+            </div>
+          }
+          tools={
+            // A section cuts the part as drawn; on the bed and in a photo there is none to place.
+            <div class="pointer-events-auto">
+              {S.view.value === "model" && <ViewTools />}
+              {S.photoView.value && <PhotoTools />}
+            </div>
+          }
+        />
+        <div class="flex items-start justify-between gap-2.5">
+          <TargetPreview />
+          <div class="pointer-events-auto ml-auto">
+            <EntityInspector />
           </div>
-        )}
-        <EntityInspector />
-      </div>
-
-      <div class="absolute top-3.5 left-3.5 flex flex-col items-start gap-2.5 max-md:top-2 max-md:left-2">
-        <PrintSwitch />
-        <TargetPreview />
+        </div>
       </div>
       <KernelLoading />
     </section>

@@ -18,6 +18,7 @@ import { Slider } from "../ui/components/Slider";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
 import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
+import { ViewBar } from "../ui/components/ViewBar";
 import { TooltipLayer, tip } from "../ui/tooltip";
 import { ViewToolsPanel, type SectionSignals } from "../ui/view-tools-panel";
 import { standAsDrawn, standOnBed, type PrintLayout } from "../print-view";
@@ -168,53 +169,24 @@ function OnView({
     displayMode.value === "fullscreen" ? "Back to chat" : displayMode.value === "pip" ? "Restore" : "Expand";
   return (
     <>
-      <div class="pointer-events-none absolute top-2 left-2 bottom-2 flex flex-col items-start gap-2">
-      {layout.value && (
-          <Glass variant="hud" layout="pointer-events-auto p-1 text-tiny">
-            <div class={SEGMENT_TROUGH} role="group" aria-label="Shown as">
-              {[false, true].map((print) => (
-                <Toggle
-                  key={String(print)}
-                  size="segment"
-                  pressed={printing.value === print}
-                  onClick={() => {
-                    if (print === printing.value) return;
-                    playing.value = undefined;
-                    printing.value = print;
-                    if (print) {
-                      section.axis.value = "";
-                      count("print_view");
-                    }
-                    viewport.lookAgain();
-                  }}
-                  {...tip(print
-                    ? { title: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red." }
-                    : { title: "Model", text: "The part as it is used." })}
-                >
-                  <span class="px-1">{print ? "Print" : "Model"}</span>
-                </Toggle>
-              ))}
-            </div>
-          </Glass>
-      )}
-        {wide.value && bodies.value.length > 1 && !printing.value && (
-          <Glass variant="hud" layout="pointer-events-auto flex min-h-0 w-40 flex-col py-1.5 px-1">
-            <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">Bodies</h3>
-            <div class="flex min-h-0 flex-col overflow-y-auto">
-              {bodies.value.map((body) => (
-                <BodyChip key={body.name} body={body} />
-              ))}
-            </div>
-          </Glass>
-        )}
-      </div>
-      <div class="pointer-events-none absolute top-2 right-2 flex items-start gap-2">
-        {/* A section cuts the part as drawn; on the bed there is none to place. */}
-        {!printing.value && (
-          <div class="pointer-events-auto">
-            <ViewToolsPanel section={section} bounds={partBounds} viewport={viewportRef} />
-          </div>
-        )}
+      <div class="pointer-events-none absolute inset-2 flex items-start gap-2">
+        <ViewBar
+          layout="h-full flex-1"
+          shown={
+            <>
+              <ViewSwitch viewport={viewport} />
+              <FloatingBodies />
+            </>
+          }
+          tools={
+            // A section cuts the part as drawn; on the bed there is none to place.
+            !printing.value && (
+              <div class="pointer-events-auto">
+                <ViewToolsPanel section={section} bounds={partBounds} viewport={viewportRef} />
+              </div>
+            )
+          }
+        />
         <div class="flex flex-col items-end gap-2">
           {target && onRequestDisplayMode && (
             <Glass variant="hud" layout="pointer-events-auto p-1">
@@ -226,6 +198,54 @@ function OnView({
       </div>
       <TooltipLayer />
     </>
+  );
+}
+
+/** Model or Print, for a part that has pieces to print. */
+function ViewSwitch({ viewport }: { viewport: Viewport }) {
+  if (!layout.value) return null;
+  return (
+    <Glass variant="hud" layout="pointer-events-auto p-1 text-tiny">
+      <div class={SEGMENT_TROUGH} role="group" aria-label="Shown as">
+        {[false, true].map((print) => (
+          <Toggle
+            key={String(print)}
+            size="segment"
+            pressed={printing.value === print}
+            onClick={() => {
+              if (print === printing.value) return;
+              playing.value = undefined;
+              printing.value = print;
+              if (print) {
+                section.axis.value = "";
+                count("print_view");
+              }
+              viewport.lookAgain();
+            }}
+            {...tip(print
+              ? { title: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red." }
+              : { title: "Model", text: "The part as it is used." })}
+          >
+            <span class="px-1">{print ? "Print" : "Model"}</span>
+          </Toggle>
+        ))}
+      </div>
+    </Glass>
+  );
+}
+
+/** The bodies over the part, where there is room; in a narrow card they are under it (`Panel`). */
+function FloatingBodies() {
+  if (!wide.value || bodies.value.length < 2 || printing.value) return null;
+  return (
+    <Glass variant="hud" layout="pointer-events-auto flex min-h-0 w-40 flex-col py-1.5 px-1">
+      <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">Bodies</h3>
+      <div class="flex min-h-0 flex-col overflow-y-auto">
+        {bodies.value.map((body) => (
+          <BodyChip key={body.name} body={body} />
+        ))}
+      </div>
+    </Glass>
   );
 }
 

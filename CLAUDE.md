@@ -394,7 +394,7 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | which ops the palette offers, and their signatures | `app/src/ops.ts` |
 | what pressing one writes, and where the caret lands | `app/src/snippet.ts` |
 | how the palette is drawn | `app/src/ui/op-palette.tsx` |
-| the section controls | `app/src/ui/view-tools.tsx` — on the viewport, not the titlebar |
+| the section controls | `app/src/ui/view-tools.tsx` — on the viewport, not the titlebar; the row they share with Model, Print and Photo, in the window and in a chat, is `app/src/ui/components/ViewBar.tsx`: too narrow for both, one goes under the other |
 | any control's tooltip | `tip()` from `app/src/ui/tooltip.tsx`, spread onto the element |
 | how it looks | `app/src/viewport.ts`, `app/src/outline.ts` |
 | which kernel edges are edges at all, and which are drawn lighter | `backend::logical_edges` over `parcad_join` in `vendor/opencascade/include/surfacing.hxx` (crease, tangent or split; a split of one surface is no edge, and its tolerances are `smooth()`'s own); `EdgeCurve::tangent` on the wire; `SceneLook.edges.tangent` in `app/src/viewport.ts` is its weight; `crates/parcad-occt/examples/edge_continuity.rs` tallies a part's edges by how their faces meet; docs/GOTCHAS.md, "A smooth blend drew half of its boundaries" |
