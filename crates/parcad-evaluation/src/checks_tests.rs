@@ -431,8 +431,14 @@ fn a_hole_is_checked_by_the_bar_that_goes_in() {
             .failed
             .into_iter()
             .next()
-            .and_then(|f| f.mismatch)
+            .map(|f| (f.mismatch.unwrap(), f.measured.unwrap()))
     };
+    let (_, listed) = judged(serde_json::json!({ "diameter": 12 })).unwrap();
+    let hole = |x: f64| serde_json::json!({ "diameter": 10.0, "along": "z", "at": [x, 0.0], "through": true, "length_mm": 18.0 });
+    let mut ribbed = hole(0.0);
+    ribbed["bar"] = serde_json::json!(9.8);
+    assert_eq!(listed, serde_json::json!([ribbed, hole(20.0)]), "a hole with no circular rim is still listed");
+    let judged = |holes| judged(holes).map(|(mismatch, _)| mismatch);
     assert_eq!(judged(serde_json::json!({ "diameter": 10, "count": 2, "through": true })), None);
     assert_eq!(judged(serde_json::json!({ "diameter": 10, "bar": 9.8, "count": 1, "at": [[0, 0]] })), None);
     assert_eq!(
@@ -481,6 +487,8 @@ fn a_hole_through_two_walls_of_a_body_is_one_and_through_two_bodies_is_two() {
     assert_eq!(judged(one.clone(), vec![lug("fork", -13.0, true), lug("fork", 13.0, true)]), None);
     assert_eq!(judged(one.clone(), vec![lug("fork", -13.0, true), lug("fork", 13.0, false)]).as_deref(), Some("the one at (0, 9) is blind"));
     assert_eq!(judged(one, vec![lug("fork", -13.0, true), lug("link", 13.0, true)]).as_deref(), Some("2 holes 6×6 across along x, not 1"));
+    let pockets = serde_json::json!({ "across": [6, 6], "axis": "x", "count": 2, "through": false });
+    assert_eq!(judged(pockets, vec![lug("fork", -13.0, false), lug("fork", 13.0, false)]), None, "one drill stops once");
     let with_bar = serde_json::json!({ "across": [6, 6], "bar": 6, "axis": "x", "count": 2 });
     assert_eq!(judged(with_bar, vec![lug("fork", -13.0, true), lug("link", 13.0, true)]), None);
 }

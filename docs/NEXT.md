@@ -926,7 +926,7 @@ what it does not see.
   `sphere(0.9)` centred on the wall of a D-bore, away from the flat, comes back
   whole and unfused: 12981.63 mm³ in 2 separate bodies, where 12980.05 mm³ in
   one is right and is what the same ball turned a quarter about x gives. The
-  7 of the 796 holes measured in §49 that read wrong are these.
+  7 of the 797 holes measured in §49 that read wrong are these.
 - **`role: "hole"` still selects only full circles** (docs/DSL_GAPS.md §6). The
   loops `openings.rs` finds are the inner boundaries that fix asks for.
 

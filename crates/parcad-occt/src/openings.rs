@@ -402,7 +402,7 @@ impl Onward<'_> {
             let room = rim.iter().map(|&s| to_segment(centre, s)).fold(f64::INFINITY, f64::min);
             // A counterbore is blind whatever bar a lip lets reach its pilot; one drill's hole in the far wall is this same hole.
             let in_a_ledge = walls.contains(&other.host) && square_on(other.host);
-            within(&rim, centre) && room >= radius && (!in_a_ledge || room - radius <= END_STEP_MM)
+            within(&rim, centre) && room >= radius * END_RADIUS && (!in_a_ledge || room - radius <= END_STEP_MM)
         };
         if self.ways_out(mouth).into_iter().any(passes) {
             return Some(true);
@@ -544,7 +544,7 @@ pub fn openings(body: &Body, summaries: &[FaceSummary], first_face: usize) -> Ve
         };
         let onward = Onward { skin: &skin, mouths: &mouths, region: &region, of, leaks, axis, foot: lo };
         let all_the_way = |(centre, bar): (DVec2, f64)| {
-            onward.lets_through(mouth, &walls, flat, (centre, bar * END_RADIUS)).unwrap_or_else(|| {
+            onward.lets_through(mouth, &walls, flat, (centre, bar)).unwrap_or_else(|| {
                 let past = |k: usize| place_at(centre + DVec2::from_angle(k as f64 * TAU / 8.0) * bar * END_RADIUS, lo - END_STEP_MM);
                 (0..8).map(past).all(|p| state_of(p) == PointState::Outside)
             })

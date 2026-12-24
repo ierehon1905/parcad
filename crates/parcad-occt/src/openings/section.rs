@@ -342,8 +342,9 @@ pub(super) fn widest_bar(hull: &Hull, rim: &[Segment], segments: &[Segment]) -> 
 type Run<'a> = (DVec2, DVec2, &'a [Segment]);
 
 /// The middles of circles that touch `rim` from inside and are as large as
-/// `runs` leave them, one from each of its longer sides' middle and ends and
-/// from every few of a curve's: a leg's middle, and the corner two legs meet in.
+/// `runs` leave them, from the middle and ends of each side longer than a
+/// curve's chords and of every few chords: a leg's middle, and the corner two
+/// legs meet in.
 fn against_the_rim(rim: &[Segment], runs: &[Run], most: f64) -> Vec<DVec2> {
     let nearest = |p: DVec2| {
         let mut best = (f64::INFINITY, p);
@@ -367,9 +368,14 @@ fn against_the_rim(rim: &[Segment], runs: &[Run], most: f64) -> Vec<DVec2> {
         }
         r
     };
-    let sides = rim.len().div_ceil(SIDES_TRIED);
-    let tried = rim.iter().step_by(sides).filter(|[a, b]| a.distance(*b) > 4.0 * RIM_MM);
-    tried
+    let every = rim.len().div_ceil(SIDES_TRIED);
+    let around: f64 = rim.iter().map(|[a, b]| a.distance(*b)).sum();
+    let is_a_side = |length: f64| length > 2.0 * around / rim.len() as f64;
+    let tried = |(i, [a, b]): &(usize, &Segment)| a.distance(*b) > 4.0 * RIM_MM && (i % every == 0 || is_a_side(a.distance(*b)));
+    rim.iter()
+        .enumerate()
+        .filter(tried)
+        .map(|(_, side)| side)
         .flat_map(|&[a, b]| {
             let (length, along) = (a.distance(b), (b - a).normalize());
             let middle = (a + b) / 2.0;
@@ -519,6 +525,17 @@ mod tests {
         for w in [1.5, 0.7, 0.2] {
             let r = widest(&thin(w), &[]).1;
             assert!((r - w * 2f64.sqrt() / (1.0 + 2f64.sqrt())).abs() < CHORD_MM, "{w}: {r}");
+        }
+        // With its legs' ends rounded, the two sides that lead to the corner are a few of hundreds.
+        let end = |c: DVec2, from: f64, chords: u32| {
+            (0..=chords).map(move |i| c + DVec2::from_angle((from + 180.0 * f64::from(i) / f64::from(chords)).to_radians()) * 0.35)
+        };
+        let legs = end(DVec2::new(40.0, 0.35), -90.0, 200).chain([DVec2::splat(0.7)]).chain(end(DVec2::new(0.35, 40.0), 0.0, 201));
+        let mut round_ended: Vec<DVec2> = std::iter::once(DVec2::ZERO).chain(legs).collect();
+        for _ in 0..4 {
+            round_ended.rotate_left(1);
+            let r = widest(&round_ended, &[]).1;
+            assert!((r - 0.7 * 2f64.sqrt() / (1.0 + 2f64.sqrt())).abs() < CHORD_MM, "{r}");
         }
         // Held by two sides and a pimple: near there the way up is narrower than any fixed set of ways.
         let square = drawn(&[(-4.0, -4.0), (4.0, -4.0), (4.0, 4.0), (-4.0, 4.0)]);

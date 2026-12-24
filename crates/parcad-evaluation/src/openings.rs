@@ -119,12 +119,18 @@ fn threaded(doc: &Doc, opening: &OpeningMeasure, faces: &[FaceSummary]) -> bool 
 /// foot of a pocket is no such place, and a box with posts in it is no fit.
 fn narrowed(opening: &OpeningMeasure, faces: &[FaceSummary]) -> bool {
     let least = opening.across_mm[0];
+    let a_fit = opening.bar_mm >= least * if opening.round { ROUND_FIT_SHARE } else { FIT_SHARE };
+    let stepped = steps_to_its_bar(opening, faces);
+    let waver = if stepped { MATCH_MM } else { WAVER_MM };
+    least - opening.bar_mm > waver && (opening.through || a_fit || stepped)
+}
+
+/// Whether the bar that goes in is a narrower bore of the same hole.
+fn steps_to_its_bar(opening: &OpeningMeasure, faces: &[FaceSummary]) -> bool {
     let bored = |face: &FaceSummary| {
         face.surface.kind == "cylinder" && face.surface.radius.is_some_and(|r| (2.0 * r - opening.bar_mm).abs() <= MATCH_MM)
     };
-    let a_fit = opening.bar_mm >= least * if opening.round { ROUND_FIT_SHARE } else { FIT_SHARE };
-    let stepped = opening.round && walls(opening, faces).any(bored);
-    least - opening.bar_mm > WAVER_MM && (opening.through || a_fit || stepped)
+    opening.round && walls(opening, faces).any(bored)
 }
 
 fn walls<'a>(opening: &'a OpeningMeasure, faces: &'a [FaceSummary]) -> impl Iterator<Item = &'a FaceSummary> {
@@ -173,11 +179,13 @@ impl Part<'_> {
     /// Whether `check` fails when that measure of this opening is another.
     fn checks(&self, check: &Check, opening: &OpeningMeasure, of: Of) -> bool {
         if let Some(holes) = &check.holes {
-            let bored = |to: f64| holes.diameter.is_some_and(|d| opening.round && (d - to).abs() <= MATCH_MM);
+            let is_the_bar = |size: Option<f64>| size.is_some_and(|size| (size - opening.bar_mm).abs() <= MATCH_MM);
             let read = match of {
                 Of::Width => is_sized(holes, opening),
-                // A step's own bore has a rim a diameter finds.
-                Of::Bar => bored(opening.bar_mm) || is_sized(holes, opening) && holes.bar.is_some_and(|bar| (bar - opening.bar_mm).abs() <= MATCH_MM),
+                // A step's own bore has a rim a diameter finds; a detent has none, and that check read another hole.
+                Of::Bar => {
+                    is_the_bar(holes.diameter) && steps_to_its_bar(opening, self.faces) || is_sized(holes, opening) && is_the_bar(holes.bar)
+                }
             };
             return runs_along(opening.axis, holes.axis()) && read;
         }
@@ -255,10 +263,10 @@ fn place(opening: &OpeningMeasure) -> (String, String) {
 /// One line for openings of one size: `4 of Ø3.4, through, along z at …`.
 fn described(alike: &[&OpeningMeasure], what: Unread, faces: &[FaceSummary]) -> String {
     let first = alike[0];
-    // The two lugs of a clevis are one hole, as a `holes` check counts them.
+    // The two lugs of a clevis are one hole, as a `holes` check counts them; two pockets back to back are two.
     let mut apart: Vec<(Option<&str>, String)> = Vec::new();
     for spot in alike.iter().map(|o| (o.body.as_deref(), place(o).1)) {
-        if !apart.contains(&spot) {
+        if !first.through || !apart.contains(&spot) {
             apart.push(spot);
         }
     }
@@ -353,6 +361,14 @@ mod tests {
         assert_eq!(left(serde_json::json!([narrow]), &bored), 1, "the narrow end alone");
         assert_eq!(left(diameter.clone(), &bored), 1, "the wide end alone");
         assert_eq!(left(serde_json::json!([narrow, { "holes": { "diameter": 6 } }]), &bored), 0);
+        let detent = std::slice::from_ref(&stepped);
+        assert_eq!(unread(serde_json::json!([narrow, { "holes": { "diameter": 6 } }]), detent, &[]).len(), 1, "a Ø5 somewhere else");
+        let press_fit = OpeningMeasure { bar_mm: 5.96, ..stepped.clone() };
+        let land: FaceSummary = serde_json::from_value(serde_json::json!({
+            "area_mm2": 1.0, "centroid": [0, 0, 0], "adjacent": [], "surface": { "kind": "cylinder", "radius": 2.98 }
+        }))
+        .unwrap();
+        assert_eq!(unread(diameter.clone(), &[press_fit], &[land]).len(), 1, "a step is exact, however small");
         let square = opening([6.0, 6.0], false, 18.0, true);
         assert_eq!(unread(diameter, &[square], &[]).len(), 1, "a square is no Ø6");
     }

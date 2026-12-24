@@ -1,7 +1,7 @@
 {
   "name": "holes-with-something-in-them",
   "script": "eval/scripts/holes-with-something-in-them.js",
-  "why": "Holes a width alone does not describe, each beside what goes in it. Three crush ribs 0.1 mm proud leave a magnet pocket Ø10 and let in a Ø9.8 bar; a detent ring 0.4 mm proud leaves a Ø8 bore a Ø7.2 bar, and six 0.5 mm pimples leave the other Ø8 bore Ø7, which `openings` names since the detent's check is of one hole; a cross of 12 × 4 slots is 12 × 12 and lets in 4·√2 = 5.657; an L 12 × 13 with 5 mm legs lets in 5·2√2/(1 + √2) = 5.858 at its corner, narrower than either width, so its check without a `bar` leaves it named; a pocket with a round floor is Ø10 to that floor, and a square one whose floor rises 0.27 mm to its middle lets in Ø8; a bore tapering from Ø10 to Ø8 is Ø10 and lets in Ø8. The Ø8 bore of the ball and the hexagon through the lens have mouths on no one flat face and are found by the ring of their walls.",
+  "why": "Holes a width alone does not describe, each beside what goes in it. Three crush ribs 0.1 mm proud leave a magnet pocket Ø10 and let in a Ø9.8 bar; a detent ring 0.4 mm proud leaves a Ø8 bore a Ø7.2 bar, and six 0.5 mm pimples leave the other Ø8 bore Ø7, which `openings` names since the detent's check is of one hole; a cross of 12 × 4 slots is 12 × 12 and lets in 4·√2 = 5.657; an L 12 × 13 with 5 mm legs lets in 5·2√2/(1 + √2) = 5.858 at its corner, narrower than either width, so its check without a `bar` leaves it named; a pocket with a round floor is Ø10 to that floor, and a square one whose floor rises 0.27 mm to its middle lets in Ø8; a bore tapering from Ø10 to Ø8 is Ø10 and lets in Ø8, which no check states: the Ø8 ones are of other holes. The Ø8 bore of the ball and the hexagon through the lens have mouths on no one flat face and are found by the ring of their walls.",
   "brep": {
     "size": [
       162.0,
@@ -27,6 +27,7 @@
     ],
     "openings": [
       "12 mm at its narrowest and 13 mm square to that, not round, narrowed inside to a Ø5.858 bar, through, along z at (34, 0) in plate: its width is checked, the bar that goes in is not",
+      "Ø10, narrowed inside to a Ø8 bar, through, along z at (78, 0) in plate: its width is checked, the bar that goes in is not",
       "Ø8, narrowed inside to a Ø7 bar, through, along z at (-28, 0) in plate: its width is checked, the bar that goes in is not"
     ],
     "named_bodies": {

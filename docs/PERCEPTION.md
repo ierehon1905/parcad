@@ -3231,15 +3231,15 @@ slants or has a boss on it, in a ball, a cone or the side of a cylinder, and wit
 its mouths over a ridge; then the holes a shop drills, countersunk,
 tapered, with a drill's point, a detent, a snap lip, crush ribs, an L of 0.4 mm
 legs in a 40 mm box. Each reading is compared with the widths and the bar worked
-out from the drawing's own outline. Of the 796 holes that build, the first
-version read 494 right and this one reads 789 (2026-12-24). What it took is
+out from the drawing's own outline. Of the 797 holes that build, the first
+version read 494 right and this one reads 790 (2026-12-24). What it took is
 general too:
 
 - the widest bar is found against every edge of the walls and every face that
   bulges between them, so a pimple counts wherever it stands. A free-form face is
   asked point by point along the bar, at a step that misses nothing reaching
   more than 0.005 mm in: asked for the whole line at once, the kernel took 57 s
-  on `pleated-shade.js`, and this takes 0.7 s;
+  on `pleated-shade.js`, and this takes 0.8 s;
 - a round wall keeps its diameter where all that is off its circle stands on it,
   so a rib is a narrowing and the bore is still Ø10;
 - a caliper's jaw does not bridge a gap, so an L is 12 × 13 and a cross 12 × 12;
@@ -3250,7 +3250,8 @@ general too:
   unless the hole in the ledge is the same drill's.
 
 Two walls of one body that one drill goes through are one hole, whatever its
-section, and a hole on the same line in another body is another. The check the
+section; two pockets back to back are two, and so is a hole on the same line in
+another body. The check the
 verdict asks for has `axis` in it where a hole is not along z, and is a
 `feature` for one on a slant, which no `holes` check can read.
 
@@ -3308,8 +3309,8 @@ rims: 9 of its 546 have no opening here. Those have a mouth the list below says
 is not seen, or are two rims of one stepped hole. A teardrop is read to its
 point, 6.6 × 7.967. The measurement takes 9 ms on the middle one of the 38
 examples and under 0.15 s on nine in ten; the dearest are `pipe-tee.js` at 0.2 s,
-`screw-top-jar.js` at 0.3 s, where asking whether the cap stands in the jar's
-mouth meets a thread, and `pleated-shade.js` at 0.7 s.
+`screw-top-jar.js` at 0.4 s, where asking whether the cap stands in the jar's
+mouth meets a thread, and `pleated-shade.js` at 0.8 s.
 
 **What it does not see.**
 
