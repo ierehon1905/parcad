@@ -1,4 +1,5 @@
-import { ADD_TO_CLAUDE, AGENT_CARDS, BLOB, CHATGPT, EXAMPLES, FAQS, GH, GLAMA, GUIDES, HOSTED, HOSTED_HOME, HUE, LICENCE, PLANS, PRIVACY, RELEASES, TERMS, WEB, asset, type Faq, type Hue } from "../content";
+import { ADD_TO_CLAUDE, AGENT_CARDS, BLOB, CHATGPT, EXAMPLES, FAQS, GH, GLAMA, GUIDES, HOSTED, HOSTED_HOME, HUE, KNOB_CLIP, LICENCE, PLANS, PRIVACY, RELEASES, TERMS, WEB, asset, type Faq, type Hue } from "../content";
+import { MediaFrame } from "./clip";
 import { Button, Rail, SectionHead, Square, cn } from "./frame";
 
 const CARD_ART: Record<Hue, string> = {
@@ -23,6 +24,10 @@ export function Agents() {
         </SectionHead>
         <figure className="border border-line bg-black">
           <img src={asset("renders/agent-view.webp")} alt="What an agent is shown: four views at one scale, two sections, and faces coloured by tag" loading="lazy" className="w-full" />
+        </figure>
+        <figure>
+          <MediaFrame media={KNOB_CLIP} />
+          <figcaption className="mt-4 text-center text-[13.5px] text-ink-dim">A desk knob drawn in ParCAD, opened in ChatGPT. Its keys press.</figcaption>
         </figure>
         <div className="grid gap-4 md:grid-cols-2">
           {AGENT_CARDS.map((card) => (
