@@ -1,12 +1,12 @@
 //! What stands in a part's openings, and how loosely: a body one of its checks
 //! names with the opening's own. docs/PERCEPTION.md §49.
 
-use super::loosest::InLine;
+use super::loosest::{InLine, Sheets};
 use super::{openings, CLASSIFY_MM, HELD_AT};
 use crate::perceive::Body;
 use crate::protocol::{FaceSummary, LoosestGap, OpeningMeasure};
 use glam::DVec3;
-use opencascade::primitives::{Face, PointState, Shape, SolidProbe};
+use opencascade::primitives::{Face, PointState, SolidProbe};
 use parcad_core::checks::{Check, CheckKind};
 use parcad_core::graph::Doc;
 use std::collections::BTreeMap;
@@ -94,17 +94,20 @@ fn pairs_held(doc: &Doc) -> Vec<&[String; 2]> {
 fn loosest_gaps(openings: &mut [OpeningMeasure], bodies: &[Body], first_faces: &BTreeMap<String, usize>, doc: &Doc) -> Vec<LoosestGap> {
     let mut gaps = Vec::new();
     for (hole, held) in pairs_held(doc).iter().flat_map(|[a, b]| [(a, b), (b, a)]) {
-        let one = |name: &str| bodies.iter().find(|b| b.name == Some(name));
+        let one = |name: &str| bodies.iter().position(|b| b.name == Some(name));
         let (Some(of), Some(inside), Some(&first_face)) = (one(hole), one(held), first_faces.get(hole)) else { continue };
+        let numbered = |i: usize| (i, bodies[i].shape);
         let own: Vec<usize> = (0..openings.len()).filter(|&i| openings[i].body.as_ref() == Some(hole)).collect();
-        let others: Vec<&Shape> = bodies.iter().filter(|b| b.name != of.name && b.name != inside.name).map(|b| b.shape).collect();
-        let faces: Vec<Face> = of.shape.faces().collect();
-        for line in InLine::of(openings, &own) {
-            let Some(line) = line.reached_by(inside.shape) else { continue };
+        let others: Vec<usize> = (0..bodies.len()).filter(|i| ![of, inside].contains(i)).collect();
+        let faces: Vec<Face> = bodies[of].shape.faces().collect();
+        let lines: Vec<InLine> = InLine::of(openings, &own).into_iter().filter_map(|line| line.reached_by(bodies[inside].shape)).collect();
+        let mut sheets = Sheets::over(&lines);
+        for line in lines {
+            let Some(sheets) = sheets.iter_mut().find(|sheets| sheets.takes(&line)) else { continue };
             let walls: Vec<u32> = line.openings().flat_map(|i| openings[i].faces.iter().copied()).collect();
             let wall_faces: Vec<Face> = walls.iter().filter_map(|&face| faces.get(face as usize - first_face).cloned()).collect();
-            let near: Vec<&Shape> = others.iter().copied().filter(|other| line.has_in_reach(other)).collect();
-            let Some(widest) = line.loosest(wall_faces, inside.shape, &near) else { continue };
+            let near: Vec<_> = others.iter().map(|i| numbered(*i)).filter(|(_, other)| line.has_in_reach(other)).collect();
+            let Some(widest) = line.loosest(sheets, wall_faces, numbered(inside), &near) else { continue };
             for i in line.openings() {
                 if !openings[i].holds.contains(held) {
                     openings[i].holds.push(held.clone());

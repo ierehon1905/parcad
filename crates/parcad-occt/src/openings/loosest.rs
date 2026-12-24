@@ -16,9 +16,11 @@ use super::{ALONG, SAME_POINT_MM};
 use glam::{DVec2, DVec3};
 use opencascade::primitives::{BooleanShape, Compound, Face, Shape};
 use opencascade::surfacing::plane_face;
-use crate::protocol::OpeningMeasure;
+use crate::protocol::{OpeningMeasure, FITS_FROM};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
-const CUTS: usize = 9;
+const CUTS: usize = BESIDE_IT * BESIDE_IT;
 /// Where in its share of the length each cut is: off the middle, where a part's own faces like to lie.
 const CUT_AT: f64 = 0.47;
 /// After this many cuts in which it stands beside the hole, it does not stand in it.
@@ -35,6 +37,8 @@ const CHAMFER: f64 = 0.5;
 const SLOT_COS: f64 = 0.866;
 /// How far behind a blunted corner to look for material, as a share of what was taken off it.
 const BEHIND_IT: f64 = 0.1;
+/// Two steps of one hole end this near one another, mm: past the digits a depth is kept to.
+const STEPS_MEET_MM: f64 = 0.01;
 /// Past the hole's own widths the sheet it is cut with reaches this far, mm.
 const PAST_THE_WALLS_MM: f64 = 1.0;
 
@@ -66,15 +70,84 @@ impl Bore {
     }
 }
 
-/// One hole, or several of a body in one line: a counterbore and its bore.
+/// One hole, or the steps of one: a counterbore and its bore. The two lugs of
+/// a clevis are two holes, since a good one says nothing of the other.
 pub(super) struct InLine {
     bores: Vec<Bore>,
     axis: DVec3,
 }
 
+/// A body of the part, by its place among them.
+pub(super) type Numbered<'a> = (usize, &'a Shape);
+
+/// The edges of a cut that run on into one another.
+#[derive(Clone)]
+struct Outline {
+    edges: Vec<Vec<DVec2>>,
+    low: DVec2,
+    high: DVec2,
+}
+
+/// Bodies cut square to one direction, over every hole that runs that way,
+/// each cut kept: two hundred holes of one plate are cut at the same heights.
+pub(super) struct Sheets {
+    axis: DVec3,
+    across: (DVec3, DVec3),
+    center: DVec3,
+    reach: f64,
+    cuts: BTreeMap<(usize, i64), Option<Rc<Vec<Outline>>>>,
+}
+
+impl Sheets {
+    /// One for each direction `lines` run in.
+    pub fn over(lines: &[InLine]) -> Vec<Self> {
+        let mut sheets: Vec<Self> = Vec::new();
+        for line in lines {
+            if sheets.iter().any(|sheet| sheet.takes(line)) {
+                continue;
+            }
+            let axis = line.axis;
+            let along_it: Vec<&Bore> = lines.iter().filter(|other| other.axis.cross(axis).length() <= ALONG).flat_map(|other| &other.bores).collect();
+            let center = along_it.iter().map(|bore| bore.center).sum::<DVec3>() / along_it.len() as f64;
+            let past = |bore: &&Bore| (bore.center - center).cross(axis).length() + bore.widest;
+            let reach = along_it.iter().map(past).fold(0.0, f64::max) + PAST_THE_WALLS_MM;
+            sheets.push(Self { axis, across: axis.any_orthonormal_pair(), center, reach, cuts: BTreeMap::new() });
+        }
+        sheets
+    }
+
+    pub fn takes(&self, line: &InLine) -> bool {
+        self.axis.cross(line.axis).length() <= ALONG
+    }
+
+    fn flat(&self, p: DVec3) -> DVec2 {
+        DVec2::new(p.dot(self.across.0), p.dot(self.across.1))
+    }
+
+    fn placed(&self, p: DVec2, height: f64) -> DVec3 {
+        self.axis * height + self.across.0 * p.x + self.across.1 * p.y
+    }
+
+    /// The outlines of `shape` at a height; none where the kernel gives no cut.
+    fn outlines(&self, shape: &Shape, height: f64) -> Option<Vec<Outline>> {
+        let on_axis = self.center + self.axis * (height - self.center.dot(self.axis));
+        let sheet = plane_face(on_axis, self.axis, self.reach).ok()?;
+        Some(outlines(edges(&BooleanShape::section(&sheet, shape)?, |p| self.flat(p))))
+    }
+
+    fn cut(&mut self, (number, shape): Numbered, height: f64) -> Option<Rc<Vec<Outline>>> {
+        let at = (number, (height / SAME_POINT_MM).round() as i64);
+        if !self.cuts.contains_key(&at) {
+            let cut = self.outlines(shape, height).map(Rc::new);
+            self.cuts.insert(at, cut);
+        }
+        self.cuts[&at].clone()
+    }
+}
+
 impl InLine {
-    /// Of `openings`, those listed in `own`, with the ones that look through
-    /// one another taken as one.
+    /// Of `openings`, those listed in `own`, with the ones that open into
+    /// one another in one line taken as one.
     pub fn of(openings: &[OpeningMeasure], own: &[usize]) -> Vec<Self> {
         let mut lines: Vec<Self> = Vec::new();
         for &i in own {
@@ -87,11 +160,15 @@ impl InLine {
                 widest: o.across_mm[0].hypot(o.across_mm[1]),
                 bar: o.bar_mm,
             };
-            let through = |other: &Bore| (bore.center - other.center).cross(axis).length() < bore.bar.min(other.bar) / 2.0;
-            match lines.iter_mut().find(|line| line.axis.cross(axis).length() <= ALONG && line.bores.iter().any(through)) {
-                Some(line) => line.bores.push(bore),
-                None => lines.push(Self { bores: vec![bore], axis }),
-            }
+            let goes_on = |other: &Bore| {
+                let between = bore.center - other.center;
+                between.cross(axis).length() < bore.bar.min(other.bar) / 2.0
+                    && between.dot(axis).abs() <= (bore.depth + other.depth) / 2.0 + STEPS_MEET_MM
+            };
+            let (steps, apart): (Vec<Self>, Vec<Self>) =
+                lines.into_iter().partition(|line| line.axis.cross(axis).length() <= ALONG && line.bores.iter().any(goes_on));
+            lines = apart;
+            lines.push(Self { bores: steps.into_iter().flat_map(|line| line.bores).chain([bore]).collect(), axis });
         }
         lines
     }
@@ -113,15 +190,15 @@ impl InLine {
         body.bounds_enclosing().is_some_and(|bounds| self.bores.iter().any(|bore| bore.meets(bounds, self.axis.abs())))
     }
 
-    /// Where along the axis to cut: evenly over the lengths `held` reaches into.
-    fn heights(&self, held: &Shape) -> Vec<f64> {
+    /// Where along `axis` to cut: evenly over the lengths `held` reaches into, the first few of them spread over the whole.
+    fn heights(&self, axis: DVec3, held: &Shape) -> Vec<f64> {
         let Some((low, high)) = held.bounds_enclosing() else { return Vec::new() };
-        let middle = ((low + high) / 2.0).dot(self.axis);
-        let half = ((high - low) / 2.0).dot(self.axis.abs());
+        let middle = ((low + high) / 2.0).dot(axis);
+        let half = ((high - low) / 2.0).dot(axis.abs());
         let lengths: Vec<(f64, f64)> = self
             .bores
             .iter()
-            .map(|bore| (bore.center.dot(self.axis), bore.depth / 2.0))
+            .map(|bore| (bore.center.dot(axis), bore.depth / 2.0))
             .map(|(at, reach)| ((at - reach).max(middle - half), (at + reach).min(middle + half)))
             .filter(|(from, to)| to > from)
             .collect();
@@ -135,29 +212,39 @@ impl InLine {
             }
             None
         };
-        (0..CUTS).filter_map(|k| along((k as f64 + CUT_AT) / CUTS as f64 * whole)).collect()
+        let spread = |k: usize| k % BESIDE_IT * BESIDE_IT + k / BESIDE_IT;
+        (0..CUTS).map(spread).filter_map(|k| along((k as f64 + CUT_AT) / CUTS as f64 * whole)).collect()
+    }
+
+    /// Whether any of an outline may lie in the hole.
+    fn is_near(&self, outline: &Outline, sheets: &Sheets) -> bool {
+        self.bores.iter().any(|bore| {
+            let center = sheets.flat(bore.center);
+            let half = DVec2::splat(bore.widest / 2.0 + SAME_POINT_MM);
+            outline.low.cmple(center + half).all() && outline.high.cmpge(center - half).all()
+        })
     }
 
     /// The widest gap round `held`; none where it does not stand in the hole. `walls` are the hole's own faces,
     /// `beside` whatever else may stand there: a key let into its keyway.
-    pub fn loosest(&self, walls: Vec<Face>, held: &Shape, beside: &[&Shape]) -> Option<Loosest> {
-        let (u, v) = self.axis.any_orthonormal_pair();
-        let reach = self.bores.iter().map(|bore| bore.widest).fold(0.0, f64::max) + PAST_THE_WALLS_MM;
-        let center = self.bores[0].center;
+    pub fn loosest(&self, sheets: &mut Sheets, walls: Vec<Face>, held: Numbered, beside: &[Numbered]) -> Option<Loosest> {
         let walls = Shape::from(Compound::from_shapes(walls.into_iter().map(Shape::from)));
         let mut cuts: Vec<Loosest> = Vec::new();
         let mut missed = 0;
-        for height in self.heights(held) {
-            let on_axis = center + self.axis * (height - center.dot(self.axis));
-            let Ok(sheet) = plane_face(on_axis, self.axis, reach) else { continue };
-            let cut = |shape: &Shape| BooleanShape::common(&sheet, shape).shape;
-            let flat = |p: DVec3| DVec2::new((p - on_axis).dot(u), (p - on_axis).dot(v));
-            let held_edges = edges(&cut(held), flat);
+        for height in self.heights(sheets.axis, held.1) {
+            let mut cut = |body: Numbered| -> Option<Vec<Outline>> {
+                let whole = sheets.cut(body, height)?;
+                Some(whole.iter().filter(|outline| self.is_near(outline, sheets)).cloned().collect())
+            };
+            let Some(held_outlines) = cut(held) else { continue };
+            let held_edges = every_edge(&held_outlines);
             let held_there = drawn(&held_edges);
             if held_there.is_empty() {
                 continue;
             }
-            let rings = around(edges(&BooleanShape::section(&sheet, &walls), flat), &held_there);
+            let Some(others) = beside.iter().map(|other| cut(*other)).collect::<Option<Vec<_>>>() else { continue };
+            let Some(wall_outlines) = sheets.outlines(&walls, height) else { continue };
+            let rings = around(wall_outlines, &held_there);
             if rings.is_empty() {
                 missed += 1;
                 if cuts.is_empty() && missed == BESIDE_IT {
@@ -165,15 +252,20 @@ impl InLine {
                 }
                 continue;
             }
-            let fills = filled(&rings, &held_there);
+            let fills = filled(&rings, &held_outlines);
+            let held_in: Vec<DVec2> = held_there.iter().map(|[p, _]| *p).filter(|p| rings.iter().any(|ring| ring.goes_round(*p))).collect();
             let mut inside = vec![sharpened(&held_edges)];
-            inside.extend(beside.iter().map(|shape| sharpened(&edges(&cut(shape), flat))));
-            let placed = |p: DVec2| on_axis + u * p.x + v * p.y;
+            // A bushing round the shaft is another fit: what it leaves of this one is not filled by it.
+            inside.extend(others.iter().filter(|other| !is_round_all(other, &held_in)).map(|other| sharpened(&every_edge(other))));
             // Of a body that is both in the hole and round it, what is round it is no nearer to the wall.
             let mut near = inside.clone();
             near.iter_mut().for_each(|outline| outline.retain(|side| side.iter().any(|p| rings.iter().any(|ring| ring.goes_round(*p)))));
             let wall: Vec<Segment> = rings.iter().flat_map(|ring| ring.drawn.iter().copied()).collect();
-            cuts.extend(widest(&wall, &inside, &near).map(|(mm, at)| Loosest { mm, at: at.map(placed), fills }));
+            cuts.extend(widest(&wall, &inside, &near).map(|(mm, at)| Loosest { mm, at: at.map(|p| sheets.placed(p, height)), fills }));
+        }
+        // A lid fits by its lip, and its posts reach further down than that.
+        if cuts.iter().any(|cut| cut.fills >= FITS_FROM) {
+            cuts.retain(|cut| cut.fills >= FITS_FROM);
         }
         cuts.sort_by(|a, b| a.mm.total_cmp(&b.mm));
         cuts.get(cuts.len().checked_sub(1)? / 2).copied()
@@ -254,13 +346,12 @@ impl Ring {
     }
 }
 
-/// Of `edges`, those that go round what is held: a post standing in a box is
-/// a wall of its cavity too, and a lid's lip is no nearer for it.
-fn around(mut edges: Vec<Vec<DVec2>>, held: &[Segment]) -> Vec<Ring> {
-    let mut rings = Vec::new();
+/// `edges` sorted into those that run on into one another.
+fn outlines(mut edges: Vec<Vec<DVec2>>) -> Vec<Outline> {
+    let mut outlines = Vec::new();
     while let Some(first) = edges.pop() {
+        let mut open: Vec<DVec2> = ends(&first).to_vec();
         let mut joined = vec![first];
-        let mut open: Vec<DVec2> = ends(&joined[0]).to_vec();
         while let Some(end) = open.pop() {
             while let Some(i) = edges.iter().position(|edge| ends(edge).iter().any(|p| p.distance(end) <= SAME_POINT_MM)) {
                 let edge = edges.swap_remove(i);
@@ -268,9 +359,34 @@ fn around(mut edges: Vec<Vec<DVec2>>, held: &[Segment]) -> Vec<Ring> {
                 joined.push(edge);
             }
         }
-        let meets = |p: DVec2| joined.iter().flat_map(|edge| ends(edge)).filter(|q| q.distance(p) <= SAME_POINT_MM).count();
-        let closed = joined.iter().flat_map(|edge| ends(edge)).all(|p| meets(p) > 1);
-        let drawn: Vec<Segment> = joined.iter().flat_map(|edge| segments(edge)).collect();
+        let every = || joined.iter().flatten().copied();
+        let low = every().fold(DVec2::splat(f64::INFINITY), DVec2::min);
+        let high = every().fold(DVec2::splat(f64::NEG_INFINITY), DVec2::max);
+        outlines.push(Outline { edges: joined, low, high });
+    }
+    outlines
+}
+
+fn every_edge(outlines: &[Outline]) -> Vec<Vec<DVec2>> {
+    outlines.iter().flat_map(|outline| outline.edges.iter().cloned()).collect()
+}
+
+/// Whether one of `outlines` runs round every one of `points`.
+fn is_round_all(outlines: &[Outline], points: &[DVec2]) -> bool {
+    outlines.iter().any(|outline| {
+        let sides = drawn(&outline.edges);
+        !points.is_empty() && points.iter().all(|p| within(&sides, *p) || sides.iter().any(|side| to_segment(*p, *side) <= RIM_MM))
+    })
+}
+
+/// Of `outlines`, those that go round what is held: a post standing in a box is
+/// a wall of its cavity too, and a lid's lip is no nearer for it.
+fn around(outlines: Vec<Outline>, held: &[Segment]) -> Vec<Ring> {
+    let mut rings = Vec::new();
+    for Outline { edges, .. } in outlines {
+        let meets = |p: DVec2| edges.iter().flat_map(|edge| ends(edge)).filter(|q| q.distance(p) <= SAME_POINT_MM).count();
+        let closed = edges.iter().flat_map(|edge| ends(edge)).all(|p| meets(p) > 1);
+        let drawn = drawn(&edges);
         let Some(hull) = Hull::of(drawn.iter().flatten().copied()) else { continue };
         let ring = Ring { drawn, hull, closed };
         // A shaft of the hole's own size is on the wall all round, and what leans on a post from outside is on it in places.
@@ -282,11 +398,20 @@ fn around(mut edges: Vec<Vec<DVec2>>, held: &[Segment]) -> Vec<Ring> {
     rings
 }
 
-/// How much of the hole what is held takes up, each as if it were filled out.
-fn filled(rings: &[Ring], held: &[Segment]) -> f64 {
-    let within = held.iter().flatten().copied().filter(|p| rings.iter().any(|ring| ring.goes_round(*p)));
+/// How much of the hole what is held takes up, each outline of it as if it were
+/// filled out: a hollow lip is as good as a whole one, four posts are four posts.
+fn filled(rings: &[Ring], held: &[Outline]) -> f64 {
     let of_the_hole: f64 = rings.iter().map(|ring| area(&ring.hull)).sum();
-    Hull::of(within).map_or(0.0, |hull| area(&hull)) / of_the_hole
+    let in_it = |outline: &Outline| Hull::of(outline.edges.iter().flatten().copied().filter(|p| rings.iter().any(|ring| ring.goes_round(*p))));
+    let mut hulls: Vec<Hull> = held.iter().filter_map(in_it).collect();
+    hulls.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    let mut apart: Vec<Hull> = Vec::new();
+    for hull in hulls {
+        if !apart.iter().any(|larger| hull.corners.iter().all(|p| larger.past(*p) <= 0.0)) {
+            apart.push(hull);
+        }
+    }
+    apart.iter().map(area).sum::<f64>() / of_the_hole
 }
 
 fn area(hull: &Hull) -> f64 {
@@ -396,9 +521,42 @@ mod tests {
         let cavity = edge(&[[-9.0, -9.0], [9.0, -9.0], [9.0, 9.0], [-9.0, 9.0], [-9.0, -9.0]]);
         let post = edge(&[[3.0, 3.0], [5.0, 3.0], [5.0, 5.0], [3.0, 5.0], [3.0, 3.0]]);
         let lip = closed(&[[-8.0, -8.0], [8.0, -8.0], [8.0, 8.0], [-8.0, 8.0]]);
-        let rings = around(vec![cavity, post], &lip);
+        let rings = around(outlines(vec![cavity, post]), &lip);
         assert_eq!(rings.len(), 1);
         assert!(rings[0].closed);
-        assert!((filled(&rings, &lip) - 256.0 / 324.0).abs() < 1e-9);
+        let square = |half: f64, x: f64| edge(&[[x - half, -half], [x + half, -half], [x + half, half], [x - half, half], [x - half, -half]]);
+        assert!((filled(&rings, &outlines(vec![square(8.0, 0.0), square(7.0, 0.0)])) - 256.0 / 324.0).abs() < 1e-9, "hollow");
+        assert!((filled(&rings, &outlines(vec![square(1.0, -7.0), square(1.0, 7.0)])) - 8.0 / 324.0).abs() < 1e-9, "two posts");
+    }
+
+    #[test]
+    fn a_bushing_goes_round_the_shaft_and_a_key_does_not() {
+        let whole = |r: f64| [0.0, 1.0, 2.0, 3.0].map(|k| quarter(r, [0.0, 0.0], k * std::f64::consts::FRAC_PI_2)).to_vec();
+        let shaft: Vec<DVec2> = whole(5.0).concat();
+        assert!(is_round_all(&outlines([whole(5.1), whole(6.0)].concat()), &shaft));
+        let key = edge(&[[-1.5, 4.0], [1.5, 4.0], [1.5, 6.5], [-1.5, 6.5], [-1.5, 4.0]]);
+        assert!(!is_round_all(&outlines(vec![key]), &shaft));
+    }
+
+    #[test]
+    fn a_counterbore_is_a_step_of_its_bore_and_a_second_lug_is_another_hole() {
+        let opening = |center: f64, depth_mm: f64, wide: f64| OpeningMeasure {
+            body: None,
+            tags: Vec::new(),
+            faces: Vec::new(),
+            across_mm: [wide, wide],
+            bar_mm: wide,
+            round: true,
+            depth_mm,
+            through: true,
+            axis: [0.0, 0.0, 1.0],
+            center: [0.0, 0.0, center],
+            holds: Vec::new(),
+        };
+        // Listed with the middle step last: it joins the two that do not meet.
+        let stepped = [opening(1.0, 2.0, 9.0), opening(9.0, 2.0, 9.0), opening(5.0, 6.0, 5.0)];
+        assert_eq!(InLine::of(&stepped, &[0, 1, 2]).len(), 1);
+        let clevis = [opening(4.0, 8.0, 5.2), opening(17.0, 6.0, 7.0)];
+        assert_eq!(InLine::of(&clevis, &[0, 1]).len(), 2);
     }
 }

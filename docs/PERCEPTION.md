@@ -3360,8 +3360,19 @@ that, none of it a case of its own:
   meet, so a sharp pocket round a cap with round corners is as loose as its
   walls are;
 - only walls that go round the body count, so a post standing in a box is no
-  hole for the lid's lip, and a body that takes up less than half of the hole's
-  section is not what the hole is for.
+  hole for the lid's lip;
+- a body that takes up less than half of the hole's section is not what the
+  hole is for, and says nothing of its size. Where it takes up more at some
+  heights, those answer: a lid fits by its lip, not by the posts under it;
+- two holes in one line are measured apart unless one opens into the other, so
+  a clevis with one lug bored right does not vouch for the second;
+- a bushing round the shaft is a fit of its own, and does not fill the hub's.
+
+The last three came from a review of the first version, which passed a Ø7 lug
+round a Ø5 pin, a hub 1 mm off its shaft, and called a sound lid 18 mm loose:
+`eval/cases/the-wrong-hole-of-two.json`. All holes that run one way are cut by
+one sheet, so 200 pegs in 200 holes cost 5 s to measure, where each cut on its
+own cost 29.
 
 **Checked against drawings.** 400 shafts of random section (stars, polygons,
 crosses, tees, ells; sharp, rounded, blunted; turned and tilted), half of them
@@ -3397,7 +3408,8 @@ where it goes wrong.
 
 **What it does not see.**
 
-- A hole wrong over less than half of the length the body reaches in.
+- A hole wrong over less than half of the length the body reaches in, or only
+  where the body fills less than half of it.
 - A pocket right in front of a short straight side between two long ones: that
   side is taken for a chamfer. A corner sharper than 30° that is blunted reads
   as loose. These are the 3 of the 400.

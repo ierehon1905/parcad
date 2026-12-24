@@ -1020,6 +1020,9 @@ pub struct DroppedInMeasured {
     pub blocked_mm3: f64,
 }
 
+/// The share of a hole's section a body has to take up to be what the hole is for.
+pub const FITS_FROM: f64 = 0.5;
+
 /// The widest gap round a body standing in a hole of another, over most of
 /// the length it reaches in: `openings/loosest.rs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

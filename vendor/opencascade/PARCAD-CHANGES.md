@@ -879,4 +879,6 @@ polyline sampling or micron-rounded geometric hashing (Core v2 Phase 1A):
 
 The edges two shapes' faces cross along, over `BRepAlgoAPI_Section`, which
 `opencascade-sys` already bound. A hole is measured on cuts square to it, and
-its walls alone are a few faces where the body is hundreds.
+its walls alone are a few faces where the body is hundreds. It gives nothing
+where `IsDone()` is false: `Shape()` throws then, through a binding that cannot
+catch it.

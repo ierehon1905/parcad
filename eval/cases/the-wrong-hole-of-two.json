@@ -1,0 +1,249 @@
+{
+  "name": "the-wrong-hole-of-two",
+  "script": "eval/scripts/the-wrong-hole-of-two.js",
+  "why": "Three fits a wrong hole hid in, or a right one was blamed for, until 2026-12-24. The clevis has one lug bored 0.1 mm off its pin and one 1 mm off: measured as one hole, the good lug answered for both. The bushing fills the hub's bore, and the shaft is still 1 mm from the hub. The lid stands in its box by a lip 0.2 mm off the walls, (56 - 55.6)/2, over 3 of the 20 mm its posts reach down: measured at the posts it read 18.5 mm loose. So `loosest_mm` is 1, 1 and 0.2, the first two checks fail and the third passes. docs/PERCEPTION.md §50.",
+  "brep": {
+    "size": [
+      82.0,
+      91.999,
+      36.0
+    ],
+    "volume_mm3": 39488.584,
+    "area_mm2": 31387.866,
+    "triangles": 3240,
+    "bodies": 5,
+    "voids": 0,
+    "stands_on_mm2": 2478.437,
+    "stands_on_patches": 2,
+    "watertight": false,
+    "faces": 61,
+    "edges": 240,
+    "curves": 108,
+    "tangent_curves": 0,
+    "requires": [
+      "part-checks",
+      "widest-gap"
+    ],
+    "named_bodies": {
+      "base": {
+        "size": [
+          60.0,
+          40.0,
+          30.0
+        ],
+        "volume_mm3": 17568.0,
+        "faces": 11,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "bush": {
+        "size": [
+          11.995,
+          11.998,
+          12.0
+        ],
+        "volume_mm3": 376.614,
+        "faces": 4,
+        "edges": 12,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "clevis": {
+        "size": [
+          23.0,
+          20.0,
+          20.0
+        ],
+        "volume_mm3": 6519.196,
+        "faces": 12,
+        "edges": 60,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "hub": {
+        "size": [
+          23.995,
+          23.998,
+          12.0
+        ],
+        "volume_mm3": 4071.504,
+        "faces": 4,
+        "edges": 12,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lid": {
+        "size": [
+          60.0,
+          40.0,
+          22.0
+        ],
+        "volume_mm3": 8008.027,
+        "faces": 24,
+        "edges": 96,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "pin": {
+        "size": [
+          5.0,
+          4.99,
+          30.0
+        ],
+        "volume_mm3": 589.049,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "shaft": {
+        "size": [
+          9.995,
+          9.998,
+          30.0
+        ],
+        "volume_mm3": 2356.194,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "base/lid": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 384.0,
+        "contact_patches": 1,
+        "gap_mm": 0.2,
+        "loosest_mm": 0.2
+      },
+      "bush/base": {
+        "verdict": "clear",
+        "clearance_mm": 35.231,
+        "interference_mm3": 0.0
+      },
+      "bush/lid": {
+        "verdict": "clear",
+        "clearance_mm": 36.362,
+        "interference_mm3": 0.0
+      },
+      "bush/shaft": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "clevis/base": {
+        "verdict": "clear",
+        "clearance_mm": 30.0,
+        "interference_mm3": 0.0
+      },
+      "clevis/bush": {
+        "verdict": "clear",
+        "clearance_mm": 24.0,
+        "interference_mm3": 0.0
+      },
+      "clevis/hub": {
+        "verdict": "clear",
+        "clearance_mm": 18.0,
+        "interference_mm3": 0.0
+      },
+      "clevis/lid": {
+        "verdict": "clear",
+        "clearance_mm": 30.0,
+        "interference_mm3": 0.0
+      },
+      "clevis/pin": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 1.0
+      },
+      "clevis/shaft": {
+        "verdict": "clear",
+        "clearance_mm": 25.0,
+        "interference_mm3": 0.0
+      },
+      "hub/base": {
+        "verdict": "clear",
+        "clearance_mm": 29.231,
+        "interference_mm3": 0.0
+      },
+      "hub/bush": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 452.389,
+        "contact_patches": 1
+      },
+      "hub/lid": {
+        "verdict": "clear",
+        "clearance_mm": 30.585,
+        "interference_mm3": 0.0
+      },
+      "hub/shaft": {
+        "verdict": "clear",
+        "clearance_mm": 1.0,
+        "interference_mm3": 0.0,
+        "loosest_mm": 1.0
+      },
+      "pin/base": {
+        "verdict": "clear",
+        "clearance_mm": 37.5,
+        "interference_mm3": 0.0
+      },
+      "pin/bush": {
+        "verdict": "clear",
+        "clearance_mm": 31.5,
+        "interference_mm3": 0.0
+      },
+      "pin/hub": {
+        "verdict": "clear",
+        "clearance_mm": 25.5,
+        "interference_mm3": 0.0
+      },
+      "pin/lid": {
+        "verdict": "clear",
+        "clearance_mm": 37.5,
+        "interference_mm3": 0.0
+      },
+      "pin/shaft": {
+        "verdict": "clear",
+        "clearance_mm": 32.5,
+        "interference_mm3": 0.0
+      },
+      "shaft/base": {
+        "verdict": "clear",
+        "clearance_mm": 36.231,
+        "interference_mm3": 0.0
+      },
+      "shaft/lid": {
+        "verdict": "clear",
+        "clearance_mm": 36.231,
+        "interference_mm3": 0.0
+      }
+    },
+    "checks": {
+      "passed": 1,
+      "failed": [
+        {
+          "check": "clear clevis↔pin atLeast 0.05 atMost 0.2",
+          "measured_mm": 1.0
+        },
+        {
+          "check": "clear hub↔shaft atLeast 0.05 atMost 0.2",
+          "measured_mm": 1.0
+        }
+      ]
+    }
+  }
+}

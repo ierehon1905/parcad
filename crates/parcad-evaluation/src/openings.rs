@@ -2,13 +2,12 @@
 //! the reply names it. docs/PERCEPTION.md §49.
 
 use crate::holes::{hole_reports, walls_of, Built};
-use crate::loosest::FITS_FROM;
 use crate::{round_mm, EvaluationSnapshot, SizedHole};
 use parcad_core::checks::{Check, HolesCheck, MATCH_MM};
 use parcad_core::graph::{Doc, Op};
 use parcad_core::mechanism::Linkage;
 use parcad_core::view::Axis;
-use parcad_occt::protocol::{FaceSummary, LoosestGap, OpeningMeasure};
+use parcad_occt::protocol::{FaceSummary, LoosestGap, OpeningMeasure, FITS_FROM};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -232,14 +231,12 @@ impl Part<'_> {
             .any(|held| self.holds_the_widest(check, opening, held))
     }
 
-    /// Whether a check of the pair says enough of the hole: one that names the
-    /// widest gap, where the body fills the hole; and one that names only the
-    /// least, where what stands there is as near all round as a fit is, or is
-    /// a post in a box and no fit.
+    /// Whether a check of the pair says enough of the hole: the body fills it,
+    /// and the check names the widest gap, or that is as small as a fit's. A
+    /// post in a box, or a key beside its shaft, says nothing of the hole.
     fn holds_the_widest(&self, check: &Check, opening: &OpeningMeasure, held: &str) -> bool {
         let Some(gap) = self.gaps_in(opening).map(|(_, gap)| gap).find(|gap| gap.body == held) else { return check.at_most.is_none() };
-        let fits = gap.fills >= FITS_FROM;
-        if check.at_most.is_some() { fits } else { gap.mm <= FIT_GAP_MM + MATCH_MM || !fits }
+        gap.fills >= FITS_FROM && (check.at_most.is_some() || gap.mm <= FIT_GAP_MM + MATCH_MM)
     }
 
     /// The gaps measured in this opening.
@@ -460,7 +457,8 @@ mod tests {
         let report = left(least.clone(), gap(1.5, 0.9)).unwrap();
         assert!(report.unchecked[0].ends_with("in hub: the gap round shaft is up to 1.5 mm wide, at (3, 5.81, 0), and no check says how wide it may be"), "{:?}", report.unchecked);
         assert!(report.verdict.starts_with("unchecked: a body stands loosely in the part's one opening,"), "{}", report.verdict);
-        assert!(left(least, gap(18.0, 0.1)).is_none(), "a post in a box is no fit");
+        let post = left(least, gap(18.0, 0.1)).unwrap();
+        assert!(post.verdict.starts_with("unchecked: no check reads the size"), "a post in a box is no fit: {}", post.verdict);
         let widest = serde_json::json!({ "clear": ["hub", "shaft"], "atLeast": 0.05, "atMost": 0.2 });
         assert!(left(widest.clone(), gap(1.5, 0.9)).is_none(), "the check itself fails");
         let posted = left(widest, gap(18.0, 0.1)).unwrap();
