@@ -17,6 +17,7 @@
 #include <BRepOffsetAPI_MakeOffset.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepTools_WireExplorer.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
@@ -24,13 +25,16 @@
 #include <GeomAbs_JoinType.hxx>
 #include <GeomAbs_Shape.hxx>
 #include <GeomConvert.hxx>
+#include <GeomConvert_ApproxCurve.hxx>
 #include <GeomConvert_CompCurveToBSplineCurve.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_Curve.hxx>
+#include <Geom_OffsetCurve.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <NCollection_Array1.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_Orientation.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
@@ -547,6 +551,47 @@ inline TopoDS_Wire parcad_one_edge(const TopoDS_Wire& inset, const TopoDS_Wire& 
     throw std::runtime_error("the joined inset edge could not be made into a wire");
   }
   return make_wire.Wire();
+}
+
+// The edge with an offset curve written out as the B-spline it is within
+// `tolerance`, between the same vertices. The offset builder leaves a
+// Geom_OffsetCurve beside its exact image on the builder's own plane; joined
+// to an edge that lacks that image, the wire is laid on a new plane, onto
+// which ProjLib was measured to put an offset curve 0.0068 mm off, far enough
+// for neighbours to cross. A B-spline's poles go onto a plane exactly.
+inline std::unique_ptr<TopoDS_Edge> parcad_edge_written_out(const TopoDS_Edge& edge, double tolerance) {
+  double first = 0.0;
+  double last = 0.0;
+  Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+  if (curve.IsNull()) {
+    throw std::runtime_error("the edge carries no 3D curve");
+  }
+  double error = 0.0;
+  if (curve->IsKind(STANDARD_TYPE(Geom_OffsetCurve))) {
+    GeomConvert_ApproxCurve written(new Geom_TrimmedCurve(curve, first, last), tolerance, GeomAbs_C2, 200, 14);
+    if (!written.HasResult() || written.MaxError() > tolerance) {
+      throw std::runtime_error("an offset curve could not be written as a B-spline within " + std::to_string(tolerance) +
+                               " mm");
+    }
+    error = written.MaxError();
+    curve = written.Curve();
+    first = curve->FirstParameter();
+    last = curve->LastParameter();
+  }
+  TopoDS_Vertex begins;
+  TopoDS_Vertex ends;
+  TopExp::Vertices(TopoDS::Edge(edge.Oriented(TopAbs_FORWARD)), begins, ends);
+  BRep_Builder builder;
+  TopoDS_Edge result;
+  builder.MakeEdge(result, curve, std::max(error, BRep_Tool::Tolerance(edge)));
+  builder.Add(result, begins.Oriented(TopAbs_FORWARD));
+  builder.Add(result, ends.Oriented(TopAbs_REVERSED));
+  builder.Range(result, first, last);
+  result.Orientation(edge.Orientation());
+  for (const TopoDS_Vertex& vertex : {begins, ends}) {
+    builder.UpdateVertex(vertex, BRep_Tool::Tolerance(result));
+  }
+  return std::unique_ptr<TopoDS_Edge>(new TopoDS_Edge(result));
 }
 
 // The inset's edges rewired to begin and run as the outline does.

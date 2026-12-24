@@ -76,6 +76,14 @@ impl Edge {
         ffi::parcad_edge_deviation(&self.inner, &flat).map_err(|e| e.what().to_string())
     }
 
+    /// The same edge between the same vertices, an offset curve written out as
+    /// a B-spline within `tolerance`: what an edge taken from [`Wire::inset`]
+    /// needs before it is joined to edges made afresh.
+    pub fn written_out(&self, tolerance: f64) -> Result<Edge, String> {
+        let inner = ffi::parcad_edge_written_out(&self.inner, tolerance).map_err(|e| e.what().to_string())?;
+        Ok(Edge { inner })
+    }
+
     /// A B-spline fitted through `points` in order (`AppDef_BSplineCompute`
     /// as `GeomAPI_PointsToBSpline` drives it: chord-length parameters,
     /// degree 3 to 8, C2), passing through the first and last point exactly
@@ -197,6 +205,8 @@ pub(crate) mod ffi {
             mults: &[i32],
             degree: i32,
         ) -> Result<UniquePtr<TopoDS_Edge>>;
+
+        fn parcad_edge_written_out(edge: &TopoDS_Edge, tolerance: f64) -> Result<UniquePtr<TopoDS_Edge>>;
 
         fn parcad_edge_deviation(edge: &TopoDS_Edge, points: &[f64]) -> Result<f64>;
 

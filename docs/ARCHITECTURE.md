@@ -1740,7 +1740,8 @@ is geometry the script draws on the halves, not another option of `splitAt`.
 - **The cut** is `under_the_seam` in `backend/ops/treatments.rs`. The seam's
   walls run the way the part prints, so both halves lie flat and the knob is
   printed in the plane of the layers. A cut lying on the bed has no such way
-  and is refused. The gap, 0.2 mm unless the script says, comes off one side.
+  and is refused. The gap, 0.2 mm unless the script says, comes off one side,
+  stepped in close round the line (GOTCHAS, "A seam's gap is stepped near its line").
 - **The lock** is measured on the finished bodies (`parcad-occt`'s `seam.rs`),
   never read off the line: a hole beside the seam or a chamfer over it can
   free what the line held. Both are sliced at three heights and the outlines

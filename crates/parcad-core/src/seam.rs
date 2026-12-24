@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 /// Most copies of a line one stretch of cut face is given.
 const MOST_COPIES: f64 = 100.0;
 
+/// How far past a line's ends, and behind it, the box its gap is stepped in
+/// stands. Measured over eight shapes of line and six widths: at 40 mm past the
+/// ends the kernel refuses a puzzle edge, and under 8 mm behind a row of arcs.
+const NEAR_SIDE_MM: f64 = 0.5;
+const NEAR_BACK_MM: f64 = 8.0;
+
 /// The line `Op::SplitAt` cuts along.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -161,7 +167,38 @@ pub struct SeamRegion {
     /// Everything under the line.
     pub under: Section,
     /// The same, stepped back by the gap; `None` with no gap.
-    pub under_with_gap: Option<Section>,
+    pub under_with_gap: Option<SteppedBack>,
+}
+
+/// The side under a line, stepped back from it by the gap, two ways: the
+/// kernel's inset fails on some lines in an outline as large as the part, and
+/// on others in one drawn close round the line. Both are measured, so either
+/// is the answer. docs/GOTCHAS.md, "A seam's gap is stepped near its line".
+#[derive(Debug, Clone)]
+pub struct SteppedBack {
+    /// The whole side under the line, stepped back.
+    pub whole: Section,
+    /// The line closed by a box close round it, stepped back.
+    pub near: Section,
+    /// The box's three walls as they lie once stepped back: how far back, and
+    /// how far across on either side.
+    pub walls: SteppedWalls,
+    /// The corners that close the line round the whole part in the box's
+    /// place, from the line's end round to its start.
+    pub far: [[f64; 2]; 4],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SteppedWalls {
+    pub back: f64,
+    pub across: [f64; 2],
+}
+
+impl SteppedWalls {
+    pub fn hold(&self, [out, across]: [f64; 2]) -> bool {
+        const ON_WALL_MM: f64 = 1e-6;
+        out <= self.back + ON_WALL_MM || across <= self.across[0] + ON_WALL_MM || across >= self.across[1] - ON_WALL_MM
+    }
 }
 
 impl Seam {
@@ -187,12 +224,26 @@ impl Seam {
         let back = -(below.max(-low[0]) + beyond);
         // The line runs either way across; past its ends the cut goes straight on.
         let turn = if last[1] >= first[1] { 1.0 } else { -1.0 };
-        let mut closed = line;
-        closed.extend([[last[0], turn * side], [back, turn * side], [back, -turn * side], [first[0], -turn * side]].map(SectionEntry::Point));
-        let under = section::resolve(&closed, "seam")?;
-        let under_with_gap = (self.gap > 0.0)
-            .then(|| section::resolve(&[SectionEntry::Inset { of: closed, by: self.gap }], "seam"))
-            .transpose()?;
+        let round = |back: f64, [before, after]: [f64; 2], step: f64| {
+            [[last[0] - step, after], [back, after], [back, before], [first[0] - step, before]]
+        };
+        let closed = |corners: [[f64; 2]; 4]| {
+            line.iter().cloned().chain(corners.map(SectionEntry::Point)).collect::<Vec<_>>()
+        };
+        let under = section::resolve(&closed(round(back, [-turn * side, turn * side], 0.0)), "seam")?;
+        let stepped = || -> Result<SteppedBack, String> {
+            let near = [low[1] - NEAR_SIDE_MM - 2.0 * self.gap, high[1] + NEAR_SIDE_MM + 2.0 * self.gap];
+            let behind = low[0] - NEAR_BACK_MM - 2.0 * self.gap;
+            let [before, after] = if turn > 0.0 { near } else { [near[1], near[0]] };
+            let inset = |of| section::resolve(&[SectionEntry::Inset { of, by: self.gap }], "seam");
+            Ok(SteppedBack {
+                whole: inset(closed(round(back, [-turn * side, turn * side], 0.0)))?,
+                near: inset(closed(round(behind, [before, after], 0.0)))?,
+                walls: SteppedWalls { back: behind + self.gap, across: [near[0] + self.gap, near[1] - self.gap] },
+                far: round(back, [-turn * side, turn * side], self.gap),
+            })
+        };
+        let under_with_gap = (self.gap > 0.0).then(stepped).transpose()?;
         Ok(SeamRegion { under, under_with_gap })
     }
 }
@@ -336,7 +387,7 @@ mod tests {
     fn a_puzzle_edge_is_one_curve_sized_to_its_face() {
         let region = ready("puzzle").region(&[[-25.5, 25.5]], 25.5, 100.0).unwrap();
         assert!(region.under.has_curves());
-        assert_eq!(region.under_with_gap.unwrap().inset, Some(0.2));
+        assert_eq!(region.under_with_gap.unwrap().near.inset, Some(0.2));
         let small = ready("puzzle").region(&[[-10.0, 10.0]], 10.0, 100.0).unwrap();
         assert!(small.under.bounds().1[0] < 10.0, "{:?}", small.under.bounds());
     }

@@ -1,0 +1,35 @@
+//! The gap along a seam's line, stepped on many widths of cut face and of part.
+
+use super::*;
+use parcad_core::seam::Seam;
+
+fn ready(name: &str) -> Seam {
+    let all: serde_json::Value = serde_json::from_str(include_str!("../../../../../eval/seams.json")).unwrap();
+    serde_json::from_value(all[name].clone()).unwrap()
+}
+
+/// A hand-drawn hook: one half curls round the other.
+fn hook() -> Seam {
+    let through = [[-1, 14], [1, 7], [8, 4], [14, 7], [19, 2], [17, -6], [10, -10], [4, -13], [0, -18]];
+    serde_json::from_value(serde_json::json!({ "line": [[1, 25], { "spline": through }, [2, -25]], "gap": 0.2 })).unwrap()
+}
+
+#[test]
+fn a_seam_takes_its_gap_on_a_part_far_wider_than_the_cut() {
+    let flat = |[x, y]: [f64; 2]| DVec3::new(x, y, 0.0);
+    let refused_once = [10.274, 12.411, 18.822, 25.233, 60.0];
+    for (name, seam) in [("puzzle", ready("puzzle")), ("dovetail", ready("dovetail")), ("hook", hook())] {
+        for half in refused_once {
+            for (beside, below) in [(half, 30.0), (half + 60.0, 57.3), (half + 150.0, 200.0)] {
+                let region = seam.region(&[[-half, half]], beside, below).unwrap();
+                let what = format!("{name} on a face {:.1} mm across, {beside:.0} mm beside", 2.0 * half);
+                let stepped = stepped_seam_wire(&region.under_with_gap.unwrap(), flat).unwrap_or_else(|e| panic!("{what}: {e:#}"));
+                let (volume, _) = Shape::from(Face::from_wire(&stepped).extrude(DVec3::Z)).volume_by_spans(1e-6).unwrap();
+                // The gap is a band 0.2 mm wide along a line that runs the whole way across the part.
+                let taken = region.under.area.abs() - volume.abs();
+                let straight_across = 0.2 * 2.0 * beside;
+                assert!(taken > straight_across && taken < 3.0 * straight_across + 20.0, "{what}: {taken} mm² taken");
+            }
+        }
+    }
+}

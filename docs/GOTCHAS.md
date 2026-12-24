@@ -2982,6 +2982,33 @@ A latent bug in an example: placing a lid at `h` instead of `h - wall` sealed th
 box in *both* backends, so nothing looked wrong. Geometry that is subtly wrong in
 the same way everywhere is the hardest kind to see.
 
+### A seam's gap is stepped near its line
+
+One puzzle cut in four was refused, on parts wider than their cut face: "the
+kernel's offset builder could not step this outline inward, nor at any smaller
+distance". The gap was made by stepping in the whole side under the line, a box
+as large as the part. `BRepOffsetAPI_MakeOffset` finds the medial axis of that
+whole box to move a line by 0.2 mm, and with a long straight wall beside a small
+curve it returns an open wire (`BRepFill_OffsetWire::FixHoles`, "Wrong wire").
+It is the box that does it: on one line, walls three line-widths away failed on
+33 of 60 faces and walls half a width away on none of 240.
+
+So `Seam::region` closes the line twice. `near` is a box 0.5 mm past its ends and
+8 mm behind it. `near_seam_wire` steps that in, drops the box's walls and closes
+what is left round the whole part with straight ones. Where the kernel refuses
+`near`, `stepped_seam_wire` steps in the whole outline as before. Every inset is
+measured by `inset_wire`, so either is right.
+
+A trap on the way: the kernel keeps the inset of a B-spline as a
+`Geom_OffsetCurve` with its exact image on the builder's own plane. Join that
+edge to a fresh one, which has no such image, and the face is laid on a new
+plane, onto which the offset curve is projected 0.0068 mm off: neighbours cross
+and `BRepCheck` says `UnorientableShape`. `Edge::written_out` makes each a
+B-spline within 0.00001 mm first.
+
+Still refused on some faces: a row of three or more arcs meeting in sharp cusps,
+and a `{ fit }` line. A `{ spline }` through the same points builds.
+
 ### Every outline with an inward corner was refused as an inset *(fixed 2026-11-09)*
 
 An L of 100 × 100 less a 40 × 40 corner, inset 10, was refused: "strays

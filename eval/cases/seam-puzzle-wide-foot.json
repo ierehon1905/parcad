@@ -1,0 +1,66 @@
+{
+  "name": "seam-puzzle-wide-foot",
+  "script": "eval/scripts/seam-puzzle-wide-foot.js",
+  "why": "A puzzle seam on a part far wider than its cut face: 24.7 mm across, with the foot reaching 75 mm either side. Stepping the gap in an outline as large as the part was refused by the kernel; the halves are the arm and foot less a sliver 0.2 mm wide along the seam.",
+  "brep": {
+    "size": [
+      260.0,
+      150.0,
+      8.0
+    ],
+    "volume_mm3": 71354.277,
+    "area_mm2": 25092.412,
+    "triangles": 872,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 8919.29,
+    "stands_on_patches": 2,
+    "watertight": true,
+    "faces": 25,
+    "edges": 126,
+    "curves": 54,
+    "tangent_curves": 0,
+    "requires": [
+      "split-at",
+      "split-seam"
+    ],
+    "joints": [
+      "`wall` and `tip` lock: pulled apart along x they catch after 0.376 mm, and no pull in the plane of the seam frees them until the plastic gives 1.49 mm. One drops into the other along z, 0.197 mm of room between them"
+    ],
+    "named_bodies": {
+      "tip": {
+        "size": [
+          110.944,
+          24.7,
+          8.0
+        ],
+        "volume_mm3": 21251.808,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "wall": {
+        "size": [
+          159.001,
+          150.0,
+          8.0
+        ],
+        "volume_mm3": 50102.469,
+        "faces": 19,
+        "edges": 102,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "wall/tip": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    }
+  }
+}
