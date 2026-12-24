@@ -874,3 +874,9 @@ polyline sampling or micron-rounded geometric hashing (Core v2 Phase 1A):
   normals and wire tangents at the edge's arc-length midpoint (with pcurve fast
   path, plane fast path, projection fallback, and parameter fallback if
   degenerate).
+
+## `BooleanShape::section`
+
+The edges two shapes' faces cross along, over `BRepAlgoAPI_Section`, which
+`opencascade-sys` already bound. A hole is measured on cuts square to it, and
+its walls alone are a few faces where the body is hundreds.

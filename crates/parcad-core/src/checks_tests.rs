@@ -56,6 +56,19 @@ fn a_gap_beside_a_contact_belongs_to_touching() {
 }
 
 #[test]
+fn the_widest_gap_belongs_to_a_pair_held_at_one_pose() {
+    let bodies = ["hub", "shaft"];
+    let fit = read(serde_json::json!({ "clear": ["hub", "shaft"], "atLeast": 0.05, "atMost": 0.2 }));
+    fit.validate(1, &bodies, &[], None).unwrap();
+    assert_eq!(fit.sentence(), "clear hub↔shaft atLeast 0.05 atMost 0.2");
+    read(serde_json::json!({ "touching": ["hub", "shaft"], "atMost": 0.2 })).validate(1, &bodies, &[], None).unwrap();
+    let refused = |check: serde_json::Value| read(check).validate(1, &bodies, &[], None).unwrap_err();
+    assert!(refused(serde_json::json!({ "interferes": ["hub", "shaft"], "atMost": 0.2 })).contains("only clear and touching read"));
+    assert!(refused(serde_json::json!({ "clear": ["hub", "shaft"], "atLeast": 0.3, "atMost": 0.2 })).contains("atLeast 0.3 is above atMost 0.2"));
+    assert!(refused(serde_json::json!({ "clear": ["hub", "shaft"], "atMost": 0 })).contains("above 0 mm"));
+}
+
+#[test]
 fn a_request_reads_as_size_holes_and_a_feature() {
     let size = read(serde_json::json!({ "size": { "is": [80, 50, 6] } }));
     size.validate(1, &[], &[], None).unwrap();

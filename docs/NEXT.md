@@ -911,8 +911,12 @@ A knob with a 0.5 mm slit where a D-shaft goes passed every verdict. The reply
 now measures every hole and pocket and names the ones no check reads
 (`openings`), and `holes: { across: [5.5, 6] }` checks one that is not round:
 docs/PERCEPTION.md §49, with the sections and conditions it was held to and
-what it does not see.
+what it does not see. A hole that is big enough and the wrong shape is read
+against the body drawn in it, by the widest gap: `atMost`, §50.
 
+- **`check_fit` reads the least gap alone.** 3 of 40 trials that had to show a
+  shaft fits asked it and nothing else, and a hole of the wrong shape passes
+  there. The measure in `openings/loosest.rs` takes any two shapes.
 - **The window does not say it.** The verdict is in the reply a model reads.
   A line in the Problems tab, lighting the opening's walls, wants a design of
   its own first; the worker already sends the faces. It must also call

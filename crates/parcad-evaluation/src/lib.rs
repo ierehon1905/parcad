@@ -11,6 +11,7 @@ use parcad_core::{
     graph::{Doc, Op},
     mesh::Tessellation,
 };
+use parcad_occt::protocol::LoosestGap;
 use serde::Serialize;
 
 /// Read an intent graph, naming the fix if it will not parse.
@@ -20,6 +21,7 @@ mod close_up;
 pub mod form;
 pub mod holes;
 mod joints;
+pub mod loosest;
 pub mod openings;
 mod symmetry;
 pub mod press_fit;
@@ -33,6 +35,7 @@ pub use close_up::{CloseUp, SectionCut, REFERENCE_IN_CLOSE_UP};
 pub use form::FormReport;
 pub use holes::{HoleReport, SizedHole};
 pub use joints::{JointFinding, JointsReport};
+pub use loosest::loosest_fit;
 pub use openings::OpeningsReport;
 pub use symmetry::{SymmetryReport, UnmirroredPair};
 pub use press_fit::{PressFitReport, PressRing};
@@ -707,6 +710,9 @@ pub struct EvaluationSnapshot {
     /// nothing reads, as `Verdicts::openings`.
     #[serde(skip)]
     pub openings: Vec<parcad_occt::protocol::OpeningMeasure>,
+    /// The widest gap in each hole a checked body stands in, for the same.
+    #[serde(skip)]
+    pub loosest: Vec<LoosestGap>,
     /// Every cut that took material from a named feature besides the one
     /// it was for — "grille cuts boss" — measured on the exact solids as the
     /// cut was made, with the volume it took and where. Empty is the common
@@ -929,6 +935,17 @@ pub struct BodyFit {
     /// A point on `a`, then one on `b`, that gap is between.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap_at_mm: Option<[[f64; 3]; 2]>,
+    /// Where a `clear` or `touching` check names the pair and one stands in a
+    /// hole of the other: the widest the gap round it is, mm, over most of the
+    /// length it reaches in. Beside a small clearance, a large one says the
+    /// hole is not the shape of what stands in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loosest_mm: Option<f64>,
+    /// A point on the hole's wall, then the nearest of what stands in it:
+    /// where a failed check says it was measured.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub loosest_at_mm: Option<[[f64; 3]; 2]>,
     /// In place of `clearance_mm` for a pair farther apart than the nearest
     /// ones, which alone are measured exactly: certainly clear, by at least
     /// this much. `bodies: [a, b]` measures it.
@@ -975,6 +992,8 @@ impl From<&parcad_occt::BodyFit> for BodyFit {
             contact_center_mm: f.contact_center_mm.map(round_point),
             gap_mm: f.gap_mm.map(round_mm),
             gap_at_mm: f.gap_at_mm.map(|[a, b]| [round_point(a), round_point(b)]),
+            loosest_mm: None,
+            loosest_at_mm: None,
             // Down, so the figure stays a lower bound.
             clearance_at_least_mm: f.clearance_at_least_mm.map(|mm| (mm * 1e3).floor() / 1e3),
             press_fit: f.press_fit.clone(),
@@ -1026,7 +1045,7 @@ pub fn body_reports(s: &parcad_occt::Success) -> (Vec<BodyReport>, Vec<BodyFit>)
             .iter()
             .map(|b| BodyReport::of(b, s.surfaces.iter().find(|m| m.body.as_deref() == Some(b.name.as_str()))))
             .collect(),
-        if s.pairs_left == 0 { s.between.iter().map(BodyFit::from).collect() } else { Vec::new() },
+        if s.pairs_left == 0 { s.between.iter().map(|fit| BodyFit::from(fit).with_loosest(&s.loosest)).collect() } else { Vec::new() },
     )
 }
 
@@ -1382,7 +1401,7 @@ pub fn describe(
         verdicts: Verdicts {
             form: FormReport::of(s.edge_finish),
             joints: JointsReport::of(doc, &s.joints, &s.dropped_in, &between_bodies),
-            openings: OpeningsReport::of(doc, &s.openings, &s.faces, &[]),
+            openings: OpeningsReport::of(doc, &s.openings, &s.loosest, &s.faces, &[]),
             symmetry: SymmetryReport::of(&s.unmirrored, doc.brief.as_ref().and_then(|brief| brief.asymmetric.as_deref())),
             press_fit: PressFitReport::of_bodies(doc.brief.as_ref(), &named_bodies, &between_bodies),
             ..Verdicts::default()
@@ -1441,6 +1460,7 @@ pub fn describe(
         holes: Vec::new(),
         holes_note: None,
         openings: s.openings.clone(),
+        loosest: s.loosest.clone(),
         collisions: s.collisions.iter().map(Collision::from).collect(),
         materials: authored_materials(doc),
         printed_apart: apart,
@@ -1911,6 +1931,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             openings: Vec::new(),
+            loosest: Vec::new(),
             unmirrored: Vec::new(),
             joints: Vec::new(),
             dropped_in: Vec::new(),
@@ -2053,6 +2074,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             openings: Vec::new(),
+            loosest: Vec::new(),
             unmirrored: Vec::new(),
             joints: Vec::new(),
             dropped_in: Vec::new(),

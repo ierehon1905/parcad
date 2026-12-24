@@ -1,0 +1,585 @@
+{
+  "name": "a-shaft-in-every-hole",
+  "script": "eval/scripts/a-shaft-in-every-hole.js",
+  "why": "How loosely a body stands in its hole, on ten shafts of any section in a plate, each held to `{ clear, atLeast: 0.05, atMost: 0.16 }`. Every least gap passes; `loosest_mm` is the widest one, from the drawing: a keyway twice as wide as its key (6 - 3)/2 = 1.5, one cut too deep 8.5 - 6.4 = 2.1, a round hole over a flat 3.1 - 2.5 = 0.6, a round hole round a cross 2.7·cos 45° - 0.9 = 1.009 between two arms, and a bore 2 mm too big all round. The five right ones pass at 0.1 and 0.15: a keyed shaft, one on a slant, a cross through a chamfer and a groove that take less than half the length, a T, and a shaft whose key is a body of its own. docs/PERCEPTION.md §50.",
+  "brep": {
+    "size": [
+      160.0,
+      90.0,
+      14.0
+    ],
+    "volume_mm3": 191667.78,
+    "area_mm2": 38886.252,
+    "triangles": 3068,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 13699.614,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 69,
+    "edges": 390,
+    "curves": 190,
+    "tangent_curves": 0,
+    "requires": [
+      "part-checks",
+      "reference-bodies",
+      "widest-gap"
+    ],
+    "named_bodies": {
+      "axle": {
+        "reference": true,
+        "size": [
+          4.8,
+          4.8,
+          30.0
+        ],
+        "volume_mm3": 421.2,
+        "faces": 14,
+        "edges": 72,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "cross": {
+        "reference": true,
+        "size": [
+          4.8,
+          4.8,
+          30.0
+        ],
+        "volume_mm3": 421.2,
+        "faces": 14,
+        "edges": 72,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "deep": {
+        "reference": true,
+        "size": [
+          9.997,
+          11.4,
+          30.0
+        ],
+        "volume_mm3": 2489.039,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "flat": {
+        "reference": true,
+        "size": [
+          5.996,
+          5.495,
+          30.0
+        ],
+        "volume_mm3": 814.468,
+        "faces": 4,
+        "edges": 12,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "key": {
+        "reference": true,
+        "size": [
+          9.997,
+          11.4,
+          30.0
+        ],
+        "volume_mm3": 2489.039,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "keybar": {
+        "reference": true,
+        "size": [
+          3.0,
+          2.8,
+          20.0
+        ],
+        "volume_mm3": 168.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "loose": {
+        "reference": true,
+        "size": [
+          9.995,
+          9.998,
+          30.0
+        ],
+        "volume_mm3": 2356.194,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "loosekey": {
+        "reference": true,
+        "size": [
+          9.997,
+          9.77,
+          30.0
+        ],
+        "volume_mm3": 2237.039,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plate": {
+        "size": [
+          160.0,
+          90.0,
+          14.0
+        ],
+        "volume_mm3": 191667.78,
+        "faces": 69,
+        "edges": 390,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "slant": {
+        "reference": true,
+        "size": [
+          7.998,
+          33.514,
+          58.182
+        ],
+        "volume_mm3": 3140.977,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "tee": {
+        "reference": true,
+        "size": [
+          10.0,
+          9.0,
+          30.0
+        ],
+        "volume_mm3": 1620.0,
+        "faces": 10,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "wide": {
+        "reference": true,
+        "size": [
+          9.997,
+          11.4,
+          30.0
+        ],
+        "volume_mm3": 2489.039,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "axle/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 116.131,
+        "interference_mm3": 0.0
+      },
+      "axle/loose": {
+        "verdict": "clear",
+        "clearance_mm": 52.6,
+        "interference_mm3": 0.0
+      },
+      "axle/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 112.6,
+        "interference_mm3": 0.0
+      },
+      "axle/slant": {
+        "verdict": "clear",
+        "clearance_mm": 83.6,
+        "interference_mm3": 0.0
+      },
+      "axle/tee": {
+        "verdict": "clear",
+        "clearance_mm": 22.6,
+        "interference_mm3": 0.0
+      },
+      "cross/axle": {
+        "verdict": "clear",
+        "clearance_mm": 124.877,
+        "interference_mm3": 0.0
+      },
+      "cross/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 41.2,
+        "interference_mm3": 0.0
+      },
+      "cross/loose": {
+        "verdict": "clear",
+        "clearance_mm": 70.687,
+        "interference_mm3": 0.0
+      },
+      "cross/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 42.835,
+        "interference_mm3": 0.0
+      },
+      "cross/slant": {
+        "verdict": "clear",
+        "clearance_mm": 42.599,
+        "interference_mm3": 0.0
+      },
+      "cross/tee": {
+        "verdict": "clear",
+        "clearance_mm": 95.334,
+        "interference_mm3": 0.0
+      },
+      "deep/axle": {
+        "verdict": "clear",
+        "clearance_mm": 70.687,
+        "interference_mm3": 0.0
+      },
+      "deep/cross": {
+        "verdict": "clear",
+        "clearance_mm": 52.6,
+        "interference_mm3": 0.0
+      },
+      "deep/flat": {
+        "verdict": "clear",
+        "clearance_mm": 22.0,
+        "interference_mm3": 0.0
+      },
+      "deep/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 67.96,
+        "interference_mm3": 0.0
+      },
+      "deep/loose": {
+        "verdict": "clear",
+        "clearance_mm": 40.0,
+        "interference_mm3": 0.0
+      },
+      "deep/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 68.102,
+        "interference_mm3": 0.0
+      },
+      "deep/slant": {
+        "verdict": "clear",
+        "clearance_mm": 40.062,
+        "interference_mm3": 0.0
+      },
+      "deep/tee": {
+        "verdict": "clear",
+        "clearance_mm": 49.564,
+        "interference_mm3": 0.0
+      },
+      "flat/axle": {
+        "verdict": "clear",
+        "clearance_mm": 97.422,
+        "interference_mm3": 0.0
+      },
+      "flat/cross": {
+        "verdict": "clear",
+        "clearance_mm": 24.6,
+        "interference_mm3": 0.0
+      },
+      "flat/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 49.088,
+        "interference_mm3": 0.0
+      },
+      "flat/loose": {
+        "verdict": "clear",
+        "clearance_mm": 50.31,
+        "interference_mm3": 0.0
+      },
+      "flat/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 50.31,
+        "interference_mm3": 0.0
+      },
+      "flat/slant": {
+        "verdict": "clear",
+        "clearance_mm": 31.448,
+        "interference_mm3": 0.0
+      },
+      "flat/tee": {
+        "verdict": "clear",
+        "clearance_mm": 70.33,
+        "interference_mm3": 0.0
+      },
+      "key/axle": {
+        "verdict": "clear",
+        "clearance_mm": 42.6,
+        "interference_mm3": 0.0
+      },
+      "key/cross": {
+        "verdict": "clear",
+        "clearance_mm": 112.6,
+        "interference_mm3": 0.0
+      },
+      "key/deep": {
+        "verdict": "clear",
+        "clearance_mm": 50.0,
+        "interference_mm3": 0.0
+      },
+      "key/flat": {
+        "verdict": "clear",
+        "clearance_mm": 82.0,
+        "interference_mm3": 0.0
+      },
+      "key/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 121.266,
+        "interference_mm3": 0.0
+      },
+      "key/loose": {
+        "verdict": "clear",
+        "clearance_mm": 68.102,
+        "interference_mm3": 0.0
+      },
+      "key/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 120.0,
+        "interference_mm3": 0.0
+      },
+      "key/slant": {
+        "verdict": "clear",
+        "clearance_mm": 89.235,
+        "interference_mm3": 0.0
+      },
+      "key/tee": {
+        "verdict": "clear",
+        "clearance_mm": 49.564,
+        "interference_mm3": 0.0
+      },
+      "key/wide": {
+        "verdict": "clear",
+        "clearance_mm": 20.0,
+        "interference_mm3": 0.0
+      },
+      "loose/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 53.611,
+        "interference_mm3": 0.0
+      },
+      "loose/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 50.0,
+        "interference_mm3": 0.0
+      },
+      "loose/slant": {
+        "verdict": "clear",
+        "clearance_mm": 21.0,
+        "interference_mm3": 0.0
+      },
+      "loosekey/keybar": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 106.788,
+        "contact_patches": 1
+      },
+      "plate/axle": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 0.1
+      },
+      "plate/cross": {
+        "verdict": "clear",
+        "clearance_mm": 0.137,
+        "interference_mm3": 0.0,
+        "loosest_mm": 1.009
+      },
+      "plate/deep": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 2.1
+      },
+      "plate/flat": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 0.6
+      },
+      "plate/key": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 0.1
+      },
+      "plate/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0
+      },
+      "plate/loose": {
+        "verdict": "clear",
+        "clearance_mm": 2.0,
+        "interference_mm3": 0.0,
+        "loosest_mm": 2.0
+      },
+      "plate/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 0.1
+      },
+      "plate/slant": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 0.1
+      },
+      "plate/tee": {
+        "verdict": "clear",
+        "clearance_mm": 0.075,
+        "interference_mm3": 0.0,
+        "loosest_mm": 0.15
+      },
+      "plate/wide": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 1.5
+      },
+      "slant/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 24.5,
+        "interference_mm3": 0.0
+      },
+      "slant/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 21.0,
+        "interference_mm3": 0.0
+      },
+      "tee/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 83.526,
+        "interference_mm3": 0.0
+      },
+      "tee/loose": {
+        "verdict": "clear",
+        "clearance_mm": 20.0,
+        "interference_mm3": 0.0
+      },
+      "tee/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 80.0,
+        "interference_mm3": 0.0
+      },
+      "tee/slant": {
+        "verdict": "clear",
+        "clearance_mm": 51.0,
+        "interference_mm3": 0.0
+      },
+      "wide/axle": {
+        "verdict": "clear",
+        "clearance_mm": 50.79,
+        "interference_mm3": 0.0
+      },
+      "wide/cross": {
+        "verdict": "clear",
+        "clearance_mm": 82.6,
+        "interference_mm3": 0.0
+      },
+      "wide/deep": {
+        "verdict": "clear",
+        "clearance_mm": 20.0,
+        "interference_mm3": 0.0
+      },
+      "wide/flat": {
+        "verdict": "clear",
+        "clearance_mm": 52.0,
+        "interference_mm3": 0.0
+      },
+      "wide/keybar": {
+        "verdict": "clear",
+        "clearance_mm": 93.657,
+        "interference_mm3": 0.0
+      },
+      "wide/loose": {
+        "verdict": "clear",
+        "clearance_mm": 48.31,
+        "interference_mm3": 0.0
+      },
+      "wide/loosekey": {
+        "verdict": "clear",
+        "clearance_mm": 92.956,
+        "interference_mm3": 0.0
+      },
+      "wide/slant": {
+        "verdict": "clear",
+        "clearance_mm": 62.788,
+        "interference_mm3": 0.0
+      },
+      "wide/tee": {
+        "verdict": "clear",
+        "clearance_mm": 43.5,
+        "interference_mm3": 0.0
+      }
+    },
+    "checks": {
+      "passed": 5,
+      "failed": [
+        {
+          "check": "clear plate↔wide atLeast 0.05 atMost 0.16",
+          "measured_mm": 1.5
+        },
+        {
+          "check": "clear plate↔deep atLeast 0.05 atMost 0.16",
+          "measured_mm": 2.1
+        },
+        {
+          "check": "clear plate↔flat atLeast 0.05 atMost 0.16",
+          "measured_mm": 0.6
+        },
+        {
+          "check": "clear plate↔cross atLeast 0.05 atMost 0.16",
+          "measured_mm": 1.009
+        },
+        {
+          "check": "clear plate↔loose atLeast 0.05 atMost 0.16",
+          "measured_mm": 2.0
+        }
+      ]
+    },
+    "overhang": {
+      "plate": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 34.182,
+        "bed_mm2": 13699.614,
+        "faces": 1,
+        "bridges": 1,
+        "hanging_mm2": 21.092,
+        "split_mm2": 0.0,
+        "split_pieces": 2,
+        "split_joint_mm2": 13665.432,
+        "support_mm3": 68.531
+      }
+    }
+  }
+}

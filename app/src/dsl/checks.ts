@@ -14,16 +14,14 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
 
 /**
  * One rule the built part must hold, written as `checks: [...]` beside the
- * bodies. Judged on every build and reported first, each failure measured
- * and located.
+ * bodies. Judged on every build, each failure measured and located.
  *
  * - Before modelling, write the request's numbers as checks: size, holes,
- *   where features sit. `openings` then names each hole or pocket left
- *   unsized.
- * - One head key per check: `size`, `holes`, `feature`, `clear`,
- *   `interferes`, `touching`, `turns`, `slides`, `moves`, `pushes`, `wall`,
- *   `standsOn`, `bodies`, `watertight`, `sameInEvery`; the rest qualify it.
- *   Held to 0.01 mm.
+ *   where features sit. `openings` names each hole left unsized.
+ * - One head key per check, `clear` to `sameInEvery` below; the rest qualify
+ *   it. Held to 0.01 mm.
+ * - What goes into a hole that is not round: draw it too, by its own sizes,
+ *   and check `clear` with `atMost`, or a hole of the wrong shape passes.
  * - evaluate_part reports a failure; export_part and save_project refuse
  *   without `allow_failing: "<reason>"`.
  *
@@ -53,6 +51,9 @@ export type Part = Shape | Record<string, Shape | Check[] | Mechanism>;
  * and the one square to it, so a hexagon is [across flats, across corners]
  * and `at` is the axis of the circle a D-bore is cut from. A Ø10 pocket with
  * crush ribs is still Ø10, so its ribs are said by `bar`: 9.8 between them.
+ * `atMost` is measured on cuts square to the hole, wall to wall, and the
+ * middle one of nine answers, so a chamfer or a groove over less than half the
+ * length is no gap; a square pocket's corner round a rounded body is one.
  * `feature` reads
  * `tag_extents`: the faces carrying the tag in the finished part, which for a
  * cutter are the walls it cut.
@@ -85,7 +86,7 @@ export interface Check {
   catches?: string;
   /** Over the {@link Mechanism}, these bodies or "all" stay `atLeast` clear. */
   moves?: "all" | string[];
-  /** Over the {@link Mechanism}, the two stay `within` mm of contact. */
+  /** Over it, the two stay `within` mm of contact. */
   pushes?: [string, string];
   /** For `pushes`, mm of gap or overlap. */
   within?: number;
@@ -93,7 +94,7 @@ export interface Check {
   wall?: { min: number };
   /** The part is `is` [x, y, z] mm, or fits in `max`. */
   size?: { is?: number[]; max?: number[] };
-  /** Along `axis` (default z): Ø`diameter`, or not round, `across` [least width, width square to it]; one per `at` [x, y]. `bar`: the round bar that fits past ribs or bumps. */
+  /** Along `axis` (default z): Ø`diameter`, or not round, `across` [least width, width square to it]; one per `at` [x, y]. `bar`: the round bar that fits. */
   holes?: { diameter?: number; across?: number[]; bar?: number; count?: number; through?: boolean; at?: number[][]; axis?: "x" | "y" | "z" };
   /** The faces tagged `tag` span `size` centred at `center`; tag the cutter. */
   feature?: { tag: string; size?: number[]; center?: number[] };
@@ -107,13 +108,15 @@ export interface Check {
   sameInEvery?: string | string[];
   /** For `sameInEvery`: and in one place. */
   inPlace?: true;
-  /** For `clear` the least gap, mm; for `interferes` least shared mm³. */
+  /** Least gap, mm; for `interferes` shared mm³. */
   atLeast?: number;
+  /** For `clear`, `touching`: widest gap round a body in its hole, mm. */
+  atMost?: number;
   /** For `interferes`, `catches`: least overlap depth, mm. */
   deeperThan?: number;
-  /** For `touching`: least shared surface, mm²; a graze is 0. */
+  /** For `touching`: least shared mm²; a graze is 0. */
   contactAtLeast?: number;
-  /** For `touching`: least gap beside the contact, mm. */
+  /** For `touching`: least gap beside it, mm. */
   gapAtLeast?: number;
   /** And the most. */
   gapAtMost?: number;
@@ -428,7 +431,7 @@ function knotsOf(law: Law, drive: [number, number], at: string, unit = "mm"): [n
 }
 
 /** The keys a check may carry, and the key an author might write for one. */
-const CHECK_KEYS = ["clear", "interferes", "touching", "turns", "slides", "moves", "pushes", "wall", "size", "holes", "feature", "standsOn", "bodies", "watertight", "sameInEvery", "clearOf", "catches", "atLeast", "deeperThan", "contactAtLeast", "gapAtLeast", "gapAtMost", "within", "ignore", "on", "inPlace", "why"];
+const CHECK_KEYS = ["clear", "interferes", "touching", "turns", "slides", "moves", "pushes", "wall", "size", "holes", "feature", "standsOn", "bodies", "watertight", "sameInEvery", "clearOf", "catches", "atLeast", "atMost", "deeperThan", "contactAtLeast", "gapAtLeast", "gapAtMost", "within", "ignore", "on", "inPlace", "why"];
 
 const CHECK_HEADS = CHECK_KEYS.slice(0, 15);
 
@@ -468,7 +471,10 @@ const CHECK_SYNONYMS: Record<string, string> = {
   gap: "atLeast",
   min: "atLeast",
   minimum: "atLeast",
-  atmost: "atLeast",
+  loosest: "atMost",
+  widest: "atMost",
+  max: "atMost",
+  maximum: "atMost",
   thickness: "wall",
   thin: "wall",
   wallthickness: "wall",

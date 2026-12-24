@@ -248,6 +248,8 @@ export interface EvaluationSnapshot {
     /** How far apart they are beside that contact: a lid's lip to its wall. */
     gap_mm?: number;
     gap_at_mm?: [[number, number, number], [number, number, number]];
+    /** The widest gap round one in a hole of the other, where a check names them. */
+    loosest_mm?: number;
     /** In place of `clearance_mm` for a pair beyond the nearest, which alone
      *  are measured exactly: certainly clear, by at least this much. */
     clearance_at_least_mm?: number;

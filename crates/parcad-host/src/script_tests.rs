@@ -144,6 +144,10 @@ fn every_graph_feature_is_stamped_and_read() {
             "hole-sections",
             "return { plate: box(20, 20, 6).cut(box(5, 8, 10)), checks: [{ holes: { across: [5, 8] } }] };".to_owned(),
         ),
+        (
+            "widest-gap",
+            "return { hub: box(20, 20, 6).cut(cylinder(3.1, 10)), pin: cylinder(3, 20), checks: [{ clear: [\"hub\", \"pin\"], atMost: 0.2 }] };".to_owned(),
+        ),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

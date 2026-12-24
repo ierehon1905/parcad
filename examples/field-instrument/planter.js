@@ -135,5 +135,5 @@ const tray = box(TRAY_L, TRAY_W, trayFloor + pool)
 return {
   pot,
   tray,
-  checks: [{ touching: ["pot", "tray"], contactAtLeast: 100, why: "the pot stands on the tray's four pads" }],
+  checks: [{ touching: ["pot", "tray"], contactAtLeast: 100, atMost: 2 * M - wall, why: "the pot stands on the tray's four pads, water all round it" }],
 };

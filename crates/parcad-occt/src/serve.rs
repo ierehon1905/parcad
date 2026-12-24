@@ -391,7 +391,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     let mut whole = Assembled::default();
     let mut overhangs = Vec::new();
     let mut uneven_finish = Vec::new();
-    let mut openings = Vec::new();
+    let mut openings = crate::openings::Found::default();
     let mut unmirrored = Vec::new();
     let mut edge_finish = crate::protocol::EdgeFinish::default();
     for ((body, material), key) in every_body.iter().zip(materials).zip(&part.keys) {
@@ -440,9 +440,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                     unmirrored.extend(crate::mirror::of_body(body, &measured.faces, whole.numbered_faces));
                 }
                 // A bought body's too: a `holes` check counts the holes of every body but a reference.
-                if !request.drawing && !reference && measured.kind == BodyKind::Solid {
+                if !request.drawing && measured.kind == BodyKind::Solid {
                     breadcrumb(&format!("{who}measuring its openings"));
-                    openings.extend(crate::openings::openings(body, &measured.faces, whole.numbered_faces));
+                    openings.read(body, reference, &measured.faces, whole.numbered_faces, &doc);
                 }
                 whole.append(body.name, reference, measured)
             }
@@ -451,7 +451,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
     breadcrumb("finding what stands in the openings");
-    crate::openings::note_what_stands_in(&mut openings, &every_body, &doc);
+    let (openings, loosest) = openings.with_what_stands_in(&every_body, &doc);
     let (measured_anchors, anchors_unmeasured) = backend::anchors_to_measure(&doc, &part);
     let anchors: Vec<AnchorMeasured> = if request.drawing {
         Vec::new()
@@ -596,6 +596,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         treatment_edges: part.treatment_edges.values().cloned().collect(),
         uneven_finish,
         openings,
+        loosest,
         unmirrored,
         joints,
         dropped_in,

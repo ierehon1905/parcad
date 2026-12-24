@@ -91,6 +91,11 @@ pub struct Check {
     /// clearance, any overlap.
     #[serde(default, rename = "atLeast", skip_serializing_if = "Option::is_none")]
     pub at_least: Option<f64>,
+    /// For `clear` and `touching`, where one stands in a hole or pocket of the
+    /// other: the widest the gap round it may be, mm. `atLeast` alone passes a
+    /// hole of any shape that is wide enough.
+    #[serde(default, rename = "atMost", skip_serializing_if = "Option::is_none")]
+    pub at_most: Option<f64>,
     /// For `interferes`, and a motion with `catches`: the least the two must
     /// reach into each other, mm. This is the number a catch is designed to,
     /// and the one a volume cannot stand in for — 0.002 mm³ along a coin's
@@ -382,7 +387,7 @@ pub const HEAD_KEYS: [&str; 14] = [
 ];
 
 /// Every key a check may carry: what the envelope names when one is unknown.
-pub const KEYS: [&str; 25] = [
+pub const KEYS: [&str; 26] = [
     "clear",
     "interferes",
     "touching",
@@ -400,6 +405,7 @@ pub const KEYS: [&str; 25] = [
     "clearOf",
     "catches",
     "atLeast",
+    "atMost",
     "deeperThan",
     "contactAtLeast",
     "gapAtLeast",
@@ -412,7 +418,7 @@ pub const KEYS: [&str; 25] = [
 
 /// A key an author might write for one of [`KEYS`], and the key they meant.
 /// `app/src/dsl.ts` carries the same table for the editor's own refusal.
-pub const SYNONYMS: [(&str, &str); 59] = [
+pub const SYNONYMS: [(&str, &str); 62] = [
     ("moving", "moves"),
     ("during", "moves"),
     ("motion", "moves"),
@@ -447,7 +453,10 @@ pub const SYNONYMS: [(&str, &str); 59] = [
     ("gap", "atLeast"),
     ("min", "atLeast"),
     ("minimum", "atLeast"),
-    ("atmost", "atLeast"),
+    ("loosest", "atMost"),
+    ("widest", "atMost"),
+    ("max", "atMost"),
+    ("maximum", "atMost"),
     ("thickness", "wall"),
     ("thin", "wall"),
     ("wallthickness", "wall"),
@@ -582,6 +591,9 @@ impl Check {
                 let mut s = format!("{} {a}↔{b}", kind.key());
                 if let Some(least) = self.at_least {
                     s.push_str(&format!(" atLeast {least}"));
+                }
+                if let Some(most) = self.at_most {
+                    s.push_str(&format!(" atMost {most}"));
                 }
                 if let Some(deep) = self.deeper_than {
                     s.push_str(&format!(" deeperThan {deep}"));
@@ -811,6 +823,21 @@ impl Check {
             }
             if !(least >= 0.0) || !least.is_finite() {
                 return Err(format!("{at} ({}): atLeast must be a length of 0 mm or more, not {least}", self.sentence()));
+            }
+        }
+        if let Some(most) = self.at_most {
+            if !matches!(kind, CheckKind::Clear | CheckKind::Touching) {
+                return Err(format!(
+                    "{at} ({}) has atMost, which only clear and touching read: the widest gap round a body that stands \
+                     in a hole of the other",
+                    self.sentence()
+                ));
+            }
+            if !(most > 0.0) || !most.is_finite() {
+                return Err(format!("{at} ({}): atMost must be a length above 0 mm, not {most}", self.sentence()));
+            }
+            if let Some(least) = self.at_least.filter(|least| *least > most) {
+                return Err(format!("{at} ({}): atLeast {least} is above atMost {most}", self.sentence()));
             }
         }
         if let Some(deep) = self.deeper_than {

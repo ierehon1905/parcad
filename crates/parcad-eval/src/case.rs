@@ -603,6 +603,11 @@ pub struct BetweenExpect {
     /// Only where they touch and two of their faces look across a gap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_mm: Option<f64>,
+    /// The widest gap round one in a hole of the other, mm, where a `clear`
+    /// or `touching` check names the pair. Compared only in a case that
+    /// records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loosest_mm: Option<f64>,
     /// The round body of one sunk into a smaller round hole of the other;
     /// only where they interfere so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1221,6 +1226,11 @@ pub fn check_pairs(field: &str, want: &BTreeMap<String, BetweenExpect>, got: &BT
                 field: format!("{field}.{pair}.gap_mm"),
                 detail: format!("expected {w:?}, measured {g:?}"),
             }),
+        }
+        match (want.loosest_mm, got.loosest_mm) {
+            (Some(w), Some(g)) => abs_check(&mut out, &format!("{field}.{pair}.loosest_mm"), w, g, tol.size_mm),
+            (Some(w), None) => out.push(Mismatch { field: format!("{field}.{pair}.loosest_mm"), detail: format!("expected {w}, measured none") }),
+            (None, _) => {}
         }
         match (&want.press_fit, &got.press_fit) {
             (Some(w), Some(g)) => {
@@ -1997,6 +2007,7 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
                         contact_mm2: f.contact_mm2.map(round3),
                         contact_patches: f.contact_patches,
                         gap_mm: f.gap_mm.map(round3),
+                        loosest_mm: f.loosest_mm.map(round3),
                         press_fit: f.press_fit.as_ref().map(PressFitExpect::recorded),
                     },
                 )

@@ -207,6 +207,13 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     doc: (doc) => (doc.checks ?? []).some((c) => c.holes?.across !== undefined || c.holes?.bar !== undefined),
   },
   {
+    feature: "widest-gap",
+    after: "0.0.77",
+    what: "a check of the widest gap round a body in a hole (clear: [a, b], atMost)",
+    uses: () => false,
+    doc: (doc) => (doc.checks ?? []).some((c) => c.atMost !== undefined),
+  },
+  {
     feature: "anchors",
     after: "0.0.55",
     what: "frames the bodies name (.anchor(name, frame)), measured on the built part",

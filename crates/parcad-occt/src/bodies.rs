@@ -178,6 +178,7 @@ mod tests {
             treatment_edges: Vec::new(),
             uneven_finish: Vec::new(),
             openings: Vec::new(),
+            loosest: Vec::new(),
             unmirrored: Vec::new(),
             joints: Vec::new(),
             dropped_in: Vec::new(),

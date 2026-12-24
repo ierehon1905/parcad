@@ -75,6 +75,7 @@ pub const FEATURES: &[&str] = &[
     "cut-marks",
     "drop-in",
     "hole-sections",
+    "widest-gap",
 ];
 
 /// The version of parcad reading the graph.

@@ -11,15 +11,18 @@
 //! Nothing here knows what the opening was meant to be.
 
 mod bulges;
+mod loosest;
 mod rings;
 mod section;
+mod standing;
+
+pub use standing::Found;
 
 use crate::perceive::Body;
 use crate::protocol::{FaceSummary, OpeningMeasure};
 use glam::{DVec2, DVec3};
 use opencascade::inspect::{EdgeAdjacentFace, EdgeFaceMap, SurfaceType};
 use opencascade::primitives::{Edge, Face, PointState, SolidProbe};
-use parcad_core::graph::Doc;
 use bulges::{clear_of, Bulging, BULGE_MM};
 use section::{calipers, circle_through, ribbed_round, round_section, to_segment, widest_bar, within, Hull, Segment, CHORD_MM, RIM_MM, ROUND_MM};
 use std::cell::{OnceCell, RefCell};
@@ -612,50 +615,4 @@ fn tags_of(summaries: &[FaceSummary], walls: &[usize]) -> Vec<String> {
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();
     walls.iter().flat_map(|&f| &summaries[f].tags).for_each(|tag| *count.entry(tag).or_default() += 1);
     count.into_iter().filter(|(_, n)| *n == walls.len()).map(|(tag, _)| tag.to_owned()).collect()
-}
-
-/// Notes in each opening the bodies standing in it that one of the part's
-/// checks names with the opening's own: a body whose fit there is measured is
-/// what the opening is for.
-pub fn note_what_stands_in(openings: &mut [OpeningMeasure], bodies: &[Body], doc: &Doc) {
-    if openings.is_empty() || doc.checks.is_empty() {
-        return;
-    }
-    let linkage = doc.mechanism.as_ref().and_then(|mechanism| mechanism.resolve().ok());
-    let names: Vec<&str> = bodies.iter().filter_map(|b| b.name).collect();
-    let boxed: Vec<_> = bodies.iter().filter_map(|b| Some((b.name?, b.shape, b.shape.bounds_enclosing()?))).collect();
-    // Loading a body of free-form faces costs far more than a point asked of it.
-    let mut loaded: BTreeMap<&str, SolidProbe> = BTreeMap::new();
-    for own in &names {
-        let mut of_own = openings.iter_mut().filter(|o| o.body.as_deref() == Some(*own)).peekable();
-        if of_own.peek().is_none() {
-            continue;
-        }
-        let named_with = |other: &str| other != *own && doc.checks.iter().any(|check| check.reads_pair(own, other, &names, linkage.as_ref(), &doc.checks));
-        let partners: Vec<_> = boxed.iter().filter(|(name, ..)| named_with(name)).collect();
-        for opening in of_own {
-            let points = where_it_would_stand(opening);
-            for (name, shape, (lo, hi)) in &partners {
-                let near: Vec<DVec3> = points.iter().copied().filter(|p| p.cmpge(*lo).all() && p.cmple(*hi).all()).collect();
-                if near.is_empty() {
-                    continue;
-                }
-                let probe = loaded.entry(*name).or_insert_with(|| shape.solid_probe());
-                // One at a time: the centre settles most, and on a threaded body each costs 20 ms.
-                if near.iter().any(|p| probe.classify_points(std::slice::from_ref(p), CLASSIFY_MM).contains(&PointState::Inside)) {
-                    opening.holds.push(name.to_string());
-                }
-            }
-        }
-    }
-}
-
-/// Places a body standing in `opening` would fill one of.
-fn where_it_would_stand(opening: &OpeningMeasure) -> [DVec3; 7] {
-    let axis = DVec3::from(opening.axis);
-    let centre = DVec3::from(opening.center);
-    let (u, v) = axis.any_orthonormal_pair();
-    let out = opening.bar_mm / 2.0 * HELD_AT;
-    let part_way = axis * opening.depth_mm * 0.45;
-    [centre, centre + u * out, centre - u * out, centre + v * out, centre - v * out, centre + part_way, centre - part_way]
 }

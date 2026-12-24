@@ -925,16 +925,32 @@ fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> 
         Some(gap) => check.gap_at_least.is_none_or(|least| gap >= least) && check.gap_at_most.is_none_or(|most| gap <= most),
         None => !asks_gap,
     };
+    let close_enough = check.at_most.is_none_or(|most| fit.loosest_mm.is_some_and(|loosest| loosest <= most + MATCH_MM));
     let holds = match kind {
         CheckKind::Clear => fit.verdict == "clear" && fit.clearance_mm.unwrap_or(0.0) >= least,
         CheckKind::Interferes => fit.verdict == "interfering" && fit.interference_mm3 >= least && deep_enough(fit),
         CheckKind::Touching => fit.verdict == "touching" && wide_enough(fit) && gap_held(fit),
         _ => unreachable!("not a pair check"),
     };
-    if holds {
+    if holds && close_enough {
         return None;
     }
     let mut f = FailedCheck::of(check);
+    if holds {
+        f.measured_mm = fit.loosest_mm;
+        f.at = fit.loosest_at_mm;
+        f.measured = Some(serde_json::json!(match (fit.loosest_mm, fit.loosest_at_mm) {
+            (Some(loosest), Some([[x, y, z], _])) => format!(
+                "the gap is {loosest} mm wide at ({x}, {y}, {z}) on the hole's wall, the widest place round what stands in it: \
+                 there the hole is not the shape of the body, or the body not of the hole"
+            ),
+            _ => format!(
+                "no gap to measure: neither {a} nor {b} stands in a hole or pocket of the other that it fills at least half \
+                 of, and atMost holds a body in its hole"
+            ),
+        }));
+        return Some(f);
+    }
     match kind {
         CheckKind::Interferes => {
             f.measured_mm3 = Some(fit.interference_mm3);

@@ -3,6 +3,7 @@
 use crate::case::{check_pairs, BetweenExpect, BodyExpect, BriefExpect, ChecksExpect, CollisionExpect, Mismatch, Observed, OverhangExpect, RefusalKind, Tolerance, TreatmentExpect, UnevenExpect};
 use anyhow::{Context, Result};
 use parcad_core::graph::Doc;
+use parcad_occt::protocol::LoosestGap;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -196,13 +197,13 @@ pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std:
             .collect(),
         unmirrored: parcad_evaluation::SymmetryReport::of(&s.unmirrored, None).map(|report| report.unmirrored.into_iter().map(|pair| pair.what).collect()).unwrap_or_default(),
         joints: parcad_evaluation::JointsReport::of(doc, &s.joints, &s.dropped_in, &parcad_evaluation::body_reports(&s).1).map(|report| report.joints.into_iter().map(|joint| joint.what).collect()).unwrap_or_default(),
-        openings: parcad_evaluation::OpeningsReport::of(doc, &s.openings, &s.faces, sized).map(|report| report.unchecked).unwrap_or_default(),
+        openings: parcad_evaluation::OpeningsReport::of(doc, &s.openings, &s.loosest, &s.faces, sized).map(|report| report.unchecked).unwrap_or_default(),
         overhang: s
             .overhang
             .iter()
             .map(|o| (o.body.clone().unwrap_or_else(|| "part".to_string()), OverhangExpect::from(o)))
             .collect(),
-        between_bodies: pairs_of(&s.between),
+        between_bodies: pairs_of(&s.between, &s.loosest),
         made_by: s
             .faces
             .iter()
@@ -216,11 +217,11 @@ pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std:
 }
 
 /// Each pair as a case records it, by `a/b`.
-fn pairs_of(between: &[parcad_occt::BodyFit]) -> BTreeMap<String, BetweenExpect> {
-    between.iter().map(|f| (format!("{}/{}", f.a, f.b), expect_of(f))).collect()
+fn pairs_of(between: &[parcad_occt::BodyFit], loosest: &[LoosestGap]) -> BTreeMap<String, BetweenExpect> {
+    between.iter().map(|f| (format!("{}/{}", f.a, f.b), expect_of(f, loosest))).collect()
 }
 
-fn expect_of(f: &parcad_occt::BodyFit) -> BetweenExpect {
+fn expect_of(f: &parcad_occt::BodyFit, loosest: &[LoosestGap]) -> BetweenExpect {
     BetweenExpect {
         verdict: f.verdict.clone(),
         clearance_mm: f.clearance_mm,
@@ -229,6 +230,7 @@ fn expect_of(f: &parcad_occt::BodyFit) -> BetweenExpect {
         contact_mm2: f.contact_mm2,
         contact_patches: f.contact_patches,
         gap_mm: f.gap_mm,
+        loosest_mm: parcad_evaluation::loosest_fit(loosest, &f.a, &f.b).map(|gap| gap.mm),
         press_fit: f.press_fit.as_ref().map(crate::case::PressFitExpect::of),
     }
 }
@@ -262,7 +264,9 @@ pub fn bounded_pairs(doc: &Doc, timeout: std::time::Duration, plain: &BTreeMap<S
             continue;
         };
         match fit.clearance_at_least_mm {
-            None if expect_of(fit) != *want => mismatch(&mut out, pair, format!("measured {:?} here, {want:?} measuring every pair", expect_of(fit))),
+            None if expect_of(fit, &bounded.loosest) != *want => {
+                mismatch(&mut out, pair, format!("measured {:?} here, {want:?} measuring every pair", expect_of(fit, &bounded.loosest)));
+            }
             Some(bound) if want.verdict != "clear" || want.clearance_mm.is_none_or(|clearance| clearance < bound) => mismatch(
                 &mut out,
                 pair,
@@ -352,7 +356,7 @@ pub fn carried_pairs(doc: &Doc, timeout: std::time::Duration, plain: &BTreeMap<S
             ));
         }
     }
-    check_pairs("pairs_carried_over", plain, &pairs_of(&carried.between), tol)
+    check_pairs("pairs_carried_over", plain, &pairs_of(&carried.between, &carried.loosest), tol)
 }
 
 /// The part's own checks, judged exactly as the app's reply judges them: off

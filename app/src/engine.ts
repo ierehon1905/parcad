@@ -1184,7 +1184,7 @@ function readmeFor(path: string, source: string, snapshot: S.EvaluationSnapshot)
           : pair.clearance_at_least_mm !== undefined
             ? ` by at least ${fmt(pair.clearance_at_least_mm)} mm`
             : "";
-      return `- ${pair.a} and ${pair.b}: ${pair.verdict}${by}`;
+      return `- ${pair.a} and ${pair.b}: ${pair.verdict}${by}${pair.loosest_mm !== undefined ? `, ${fmt(pair.loosest_mm)} mm at the widest` : ""}`;
     }),
     ...(snapshot.brief?.envelope
       ? [

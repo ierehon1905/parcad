@@ -1020,6 +1020,23 @@ pub struct DroppedInMeasured {
     pub blocked_mm3: f64,
 }
 
+/// The widest gap round a body standing in a hole of another, over most of
+/// the length it reaches in: `openings/loosest.rs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoosestGap {
+    /// The body the hole is in, and the one that stands in it.
+    pub hole: String,
+    pub body: String,
+    pub mm: f64,
+    /// A point on the hole's wall, then the nearest of what stands in it.
+    pub at_mm: [[f64; 3]; 2],
+    /// How much of the hole's section the body takes up, 0 to 1: a post in a
+    /// box is no fit, and a shaft in its bore is most of it.
+    pub fills: f64,
+    /// The hole's walls, in the part's face numbers.
+    pub walls: Vec<u32>,
+}
+
 /// One place where a body's edge finish is not carried through, measured on
 /// the built solid: like edges that are not finished alike, or a blend that
 /// ends where its outline goes on. What counts is in `finish.rs`; whether it
@@ -1426,6 +1443,10 @@ pub struct Success {
     /// section. Empty for a drawing, which measures nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub openings: Vec<OpeningMeasure>,
+    /// For each pair a `clear` or `touching` check names where one stands in
+    /// a hole of the other: one entry a hole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loosest: Vec<LoosestGap>,
     /// Pairs of alike holes or posts that stand unmirrored on a body whose
     /// others mirror; the same bodies as `uneven_finish`. Empty is the common case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

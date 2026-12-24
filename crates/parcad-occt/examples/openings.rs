@@ -4,7 +4,8 @@
 //!     cargo run --profile iterate -p parcad-occt --features kernel --example openings -- part.json...
 //!
 //! One JSON line per graph: the openings, how many round holes `perceive`
-//! finds by their rims that no opening here is, and what reading them cost.
+//! finds by their rims that no opening here is, and how loosely a body its
+//! checks name stands in one.
 
 use parcad_occt::backend::BuildCache;
 use parcad_occt::protocol::{Perceive, Request, Response};
@@ -40,6 +41,6 @@ fn main() {
                 })
             })
             .collect();
-        println!("{}", json!({ "graph": path, "faces": built.faces.len(), "openings": built.openings, "rims": rims.len(), "missed": missed }));
+        println!("{}", json!({ "graph": path, "faces": built.faces.len(), "openings": built.openings, "loosest": built.loosest, "rims": rims.len(), "missed": missed }));
     }
 }

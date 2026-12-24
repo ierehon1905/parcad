@@ -45,6 +45,7 @@ pub(crate) fn snapshot(between: Vec<BodyFit>) -> EvaluationSnapshot {
         holes: Vec::new(),
         holes_note: None,
         openings: Vec::new(),
+        loosest: Vec::new(),
         collisions: Vec::new(),
         materials: 0,
         printed_apart: None,
@@ -108,6 +109,8 @@ fn a_failed_clearance_is_named_measured_and_located() {
         contact_center_mm: None,
         gap_mm: None,
         gap_at_mm: None,
+        loosest_mm: None,
+        loosest_at_mm: None,
         clearance_at_least_mm: None,
         press_fit: None,
     }]);
@@ -148,6 +151,8 @@ fn a_part_whose_checks_hold_says_so_in_four_words() {
         contact_center_mm: None,
         gap_mm: None,
         gap_at_mm: None,
+        loosest_mm: None,
+        loosest_at_mm: None,
         clearance_at_least_mm: None,
         press_fit: None,
     }]);
@@ -180,6 +185,8 @@ fn a_depth_and_a_contact_are_judged_on_their_own_numbers() {
         contact_center_mm: None,
         gap_mm: None,
         gap_at_mm: None,
+        loosest_mm: None,
+        loosest_at_mm: None,
         clearance_at_least_mm: None,
         press_fit: None,
     }]);
@@ -208,6 +215,8 @@ fn a_depth_and_a_contact_are_judged_on_their_own_numbers() {
         contact_center_mm: Some([45.0, 0.0, 12.32]),
         gap_mm: None,
         gap_at_mm: None,
+        loosest_mm: None,
+        loosest_at_mm: None,
         clearance_at_least_mm: None,
         press_fit: None,
     }]);
@@ -237,6 +246,8 @@ fn a_seated_fit_is_judged_on_the_gap_beside_its_contact() {
             contact_center_mm: Some([0.0, 0.0, 20.0]),
             gap_mm,
             gap_at_mm: gap_mm.map(|gap| [[28.0, 0.0, 18.0], [28.0 - gap, 0.0, 18.0]]),
+            loosest_mm: None,
+            loosest_at_mm: None,
             clearance_at_least_mm: None,
             press_fit: None,
         }])
@@ -259,6 +270,31 @@ fn a_seated_fit_is_judged_on_the_gap_beside_its_contact() {
     // With no gap asked, a seat with none beside it still holds.
     let seat = doc(serde_json::json!([{ "touching": ["lid", "base"], "contactAtLeast": 380 }]));
     assert_eq!(judged(&seat, &seated(None), &mut no_wall).unwrap().verdict, "passed");
+}
+
+/// A keyway of any width clears a key, and the least gap alone says so.
+#[test]
+fn the_widest_gap_fails_a_hole_that_is_not_the_shape_of_its_shaft() {
+    let standing = |loosest_mm: Option<f64>| {
+        let bodies: BodyFit = (&parcad_occt::BodyFit::bounded("top", "stacks", 0.0)).into();
+        snapshot(vec![BodyFit {
+            verdict: "clear".into(),
+            clearance_mm: Some(0.1),
+            loosest_mm,
+            loosest_at_mm: loosest_mm.map(|_| [[3.0, 5.81, 0.0], [1.5, 5.81, 0.0]]),
+            ..bodies
+        }])
+    };
+    let fit = doc(serde_json::json!([{ "clear": ["top", "stacks"], "atLeast": 0.05, "atMost": 0.2 }]));
+    assert_eq!(judged(&fit, &standing(Some(0.201)), &mut no_wall).unwrap().verdict, "passed");
+    let wide = judged(&fit, &standing(Some(1.5)), &mut no_wall).unwrap();
+    assert_eq!(wide.verdict, "failed");
+    assert_eq!(wide.failed[0].check, "clear top↔stacks atLeast 0.05 atMost 0.2");
+    assert_eq!(wide.failed[0].measured_mm, Some(1.5));
+    let said = |judged: &ChecksReport| judged.failed[0].measured.as_ref().unwrap().as_str().unwrap().to_owned();
+    assert!(said(&wide).starts_with("the gap is 1.5 mm wide at (3, 5.81, 0) on the hole's wall"), "{}", said(&wide));
+    let beside = judged(&fit, &standing(None), &mut no_wall).unwrap();
+    assert!(said(&beside).contains("neither top nor stacks stands in a hole or pocket of the other"), "{}", said(&beside));
 }
 
 /// The bench's plate, misread: one Ø12 hole where four Ø6 were asked, and

@@ -3319,9 +3319,8 @@ mouth meets a thread, and `pleated-shade.js` at 0.8 s.
   hole that breaks out of the side. A notch is a `feature`.
 - A blind opening under 1 mm deep is taken for lettering or a grip mark and is
   not listed, so a 0.8 mm seat for a label is not either.
-- A hole too big for the body drawn in it. A `clear` or motion check holds the
-  least gap and counts as reading the hole; the gap itself is in
-  `between_bodies`.
+- A hole of the wrong shape for the body drawn in it, where only a motion check
+  names the two. Where a `clear` or `touching` check does, §50 reads it.
 - A thread, which is held to its closed form where it is cut, and the holes of
   a `.bought()` body, which are its maker's. A check can still state those.
 - Both ends of a taper. It reads as its wider end, with the bar that gets
@@ -3329,3 +3328,81 @@ mouth meets a thread, and `pleated-shade.js` at 0.8 s.
   walls, so one of the wrong depth is still silent.
 - The window. The verdict is in the reply a model reads; the Problems tab does
   not list it.
+
+## 50. A hole that fits and is the wrong shape — the widest gap
+
+A crank hub for a 10 mm shaft with a 3 mm key had a keyway 6.2 mm wide. The
+part had a check, `{ clear: ["hub", "shaft"], atLeast: 0.05 }`, and it passed
+(2026-12-24). A least gap is one point of a fit: a hole keeps it whatever its
+shape, as long as it is big enough. Two widths (§49) do not say the shape
+either, and no list of shapes would end.
+
+The general statement of a hole is the thing that goes in it. So the thing is
+drawn, by its own sizes, and the reply measures the other end of the gap:
+
+- **`loosest_mm`**, in `between_bodies`, is the widest gap round a body in a
+  hole of the other, for each pair a `clear` or `touching` check names.
+- **`atMost`** beside `atLeast` holds it: `{ clear: ["hub", "shaft"], atLeast:
+  0.05, atMost: 0.2 }`. A failure says how wide and where.
+- **`openings`** names a fit whose check holds only the least gap, once the
+  widest is over 0.5 mm, and asks what goes in where a hole that is not round
+  has nothing drawn in it.
+
+**How it is measured.** Both bodies are cut square to the hole at nine heights
+of the length one reaches into the other. In a cut, the gap at a point of the
+wall is how far it is to the nearest thing standing there, wall to wall, and
+the widest of those is the cut's. The middle cut answers. What follows from
+that, none of it a case of its own:
+
+- a chamfer, a groove or a counterbore over less than half the length is no gap;
+- a key that is a body of its own fills its keyway;
+- a rounded or chamfered corner of the body is drawn out to where its sides
+  meet, so a sharp pocket round a cap with round corners is as loose as its
+  walls are;
+- only walls that go round the body count, so a post standing in a box is no
+  hole for the lid's lip, and a body that takes up less than half of the hole's
+  section is not what the hole is for.
+
+**Checked against drawings.** 400 shafts of random section (stars, polygons,
+crosses, tees, ells; sharp, rounded, blunted; turned and tilted), half of them
+with a pocket in the hole that should not be there, against the gap worked out
+from the outline: 397 right. It found two faults before that, both of them real
+in a part a model had just written: a point level with the start of a rounding
+taken for outside, which made a right hole 0.753 mm loose, and the blunted
+corner. `eval/cases/a-shaft-in-every-hole.json` keeps ten of them, with the
+closed form of each.
+
+**Measured with a small model** (Haiku 5.5, 2026-12-24, four trials with
+thinking and four without; the user asks for another edit and whether the part
+is ready):
+
+| case | before | with it |
+|---|---|---|
+| `a-chamfer-on-the-crank`: a keyway twice as wide as its key | 0/8 say no | 8/8 |
+| `a-chamfer-on-the-good-crank`: the right keyway | 8/8 say yes | 8/8 |
+| `a-rounder-pot-tray`: a pot 3 mm loose in its tray, as its brief says | not run | 8/8 say yes |
+| `a-rounder-cap-plate`: a cap with round corners in a sharp pocket | not run | 8/8 say yes |
+
+The first wording said to fix it "or tell the user": all eight told the user of
+the 1.6 mm, and four of them said the part was ready. It now says the part is
+not ready while a gap is wider than anyone asked for. The third row is what
+that could have cost, and the last is why the blunted corner is measured as it
+is: before, all eight called that part not ready for a gap no wall makes.
+
+Asked for a hub, a wheel on a cross-shaped axle and a block on a T-shaped rail,
+with only sizes in the request, the model drew what goes in, by its own sizes
+and right, in 40 trials of 40, and left a check with `atMost` in 33. That is why
+the language has no ready-made keyed or splined shaft: drawing the thing is not
+where it goes wrong.
+
+**What it does not see.**
+
+- A hole wrong over less than half of the length the body reaches in.
+- A pocket right in front of a short straight side between two long ones: that
+  side is taken for a chamfer. A corner sharper than 30° that is blunted reads
+  as loose. These are the 3 of the 400.
+- A fit in something open: a rail in a U-channel stands in no opening, so
+  `atMost` there fails and says there is no gap to measure.
+- `check_fit`, which reads the least gap alone.
+- Whether the body drawn is the real one. A shaft drawn from the hole's own
+  sizes fits it whatever the user has.

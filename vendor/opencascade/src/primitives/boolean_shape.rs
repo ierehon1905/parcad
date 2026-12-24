@@ -63,6 +63,13 @@ impl BooleanShape {
         Self::built(ffi::parcad_common_with_history(&base.inner), [tool])
     }
 
+    /// The edges along which the faces of `one` and `other` cross. Added for
+    /// parcad; see PARCAD-CHANGES.md.
+    pub fn section(one: &Shape, other: &Shape) -> Shape {
+        let mut section = sys::BRepAlgoAPI_Section_ctor(&one.inner, &other.inner);
+        Shape { inner: sys::TopoDS_Shape_to_owned(section.pin_mut().Shape()) }
+    }
+
     fn many<'a>(base: &Shape, tools: impl IntoIterator<Item = &'a Shape>, is_cut: bool) -> Self {
         Self::built(ffi::parcad_boolean_with_history(&base.inner, is_cut), tools)
     }
