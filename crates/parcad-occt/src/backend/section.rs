@@ -323,7 +323,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
         let (wire, report) = match outline.inset(d, SLIP_TOLERANCE_MM).map_err(InsetRefusal::Defect)? {
             InsetOutcome::Built(wire, report) => (wire, report),
             InsetOutcome::NothingLeft => {
-                return Err(InsetRefusal::TooNarrow(format!("nothing is left of the outline {} mm {way}", d.abs())));
+                return Err(InsetRefusal::TooNarrow(format!("nothing is left {} mm {} the outline", d.abs(), if distance < 0.0 { "outside" } else { "inside" })));
             }
             InsetOutcome::Split { loops } => {
                 return Err(InsetRefusal::TooNarrow(format!(

@@ -31,7 +31,7 @@ fn joints(reply: &mut Map<String, Value>) {
     });
     // What a window lights; the sentence names both and says whether they lock.
     for joint in joints.get_mut("joints").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
-        for window_only in ["bodies", "locks", "goes_together"] {
+        for window_only in ["by", "bodies", "locks", "goes_together"] {
             joint.remove(window_only);
         }
     }

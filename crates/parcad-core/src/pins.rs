@@ -2,6 +2,7 @@
 //! how many and how large; where they stand is found on the solid the kernel
 //! cuts (`parcad-occt`'s `room.rs`), so all of it agrees by being asked once.
 
+use nalgebra::{Matrix3, Rotation3, Unit, Vector3};
 use serde::{Deserialize, Serialize};
 
 use crate::graph::{Doc, NodeId, Op, V3};
@@ -75,6 +76,49 @@ pub struct Pinned {
     pub up: [f64; 3],
 }
 
+/// How a body was moved, turned and mirrored since an op it came through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Moved {
+    turned: Matrix3<f64>,
+    shifted: Vector3<f64>,
+}
+
+impl Moved {
+    const NOT: Self = Self { turned: Matrix3::new(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), shifted: Vector3::new(0.0, 0.0, 0.0) };
+
+    /// This after `op`; `None` when the op is no plain move.
+    fn after(self, op: &Op) -> Option<Self> {
+        let of = |v: &V3| Vector3::new(v.x, v.y, v.z);
+        let turned = match op {
+            Op::Translate { by, .. } => return Some(Self { shifted: self.shifted + self.turned * of(by), ..self }),
+            Op::Rotate { axis, degrees, .. } => Rotation3::from_axis_angle(&Unit::try_new(of(axis), 1e-12)?, degrees.to_radians()).into_inner(),
+            Op::Mirror { normal, .. } => {
+                let n = Unit::try_new(of(normal), 1e-12)?.into_inner();
+                Matrix3::identity() - 2.0 * n * n.transpose()
+            }
+            Op::Scale { .. } | Op::Place { .. } => return None,
+            _ => return Some(self),
+        };
+        Some(Self { turned: self.turned * turned, ..self })
+    }
+
+    /// Whether two bodies moved so are still as they were to each other.
+    fn alike(&self, other: &Self) -> bool {
+        (self.turned - other.turned).amax() < 1e-9 && (self.shifted - other.shifted).amax() < 1e-6
+    }
+
+    /// The shift, when that is all it is.
+    pub(crate) fn only_shifted(&self) -> Option<V3> {
+        (self.turned == Self::NOT.turned).then(|| V3::new(self.shifted.x, self.shifted.y, self.shifted.z))
+    }
+
+    /// The unit vector `way`, +z when absent, as the body now stands.
+    fn way(&self, way: Option<V3>) -> [f64; 3] {
+        let way = way.map_or(Vector3::z(), |v| Vector3::new(v.x, v.y, v.z));
+        (self.turned * way.normalize()).into()
+    }
+}
+
 /// What tells one pinned cut from another.
 #[derive(PartialEq)]
 struct Cut<'a> {
@@ -95,11 +139,11 @@ impl Doc {
         let mut over_it = Vec::new();
         let mut loose = Vec::new();
         for body in bodies.iter().filter(|body| body.printed()) {
-            for (op, _) in self.came_through(body.child) {
+            for (op, moved) in self.came_through(body.child) {
                 match op {
                     Op::SplitAt { child, level, over, up, pins: Some(pins), .. } => {
                         let cut = Cut { child: *child, level: *level, up: *up, pins };
-                        if *over { &mut over_it } else { &mut under }.push((cut, &body.name));
+                        if *over { &mut over_it } else { &mut under }.push((cut, &body.name, moved));
                     }
                     Op::Pin { child, level, up, pins, index } => {
                         loose.push((Cut { child: *child, level: *level, up: *up, pins }, *index, &body.name));
@@ -109,43 +153,36 @@ impl Doc {
             }
         }
         let mut out = Vec::new();
-        for (cut, below) in &under {
-            for (_, above) in over_it.iter().filter(|(other, above)| other == cut && above != below) {
+        for (cut, below, moved) in &under {
+            for (_, above, _) in over_it.iter().filter(|(other, above, _)| other == cut && above != below) {
                 let mut pins: Vec<(usize, &String)> = loose.iter().filter(|(other, ..)| other == cut).map(|(_, index, name)| (*index, *name)).collect();
                 pins.sort();
                 pins.dedup_by_key(|(index, _)| *index);
-                let up = cut.up.map_or([0.0, 0.0, 1.0], |v| [v.x, v.y, v.z]);
-                let length = up.iter().map(|c| c * c).sum::<f64>().sqrt();
                 out.push(Pinned {
                     bodies: [(*below).clone(), (*above).clone()],
                     pins: pins.into_iter().map(|(_, name)| name.clone()).collect(),
                     count: cut.pins.count,
                     gap: cut.pins.gap,
-                    up: up.map(|c| c / length),
+                    up: moved.unwrap_or(Moved::NOT).way(cut.up),
                 });
             }
         }
         out
     }
 
-    /// The ops a body came through, nearest it first, each with how far the
-    /// body was moved since: `None` when it was turned, mirrored or scaled
-    /// too. What a body was cut with, and a mark on it, is no part of the way.
-    pub(crate) fn came_through(&self, root: NodeId) -> Vec<(&Op, Option<V3>)> {
+    /// The ops a body came through, nearest it first, each with how the
+    /// body was moved since: `None` when it was scaled or placed too. What a body was cut with, and a mark on it, is no part of the way.
+    pub(crate) fn came_through(&self, root: NodeId) -> Vec<(&Op, Option<Moved>)> {
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let mut stack = vec![(root, Some(V3::new(0.0, 0.0, 0.0)))];
+        let mut stack = vec![(root, Some(Moved::NOT))];
         while let Some((id, by)) = stack.pop() {
             let Some(node) = self.nodes.get(id) else { continue };
             if !seen.insert(id) {
                 continue;
             }
             out.push((&node.op, by));
-            let below = match &node.op {
-                Op::Translate { by: step, .. } => by.map(|b| V3::new(b.x + step.x, b.y + step.y, b.z + step.z)),
-                Op::Rotate { .. } | Op::Mirror { .. } | Op::Scale { .. } | Op::Place { .. } => None,
-                _ => by,
-            };
+            let below = by.and_then(|by| by.after(&node.op));
             let children = match &node.op {
                 Op::Difference { base, .. } => vec![*base],
                 Op::Mark { child, .. } => vec![*child],
@@ -167,7 +204,8 @@ pub struct DroppedIn {
 }
 
 impl Doc {
-    /// Every body stepped in from its walls whose pocket another body was cut with.
+    /// Every body stepped in from its walls whose pocket another body was cut
+    /// with, where the two were moved alike since: apart, there is nothing to measure.
     pub fn dropped_in(&self) -> Vec<DroppedIn> {
         let Some(bodies) = self.bodies() else { return Vec::new() };
         if !self.nodes.iter().any(|node| matches!(node.op, Op::StepIn { .. })) {
@@ -175,21 +213,63 @@ impl Doc {
         }
         let mut out = Vec::new();
         for piece in bodies.iter().filter(|body| body.printed()) {
-            let stepped = self.came_through(piece.child).into_iter().find_map(|(op, _)| match op {
-                Op::StepIn { child, up, .. } => Some((*child, up.map_or([0.0, 0.0, 1.0], |v| [v.x, v.y, v.z]))),
+            let stepped = self.came_through(piece.child).into_iter().find_map(|(op, moved)| match op {
+                Op::StepIn { child, up, .. } => Some((*child, *up, moved)),
                 _ => None,
             });
-            let Some((drawn, up)) = stepped else { continue };
+            let Some((drawn, up, Some(moved))) = stepped else { continue };
             let pocket = |tool: &NodeId| matches!(self.nodes.get(*tool).map(|node| &node.op), Some(Op::PocketFor { child, .. }) if *child == drawn);
-            let is_host = |body: &&crate::graph::NamedBody| {
-                body.name != piece.name
-                    && self.came_through(body.child).iter().any(|(op, _)| matches!(op, Op::Difference { tools, .. } if tools.iter().any(pocket)))
+            let cut_for_it = |(op, by): &(&Op, Option<Moved>)| {
+                by.is_some_and(|by| by.alike(&moved)) && matches!(op, Op::Difference { tools, .. } if tools.iter().any(pocket))
             };
-            if let Some(host) = bodies.iter().find(is_host) {
-                let length = up.iter().map(|c| c * c).sum::<f64>().sqrt();
-                out.push(DroppedIn { host: host.name.clone(), piece: piece.name.clone(), up: up.map(|c| c / length) });
+            let host = bodies.iter().find(|body| body.name != piece.name && self.came_through(body.child).iter().any(cut_for_it));
+            if let Some(host) = host {
+                out.push(DroppedIn { host: host.name.clone(), piece: piece.name.clone(), up: moved.way(up) });
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plate with a pocket and the piece let into it, each then moved by the ops given.
+    fn let_in(body: &[serde_json::Value], coat: &[serde_json::Value]) -> Vec<DroppedIn> {
+        let mut nodes = vec![
+            serde_json::json!({ "op": "cuboid", "size": { "x": 40, "y": 40, "z": 10 } }),
+            serde_json::json!({ "op": "cuboid", "size": { "x": 10, "y": 10, "z": 10 } }),
+            serde_json::json!({ "op": "pocket_for", "child": 1 }),
+            serde_json::json!({ "op": "difference", "base": 0, "tools": [2], "blend": 0.0 }),
+            serde_json::json!({ "op": "step_in", "child": 1, "gap": 0.2 }),
+        ];
+        let mut named = Vec::new();
+        for (name, from, moves) in [("body", 3, body), ("coat", 4, coat)] {
+            let mut at = from;
+            for step in moves {
+                let mut step = step.clone();
+                step["child"] = at.into();
+                nodes.push(step);
+                at = nodes.len() - 1;
+            }
+            named.push(serde_json::json!({ "name": name, "child": at }));
+        }
+        nodes.push(serde_json::json!({ "op": "bodies", "bodies": named }));
+        let root = nodes.len() - 1;
+        let doc: Doc = serde_json::from_value(serde_json::json!({ "units": "mm", "nodes": nodes, "root": root })).unwrap();
+        doc.dropped_in()
+    }
+
+    #[test]
+    fn a_piece_comes_out_the_way_its_pocket_opens_once_both_are_turned() {
+        let shift = |x: f64| serde_json::json!({ "op": "translate", "by": { "x": x, "y": 0, "z": 0 } });
+        let turn = serde_json::json!({ "op": "rotate", "axis": { "x": 1, "y": 0, "z": 0 }, "degrees": 90 });
+        let up = |found: &[DroppedIn]| found[0].up.map(|c| c.round() as i32);
+        assert_eq!(up(&let_in(&[], &[])), [0, 0, 1]);
+        let turned = [shift(5.0), turn.clone()];
+        assert_eq!(up(&let_in(&turned, &turned)), [0, -1, 0]);
+        assert!(let_in(&[], &[shift(60.0)]).is_empty(), "drawn apart");
+        assert!(let_in(&[turn.clone(), shift(5.0)], &[shift(5.0)]).is_empty(), "one turned alone");
     }
 }

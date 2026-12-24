@@ -344,7 +344,7 @@ impl Doc {
         self.came_through(root)
             .into_iter()
             .filter_map(|(op, by)| match op {
-                Op::SplitAt { child, level, over, up, seam: Some(seam), .. } => Some(Side { child: *child, level: *level, up: *up, seam, over: *over, by }),
+                Op::SplitAt { child, level, over, up, seam: Some(seam), .. } => Some(Side { child: *child, level: *level, up: *up, seam, over: *over, by: by.and_then(|by| by.only_shifted()) }),
                 _ => None,
             })
             .collect()

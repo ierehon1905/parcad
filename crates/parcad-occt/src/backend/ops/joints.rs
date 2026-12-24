@@ -101,22 +101,23 @@ thread_local! {
     static LAST_PLACED: RefCell<Option<(Shape, String, Placed)>> = const { RefCell::new(None) };
 }
 
-/// Where the pins of a cut stand and how large they are, on the whole shape.
-fn placed(doc: &Doc, id: NodeId, label: &str, offset: DVec3, child: NodeId, level: f64, up: Option<V3>, pins: &Pins) -> Result<Placed> {
+/// Where the pins of a cut stand and how large they are, on the whole shape
+/// at the origin: a half drawn elsewhere has the same places, moved.
+fn placed(doc: &Doc, id: NodeId, label: &str, child: NodeId, level: f64, up: Option<V3>, pins: &Pins) -> Result<Placed> {
     pins.validate().map_err(|e| anyhow::anyhow!("node {id} ({label}) {e}"))?;
     let up = unit(up, id, label)?;
     let Some(frame) = frame_on(up, v(pins.lying)) else {
         bail!("node {id} ({label}) has pins that lie the way the cut faces; `lying` is a way along the cut");
     };
-    let whole = build_node(doc, child, offset)?;
-    let key = format!("{level} {up:?} {pins:?} {offset:?}");
+    let whole = build_node(doc, child, DVec3::ZERO)?;
+    let key = format!("{level} {up:?} {pins:?}");
     let kept = LAST_PLACED.with_borrow(|last| last.as_ref().filter(|(shape, asked, _)| shape.is_same(&whole.shape) && *asked == key).map(|(.., placed)| placed.clone()));
     if let Some(kept) = kept {
         return Ok(kept);
     }
     breadcrumb(&format!("find room for {} pins of node {id} ({label})", pins.count));
     let reach = reach(extent(&whole.shape, frame, id, label)?);
-    let plane = level + offset.dot(up);
+    let plane = level;
     let mut slices: HashMap<i64, bool> = HashMap::new();
     let mut fits = |across: f64, deep: f64| -> Result<Option<Placed>> {
         let radius = pins.section(across).map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?.reach();
@@ -175,8 +176,8 @@ fn placed(doc: &Doc, id: NodeId, label: &str, offset: DVec3, child: NodeId, leve
 /// One side of a cut with the holes its pins stand in.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::backend) fn with_pin_holes(doc: &Doc, node: &parcad_core::graph::Node, id: NodeId, label: &str, offset: DVec3, child: NodeId, level: f64, up: Option<V3>, pins: &Pins, side: BuiltShape) -> Result<BuiltShape> {
-    let placed = placed(doc, id, label, offset, child, level, up, pins)?;
-    let holes = placed.at.iter().map(|at| Ok(BuiltShape::tool(placed.hole(pins, *at, 0.0)?, &[]))).collect::<Result<Vec<_>>>()?;
+    let placed = placed(doc, id, label, child, level, up, pins)?;
+    let holes = placed.at.iter().map(|at| Ok(BuiltShape::tool(placed.hole(pins, *at, 0.0)?.translated(offset), &[]))).collect::<Result<Vec<_>>>()?;
     cut_into(side, holes, node.tag.as_deref(), offset)
 }
 
@@ -189,11 +190,11 @@ fn cut_into(solid: BuiltShape, tools: Vec<BuiltShape>, tag: Option<&str>, offset
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::backend) fn lower_pin(doc: &Doc, node: &parcad_core::graph::Node, id: NodeId, label: &str, offset: DVec3, child: NodeId, level: f64, up: Option<V3>, pins: &Pins, index: usize) -> Result<BuiltShape> {
-    let placed = placed(doc, id, label, offset, child, level, up, pins)?;
+    let placed = placed(doc, id, label, child, level, up, pins)?;
     let Some(at) = placed.at.get(index) else { bail!("node {id} ({label}) is pin {} of {}", index + 1, pins.count) };
     let foot = placed.outline(pins, *at, 0.0, placed.plane - placed.deep)?;
     let pin = crate::stepped::outward(Shape::from(Face::from_wire(&foot).extrude(placed.frame[2] * (2.0 * placed.deep))));
-    Ok(BuiltShape::primitive(pin, node.tag.as_deref()).with_frame(KernelAnchor::at(offset)))
+    Ok(BuiltShape::primitive(pin.translated(offset), node.tag.as_deref()).with_frame(KernelAnchor::at(offset)))
 }
 
 #[allow(clippy::too_many_arguments)]

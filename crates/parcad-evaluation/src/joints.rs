@@ -23,8 +23,20 @@ pub struct JointsReport {
     pub joints: Vec<JointFinding>,
 }
 
+/// How two bodies are put together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinedBy {
+    Seam,
+    Pins,
+    Pocket,
+}
+
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct JointFinding {
+    /// What joins them, for a window's own words.
+    #[schemars(skip)]
+    pub by: JoinedBy,
     /// The two bodies, for a window to light; `what` names them.
     #[schemars(skip)]
     pub bodies: [String; 2],
@@ -70,7 +82,7 @@ impl JointFinding {
                 None,
             )
         };
-        Self { bodies: joint.bodies.clone(), locks: fix.is_none(), goes_together: joint.slides_in, what, fix }
+        Self { by: JoinedBy::Seam, bodies: joint.bodies.clone(), locks: fix.is_none(), goes_together: joint.slides_in, what, fix }
     }
 }
 
@@ -103,21 +115,21 @@ impl JointFinding {
             let turns = if pinned.count == 1 { ". One pin lets one half turn on the other: ask for 2 to stop it" } else { "" };
             (format!("{named} keep `{under}` and `{over}` in line{room}, and nothing holds them together along {up}{turns}"), None)
         };
-        Self { bodies: pinned.bodies.clone(), locks: fix.is_none(), goes_together: runs_into.is_none(), what, fix }
+        Self { by: JoinedBy::Pins, bodies: pinned.bodies.clone(), locks: fix.is_none(), goes_together: runs_into.is_none(), what, fix }
     }
 
     fn dropped(piece: &DroppedInMeasured) -> Self {
         let up = up_name(piece.up);
         let (what, fix) = if piece.blocked_mm3 > 0.0 {
             (
-                format!("`{}` does not go into `{}`: lifted along {up} it runs into it by {:.2} mm³", piece.piece, piece.host, piece.blocked_mm3),
+                format!("`{}` does not go into `{}`: {:.2} mm³ of `{}` is in its way along {up}", piece.piece, piece.host, piece.blocked_mm3, piece.host),
                 Some("let the piece reach the face it drops in through, or give `up` the way its pocket opens".to_owned()),
             )
         } else {
             let room = piece.room_mm.map_or(String::new(), |mm| format!(", {} mm of room round it", round_mm(mm)));
             (format!("`{}` drops into `{}` against {up}{room}", piece.piece, piece.host), None)
         };
-        Self { bodies: [piece.host.clone(), piece.piece.clone()], locks: fix.is_none(), goes_together: fix.is_none(), what, fix }
+        Self { by: JoinedBy::Pocket, bodies: [piece.host.clone(), piece.piece.clone()], locks: fix.is_none(), goes_together: fix.is_none(), what, fix }
     }
 }
 

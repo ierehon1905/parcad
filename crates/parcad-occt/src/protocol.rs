@@ -982,7 +982,7 @@ pub struct DroppedInMeasured {
     /// The least room round it, mm; absent where nothing stands beside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_mm: Option<f64>,
-    /// The most it runs into the other on the way out, mm³; 0 where it goes.
+    /// How much of the other is in its way where it is or on the way out, mm³; 0 where it goes.
     pub blocked_mm3: f64,
 }
 

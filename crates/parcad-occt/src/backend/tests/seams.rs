@@ -33,3 +33,28 @@ fn a_seam_takes_its_gap_on_a_part_far_wider_than_the_cut() {
         }
     }
 }
+
+/// Four places are equally good on a square, so only a shape measured once gives both halves the same ones.
+#[test]
+fn pins_stand_in_the_same_places_in_a_half_drawn_elsewhere() {
+    let half = |moved: [f64; 3]| {
+        let doc: Doc = serde_json::from_value(serde_json::json!({
+            "units": "mm", "root": 2,
+            "nodes": [
+                { "op": "cuboid", "size": { "x": 40.0, "y": 40.0, "z": 120.0 } },
+                { "op": "split_at", "child": 0, "level": 0.0, "over": true,
+                  "pins": { "count": 3, "gap": 0.2, "lying": { "x": 0.0, "y": 1.0, "z": 0.0 } } },
+                { "op": "translate", "child": 1, "by": { "x": moved[0], "y": moved[1], "z": moved[2] } },
+            ],
+        }))
+        .unwrap();
+        build(&doc).unwrap()
+    };
+    let as_cut = half([0.0; 3]);
+    let whole = as_cut.signed_volume().abs();
+    for moved in [[0.0, 0.0, 90.0], [61.37, -13.13, 7.7]] {
+        let back = half(moved).translated(-DVec3::from(moved));
+        let shared = BooleanShape::common(&as_cut, &back).shape.signed_volume().abs();
+        assert!((shared - whole).abs() < 1e-3 * whole.sqrt(), "moved by {moved:?}: {shared} of {whole} mm³ alike");
+    }
+}

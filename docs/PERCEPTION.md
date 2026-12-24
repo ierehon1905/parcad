@@ -1518,9 +1518,10 @@ the shape of it:
   is over its envelope for most of the time it is being designed, and a door
   there would only teach an author to leave the brief out.
 
-`printer` is matched against `BEDS` and says whether *that* bed takes the
-part, rather than the three-bed list; a name no bed here knows is reported
-as unjudged with the names that are, instead of silently passing.
+`printer` is a common printer's name or the printer's own size, and the report
+says whether *that* bed takes the part, rather than the three-bed list; a name
+whose size is not known here is `unjudged`, with what to ask the user for,
+instead of silently passing.
 
 **The render's half, shipped with it.** Every one of the twelve renders that
 session's user judged was an object floating on black at an unknown scale,

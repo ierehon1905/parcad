@@ -394,12 +394,26 @@ function failures(snapshot: Snapshot): Problem[] {
   return out;
 }
 
-/** What may not print as drawn, then halves that do not lock, then what stands unmirrored with no word that it is meant. */
+/** What may not print as drawn, then joints that do not hold, then what stands unmirrored with no word that it is meant. */
 function findings(snapshot: Snapshot): Problem[] {
   return [...printFindings(snapshot), ...loose(snapshot), ...unmirrored(snapshot)];
 }
 
-/** Halves cut along a seam that comes apart. */
+type Joint = NonNullable<Snapshot["joints"]>["joints"][number];
+
+/** What is wrong with a joint between two bodies, after their names. */
+function looseWords(joint: Joint): string {
+  switch (joint.by) {
+    case "seam":
+      return joint.goes_together ? "do not lock along their seam" : "cannot be put together: something on the seam is in the way";
+    case "pins":
+      return joint.goes_together ? "have holes for pins the script does not return" : "cannot be put together: a pin runs into its hole";
+    case "pocket":
+      return "cannot be put together: something is in the way of the piece that drops in";
+  }
+}
+
+/** Two bodies whose joint does not hold or go together. */
 function loose(snapshot: Snapshot): Problem[] {
   return (snapshot.joints?.joints ?? [])
     .filter((joint) => !joint.locks)
@@ -413,7 +427,7 @@ function loose(snapshot: Snapshot): Problem[] {
           <Strong>
             {joint.bodies[0]} and {joint.bodies[1]}
           </Strong>{" "}
-          {joint.goes_together ? "do not lock along their seam" : "cannot be put together: something on the seam is in the way"}
+          {looseWords(joint)}
         </>
       ),
     }));

@@ -11,6 +11,8 @@ use crate::room::Slice;
 
 /// Where up the piece the room round it is measured.
 const SLICED_AT: [f64; 3] = [0.21, 0.52, 0.83];
+/// A slice this far in from an end lies in the end's own outline, mm.
+const JUST_INSIDE_MM: f64 = 0.01;
 /// How far a chord strays from the wall it stands for: a gap is read to hundredths.
 const CHORD_MM: f64 = 0.001;
 /// Overlap that is the boolean's own noise, mm³.
@@ -28,19 +30,21 @@ fn measure(dropped: &DroppedIn, host: &Shape, piece: &Shape) -> Option<DroppedIn
         .map(|share| low.z + share * (high.z - low.z))
         .map(|height| Slice::within(CHORD_MM, piece, frame, height, reach).apart(&Slice::within(CHORD_MM, host, frame, height, reach)))
         .fold(f64::INFINITY, f64::min);
-    // Lifted by a little, then by twice as much each time until it is out.
-    let out = (host_high.z - low.z).max(0.0);
-    let mut lifts = vec![0.0];
-    let mut lift = 0.4;
-    while lift < out {
-        lifts.push(lift);
-        lift *= 2.0;
+    // What is in its way where it is, and over each of its outlines all the way out.
+    let shared = |swept: &Shape| {
+        let met = BooleanShape::common(swept, host).shape;
+        if met.faces().count() == 0 { 0.0 } else { met.signed_volume().abs() }
+    };
+    let ends = [low.z + JUST_INSIDE_MM, high.z - JUST_INSIDE_MM];
+    let heights = SLICED_AT.iter().map(|share| low.z + share * (high.z - low.z)).chain(ends);
+    let mut blocked_mm3 = shared(piece);
+    for height in heights.filter(|height| host_high.z - height > JUST_INSIDE_MM) {
+        let sheet = opencascade::surfacing::plane_face(up * height, up, reach).ok()?;
+        for outline in BooleanShape::common(&sheet, piece).shape.faces() {
+            let way_out = crate::stepped::outward(Shape::from(outline.extrude(up * (host_high.z - height))));
+            blocked_mm3 = blocked_mm3.max(shared(&way_out));
+        }
     }
-    let blocked_mm3 = lifts
-        .into_iter()
-        .map(|lift| BooleanShape::common(&piece.translated(up * lift), host).shape)
-        .map(|met| if met.faces().count() == 0 { 0.0 } else { met.signed_volume().abs() })
-        .fold(0.0, f64::max);
     Some(DroppedInMeasured {
         host: dropped.host.clone(),
         piece: dropped.piece.clone(),
@@ -83,5 +87,26 @@ impl Kept {
         self.generation += 1;
         let generation = self.generation;
         self.pieces.retain(|(.., used)| generation - used <= keep);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opencascade::adhoc::AdHocShape;
+
+    #[test]
+    fn a_thin_lid_far_over_a_pocket_is_in_the_way() {
+        let block = |from: [f64; 3], to: [f64; 3]| AdHocShape::make_box_point_point(DVec3::from(from), DVec3::from(to)).0;
+        let shaft = block([-5.2, -5.2, 5.0], [5.2, 5.2, 70.0]);
+        let open = BooleanShape::cut_all(&block([-20.0, -20.0, 0.0], [20.0, 20.0, 60.0]), [&shaft]).shape;
+        let lid = block([-6.0, -6.0, 20.0], [6.0, 6.0, 21.0]);
+        let piece = block([-5.0, -5.0, 5.0], [5.0, 5.0, 8.0]);
+        let dropped = DroppedIn { host: "host".into(), piece: "piece".into(), up: [0.0, 0.0, 1.0] };
+        let out = measure(&dropped, &open, &piece).unwrap();
+        assert!(out.blocked_mm3 == 0.0 && (out.room_mm.unwrap() - 0.2).abs() < 1e-6, "{out:?}");
+        let lidded = BooleanShape::fuse_all(&open, [&lid]).shape;
+        let caught = measure(&dropped, &lidded, &piece).unwrap();
+        assert!((caught.blocked_mm3 - 100.0).abs() < 1e-3, "{caught:?}");
     }
 }
