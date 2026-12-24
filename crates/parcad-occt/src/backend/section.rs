@@ -433,6 +433,62 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
     }
 }
 
+/// The outline under a seam's line, stepped back from it by the gap.
+pub(in crate::backend) fn stepped_seam_wire(stepped: &parcad_core::seam::SteppedBack, place: impl Fn([f64; 2]) -> DVec3) -> Result<Wire> {
+    let close = near_seam_wire(stepped, &place).and_then(|wire| {
+        checked_face(&stepped.near, &wire, &Vec::new(), "seam")?;
+        Ok(wire)
+    });
+    close.or_else(|why| {
+        breadcrumb(&format!("the seam's gap close round the line: {why:#}; stepping the whole outline"));
+        let (wire, fitted) = section_wire_fitted(&stepped.whole, &place, "seam")?;
+        checked_face(&stepped.whole, &wire, &fitted, "seam")?;
+        Ok(wire)
+    })
+}
+
+/// The line's own part of the inset made close round it, closed round the
+/// whole part with straight walls.
+fn near_seam_wire(stepped: &parcad_core::seam::SteppedBack, place: &impl Fn([f64; 2]) -> DVec3) -> Result<Wire> {
+    const WRITTEN_OUT_MM: f64 = 1e-5;
+    let near = section_wire(&stepped.near, place, "seam")?;
+    let mut edges: Vec<(Edge, [bool; 2], [[f64; 2]; 2])> = near
+        .edges()
+        .map(|edge| {
+            let ends = in_section_plane(&[edge.start_point(), edge.end_point()], place);
+            let ends = [ends[0], ends[1]];
+            (edge, ends.map(|p| stepped.walls.hold(p)), ends)
+        })
+        .collect();
+    let is_wall = |on_wall: [bool; 2]| on_wall == [true, true];
+    let after_the_walls = (0..edges.len()).find(|&i| !is_wall(edges[i].1) && is_wall(edges[(i + edges.len() - 1) % edges.len()].1));
+    edges.rotate_left(after_the_walls.unwrap_or(0));
+    edges.retain(|(_, on_wall, _)| !is_wall(*on_wall));
+    // Left is a straight run in from one wall, the line, and a straight run out to the other.
+    let run = |edge: Option<&(Edge, [bool; 2], [[f64; 2]; 2])>| match edge {
+        Some((_, [true, false], [wall, free])) | Some((_, [false, true], [free, wall])) => Some((*wall, *free)),
+        _ => None,
+    };
+    let (true, Some((wall, start)), Some((_, end))) = (edges.len() > 2, run(edges.first()), run(edges.last())) else {
+        bail!("the seam's line, stepped back by its gap, does not run from one side of the part to the other");
+    };
+    let mut far = stepped.far;
+    if (wall[1] > 0.0) == (far[0][1] > 0.0) {
+        far.reverse();
+    }
+    let line = 1..edges.len() - 1;
+    // The line's edges go first: each keeps the vertex it shares with the next, and the straight walls take theirs.
+    let mut closed = edges[line]
+        .iter()
+        .map(|(edge, ..)| edge.written_out(WRITTEN_OUT_MM))
+        .collect::<Result<Vec<Edge>, String>>()
+        .map_err(|e| anyhow::anyhow!(e))?;
+    closed.push(Edge::segment(place(end), place(far[0])));
+    closed.extend(far.windows(2).map(|w| Edge::segment(place(w[0]), place(w[1]))));
+    closed.push(Edge::segment(place(far[3]), place(start)));
+    Ok(Wire::from_edges(&closed))
+}
+
 /// The planar face a section wire bounds, checked by `BRepCheck` unless the
 /// section is a convex polygon, which cannot touch itself.
 ///

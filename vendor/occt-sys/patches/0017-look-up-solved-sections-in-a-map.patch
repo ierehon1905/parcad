@@ -1,0 +1,178 @@
+Look up a blend's solved sections in a map.
+
+What it fixes
+  BRepBlend_AppFuncRoot::SearchPoint keeps every section it solves in the
+  walking line, an NCollection_Sequence, and finds the two beside a parameter
+  by bisection. A sequence is a linked list, so each step of the bisection
+  walks it, and a lookup costs as much as the list is long. Most sweeps are
+  fitted from a few hundred sections and never show it. One that is hard to
+  fit asks for a hundred thousand: a 3 mm fillet round a 23-edge outline took
+  31 s, nearly all of them in NCollection_BaseSequence::Find, in one sweep
+  that looked up 151,266 parameters and added 42,560 sections to a line of 37.
+
+  The sections go into a std::map instead. The same section is found or
+  solved from the same two neighbours, so the surface is the same.
+
+  The line is no longer added to. Only its first and last points are read
+  once a sweep is fitted, and those never changed.
+
+Measured
+  The fillet above: 31 s to 1.4 s, and the whole reply, 3.5 MB of mesh and
+  measurements, is byte for byte the one from the unpatched kernel.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_AppFuncRoot.cxx
++++ b/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_AppFuncRoot.cxx
+@@ -76,6 +76,11 @@ BRepBlend_AppFuncRoot::BRepBlend_AppFuncRoot(occ::handle<BRepBlend_Line>& Line,
+     myBary.SetCoord(0, 0, 0);
+   }
+ 
++  for (ii = 1; ii <= myLine->NbPoints(); ii++)
++  {
++    myKnown.emplace(myLine->Point(ii).Parameter(), myLine->Point(ii));
++  }
++
+   mySolver = std::make_unique<math_FunctionSetRoot>(Func, myTolerance, 30);
+ }
+ 
+@@ -301,39 +306,34 @@ bool BRepBlend_AppFuncRoot::SearchPoint(Blend_AppFunction& Func,
+                                         const double       Param,
+                                         Blend_Point&       Pnt)
+ {
+-  bool Trouve;
+-  int  dim = Func.NbVariables();
+-  // (1) Find a point of init
+-  int    I1 = 1, I2 = myLine->NbPoints(), Index;
+-  double t1, t2;
++  const int dim = Func.NbVariables();
++  double    t1, t2;
+ 
++  // (1) Find a point of init
+   //  (1.a) It is checked if it is inside
+-  if (Param < myLine->Point(I1).Parameter())
+-  {
+-    return false;
+-  }
+-  if (Param > myLine->Point(I2).Parameter())
++  if (myKnown.empty() || !(Param >= myKnown.begin()->first && Param <= myKnown.rbegin()->first))
+   {
+     return false;
+   }
+ 
+   //  (1.b) Find the interval
+-  Trouve = SearchLocation(Param, I1, I2, Index);
++  const auto aNext  = myKnown.lower_bound(Param);
++  const bool Trouve = (aNext->first == Param);
+ 
+   //  (1.c) If the point is already calculated it is returned
+   if (Trouve)
+   {
+-    Pnt = myLine->Point(Index);
++    Pnt = aNext->second;
+     Vec(XInit, Pnt);
+   }
+   else
+   {
+     //  (1.d) Initialisation by linear interpolation
+-    Pnt = myLine->Point(Index);
++    Pnt = std::prev(aNext)->second;
+     Vec(X1, Pnt);
+     t1 = Pnt.Parameter();
+ 
+-    Pnt = myLine->Point(Index + 1);
++    Pnt = aNext->second;
+     Vec(X2, Pnt);
+     t2 = Pnt.Parameter();
+ 
+@@ -369,65 +369,7 @@ bool BRepBlend_AppFuncRoot::SearchPoint(Blend_AppFunction& Func,
+     std::cout << "Evaluation in t = " << Param << "given" << std::endl;
+     mySolver->Dump(std::cout);
+ #endif
+-    myLine->InsertBefore(Index + 1, Pnt);
++    myKnown.emplace_hint(aNext, Param, Pnt);
+   }
+   return true;
+ }
+-
+-//=============================================================================
+-//
+-// Function : SearchLocation
+-//
+-// Purpose : Binary search of the line of the parametric interval containing
+-//           Param in the list of calculated points (myline)
+-//           if the point of parameter Param is already stored in the list
+-//           True is raised and ParamIndex corresponds to line of Point.
+-//           Complexity of this algorithm is log(n)/log(2)
+-//================================================================================
+-bool BRepBlend_AppFuncRoot::SearchLocation(const double Param,
+-                                           const int    FirstIndex,
+-                                           const int    LastIndex,
+-                                           int&         ParamIndex) const
+-{
+-  int    Ideb = FirstIndex, Ifin = LastIndex, Idemi;
+-  double Valeur;
+-
+-  Valeur = myLine->Point(Ideb).Parameter();
+-  if (Param == Valeur)
+-  {
+-    ParamIndex = Ideb;
+-    return true;
+-  }
+-
+-  Valeur = myLine->Point(Ifin).Parameter();
+-  if (Param == Valeur)
+-  {
+-    ParamIndex = Ifin;
+-    return true;
+-  }
+-
+-  while (Ideb + 1 != Ifin)
+-  {
+-    Idemi  = (Ideb + Ifin) / 2;
+-    Valeur = myLine->Point(Idemi).Parameter();
+-    if (Valeur < Param)
+-    {
+-      Ideb = Idemi;
+-    }
+-    else
+-    {
+-      if (Valeur > Param)
+-      {
+-        Ifin = Idemi;
+-      }
+-      else
+-      {
+-        ParamIndex = Idemi;
+-        return true;
+-      }
+-    }
+-  }
+-
+-  ParamIndex = Ideb;
+-  return false;
+-}
+--- a/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_AppFuncRoot.hxx
++++ b/src/ModelingAlgorithms/TKFillet/BRepBlend/BRepBlend_AppFuncRoot.hxx
+@@ -31,6 +31,7 @@
+ #include <Standard_Integer.hxx>
+ #include <GeomAbs_Shape.hxx>
+ 
++#include <map>
+ #include <memory>
+ 
+ class BRepBlend_Line;
+@@ -167,12 +168,8 @@ protected:
+ private:
+   Standard_EXPORT bool SearchPoint(Blend_AppFunction& Func, const double Param, Blend_Point& Pnt);
+ 
+-  Standard_EXPORT bool SearchLocation(const double Param,
+-                                      const int    FirstIndex,
+-                                      const int    LastIndex,
+-                                      int&         ParamIndex) const;
+-
+   occ::handle<BRepBlend_Line>           myLine;
++  std::map<double, Blend_Point>         myKnown; //!< points of the line and those solved since
+   void*                                 myFunc;
+   math_Vector                           myTolerance;
+   Blend_Point                           myPnt;

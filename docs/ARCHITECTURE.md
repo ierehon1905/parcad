@@ -1242,14 +1242,56 @@ chat's own colours from `hostContext.styles` (`wearHostColours` in `main.ts`);
 the scene and the glass over it keep ours, or a light chat would put dark text
 on dark glass.
 
-A click on a face marks it for the assistant, Shift adds one, Shift and a drag
-paint several, a click off the part or Esc clears them (`viewer/marks.ts`).
-There is no marking mode: the gestures that mark are not the ones that turn
-the part. The marks reach the model through `ui/update-model-context` as
-`face@N` with what each face is and where, the same numbers `list_entities`
-gives, together with what the page drew, since a host keeps only the latest
-context. They go with the user's next message; the page says so under the
-part.
+A click pins the spot under it for the assistant: the exact point, and the
+face, edge or corner it lands on, smallest first, as the window's hover picks
+them. With the pencil taken, or Shift held, a drag draws instead of turning the
+part: a loop marks the surface inside it, an open stroke the surface along it,
+and a click adds a pin rather than replacing them. The pencil is a button under
+the full screen one, for a phone and for whoever would never guess Shift; while
+it is taken two fingers turn the part. A click off the part or Esc clears the
+marks (`viewer/marks.ts`).
+
+What is drawn is cut out of the part's own triangles, so it lies in the surface
+itself wherever that bends or ends. The first version joined points sampled on
+the surface with triangles of its own: they cut the corner under every rounding,
+which showed as grey diamonds in the fill, and stopped short at each edge and
+seam in teeth. Now the part is taken as it stood on screen (`Viewport.seenFrom`,
+`viewer/mark-view.ts`): each triangle is cut to the loop, then by everything
+that stood in front of it. On screen a flat triangle's `1 / depth` is even from
+corner to corner, so each of those is a cut by a straight line, exact at any
+slant. A line is every place seen within half its width of where it runs, in
+millimetres on the surface (`viewer/mark-band.ts`), so it keeps that width, turns
+over an edge and crosses a seam between two bodies without a gap, and breaks
+only where the surface behind is farther away. Each piece hangs on the body it
+lies on (`Viewport.overlay`), so it turns with the part, moves with a motion and
+is cut by a section. The three are pure numbers, tested in bun: what a loop
+covers is held to the loop's own area on screen, with no gap and nothing twice.
+
+The marks reach the model through `ui/update-model-context`, numbered as the
+viewer numbers them (`viewer/mark-words.ts`): a pin's point in the part's own
+frame and the `face@N` or `edge@N` under it, an area's extent and the faces it
+covers, by the numbers `list_entities` gives, together with what the page drew,
+since a host keeps only the latest context. An area's words carry its shape as
+well: where a stroke starts and ends, and points round a loop's outline. Where
+the host takes images and an area is drawn, a picture goes too, and it is the
+renderer's own view of the part, not a screenshot of the viewer: the viewer
+sends the marks' points and the side it was looking from (`view_part` with
+`marks`), and `marked_view.rs` draws them into the agent's high-contrast render
+with the ruler, only where the depth buffer shows them (`parcad_core::overlay`,
+from `View::Toward`). Tried once per variant on small models, the text alone
+found every mark once it carried the shape, so the picture is a second witness
+whose worth is not measured yet; a two-view sheet added tokens and doubt.
+ChatGPT takes the text only.
+
+The open viewer stays live. It asks `view_part` with `after`, the project's
+digest it drew, and the host holds the call until the project is saved again
+(`part_watch.rs`, woken from `projects::counted_save`) or 12 seconds pass, then
+the viewer redraws in place with the view, section and hidden bodies kept. Such
+a wait takes no slot, rate or total. The viewer lets go of it while the page
+is out of sight, so a write's reply can say truly whether a view is open in
+that client (`chat_view`): one that is redraws by itself, and with none the
+model opens the part again, one card where one was lost. They go with the user's next message;
+the page says so under the part.
 
 What people do in the viewer is counted (`viewer/tally.ts`): one number a day
 per thing from the closed set `chat_viewer::TALLIED`, per chat from a closed
@@ -1759,6 +1801,55 @@ A piece it does not take is the print check's first flag, with the plane to
 cut it at; a cut only makes a piece smaller, so that needs no build. Overhang
 is a flag until `brief({ supports: true })`, the user's word, turns it into a
 line saying how much support the piece takes.
+
+### A seam is the user's line
+
+A piece too long for the bed is cut along a line that locks: `splitAt(at, { up:
+"x", seam })`, where `seam` is the script's own open curve of section entries,
+`[out, across]`, or the name of a ready-made one, `"puzzle"` or `"dovetail"`.
+
+Three parts, kept apart so that a new joint changes one of them:
+
+| part | where | what it knows |
+|---|---|---|
+| cut along a line | `Op::SplitAt`'s `seam` | a line, a gap, the way the walls run |
+| fit a line to a face | `Sized` beside it | how wide a face it was drawn for, and how often to repeat it |
+| the ready-made lines | `READY_SEAMS` in `app/src/dsl/seams.ts` | what a puzzle and a dovetail look like |
+
+A new ready-made shape is one entry in that table and one in `eval/seams.json`,
+which holds the DSL and the core to the same lines. The kernel and the graph
+know none of the names, so no saved script and no graph version moves. A seam
+is an option of the cut and never a kind of object: a peg, a screw or a magnet
+is geometry the script draws on the halves, not another option of `splitAt`.
+
+- **The line** is `crates/parcad-core/src/seam.rs`. A sized one is fitted to the
+  cut face the kernel measured, which no script can know: a knob to about 55
+  mm, and one of its own for every separate stretch of face, as on a frame's
+  two posts. A puzzle is one smooth curve from side to side.
+- **The cut** is `under_the_seam` in `backend/ops/treatments.rs`. The seam's
+  walls run the way the part prints, so both halves lie flat and the knob is
+  printed in the plane of the layers. A cut lying on the bed has no such way
+  and is refused. The gap, 0.2 mm unless the script says, comes off one side,
+  stepped in close round the line (GOTCHAS, "A seam's gap is stepped near its line").
+- **The lock** is measured on the finished bodies (`parcad-occt`'s `seam.rs`),
+  never read off the line: a hole beside the seam or a chamfer over it can
+  free what the line held. Both are sliced at three heights and the outlines
+  pulled apart every 10° and along every side of the seam. The least overlap on
+  the loosest way is what the plastic would have to give; from 0.3 mm the
+  joint locks. A slanted tab holds a pull along x and slides off along its own
+  sides, and a test of one direction passed it.
+  A `slides` check with `catches` asks the same of the two whole solids, one
+  direction at a time, at 5 to 9 s each on a puzzle and a direction for every
+  half degree of its curve; the outlines look over all of them in 0.3 s. The
+  two agree at the loosest way: 2.549 mm against 2.555 on a puzzle, 1.910
+  against 1.912 on a dovetail, and both let the slanted tab go. A test holds
+  the last two.
+- **The reply** is the `joints` verdict (`parcad-evaluation`'s `joints.rs`),
+  one sentence a joint. It flags and never refuses: a seam to be glued is a
+  fair thing to want.
+
+How much load a neck carries is not measured, and the reply says so. No seam
+has been printed yet.
 
 ### A part in several variants
 

@@ -5,11 +5,12 @@ import { type KernelAnchorStatus, declareKernelAnchor, mateShapeSymbolic, placeS
 import { ANCHOR_NAME, CARRYING_OPS, DROPPING_OPS, FACE_WORDS, Frame, MOVES_SURFACES, add3, anchorSides, anchorsInWorld, anchorsOwnTo, axisNamed, byNearness, column, dot3, faceFrame, hullReach, inverse3, isLocalFrame, isPoint, makeSymbolicFrame, moveHull, moveSite, mulMV, outlineOf, reflectionMatrix, rotationMatrix, sub3, symbolicRefOf, times3, type FaceDirection, type LocalAnchor, type M3, type Site } from "./frames";
 import { type ImportedPart } from "./imports";
 import { requireSizes, split } from "./primitives";
+import { seamOf } from "./seams";
 import { FaceSelection, assertChamferOptions, assertEdgeExpectation, assertFilletOptions, assertTreatmentSelector, assertVertexSelector, axisVector, chamferFields, describeArgument, faceSelectionData, fullHex, isChamferOptions, normalizeFaceSelector, sizeFirst, treatmentSource } from "./selections";
 import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
 import { cross3, orient, type V3, unit3 } from "./text-layout";
-import { type AxisDirection, type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type Material, type ShellOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
+import { type AxisDirection, type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type Material, type ShellOptions, type SplitOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
 import { Shape } from "./shape";
 
 interface ShapeState {
@@ -529,8 +530,9 @@ function shape_teardropHoles(self: Shape, options: { on?: string | string[]; fla
     return Shape.keepingAnchors(pointed, self);
   }
 
-function shape_splitAt(self: Shape, height: number, options: { up?: PrintAxis | [number, number, number] } = {}): [Shape, Shape] {
+function shape_splitAt(self: Shape, height: number, options: SplitOptions = {}): [Shape, Shape] {
     requireSizes(".splitAt", "splitAt takes the height of the plane in mm: .splitAt(3)", [height], "any");
+    const seam = seamOf(self.__s.printUp, options);
     const up = options.up === undefined ? self.__s.printUp : upOnThePrinter("splitAt's up", options.up);
     const asDrawn = up === undefined || (up[0] === 0 && up[1] === 0 && up[2] === 1);
     const side = (over: boolean): Shape => {
@@ -541,6 +543,7 @@ function shape_splitAt(self: Shape, height: number, options: { up?: PrintAxis | 
           level: height,
           ...(over && { over }),
           ...(!asDrawn && { up: { x: up[0], y: up[1], z: up[2] } }),
+          ...(seam && { seam }),
         }),
         [self],
       );

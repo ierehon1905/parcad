@@ -105,15 +105,18 @@ impl Piece {
         let (long, wide) = (bed.x.max(bed.y), bed.x.min(bed.y));
         let room = if size[0] >= size[1] { [long, wide, bed.z] } else { [wide, long, bed.z] };
         let axis = (0..3).max_by(|a, b| (size[*a] / room[*a]).total_cmp(&(size[*b] / room[*b])))?;
-        let count = (size[axis] / (room[axis] - 2.0 * GAP_MM)).ceil() as usize;
+        // A cut that stands up on the bed can follow a seam; one lying on it cannot.
+        let knob = if axis == 2 { None } else { offered_knob_mm(size[1 - axis]) };
+        let count = (size[axis] / (room[axis] - 2.0 * GAP_MM - knob.unwrap_or(0.0))).ceil() as usize;
         // The bed's axis as the script knows it, which `splitAt` takes as `up`.
         let along: [f64; 3] = std::array::from_fn(|col| self.turn[axis][col]);
         let up = crate::print::up_name(along);
         let up = if up.starts_with('[') { up } else { format!("\"{}\"", up.trim_start_matches('+')) };
         let step = size[axis] / count as f64;
         let calls: Vec<String> = (1..count).map(|i| format!("{}", round_mm(self.min[axis] + step * i as f64))).collect();
+        let (that, seam) = if knob.is_some() { (" that lock", ", seam: \"puzzle\"") } else { ("", "") };
         Some(format!(
-            "cut it into {count} of {:.0} mm: shape.splitAt({}, {{ up: {up} }}){}",
+            "cut it into {count} of {:.0} mm{that}: shape.splitAt({}, {{ up: {up}{seam} }}){}",
             step,
             calls[0],
             if calls.len() > 1 { format!(", then the side over it at {}", calls[1..].join(" and ")) } else { String::new() }
@@ -189,12 +192,15 @@ pub fn pieces(doc: &Doc, s: &parcad_occt::Success, whole: ([f64; 3], [f64; 3]), 
         .filter_map(|body| Some((body, reports.iter().find(|r| r.name == body.name && r.kind == "solid")?)))
         .collect();
 
+    // Halves of one seam stand as close as a hinge printed in place, and are cut to print apart.
+    let joined = doc.joined();
     let mut group: Vec<usize> = (0..printed.len()).collect();
     for i in 0..printed.len() {
         for j in 0..i {
             let ((a, at_a), (b, at_b)) = (printed[i], printed[j]);
             let one_object = a.printed_together.is_some() && a.printed_together == b.printed_together;
-            if one_object || (a.printed_up.is_none() && b.printed_up.is_none() && printed_in_place(at_a, at_b, fits)) {
+            let halves = joined.iter().any(|j| j.bodies.contains(&a.name) && j.bodies.contains(&b.name));
+            if one_object || (!halves && a.printed_up.is_none() && b.printed_up.is_none() && printed_in_place(at_a, at_b, fits)) {
                 let (from, to) = (group[i], group[j]);
                 group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
             }
@@ -391,6 +397,16 @@ fn lying_already(pieces: &[Piece], bed: &'static Bed) -> Option<[f64; 3]> {
     Some([(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, floor])
 }
 
+/// How far the knob of `seam: "puzzle"`, the one offered, stands past the cut
+/// on a face up to `face_mm` across, or `None` where no part of it takes one.
+fn offered_knob_mm(face_mm: f64) -> Option<f64> {
+    const NARROWEST_FACE_MM: f64 = 10.0;
+    const WIDEST_PITCH_MM: f64 = 1.5 * 55.0;
+    // The finished curve rounds a little past its tip.
+    const REACH: f64 = 19.6 / 51.0;
+    (face_mm >= NARROWEST_FACE_MM).then_some(REACH * face_mm.min(WIDEST_PITCH_MM))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,6 +427,19 @@ mod tests {
             std::array::from_fn(|i| at.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min)),
             std::array::from_fn(|i| at.iter().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max)),
         )
+    }
+
+    #[test]
+    fn a_knob_stands_no_further_out_than_a_cut_is_planned_for() {
+        let all: serde_json::Value = serde_json::from_str(include_str!("../../../eval/seams.json")).unwrap();
+        let puzzle: parcad_core::seam::Seam = serde_json::from_value(all["puzzle"].clone()).unwrap();
+        for face in (10..400).step_by(3).map(f64::from) {
+            let region = puzzle.region(&[[-face / 2.0, face / 2.0]], face / 2.0, 50.0).unwrap();
+            let (_, [out, _]) = region.under.bounds();
+            let planned = offered_knob_mm(face).unwrap();
+            assert!(out <= planned && (out > 0.99 * planned || face > 55.0), "{face} mm across: {out} past the cut, {planned} planned");
+        }
+        assert_eq!(offered_knob_mm(9.0), None);
     }
 
     #[test]
@@ -461,7 +490,12 @@ mod tests {
         // Two that do not go on one bed together get a bed each, and the one too big is marked.
         let laid = lay(vec![bar("left", 0.0, 200.0), bar("right", 200.0, 468.0)], Some("Bambu P1S")).unwrap();
         assert_eq!((laid.beds.len(), laid.bed.stated), (2, true));
-        assert_eq!(laid.pieces[1].cut.as_deref(), Some("cut it into 2 of 134 mm: shape.splitAt(334, { up: \"x\" })"));
+        assert_eq!(laid.pieces[1].cut.as_deref(), Some("cut it into 2 of 134 mm that lock: shape.splitAt(334, { up: \"x\", seam: \"puzzle\" })"));
+        // Two halves of 240 mm fit a 256 mm bed; with a knob on one of them they do not.
+        let long = lay(vec![piece("long", UP, [0.0; 3], [480.0, 80.0, 20.0])], Some("Bambu P1S")).unwrap();
+        assert_eq!(long.pieces[0].cut.as_deref(), Some("cut it into 3 of 160 mm that lock: shape.splitAt(160, { up: \"x\", seam: \"puzzle\" }), then the side over it at 320"));
+        let rod = lay(vec![piece("rod", UP, [0.0; 3], [300.0, 8.0, 8.0])], Some("Bambu P1S")).unwrap();
+        assert_eq!(rod.pieces[0].cut.as_deref(), Some("cut it into 2 of 150 mm: shape.splitAt(150, { up: \"x\" })"), "no room for a knob");
         let mast = lay(vec![piece("mast", V3::new(0.0, -1.0, 0.0), [0.0; 3], [10.0, 600.0, 10.0])], None).unwrap();
         assert_eq!(mast.pieces[0].cut.as_deref(), Some("cut it into 3 of 200 mm: shape.splitAt(-400, { up: \"-y\" }), then the side over it at -200"));
         assert_eq!(laid.pieces.iter().map(|p| p.over_by.is_some()).collect::<Vec<_>>(), [false, true]);

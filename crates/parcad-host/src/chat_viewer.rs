@@ -38,12 +38,19 @@ pub(crate) const TALLIED: &[&str] = &[
     // Drawn at all, and drawn straight into a pane beside the chat rather than in it.
     "drawn",
     "drawn_beside",
+    // Drawn again in place after the part was saved, without a second view.
+    "redrawn_live",
     "expanded",
     "back_to_chat",
     "print_view",
     "section",
     "body_hidden",
     "motion_played",
+    // A spot pinned and an area drawn; `face_marked` is what 0.0.71's viewer, still cached in some chats, sends for a pin.
+    "pin_placed",
+    "area_drawn",
+    // The pencil taken by its button; an area drawn without one was drawn with Shift held.
+    "pencil_taken",
     "face_marked",
     "marks_cleared",
     // Marks handed to the model with the user's next message.

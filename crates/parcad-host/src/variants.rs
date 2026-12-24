@@ -91,7 +91,7 @@ impl Judged {
         let verdicts = &self.door.verdicts;
         if verdicts.checks_failing() || verdicts.print_failing() {
             "failed"
-        } else if verdicts.brief_failing() || verdicts.print_check.as_ref().is_some_and(|print| print.verdict != "passed") || verdicts.symmetry.is_some() {
+        } else if verdicts.brief_failing() || verdicts.print_check.as_ref().is_some_and(|print| print.verdict != "passed") || verdicts.symmetry.is_some() || verdicts.joints.as_ref().is_some_and(parcad_evaluation::JointsReport::flagged) {
             "flagged"
         } else {
             "passed"

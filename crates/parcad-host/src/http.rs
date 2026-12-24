@@ -517,7 +517,7 @@ fn described(challenge: &str, message: &str) -> header::HeaderValue {
 fn health(capability: service::Capability) -> Json<serde_json::Value> {
     let mut body = json!({
         "app": "parcad",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": parcad_core::envelope::HOST_VERSION,
         // The frontend reads this to confirm it is talking to a real host
         // before it decides it has a backend at all.
         "transport": "http",
@@ -917,7 +917,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(server_builds))),
             shipped: None,
             stats: None,
-            people: None,
+            ..tenant::Policy::hosted()
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         (dir, acme, bolt, on_a_spare_port(Some(accounts)))
@@ -1397,7 +1397,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
-            people: None,
+            ..tenant::Policy::hosted()
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1441,7 +1441,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
-            people: None,
+            ..tenant::Policy::hosted()
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1541,7 +1541,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
-            people: None,
+            ..tenant::Policy::hosted()
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));

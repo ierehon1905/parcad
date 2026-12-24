@@ -836,6 +836,17 @@ to the bit, for every point (the grid is built once and nothing else a point
 computes is left for the next). Used for an edge's two faces wherever parcad
 lists a shape's edges with their faces.
 
+## `Edge::written_out`
+
+`parcad_edge_written_out` returns an edge between the same vertices with a
+`Geom_OffsetCurve` written as the B-spline it is within a tolerance
+(`GeomConvert_ApproxCurve`, held to its `MaxError`); any other curve is kept.
+C2, so two pieces of one curve still meet with one curvature: at C1 the wall they
+make showed an edge at four of the joins.
+An edge out of `Wire::inset` needs it before it is wired to edges made afresh:
+on a plane other than the offset builder's own, ProjLib puts an offset curve
+0.0068 mm off, and its neighbours cross.
+
 ## `Edge::curve_info`, `Face::surface_info`, `Shape::edge_face_map` (`inspect.rs` / `inspect.hxx`)
 
 Exact B-rep curve, surface, and edge-to-face adjacency inspection without

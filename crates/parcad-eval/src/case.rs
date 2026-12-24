@@ -285,6 +285,11 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unmirrored: Option<Vec<String>>,
 
+    /// Each joint cut along a seam (`joints` in the reply), its sentence word
+    /// for word. Leaving this out is a claim: the part has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joints: Option<Vec<String>>,
+
     /// Each frame the part names (`anchors` in the reply): where it is, its
     /// z, and its origin's distance from its body's surface. Leaving this
     /// out is a claim, as `unmirrored` is: the part names none.
@@ -1100,6 +1105,8 @@ pub struct Observed {
     pub uneven_finish: Vec<UnevenExpect>,
     /// Each unmirrored pair's sentence, as the reply reports it.
     pub unmirrored: Vec<String>,
+    /// Each joint's sentence, as the reply reports it.
+    pub joints: Vec<String>,
     /// Each anchor, measured, as the reply reports it.
     pub anchors: Vec<AnchorExpect>,
     /// Each kind of hole a helper sized, measured, as the reply reports it.
@@ -1649,6 +1656,11 @@ pub fn check(expect: &Expect, observed: &Observed, fallback: Tolerance) -> Vec<M
         });
     }
 
+    let want = expect.joints.as_deref().unwrap_or(&[]);
+    if want != observed.joints {
+        out.push(Mismatch { field: "joints".into(), detail: format!("expected {want:?}, got {:?}", observed.joints) });
+    }
+
     if let Some(want) = &expect.collisions {
         for (key, w) in want {
             match observed.collisions.get(key) {
@@ -1992,6 +2004,10 @@ pub fn record(expect: &mut Expect, observed: &Observed) {
     // See `Expect::unmirrored`.
     if expect.unmirrored.is_some() || !observed.unmirrored.is_empty() {
         expect.unmirrored = Some(observed.unmirrored.clone());
+    }
+    // See `Expect::joints`.
+    if expect.joints.is_some() || !observed.joints.is_empty() {
+        expect.joints = Some(observed.joints.clone());
     }
     // See `Expect::anchors`.
     if expect.anchors.is_some() || !observed.anchors.is_empty() {

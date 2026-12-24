@@ -7,7 +7,7 @@
 
 use crate::measure::Aabb;
 use crate::occlusion::{blur_ssao, compute_ssao};
-use crate::view::{Cut, Section, View};
+use crate::view::{Cut, Frame, Section, View};
 use anyhow::Result;
 
 /// An RGB image, row-major from the top-left.
@@ -81,9 +81,9 @@ impl Rgb {
     }
 
     /// Draw `text` over a filled plate, so a label stays readable whatever is
-    /// behind it.
+    /// behind it. The plate is as small as that takes: it covers the part.
     pub fn label(&mut self, x: u32, y: u32, text: &str, scale: u32, ink: [u8; 3], plate: [u8; 3]) {
-        let pad = 2 * scale;
+        let pad = scale;
         let w = crate::font::text_width(text, scale);
         let h = crate::font::text_height(scale);
         self.rect(x, y, x + w + 2 * pad, y + h + 2 * pad, plate);
@@ -178,8 +178,6 @@ pub struct RenderOptions {
     /// Pixels per side of the finished image. Views are square so that framing
     /// stays isotropic.
     pub size: u32,
-    /// Voxel samples along the view axis. More is slower and slightly crisper.
-    pub depth_samples: u32,
     /// Ambient occlusion. Worth the cost — it is what makes pockets and fillets
     /// legible.
     pub ssao: bool,
@@ -198,16 +196,18 @@ pub struct RenderOptions {
     /// visible from any of the seven views, and no amount of orbiting reaches
     /// it; a section is the only picture that shows it at all.
     pub section: Option<Section>,
+    /// What the picture is of; `None` is the whole part, framed as every other view of it.
+    pub frame: Option<Frame>,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
         Self {
             size: 512,
-            depth_samples: 512,
             ssao: true,
             supersample: 2,
             section: None,
+            frame: None,
         }
     }
 }
@@ -277,14 +277,13 @@ impl std::ops::IndexMut<(usize, usize)> for DepthImage {
 /// across the smallest dimension, with y flipped. Kept to the letter of the
 /// framing renders had before the rasteriser was the only renderer, so a
 /// picture taken then lands on the same pixels now.
-fn screen_to_model(bounds: Aabb, view: View, size: u32, depth: u32) -> nalgebra::Matrix4<f32> {
-    let m = size.min(depth) as f32;
-    let scale = 2.0 / m;
+fn screen_to_model(frame: Frame, view: View, size: u32, depth: u32) -> nalgebra::Matrix4<f32> {
+    let scale = 2.0 / size as f32;
     let centre = nalgebra::Vector3::new(size as f32 / 2.0, size as f32 / 2.0 - 1.0, depth as f32 / 2.0);
     let mut screen_to_world = nalgebra::Matrix4::<f32>::identity();
     screen_to_world.append_translation_mut(&(-centre));
     screen_to_world.append_nonuniform_scaling_mut(&nalgebra::Vector3::new(scale, -scale, scale));
-    crate::view::view_transform(bounds, view) * screen_to_world
+    crate::view::view_transform(frame, view) * screen_to_world
 }
 
 /// Depth and normal at every pixel, plus the transform back to model space.
@@ -308,6 +307,9 @@ pub struct GeometryBuffer {
     /// fraction — would otherwise attribute the inside of the material to
     /// nothing and report the part as mostly unnamed.
     pub cut: Vec<bool>,
+    /// One entry per pixel: which body of the part is cut there, or [`NO_BODY`].
+    /// Empty when there is no section, or one body.
+    pub cut_body: Vec<u32>,
     /// One entry per pixel: which face of the part is drawn there, by the
     /// kernel's own face number, or [`NO_FACE`] where nothing is or the pixel
     /// is cut face. Empty when the surface carried no face numbers.
@@ -490,6 +492,13 @@ impl GeometryBuffer {
             .unwrap_or(false)
     }
 
+    /// Whether one body's cut face meets another's here: two parts that touch are one colour with nothing between them.
+    fn is_between_cut_bodies(&self, x: u32, y: u32) -> bool {
+        let at = |x: u32, y: u32| if x < self.size && y < self.size { self.cut_body.get((y * self.size + x) as usize).copied() } else { None };
+        let Some(here) = at(x, y).filter(|b| *b != NO_BODY) else { return false };
+        [(x + 1, y), (x, y + 1), (x.wrapping_sub(1), y), (x, y.wrapping_sub(1))].into_iter().any(|(x, y)| at(x, y).is_some_and(|b| b != NO_BODY && b != here))
+    }
+
     /// Share of the drawn part that is cut face, 0 to 1.
     ///
     /// The number that says whether the section did anything. A plane that
@@ -594,9 +603,10 @@ pub fn raster(
 ) -> Result<GeometryBuffer> {
     let ss = opts.ss();
     let size = opts.size * ss;
-    let depth_samples = opts.depth_samples * ss;
+    let frame = opts.frame.unwrap_or_else(|| Frame::whole(bounds));
+    let depth_samples = size * frame.depth_factor(bounds, view);
 
-    let screen_to_model = screen_to_model(bounds, view, size, depth_samples);
+    let screen_to_model = screen_to_model(frame, view, size, depth_samples);
     let model_to_screen = screen_to_model
         .try_inverse()
         .ok_or_else(|| anyhow::anyhow!("the view transform is not invertible"))?;
@@ -783,8 +793,12 @@ pub fn raster(
     }
 
     let mut cut = Vec::new();
+    let mut cut_body = Vec::new();
     if let (Some(clip), Some(plane)) = (clip, cut_plane) {
         cut = vec![false; (size * size) as usize];
+        if body_count > 1 {
+            cut_body = vec![NO_BODY; (size * size) as usize];
+        }
         // `clip.2` is how fast the plane recedes per voxel of depth. Positive
         // means the removed half is the near one, which is the whole point of a
         // section and also the only case with a cut face to see: cut the far
@@ -847,6 +861,9 @@ pub fn raster(
                     }
                     *pixel = cap;
                     cut[i] = true;
+                    if let (Some(slot), Some(b)) = (cut_body.get_mut(i), through_part) {
+                        *slot = b as u32;
+                    }
                     if let Some(slot) = face.get_mut(i) {
                         *slot = NO_FACE;
                     }
@@ -890,6 +907,7 @@ pub fn raster(
         depth_samples,
         cut_plane,
         cut,
+        cut_body,
         face,
         body,
         front: nearest,
@@ -968,7 +986,7 @@ pub fn shade(buf: &GeometryBuffer, opts: &RenderOptions) -> Rgb {
 
             light *= depth_cue(px.depth, buf.depth_samples);
 
-            let edge = is_depth_edge(buf, x, y);
+            let edge = is_depth_edge(buf, x, y) || buf.is_between_cut_bodies(x, y);
             let shade = if edge { light * 0.25 } else { light };
 
             // A cut face is drawn flat, and in a colour no lighting of the
@@ -1064,10 +1082,10 @@ fn draw_references(image: &mut Rgb, buf: &GeometryBuffer) {
                 }
             };
             if let Some(behind) = buf.behind_at(x, y) {
-                let edge = is_edge_of(&farther_at, buf.size, buf.depth_samples, x, y);
+                let edge = is_edge_of(&farther_at, buf.size, x, y);
                 under = glass(behind.surface, behind.cut, edge, under);
             }
-            let edge = is_edge_of(&nearest_at, buf.size, buf.depth_samples, x, y);
+            let edge = is_edge_of(&nearest_at, buf.size, x, y);
             image.set(x, y, glass(surface, cut, edge, under));
         }
     }
@@ -1108,21 +1126,18 @@ fn paint_faces(image: &mut Rgb, buf: &GeometryBuffer, face_colors: &[Option<[u8;
 /// changes by `n.x / n.z` per pixel across, and anything near that is smooth
 /// surface rather than an edge.
 fn is_depth_edge(buf: &GeometryBuffer, x: u32, y: u32) -> bool {
-    is_edge_of(|x, y| buf.image[(y as usize, x as usize)], buf.size, buf.depth_samples, x, y)
+    is_edge_of(|x, y| buf.image[(y as usize, x as usize)], buf.size, x, y)
 }
 
 /// [`is_depth_edge`] over any one layer of surface, `at(x, y)`.
-fn is_edge_of(at: impl Fn(u32, u32) -> GeometryPixel, size: u32, depth_samples: u32, x: u32, y: u32) -> bool {
+fn is_edge_of(at: impl Fn(u32, u32) -> GeometryPixel, size: u32, x: u32, y: u32) -> bool {
     let here = at(x, y);
     if here.depth == 0 {
         return false;
     }
 
     let n = normalize(here.normal);
-    // Depth and screen axes span the same world extent, so this converts a
-    // per-pixel slope into voxels of depth.
-    let ratio = depth_samples as f32 / size.max(1) as f32;
-    let base = (depth_samples as f32 / 256.0).max(2.0);
+    let base = (size as f32 / 256.0).max(2.0);
 
     for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
         let nx = x as i32 + dx;
@@ -1142,7 +1157,7 @@ fn is_edge_of(at: impl Fn(u32, u32) -> GeometryPixel, size: u32, depth_samples: 
         // Near-zero n.z means we are looking along the surface, where any step is
         // plausible and only the silhouette test above can be trusted.
         let expected = if n[2].abs() > 1e-3 {
-            ((n[0] * dx as f32 + n[1] * dy as f32) / n[2]).abs() * ratio
+            ((n[0] * dx as f32 + n[1] * dy as f32) / n[2]).abs()
         } else {
             f32::INFINITY
         };
@@ -1186,10 +1201,10 @@ pub const BACKGROUND: [u8; 3] = [22, 24, 28];
 /// The cut face. Warm and flat, so it cannot be mistaken for lit grey material
 /// however the part is turned, and light enough that a bore through it reads as
 /// a dark hole rather than as a shadow.
-const CUT_FACE: [u8; 3] = [201, 148, 84];
+pub(crate) const CUT_FACE: [u8; 3] = [201, 148, 84];
 const GUTTER: [u8; 3] = [44, 47, 54];
-const LABEL_INK: [u8; 3] = [235, 238, 244];
-const LABEL_PLATE: [u8; 3] = [44, 47, 54];
+pub(crate) const LABEL_INK: [u8; 3] = [235, 238, 244];
+pub(crate) const LABEL_PLATE: [u8; 3] = [44, 47, 54];
 
 /// One image holding every standard view, so a single look answers "what does
 /// this part look like" instead of seven round trips.
@@ -1208,97 +1223,6 @@ pub struct Panel {
     pub x: u32,
     pub y: u32,
     pub size: u32,
-}
-
-/// A drawn ruler, so a dimension can be estimated straight off the image.
-///
-/// Without one, a render tells you the shape and nothing about the size — and an
-/// agent that has to call `measure` to learn whether a boss is 3mm or 30mm will
-/// either call it constantly or, worse, guess.
-pub struct ScaleBar {
-    /// Length of the bar in millimetres — a round number.
-    pub mm: f64,
-    /// Length of the bar in pixels.
-    pub px: u32,
-}
-
-impl ScaleBar {
-    fn for_bounds(bounds: Aabb, cell: u32) -> ScaleBar {
-        // The view fits a sphere of this radius across the frame.
-        let mm_across = 2.0 * crate::view::fit_scale(bounds);
-        let px_per_mm = cell as f64 / mm_across;
-
-        // Pick the roundest length that covers something like a quarter of the frame.
-        let target = mm_across / 4.0;
-        let mm = round_1_2_5(target);
-
-        ScaleBar {
-            mm,
-            px: (mm * px_per_mm).round().max(1.0) as u32,
-        }
-    }
-
-    fn draw(&self, img: &mut Rgb, scale: u32) {
-        let thickness = (2 * scale).max(2);
-        let margin = 4 * scale;
-        let text = if self.mm >= 1.0 {
-            format!("{:.0} MM", self.mm)
-        } else {
-            format!("{:.2} MM", self.mm)
-        };
-
-        let h = crate::font::text_height(scale);
-        let y = img.height.saturating_sub(margin + thickness);
-        let x = margin;
-
-        // Bar with end ticks, so its extent is unambiguous.
-        img.rect(x, y, x + self.px, y + thickness, LABEL_INK);
-        let tick = 3 * scale;
-        img.rect(x, y.saturating_sub(tick), x + thickness, y + thickness, LABEL_INK);
-        img.rect(
-            (x + self.px).saturating_sub(thickness),
-            y.saturating_sub(tick),
-            x + self.px,
-            y + thickness,
-            LABEL_INK,
-        );
-
-        img.text(x, y.saturating_sub(tick + h + scale), &text, scale, LABEL_INK);
-    }
-}
-
-/// Draw the ruler on a finished view, and say what it is worth.
-///
-/// Every render the coin-holder session's user judged was an object floating
-/// on black at an unknown scale, and two of that session's six turns were
-/// size corrections ("but i said pocket", "its too big"). A picture with no
-/// scale in it cannot be the thing a size judgement is made from.
-///
-/// Only on a shaded view: a region map is an instrument read by colour, and a
-/// white bar across it would be a region that is not one.
-pub fn draw_scale(image: &mut Rgb, bounds: Aabb) -> ScaleBar {
-    let bar = ScaleBar::for_bounds(bounds, image.width);
-    bar.draw(image, (image.width / 160).max(1));
-    bar
-}
-
-/// Snap to the nearest 1, 2 or 5 times a power of ten — how rulers are numbered.
-fn round_1_2_5(v: f64) -> f64 {
-    if v <= 0.0 || !v.is_finite() {
-        return 1.0;
-    }
-    let decade = 10f64.powf(v.log10().floor());
-    let n = v / decade;
-    let snapped = if n < 1.5 {
-        1.0
-    } else if n < 3.5 {
-        2.0
-    } else if n < 7.5 {
-        5.0
-    } else {
-        10.0
-    };
-    snapped * decade
 }
 
 /// The sheet for a mesh, so the CLI can show a part without starting the app.
@@ -1330,7 +1254,7 @@ fn contact_sheet_with(
     let mut panels = Vec::new();
 
     // Every view shares one framing, so one scale bar is valid for all of them.
-    let scale = ScaleBar::for_bounds(bounds, cell);
+    let scale = crate::scale_bar::ScaleBar::for_frame(Frame::whole(bounds), cell);
     let label_scale = (cell / 160).max(1);
 
     for (i, view) in views.into_iter().enumerate() {
@@ -1341,8 +1265,8 @@ fn contact_sheet_with(
 
         let mut panel = render(view)?;
         panel.label(
-            label_scale * 3,
-            label_scale * 3,
+            0,
+            0,
             &view.name().to_uppercase(),
             label_scale,
             LABEL_INK,
@@ -1503,10 +1427,10 @@ mod tests {
     fn small(section: Option<Section>) -> RenderOptions {
         RenderOptions {
             size: 128,
-            depth_samples: 128,
             ssao: false,
             supersample: 1,
             section,
+            frame: None,
         }
     }
 
@@ -1619,10 +1543,10 @@ mod tests {
         let bounds = Aabb { min: V3::new(-20.0, -20.0, -5.0), max: V3::new(20.0, 20.0, 20.0) };
         let opts = RenderOptions {
             size: 256,
-            depth_samples: 256,
             ssao: false,
             supersample: 1,
             section: Some(Section { axis: Axis::Y, at_mm: Some(0.0), keep: Some(Keep::Above) }),
+            frame: None,
         };
         let cut_area = |bodies: &[u32]| {
             let surface = Surface { bodies, ..mesh.surface() };
@@ -1638,6 +1562,42 @@ mod tests {
         // A sample inside the shared region: x = 0, z = 2.5.
         let (x, y) = (buf.size / 2, (0..buf.size).find(|y| buf.model_point(buf.size / 2, *y).is_some_and(|p| (p[2] - 2.5).abs() < 0.2)).expect("a row at z = 2.5"));
         assert!(buf.is_cut(x, y), "the plate and the post share material at z = 2.5, so it is cut face");
+
+        // The post stands out of the plate at z = 5, one cut colour on both sides of the line between them.
+        let row = (0..buf.size).find(|y| buf.model_point(buf.size / 2, *y).is_some_and(|p| p[2] < 5.0)).expect("the plate's top row");
+        let between = |x: u32, y: u32| (y.saturating_sub(1)..=y).any(|y| buf.is_cut(x, y) && buf.is_between_cut_bodies(x, y));
+        assert!(between(buf.size / 2, row), "a line where the post meets the plate");
+        assert!(!between(buf.size / 2, row + 10), "and none inside the plate");
+
+        // Each in a colour of its own, the larger first; one body cut alone keeps the one cut colour.
+        let names = ["plate".to_string(), "post".to_string()];
+        let cut = crate::cut_bodies::bodies_cut(&buf, &names);
+        assert_eq!(cut.iter().map(|body| body.name.as_str()).collect::<Vec<_>>(), ["plate", "post"]);
+        let mut image = shade_view(&buf, &opts, &[]);
+        crate::cut_bodies::paint(&mut image, &buf, &cut);
+        assert_eq!(image.get(buf.size / 2, row - 20), cut[1].color);
+        assert_eq!(image.get(buf.size / 2, row + 20), cut[0].color);
+        assert_ne!(cut[0].color, cut[1].color);
+        assert!(crate::cut_bodies::bodies_cut(&cut_area(&vec![0; bodies.len()]).1, &names).is_empty());
+
+        // Looked at from above, the plate behind the cut post is half as bright; with one body cut nothing changes.
+        let above = |bodies: &[u32]| {
+            let opts = RenderOptions { section: Some(Section { axis: Axis::Z, at_mm: Some(10.0), keep: Some(Keep::Below) }), ..opts };
+            raster(&Surface { bodies, ..mesh.surface() }, bounds, View::Top, &opts).expect("raster")
+        };
+        let buf = above(&bodies);
+        let plain = shade_view(&buf, &opts, &[]);
+        let painted = |cut: &[crate::cut_bodies::CutBody]| {
+            let mut image = shade_view(&buf, &opts, &[]);
+            crate::cut_bodies::paint(&mut image, &buf, cut);
+            image
+        };
+        let beside = (buf.size / 2 + buf.size / 5, buf.size / 2);
+        assert!(!buf.is_cut(beside.0, beside.1) && buf.model_point(beside.0, beside.1).is_some());
+        let halfway = |c: usize| (plain.get(beside.0, beside.1)[c] as f32 + BACKGROUND[c] as f32) / 2.0;
+        let dimmed = painted(&cut).get(beside.0, beside.1);
+        assert!((0..3).all(|c| (dimmed[c] as f32 - halfway(c)).abs() <= 1.0), "{dimmed:?}");
+        assert_eq!(painted(&[]).get(beside.0, beside.1), plain.get(beside.0, beside.1));
 
         let (as_one, _, _) = cut_area(&[]);
         assert!((as_one - 500.0).abs() < 500.0 * 0.03, "read as one shell, the overlap is uncapped: {as_one:.1} mm²");
@@ -1803,10 +1763,10 @@ mod tests {
             let bounds = Aabb { min: V3::new(-2.0 * r as f64, -2.0 * r as f64, -15.0), max: V3::new(2.0 * r as f64, 2.0 * r as f64, 15.0) };
             let opts = RenderOptions {
                 size,
-                depth_samples: size,
                 ssao: false,
                 supersample: 1,
                 section: Some(Section { axis: Axis::Y, at_mm: None, keep: None }),
+                frame: None,
             };
             let buf = raster(&mesh.surface(), bounds, View::Iso, &opts).expect("raster");
             let holes: Vec<_> = uncapped_between_cut(&buf).into_iter().filter(|(x, _)| *x == buf.size / 2).collect();
@@ -2001,10 +1961,10 @@ mod tests {
         let bounds = bounds([0.0; 3], [40.0; 3]);
         let opts = RenderOptions {
             size: 128,
-            depth_samples: 128,
             ssao: true,
             supersample: 1,
             section: None,
+            frame: None,
         };
 
         let buf = raster(&mesh.surface(), bounds, View::Top, &opts).expect("raster");

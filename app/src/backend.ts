@@ -25,7 +25,7 @@ import { listen } from "@tauri-apps/api/event";
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
 import type { Said } from "./assistant-log";
 import type { FontTable } from "./dsl";
-import type { Eye } from "./viewport";
+import type { Eye } from "./viewport-helpers";
 import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
 /**

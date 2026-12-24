@@ -181,7 +181,7 @@ pub(in crate::backend) fn lower_teardrop_holes(doc: &Doc, node: &parcad_core::gr
     })
 }
 
-pub(in crate::backend) fn lower_split_at(doc: &Doc, node: &parcad_core::graph::Node, id: NodeId, label: &str, offset: DVec3, child: &NodeId, level: &f64, over: &bool, up: &Option<V3>) -> Result<BuiltShape> {
+pub(in crate::backend) fn lower_split_at(doc: &Doc, node: &parcad_core::graph::Node, id: NodeId, label: &str, offset: DVec3, child: &NodeId, level: &f64, over: &bool, up: &Option<V3>, seam: Option<&parcad_core::seam::Seam>) -> Result<BuiltShape> {
     Ok({
     let up = up.map_or(DVec3::Z, v);
     if !(up.is_finite() && up.length() > 1e-9) {
@@ -194,8 +194,10 @@ pub(in crate::backend) fn lower_split_at(doc: &Doc, node: &parcad_core::graph::N
     let solid = build_node(doc, *child, offset)?;
     surfaces::require_solid(doc, id, label, "splits", *child, &solid)?;
     breadcrumb(&format!("split node {id} ({label}) at {level} mm"));
-    let seed = if up.x.abs() < 0.9 { DVec3::X } else { DVec3::Y };
-    let u = up.cross(seed).normalize();
+    let u = match seam {
+        Some(seam) => across_the_seam(up, seam, id, label)?,
+        None => up.cross(if up.x.abs() < 0.9 { DVec3::X } else { DVec3::Y }).normalize(),
+    };
     let frame = [u, up.cross(u), up];
     let (lo, hi) = crate::stepped::in_frame(&solid.shape, frame[0], frame[1], up)
         .bounds_optimal()
@@ -211,9 +213,20 @@ pub(in crate::backend) fn lower_split_at(doc: &Doc, node: &parcad_core::graph::N
             hi.z - offset.dot(up)
         );
     }
-    let (from, to) = if *over { (plane, hi.z + crate::overhang::SPLIT_BEYOND_MM) } else { (lo.z - crate::overhang::SPLIT_BEYOND_MM, plane) };
-    let tool = crate::overhang::slab(frame, ((lo.x, lo.y), (hi.x, hi.y)), from, to);
-    let met = BooleanShape::common(&solid.shape, &tool);
+    let (tool, met) = match seam {
+        None => {
+            let beyond = crate::overhang::SPLIT_BEYOND_MM;
+            let (from, to) = if *over { (plane, hi.z + beyond) } else { (lo.z - beyond, plane) };
+            let tool = crate::overhang::slab(frame, ((lo.x, lo.y), (hi.x, hi.y)), from, to);
+            let met = BooleanShape::common(&solid.shape, &tool);
+            (tool, met)
+        }
+        Some(seam) => {
+            let tool = under_the_seam(&solid.shape, frame, (lo, hi), plane, seam, *over).map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+            let met = if *over { BooleanShape::cut_all(&solid.shape, [&tool]) } else { BooleanShape::common(&solid.shape, &tool) };
+            (tool, met)
+        }
+    };
     if met.shape.faces().count() == 0 {
         bail!("node {id} ({label}) splits at height {level} and nothing lies {} the plane; give a height inside the shape", if *over { "over" } else { "under" });
     }
@@ -231,6 +244,70 @@ pub(in crate::backend) fn lower_split_at(doc: &Doc, node: &parcad_core::graph::N
     }
     .named(node.tag.as_deref())
     })
+}
+
+/// The direction across the cut face: out of the plane, across and along the
+/// walls are right-handed, so `[out, across]` reads as `[x, y]` for a cut along x.
+fn across_the_seam(up: DVec3, seam: &parcad_core::seam::Seam, id: NodeId, label: &str) -> Result<DVec3> {
+    let depth = seam.depth.map_or(DVec3::Z, v);
+    if !(depth.is_finite() && depth.length() > 1e-9) {
+        bail!("node {id} ({label})'s seam prints up ({}, {}, {}), which points nowhere", depth.x, depth.y, depth.z);
+    }
+    let depth = depth.normalize();
+    // `up` as a reply writes it has three decimals; the walls are squared to the cut.
+    if depth.dot(up).abs() > 2e-3 {
+        bail!(
+            "node {id} ({label}) cuts along ({}, {}, {}) with a seam, and the part prints up ({}, {}, {}): a seam's walls stand up \
+             on the bed, so it cuts sideways only. Cut with up: \"x\" or \"y\", or turn the part with .printedUp(\"+x\") so the cut stands on the bed",
+            up.x, up.y, up.z, depth.x, depth.y, depth.z
+        );
+    }
+    Ok(depth.cross(up).normalize())
+}
+
+/// The prism holding everything under the seam, stepped back by its gap for
+/// the side under it; `frame` is across, along the walls, and out of the plane.
+fn under_the_seam(shape: &Shape, frame: [DVec3; 3], (lo, hi): (DVec3, DVec3), plane: f64, seam: &parcad_core::seam::Seam, over: bool) -> Result<Shape> {
+    let [across, depth, up] = frame;
+    let beyond = crate::overhang::SPLIT_BEYOND_MM;
+    let centre = (lo + hi) / 2.0;
+    let sheet = opencascade::surfacing::plane_face(across * centre.x + depth * centre.y + up * plane, up, (hi - lo).length() / 2.0 + beyond)
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let mut faces: Vec<[f64; 2]> = BooleanShape::common(&sheet, shape)
+        .shape
+        .faces()
+        .filter_map(|face| crate::stepped::in_frame(&Shape::from(face), across, depth, up).bounds_optimal())
+        .map(|(low, high)| [low.x, high.x])
+        .collect();
+    faces.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut stretches: Vec<[f64; 2]> = Vec::new();
+    for face in faces {
+        match stretches.last_mut() {
+            Some(last) if face[0] <= last[1] + 1e-6 => last[1] = last[1].max(face[1]),
+            _ => stretches.push(face),
+        }
+    }
+    let (Some(first), Some(last)) = (stretches.first(), stretches.last()) else {
+        bail!("the plane cuts no face of the shape");
+    };
+    let middle = (first[0] + last[1]) / 2.0;
+    let centred: Vec<[f64; 2]> = stretches.iter().map(|s| s.map(|a| a - middle)).collect();
+    breadcrumb(&format!("a seam across {centred:.3?} about {middle:.3} mm"));
+    let beside = (hi.x - middle).max(middle - lo.x);
+    let region = seam.region(&centred, beside, plane - lo.z).map_err(|e| anyhow::anyhow!(e))?;
+    let at = |along: f64| move |[out, a]: [f64; 2]| across * (a + middle) + up * (plane + out) + depth * along;
+    let (from, to) = (lo.y - beyond, hi.y + beyond);
+    let (bottom, top) = match &region.under_with_gap {
+        Some(stepped) if !over => (stepped_seam_wire(stepped, at(from))?, stepped_seam_wire(stepped, at(to))?),
+        _ => {
+            let (bottom, fitted) = section_wire_fitted(&region.under, at(from), "seam")?;
+            checked_face(&region.under, &bottom, &fitted, "seam")?;
+            (bottom, section_wire(&region.under, at(to), "seam")?)
+        }
+    };
+    // Ruled between its two ends, as a curved extrude is, for the volume integral's sake: see `lower_extrude`.
+    let prism = Shape::loft_through(&[LoftProfile::Wire(&bottom), LoftProfile::Wire(&top)], true).map_err(|e| anyhow::anyhow!(e))?;
+    facing_outward(prism.single_solid().unwrap_or(prism), &|| "the seam's prism".to_owned())
 }
 
 pub(in crate::backend) fn lower_piece(doc: &Doc, node: &parcad_core::graph::Node, id: NodeId, label: &str, offset: DVec3, child: &NodeId, index: &usize, of: &usize) -> Result<BuiltShape> {

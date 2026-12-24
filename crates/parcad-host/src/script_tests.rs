@@ -132,6 +132,7 @@ fn every_graph_feature_is_stamped_and_read() {
             "frame-ref",
             "const p = box(40, 30, 10).cut(box(20, 14, 6).at(0, 0, 4).tag(\"pocket\")); return p.union(cylinder(3, 5).in(p.faces({ on: \"pocket\", facing: \"+z\" }).frame(), \"bottom\"));".to_owned(),
         ),
+        ("split-seam", "const [left, right] = box(60, 20, 6).splitAt(0, { up: \"x\", seam: \"puzzle\" }); return { left, right };".to_owned()),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");
@@ -275,9 +276,17 @@ fn a_script_asks_for_more_work_in_its_own_source() {
         panic!("past the default budget");
     };
     assert!(error.contains("1x the default"), "{error}");
+}
+
+#[test]
+fn a_raised_budget_covers_the_work_past_the_default() {
+    let heavy = "for (let i = 0; i < 400000000; i++) {}\nreturn box(1, 1, 1);";
     let used = build(&format!("scriptBudget(2);\n{heavy}")).expect("a raised budget covers it").work_steps;
     assert!(used > WORK_STEPS && used <= 2 * WORK_STEPS, "{used}");
+}
 
+#[test]
+fn a_budget_past_the_most_is_refused() {
     let refused = build_graph("scriptBudget(11);\nreturn box(1, 1, 1);").expect_err("past the most");
     assert!(refused.contains("from 1 to 10") && refused.contains("at line 1"), "{refused}");
     let meter = Meter::new(BACKSTOP, MAX_BACKSTOP, None, BTreeMap::new());

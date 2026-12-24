@@ -3,6 +3,7 @@
 #
 #     tools/build-worker.sh             # the iterate profile: the local loop
 #     tools/build-worker.sh --release   # what the corpus, benchmarks and bundles run
+#     tools/build-worker.sh --with-workspace   # iterate, reusing what a workspace build compiled
 #
 # The worker is a separate process on purpose — see crates/parcad-occt/src/host.rs
 # — and always optimised: OCCT behind a debug-profile Rust half is slow enough
@@ -23,10 +24,12 @@ cd "$(dirname "$0")/.."
 source tools/occt-cache.sh
 
 profile=iterate
+select=(-p parcad-occt --features kernel)
 case "${1:-}" in
   --release) profile=release ;;
+  --with-workspace) select=(--workspace --exclude occt-sys --features parcad-occt/kernel) ;;
   "") ;;
-  *) echo "usage: tools/build-worker.sh [--release]" >&2; exit 2 ;;
+  *) echo "usage: tools/build-worker.sh [--release | --with-workspace]" >&2; exit 2 ;;
 esac
 
 # One OpenCASCADE across profiles and git worktrees, from tools/occt-cache.sh. On
@@ -40,7 +43,7 @@ else
   echo "opencascade:      $PARCAD_OCCT_PREBUILT"
 fi
 
-cargo build --locked -p parcad-occt --features kernel --profile "$profile" --bins
+cargo build --locked "${select[@]}" --profile "$profile" --bin parcad-occt-worker
 
 # Where cargo put it: a CARGO_TARGET_DIR moves it out of this checkout's target/.
 target=${CARGO_TARGET_DIR:-target}

@@ -9,6 +9,9 @@
  *   Selectors, tags and treatments work inside one body.
  * - `checks: [...]` beside the bodies is a list of rules the build must
  *   hold, judged on every build and reported first; see `Check`.
+ * - A part too long for the bed is cut with `splitAt(at, { up: "x", seam:
+ *   "puzzle" })`: two halves that print flat and lock with no glue, the seam
+ *   any curve you draw. Draw no peg, tab or dovetail yourself.
  * - A shape may be a *surface*: faces with no inside and free edges where it
  *   ends. It reports area and free edges instead of a volume; booleans,
  *   fillets, wall thickness and STL refuse it until `.thicken(t)` makes it a
@@ -223,6 +226,7 @@ export {
   type FaceQuery,
   type FaceSelector,
   type ShellOptions,
+  type SplitOptions,
   type EdgeQuery,
   type EdgeSelector,
   type VertexQuery,

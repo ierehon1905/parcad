@@ -11,7 +11,8 @@ import { effect, signal } from "@preact/signals";
 
 import * as backend from "./backend";
 import * as S from "./state";
-import type { Eye, Viewport } from "./viewport";
+import type { Viewport } from "./viewport";
+import type { Eye } from "./viewport-helpers";
 
 export const offer = signal<backend.PhotoOffer | undefined>(undefined);
 export const scene = signal("studio");
@@ -92,6 +93,7 @@ export function follow(viewport: Viewport, canvas: HTMLCanvasElement): () => voi
 
   async function draw() {
     let last: { eye: Eye; stage: number; settled: boolean } | undefined;
+    let mayStageAgain = true;
     while (!over) {
       const now = staged.peek();
       const rest = RESTED_MS - (performance.now() - movedAt);
@@ -122,16 +124,19 @@ export function follow(viewport: Viewport, canvas: HTMLCanvasElement): () => voi
         if (frame.image) show(canvas, frame.image);
         settled.value = frame.settled;
         last = { eye, stage: now.stage, settled: frame.settled };
+        mayStageAgain = true;
       } catch (err) {
         if (over) return;
         if (staged.peek() !== now) continue;
         staged.value = undefined;
-        // Once: a renderer let go while nobody looked.
+        // Once: a renderer let go while nobody looked, or a card that failed, whose next stage is on the processor.
         const graph = S.lastGraph.peek();
-        if (last && graph) {
-          last = undefined;
+        last = undefined;
+        if (mayStageAgain && graph) {
+          mayStageAgain = false;
           await stage(graph, dressed());
         } else {
+          mayStageAgain = true;
           failed.value = err instanceof Error ? err.message : String(err);
           canvas.style.opacity = "0";
         }

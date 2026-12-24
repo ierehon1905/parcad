@@ -62,6 +62,21 @@ struct Ready {
     _network: Vec<u8>,
 }
 
+/// Windows looks for what a library needs beside the program alone, never beside that library.
+#[cfg(windows)]
+unsafe fn look_for_libraries_in(folder: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetDllDirectoryW(folder: *const u16) -> c_int;
+    }
+    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    SetDllDirectoryW(wide.as_ptr());
+}
+
+#[cfg(not(windows))]
+unsafe fn look_for_libraries_in(_: &std::path::Path) {}
+
 macro_rules! call {
     ($self:ident, $name:literal, fn($($t:ty),*) $(-> $r:ty)?, $($arg:expr),*) => {{
         let f = $self.library.get::<unsafe extern "C" fn($($t),*) $(-> $r)?>($name).map_err(|e| e.to_string())?;
@@ -78,6 +93,7 @@ impl Denoiser {
         let path = folder.join(LIBRARY);
         // SAFETY: the library is the one the renderer ships; every signature below is OIDN 2's C API.
         unsafe {
+            look_for_libraries_in(&folder);
             let library = Library::new(&path).map_err(|e| format!("could not load {}: {e}", path.display()))?;
             let mut it = Denoiser { library, folder, device: std::ptr::null_mut(), ready: Vec::new() };
             it.device = call!(it, b"oidnNewDevice", fn(c_int) -> Handle, on as c_int);

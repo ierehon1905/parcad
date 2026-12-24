@@ -13,6 +13,7 @@
 //! beside it for the window and the perception tools; docs/ARCHITECTURE.md
 //! records why it went.
 
+use crate::close_up::{Aimed, Shot};
 use crate::tenant::{self, Mode};
 use parcad_core::graph::Doc;
 use serde::Serialize;
@@ -279,6 +280,8 @@ pub fn treatment_target(preview: &parcad_occt::TargetPreview) -> TreatmentTarget
 /// could not look at it.
 pub struct Render {
     pub summary: RenderedView,
+    /// What its file is called among the part's pictures.
+    pub file_name: String,
     pub image: parcad_core::render::Rgb,
 }
 
@@ -290,15 +293,13 @@ pub struct Renders {
 /// What one render request asks for.
 #[derive(Debug, Clone, Copy)]
 pub struct RenderSpec<'a> {
-    pub views: &'a [parcad_core::view::View],
+    pub views: &'a [Shot],
     /// Pixels per side.
     pub size: u32,
     /// Colour by owning tag instead of shading.
     pub regions: bool,
     /// Shade each face in its authored material rather than neutral grey.
     pub materials: bool,
-    /// Cut the part open on a plane first.
-    pub section: Option<parcad_core::view::Section>,
 }
 
 /// Draw the part.
@@ -309,20 +310,20 @@ pub struct RenderSpec<'a> {
 /// what the kernel's own lineage says, so a fillet is coloured for the faces
 /// its edge lay between rather than left unclaimed.
 ///
-/// Framing is shared across every view (see `parcad_core::view`), so a feature at
-/// a given pixel in the front view is at a comparable pixel in the top view, and
-/// two renders of different revisions are comparable too. That is worth more
-/// than filling each frame.
+/// Framing is shared across every view of the whole part (see `parcad_core::view`),
+/// so a feature at a given pixel in the front view is at a comparable pixel in the
+/// top view, and two renders of different revisions are comparable too. That is
+/// worth more than filling each frame. A close-up has its own frame, and says in
+/// the picture where on the part it is.
 ///
-/// A section is a property of the *request*, not of a view: one plane is cut
-/// through the part and every view asked for shows it, each from its own side.
+/// A section belongs to one picture, and is written on it: one that cut every
+/// view of the call was read as a part with its back missing.
 pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Renders, String> {
     let RenderSpec {
         views,
         size,
         regions,
         materials,
-        section,
     } = *spec;
 
     // The kernel's face number per triangle, from the runs the mesher recorded.
@@ -350,13 +351,6 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
     let has_references = !evaluated.reference_bodies.is_empty();
     let framed_on: Vec<String> = evaluated.body_names.iter().filter(|name| !is_reference_body(name)).cloned().collect();
 
-    let opts = parcad_core::render::RenderOptions {
-        size,
-        depth_samples: size,
-        section,
-        ..Default::default()
-    };
-
     // Every tag the script wrote, and each face's nearest tag, which is the
     // one a pixel is coloured for.
     let names = parcad_occt::drawing::tag_names(doc);
@@ -375,13 +369,26 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
 
     views
         .iter()
-        .map(|view| {
-            let buffer = parcad_core::render::raster(&surface, bounds, *view, &opts)
-                .map_err(|e| format!("drawing the {} view: {e:#}", view.name()))?;
+        .map(|shot| {
+            let aimed = shot.aim(&surface, bounds, evaluated)?;
+            let (view, section, frame) = match &aimed {
+                Some(Aimed { aim, .. }) => (aim.view, aim.section, Some(aim.frame)),
+                None => (shot.side(), shot.section, None),
+            };
+            let name = match (&aimed, view) {
+                (Some(_), _) => "close-up".to_string(),
+                (None, parcad_core::view::View::Toward(_)) => format!("from {}", view.sides_seen()),
+                (None, view) => view.name().to_string(),
+            };
+            let opts = parcad_core::render::RenderOptions { size, section, frame, ..Default::default() };
+            let alone = aimed.as_ref().and_then(|aimed| aimed.alone.as_ref()).map(|alone| alone.surface(&surface));
+            let buffer = parcad_core::render::raster(alone.as_ref().unwrap_or(&surface), bounds, view, &opts)
+                .map_err(|e| format!("drawing the {name} view: {e:#}"))?;
 
+            let cut_bodies = parcad_core::cut_bodies::bodies_cut(&buffer, &evaluated.body_names);
             let (image, entries, unclaimed) = if regions {
                 let map = parcad_core::tags::regions_by_face(&buffer, &owner_of_face, &names, &opts)
-                    .map_err(|e| format!("rendering the {} region map: {e:#}", view.name()))?;
+                    .map_err(|e| format!("rendering the {name} region map: {e:#}"))?;
 
                 // Reported as a fraction of visible surface, like every other
                 // entry, so the two numbers can be compared without knowing the
@@ -406,14 +413,41 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
                     Some(round_fraction(map.unclaimed_pixels as f64 / total as f64)),
                 )
             } else {
-                let shaded = parcad_core::render::shade_view(&buffer, &opts, &face_colors);
+                let mut shaded = parcad_core::render::shade_view(&buffer, &opts, &face_colors);
+                parcad_core::cut_bodies::paint(&mut shaded, &buffer, &cut_bodies);
                 (shaded.downsample(opts.supersample.clamp(1, 4)), None, None)
             };
-            // The rule goes on after the downsample so it is drawn at the
-            // size it is read at, and only on a shaded view.
+            // The rule and the words go on after the downsample so they are drawn
+            // at the size they are read at, and only on a shaded view.
             let mut image = image;
-            let scale = (!regions).then(|| parcad_core::render::draw_scale(&mut image, bounds));
-            let references_out_of_view = has_references.then(|| {
+            let scale = (!regions).then(|| parcad_core::scale_bar::draw_scale(&mut image, frame.unwrap_or(parcad_core::view::Frame::whole(bounds))));
+            if regions {
+                parcad_core::cut_bodies::name(&mut image, &buffer, &cut_bodies, None, &[]);
+            } else {
+                let mut lines = Vec::new();
+                if let Some(aimed) = &aimed {
+                    lines.extend(aimed.captions());
+                }
+                if let Some(cut) = buffer.cut_plane {
+                    lines.push(parcad_core::close_up::cut_captions(cut, view).to_vec());
+                }
+                if aimed.is_some() || matches!(view, parcad_core::view::View::Toward(_)) {
+                    lines.push(vec![format!("SEEN FROM {}", view.sides_seen())]);
+                }
+                let below = parcad_core::close_up::caption(&mut image, &lines);
+                let mut taken = vec![[0, 0, image.width, below]];
+                taken.extend(scale.as_ref().map(|(_, covers)| *covers));
+                let mut beside = below..image.height;
+                if let Some(aimed) = &aimed {
+                    let corner = parcad_core::close_up::inset(&mut image, &surface, bounds, &aimed.aim, &face_colors, &cut_bodies)
+                        .map_err(|e| format!("drawing where the close-up is: {e:#}"))?;
+                    beside.end = corner.map_or(image.height, |[_, top, ..]| top);
+                    taken.extend(corner);
+                }
+                parcad_core::cut_bodies::name(&mut image, &buffer, &cut_bodies, Some(beside), &taken);
+            }
+            let framed_on_the_part = has_references && aimed.is_none();
+            let references_out_of_view = framed_on_the_part.then(|| {
                 let drawn = buffer.bodies_drawn();
                 evaluated
                     .body_names
@@ -425,11 +459,13 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
             });
 
             Ok(Render {
+                file_name: shot.file_name(),
                 summary: RenderedView {
-                    view: view.name().to_string(),
+                    view: name,
+                    close_up: aimed.as_ref().map(Aimed::report),
                     width: image.width,
                     height: image.height,
-                    axes: axes_of(*view),
+                    axes: axes_of(view),
                     regions: entries,
                     unclaimed_fraction: unclaimed,
                     section: buffer.cut_plane.map(|cut| SectionCut {
@@ -437,13 +473,17 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
                         at_mm: round_mm(cut.at_mm),
                         keep: cut.keep.name().to_string(),
                         cut_fraction: round_fraction(buffer.cut_fraction()),
+                        bodies: parcad_core::cut_bodies::bodies_said(&cut_bodies, !regions),
                     }),
-                    scale_mm: scale.as_ref().map(|bar| round_mm(bar.mm)),
-                    scale_px: scale.as_ref().map(|bar| bar.px),
-                    framed_on: has_references.then(|| framed_on.clone()),
+                    scale_mm: scale.as_ref().map(|(bar, _)| round_mm(bar.mm)),
+                    scale_px: scale.as_ref().map(|(bar, _)| bar.px),
+                    framed_on: framed_on_the_part.then(|| framed_on.clone()),
                     references_out_of_view,
-                    framing: has_references.then(|| parcad_evaluation::REFERENCE_FRAMING.to_string()),
-                    edge_on: if section.is_some() || regions { None } else { edge_on(*view, bounds) },
+                    framing: has_references.then(|| {
+                        let said = if aimed.is_some() { parcad_evaluation::REFERENCE_IN_CLOSE_UP } else { parcad_evaluation::REFERENCE_FRAMING };
+                        said.to_string()
+                    }),
+                    edge_on: if section.is_some() || regions || aimed.is_some() { None } else { edge_on(view, bounds) },
                     path: None,
                     url: None,
                     markdown: None,
@@ -749,21 +789,6 @@ fn ray_probe(r: &parcad_occt::RayResult) -> RayProbe {
         solid_mm: round_mm(r.solid_mm),
         first_solid_mm: r.first_solid_mm.map(round_mm),
     }
-}
-
-/// Parse view names, naming the alternatives when one is wrong.
-pub fn parse_views(names: &[String]) -> Result<Vec<parcad_core::view::View>, String> {
-    names
-        .iter()
-        .map(|name| {
-            parcad_core::view::View::parse(name).ok_or_else(|| {
-                format!(
-                    "unknown view {name:?}; expected one of {}",
-                    parcad_core::view::View::ALL.map(|v| v.name()).join(", ")
-                )
-            })
-        })
-        .collect()
 }
 
 /// Parse a section plane, naming the alternatives when one is wrong.
@@ -3481,7 +3506,7 @@ pub(crate) mod tests {
             motions: Vec::new(),
             mechanism: Vec::new(),
         };
-        let door = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed.clone()), brief: None, print_check: None, form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
+        let door = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed.clone()), brief: None, print_check: None, form: None, joints: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         let refusal = door.pass(None, "export_part").unwrap_err();
         assert_eq!(
             refusal,
@@ -3493,14 +3518,14 @@ pub(crate) mod tests {
         assert!(door.pass(Some("  "), "save_project").unwrap_err().starts_with("save_project refused"));
         assert_eq!(door.pass(Some("the user accepts the binding"), "save_project").unwrap().allow_failing, Some("the user accepts the binding".into()));
         let passed = parcad_evaluation::ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), motions: Vec::new(), mechanism: Vec::new() };
-        let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None, form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
+        let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None, form: None, joints: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         assert_eq!(open.pass(None, "export_part").unwrap().allow_failing, None);
         assert_eq!(open.pass(Some("unneeded"), "export_part").unwrap().allow_failing, None, "a reason nothing needs is not echoed");
         assert_eq!(Door::default().pass(None, "export_part").unwrap().allow_failing, None, "a part with no checks has no door");
         let mut over = parcad_evaluation::BriefReport::none(false);
         over.verdict = "over: 110 mm along x against a 95 mm envelope".into();
         assert!(over.failing());
-        let briefed = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: Some(over), print_check: None, form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
+        let briefed = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: Some(over), print_check: None, form: None, joints: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         assert_eq!(briefed.pass(None, "save_project").unwrap().allow_failing, None, "a brief never refuses a save, nor refuses with nothing to name");
 
         // The second slot: a failing print_check refuses through the same
@@ -3537,7 +3562,7 @@ pub(crate) mod tests {
             pieces: Vec::new(),
             faces: Vec::new(),
         };
-        let refused = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print(vec![feather.clone()], Vec::new())), form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
+        let refused = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: Some(print(vec![feather.clone()], Vec::new())), form: None, joints: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         assert_eq!(
             refused.pass(None, "export_part").unwrap_err(),
             "export_part refused: print_check fails, nothing prints under 0.3 mm — material thins to 0 mm \
@@ -3546,13 +3571,13 @@ pub(crate) mod tests {
              with the reason they give you."
         );
         assert_eq!(refused.pass(Some("a knife edge the user wants"), "export_part").unwrap().allow_failing, Some("a knife edge the user wants".into()));
-        let flagged = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(Vec::new(), vec![feather.clone()])), form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
+        let flagged = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(Vec::new(), vec![feather.clone()])), form: None, joints: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         assert_eq!(flagged.pass(None, "save_project").unwrap().allow_failing, None, "a flag passes the door");
         let pieces = parcad_evaluation::PrintFinding { kind: "pieces", what: "the part is 9 separate pieces, not one".into(), thickness_mm: None, thin_kind: None, at: None, ..feather.clone() };
-        let split = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(vec![pieces], Vec::new())), form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
+        let split = Door { verdicts: parcad_evaluation::Verdicts { checks: None, brief: None, print_check: Some(print(vec![pieces], Vec::new())), form: None, joints: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         let message = split.pass(None, "export_part").unwrap_err();
         assert!(message.starts_with("export_part refused: print_check fails — the part is 9 separate pieces, not one. Fix"), "no 0.3 mm floor behind a split: {message}");
-        let both = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed), brief: None, print_check: Some(print(vec![feather], Vec::new())), form: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
+        let both = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(failed), brief: None, print_check: Some(print(vec![feather], Vec::new())), form: None, joints: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         let message = both.pass(None, "save_project").unwrap_err();
         assert!(message.starts_with("save_project refused: 1 of the part's own check fails — clear top↔stacks"), "{message}");
         assert!(message.contains("; and print_check fails, nothing prints under 0.3 mm — material thins"), "{message}");
@@ -4117,11 +4142,10 @@ pub(crate) mod tests {
             &evaluated,
             &doc,
             &RenderSpec {
-                views: &[parcad_core::view::View::Iso, parcad_core::view::View::Front],
+                views: &[Shot::whole(parcad_core::view::View::Iso), Shot::whole(parcad_core::view::View::Front)],
                 size: 128,
                 regions: false,
                 materials: false,
-                section: None,
             },
         )
         .expect("the part should render");
@@ -4139,11 +4163,10 @@ pub(crate) mod tests {
             &plain,
             &plate_with_a_hole(),
             &RenderSpec {
-                views: &[parcad_core::view::View::Iso],
+                views: &[Shot::whole(parcad_core::view::View::Iso)],
                 size: 128,
                 regions: false,
                 materials: false,
-                section: None,
             },
         )
         .expect("the plate should render");
@@ -4297,11 +4320,10 @@ pub(crate) mod tests {
             &brep(&doc),
             &doc,
             &RenderSpec {
-                views: &[parcad_core::view::View::Iso, parcad_core::view::View::Top],
+                views: &[Shot::whole(parcad_core::view::View::Iso), Shot::whole(parcad_core::view::View::Top)],
                 size: 128,
                 regions: false,
                 materials: false,
-                section: None,
             },
         )
         .expect("the plate should render");
@@ -4337,24 +4359,17 @@ pub(crate) mod tests {
     fn a_sectioned_view_says_which_plane_it_cut_and_how_much_it_opened() {
         let doc = plate_with_a_hole();
         let evaluated = brep(&doc);
-        let spec = |section| RenderSpec {
-            views: &[parcad_core::view::View::Front],
-            size: 128,
-            regions: false,
-            materials: false,
-            section,
+        let front = Shot::whole(parcad_core::view::View::Front);
+        let drawn = |shot: Shot| {
+            let spec = RenderSpec { views: &[shot], size: 128, regions: false, materials: false };
+            render(&evaluated, &doc, &spec).expect("the plate should render")
         };
 
-        let renders = render(
-            &evaluated,
-            &doc,
-            &spec(Some(parcad_core::view::Section {
-                axis: parcad_core::view::Axis::Y,
-                at_mm: None,
-                keep: None,
-            })),
-        )
-        .expect("the plate should render");
+        let renders = drawn(front.clone().cut(parcad_core::view::Section {
+            axis: parcad_core::view::Axis::Y,
+            at_mm: None,
+            keep: None,
+        }));
 
         let cut = renders.views[0]
             .summary
@@ -4372,16 +4387,11 @@ pub(crate) mod tests {
 
         // The same plane 60 mm clear of a 40 mm plate touches nothing, and the
         // picture that comes back is an ordinary front view.
-        let renders = render(
-            &evaluated,
-            &doc,
-            &spec(Some(parcad_core::view::Section {
-                axis: parcad_core::view::Axis::Y,
-                at_mm: Some(-60.0),
-                keep: None,
-            })),
-        )
-        .expect("the plate should render");
+        let renders = drawn(front.clone().cut(parcad_core::view::Section {
+            axis: parcad_core::view::Axis::Y,
+            at_mm: Some(-60.0),
+            keep: None,
+        }));
         assert_eq!(
             renders.views[0]
                 .summary
@@ -4394,8 +4404,80 @@ pub(crate) mod tests {
 
         // And an ordinary render says nothing about a section at all, rather
         // than reporting one it did not take.
-        let renders = render(&evaluated, &doc, &spec(None)).expect("the plate should render");
+        let renders = drawn(front);
         assert!(renders.views[0].summary.section.is_none());
+    }
+
+    /// A close-up is framed on the feature, taken from a side that sees it, and cut only when its own entry says so.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_close_up_frames_the_feature_from_a_side_that_sees_it() {
+        let doc = plate_with_a_hole();
+        let evaluated = brep(&doc);
+        let shot = |asked: serde_json::Value| Shot::parse(&serde_json::from_value(asked).unwrap(), None).unwrap();
+        let drawn = |shots: &[Shot]| {
+            let spec = RenderSpec { views: shots, size: 256, regions: false, materials: false };
+            render(&evaluated, &doc, &spec).map(|renders| renders.views)
+        };
+
+        let views = drawn(&[
+            shot(serde_json::json!({ "tag": "bore" })),
+            shot(serde_json::json!({ "tag": "bore", "section": { "axis": "y" } })),
+            shot(serde_json::json!({ "at": [0, 0, 3], "across_mm": 12 })),
+            shot(serde_json::json!("front")),
+        ])
+        .expect("the plate should render");
+        let [close, cut, point, front] = [0, 1, 2, 3].map(|i| &views[i].summary);
+
+        let of_hole = close.close_up.as_ref().expect("a close-up says what it is of");
+        assert_eq!(of_hole.of.as_deref(), Some("bore"));
+        assert_eq!(of_hole.from, "right, front, above");
+        assert!(of_hole.across_mm < 40.0 && of_hole.hidden.is_none() && of_hole.one_of.is_none(), "{of_hole:?}");
+        assert!(close.section.is_none() && front.section.is_none(), "a cut belongs to the entry that asks for it");
+
+        assert_eq!(cut.close_up.as_ref().unwrap().from, "front", "a cut is looked at square on");
+        let plane = cut.section.as_ref().unwrap();
+        assert_eq!((plane.axis.as_str(), plane.at_mm), ("y", 0.0), "through the middle of the feature");
+        assert!(plane.cut_fraction > 0.1, "{plane:?}");
+
+        assert_eq!(point.close_up.as_ref().unwrap().across_mm, 12.0);
+        assert!(front.close_up.is_none());
+
+        // A point on a feature means the feature: the same side, centred where it was asked for.
+        let on_the_bore = drawn(&[shot(serde_json::json!({ "at": [4, 0, 0], "across_mm": 20 }))]).unwrap();
+        assert_eq!(on_the_bore[0].summary.close_up.as_ref().unwrap().center, [4.0, 0.0, 0.0]);
+
+        // Farther from every wall than the picture is wide: open to view all the same.
+        let in_the_middle = drawn(&[shot(serde_json::json!({ "at": [0, 0, 0], "across_mm": 4 }))]).unwrap();
+        assert_eq!(in_the_middle[0].summary.close_up.as_ref().unwrap().hidden, None);
+
+        let refused = |asked| drawn(&[shot(asked)]).err().expect("refused");
+        let unknown = refused(serde_json::json!({ "tag": "slot" }));
+        assert!(unknown.contains("no close-up of tag \"slot\"") && unknown.contains("bore"), "{unknown}");
+        let far = refused(serde_json::json!({ "at": [0, 0, 200], "across_mm": 12 }));
+        assert!(far.contains("nothing of the part is near") && far.contains("[-20, -20, -3]"), "{far}");
+        let hidden = drawn(&[shot(serde_json::json!({ "tag": "bore", "from": "front" }))]).unwrap();
+        assert!(hidden[0].summary.close_up.as_ref().unwrap().hidden.is_some());
+    }
+
+    /// A clip closed up in a case is drawn by itself, and the picture and the reply say what was left out.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_close_up_inside_an_assembly_leaves_out_what_hides_it() {
+        let script = "const cavity = box(26, 26, 20).at(0, 0, 2);\nconst shell_ = box(30, 30, 20).cut(cavity);\nconst lid = box(30, 30, 2).at(0, 0, 11);\nconst clip = box(4, 4, 10).at(0, 0, -3).tag(\"clip\");\nreturn { case: shell_, lid, clip };";
+        let doc = doc(crate::script::build_graph(script).unwrap());
+        let evaluated = brep(&doc);
+        let look = |asked: serde_json::Value| {
+            let shots = [Shot::parse(&serde_json::from_value(asked).unwrap(), None).unwrap()];
+            let views = render(&evaluated, &doc, &RenderSpec { views: &shots, size: 256, regions: false, materials: false }).unwrap().views;
+            views.into_iter().next().unwrap().summary
+        };
+        let alone = look(serde_json::json!({ "tag": "clip" })).close_up.unwrap();
+        assert_eq!((alone.only, alone.hidden), (Some(vec!["clip".to_string()]), None));
+        let cut = look(serde_json::json!({ "tag": "clip", "section": { "axis": "y" } }));
+        assert_eq!(cut.close_up.unwrap().only, None, "a cut shows it in its place");
+        let named: Vec<String> = cut.section.unwrap().bodies.iter().map(|said| said.split(" #").next().unwrap().to_string()).collect();
+        assert!(named.contains(&"clip".to_string()) && named.contains(&"case".to_string()), "each body cut is told by its colour: {named:?}");
     }
 
     /// A region map colours each pixel by the face under it, and a face's tag
@@ -4411,11 +4493,10 @@ pub(crate) mod tests {
             &evaluated,
             &doc,
             &RenderSpec {
-                views: &[parcad_core::view::View::Iso, parcad_core::view::View::Top],
+                views: &[Shot::whole(parcad_core::view::View::Iso), Shot::whole(parcad_core::view::View::Top)],
                 size: 128,
                 regions: true,
                 materials: false,
-                section: None,
             },
         )
         .expect("the plate should render");
@@ -4477,11 +4558,10 @@ pub(crate) mod tests {
             &evaluated,
             &doc,
             &RenderSpec {
-                views: &[parcad_core::view::View::Iso],
+                views: &[Shot::whole(parcad_core::view::View::Iso)],
                 size: 128,
                 regions: true,
                 materials: false,
-                section: None,
             },
         )
         .expect("the cube should render");
@@ -4501,11 +4581,10 @@ pub(crate) mod tests {
             &brep(&doc),
             &doc,
             &RenderSpec {
-                views: &parcad_core::view::View::ALL,
+                views: &parcad_core::view::View::ALL.map(Shot::whole),
                 size: 64,
                 regions: false,
                 materials: false,
-                section: None,
             },
         )
         .expect("the plate should render");
@@ -4841,15 +4920,6 @@ pub(crate) mod tests {
         assert!(
             error.contains("points") && error.contains("rays"),
             "the refusal must name both, got: {error}"
-        );
-    }
-
-    #[test]
-    fn an_unknown_view_lists_the_ones_that_exist() {
-        let error = parse_views(&["isometric".to_string()]).expect_err("not a view name");
-        assert!(
-            error.contains("isometric") && error.contains("iso") && error.contains("front"),
-            "the refusal must name the alternatives, got: {error}"
         );
     }
 

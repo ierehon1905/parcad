@@ -40,7 +40,9 @@ export function PrintSwitch() {
     void photosOffered().then((offer) => (photo.offer.value = offer));
   }, []);
 
-  if (!S.snapshot.value?.print_layout) return null;
+  const printed = S.snapshot.value?.print_layout !== undefined;
+  const photographed = S.snapshot.value !== undefined && photo.offer.value?.live;
+  if (!printed && !photographed) return null;
   const show = (view: typeof S.view.value) => {
     if (view === S.view.peek()) return;
     S.view.value = view;
@@ -56,15 +58,17 @@ export function PrintSwitch() {
         <Toggle size="segment" pressed={S.view.value === "model"} onClick={() => show("model")} {...tip({ title: "Model", text: "The part as it is used." })}>
           <span class="px-1">Model</span>
         </Toggle>
-        <Toggle
-          size="segment"
-          pressed={S.printView.value}
-          onClick={() => show("print")}
-          {...tip({ title: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red. The slicer places them." })}
-        >
-          <span class="px-1">Print</span>
-        </Toggle>
-        {photo.offer.value?.live && (
+        {printed && (
+          <Toggle
+            size="segment"
+            pressed={S.printView.value}
+            onClick={() => show("print")}
+            {...tip({ title: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red. The slicer places them." })}
+          >
+            <span class="px-1">Print</span>
+          </Toggle>
+        )}
+        {photographed && (
           <Toggle
             size="segment"
             pressed={S.photoView.value}

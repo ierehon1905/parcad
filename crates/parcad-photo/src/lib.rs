@@ -476,8 +476,16 @@ pub fn render(photo: &Photo, wanted: Processor, within: Within) -> Result<Taken,
     photo.check()?;
     let (first, rest): (Vec<_>, Vec<_>) = Processor::here().partition(|p| *p == wanted);
     let mut failed: Option<PhotoError> = None;
-    for on in first.into_iter().chain(rest) {
-        match run(on.command()?, photo, within) {
+    let started = Instant::now();
+    let mut order = first.into_iter().chain(rest).peekable();
+    while let Some(on) = order.next() {
+        let left = within.timeout.saturating_sub(started.elapsed());
+        if failed.is_some() && left.is_zero() {
+            break;
+        }
+        // A card that hangs leaves the processor time for the photo.
+        let timeout = if on == Processor::Gpu && order.peek().is_some() { left / 2 } else { left };
+        match run(on.command()?, photo, Within { timeout, ..within }) {
             Ok((png, timings)) => return Ok(Taken { png, timings, on, fell_back: failed.map(|e| e.to_string()) }),
             Err(e @ (PhotoError::Refused(_) | PhotoError::Stopped)) => return Err(e),
             Err(e) => failed = failed.or(Some(e)),

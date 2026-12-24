@@ -1,6 +1,6 @@
 [package]
 name = "parcad-font"
-version.workspace = true
+version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 description = "A font file read into the glyph table parcad's text() lays out"

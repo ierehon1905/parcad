@@ -69,10 +69,11 @@ pub const FEATURES: &[&str] = &[
     "face-selectors",
     "shell-open-faces",
     "frame-ref",
+    "split-seam",
 ];
 
 /// The version of parcad reading the graph.
-pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const HOST_VERSION: &str = env!("PARCAD_VERSION");
 
 /// For a graph known to need a newer host.
 fn update_now() -> String {

@@ -72,8 +72,10 @@ now = time.time()
 HASHED = re.compile(r"^(.+)-([0-9a-f]{16})(\..+)?$")
 INCREMENTAL = re.compile(r"^(.+)-([0-9a-z]{10,})$")
 STAMP = re.compile(r"^# env-dep:CARGO_PKG_VERSION=(\S+)", re.M)
-# The crates that take the workspace version. The vendored ones keep their own, so a bump
-# never kills them, and one holds OpenCASCADE.
+# Our crates took the release's version until 2026-12-24, and a branch from before still does.
+# Now a build outlives a bump and its age says nothing, so it is dead only by a version it
+# recorded, or as one of these, the programs that recorded one, by every name cargo gives them.
+RELEASED = {"parcad", "parcad-cli", "parcad-app", "parcad_app", "parcad_app_lib", "libparcad_app_lib"}
 VERSIONED = ("parcad", "libparcad")
 # Third-party crates can have two hashes in use at once, so only ours are ever spare.
 OURS = VERSIONED + ("opencascade", "libopencascade", "occt", "libocct")
@@ -172,13 +174,15 @@ class Timeline:
         # The version built last before this one stays, so going between two branches rebuilds neither.
         self.kept = {current, *others[-1:]}
 
-    def is_dead(self, entry, unit=None):
+    def is_dead(self, entry, crate, unit=None):
         # One time for every file of a unit, or it could lose some and keep the rest.
         at = self.unit_built_at.get(unit) or built_at(entry)
         if now - at < GRACE or not self.times:
             return False
         if unit in self.version_of:
             return self.version_of[unit] not in self.kept
+        if crate not in RELEASED:
+            return False
         # A crate that never reads its version is dead only between two builds that are.
         after = bisect.bisect_left(self.times, at)
         around = self.versions[max(after - 1, 0) : after + 1]
@@ -192,10 +196,11 @@ def prune_dead_versions(target, version):
         timeline = Timeline(deps, version)
         for entry in deps + listed(profile / ".fingerprint") + listed(profile / "build"):
             name = HASHED.match(entry.name)
-            if name and entry.name.startswith(VERSIONED) and timeline.is_dead(entry, name[2]):
+            if name and entry.name.startswith(VERSIONED) and timeline.is_dead(entry, name[1], name[2]):
                 freed += remove(entry)
         for entry in listed(profile / "incremental"):
-            if entry.name.startswith(VERSIONED) and timeline.is_dead(entry):
+            name = INCREMENTAL.match(entry.name)
+            if name and timeline.is_dead(entry, name[1]):
                 freed += remove(entry)
     return freed
 
