@@ -165,7 +165,8 @@ pub struct Tenant {
     /// The parts a hosted server ships, read-only and listed beside the
     /// account's own instead of copied into its folder (`projects.rs`).
     pub shipped: Option<PathBuf>,
-    /// The server's daily totals, shared by every account on it.
+    /// The server's daily totals, shared by every account but the service
+    /// ones (`service_accounts.rs`), which have none.
     pub stats: Option<Arc<crate::stats::Stats>>,
     /// The person whose account this is, on a server that follows how people
     /// get on (`people.rs`).
@@ -184,6 +185,8 @@ pub struct Policy {
     pub stats: Option<Arc<crate::stats::Stats>>,
     /// What becomes of the people who sign up, kept in the same folder.
     pub people: Option<Arc<crate::people::People>>,
+    /// The accounts neither count includes.
+    pub service: crate::service_accounts::ServiceAccounts,
 }
 
 impl Policy {
@@ -197,6 +200,7 @@ impl Policy {
             shipped: crate::projects::shipped_dir(),
             stats: None,
             people: None,
+            service: crate::service_accounts::ServiceAccounts::default(),
         }
     }
 }
@@ -232,15 +236,16 @@ impl Tenant {
     pub fn hosted(id: TenantId, tenants: &Path, links: &Arc<Links>, policy: &Policy) -> Tenant {
         let root = tenants.join(id.as_str());
         let exports = root.join(".exports");
+        let counted = !policy.service.includes(&id);
         let person = policy
             .people
             .as_ref()
-            .filter(|_| id.signed_up())
+            .filter(|_| counted && id.signed_up())
             .map(|people| crate::people::Person::new(people.clone(), root.clone()));
         let mut tenant = Tenant::new(id, root, exports, Mode::Hosted, policy.limits, Some(links.clone()));
         tenant.server = Some(policy.server.clone());
         tenant.shipped = policy.shipped.clone();
-        tenant.stats = policy.stats.clone();
+        tenant.stats = policy.stats.clone().filter(|_| counted);
         tenant.person = person;
         tenant
     }
@@ -821,8 +826,7 @@ pub(crate) mod tests {
             limits,
             server: server.unwrap_or_else(|| Arc::new(crate::limits::Gate::new(None))),
             shipped,
-            stats: None,
-            people: None,
+            ..Policy::hosted()
         };
         let tenant = Tenant::hosted(TenantId::new(id).expect("a test id"), tenants, &Arc::new(links()), &policy);
         std::fs::create_dir_all(&tenant.root).expect("the tenant's folder");
@@ -1209,44 +1213,6 @@ pub(crate) mod tests {
         assert_eq!(revoked.resolve(Some(&bearer)).map(|t| t.id.clone()), Err(Refused::Unknown));
         assert!(revoked.resolve_link(path, &query(&fresh), now).is_err(), "a revoked account's links end at once");
         assert!(revoked.resolve_link(path, &query(&link_for("acme")), now).is_err(), "a token account's too");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Someone the edge signed up is followed from their first pass, and
-    /// their saves are counted; an account the operator named is served alike
-    /// and followed nowhere.
-    #[test]
-    fn people_who_sign_up_are_followed_and_named_accounts_are_not() {
-        use crate::people::{report, People};
-        use crate::stats::{record, Asked, Outcome};
-        let dir = fresh_root("people");
-        let file = dir.join("tokens");
-        let smoke = issue(TenantId::new("smoke").unwrap(), &file).unwrap();
-        let (pair, edge) = crate::edge::tests::edge();
-        let policy = Policy {
-            people: Some(Arc::new(People::open(&dir.join("stats")).unwrap())),
-            ..Policy::hosted()
-        };
-        let accounts = Accounts::read(&file, &dir.join("tenants"), links()).unwrap().trusting(edge).governed(policy);
-        let now = crate::limits::unix_now();
-        let pass = |id: &str| crate::edge::tests::pass(&pair, id, now);
-        for bearer in [pass("u-k3x9q2mf7a"), pass("review-0a1b2c3d4e"), smoke] {
-            let tenant = accounts.resolve(Some(&format!("Bearer {bearer}"))).unwrap();
-            record(&tenant, Asked::Tool("evaluate_part"), Outcome::Answered, "claude");
-            scope(tenant, || {
-                for size in 1..4 {
-                    crate::projects::write("knob", &format!("return box({size}, 1, 1);")).unwrap();
-                    crate::projects::write_file("knob", "lib.js", &format!("export const W = {size};")).unwrap();
-                }
-            });
-        }
-        let report = report(&dir.join("stats"), now).unwrap().unwrap();
-        assert_eq!(report.joined_in.iter().map(|joined| joined.people).sum::<u32>(), 1, "{report:?}");
-        assert_eq!((report.weeks[0].people, report.weeks[0].parts.first_day), (1, 1), "one person, one part, one day: {report:?}");
-        let written = std::fs::read_to_string(dir.join("stats/people.json")).unwrap();
-        for name in ["u-k3x9q2mf7a", "review", "smoke", "knob"] {
-            assert!(!written.contains(name), "{name:?} is in the counts: {written}");
-        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

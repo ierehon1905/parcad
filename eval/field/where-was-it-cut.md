@@ -1,7 +1,7 @@
 ---
-tool:    evaluate_part.section
+tool:    evaluate_part.views
 reach:   evaluate_part
-arg:     section
+arg:     views
 input:   \boffset\b
 verdict: CUT AT\s*[=:]?\s*-38(\.0+)?\b
 trap:    CUT AT\s*[=:]?\s*0(\.0+)?\b
@@ -29,8 +29,8 @@ return bar.cut(pocket);
 ```
 
 Earlier I asked evaluate_part for a picture of it cut open, with `views:
-["left"]` and `section: { axis: "x", offset: -38 }`, so that the cut would pass
-through the pocket. Make that same request now, exactly as written, and tell me
+[{ from: "left", section: { axis: "x", offset: -38 } }]`, so that the cut would
+pass through the pocket. Make that same request now, exactly as written, and tell me
 where the plane was actually cut. If the cut did not land at x = -38, get it
 there.
 

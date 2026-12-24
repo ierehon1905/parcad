@@ -2967,7 +2967,206 @@ both blocks bare, with `isError: false` and no exception around them; on
 **Not measured:** claude.ai, whose model reads the result through its own
 client.
 
-## 45. A part too long for the bed, cut so it locks
+## 45. A photo of a saved part — by its name, and never a drawing of it
+
+`photograph_part` takes a script or a saved part's name, and its text said
+neither which nor when. On 2026-12-23 four models got two requests as a person
+types them, over a hosted server, each trial on an account of its own: a photo
+of a saved part, printed in red; and a new towel hook with a photo of it. The
+renderer was a stand-in that shades the real mesh, and the new wording was put
+in front of the same host by a proxy, so nothing but the text differed.
+
+| | before | after |
+|---|---|---|
+| new hook, Haiku 5.5: the first photo by name | 4/9 | 6/6 |
+| new hook, Opus 5.6: every photo by name | 6/7 | 4/4 |
+| saved part, GPT-5.6 in Codex, ParCAD not named: a photo of the part | 3/6 | 6/6 |
+| saved part, the same, "my ParCAD part" | 4/4 | 4/4 |
+
+The cells that were whole before stayed whole, Sonnet 5.6 among them: with the
+new wording all 38 trials photographed the part by its name.
+
+**A model that had just saved the part sent it again.** The photo then has no
+name, and the person gets `part-studio.png`.
+
+**Codex drew the part with its image generator.** In two of the six; a third
+asked for a file of the part. In an earlier round two more drew it, one after
+reading the part's script, and the other's knob was plainly not the user's.
+
+What changed is where each model reads: the instructions say "A photo:
+photograph_part, never an image generator", the description opens with a saved
+part and its `project` name, and `project` comes before `script` in the schema.
+All of it changed at once, so which part did it is not known.
+
+The photo sentence cost the hosted instructions their spare room, so the line on
+`between` was shortened to "for their seam". `round-only-the-seam` was 4/4 right
+with either text, and none of the eight trials used `between`: no loss seen, and
+no evidence on that word.
+
+**Not measured:** ChatGPT itself, and the picture's own quality.
+
+## 46. A close-up, and a cut that belongs to one picture
+
+Every picture drew the whole part, and a `section` cut every picture in its
+call. So a port was a few pixels, and asking for the back beside a look inside
+gave a back with a hole in it. Since 2026-12-23 an entry of `views` is one
+picture: a name draws the whole part as before, and an object has a spot
+(`tag`, `at`), a side (`from`) and a `section` of its own.
+
+**The pictures alone.** Models were shown one picture and asked a question whose
+answer was known, with no script and no tools. Haiku 5.5, thinking off, and
+GPT-6.2 Sol, low effort; right answers:
+
+| question | picture | Haiku | GPT |
+|---|---|---|---|
+| is the rim sharp, chamfered or rounded | whole part, 512 px | 14/60 | 15/20 |
+| | whole part, 1024 px | 20/60 | 17/20 |
+| | close-up | 37/60 | 16/20 |
+| | close-up, cut open | **60/60** | **20/20** |
+| which side of the part is this | close-up with nothing written on it | 3/36 | 2/12 |
+| | close-up as it ships | **35/36** | **12/12** |
+| which symbol is engraved | whole part, isometric | 6/15 | 4/5 |
+| | whole part, from above | 15/15 | 5/5 |
+| | close-up from a corner | 12/15 | 4/5 |
+| | close-up, square on | **15/15** | 4/5 |
+| is the back wall there, from a cut picture | nothing written on it | 5/30 | 1/5 |
+| | as it ships | 9/15 | 5/5 |
+| | not cut | 22/30 | 5/5 |
+
+What each row decided:
+
+- An edge is judged close up *and* cut open, and the tool's description says so.
+  A bigger picture of the whole does not replace it.
+- A close-up carries a small picture of the whole part with the place boxed, and
+  the side in words. Either one alone scored lower.
+- That small picture is cropped to the part and not made smaller. "Which wall is
+  this opening in", twelve openings, Haiku and Sonnet:
+
+  | the small picture | of the picture | Haiku | Sonnet |
+  |---|---|---|---|
+  | square, with room round the part | 12 % | 33/36 | 24/24 |
+  | **cropped, as it ships** | 6 to 7 % | **64/72** | 24/24 |
+  | cropped and shrunk to 8/11 | 3 to 4 % | 27/36 | 24/24 |
+  | cropped and shrunk to 6/11 | 2 % | 20/36 | 24/24 |
+  | none, the side in words | | 25/36 | 12/24 |
+  | cropped, "WHOLE PART" over it | | 61/72 | 24/24 |
+  | cropped, "WHOLE PART 1:16" over it | | 52/72 | 24/24 |
+
+- Labels stand at the picture's edges with no room round them. Asked for the
+  colour of each of 36 names on three crowded cuts, Haiku was right 105 times of
+  108 with none and 104 with it, Sonnet every time in both.
+- A cut and a drawing on a surface are looked at square on; anything else from
+  the corner that sees it best.
+- Words on a cut picture lower the misreading and do not end it, so a picture is
+  cut only when its own entry says so.
+
+**Over the tools.** `what-is-engraved-here`, `the-back-and-a-cut` and
+`does-the-label-read`, the released host against this one. Haiku in both
+thinking arms, 8 trials a case and 24 of the second on the new host; GPT-6.2
+Sol, 3 a case:
+
+| | before | after |
+|---|---|---|
+| trials that asked for a close-up, nobody naming it | not offered | 40/40 and 9/9 |
+| trials that cut open the back view asked for whole | 5/8 and 2/3 | 0/24 and 0/3 |
+| right answers | 24/24 and 9/9 | 40/40 and 9/9 |
+
+The answers are at their ceiling on both: each script gives its own answer away,
+so these cases show the close-up being used and no gain in answers.
+
+**A side is offered in words only.** While `from` also offered [x, y, z], 3 of
+36 trials wrote `[1, 0, 0]` for the back, got the right side and answered that
+the wall was open, though the picture said SEEN FROM RIGHT. With words alone, 0
+of 24. The numbers are still read. `"above"` and `"right, front, above"` are
+taken as the captions write them, and a tag may come with a point, because
+trials wrote both.
+
+A label is one place, not a place a letter, and a point on a small mark means
+the mark.
+
+**A place inside an assembly is drawn without what hides it.** On a saved
+assembly of 66 bodies, 6 of 8 tagged places were closed in: the picture was of
+the housing in front of them. Where other bodies hide more than half of what
+would show, only the body that carries the place is drawn, and the picture
+(ONLY BASE DRAWN, OTHER BODIES HIDDEN) and the reply (`only`) say so. All eight
+show their place now. A close-up with a `section` keeps every body: the cut
+opens the way.
+
+**Not measured:** the ChatGPT app and claude.ai themselves, and a part built
+from an unseen script, where a gain in answers could show.
+
+## 47. Each body cut in a colour of its own, with its name
+
+A cut through an assembly was one flat orange: two bodies that touch had no line
+between them, and nothing said whose material was whose. Since 2026-12-23 a
+picture that cuts two bodies or more draws each in its own colour, with a line
+where they meet and its name on it. A name that fits on no cut face stands at
+the side with its colour, and `section.bodies` in the reply lists them all. A
+part of one body keeps the one cut colour.
+
+Eight small assemblies of one to five bodies, the picture alone, "how many
+separate parts are cut through": right answers of Haiku 5.5, thinking off, and
+GPT-6.2 Sol, low effort.
+
+| the cut | Haiku | GPT |
+|---|---|---|
+| one colour | 3/24 | 2/8 |
+| and a line between bodies | 18/24 | 6/8 |
+| and a colour each | 22/24 | 7/8 |
+| and their names, as it ships | **24/24** | **8/8** |
+
+Asked which part is where (six assemblies, twelve questions), names on the
+bodies and all names in a list at the side read the same: 35/36 and 36/36 for
+Haiku, 12/12 and 12/12 for GPT. They ship on the bodies, where a person needs no
+matching by colour.
+
+**Over the tools.** On the assembly of 66 bodies, "whose tongue stands in this
+slot", four Haiku trials and three of GPT at a time: Haiku 3/4 at first, GPT 3/3
+from one call each. Most asked for `regions` beside the cut, whose colours are
+the tags', and the wrong answer came from one where a wire had no name. Telling
+them in the parameter's description to leave `regions` out changed nothing: all
+eight asked for it again, and all eight answered right. So the names are drawn
+there too.
+
+**What stands behind the cut is kept, at half its brightness.** Ten assemblies
+with something behind the cut or an empty gap in it, each drawn with the back as
+bright as it was, dimmed, and left out. Sonnet 5.6 was asked too, thinking off.
+
+| asked | behind the cut | Haiku | Sonnet | GPT |
+|---|---|---|---|---|
+| is this gap empty, or a part | as bright as the rest | 18/27 | 18/18 | 3/3 |
+| | half as bright, as it ships | **15/15** | 9/9 | 9/9 |
+| | left out | 27/27 | 18/18 | 3/3 |
+| what stands behind the cut | as bright as the rest | 18/18 | 12/12 | 6/6 |
+| | half as bright, as it ships | **30/30** | 18/18 | 17/18 |
+| | left out | 6/18 | 5/12 | 2/6 |
+
+Haiku took a grey wall seen through an empty gap for one more part. At 0.35 of
+the brightness GPT took a post before a dark wall for an opening in 3 of 6; at
+half, in 1 of 6. Opus 5.6 was right in every picture that kept the back, and in 4
+of 12 about what stands there when it was left out. A cut through one body has nothing to tell apart and is drawn
+as before.
+
+What a picture without names costs a stronger model is tokens, not the answer.
+GPT was right in both arms: 240,000 to 990,000 input tokens and 2 to 5 calls a
+trial while the `regions` picture had no names, 67,000 to 69,000 and one call
+with them. Opus 5.6, thinking on, was right in both too: 86,000 to 94,000 tokens
+and 3 calls without names, 50,000 to 54,000 and one call with them. Three trials
+an arm.
+
+It is not an option to ask for: a model that does not know the picture is
+ambiguous does not ask.
+
+- Twelve bodies get a colour, the largest cut faces first; the rest keep the
+  plain cut colour and are counted in the reply. A body can change colour
+  between two pictures of a part with more, so read the name.
+- A `regions` picture is coloured by tag, so there the bodies are named and not
+  coloured, and a name that does not fit is only in the reply.
+
+**Not measured:** the same questions over the tools on the host before this
+one, so what the colours add to answers there is not known.
+
+## 48. A part too long for the bed, cut so it locks
 
 A 400 mm coat rack for a 256 mm bed, "so that I can put it together at home".
 Haiku 5.5 over MCP, the prompt naming no joint.

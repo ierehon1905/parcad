@@ -16,6 +16,7 @@ use serde::Serialize;
 /// Read an intent graph, naming the fix if it will not parse.
 pub mod brief;
 pub mod checks;
+mod close_up;
 pub mod form;
 pub mod holes;
 mod joints;
@@ -27,6 +28,7 @@ pub mod variants;
 
 pub use brief::BriefReport;
 pub use checks::{ChecksReport, FailedCheck};
+pub use close_up::{CloseUp, SectionCut, REFERENCE_IN_CLOSE_UP};
 pub use form::FormReport;
 pub use holes::{HoleReport, SizedHole};
 pub use joints::{JointFinding, JointsReport};
@@ -1162,8 +1164,11 @@ pub struct Treatment {
 /// What one image shows, in the snapshot.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct RenderedView {
-    /// `iso`, `front`, `top`, …
+    /// `iso`, `front`, `top`, …, or `close-up`.
     pub view: String,
+    /// What a close-up is of and where it is taken from. Absent on a view of the whole part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub close_up: Option<CloseUp>,
     pub width: u32,
     pub height: u32,
     /// Which way this view looks, in model axes.
@@ -1254,27 +1259,6 @@ pub struct ViewAxes {
     /// The same three as a sentence, which is the form that gets read:
     /// "looks along +y and shows the xz plane, with +x right and +z up".
     pub summary: String,
-}
-
-/// The plane a view was cut on, and how much of the picture it opened.
-///
-/// Every field is what happened rather than what was asked for. `at_mm` and
-/// `keep` are resolved — a request that named neither still gets told which
-/// plane it got — and `cut_fraction` is the one that matters: a plane clear of
-/// the material, or one this view looks along, produces a perfectly ordinary
-/// picture, and a caller with no number to check would read it as a solid part.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub struct SectionCut {
-    /// `x`, `y` or `z`.
-    pub axis: String,
-    /// Where the plane sits on that axis, mm.
-    pub at_mm: f64,
-    /// Which side survived: `below` or `above`.
-    pub keep: String,
-    /// Share of the drawn part that is cut face, 0 to 1. Zero means this view
-    /// shows no cut: either the plane missed the material, or the view looks
-    /// along the plane instead of at it.
-    pub cut_fraction: f64,
 }
 
 /// One tag's share of a view.

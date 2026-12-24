@@ -37,12 +37,12 @@ a component reported as progress.
 ```bash
 tools/check.sh                         # everything below that gates a change, in three parallel lanes
 tools/check.sh --no-corpus             # workspace tests, host tests on the iterate worker, relay/edge, app, browser host (no release build, no corpus)
-tools/check.sh --fast                  # kernel crates + frontend + checks in parallel (iterate profile)
+tools/check.sh --fast                  # every test that needs no worker + frontend + checks in parallel (iterate profile)
 cargo build --locked --profile iterate -p parcad-cli   # the CLI, for the local loop
 tools/build-worker.sh                  # B-rep worker, iterate profile: ~3 s after an edit
 tools/build-worker.sh --release        # the worker the corpus, benchmarks and bundles run
 tools/occt-cache.sh                    # inspect the content-addressed local OCCT install cache (~200 MB)
-tools/prune-target.sh --worktrees      # prune stale Cargo hashes and idle worktree target/ dirs
+tools/prune-target.sh --worktrees      # drop builds of past versions, and target/ in idle worktrees
 tools/build-photo.sh                   # the photo renderer, OSPRay from source: ~5 min cold
 cd app && bun install --frozen-lockfile && bun run tauri dev  # from app/
 cd app && bun run tauri build           # .app + .dmg; run build-worker.sh --release first
@@ -78,23 +78,43 @@ path is a local config.
 git config core.hooksPath .githooks
 ```
 
-**`--fast` builds no worker and runs no geometry.** It runs the kernel crates in
-the `iterate` profile — incremental, optimised, no LTO, using `cargo-nextest`
-when installed — in parallel with the frontend and script checks, warming the
-same `target/iterate` cache the full gate uses instead of a separate `target/debug`
-tree. It deliberately skips `parcad-host`'s tests (except its `read_docs` size
-tests when a served file changed), `parcad-app`, and `tools/build-worker.sh`
-(relinking 26 MB of OpenCASCADE). Release uses ThinLTO with parallel codegen
+**`--fast` builds no worker and runs no geometry.** It runs every test that needs
+no worker, in the `iterate` profile — incremental, optimised, no LTO, using
+`cargo-nextest` when installed — in parallel with the frontend and script checks.
+It selects the packages the push check does, so a push finds them compiled;
+without a ready OpenCASCADE it keeps to the kernel crates. It skips
+`tools/build-worker.sh` (relinking 26 MB of OpenCASCADE). Release uses ThinLTO with parallel codegen
 units; the edit loop stays on `iterate`: a one-line kernel edit relinks the
 worker in ~3 s. A worker refuses a host of the other profile or of other sources,
 naming the rebuild. See the profile comments in `Cargo.toml`.
+
+**One check of a kind runs at a time on this machine, and passed content is not
+checked again.** `tools/check.sh` takes its turn through `tools/check-turn.py`:
+one line for `--fast`, one for the two heavier passes, shared by every checkout,
+and never two in one checkout. It prints who is ahead; wait, and do not start
+cargo beside it to get there sooner. A pass is remembered for a week by the
+content it ran on, so a commit and a push of what just passed run nothing.
+`PARCAD_CHECK_AGAIN=1` runs it anyway, `PARCAD_CHECK_NOW=1` skips the line. A
+branch from before 2026-12-24 has no line until it merges `main`. The tests
+themselves take seconds: a slow check is waiting for a build.
+
+**Before cargo by hand on `--workspace` or `--features kernel`, run
+`source tools/occt-cache.sh && occt_cache_resolve`.** Our scripts do it for you.
+Without it cargo cannot see the ready OpenCASCADE and compiles its own: five
+minutes of every core and 2 GB.
+
+**Commit from a worktree of your own.** The check reads the whole working tree,
+so another session's unfinished edit in a shared checkout fails your commit.
 
 **Disk & worktree hygiene is built into the scripts.** `tools/occt-cache.sh`
 caches the ~200 MB OCCT install at `~/.cache/parcad/occt/<triple>-<hash>` and
 drops the ~2 GB intermediate CMake build tree once cached (`PARCAD_OCCT_KEEP_BUILD=1`
 keeps it when patching OCCT), so every git worktree gets an automatic cache hit
-without manual `PARCAD_OCCT_PREBUILT`. `tools/check.sh` auto-runs
-`tools/prune-target.sh --auto 12` when `target/` exceeds 12 GB. Do **not** share
+without manual `PARCAD_OCCT_PREBUILT`. `tools/check.sh` ends with
+`tools/prune-target.sh --auto 12`, which removes builds of every ParCAD version
+but this one and the one before, here and in the worktrees, and all of `target/`
+in a worktree unbuilt for two days. Size alone never removes anything: what the
+next build would make again stays, over the cap or not. Do **not** share
 `CARGO_TARGET_DIR` across concurrent worktrees (lock contention and
 `parcad-occt-worker` `BuildId` collisions); use `sccache` in `~/.cargo/config.toml`
 instead to share third-party crate builds across worktrees.
@@ -329,7 +349,7 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | placing a shape against another's face: frames, tilt, `.in()`, and the way back (`toLocal`, `toWorld`, `reach`) | `Frame`, `frame()`, `Shape.face`, `Shape.frame`, `Shape.in` in `app/src/dsl.ts` — read off the primitives the script made (`Site`, the faces each primitive records), never the built part; text's `PLACEMENTS` build the same `Frame`; `Frame.toLocal` of a frame is a `LocalFrame` of numbers that `in` refuses by name; `app/src/frames.test.ts`, `eval/cases/frame-*`; docs/notes/relative-placement.md is the research and the tier still to build |
 | what the app can do at all | `crates/parcad-host/src/service.rs` — never a transport file |
 | a photo of a part for a person (`photograph_part`, `POST /api/photo`): scenes, materials, the camera, the renderer process | `crates/parcad-photo` (`scene.rs` is every number, tested; `trace.rs` builds the OSPRay world; the host half is `lib.rs`), `crates/parcad-host/src/photo.rs` (bodies, what each wears, the window's palette), `tools/build-photo.sh` (OSPRay from source); docs/ARCHITECTURE.md, "A photo for a person", which says why OSPRay is built from source |
-| the part in 3D inside a chat client (MCP Apps) | `app/src/viewer/main.ts`, built by `app/vite.viewer.config.ts`; `view_part` and the `ui://parcad/viewer` resource in `mcp.rs`; which client draws it beside the chat rather than in it (Claude's side panel, Antigravity's `aux_pane`) in `crates/parcad-host/src/chat_viewer.rs`; its controls — bodies, Model and Print, the section shared with the window (`app/src/ui/view-tools-panel.tsx`), a slider per motion — in `app/src/viewer/controls.tsx`, the poses in `app/src/motion.ts`; faces marked for the model in `app/src/viewer/marks.ts`; the mesh packed for it in `crates/parcad-host/src/viewer_pack.rs` and written by `mesh_walk.rs`, read by `app/src/viewer/mesh.ts`, the two held together by `eval/viewer-mesh.json`; what the page may not contain, or Claude's directory refuses it, in `readableByTheDirectory` in `app/vite.viewer.config.ts`; what people do in it counted by `app/src/viewer/tally.ts` into `stats::viewer_used` |
+| the part in 3D inside a chat client (MCP Apps) | `app/src/viewer/main.ts`, built by `app/vite.viewer.config.ts`; `view_part` and the `ui://parcad/viewer` resource in `mcp.rs`; which client draws it beside the chat rather than in it (Claude's side panel, Antigravity's `aux_pane`) in `crates/parcad-host/src/chat_viewer.rs`; its controls — bodies, Model and Print, the section shared with the window (`app/src/ui/view-tools-panel.tsx`), a slider per motion — in `app/src/viewer/controls.tsx`, the poses in `app/src/motion.ts`; pins and drawn areas for the model in `app/src/viewer/marks.ts` (gestures, the pencil), `mark-geometry.ts` (a loop or a line), `mark-view.ts` (what of the part it covers, cut out of the part's own triangles) and `mark-band.ts` (its line at one width), all tested in bun, `mark-drawing.ts`, `mark-words.ts` (what the model reads), over `Viewport.seenFrom`, `entityAt` and `overlay`; the picture of them the model gets in `crates/parcad-host/src/marked_view.rs` over `parcad_core::overlay`; the open view kept live by `crates/parcad-host/src/part_watch.rs`; the mesh packed for it in `crates/parcad-host/src/viewer_pack.rs` and written by `mesh_walk.rs`, read by `app/src/viewer/mesh.ts`, the two held together by `eval/viewer-mesh.json`; what the page may not contain, or Claude's directory refuses it, in `readableByTheDirectory` in `app/vite.viewer.config.ts`; what people do in it counted by `app/src/viewer/tally.ts` into `stats::viewer_used` |
 | the HTTP and MCP hosts | `crates/parcad-host/src/http.rs`, `mcp.rs` — no Tauri in the crate; the app and `parcad serve` both embed it |
 | what the window's project and session routes do, for every host | `crates/parcad-host/src/routes.rs` |
 | the host inside a browser tab (ParCAD web) | `crates/parcad-host/src/page.rs`, compiled by `crates/parcad-wasm-host`; `app/src/page/host.ts` and `host-worker.ts` load it — a kernel request pauses the call, which runs again once the page has the answer (docs/ARCHITECTURE.md, "A third host") |
@@ -385,6 +405,8 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | whether the part fits the thing it holds | `check_fit` (MCP), `parcad --fit REFERENCE.json` (CLI), both over `service::check_fit` and `backend::check_fit`; the reference is a script, usually one `box` placed where the object sits |
 | reading a foreign STEP export into authorable numbers | `StepProbe` in `crates/parcad-occt/src/protocol.rs`; CLI `parcad --probe-step`, MCP `probe_step_export`, both over `service::probe_step` — the C++ half is `Shape_geometry_json` in the vendored wrapper |
 | cutting a part open to see inside it | `view.rs`'s `Section`, then `render.rs` for the agent and `app/src/viewport.ts` for the window |
+| a close-up in `views`: which place a tag or a point means, the side it is looked at from, what is written on the picture | `crates/parcad-core/src/close_up.rs` (`aim` picks side and frame, `features` joins the letters of a label into one place, `caption` and `inset` say where it is), over the distances in `nearest.rs`; what a caller may write in `views` and its schema in `crates/parcad-host/src/close_up.rs` (`Shot`); drawn by `service::render`, meshed for looking close (`Look::mesh_for`); a `section` belongs to one picture; docs/PERCEPTION.md §46 |
+| the colours and names of the bodies in a cut picture, and the line where two meet | `crates/parcad-core/src/cut_bodies.rs` (who is cut, the colour each gets from the tags' palette, where its name fits, how dim what stands behind the cut is), painted and named by `service::render`; the line is `is_between_cut_bodies` in `render.rs`; which bodies a close-up leaves out because they hide the place is `aim_uncovered` in `close_up.rs`; docs/PERCEPTION.md §47 |
 | what an agent can see, and what to tell it instead | `docs/PERCEPTION.md` |
 | what an agent can *read* about the language | `crates/parcad-host/src/docs.rs` — generated from `dsl.ts`, never written beside it |
 | how long a tool reply may be, which items each list keeps, and what it says about the rest | `crates/parcad-host/src/reply_budget.rs` (`hold` halves every list, and gives room back in `EASED`'s order where that cut what a verdict rests on) — evaluate_part and edit_part there, probe_part, list_entities and measure_wall_thickness through its `fits`; the MCP reply only, the window gets every pair |

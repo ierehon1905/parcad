@@ -43,6 +43,11 @@ if [ -n "${PARCAD_REVOKED:-}" ]; then
     tr -s ', ' '\n' <<<"$PARCAD_REVOKED" > /tmp/parcad-revoked
     edge+=(--revoked /tmp/parcad-revoked)
 fi
+# PARCAD_SERVICE_ACCOUNTS: account ids left out of every count, separated by spaces or commas; review-* is every one that begins so.
+if [ -n "${PARCAD_SERVICE_ACCOUNTS:-}" ]; then
+    tr -s ', ' '\n' <<<"$PARCAD_SERVICE_ACCOUNTS" > /tmp/parcad-service-accounts
+    edge+=(--service-accounts /tmp/parcad-service-accounts)
+fi
 
 # Counts on the volume, with no account id in them (crates/parcad-host/src/stats.rs, people.rs).
 stats=(--stats-dir "${PARCAD_STATS_DIR:-/data/stats}")
