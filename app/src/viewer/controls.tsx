@@ -8,19 +8,21 @@
  * (`motion.ts`); nothing here draws an approximation of the part.
  */
 
-import { effect, signal } from "@preact/signals";
+import { computed, effect, signal, useSignal } from "@preact/signals";
 import { render } from "preact";
+import { useRef } from "preact/hooks";
 
 import { holdTouches } from "../hold-touches";
 import { bodyPoses, drawnDrive, valueAt, type Mechanism, type Move } from "../motion";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 import { Slider } from "../ui/components/Slider";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
 import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { ViewBar } from "../ui/components/ViewBar";
 import { TooltipLayer, tip } from "../ui/tooltip";
-import { ViewToolsPanel, type SectionSignals } from "../ui/view-tools-panel";
+import { useDismiss } from "../ui/use-dismiss";
+import { ViewToolsPanel, cutAcross, type SectionSignals } from "../ui/view-tools-panel";
 import { standAsDrawn, standOnBed, type PrintLayout } from "../print-view";
 import type { Bounds, Viewport } from "../viewport";
 import { clearMarks, drawing, heard, markCount, pencil, takePencil } from "./marks";
@@ -42,9 +44,20 @@ const hidden = signal<ReadonlySet<string>>(new Set());
 const section: SectionSignals = { axis: signal<"" | "x" | "y" | "z">(""), at: signal(0), keep: signal<"below" | "above">("below") };
 const partBounds = signal<Bounds | undefined>(undefined);
 const viewportRef: { current: Viewport | undefined } = { current: undefined };
-/** The pieces on the printer's bed, for a part that has some, and whether they are shown there. */
+/** The pieces on the printer's bed, for a part that has some. */
 const layout = signal<PrintLayout | undefined>(undefined);
-const printing = signal(false);
+type View = "model" | "print";
+const view = signal<View>("model");
+const printing = computed(() => view.value === "print");
+const VIEWS: Record<View, { icon: IconName; label: string; text: string }> = {
+  model: { icon: "kernel", label: "Model", text: "The part as it is used." },
+  print: { icon: "plate", label: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red." },
+};
+/** The views this part and this page have, Model always among them. */
+const views = computed(() => {
+  const offered: Record<View, boolean> = { model: true, print: layout.value !== undefined };
+  return (Object.keys(VIEWS) as View[]).filter((name) => offered[name]);
+});
 /** The mechanism sweeping on its own, if one is. */
 const playing = signal<number | undefined>(undefined);
 /** Whether a part has arrived: a one-body part names no bodies and still gets its controls. */
@@ -55,7 +68,13 @@ const displayMode = signal<McpUiDisplayMode>("inline");
 const WIDE = matchMedia("(min-width: 40rem)");
 const wide = signal(WIDE.matches);
 WIDE.addEventListener("change", () => (wide.value = WIDE.matches));
+/** As narrow as a phone, or as a chat beside something else. */
+const NARROW = matchMedia("(max-width: 26rem)");
+const narrow = signal(NARROW.matches);
+NARROW.addEventListener("change", () => (narrow.value = NARROW.matches));
 const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
+/** A small card that can be expanded is for looking: the work is done where it expands to, so it shows two buttons and whatever tool is in use. */
+const small = computed(() => narrow.value && displayMode.value !== "fullscreen" && availableDisplayModes.value.includes("fullscreen"));
 
 /** One sweep across a mechanism's whole drive, in seconds. */
 const SWEEP_S = 2.2;
@@ -105,11 +124,11 @@ export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], p
   if (again) {
     const names = new Set(partBodies.map((body) => body.name));
     hidden.value = new Set([...hidden.value].filter((name) => names.has(name)));
-    if (!printLayout) printing.value = false;
+    if (!views.value.includes(view.value)) view.value = "model";
     if (drives.value.length !== partMechanisms.length) drives.value = partMechanisms.map(drawnDrive);
   } else {
     section.axis.value = "";
-    printing.value = false;
+    view.value = "model";
     hidden.value = new Set();
     drives.value = partMechanisms.map(drawnDrive);
   }
@@ -174,20 +193,20 @@ function OnView({
           layout="h-full flex-1"
           shown={
             <>
-              <ViewSwitch viewport={viewport} />
+              {small.value ? <MoreMenu viewport={viewport} /> : <ViewSwitch viewport={viewport} />}
               <FloatingBodies />
             </>
           }
           tools={
             // A section cuts the part as drawn; on the bed there is none to place.
-            !printing.value && (
+            view.value === "model" && (!small.value || section.axis.value !== "") && (
               <div class="pointer-events-auto">
                 <ViewToolsPanel section={section} bounds={partBounds} viewport={viewportRef} />
               </div>
             )
           }
         />
-        <div class="flex flex-col items-end gap-2">
+        <div class="relative z-40 flex flex-col items-end gap-2">
           {target && onRequestDisplayMode && (
             <Glass variant="hud" layout="pointer-events-auto p-1">
               <IconButton icon={expanded ? "collapse" : "expand"} label={modeLabel} onClick={() => onRequestDisplayMode(target)} {...tip({ title: modeLabel })} />
@@ -201,36 +220,99 @@ function OnView({
   );
 }
 
-/** Model or Print, for a part that has pieces to print. */
+function show(name: View, viewport: Viewport) {
+  if (name === view.value) return;
+  const stood = printing.value;
+  playing.value = undefined;
+  if (name !== "model") section.axis.value = "";
+  if (name === "print") count("print_view");
+  view.value = name;
+  // The part is framed again only when what it stands on changes.
+  if (printing.value !== stood) viewport.lookAgain();
+}
+
+/** Model, and Print for a part that has pieces to print. */
 function ViewSwitch({ viewport }: { viewport: Viewport }) {
-  if (!layout.value) return null;
+  if (views.value.length < 2) return null;
   return (
     <Glass variant="hud" layout="pointer-events-auto p-1 text-tiny">
       <div class={SEGMENT_TROUGH} role="group" aria-label="Shown as">
-        {[false, true].map((print) => (
+        {views.value.map((name) => (
           <Toggle
-            key={String(print)}
+            key={name}
             size="segment"
-            pressed={printing.value === print}
-            onClick={() => {
-              if (print === printing.value) return;
-              playing.value = undefined;
-              printing.value = print;
-              if (print) {
-                section.axis.value = "";
-                count("print_view");
-              }
-              viewport.lookAgain();
-            }}
-            {...tip(print
-              ? { title: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red." }
-              : { title: "Model", text: "The part as it is used." })}
+            pressed={view.value === name}
+            onClick={() => show(name, viewport)}
+            {...tip({ title: VIEWS[name].label, text: VIEWS[name].text })}
           >
-            <span class="px-1">{print ? "Print" : "Model"}</span>
+            <span class="px-1">{VIEWS[name].label}</span>
           </Toggle>
         ))}
       </div>
     </Glass>
+  );
+}
+
+/** Everything a small card has no room to keep on the part. */
+function MoreMenu({ viewport }: { viewport: Viewport }) {
+  const open = useSignal(false);
+  const host = useRef<HTMLDivElement>(null);
+  useDismiss(host, (event) => {
+    if (!open.value) return;
+    // Esc closes the menu and leaves the marks, which the next one clears.
+    event.stopPropagation();
+    open.value = false;
+  });
+  const cutting = section.axis.value !== "";
+  const pick = (act: () => void) => () => {
+    open.value = false;
+    act();
+  };
+  return (
+    <>
+      {/* The press that closes the menu is not one on the part, which would pin a spot. */}
+      {open.value && <div class="pointer-events-auto fixed inset-0 z-30" />}
+      <div ref={host} class="pointer-events-auto relative z-40">
+        <Glass variant="hud" layout="p-1">
+          <IconButton icon="more" label="More" pressed={open.value} aria-haspopup="menu" aria-expanded={open.value} onClick={() => (open.value = !open.value)} />
+        </Glass>
+        {open.value && (
+          <Glass variant="menu" layout="absolute top-full left-0 mt-1.5 w-max p-1">
+            <div role="menu" aria-label="More">
+              {views.value.length > 1 && (
+                <>
+                  {views.value.map((name) => (
+                    <MenuRow key={name} role="menuitemradio" icon={VIEWS[name].icon} label={VIEWS[name].label} on={view.value === name} onClick={pick(() => show(name, viewport))} />
+                  ))}
+                  <hr class="mx-2 my-1 border-t border-line" />
+                </>
+              )}
+              {/* Where the chat passes no marks on, there is nobody to draw for. */}
+              {heard.value && <MenuRow role="menuitemcheckbox" icon="pencil" label="Draw on the part" on={drawing.value} onClick={pick(() => takePencil(!pencil.value))} />}
+              <MenuRow
+                role="menuitemcheckbox"
+                icon="section"
+                label="Section"
+                on={cutting}
+                onClick={pick(() => {
+                  show("model", viewport);
+                  cutAcross(cutting ? "" : "y", section, partBounds.peek(), viewport);
+                })}
+              />
+            </div>
+          </Glass>
+        )}
+      </div>
+    </>
+  );
+}
+
+function MenuRow({ icon, label, on, ...rest }: { icon: IconName; label: string; on: boolean; role: "menuitemradio" | "menuitemcheckbox"; onClick: () => void }) {
+  return (
+    <button type="button" aria-checked={on} class={`flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg pr-4 pl-2 text-left text-small hover:bg-accent-deep/35 ${on ? "text-accent" : "text-ink"}`} {...rest}>
+      <Icon name={icon} class="size-4 shrink-0" />
+      {label}
+    </button>
   );
 }
 
@@ -253,6 +335,8 @@ function FloatingBodies() {
 function Tools() {
   // Where the chat passes no marks on, there is nobody to draw for.
   if (!heard.value) return null;
+  // A small card keeps the pencil in its menu, and shows it only to be put down.
+  if (small.value && !drawing.value) return null;
   return (
     <Glass variant="hud" layout="pointer-events-auto flex flex-col gap-1 p-1">
       <IconButton

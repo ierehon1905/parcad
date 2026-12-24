@@ -514,6 +514,7 @@ const DRAWINGS = {
   // The same corners pushed back in: the view returned to the chat.
   collapse: <Line d="M19.8 9.6h-5.4V4.2M14.4 9.6l5.4-5.4M4.2 14.4h5.4v5.4M9.6 14.4l-5.4 5.4" />,
   plus: <Line d="M12 4.8v14.4M4.8 12h14.4" />,
+  more: <path d="M4 12a1.8 1.8 0 1 0 3.6 0A1.8 1.8 0 1 0 4 12ZM10.2 12a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0-3.6 0ZM16.4 12a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0-3.6 0Z" fill="currentColor" />,
   close: <Line d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4" />,
   // A body shown, and one put out of sight.
   eye: (

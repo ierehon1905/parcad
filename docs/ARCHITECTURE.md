@@ -1237,7 +1237,11 @@ The page is the window, in a smaller frame: the window's scene (`WORKBENCH`),
 its Model and Print switch, and its section control, which is one component for
 both (`ui/view-tools-panel.tsx`), so the two cannot drift. Bodies float on glass
 over the part where the frame is 40rem wide, as a CAD program's browser does,
-and sit in a row under it below that. The strips around the part wear the
+and sit in a row under it below that. A card of 26rem or less that the chat can
+expand is for looking: it shows a menu button and the full screen one, and the
+views, the pencil and the section wait in the menu (`MoreMenu` in
+`viewer/controls.tsx`) until one is taken. Expanded, or in a chat with no full
+screen, every control is out. The strips around the part wear the
 chat's own colours from `hostContext.styles` (`wearHostColours` in `main.ts`);
 the scene and the glass over it keep ours, or a light chat would put dark text
 on dark glass.

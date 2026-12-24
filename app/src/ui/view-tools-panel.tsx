@@ -23,6 +23,20 @@ export interface SectionSignals {
   keep: Signal<"below" | "above">;
 }
 
+/** Cut across `axis`, or put the section away with "". */
+export function cutAcross(axis: "" | "x" | "y" | "z", section: SectionSignals, bounds: Bounds | undefined, viewport: Viewport | undefined) {
+  if (axis !== "" && bounds) {
+    // A fresh axis starts in the middle of the part, where a section is most
+    // likely to cross something worth seeing — the same default the kernel
+    // picks when an agent names an axis and no position. Open it facing the
+    // camera: keeping the near half instead puts the cut on the far side of the
+    // material, which looks exactly like no section at all.
+    section.at.value = (bounds.min[axis] + bounds.max[axis]) / 2;
+    section.keep.value = viewport?.keepFacingCamera(axis) ?? "below";
+  }
+  section.axis.value = axis;
+}
+
 /**
  * The section's controls on their glass, for whichever viewport `viewport` holds,
  * with `children` as further rows of the same kind.
@@ -94,18 +108,7 @@ export function ViewToolsPanel({
           onPick={(value) => {
             const axis = value as "" | "x" | "y" | "z";
             if (axis === section.axis.value) return;
-            const bounds = partBounds.peek();
-            if (axis !== "" && bounds) {
-              // A fresh axis starts in the middle of the part, where a section
-              // is most likely to cross something worth seeing — the same
-              // default the kernel picks when an agent names an axis and no
-              // position. Open it facing the camera: keeping the near half
-              // instead puts the cut on the far side of the material, which
-              // looks exactly like no section at all.
-              section.at.value = (bounds.min[axis] + bounds.max[axis]) / 2;
-              section.keep.value = viewportRef.current?.keepFacingCamera(axis) ?? "below";
-            }
-            section.axis.value = axis;
+            cutAcross(axis, section, partBounds.peek(), viewportRef.current);
           }}
         />
       </div>

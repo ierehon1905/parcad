@@ -12,7 +12,7 @@ import type { RefObject } from "preact";
 
 export function useDismiss(
   inside: RefObject<HTMLElement>,
-  close: () => void,
+  close: (event: Event) => void,
   options: {
     /** A second thing that counts as inside — an open flyout is not in the bar. */
     or?: (target: Node) => boolean;
@@ -24,10 +24,10 @@ export function useDismiss(
   useEffect(() => {
     const down = (event: PointerEvent) => {
       const target = event.target as Node | null;
-      if (target && !inside.current?.contains(target) && !or?.(target)) close();
+      if (target && !inside.current?.contains(target) && !or?.(target)) close(event);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape") close(event);
     };
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("keydown", escape);
