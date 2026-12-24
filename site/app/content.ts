@@ -252,8 +252,18 @@ export type Media = Clip | { kind: "image"; src: string; alt: string; square?: b
 
 export type Feature = { id: string; title: string; body: string; hue: Hue; media: Media };
 
-/** A desk knob drawn in ParCAD, opened in ChatGPT: one live take, its waits cut. */
+/** One vase from the request to the print, out of the film; both vases were put to the print check. */
 export const HERO_CLIP: Clip = {
+  kind: "clip",
+  name: "vase-loop",
+  alt: "A vase beside its code answers short requests: it twists, grows taller, is checked for printing with the places that lean too far in red, is redrawn without them, and prints layer by layer.",
+};
+
+/** The whole film, with its music. */
+export const FILM = "https://youtu.be/nlEJSS6Bhkw";
+
+/** A desk knob drawn in ParCAD, opened in ChatGPT: one live take, its waits cut. */
+export const KNOB_CLIP: Clip = {
   kind: "clip",
   name: "chatgpt-knob",
   alt: "A desk knob with three keys, modelled in ParCAD, opened in 3D inside a ChatGPT conversation. The keys press one after another.",
@@ -513,7 +523,7 @@ export const GUIDES: Guide[] = [
     heading: "Design 3D-printable parts in ChatGPT",
     lead: "Ask for a part in plain words. It opens in 3D right in the chat, measured and checked for printing, and you download the file for your slicer.",
     actions: [{ label: "Add to ChatGPT", href: CHATGPT }],
-    clip: HERO_CLIP,
+    clip: KNOB_CLIP,
     caption: "A desk knob drawn in ParCAD, opened in ChatGPT. Its keys press.",
     stepsTitle: "Three steps, nothing to install on your computer",
     steps: [
