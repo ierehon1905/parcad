@@ -30,7 +30,7 @@ Or the desktop app, from
 |---|---|
 | macOS, Apple silicon | `ParCAD-aarch64-apple-darwin.zip` — unzip, drag to Applications |
 | Linux x86_64 | `.deb` or `.AppImage` (also on [AppImageHub](https://appimage.github.io/ParCAD/)) |
-| Windows x86_64 | `.msi` or `-setup.exe` (a winget package is waiting for review) |
+| Windows x86_64 | `.msi` or `-setup.exe` |
 
 Each platform's build measures the whole eval corpus with the worker it ships
 before it is uploaded. The Mac app is not notarised yet, so macOS refuses it the

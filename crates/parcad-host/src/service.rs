@@ -2244,7 +2244,7 @@ pub fn open_in_default_app(path: &str) -> Result<(), String> {
     {
         // `start` is a cmd builtin; the empty string is the window title it
         // would otherwise take the quoted path for.
-        return std::process::Command::new("cmd")
+        return parcad_child::unseen("cmd")
             .args(["/C", "start", ""])
             .arg(file)
             .spawn()

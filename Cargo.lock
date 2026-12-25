@@ -3150,6 +3150,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "parcad-child"
+version = "0.0.0"
+
+[[package]]
 name = "parcad-cli"
 version = "0.0.0"
 dependencies = [
@@ -3225,6 +3229,7 @@ dependencies = [
  "http",
  "http-body-util",
  "jpeg-encoder",
+ "parcad-child",
  "parcad-core",
  "parcad-evaluation",
  "parcad-font",
@@ -3253,6 +3258,7 @@ dependencies = [
  "glam 0.23.0",
  "libc",
  "opencascade",
+ "parcad-child",
  "parcad-core",
  "serde",
  "serde_json",
@@ -3265,6 +3271,7 @@ dependencies = [
  "bytemuck",
  "glam 0.30.10",
  "libloading 0.8.9",
+ "parcad-child",
  "png 0.18.1",
  "pollster",
  "serde",

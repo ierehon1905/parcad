@@ -27,6 +27,7 @@ path = "src/bin/parcad-photo-gpu.rs"
 required-features = ["gpu-renderer"]
 
 [dependencies]
+parcad-child = { path = "../parcad-child" }
 serde.workspace = true
 serde_json.workspace = true
 glam.workspace = true
