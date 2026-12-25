@@ -1,7 +1,6 @@
 /**
  * A `mechanism` beside the bodies: validated where it is written, every law
- * sampled into knots before the graph leaves the script. The contract with
- * the Rust side is docs in the side-session notes, mechanism-contract.md.
+ * sampled into knots before the graph leaves the script.
  */
 import { describe, expect, test } from "bun:test";
 import { box, build } from "./dsl";
@@ -83,5 +82,58 @@ describe("a mechanism in the returned object", () => {
     expect(() => part(lever2, [{ pushes: ["lever", "slider"] }])).toThrow("check 1: a pushes check says how far the two may open apart or overlap");
     expect(() => part(lever2, [{ moves: "every", atLeast: 0.3 }])).toThrow('check 1: moves is "all" or a list of the bodies to watch');
     expect(() => part(lever2, [{ push: ["lever", "slider"], within: 0.1 }])).toThrow('check 1 has no key "push" (write pushes instead)');
+  });
+});
+
+describe("a mechanism of several named movements", () => {
+  const swing = { lever: { turns: { about: "y", at: PIN, degrees: [0, -18] } } };
+  const shove = { drive: [0, 5], slider: { slides: { along: "x", mm: [0, 5] } } };
+  const refusal = (mechanism: unknown, checks?: unknown) => {
+    try {
+      part(mechanism, checks);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    throw new Error("it was read");
+  };
+
+  test("is one entry a movement, each on its own drive", () => {
+    const doc = part({ "swing back": swing, shove }, [{ moves: "all", atLeast: 0.3 }]);
+    expect(doc.mechanism).toBeUndefined();
+    expect(doc.movements).toEqual([
+      { name: "swing back", drive: [0, 1], joints: [{ body: "lever", turns: { about: "y", at: PIN }, knots: [[0, 0], [1, -18]] }] },
+      { name: "shove", drive: [0, 5], joints: [{ body: "slider", slides: { along: "x" }, knots: [[0, 0], [5, 5]] }] },
+    ]);
+    expect(doc.requires?.map((r) => r.feature)).toEqual(expect.arrayContaining(["mechanism", "named-movements"]));
+  });
+
+  test("a movement may be named as a body it moves, and one drive keeps no name", () => {
+    expect(part({ lever: swing }).movements!.map((m) => m.name)).toEqual(["lever"]);
+    const flat = part(swing);
+    expect(flat.movements).toBeUndefined();
+    expect(flat.mechanism).not.toHaveProperty("name");
+    expect(flat.requires?.map((r) => r.feature)).not.toContain("named-movements");
+  });
+
+  test("joints and movements are not mixed, and the fix is named", () => {
+    expect(refusal({ swing, slider: { slides: { along: "x", mm: [0, 5] } } })).toBe(
+      'mechanism names movements ("swing") and moves "slider" beside them; put every joint in a movement, { "swing": { slider: {...} } }, or name none',
+    );
+    expect(refusal({ drive: [0, 2], swing })).toBe(
+      'mechanism.drive stands beside named movements, and each of them has a drive of its own; write it inside: { "swing": { drive: [0,2], ... } }',
+    );
+  });
+
+  test("a body moves in one movement", () => {
+    expect(refusal({ swing, "swing on": { ...swing, ...shove } })).toMatch(/^"lever" moves in both "swing" and "swing on"; a body moves in one movement/);
+  });
+
+  test("a mistake inside a movement is found where it is written", () => {
+    expect(refusal({ "swing back": { leaver: swing.lever } })).toMatch(/^mechanism\["swing back"\] names a body "leaver" the returned object does not have/);
+    expect(refusal({ swing, shove: { slider: { slides: { along: "x", mm: [3, 3] } } } })).toMatch(/^mechanism\.shove\.slider never moves/);
+    expect(refusal({ swing, shove: { ...shove, drive: [5, 0] } })).toMatch(/^mechanism\.shove\.drive is the drive's range/);
+    expect(refusal({ shove: { slider: { ...shove.slider, on: "lift" } } })).toMatch(/^mechanism\.shove\.slider\.on names the body that carries this one/);
+    // One body's joint misspelled is still a joint, not a movement of a body called "turn".
+    expect(refusal({ lever: { turn: swing.lever.turns } })).toMatch(/^mechanism\.lever .*turns/);
   });
 });

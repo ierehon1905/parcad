@@ -34,6 +34,7 @@ pub(crate) fn snapshot(between: Vec<BodyFit>) -> EvaluationSnapshot {
         named_bodies: Vec::<BodyReport>::new(),
         between_bodies: between,
         mechanism: None,
+        movements: Vec::new(),
         stands_on: Some(StandsOn { z_mm: 0.0, area_mm2: 1600.0, patches: 1, footprint_fraction: 1.0, tolerance_mm: 0.01 }),
         prints_on: Vec::new(),
         print_layout: None,
@@ -381,8 +382,9 @@ fn a_mechanism_check_is_judged_on_its_worst_pair_at_its_drive_value() {
         closest_mm: [[1.0, 2.0, 3.0], [1.0, 2.0, 3.5]],
     };
     let mut asked = Vec::new();
-    let mut moving = |_: &[MotionSpec], spec: Option<&MechanismSpec>| {
-        asked = spec.expect("the part declares a mechanism").checks.clone();
+    let mut moving = |_: &[MotionSpec], specs: &[MechanismSpec]| {
+        let [spec] = specs else { panic!("the part declares one mechanism") };
+        asked = spec.checks.clone();
         let mechanism = vec![
             MechanismMeasure { least: Some(pair("box", "lever", 0.5214, 1.0)), certified_above_mm: Some(0.48), measurements: 812, ..Default::default() },
             MechanismMeasure { widest_gap: Some(pair("lever", "pusher", 0.4, 0.62)), measurements: 40, ..Default::default() },
@@ -455,6 +457,59 @@ fn a_mechanism_check_is_judged_on_its_worst_pair_at_its_drive_value() {
         text,
         "{\"drive\":[0.0,1.0],\"joints\":[{\"body\":\"lever\",\"kind\":\"turn\",\"axis\":[0.0,1.0,0.0],\"at\":[-30.0,0.0,42.0],\"knots\":[[0.0,0.0],[1.0,-18.0]]},\
          {\"body\":\"pusher\",\"kind\":\"slide\",\"axis\":[1.0,0.0,0.0],\"knots\":[[0.0,0.0],[1.0,12.0]]}]}"
+    );
+}
+
+/// One check over several movements: each measured by itself and reported by
+/// its name, and one failure, the worst, with the others counted. A movement
+/// that moves none of a check's bodies is not asked about.
+#[test]
+fn a_check_over_several_movements_reports_each_and_fails_once() {
+    use parcad_occt::protocol::{PairClearance, PairInterference};
+    let names = ["base", "key0", "puck0", "key1", "puck1", "key2", "puck2"];
+    let mut nodes: Vec<serde_json::Value> = (0..names.len()).map(|_| serde_json::json!({ "op": "cuboid", "size": { "x": 5, "y": 5, "z": 5 } })).collect();
+    nodes.push(serde_json::json!({ "op": "bodies", "bodies": names.iter().enumerate().map(|(i, name)| serde_json::json!({ "name": name, "child": i })).collect::<Vec<_>>() }));
+    let press = |name: &str, i: usize| {
+        serde_json::json!({ "name": name, "drive": [0, 4], "joints": [
+            { "body": format!("puck{i}"), "slides": { "along": "-z" }, "knots": [[0, 0], [4, 4]] },
+            { "body": format!("key{i}"), "turns": { "about": "x", "at": [0, 0, 0] }, "knots": [[0, 0], [4, 8.8]] }
+        ] })
+    };
+    let doc = parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": names.len(), "nodes": nodes,
+        "movements": [press("left key", 0), press("middle key", 1), press("right key", 2)],
+        "checks": [
+            { "moves": "all", "atLeast": 0.3 },
+            { "pushes": ["key1", "puck1"], "within": 0.2 }
+        ] }))
+    .unwrap();
+    let near = |a: &str, b: &str, clearance_mm: f64| MechanismMeasure {
+        least: Some(PairClearance { a: a.into(), b: b.into(), clearance_mm, at_drive: 2.0, closest_mm: [[0.0; 3]; 2] }),
+        certified_above_mm: (clearance_mm > 0.3).then_some(0.3),
+        measurements: 10,
+        ..Default::default()
+    };
+    let mut asked = Vec::new();
+    let mut moving = |_: &[MotionSpec], specs: &[MechanismSpec]| {
+        asked = specs.iter().map(|spec| (spec.linkage.name.clone().unwrap(), spec.checks.len())).collect();
+        let bite = PairInterference { a: "key0".into(), b: "puck0".into(), depth_mm: 0.04, at_drive: 4.0, deepest_mm: [0.0; 3] };
+        let mechanism = vec![
+            MechanismMeasure { deepest: Some(bite), measurements: 5, ..Default::default() },
+            near("base", "key1", 0.5),
+            MechanismMeasure { certified_gap_below_mm: Some(0.1), certified_depth_below_mm: Some(0.0), measurements: 7, ..Default::default() },
+            near("base", "key2", 0.1),
+        ];
+        Ok(Moved::Measured { motions: Vec::new(), mechanism })
+    };
+    let report = judge(&doc, &snapshot(Vec::new()), Measures { wall: &mut no_wall, holes: &mut || panic!("no holes check here"), moving: &mut moving })
+        .and_then(Judged::done)
+        .unwrap();
+    assert_eq!(asked, [("left key".to_owned(), 1), ("middle key".to_owned(), 2), ("right key".to_owned(), 1)]);
+    let told: Vec<(&str, &str, &str)> = report.mechanism.iter().map(|m| (m.kind, m.movement.as_deref().unwrap(), m.verdict)).collect();
+    assert_eq!(told, [("moves", "left key", "failed"), ("moves", "middle key", "passed"), ("moves", "right key", "failed"), ("pushes", "middle key", "passed")]);
+    assert_eq!((report.passed, report.failed.len()), (1, 1), "a check fails once, whatever it is read over");
+    assert_eq!(
+        report.failed[0].sentence(),
+        "moves all atLeast 0.3 measured key0 bites 0.04 mm into puck0 at drive 4 of \"left key\", and 1 more of the 3 movements fail"
     );
 }
 

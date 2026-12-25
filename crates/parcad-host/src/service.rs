@@ -707,7 +707,7 @@ pub fn probe(
         thickness: None,
         holes: false,
         motions: Vec::new(),
-        mechanism: None,
+        mechanism: Vec::new(),
         motions_within: None,
     };
     let answer = perceive(doc, &spec, budget)?;
@@ -1326,10 +1326,10 @@ fn judged_checks(
         let spec = parcad_occt::Perceive { holes: true, ..Default::default() };
         Ok(perceive(doc, &spec, budget)?.holes)
     };
-    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanism: Option<&parcad_occt::protocol::MechanismSpec>| {
+    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanisms: &[parcad_occt::protocol::MechanismSpec]| {
         let spec = parcad_occt::Perceive {
             motions: specs.to_vec(),
-            mechanism: mechanism.cloned(),
+            mechanism: mechanisms.to_vec(),
             motions_within: Some(time.within()),
             ..Default::default()
         };

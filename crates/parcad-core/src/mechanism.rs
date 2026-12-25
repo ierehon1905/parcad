@@ -10,6 +10,11 @@
 //! after its own joint: `pose(parent, t) × own(value(t))`. Only a tree: a
 //! cycle, an unknown body, a body named twice or a parent that is the body
 //! itself is refused by name. No mate solver, by design (docs/OP_ROADMAP.md).
+//!
+//! A part that moves in several ways names each — `mechanism: { "left key":
+//! { ... }, ring: { ... } }` — and the graph carries one [`Mechanism`] a
+//! movement, each on a drive of its own and measured with the rest of the
+//! part as drawn, which is why no body is in two of them.
 
 use crate::checks::Direction;
 use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
@@ -19,6 +24,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mechanism {
+    /// What the script calls this movement, when the part has several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The one input's range, `[from, to]`, which every joint's knots span.
     #[serde(default = "default_drive")]
     pub drive: [f64; 2],
@@ -80,6 +88,9 @@ pub enum JointKind {
 /// the sweep poses by, so the two cannot disagree.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Linkage {
+    /// The movement's name. The worker never reads it, so renaming one sweeps nothing again.
+    #[serde(skip)]
+    pub name: Option<String>,
     pub drive: [f64; 2],
     pub joints: Vec<LinkageJoint>,
 }
@@ -109,10 +120,46 @@ fn list(names: &[&str]) -> String {
     names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")
 }
 
+/// Whether the movements a part names can stand beside each other: each has
+/// a name of its own, and no body moves in two.
+pub fn validate_movements(movements: &[Mechanism]) -> Result<(), String> {
+    let mut names: Vec<&str> = Vec::new();
+    let mut moved: Vec<(&str, &str)> = Vec::new();
+    for (index, movement) in movements.iter().enumerate() {
+        let Some(name) = movement.name.as_deref().filter(|name| !name.trim().is_empty()) else {
+            return Err(format!("movement {} has no name; a part of several movements names each: {{ name: \"left key\", drive, joints }}", index + 1));
+        };
+        if names.contains(&name) {
+            return Err(format!("two movements are called \"{name}\"; name each for what it does"));
+        }
+        names.push(name);
+        for body in movement.bodies() {
+            if let Some((_, other)) = moved.iter().find(|(b, other)| *b == body && *other != name) {
+                return Err(format!(
+                    "\"{body}\" moves in both \"{other}\" and \"{name}\"; a body moves in one movement, since each is checked with the \
+                     rest of the part as drawn. Leave it out of one, or make the two one movement on one drive"
+                ));
+            }
+            moved.push((body, name));
+        }
+    }
+    Ok(())
+}
+
 impl Mechanism {
     /// Every body the mechanism names, in its order.
     pub fn bodies(&self) -> Vec<&str> {
         self.joints.iter().map(|j| j.body.as_str()).collect()
+    }
+
+    /// Where the script writes it: `mechanism`, `mechanism.lid`, `mechanism["left key"]`.
+    fn written_at(&self) -> String {
+        let is_word = |name: &str| name.chars().all(|c| c.is_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_numeric());
+        match self.name.as_deref() {
+            None => "mechanism".to_owned(),
+            Some(name) if is_word(name) => format!("mechanism.{name}"),
+            Some(name) => format!("mechanism[\"{name}\"]"),
+        }
     }
 
     /// Whether the mechanism reads as written and names bodies the part
@@ -125,21 +172,23 @@ impl Mechanism {
                  bodies — return {{ box, lever, mechanism }} — and name the ones that move: {form}"
             ));
         }
+        let here = self.written_at();
+        let mover = self.name.as_ref().map_or("the mechanism".to_owned(), |name| format!("\"{name}\""));
         let [from, to] = self.drive;
         if !from.is_finite() || !to.is_finite() || !(from < to) {
             return Err(format!(
-                "mechanism.drive is the drive's range, low to high, such as [0, 1] or [0, 28], not [{from}, {to}]"
+                "{here}.drive is the drive's range, low to high, such as [0, 1] or [0, 28], not [{from}, {to}]"
             ));
         }
         if self.joints.is_empty() {
-            return Err(format!("mechanism moves no body; name each one that moves and how: {form}"));
+            return Err(format!("{here} moves no body; name each one that moves and how: {form}"));
         }
         let mut seen: Vec<&str> = Vec::new();
         for joint in &self.joints {
-            let at = format!("mechanism.{}", joint.body);
+            let at = format!("{here}.{}", joint.body);
             if !bodies.contains(&joint.body.as_str()) {
                 return Err(format!(
-                    "mechanism names a body \"{}\" the part does not return; its bodies are {}",
+                    "{here} names a body \"{}\" the part does not return; its bodies are {}",
                     joint.body,
                     list(bodies)
                 ));
@@ -154,25 +203,25 @@ impl Mechanism {
             let Some(parent) = &joint.on else { continue };
             if !seen.contains(&parent.as_str()) {
                 return Err(format!(
-                    "mechanism.{} rides on \"{parent}\", which the mechanism does not move; give \"{parent}\" a joint, or drop on",
+                    "{here}.{} rides on \"{parent}\", which {mover} does not move; give \"{parent}\" a joint, or drop on",
                     joint.body
                 ));
             }
             // Up the tree from this joint; meeting it again is a cycle.
             let mut path = vec![joint.body.as_str()];
-            let mut here = parent.as_str();
+            let mut carrier = parent.as_str();
             loop {
-                if path.contains(&here) {
-                    path.push(here);
+                if path.contains(&carrier) {
+                    path.push(carrier);
                     return Err(format!(
-                        "mechanism.{} rides on {}: a mechanism is a tree, so one of them is the carrier and does not ride on the other",
+                        "{here}.{} rides on {}: a mechanism is a tree, so one of them is the carrier and does not ride on the other",
                         joint.body,
                         path[1..].iter().map(|b| format!("\"{b}\"")).collect::<Vec<_>>().join(", which rides on ")
                     ));
                 }
-                path.push(here);
-                match self.joints.iter().find(|j| j.body == here).and_then(|j| j.on.as_deref()) {
-                    Some(next) => here = next,
+                path.push(carrier);
+                match self.joints.iter().find(|j| j.body == carrier).and_then(|j| j.on.as_deref()) {
+                    Some(next) => carrier = next,
                     None => break,
                 }
             }
@@ -195,7 +244,7 @@ impl Mechanism {
                 Ok(LinkageJoint { body: joint.body.clone(), parent: joint.on.clone(), kind, axis, at, knots: joint.knots.clone() })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Linkage { drive: self.drive, joints })
+        Ok(Linkage { name: self.name.clone(), drive: self.drive, joints })
     }
 }
 
@@ -583,6 +632,31 @@ mod tests {
         assert_eq!(linkage.single_joint_between("lever", "box"), Some((0, true)));
         assert_eq!(linkage.single_joint_between("box", "glasses"), Some((2, false)));
         assert_eq!(linkage.single_joint_between("lever", "pusher"), None);
+    }
+
+    /// Named movements stand beside each other when each has a name and no
+    /// body is in two; what is wrong inside one is said where it is written.
+    #[test]
+    fn movements_are_named_and_share_no_body() {
+        let key = |name: serde_json::Value, body: &str| {
+            read(serde_json::json!({ "name": name, "joints": [{ "body": body, "slides": { "along": "z" }, "knots": [[0, 0], [1, -4]] }] }))
+        };
+        let left = key(serde_json::json!("left key"), "pusher");
+        let right = key(serde_json::json!("right"), "lift");
+        validate_movements(&[left.clone(), right.clone()]).unwrap();
+        assert_eq!(left.resolve().unwrap().name.as_deref(), Some("left key"));
+        let wire = serde_json::to_string(&left.resolve().unwrap()).unwrap();
+        assert!(!wire.contains("left key"), "the worker keys a sweep by the linkage, and a new name moves nothing: {wire}");
+
+        let err = |movements: &[Mechanism]| validate_movements(movements).unwrap_err();
+        assert!(err(&[key(serde_json::Value::Null, "lift")]).contains("movement 1 has no name"));
+        assert!(err(&[left.clone(), key(serde_json::json!("left key"), "lift")]).contains("two movements are called \"left key\""));
+        let shared = err(&[left, key(serde_json::json!("right"), "pusher")]);
+        assert!(shared.contains("\"pusher\" moves in both \"left key\" and \"right\""), "{shared}");
+        let nowhere = key(serde_json::json!("left key"), "puck").validate(&BODIES).unwrap_err();
+        assert!(nowhere.starts_with("mechanism[\"left key\"] names a body \"puck\""), "{nowhere}");
+        let still = read(serde_json::json!({ "name": "right", "joints": [{ "body": "lift", "slides": { "along": "z" }, "knots": [[0, 1], [1, 1]] }] }));
+        assert!(still.validate(&BODIES).unwrap_err().starts_with("mechanism.right.lift.slides.mm is 1 mm at every knot"));
     }
 
     #[test]

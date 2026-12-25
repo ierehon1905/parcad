@@ -29,6 +29,8 @@ export interface Doc {
   checks?: Check[];
   /** Bodies that move together on one drive, every law sampled into knots; see {@link Mechanism}. */
   mechanism?: GraphMechanism;
+  /** The same, several of them, each by its name and on a drive of its own; see {@link Movement}. */
+  movements?: GraphMechanism[];
   /** What the part is for, judged on every build; see {@link brief}. */
   brief?: Brief;
   /** The frames the bodies name, where each body is returned, for the kernel to measure; see {@link Shape.anchor}. */
@@ -409,16 +411,16 @@ export function build(
     });
   }
   const judged = checks && judgedInOneBuild(checks, names);
-  const mechanism = root instanceof Group ? undefined : mechanismOf(root, names);
+  const moving = root instanceof Group ? {} : mechanismOf(root, names);
   const overMechanism = (checks ?? []).findIndex((check) => check.moves !== undefined || check.pushes !== undefined);
-  if (overMechanism >= 0 && mechanism === undefined) {
+  if (overMechanism >= 0 && !moving.mechanism && !moving.movements) {
     throw new Error(
       `check ${overMechanism + 1} holds over a mechanism and the part has none; say how the bodies move beside them: ` +
         'mechanism: { lever: { turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] } } } (read_docs dsl, Mechanism)',
     );
   }
   const anchors = bodies.flatMap((body, index) => Shape.graphAnchors(entries[index].value as Shape, body.name));
-  return stamped({ units: "mm", root: rootId, nodes, ...(judged && { checks: judged }), ...(mechanism && { mechanism }), ...(anchors.length && { anchors }) });
+  return stamped({ units: "mm", root: rootId, nodes, ...(judged && { checks: judged }), ...moving, ...(anchors.length && { anchors }) });
 }
 
 /** The `checks` list of a returned object, validated, or `undefined` when there is none. */

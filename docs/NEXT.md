@@ -508,11 +508,13 @@ described where it lives:
    bench showed. **Mechanisms — done 2026-11-06:** `mechanism: {...}` beside
    the bodies drives several on one input (a joint and a law per body, `on`
    to ride another), and `moves` and `pushes` checks are certified over the
-   coupled travel (`checks.mechanism`); the chat viewer plays the whole
-   mechanism on one slider. `eval/field/does-the-lever-keep-pushing` went from 0/8 SOUND to 6/8
+   coupled travel (`checks.mechanism`); the window and the chat viewer play
+   the whole mechanism on one slider. **Named movements — done 2026-12-25:**
+   `mechanism: { "left key": {...}, ring: {...} }`, a drive, a slider and a
+   sweep each (docs/ARCHITECTURE.md, "Movements"). `eval/field/does-the-lever-keep-pushing` went from 0/8 SOUND to 6/8
    on Haiku 5.5 (its `why` has the rest). Left: gears (a range is a ratio, so
    a pair can be driven, but no case measures a mesh yet), a screw (turn and
-   slide at once), the window's scrub.
+   slide at once), pressing or turning the moving body on the part itself.
 3. **The G2 blend** behind `.smooth()` / `.squircle()` — built 2026-10-14,
    below under the planter saucer; what is left is the three-edge corner.
 

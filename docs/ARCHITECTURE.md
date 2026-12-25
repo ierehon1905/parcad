@@ -727,6 +727,34 @@ warm on the smallest part. The tag extents and face report added to every
 reply are, at 14 ms on the bracket and 123 ms on the plate stand, and both
 are computed once per body rather than once per tag.
 
+### Movements
+
+A part moves on one drive (`mechanism: { lever, slider }`) or in several named
+ways (`mechanism: { "left key": { key0, keel0, puck0 }, ring: {...} }`), and
+the graph says which: `Doc::mechanism` or `Doc::movements`, read together
+through `Doc::linkages`. The name is data in a list rather than a second level
+inside `mechanism` so that a host from before it refuses the graph by its
+`named-movements` stamp and an older viewer, handed a snapshot, finds no
+`mechanism` and draws no slider.
+
+**A movement is measured with everything outside it as drawn.** A `moves` check
+is read over each movement that moves one of its bodies, a report each with the
+movement's name, and fails once, at the worst. That is what a slider shows, and
+the product of every drive with every other is not a sweep that finishes. It is
+also why no body is in two movements (its pose would be the sum of two drives
+and neither sweep's) and why a `pushes` pair split across two is refused: one
+body pushes another on one drive. The kernel is asked per movement, and
+`Linkage::name` never reaches it, so an edit to one key sweeps nothing of the
+others and a new name sweeps nothing at all.
+
+**One set of rules says how they play**, in the window and in a chat:
+`Movements` in `app/src/movements.ts` (what a rebuild keeps, what stopping
+does) under `ui/movement-rows.tsx`, a row beneath the part and never over it.
+Up to two movements get a row each; more share one row and a switch, because
+twelve sliders under a chat's part left it half the height. In the window
+`app/src/standing.ts` poses the bodies, there since the Print view stands the
+same bodies on the bed.
+
 ### Built side by side
 
 A part's bodies are built on threads of their own, and so are the heavy shapes

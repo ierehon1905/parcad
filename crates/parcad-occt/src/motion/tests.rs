@@ -179,7 +179,7 @@ fn measured(doc: &parcad_core::graph::Doc) -> Vec<MechanismMeasure> {
             },
         })
         .collect();
-    measure_mechanism(&part, &MechanismSpec { linkage, checks }).unwrap()
+    measure_mechanisms(&part, &[MechanismSpec { linkage, checks }]).unwrap()
 }
 
 /// The lever and the stop, 0.52 mm apart at the end of the swing: a
@@ -413,12 +413,12 @@ fn a_long_turn_swept_in_spans_finds_what_one_sweep_finds() {
             motion: Motion::Turn { axis: [0.0, 0.0, 1.0], at: [-30.0, 0.0, 0.0], degrees: [0.0, -90.0] },
             ..lever_turn(&[against])
         };
-        let in_spans = pairs(&part, std::slice::from_ref(&spec), None);
+        let in_spans = pairs(&part, std::slice::from_ref(&spec), &[]);
         assert_eq!(in_spans.len(), 2, "60 mm from the axis through 90° is 94 mm, two spans of at most 60");
         let whole = [Pair { span: Span::WHOLE, ..in_spans[0] }];
         let fold_of = |units: &[Pair]| {
             let swept = sweep(&part, units, vec![None; units.len()], &vec![None; units.len()], None, &mut HashMap::new());
-            match fold(std::slice::from_ref(&spec), None, units, swept).unwrap() {
+            match fold(std::slice::from_ref(&spec), &[], units, swept).unwrap() {
                 Folded::Measured(mut motions, _) => motions.remove(0),
                 Folded::Waiting { .. } => unreachable!(),
             }
@@ -464,7 +464,7 @@ fn a_one_joint_mechanism_measures_what_a_turns_check_does() {
         linkage: doc.mechanism.as_ref().unwrap().resolve().unwrap(),
         checks: vec![MechanismCheck::Moves { pairs: vec![["lever".into(), "stop".into()]], at_least_mm: 0.3 }],
     };
-    let as_mechanism = &measure_mechanism(&part, &spec).unwrap()[0];
+    let as_mechanism = &measure_mechanisms(&part, std::slice::from_ref(&spec)).unwrap()[0];
     let (one, both) = (single.least.as_ref().unwrap(), as_mechanism.least.as_ref().unwrap());
     assert!((one.clearance_mm - both.clearance_mm).abs() < 1e-9, "{} vs {}", one.clearance_mm, both.clearance_mm);
     assert!((one.at / SWING - both.at_drive).abs() < 1e-9);

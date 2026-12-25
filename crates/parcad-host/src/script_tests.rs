@@ -82,6 +82,13 @@ fn every_graph_feature_is_stamped_and_read() {
              checks: [{ moves: \"all\", atLeast: 0.3 }] };"
                 .to_owned(),
         ),
+        (
+            "named-movements",
+            "return { base: box(40, 40, 5), left: box(6, 6, 6).at(-10, 0, 8), right: box(6, 6, 6).at(10, 0, 8), \
+             mechanism: { \"left key\": { left: { slides: { along: \"-z\", mm: [0, 2] } } }, right: { right: { slides: { along: \"-z\", mm: [0, 2] } } } }, \
+             checks: [{ moves: \"all\", atLeast: 0.3 }] };"
+                .to_owned(),
+        ),
         ("shell-corners", "return box(10, 10, 10).shell(1, { corners: \"sharp\" });".to_owned()),
         ("inset-past-axis", "return revolve([[0, 0], [10, 0], [10, 20], [0, 20]], { wall: 1 });".to_owned()),
         (

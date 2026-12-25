@@ -17,6 +17,7 @@
 import { isolateHistory } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { batch } from "@preact/signals";
 import * as arriving from "./arriving";
 import * as backend from "./backend";
 import { boundsOf, geometryOf } from "./drawable";
@@ -546,8 +547,11 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
     [S.hiddenBodies.value, S.view.value] = [hiddenIn(S.openPath.value), S.printView.peek() ? "model" : S.view.peek()];
     focusBodies([]);
   }
-  S.drawnPath.value = S.openPath.value;
-  S.snapshot.value = snapshot;
+  // Together: between the two, the last part's numbers would stand under this one's name.
+  batch(() => {
+    S.drawnPath.value = S.openPath.value;
+    S.snapshot.value = snapshot;
+  });
   const edges = result.edges;
   S.visibleEdges.value = edges;
   S.visibleVertices.value = verticesFromEdges(edges);

@@ -61,6 +61,7 @@ export {
   type TurnCheck,
   type SlideCheck,
   type Mechanism,
+  type Movement,
   type Joint,
   type Law,
   type GraphMechanism,

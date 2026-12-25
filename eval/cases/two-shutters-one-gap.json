@@ -1,0 +1,23 @@
+{
+  "name": "two-shutters-one-gap",
+  "script": "eval/scripts/two-shutters-one-gap.js",
+  "why": "A mechanism of two named movements: each is swept by itself with the rest of the part as drawn. Two shutters 10 mm apart slide 8 mm toward each other, so either one leaves 2 mm and the first check holds at 1.9; a sweep that moved both at once would find them 6 mm into each other and fail it. The second check asks for 2.5 and fails once for the two movements it is read over: the failure names the first, its drive in that movement's own range (0 to 8, where the other runs 0 to 1), and counts the other.",
+  "brep": {
+    "bodies": 4,
+    "requires": [
+      "part-checks",
+      "mechanism",
+      "named-movements"
+    ],
+    "checks": {
+      "passed": 1,
+      "failed": [
+        {
+          "check": "moves right atLeast 2.5",
+          "measured_mm": 2.0,
+          "mismatch": "left and right come within 2 mm at drive 8 of \"left shutter\", under 2.5"
+        }
+      ]
+    }
+  }
+}

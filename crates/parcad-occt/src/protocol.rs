@@ -301,9 +301,10 @@ pub struct Perceive {
     pub motions: Vec<MotionSpec>,
     /// Move every body of a mechanism along its drive at once and measure
     /// what its `moves` and `pushes` checks read, pair by pair over the
-    /// whole drive.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mechanism: Option<MechanismSpec>,
+    /// whole drive: one entry per named movement, the rest of the part as
+    /// drawn in each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mechanism: Vec<MechanismSpec>,
     /// How long the motions' pairs may take; absent, until every one is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motions_within: Option<MotionsWithin>,

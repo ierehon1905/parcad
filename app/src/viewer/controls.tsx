@@ -14,13 +14,14 @@ import { useRef } from "preact/hooks";
 
 import { treeOf, type Grouped, type GroupNode, type TreeRow } from "../body-tree";
 import { holdTouches } from "../hold-touches";
-import { bodyPoses, drawnDrive, valueAt, type Mechanism, type Move } from "../motion";
+import type { Mechanism } from "../motion";
+import { Movements } from "../movements";
 import { Icon, type IconName } from "../ui/icons";
-import { Slider } from "../ui/components/Slider";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
 import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { ViewBar } from "../ui/components/ViewBar";
+import { MovementRows } from "../ui/movement-rows";
 import { TooltipLayer, tip } from "../ui/tooltip";
 import { useDismiss } from "../ui/use-dismiss";
 import { ViewToolsPanel, cutAcross, type SectionSignals } from "../ui/view-tools-panel";
@@ -36,9 +37,7 @@ export interface ShownBody extends Grouped {
 }
 
 const bodies = signal<ShownBody[]>([]);
-const mechanisms = signal<Mechanism[]>([]);
-/** Each mechanism's drive, 0 to 1. */
-const drives = signal<number[]>([]);
+const movements = new Movements(() => count("motion_played"));
 const hidden = signal<ReadonlySet<string>>(new Set());
 /** The window's section, kept here: the viewer has no window state. */
 const section: SectionSignals = { axis: signal<"" | "x" | "y" | "z">(""), at: signal(0), keep: signal<"below" | "above">("below") };
@@ -58,8 +57,6 @@ const views = computed(() => {
   const offered: Record<View, boolean> = { model: true, print: layout.value !== undefined };
   return (Object.keys(VIEWS) as View[]).filter((name) => offered[name]);
 });
-/** The mechanism sweeping on its own, if one is. */
-const playing = signal<number | undefined>(undefined);
 /** Whether a part has arrived: a one-body part names no bodies and still gets its controls. */
 const partShown = signal(false);
 
@@ -75,9 +72,6 @@ NARROW.addEventListener("change", () => (narrow.value = NARROW.matches));
 const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
 /** A small card that can be expanded is for looking: the work is done where it expands to, so it shows two buttons and whatever tool is in use. */
 const small = computed(() => narrow.value && displayMode.value !== "fullscreen" && availableDisplayModes.value.includes("fullscreen"));
-
-/** One sweep across a mechanism's whole drive, in seconds. */
-const SWEEP_S = 2.2;
 
 /** Draw the controls: the ones that sit on the view, and the panel under it. */
 export function mountControls(
@@ -102,8 +96,7 @@ export function mountControls(
     if (printing.value) return;
     // Showing or hiding a body stands every one as drawn again, just above.
     void hidden.value;
-    const poses = bodyPoses(mechanisms.value, drives.value);
-    for (const { moves } of mechanisms.value) for (const { body } of moves) viewport.setBodyPose(body, poses.get(body));
+    movements.pose(viewport);
   });
   const stage = onView.parentElement!;
   const onPart = (target: EventTarget | null) => target instanceof HTMLCanvasElement;
@@ -117,20 +110,17 @@ export function mountControls(
 /** A part to show: every body shown, every mechanism at its drawn pose; `again`, the same part after a save, keeps how it was being looked at. */
 export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout: PrintLayout | undefined, bounds: Bounds, again = false) {
   partBounds.value = bounds;
-  playing.value = undefined;
   layout.value = printLayout;
   bodies.value = partBodies;
-  mechanisms.value = partMechanisms;
+  movements.show(partMechanisms, again);
   if (again) {
     const names = new Set(partBodies.map((body) => body.name));
     hidden.value = new Set([...hidden.value].filter((name) => names.has(name)));
     if (!views.value.includes(view.value)) view.value = "model";
-    if (drives.value.length !== partMechanisms.length) drives.value = partMechanisms.map(drawnDrive);
   } else {
     section.axis.value = "";
     view.value = "model";
     hidden.value = new Set();
-    drives.value = partMechanisms.map(drawnDrive);
   }
   partShown.value = true;
 }
@@ -223,7 +213,7 @@ function OnView({
 function show(name: View, viewport: Viewport) {
   if (name === view.value) return;
   const stood = printing.value;
-  playing.value = undefined;
+  movements.stop();
   if (name !== "model") section.axis.value = "";
   if (name === "print") count("print_view");
   view.value = name;
@@ -390,13 +380,47 @@ function Panel() {
   // Bodies float over the part where there is room (`OnView`); here only in a narrow card.
   const many = bodies.value.length > 1 && !wide.value;
   // On the bed every printed piece shows, and nothing moves.
-  if (printing.value || (!many && mechanisms.value.length === 0)) return null;
+  if (printing.value || (!many && movements.all.value.length === 0)) return null;
+  const rows = treeOf(bodies.value);
   return (
     <div class="flex flex-col gap-1 border-t border-line bg-panel px-2 py-1.5">
-      {many && <BodyRows rows={treeOf(bodies.value)} layout="strip" />}
-      {mechanisms.value.map((mechanism, i) => (
-        <MotionRow key={i} mechanism={mechanism} index={i} />
-      ))}
+      {many && rows.length > MOST_CHIPS && <FoldedBodies rows={rows} />}
+      {many && rows.length <= MOST_CHIPS && (
+        // Its own scroll, where the page has a height to keep to: an unfolded group can hold any number of bodies.
+        <div class="overflow-y-auto group-data-[fill=true]/root:max-h-[30vh]">
+          <BodyRows rows={rows} layout="strip" />
+        </div>
+      )}
+      <MovementRows movements={movements} />
+    </div>
+  );
+}
+
+/** The most names shown under the part at once; past it they are behind their number, and the part keeps its room. */
+const MOST_CHIPS = 8;
+
+function FoldedBodies({ rows }: { rows: TreeRow<ShownBody>[] }) {
+  const open = useSignal(false);
+  const host = useRef<HTMLDivElement>(null);
+  useDismiss(host, (event) => {
+    if (!open.value) return;
+    event.stopPropagation();
+    open.value = false;
+  });
+  const all = bodies.value.length;
+  const shown = all - hidden.value.size;
+  return (
+    <div ref={host} class="relative">
+      <button type="button" aria-expanded={open.value} class={`${CHIP} ${CHIP_COLOURS.shown} h-8`} onClick={() => (open.value = !open.value)}>
+        <Icon name="eye" class="size-3.5 shrink-0" />
+        <span>{shown < all ? `${shown} of ${all} bodies` : `${all} bodies`}</span>
+        <Icon name="chevron" class="size-3.5 shrink-0 text-ink-dim" />
+      </button>
+      {open.value && (
+        <Glass variant="menu" layout="absolute inset-x-0 bottom-full mb-1.5 max-h-[50vh] overflow-auto p-1.5">
+          <BodyRows rows={rows} layout="strip" />
+        </Glass>
+      )}
     </div>
   );
 }
@@ -491,81 +515,4 @@ function BodyChip({ body, place }: { body: ShownBody; place: string }) {
       <span class="truncate">{body.name}</span>
     </button>
   );
-}
-
-function MotionRow({ mechanism, index }: { mechanism: Mechanism; index: number }) {
-  const [low, high] = mechanism.drive;
-  const drive = drives.value[index] ?? low;
-  const along = (d: number) => (d - low) / (high - low);
-  const { label } = mechanism;
-  // The slider reads in the first moving body's own unit: a lever's degrees, a drawer's mm.
-  const lead = mechanism.moves.find((move) => move.kind !== "rides") ?? mechanism.moves[0];
-  const value = format(lead, valueAt(lead, drive));
-  return (
-    <div class="flex items-center gap-2.5">
-      <Toggle
-        size="segment"
-        pressed={playing.value === index}
-        aria-label={playing.value === index ? `Stop ${label}` : `Move ${label}`}
-        onClick={() => play(index)}
-      >
-        <Icon name={playing.value === index ? "pause" : "play"} class="size-3.5" />
-      </Toggle>
-      {/* The value beside its name, where the eye goes after the label, not past the end of the track. */}
-      <span class="flex shrink-0 flex-col leading-tight">
-        <span class="max-w-20 truncate text-small text-ink-dim">{label}</span>
-        <span class="min-w-[6.5ch] font-mono text-small text-ink">{value}</span>
-      </span>
-      <Slider
-        at={along(drive)}
-        marks={mechanism.failsAt.map(along)}
-        label={label}
-        text={value}
-        onMove={(at) => {
-          playing.value = undefined;
-          setDrive(index, low + at * (high - low));
-        }}
-      />
-    </div>
-  );
-}
-
-function format(move: Move, value: number): string {
-  const text = move.kind === "turn" ? `${Math.round(value)}°` : `${value.toFixed(1)} mm`;
-  return text.replace("-", "−").replace(/^−(0(\.0)?)(°| mm)$/, "$1$3");
-}
-
-function setDrive(index: number, drive: number) {
-  const next = [...drives.value];
-  next[index] = drive;
-  drives.value = next;
-}
-
-/** Sweep a mechanism end to end and back until stopped, from wherever it is now. */
-function play(index: number) {
-  if (playing.value === index) {
-    playing.value = undefined;
-    return;
-  }
-  playing.value = index;
-  count("motion_played");
-  const [low, high] = mechanisms.value[index].drive;
-  let heading = drives.value[index] >= high ? -1 : 1;
-  let last = performance.now();
-  const step = (now: number) => {
-    if (playing.value !== index) return;
-    const seconds = (now - last) / 1000;
-    last = now;
-    let at = (drives.value[index] - low) / (high - low) + (heading * seconds) / SWEEP_S;
-    if (at >= 1) {
-      at = 1;
-      heading = -1;
-    } else if (at <= 0) {
-      at = 0;
-      heading = 1;
-    }
-    setDrive(index, low + at * (high - low));
-    requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
 }

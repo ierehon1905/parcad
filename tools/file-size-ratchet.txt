@@ -2,35 +2,34 @@
 # each entry may only shrink until it drops under the ceiling (650 code LOC
 # production / 900 code LOC test) and is removed. No new file may be added.
 # Run: tools/check-file-sizes.sh --update-ratchet
-  4218  crates/parcad-host/src/mcp.rs
-  3701  crates/parcad-host/src/service.rs
-  2601  crates/parcad-core/src/graph.rs
-  2298  crates/parcad-occt/src/serve.rs
-  2247  crates/parcad-occt/src/perceive.rs
+  4180  crates/parcad-host/src/mcp.rs
+  3696  crates/parcad-host/src/service.rs
+  2589  crates/parcad-core/src/graph.rs
+  2289  crates/parcad-occt/src/serve.rs
+  2125  crates/parcad-occt/src/perceive.rs
   2098  crates/parcad-core/src/section.rs
   1750  crates/parcad-occt/src/motion.rs
   1746  crates/parcad-evaluation/src/print.rs
-  1487  app/src/viewport.ts
-  1719  crates/parcad-eval/src/case.rs
-  1670  crates/parcad-host/src/http.rs
-  1583  crates/parcad-host/src/projects.rs
+  1665  crates/parcad-host/src/http.rs
+  1616  crates/parcad-eval/src/case.rs
+  1482  app/src/viewport.ts
+  1457  crates/parcad-evaluation/src/lib.rs
+  1433  crates/parcad-host/src/projects.rs
+  1413  crates/parcad-core/src/render.rs
   1355  crates/parcad-occt/src/protocol.rs
-  1479  crates/parcad-evaluation/src/lib.rs
-  1431  crates/parcad-core/src/render.rs
   1272  crates/parcad-host/src/limits.rs
-   777  crates/parcad-evaluation/src/checks.rs
   1204  crates/parcad-host/src/variants.rs
-  1181  crates/parcad-cli/src/main.rs
-  1158  crates/parcad-host/src/page.rs
-  1142  crates/parcad-core/src/checks.rs
-  1082  app/src/engine.ts
+  1155  crates/parcad-host/src/page.rs
+  1102  crates/parcad-cli/src/main.rs
+  1068  app/src/engine.ts
+  1050  crates/parcad-core/src/checks.rs
    998  crates/parcad-occt/src/surfaces.rs
    981  app/src/svg-regions.ts
    979  crates/parcad-occt/src/overhang.rs
    978  app/src/dsl.test.ts
-   961  crates/parcad-occt/src/host.rs
-   960  crates/parcad-host/src/reply_budget.rs
-   946  crates/parcad-host/src/tenant.rs
+   960  crates/parcad-occt/src/host.rs
+   938  crates/parcad-host/src/reply_budget.rs
+   914  crates/parcad-host/src/tenant.rs
    822  crates/parcad-occt/src/skinned.rs
    811  crates/parcad-host/src/script.rs
    782  crates/parcad-host/src/docs.rs
