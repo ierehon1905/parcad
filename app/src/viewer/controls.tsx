@@ -63,7 +63,7 @@ const playing = signal<number | undefined>(undefined);
 /** Whether a part has arrived: a one-body part names no bodies and still gets its controls. */
 const partShown = signal(false);
 
-const displayMode = signal<McpUiDisplayMode>("inline");
+export const displayMode = signal<McpUiDisplayMode>("inline");
 /** Room to float the bodies over the part, as Fusion floats its browser; below it they go under the part. */
 const WIDE = matchMedia("(min-width: 40rem)");
 const wide = signal(WIDE.matches);
@@ -72,7 +72,7 @@ WIDE.addEventListener("change", () => (wide.value = WIDE.matches));
 const NARROW = matchMedia("(max-width: 26rem)");
 const narrow = signal(NARROW.matches);
 NARROW.addEventListener("change", () => (narrow.value = NARROW.matches));
-const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
+export const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
 /** A small card that can be expanded is for looking: the work is done where it expands to, so it shows two buttons and whatever tool is in use. */
 const small = computed(() => narrow.value && displayMode.value !== "fullscreen" && availableDisplayModes.value.includes("fullscreen"));
 
@@ -135,6 +135,16 @@ export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], p
   partShown.value = true;
 }
 
+/** The part left for the list: what was over it goes with it, and the way back is all that is on the view until the next. */
+export function hidePart() {
+  playing.value = undefined;
+  partShown.value = false;
+}
+
+/** To the list of parts. A part the assistant opened offers it only expanded: in a card in the chat, the chat is where one goes back to. */
+export const wayBack = signal<{ fromList: boolean; go: () => void } | undefined>(undefined);
+const listOffered = computed(() => wayBack.value && (wayBack.value.fromList || displayMode.value === "fullscreen"));
+
 let containerHeightFixed = false;
 let framed: Viewport | undefined;
 /** Update the display-mode controls, and whether the page fills its frame, from the host's reported context. */
@@ -175,7 +185,8 @@ function OnView({
   viewport: Viewport;
   onRequestDisplayMode?: (mode: McpUiDisplayMode) => void;
 }) {
-  if (!partShown.value) return null;
+  // Over the "building" screen too, which has no way out of its own.
+  if (!partShown.value) return listOffered.value ? <><div class="absolute top-2 left-2 z-10"><BackToList /></div><TooltipLayer /></> : null;
   const expanded = displayMode.value !== "inline";
   const target: McpUiDisplayMode | undefined = expanded
     ? availableDisplayModes.value.includes("inline")
@@ -193,7 +204,10 @@ function OnView({
           layout="h-full flex-1"
           shown={
             <>
-              {small.value ? <MoreMenu viewport={viewport} /> : <ViewSwitch viewport={viewport} />}
+              <div class="flex items-start gap-2">
+                <BackToList />
+                {small.value ? <MoreMenu viewport={viewport} /> : <ViewSwitch viewport={viewport} />}
+              </div>
               <FloatingBodies />
             </>
           }
@@ -217,6 +231,15 @@ function OnView({
       </div>
       <TooltipLayer />
     </>
+  );
+}
+
+function BackToList() {
+  if (!listOffered.value) return null;
+  return (
+    <Glass variant="hud" layout="pointer-events-auto p-1">
+      <IconButton icon="parts" label="My parts" onClick={() => wayBack.value?.go()} {...tip({ title: "My parts" })} />
+    </Glass>
   );
 }
 

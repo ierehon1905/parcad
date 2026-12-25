@@ -43,6 +43,8 @@ dirs = "6"
 base64 = "0.22"
 # A thumbnail carries the script it was drawn from as a `tEXt` chunk.
 png = "0.18"
+# The same thumbnail as a chat page is sent it: a tenth of the bytes.
+jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 # open_project and set_script identify the script on screen by its digest
 # instead of echoing it; the tokens file holds a token's digest, never the token.
 sha2 = "0.10"

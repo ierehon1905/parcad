@@ -23,6 +23,10 @@ export type Tallied =
   | "pencil_taken"
   | "marks_cleared"
   | "marks_told"
+  | "parts_listed"
+  | "part_picked"
+  | "back_to_parts"
+  | "request_sent"
   | "theme_light"
   | "theme_dark";
 

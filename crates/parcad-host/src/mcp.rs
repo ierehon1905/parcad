@@ -117,7 +117,7 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
     schema
 }
 
-use crate::chat_viewer::{VIEWER_MIME, VIEWER_URI};
+use crate::chat_viewer::{VIEWER_MIME, VIEWER_URI, VIEWER_URI_BEFORE};
 use crate::viewer_pack::*;
 
 /// The tool surface, with each title written once.
@@ -190,7 +190,7 @@ pub const TOOL_DESCRIPTION_LIMIT_CHARS: usize = 4_000;
 pub const INPUT_SCHEMA_BUDGET_CHARS: usize = 4_000;
 pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_900;
 pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 57_000;
-pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 94_000;
+pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 95_000;
 
 /// An output schema less its descriptions and titles. No client shows an
 /// output schema to its model — Claude Code, Codex and opencode send the
@@ -257,6 +257,7 @@ fn reply_schema(tool: &str) -> std::sync::Arc<rmcp::model::JsonObject> {
         "export_part" => of::<Sourced<Exported>>(),
         "photograph_part" => of::<Sourced<Photographed>>(),
         "list_projects" => of::<ProjectList>(),
+        "my_parts" => of::<crate::parts_page::MyParts>(),
         "read_project" => of::<Project>(),
         "save_project" => of::<Saved>(),
         "get_session" | "restore_snapshot" => of::<session::Told>(),
@@ -1863,7 +1864,7 @@ impl Parcad {
     #[tool(
         name = "list_projects",
         annotations(title = "List projects", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "List the parts in parcad's project folder. This is the same folder the desktop app and the user see, so anything listed here can be opened in the app, and anything saved here shows up in it. Paths are slash-separated: a part inside a folder is listed as 'Mounts/bracket', and that whole string is the name every other project tool takes. Parts that ship with parcad are seeded into this folder and are ordinary projects."
+        description = "List the parts in the folder the user sees in the app. A name is a slash-separated path: a part inside a folder is 'Mounts/bracket', and every other project tool takes that whole string. Parts that ship with parcad are ordinary projects here."
     )]
     async fn list_projects(
         &self,
@@ -1884,6 +1885,34 @@ impl Parcad {
                 max_files: limits.storage_files,
             }),
         }))
+    }
+
+    /// The person's own start screen in a chat: every part they have, pictured.
+    #[tool(
+        name = "my_parts",
+        annotations(title = "My parts", read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        output_schema = reply_schema("my_parts"),
+        description = "Shows the user a page of their saved parts, pictured, to open in 3D. `shown_in_chat` is absent where the chat drew nothing; list_projects names every part."
+    )]
+    async fn my_parts(&self) -> Result<rmcp::model::CallToolResult, ErrorData> {
+        let draws = the_chat_draws_the_part();
+        let (reply, page) = blocking(move || crate::parts_page::my_parts(draws)).await?;
+        let reply = serde_json::to_value(reply).map_err(|e| ErrorData::internal_error(format!("serialising the list: {e}"), None))?;
+        Ok(rmcp::model::CallToolResult::structured(reply)
+            .with_meta(page.map(|page| rmcp::model::MetaObject(meta(serde_json::json!({ crate::parts_page::PARTS_META: page }))))))
+    }
+
+    /// The same list again, and the pictures the page asks for as they come into view.
+    #[tool(
+        name = "parts_page",
+        annotations(title = "Parts page", read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        description = "For parcad's My parts page only; for names, call list_projects."
+    )]
+    async fn parts_page(&self, Parameters(Args(request)): Parameters<Args<crate::parts_page::PageRequest>>) -> Result<rmcp::model::CallToolResult, ErrorData> {
+        let page = blocking(move || crate::parts_page::page(&request)).await?;
+        let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("For the page.")]);
+        result.structured_content = Some(page);
+        Ok(result)
     }
 
     /// One project's source.
@@ -2417,7 +2446,7 @@ impl ServerHandler for Parcad {
     ) -> Result<rmcp::model::ListResourcesResult, ErrorData> {
         let viewer = rmcp::model::Resource::new(VIEWER_URI, "viewer")
             .with_title("ParCAD part viewer")
-            .with_description("The part an open_project call opened, in 3D, for a chat client to show.")
+            .with_description("The part an open_project call opened, in 3D, or the user's parts from my_parts, for a chat client to show.")
             .with_mime_type(VIEWER_MIME);
         Ok(rmcp::model::ListResourcesResult::with_all_items(vec![viewer])
             .with_ttl_ms(TOOL_LIST_TTL_MS)
@@ -2429,7 +2458,7 @@ impl ServerHandler for Parcad {
         request: rmcp::model::ReadResourceRequestParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
-        if request.uri != VIEWER_URI {
+        if request.uri != VIEWER_URI && request.uri != VIEWER_URI_BEFORE {
             return Err(ErrorData::resource_not_found(
                 format!("no resource {}; the only one is {VIEWER_URI}", request.uri),
                 None,
@@ -2448,7 +2477,7 @@ impl ServerHandler for Parcad {
         let text = String::from_utf8(page.bytes)
             .map_err(|e| ErrorData::internal_error(format!("viewer.html is not UTF-8: {e}"), None))?;
         let contents = rmcp::model::ResourceContents::TextResourceContents {
-            uri: VIEWER_URI.to_owned(),
+            uri: request.uri,
             mime_type: Some(VIEWER_MIME.to_owned()),
             text,
             meta: Some(rmcp::model::MetaObject(meta(crate::chat_viewer::resource_meta()))),
@@ -3953,6 +3982,21 @@ mod tests {
         }
     }
 
+    /// What puts My parts in ChatGPT's sidebar and on Claude's Artifacts page: both open it with `{}`, and Claude only
+    /// where its model may call it too, so it is not kept to the page as the page's own calls are.
+    #[test]
+    fn my_parts_is_opened_by_the_person_and_its_page_reads_by_itself() {
+        let tools = Parcad::new().tool_router.list_all();
+        let tool = |name: &str| tools.iter().find(|tool| tool.name == name).unwrap();
+        let meta_of = |name: &str| crate::chat_viewer::tool_meta(name).unwrap();
+        assert_eq!(meta_of("my_parts")["openai/ui"]["entrypoints"][0]["type"], "global");
+        assert_eq!(meta_of("my_parts")["ui"]["resourceUri"], VIEWER_URI);
+        assert!(meta_of("my_parts")["ui"]["visibility"].is_null());
+        assert_eq!(meta_of("parts_page")["ui"]["visibility"], serde_json::json!(["app"]));
+        assert!(tool("my_parts").input_schema.get("required").is_none());
+        assert!(tool("my_parts").title.as_deref().or(tool("my_parts").annotations.as_ref().and_then(|a| a.title.as_deref())) == Some("My parts"));
+    }
+
     #[test]
     fn the_tool_list_carries_a_ttl_on_the_wire() {
         let listed = rmcp::model::ListToolsResult::with_all_items(Parcad::new().tool_router.list_all())
@@ -3961,7 +4005,7 @@ mod tests {
         let wire = serde_json::to_value(&listed).unwrap();
         assert_eq!(wire["ttlMs"], serde_json::json!(TOOL_LIST_TTL_MS));
         assert_eq!(wire["cacheScope"], serde_json::json!("public"));
-        assert_eq!(wire["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(wire["tools"].as_array().unwrap().len(), 24);
     }
 
     /// OpenCode logged "unknown format uint ignored" for every count on each

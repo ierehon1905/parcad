@@ -241,6 +241,8 @@ jobs:
           mkdir -p "$out"
           cp target/release/parcad target/release/parcad-occt-worker "$out/"
           cp -R "parcad-cli-${{ matrix.triple }}/examples" "parcad-cli-${{ matrix.triple }}/licenses" "$out/"
+          # An account lists these read-only and has nowhere to keep a picture of one, so the pictures ship with them.
+          "$out/parcad" draw-examples "$out/examples"
           tools/build-photo.sh --server --into "$out"
           PARCAD_PROJECTS_DIR="$RUNNER_TEMP/server" PARCAD_HTTP_PORT=4391 \
             "$out/parcad" call photograph_part --set script=@examples/bracket.js --set width:=160 --set height:=90 --set samples:=1 > server-photo.json

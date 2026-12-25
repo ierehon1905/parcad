@@ -5,6 +5,9 @@
 //! Shading uses ambient occlusion, which is not decoration: creases and pockets
 //! are close to invisible under flat lighting.
 
+mod card;
+pub use card::card;
+
 use crate::measure::Aabb;
 use crate::occlusion::{blur_ssao, compute_ssao};
 use crate::view::{Cut, Frame, Section, View};

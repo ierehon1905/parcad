@@ -38,6 +38,7 @@ pub mod mcp;
 pub mod meshed;
 mod mesh_walk;
 pub mod page;
+pub mod parts_page;
 pub mod people;
 #[cfg(feature = "gpu-photo")]
 pub mod live_photo;

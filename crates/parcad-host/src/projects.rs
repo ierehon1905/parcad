@@ -60,6 +60,9 @@ pub const SOURCE: &str = "part.js";
 const MANIFEST: &str = "parcad.json";
 const README: &str = "README.md";
 const PREVIEW: &str = "preview.png";
+/// Where the shipped parts' pictures are, inside the folder that ships them (`parcad draw-examples`).
+/// Dotted, so no listing takes it for a folder of parts.
+const SHIPPED_PREVIEWS: &str = ".previews";
 /// The suffix that makes a folder a project.
 const BUNDLE: &str = "parcad";
 /// Removed parts are moved here rather than unlinked. A project folder is the
@@ -304,7 +307,7 @@ fn describe(stem: &str, path: &str) -> Result<Part, String> {
         title: manifest.title.unwrap_or_else(|| readable(stem)),
         bundle: located.bundle.is_some(),
         source: digest(path).unwrap_or_else(|_| crate::service::script_sha256("")),
-        thumbnail: located.in_bundle(PREVIEW).and_then(|p| drawn(&p)),
+        thumbnail: located.picture(path).and_then(|p| drawn(&p)),
         tags: manifest.tags,
         hidden: manifest.hidden,
         modified,
@@ -391,6 +394,15 @@ impl Located {
     /// and has nowhere to keep one.
     fn in_bundle(&self, file: &str) -> Option<PathBuf> {
         self.bundle.as_ref().map(|dir| dir.join(file))
+    }
+
+    /// The part's picture, where it has a place to keep one: its own folder's,
+    /// or for a part the server ships the one shipped with it.
+    fn picture(&self, path: &str) -> Option<PathBuf> {
+        if self.shipped {
+            return Some(shipped_preview(&shipped()?, path));
+        }
+        self.in_bundle(PREVIEW)
     }
 
     /// The manifest, or the default. A malformed one reads as absent on
@@ -872,6 +884,22 @@ pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32, framed: Op
             "{path:?} has changed since this thumbnail was drawn (script {source}, now {now}); draw it again from the script as it is"
         ));
     }
+    write_picture(&file, png, source, look, framed)
+}
+
+/// Keep the picture of a part the server ships beside the parts themselves, in the folder being shipped.
+pub fn write_shipped_preview(shipped: &Path, path: &str, png: &[u8], source: &str, look: u32) -> Result<PathBuf, String> {
+    let file = shipped_preview(shipped, path);
+    create_dir(file.parent().unwrap_or(shipped))?;
+    write_picture(&file, png, source, look, None)?;
+    Ok(file)
+}
+
+fn shipped_preview(shipped: &Path, path: &str) -> PathBuf {
+    path.split('/').fold(shipped.join(SHIPPED_PREVIEWS), |at, segment| at.join(segment)).with_extension("png")
+}
+
+fn write_picture(file: &Path, png: &[u8], source: &str, look: u32, framed: Option<[f64; 6]>) -> Result<(), String> {
     let look = look.to_string();
     let framed = framed.map(|framed| framed.map(|mm| mm.to_string()).join(" "));
     let mut entries = vec![(SOURCE_KEY, source), (LOOK_KEY, &look)];
@@ -880,7 +908,7 @@ pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32, framed: Op
     // Renamed into place, so the picker never reads half an image.
     let partial = file.with_extension("png.partial");
     std::fs::write(&partial, keyed).map_err(|e| format!("writing {}: {e}", tenant::shown(&partial)))?;
-    std::fs::rename(&partial, &file).map_err(|e| format!("writing {}: {e}", tenant::shown(&file)))
+    std::fs::rename(&partial, file).map_err(|e| format!("writing {}: {e}", tenant::shown(file)))
 }
 
 /// The same, from what a canvas hands the frontend.
@@ -914,18 +942,26 @@ fn drawn(file: &Path) -> Option<Drawn> {
     Some(found)
 }
 
+/// What the project's picture was drawn from, or `None` when it has none.
+/// An error for a project that keeps none: a loose `.js`, or a shipped part.
+pub fn pictured(path: &str) -> Result<Option<Drawn>, String> {
+    let located = locate(path)?;
+    let file = located.in_bundle(PREVIEW).ok_or_else(|| format!("{path:?} has no folder to keep a picture in"))?;
+    Ok(drawn(&file))
+}
+
 /// Where the preview is, when the project has one.
 pub fn preview_path(path: &str) -> Option<String> {
     locate(path)
         .ok()?
-        .in_bundle(PREVIEW)
+        .picture(path)
         .filter(|file| file.is_file())
         .map(|file| file.to_string_lossy().to_string())
 }
 
 pub fn preview(path: &str) -> Result<Vec<u8>, String> {
     let file = locate(path)?
-        .in_bundle(PREVIEW)
+        .picture(path)
         .filter(|file| file.is_file())
         .ok_or_else(|| format!("{path:?} has no preview image"))?;
     std::fs::read(&file).map_err(|e| format!("reading {}: {e}", tenant::shown(&file)))

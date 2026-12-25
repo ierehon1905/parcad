@@ -34,6 +34,9 @@ mod alone;
 pub mod arriving;
 mod builds;
 pub use builds::patience_of_a_window;
+mod card;
+pub use card::card;
+use card::{colours_of_faces, faces_of_triangles};
 mod thickness;
 mod warm;
 pub use thickness::{wall_thickness, ThicknessReport, ThinKind, ThinSpot};
@@ -333,15 +336,7 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
         materials,
     } = *spec;
 
-    // The kernel's face number per triangle, from the runs the mesher recorded.
-    let mut triangle_faces = vec![parcad_core::render::NO_FACE; evaluated.indices.len() / 3];
-    for run in &evaluated.face_runs {
-        for t in run.start..run.start + run.count {
-            if let Some(slot) = triangle_faces.get_mut(t as usize) {
-                *slot = run.face;
-            }
-        }
-    }
+    let triangle_faces = faces_of_triangles(evaluated);
     let is_reference_body = |name: &String| evaluated.reference_bodies.contains(name);
     let reference_of_body: Vec<bool> = evaluated.body_names.iter().map(is_reference_body).collect();
     let surface = parcad_core::render::Surface {
@@ -364,15 +359,7 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
     let owner_of_face = parcad_occt::drawing::owner_of_face(&evaluated.faces, &names);
     // A reference body is drawn in its own blue by the renderer, materials
     // or not.
-    let face_colors: Vec<Option<[u8; 3]>> = if materials {
-        evaluated
-            .faces
-            .iter()
-            .map(|face| face.material.as_ref().and_then(|m| m.rgb()))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let face_colors = if materials { colours_of_faces(evaluated) } else { Vec::new() };
 
     views
         .iter()

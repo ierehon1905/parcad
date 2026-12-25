@@ -1,0 +1,353 @@
+/**
+ * My parts: the person's saved parts as a page of the chat, opened from its
+ * sidebar or by the model's `my_parts`. A press opens the part in this same
+ * page (`main.ts`), and the way back finds the list as it was left.
+ *
+ * It wears the app's own list (`ui/project-browser.tsx`): its words, its
+ * search and its initials for a part with no picture.
+ */
+
+import { computed, effect, signal, useSignal } from "@preact/signals";
+import { render } from "preact";
+import { useEffect, useRef } from "preact/hooks";
+
+import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
+import { day, flatten, leafOf, parentOf, when, type ProjectEntry, type ProjectFolder, type ProjectPart } from "../projects";
+import { Chip } from "../ui/components/Chip";
+import { Field } from "../ui/components/Field";
+import { IconButton } from "../ui/components/IconButton";
+import { WayBack } from "../ui/components/WayBack";
+import { Icon } from "../ui/icons";
+import { availableDisplayModes, displayMode } from "./controls";
+import { asked, FIRST_REQUESTS } from "./first-requests";
+import { coverOf, EXAMPLES, found, frontPage, hasParts, listingOf, openedFolder, outOf } from "./parts-list";
+import { count } from "./tally";
+
+/** What the page needs of the chat around it. */
+export interface Chat {
+  open: (part: ProjectPart) => void;
+  /** Pictures of these parts by path, as data URLs; one without a picture is left out. */
+  pictures: (paths: string[]) => Promise<Record<string, string>>;
+  /** Put a request in the chat; undefined where the chat takes none from a page. */
+  send: () => ((text: string) => Promise<boolean>) | undefined;
+  resize: (mode: McpUiDisplayMode) => void;
+}
+
+const tree = signal<ProjectEntry[] | undefined>(undefined);
+const listing = computed(() => listingOf(tree.value ?? []));
+const query = signal("");
+/** The folder shown; undefined on the front page. */
+const folder = signal<string | undefined>(undefined);
+/** Pixels the chat's own message field covers at the bottom of the page. */
+const covered = signal(0);
+let chat: Chat;
+
+/** A part said to expire no sooner than this many days ahead keeps it to itself. */
+const EXPIRES_SOON_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+export function mountParts(root: HTMLElement, around: Chat) {
+  chat = around;
+  render(<PartsPage />, root);
+}
+
+/** Show this listing; read again, it keeps the folder, the search and the place in the list. */
+export function showListing(entries: ProjectEntry[]) {
+  tree.value = entries;
+  if (folder.peek() && !openedFolder(listing.peek(), folder.peek()!)) folder.value = undefined;
+}
+
+export const hasListing = () => tree.peek() !== undefined;
+
+export function coverBottom(pixels: number) {
+  covered.value = pixels;
+}
+
+function PartsPage() {
+  const scroller = useRef<HTMLDivElement>(null);
+  if (!tree.value) return null;
+  const opened = folder.value === undefined ? undefined : openedFolder(listing.value, folder.value);
+  const matches = query.value.trim() ? found(listing.value, query.value, opened?.path) : undefined;
+
+  const go = (path: string | undefined) => {
+    folder.value = path;
+    query.value = "";
+    scroller.current?.scrollTo(0, 0);
+  };
+  const out = opened && outOf(listing.value, opened.path);
+
+  return (
+    <div ref={scroller} class="min-h-0 flex-1 overflow-y-auto">
+      {/* Inside what scrolls, so a scrollbar narrows it with the tiles under it. */}
+      <header class="sticky top-0 z-10 bg-panel">
+        <div class="mx-auto flex w-full max-w-[64rem] items-center gap-2 px-4 pt-3 pb-2">
+          <Field
+            type="search"
+            layout="min-w-0 flex-1"
+            aria-label="Search"
+            placeholder="Search parts, folders, tags"
+            value={query.value}
+            onInput={(event) => (query.value = event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && matches?.length) pick(matches[0]!);
+              if (event.key === "Escape") query.value = "";
+            }}
+          />
+          <Resize />
+        </div>
+      </header>
+      <div class="mx-auto flex w-full max-w-[64rem] flex-col gap-6 px-4 pt-1" style={{ paddingBottom: `${covered.value + 24}px` }}>
+        {opened && !matches && (
+          <div class="-mb-3 flex flex-col items-start gap-1">
+            <WayBack to={out === undefined ? "My parts" : out === EXAMPLES ? "Examples" : leafOf(out)} onClick={() => go(out)} />
+            <h2 class="m-0 text-base font-medium text-ink">{opened.name}</h2>
+          </div>
+        )}
+        {matches ? (
+          <Tiles entries={matches} mixed empty={`Nothing matches “${query.value.trim()}”.`} onFolder={go} />
+        ) : opened ? (
+          <Tiles entries={opened.children} empty="This folder has no parts." onFolder={go} />
+        ) : (
+          <>
+            {!hasParts(listing.value) && <FirstRequests />}
+            {frontPage(listing.value).map((section, i) => (
+              <section key={section.title ?? i} class="flex flex-col gap-2">
+                {section.title && <Heading>{section.title}</Heading>}
+                <Tiles entries={section.entries} mixed={section.title !== "All parts"} onFolder={go} />
+              </section>
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function pick(part: ProjectPart) {
+  count("part_picked");
+  chat.open(part);
+}
+
+const Heading = ({ children }: { children: string }) => <h2 class="m-0 text-body font-medium text-ink">{children}</h2>;
+
+/** Whole page or back into the chat, where the chat offers it. */
+function Resize() {
+  const expanded = displayMode.value !== "inline";
+  const target: McpUiDisplayMode = expanded ? "inline" : "fullscreen";
+  if (!availableDisplayModes.value.includes(target)) return null;
+  return <IconButton icon={expanded ? "collapse" : "expand"} label={expanded ? "Back to chat" : "Expand"} onClick={() => chat.resize(target)} />;
+}
+
+/** Folders and parts in one grid. `mixed` parts come from several folders and say which. */
+function Tiles({ entries, mixed = false, empty, onFolder }: { entries: ProjectEntry[]; mixed?: boolean; empty?: string; onFolder: (path: string) => void }) {
+  if (!entries.length) return <p class="m-0 text-body text-ink-dim">{empty}</p>;
+  return (
+    <div class="-mx-1.5 grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-1 gap-y-4 sm:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]">
+      {entries.map((entry) =>
+        entry.kind === "folder" ? (
+          <FolderTile key={entry.path} folder={entry} onOpen={() => onFolder(entry.path)} />
+        ) : (
+          <PartTile key={entry.path} part={entry} mixed={mixed} />
+        ),
+      )}
+    </div>
+  );
+}
+
+const TILE = "flex min-w-0 cursor-pointer flex-col gap-1 rounded-md p-1.5 text-left hover:bg-panel-2";
+/** Pictures on a folder: as many as stay readable at a tile's size. */
+const ON_COVER = 4;
+const FRAME = "flex aspect-4/3 w-full items-center justify-center overflow-hidden rounded-sm";
+
+function FolderTile({ folder, onOpen }: { folder: ProjectFolder; onOpen: () => void }) {
+  const parts = flatten(folder.children).length;
+  return (
+    <button type="button" class={TILE} onClick={onOpen}>
+      <Cover folder={folder} />
+      <Words icon name={folder.name} under={`${parts} part${parts === 1 ? "" : "s"}`} />
+    </button>
+  );
+}
+
+/** What is inside, on a tray: the parts' own pictures, and the tray's edge so one picture is not taken for a part. */
+function Cover({ folder }: { folder: ProjectFolder }) {
+  const parts = coverOf(folder, ON_COVER);
+  if (!parts.length) return <span class={`${FRAME} border border-line`} />;
+  return (
+    // The sides are wider than the top by what makes four 4:3 pictures fill a 4:3 tray with even gaps.
+    <span class={`grid aspect-4/3 w-full content-center gap-1 overflow-hidden rounded-md border border-line bg-panel-2 px-[9px] py-1.5 ${parts.length > 1 ? "grid-cols-2" : ""}`}>
+      {parts.map((part) => (
+        <Picture key={part.path} part={part} small />
+      ))}
+    </span>
+  );
+}
+
+function PartTile({ part, mixed }: { part: ProjectPart; mixed: boolean }) {
+  const where = mixed && !part.shipped ? parentOf(part.path) : "";
+  const soon = part.expires && Date.parse(part.expires) - Date.now() < EXPIRES_SOON_DAYS * DAY_MS;
+  return (
+    <button type="button" class={TILE} onClick={() => pick(part)}>
+      <Picture part={part} />
+      <Words
+        name={part.title}
+        under={
+          soon ? (
+            <Chip variant="note">until {day(part.expires!)}</Chip>
+          ) : part.shipped ? undefined : (
+            [where, when(part.modified)].filter(Boolean).join(" · ")
+          )
+        }
+      />
+    </button>
+  );
+}
+
+function Words({ name, under, icon = false }: { name: string; icon?: boolean; under?: preact.ComponentChildren }) {
+  return (
+    <span class="flex min-w-0 flex-col">
+      <span class="flex min-w-0 items-center gap-1 text-body text-ink">
+        {icon && <Icon name="folder" class="size-4 shrink-0 text-ink-dim" />}
+        <span class="truncate">{name}</span>
+      </span>
+      {under && <span class="truncate text-tiny text-ink-dim">{under}</span>}
+    </span>
+  );
+}
+
+// ------------------------------------------------------------- pictures
+
+const pictures = signal<ReadonlyMap<string, string>>(new Map());
+/** Pictures by the part and what of it they show, so a part changed since asks for its new one. */
+const pictureKey = (part: ProjectPart) => (part.thumbnail ? `${part.path}@${part.thumbnail.source}/${part.thumbnail.look}` : undefined);
+const wanted = new Map<string, string>();
+const askedFor = new Set<string>();
+/** As many as `parts_page` answers at once (`PICTURES_AT_ONCE`). */
+const AT_ONCE = 12;
+/** Asked for this far before they are scrolled to. */
+const AHEAD = "600px";
+let asking = false;
+
+/** The picture already here for a part, for the wait while it is built. */
+export function pictureOf(part: ProjectPart): string | undefined {
+  const key = pictureKey(part);
+  return key && pictures.peek().get(key);
+}
+
+function want(key: string, path: string) {
+  if (askedFor.has(key)) return;
+  askedFor.add(key);
+  wanted.set(key, path);
+  // The tiles of one screen are seen in one frame, each by an observer of its own, and go in one call.
+  setTimeout(() => void askForPictures());
+}
+
+async function askForPictures() {
+  if (asking) return;
+  asking = true;
+  while (wanted.size) {
+    const batch = [...wanted].slice(0, AT_ONCE);
+    for (const [key] of batch) wanted.delete(key);
+    const got = await chat.pictures(batch.map(([, path]) => path)).catch(() => ({}) as Record<string, string>);
+    const next = new Map(pictures.peek());
+    for (const [key, path] of batch) if (got[path]) next.set(key, got[path]);
+    pictures.value = next;
+  }
+  asking = false;
+}
+
+/** A part's picture, or its initials: the frame is there from the start, so nothing moves when one arrives. */
+function Picture({ part, small = false }: { part: ProjectPart; small?: boolean }) {
+  const key = pictureKey(part);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!key) return;
+    const seen = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        seen.disconnect();
+        want(key, part.path);
+      },
+      { rootMargin: AHEAD },
+    );
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, [key, part.path]);
+  const url = key && pictures.value.get(key);
+  return (
+    <span ref={box} class={`${FRAME} bg-well`}>
+      {url ? (
+        <img src={url} alt="" class="h-full w-full object-cover" />
+      ) : (
+        <span class={`${small ? "text-tiny" : "text-lg"} uppercase tracking-[0.06em] text-ink-dim opacity-45`}>{part.title.slice(0, 2)}</span>
+      )}
+    </span>
+  );
+}
+
+// ------------------------------------------------------- with no parts yet
+
+function FirstRequests() {
+  const send = chat.send();
+  return (
+    <section class="flex flex-col gap-2">
+      <Heading>What should we make first?</Heading>
+      <div class="-mx-1.5 grid gap-1 sm:grid-cols-3">
+        {FIRST_REQUESTS.map((request) => (
+          <Request key={request.part} {...request} send={send} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Request({ example, part, send }: (typeof FIRST_REQUESTS)[number] & { send: ReturnType<Chat["send"]> }) {
+  const state = useSignal<"ready" | "sending" | "refused">("ready");
+  const shown = flatten(listing.value.examples.children).find((entry) => entry.path === example);
+  const words = part[0]!.toUpperCase() + part.slice(1);
+  const inside = (
+    <>
+      {shown && (
+        <span class="w-20 shrink-0 sm:w-full">
+          <Picture part={shown} />
+        </span>
+      )}
+      <span class="flex min-w-0 flex-col gap-1">
+        <span class="text-body text-ink">{words}</span>
+        {state.value === "refused" ? (
+          <span class="text-tiny text-ink-dim">The chat did not take it. Type it in the chat.</span>
+        ) : (
+          send && <span class="text-tiny text-accent">{state.value === "sending" ? "Sending…" : "Ask in the chat"}</span>
+        )}
+      </span>
+    </>
+  );
+  const layout = "flex min-w-0 items-start gap-2.5 rounded-md p-1.5 text-left sm:flex-col";
+  // Where the chat takes nothing from a page there is nothing to press: the words are there to be typed.
+  if (!send) return <div class={layout}>{inside}</div>;
+  return (
+    <button
+      type="button"
+      class={`${layout} cursor-pointer hover:bg-panel-2`}
+      disabled={state.value === "sending"}
+      onClick={async () => {
+        state.value = "sending";
+        const taken = await send(asked(part)).catch(() => false);
+        if (taken) count("request_sent");
+        state.value = taken ? "ready" : "refused";
+      }}
+    >
+      {inside}
+    </button>
+  );
+}
+
+effect(() => {
+  // A call lost before is made again for the parts of a new listing: their tiles stay up meanwhile, and ask only once.
+  for (const part of flatten([...listing.value.own, listing.value.examples])) {
+    const key = pictureKey(part);
+    if (!key || !askedFor.has(key) || pictures.peek().has(key) || wanted.has(key)) continue;
+    askedFor.delete(key);
+    want(key, part.path);
+  }
+});

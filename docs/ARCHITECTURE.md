@@ -1303,7 +1303,7 @@ A client that speaks MCP Apps shows `open_project`'s part in 3D beside the
 call. The viewer hangs on the call that shows the user a finished part, not on
 `evaluate_part`: a model builds a part in many drafts, some of which fail, and
 a client draws a card for every call of a tool that names a view, whatever it
-returned. The tool's `_meta.ui.resourceUri` names `ui://parcad/viewer`, which
+returned. The tool's `_meta.ui.resourceUri` names `ui://parcad/viewer/2`, which
 `read_resource` answers with `viewer.html` from the same frontend build the
 host serves (`vite.viewer.config.ts` inlines everything into that one file,
 because the client's iframe may load nothing). The page is
@@ -1442,16 +1442,19 @@ names no format. open_project's reply carries Draco to ChatGPT under
 older page finds nothing and asks `view_part`. `draco-core` can go once ChatGPT
 has reviewed a page that reads the walk.
 
-`viewer.html` is 1.29 MB of plain text with its names kept and its lines short
-(0.30 MB where something on the way gzips it, which this host does not). Claude's
+`viewer.html` is 1.38 MB of plain text with its names kept and its lines short
+(0.32 MB where something on the way gzips it, which this host does not). Claude's
 directory refused the connector twice over this page: it wants each page under
 2048 KB, all of them together under 2 MB, no payment form, and code that is not
 scrambled, and it does not say which it found. So the build fails on a page past
 1.95 MB, on a word for a payment, and on a long run of packed data. Three things
 had to go: three's Draco decoder, 500 KB of compiled code nobody can read; the
 names of card and bank formats, which zod loads with its messages; and the pay
-button Tailwind tells Safari by. Only `open_project` names the page, so it is
-counted once. The same scanner takes a `tools/list` under 120 KB, which
+button Tailwind tells Safari by. The page that was accepted was named by one
+tool, `open_project`; `my_parts` names it too since 2026-12-25, at the same
+address. Whether the directory adds a page up per address or per tool is not
+known: per tool, this one is over the 2 MB, so if the page is refused again, look
+there first. The same scanner takes a `tools/list` under 120 KB, which
 `TOOL_LIST_WIRE_BUDGET_CHARS` holds, and it judges the list and the page it last
 read: read the tools again in the directory's editor before resubmitting.
 
@@ -1459,6 +1462,48 @@ To try it without a chat client, run the reference host from
 `modelcontextprotocol/ext-apps` (`examples/basic-host`, `SERVERS=...`) against
 a `parcad serve` on a spare port. It connects from the browser, and `/mcp`
 sends no CORS headers, so put a proxy that adds them in between.
+
+### My parts
+
+`my_parts` shows a person their saved parts as a page of the chat, and a press
+opens one in 3D in the same page. The person opens it, not the model: the tool's
+`openai/ui` entrypoint of type `global` puts it in ChatGPT's sidebar and on
+Claude's Artifacts page, where it can be pinned. Both call it with `{}`. Claude
+opens only a tool its model may call as well, so it carries no `visibility`, and
+a model may call it when asked for the list: the reply is a count and the last
+few names, and the listing itself goes to the page in `_meta["parcad/parts"]`.
+
+The page is the viewer's (`viewer.html`): `main.ts` shows the list or the part,
+`viewer/parts-page.tsx` draws the list, and `viewer/parts-list.ts` decides what is
+on it and in what order, tested without a page. A listing is `projects::tree`,
+as the window's picker reads it, and `projects.ts` searches both. Recent comes
+first, then folders and parts as the picker orders them. The parts ParCAD ships
+are one folder, Examples, after the person's own; a person with no parts yet gets
+the sign-in's three requests, ready to send, and a few examples laid out. The way
+back from a part is over the view in the place of a home button, and finds the
+list as it was left. A part the assistant opened has it only expanded: in a card
+in the chat, the chat is where one goes back to.
+
+The page reads what it needs through `parts_page`, kept to pages by
+`visibility: ["app"]`: the listing again on the way back, and pictures twelve at a
+time as their tiles come near the screen, as JPEGs at a tile's size, about 9 KB
+each. A tile is keyed by what its picture was drawn from, so a part saved since
+asks for a new one, and one with no picture shows its initials.
+
+Pictures are the ones the window's picker keeps (`preview.png`, keyed to the
+script). A hosted account's parts were often never opened in a window and had
+none, so the server draws one itself (`parcad_core::render::card`, in the window's
+colours and from its angle) when a part is opened in a chat, from the build that
+opening made: `parts_page::keep_picture`. No build is made for a picture. It is
+kept under a look number of the server's own, so a window that opens the part
+draws its own over it, and the server leaves a window's alone. The examples of a
+hosted server belong to no account and have nowhere to keep one: the release draws
+them once (`parcad draw-examples`) into `.previews/` beside the parts.
+
+ChatGPT serves a page as its directory last reviewed it, by address, so a page
+that reads a new kind of reply needs a new address: `VIEWER_URI` is numbered, and
+the last one is still answered, with today's page. A new tool there waits for that
+review too.
 
 ### A photo for a person
 
