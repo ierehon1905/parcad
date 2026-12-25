@@ -163,7 +163,8 @@ under a key (`return { tray, board }`), `build()` expands its members via
 acts as a return-tree group in the UI and checks too.
 
 **A part carries its own checks, and the verdict is read first.** A script
-may return `checks: [...]` beside its bodies — `{ clear: ["top", "stacks"],
+may return `checks: [...]` beside its bodies, `return { bodies: { base, lid },
+checks }` — `{ clear: ["top", "stacks"],
 atLeast: 0.2, why }`, `{ interferes }`, `{ touching }`, `{ wall: { min },
 ignore, on }`, `{ size: { max } }`, `{ standsOn: { atLeast } }`, `{ bodies }`,
 `{ watertight }` — and `build()` stamps the list on the graph as a top-level

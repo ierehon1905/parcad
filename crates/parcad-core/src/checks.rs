@@ -819,7 +819,7 @@ impl Check {
             if bodies.is_empty() {
                 return Err(format!(
                     "{at} ({}) names two bodies, but the part returns one shape; return an object of \
-                     named bodies — return {{ base, lid, checks }} — for a check between two",
+                     named bodies — return {{ bodies: {{ base, lid }}, checks }} — for a check between two",
                     self.sentence()
                 ));
             }
@@ -1136,7 +1136,7 @@ impl Motion<'_> {
         if names.bodies.is_empty() {
             return Err(format!(
                 "{at} ({sentence}) moves a body, but the part returns one shape; return an object of named \
-                 bodies — return {{ base, lid, checks }} — for a check that moves one against another"
+                 bodies — return {{ bodies: {{ base, lid }}, checks }} — for a check that moves one against another"
             ));
         }
         names.one(body).map_err(|why| format!("{at} ({sentence}) {why}"))?;

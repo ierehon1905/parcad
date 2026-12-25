@@ -44,7 +44,7 @@ describe("groups of bodies", () => {
 
   it("refuse what is not a body, naming the group", () => {
     expect(() => made({ lid: { shape: plate(0), colour: "red" } })).toThrow('body "colour" is not a shape (it is a string); every value in the group "lid"');
-    expect(() => made({ hinge: { pin: plate(0), checks: [] } })).toThrow('the group "hinge" holds "checks", which is about the whole part; write it beside the groups');
+    expect(() => made({ hinge: { pin: plate(0), checks: [] } })).toThrow('the group "hinge" holds "checks", which is about the whole part; write it beside the bodies, return { bodies: { hinge }, checks }');
   });
 });
 

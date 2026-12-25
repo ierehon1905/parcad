@@ -133,7 +133,6 @@ const tray = box(TRAY_L, TRAY_W, trayFloor + pool)
   .tag("tray");
 
 return {
-  pot,
-  tray,
+  bodies: { pot, tray },
   checks: [{ touching: ["pot", "tray"], contactAtLeast: 100, why: "the pot stands on the tray's four pads" }],
 };

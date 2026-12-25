@@ -169,7 +169,7 @@ impl Mechanism {
         if bodies.is_empty() {
             return Err(format!(
                 "a mechanism moves named bodies, but the part returns one shape; return an object of named \
-                 bodies — return {{ box, lever, mechanism }} — and name the ones that move: {form}"
+                 bodies — return {{ bodies: {{ box, lever }}, mechanism }} — and name the ones that move: {form}"
             ));
         }
         let here = self.written_at();

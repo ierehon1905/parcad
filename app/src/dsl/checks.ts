@@ -8,21 +8,22 @@ import { Shape } from "./shape";
 
 /**
  * What a script may return: one shape, or an object naming each body of a
- * part that stays in several — `return { base, lid }`.
+ * part that stays in several, `return { base, lid }`.
  *
- * - An object inside it is a group: `return { base, display: { ring, glass } }`.
+ * - With more to say of the part, its bodies go in `bodies`, and beside it
+ *   only `brief` ({@link Brief}), `checks` ({@link Check}) and `mechanism`
+ *   ({@link Mechanism}). A saved part may spread its bodies beside those.
+ * - An object among the bodies is a group: `{ base, display: { ring, glass } }`.
  *   A group is one row to fold or hide in the window and one name in a check,
  *   and changes nothing built, measured or printed. Group past a dozen bodies,
  *   by what goes together in the hand; groups nest.
  * - A body keeps its own name in a group, `ring`; no name is used twice.
- * - Two keys are not bodies: `checks`, a list of {@link Check}s, and
- *   `mechanism`, a {@link Mechanism}, both beside the groups and never in one.
  *
  * @example
  *     const base = box(40, 40, 4).at(0, 0, 2);
  *     const ring = cylinder(12, 4).cut(cylinder(9, 6)).at(0, 0, 8);
  *     const glass = cylinder(8.8, 2).at(0, 0, 8);
- *     return { base, display: { ring, glass }, checks: [{ clear: ["base", "display"], atLeast: 1 }] };
+ *     return { bodies: { base, display: { ring, glass } }, checks: [{ clear: ["base", "display"], atLeast: 1 }] };
  */
 export type Part = Shape | Group | Bodies;
 
@@ -38,11 +39,11 @@ export interface Bodies {
  *
  * - Before modelling, write the request's numbers as checks: size,
  *   holes, where features sit.
- * - One head key per check: `size`, `holes`, `feature`, `clear`,
+ * - One head key a check: `size`, `holes`, `feature`, `clear`,
  *   `interferes`, `touching`, `turns`, `slides`, `moves`, `pushes`, `wall`,
  *   `standsOn`, `bodies`, `watertight`, `sameInEvery`; the rest qualify it.
  *   Held to 0.01 mm.
- * - `clear`, `clearOf`, `moves` and `sameInEvery` take a group too.
+ * - `clear`, `clearOf`, `moves` and `sameInEvery` take a group.
  * - evaluate_part reports a failure; export_part and save_project refuse
  *   without `allow_failing: "<reason>"`.
  *
@@ -52,7 +53,7 @@ export interface Bodies {
  *     const notch = box(10, 10, 10).at(0, 22, 0).tag("notch");
  *     let plate = box(80, 50, 6).cut(notch);
  *     for (const [x, y] of at) plate = plate.cut(cylinder(3, 10).at(x, y, 0));
- *     return { plate, checks: [
+ *     return { bodies: { plate }, checks: [
  *       { size: { is: [80, 50, 6] } },
  *       { holes: { diameter: 6, through: true, at } },
  *       { feature: { tag: "notch", size: [10, 8, 6], center: [0, 21, 0] } },
@@ -161,7 +162,7 @@ export interface Check {
  *     const lid = box(60, 40, 10).at(0, -56, 5).cut(box(56, 36, 9).at(0, -56, 6))
  *       .union(cylinder(4, 18).rotate("y", 90).at(-19.5, AY, AZ), cylinder(4, 18).rotate("y", 90).at(19.5, AY, AZ))
  *       .union(cylinder(1.5, 58).rotate("y", 90).at(0, AY, AZ));
- *     return { base, lid, checks: [
+ *     return { bodies: { base, lid }, checks: [
  *       { turns: { body: "lid", about: "x", at: [0, AY, AZ], degrees: [0, -180] }, clearOf: ["base"], atLeast: 0.3 },
  *     ] };
  */
@@ -189,7 +190,7 @@ export interface TurnCheck {
  * @example
  *     const frame = box(60, 80, 40).at(0, 0, 20).cut(box(50, 82, 30).at(0, 0, 20));
  *     const drawer = box(49.4, 70, 29.4).at(0, 0, 20).cut(box(45, 66, 26).at(0, 0, 22));
- *     return { frame, drawer, checks: [
+ *     return { bodies: { frame, drawer }, checks: [
  *       { slides: { body: "drawer", along: "y", mm: [0, 60] }, clearOf: ["frame"], atLeast: 0.25 },
  *     ] };
  */
@@ -227,12 +228,14 @@ export interface SlideCheck {
  *       const a = (18 * t * Math.PI) / 180;
  *       return 30 * Math.sin(a) + 3 * (Math.cos(a) - 1);
  *     };
- *     return { base, lever, slider,
+ *     return {
+ *       bodies: { base, lever, slider },
  *       mechanism: {
  *         lever: { turns: { about: "y", at: PIN, degrees: [0, -18] } },
  *         slider: { slides: { along: "x", mm: push } },
  *       },
- *       checks: [{ moves: "all", atLeast: 0.3 }, { pushes: ["lever", "slider"], within: 0.15 }] };
+ *       checks: [{ moves: "all", atLeast: 0.3 }, { pushes: ["lever", "slider"], within: 0.15 }],
+ *     };
  *
  * @remarks
  * No mate solver: a part is drawn as it prints, and a mechanism says how its
@@ -271,9 +274,11 @@ export interface Mechanism {
  *       [puckName]: { slides: { along: "-z", mm: [0, 3] } },
  *       [keyName]: { turns: { about: "x", at: PIN, degrees: tilt } },
  *     });
- *     return { base, left: key(-12), right: key(12), leftPuck: puck(-12), rightPuck: puck(12),
+ *     return {
+ *       bodies: { base, left: key(-12), right: key(12), leftPuck: puck(-12), rightPuck: puck(12) },
  *       mechanism: { "left key": press("left", "leftPuck"), "right key": press("right", "rightPuck") },
- *       checks: [{ moves: ["left", "right"], atLeast: 0.2 }] };
+ *       checks: [{ moves: ["left", "right"], atLeast: 0.2 }],
+ *     };
  */
 export interface Movement {
   /** The drive's range, which every law reads; default [0, 1]. */

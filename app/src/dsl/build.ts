@@ -8,7 +8,7 @@ import { Frame, symbolicRefOf } from "./frames";
 import { Group, groupMembersOf } from "./group";
 import { HolesTraced } from "./holes";
 import { noVariants } from "./imports";
-import { PART_KEYS } from "./modules";
+import { PART_KEYS, editDistance } from "./modules";
 import { describeArgument } from "./selections";
 import { Shape } from "./shape";
 import { type V3 } from "./text-layout";
@@ -151,6 +151,52 @@ interface Returned {
   source?: Shape;
 }
 
+/**
+ * What of a returned object holds its bodies: its `bodies`, or the object itself where they are spread in it.
+ *
+ * `bodies` was an ordinary group name before it was a key, so it stays one beside another body, and where a check names it.
+ */
+function holderOfBodies(root: Record<string, unknown>): Record<string, unknown> | Group {
+  const { bodies } = root;
+  if (!isGroup(bodies) && !(bodies instanceof Group)) return root;
+  const spreadBeside = Object.keys(root).some((key) => key !== "bodies" && !PART_KEYS.includes(key));
+  return spreadBeside || namesTheGroup(root.checks, "bodies") ? root : bodies;
+}
+
+/** Refuse what can be no part whichever way `bodies` is read; never asked of an import, which may hand over more than bodies. */
+function refuseMisplacedKeys(root: Record<string, unknown>): void {
+  const { bodies } = root;
+  if (!("bodies" in root) || bodies instanceof Shape || bodies instanceof PrintedTogether) return;
+  if (!isGroup(bodies) && !(bodies instanceof Group)) {
+    throw new Error(`bodies is ${describe(bodies)}, not an object naming each body: return { bodies: { base, lid } }`);
+  }
+  const stray = Object.keys(root).find((key) => key !== "bodies" && !PART_KEYS.includes(key) && !holdsShape(root[key]));
+  if (stray !== undefined) {
+    const meant = PART_KEYS.find((key) => editDistance(key, stray) <= 2);
+    throw new Error(`"${stray}" beside bodies is ${describe(root[stray])}, and the keys that go there are ${list(PART_KEYS)}${meant ? `; write ${meant}` : ""}`);
+  }
+  if (bodies instanceof Group) return;
+  if (Object.keys(bodies).length === 0) throw new Error("bodies is empty; name each body in it: return { bodies: { base, lid } }");
+  const wholePart = PART_KEYS.find((key) => key in bodies);
+  if (wholePart === undefined) return;
+  throw new Error(
+    bodies[wholePart] instanceof Shape
+      ? `a body cannot be named "${wholePart}": that key is about the whole part; rename the body`
+      : `bodies holds ${wholePart}, which is about the whole part; write it beside them: return { bodies: { ... }, ${wholePart} }. ` +
+        "An imported part's bodies alone are importPart(...).bodies",
+  );
+}
+
+function holdsShape(value: unknown): boolean {
+  if (value instanceof Shape || value instanceof Group || value instanceof PrintedTogether) return true;
+  return isGroup(value) && Object.values(value).some(holdsShape);
+}
+
+function namesTheGroup(checks: unknown, group: string): boolean {
+  const names = (value: unknown) => value === group || (Array.isArray(value) && value.includes(group));
+  return Array.isArray(checks) && checks.some((check) => isObject(check) && Object.entries(check).some(([key, value]) => key !== "why" && names(value)));
+}
+
 /** A returned object's bodies in the order written, those in a nested object, a `Group`, or a `printedTogether` one by one. */
 function returnedBodies(object: Record<string, unknown>, group: string[] = []): Returned[] {
   return Object.entries(object)
@@ -192,8 +238,8 @@ function refuseRepeatedNames(bodies: Returned[]): void {
   for (const { name, group, object } of bodies) {
     if (group.length > 0 && PART_KEYS.includes(name)) {
       throw new Error(
-        `the group "${group.at(-1)}" holds "${name}", which is about the whole part; write it beside the groups, return { ${group[0]}, ${name} }. ` +
-          `For an imported part: const { ${name}, ...${group.at(-1)} } = importPart(...)`,
+        `the group "${group.at(-1)}" holds "${name}", which is about the whole part; write it beside the bodies, return { bodies: { ${group[0]} }, ${name} }. ` +
+          "An imported part's bodies alone are importPart(...).bodies",
       );
     }
     const inside = object ?? group.at(-1);
@@ -332,16 +378,18 @@ export function build(
     );
   }
   if (typeof root !== "object" || root === null) throw new Error(RETURN_HINT);
+  if (!(root instanceof Group)) refuseMisplacedKeys(root);
+  const holder = root instanceof Group ? root : holderOfBodies(root);
   const entries: Returned[] =
-    root instanceof Group
-      ? groupMembersOf(root).map((member) => ({
+    holder instanceof Group
+      ? groupMembersOf(holder).map((member) => ({
           name: member.name,
-          value: root.body(member.name),
+          value: holder.body(member.name),
           group: [...member.subGroup],
           object: member.printedTogether,
           source: member.source,
         }))
-      : returnedBodies(root);
+      : returnedBodies(holder);
   if (!(root instanceof Group)) {
     if ((root as Record<string, unknown>).brief instanceof Shape) {
       throw new Error('a body cannot be named "brief": that key says what the part is for (read_docs dsl, Brief); rename the body');
@@ -354,7 +402,7 @@ export function build(
     throw new Error(
       Object.keys(root).length === 0
         ? "the script returned an empty object; return one shape, or name each body: return { base, lid }"
-        : `the script returned ${list(Object.keys(root))} and no bodies; name each body beside: return { base, lid, ${Object.keys(root).join(", ")} }`,
+        : `the script returned ${list(Object.keys(root))} and no bodies; name each body beside: return { bodies: { base, lid }, ${Object.keys(root).join(", ")} }`,
     );
   }
   refuseRepeatedNames(entries);
@@ -504,4 +552,4 @@ function describe(value: unknown): string {
   return typeof value === "object" ? "a plain object" : `a ${typeof value}`;
 }
 
-export { describe, motionsThroughFrames, printTrickTags, returnedBodies };
+export { describe, holderOfBodies, motionsThroughFrames, printTrickTags, returnedBodies };

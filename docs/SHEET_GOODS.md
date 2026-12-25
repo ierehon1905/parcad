@@ -74,7 +74,7 @@ const led = box(754, 12, 7).at(440, -250, 1228.5).bought("LED profile 12×7, 24 
 const wall = box(1300, 100, 2700).at(650, 50, 1350).reference();
 const clip = box(20, 10, 8).at(900, -60, 1240).made(fdm());                  // a printed part in the same assembly
 
-return { back, led, wall, clip, brief: { process: PLY18 } };                  // every made body is cut from PLY18 unless told otherwise
+return { bodies: { back, led, wall, clip }, brief: { process: PLY18 } };           // every made body is cut from PLY18 unless told otherwise
 ```
 
 | kind | declared by | manufacturing checks | in fit and interference checks | emits |

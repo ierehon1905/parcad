@@ -499,7 +499,7 @@ fn checks_written_as_a_label_is_refused_with_the_fix() {
         .err()
         .expect("the label drops the checks");
     assert!(error.starts_with("`checks:` at line 2 is a JavaScript label"), "{error}");
-    assert!(error.contains("return { part, checks: [...] }"), "{error}");
+    assert!(error.contains("return { bodies: { part }, checks: [...] }"), "{error}");
 
     let kept = build(
         "// checks: [1] in a comment, \"checks:\" in a string\nconst s = \"checks: [1]\";\nreturn {\n  part: box(10, 10, 10),\n  checks: [\n    { size: { is: [10, 10, 10] } },\n  ],\n};",

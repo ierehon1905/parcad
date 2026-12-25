@@ -119,7 +119,7 @@ export class Shape {
    * @example
    *     const plate = box(60, 40, 3).at(0, 0, 1.5).tag("plate");
    *     const stack = cylinder(12, 20).at(0, 0, 13.5).reference();
-   *     return { plate, stack, checks: [{ clear: ["plate", "stack"], atLeast: 0.2 }] };
+   *     return { bodies: { plate, stack }, checks: [{ clear: ["plate", "stack"], atLeast: 0.2 }] };
    *
    * @remarks
    * A method on the shape rather than a `reference: [...]` list on the
