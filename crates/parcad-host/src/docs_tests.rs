@@ -8,7 +8,9 @@ use super::*;
 // treatment locator, the block a part runs in, the proof of which builtin
 // a script shadowed or which `checks:` it wrote as a label — named so that
 // no part would reach for them.
-const NOT_IN_THE_LANGUAGE: [&str; 23] = [
+const NOT_IN_THE_LANGUAGE: [&str; 24] = [
+    // The call saved parts state their brief by; `Brief` is the entry, and a key of what the part returns.
+    "brief",
     "__parcadTreatmentSource",
     "__parcadPartBody",
     "__parcadShadowedBuiltins",

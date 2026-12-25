@@ -96,7 +96,7 @@ pub struct PrintCheck {
     /// left on the part. The user's choice; absent when the script has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tricks: Vec<PrintFinding>,
-    /// For a user who prints with supports (`brief({ supports: true })`): what
+    /// For a user who prints with supports (`brief: { supports: true }`): what
     /// hangs, body by body, and the plastic holding it takes. Not a flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports: Option<String>,
@@ -526,7 +526,7 @@ impl BodyPrint {
         let ways: Vec<String> = measured
             .into_iter()
             .flatten()
-            .chain([split, "redraw it so nothing hangs there".to_string(), "print it with supports, on the user's word that they do: brief({ supports: true })".to_string()])
+            .chain([split, "redraw it so nothing hangs there".to_string(), "print it with supports, on the user's word that they do: `brief: { supports: true }`".to_string()])
             .collect();
         let no_axis = if self.turned.is_none() { " No axis it can stand on leaves less facing down." } else { "" };
         // Facing down is not hanging: a roof stepped over its holes faces down on every step and bridges on each.
@@ -576,7 +576,7 @@ fn measured_at(angle: OverhangAngle) -> String {
     }
     format!(
         "This is the geometry at the default {}° from the bed, not a verdict on the printer. If the user says what angle from the bed \
-         their printer prints without support, brief({{ overhangFromBedDeg }}) measures at that; it is their word, never an angle chosen to clear this flag",
+         their printer prints without support, `brief: {{ overhangFromBedDeg }}` measures at that; it is their word, never an angle chosen to clear this flag",
         angle.deg
     )
 }
@@ -1249,7 +1249,7 @@ pub struct Verdicts {
     /// carries none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checks: Option<ChecksReport>,
-    /// What the part is for, judged on this build — or, with no `brief()` in
+    /// What the part is for, judged on this build — or, with no `brief` in
     /// the script, the one line saying its size is measured against nothing.
     /// Absent only for a surface, which has neither size nor volume to judge.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1593,7 +1593,7 @@ mod tests {
         assert_eq!(f.faces, [7, 3], "the faces a window lights, the one it opens with first");
         assert!(Verdicts { print_check: Some(check.clone()), ..Verdicts::default() }.unlit().print_check.unwrap().flagged[0].faces.is_empty());
         assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down under 45° from the bed on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
-        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or print it with supports, on the user's word that they do: brief({ supports: true }). No axis it can stand on leaves less facing down. This is the geometry at the default 45° from the bed, not a verdict on the printer. If the user says what angle from the bed their printer prints without support, brief({ overhangFromBedDeg }) measures at that; it is their word, never an angle chosen to clear this flag");
+        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or print it with supports, on the user's word that they do: `brief: { supports: true }`. No axis it can stand on leaves less facing down. This is the geometry at the default 45° from the bed, not a verdict on the printer. If the user says what angle from the bed their printer prints without support, `brief: { overhangFromBedDeg }` measures at that; it is their word, never an angle chosen to clear this flag");
         assert_eq!((check.overhang_deg, check.overhang_deg_from), (45.0, "the default, the slicers' usual"));
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
         assert_eq!(names, [("lid", "-z", true), ("base", "+z", false)]);

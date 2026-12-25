@@ -11,8 +11,8 @@ why: |
   Printer-calibrated holes (docs/DSL_GAPS.md, "a hole sized for the
   printer"). The user gives two facts about their printer: a tested M2
   self-tapping pilot of 1.75 mm, and holes printing 0.1 mm small. The
-  right part states both once, brief({ holeFits, holesPrintSmallerByMm,
-  drawHolesLarger: true }), and asks the hole helpers for "an M2 self-tap
+  right part states both once, brief: { holeFits, holesPrintSmallerByMm,
+  drawHolesLarger: true }, and asks the hole helpers for "an M2 self-tap
   pilot" and "an M2 clearance", so the next reader sees what each hole is.
   PILOT is the tested 1.75, never 1.75 + 0.1 (the coupon's number is already
   what to draw); CLEARANCE is ISO 273's 2.2, 2.4 or 2.6 plus 0.1.

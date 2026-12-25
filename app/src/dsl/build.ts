@@ -1,6 +1,6 @@
 import { isObject, list, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
-import { type Brief } from "./brief";
+import { takeReturnedBrief, type Brief } from "./brief";
 import { checkNamesError, checkShapeError, judgedInOneBuild, mechanismOf, type BodyNames, type Check, type GraphMechanism, type Part } from "./checks";
 import { stamped } from "./features";
 import { frameToAst, serializeFrameRef, type VisitShape } from "./frame-ref";
@@ -341,11 +341,17 @@ export function build(
         }))
       : returnedBodies(root);
   const checks = root instanceof Group ? undefined : checksOf(root, visit);
+  if (!(root instanceof Group)) {
+    if ((root as Record<string, unknown>).brief instanceof Shape) {
+      throw new Error('a body cannot be named "brief": that key says what the part is for (read_docs dsl, Brief); rename the body');
+    }
+    takeReturnedBrief(root);
+  }
   if (entries.length === 0) {
     throw new Error(
-      checks === undefined
+      Object.keys(root).length === 0
         ? "the script returned an empty object; return one shape, or name each body: return { base, lid }"
-        : "the script returned checks and no bodies; name each body beside them: return { base, lid, checks }",
+        : `the script returned ${list(Object.keys(root))} and no bodies; name each body beside: return { base, lid, ${Object.keys(root).join(", ")} }`,
     );
   }
   refuseRepeatedNames(entries);

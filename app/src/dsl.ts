@@ -7,8 +7,12 @@
  * - A script returns one shape, or named bodies, `return { base, lid }`,
  *   which are measured apart and against each other and never fused.
  *   Selectors, tags and treatments work inside one body.
- * - `checks: [...]` beside the bodies is a list of rules the build must
- *   hold, judged on every build and reported first; see `Check`.
+ * - What is said of the whole part goes beside the bodies: `brief: {...}`,
+ *   what it is for, and `checks: [...]`, rules the build must hold, judged on
+ *   every build and reported first; see `Brief` and `Check`.
+ * - Pick edges with a string, `">Z"` the top ones, `"|Z"` the upright ones,
+ *   its terms joined by `and` only. A query says the rest: `{ any: [...] }` is
+ *   either, `{ not: {...} }` is all but; see `EdgeQuery`.
  * - A part too long for the bed is cut with `splitAt(at, { up: "x", seam:
  *   "puzzle" })`: two halves that print flat and lock with no glue, the seam
  *   any curve you draw. Draw no peg, tab or dovetail yourself.
@@ -20,8 +24,17 @@
  *   from `lib.js`, then `import { slab } from "./lib.js"` in part.js. A file
  *   imports only files below it, never one that imports it back.
  *
- *     const hole = cylinder(3, 40);
- *     return box(60, 30, 6).cut(hole.at(20, 0, 0), hole.at(-20, 0, 0));
+ * A whole part, a rest for three pens:
+ *
+ *     const bar = box(80, 30, 12).fillet(6, "|Z").chamfer(1, ">Z").chamfer(1, "<Z");
+ *     const pen = cylinder(6, 40).rotate("x", 90); // a cylinder's axis is z; turned about x, it is y
+ *     const rest = bar.cut(pen.at(-24, 0, 7), pen.at(0, 0, 7), pen.at(24, 0, 7));
+ *
+ *     return {
+ *       rest,
+ *       brief: { envelope: [90, 40, 20] },
+ *       checks: [{ size: { is: [80, 30, 12] } }, { wall: { min: 2 } }],
+ *     };
  *
  * @remarks
  * A script builds a description of intent; no geometry is computed in

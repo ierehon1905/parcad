@@ -7,7 +7,7 @@
 //! its six user turns were corrections of it (docs/COIN_HOLDER_REVIEW.md,
 //! Appendix C §1).
 //!
-//! A brief is data, not a body: `brief({ ... })` at the top of a script,
+//! A brief is data, not a body: `brief: { ... }` beside the bodies a script returns,
 //! stamped on the graph beside `checks`, so it survives a redesign, a
 //! `.history` snapshot and a hand edit. Unlike a check it never refuses a
 //! save — a part is over its envelope for most of the time it is being
@@ -274,7 +274,7 @@ impl Brief {
         }
         if self.is_empty() {
             return Err(format!(
-                "brief() was given nothing to judge the part against; its keys are {}, and \
+                "brief says nothing to judge the part against; its keys are {}, and \
                  envelope is the one that catches \"it's too big\"",
                 KEYS.join(", ")
             ));

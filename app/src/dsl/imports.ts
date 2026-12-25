@@ -1,3 +1,4 @@
+import { takeReturnedBrief } from "./brief";
 import { isObject, list, normalize, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
 import { returnedBodies } from "./build";
@@ -494,7 +495,11 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
   runState.importCallStack ??= new Error().stack;
   runState.importing.push(frame);
   let result: unknown;
-  const run = () => fn(...names.map((n) => api[n]));
+  const run = () => {
+    const returned = fn(...names.map((n) => api[n]));
+    if (!(returned instanceof Shape) && !(returned instanceof Group)) takeReturnedBrief(returned);
+    return returned;
+  };
   try {
     try {
       result = run();

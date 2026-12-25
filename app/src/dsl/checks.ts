@@ -1,3 +1,4 @@
+import { type Brief } from "./brief";
 import { isObject, list, normalize, render, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
 import { describe, motionsThroughFrames, type PrintAxis, type PrintedTogether } from "./build";
@@ -27,7 +28,7 @@ export type Part = Shape | Group | Bodies;
 
 /** @internal The named bodies of a {@link Part}, and the groups of them. */
 export interface Bodies {
-  [name: string]: Shape | Group | PrintedTogether | Bodies | Check[] | Mechanism;
+  [name: string]: Shape | Group | PrintedTogether | Bodies | Brief | Check[] | Mechanism;
 }
 
 /**
@@ -129,7 +130,7 @@ export interface Check {
   gapAtLeast?: number;
   /** And the most. */
   gapAtMost?: number;
-  /** For `wall`: tags left out, or `"feather"`/`"edge"`. */
+  /** Beside `wall`: tags left out, or `"feather"`/`"edge"`. */
   ignore?: string[];
   /** For `wall`: only material on these tags. */
   on?: string[];
@@ -460,6 +461,15 @@ const CHECK_KEYS = ["clear", "interferes", "touching", "turns", "slides", "moves
 
 const CHECK_HEADS = CHECK_KEYS.slice(0, 15);
 
+/** What goes inside each check whose value is an object of its own; every other key of a check goes beside it. */
+const KEYS_INSIDE: Record<string, string[]> = {
+  wall: ["min"],
+  size: ["is", "max"],
+  holes: ["diameter", "count", "through", "at", "axis"],
+  feature: ["tag", "size", "center"],
+  standsOn: ["atLeast"],
+};
+
 const CHECK_SYNONYMS: Record<string, string> = {
   turn: "turns",
   rotate: "turns",
@@ -547,6 +557,8 @@ function checkShapeError(check: unknown, index: number): string | undefined {
   const heads = CHECK_HEADS.filter((key) => check[key] !== undefined);
   if (heads.length === 0) return `${at} names nothing to check; one of ${list(CHECK_HEADS)} says what it reads.`;
   if (heads.length > 1) return `${at} carries ${list(heads)} at once; a check reads one thing, so write one check per key.`;
+  const inside = keyInsideError(check, heads[0]);
+  if (inside !== undefined) return `${at}: ${inside}`;
   for (const key of ["clear", "interferes", "touching"]) {
     const pair = check[key];
     if (pair === undefined) continue;
@@ -576,6 +588,20 @@ function checkShapeError(check: unknown, index: number): string | undefined {
     return `${at}: inPlace: true goes beside sameInEvery, for bodies that stand in the same place in every variant too.`;
   }
   return undefined;
+}
+
+/** Why a key inside `head` cannot stay there: it goes beside, `{ wall: { min: 1 }, ignore: ["edge"] }`, or is none of its keys. */
+function keyInsideError(check: Record<string, unknown>, head: string): string | undefined {
+  const own = KEYS_INSIDE[head];
+  const value = check[head];
+  if (own === undefined || !isObject(value)) return undefined;
+  const misplaced = Object.keys(value).find((key) => !own.includes(key) && CHECK_KEYS.includes(key) && !CHECK_HEADS.includes(key));
+  if (misplaced === undefined) {
+    const named = unknownKeys(value, own, (key, given) => (head === "holes" && ["along", "direction", "about"].includes(normalize(key)) ? spelled("axis", given) : undefined));
+    return named && `${head} ${named}; its keys are ${list(own)}.`;
+  }
+  const kept = own.filter((key) => key in value).map((key) => `${key}: ${render(value[key])}`);
+  return `${misplaced} goes beside ${head}, not inside it: { ${head}: { ${kept.join(", ")} }, ${misplaced}: ${render(value[misplaced])} }.`;
 }
 
 /** Why a `turns` or `slides` check cannot be read, naming the shape to write. */
