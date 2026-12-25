@@ -61,7 +61,7 @@ export function problemsOf(snapshot: Snapshot): Problem[] {
  * mark, so the tab is never clean beside a mark that is not.
  */
 export function problemCount(): { n: number; tone: Problem["tone"] } | undefined {
-  const snapshot = S.snapshot.value;
+  const snapshot = S.ownSnapshot.value;
   const own = snapshot ? problemsOf(snapshot) : [];
   const others = otherVariants();
   const failing = others.reduce((n, { known }) => n + (known === undefined ? 0 : "error" in known ? 1 : refusals(known.snapshot).length), 0);
@@ -125,7 +125,7 @@ function refusals(snapshot: Snapshot): Problem[] {
 const overBrief = (snapshot: Snapshot): Problem[] => failures(snapshot).filter(({ key }) => key === "envelope" || key === "budget");
 
 export function Problems() {
-  const snapshot = S.snapshot.value;
+  const snapshot = S.ownSnapshot.value;
   if (!snapshot) {
     return <p class="m-0 px-4 py-4 text-ink-dim">Nothing is built yet.</p>;
   }

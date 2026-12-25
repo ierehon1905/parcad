@@ -111,6 +111,17 @@
       transform: translateX(300%);
     }
   }
+
+  /* A band of focus travelling across a blurred picture: the mask slides over it. */
+  --animate-focus-sweep: focus-sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  @keyframes focus-sweep {
+    from {
+      mask-position: 100% 0;
+    }
+    to {
+      mask-position: 0% 0;
+    }
+  }
 }
 
 @layer base {

@@ -949,6 +949,11 @@ mod tests {
 
     /// Run a reply's kernel ticket with `answer`, then the call again.
     fn through_kernel(reply: Reply, respond: impl Fn(&Request) -> Response) -> Reply {
+        through_kernel_within(20_000, reply, respond)
+    }
+
+    /// [`through_kernel`], for a request sent with `budget_ms` of kernel time.
+    fn through_kernel_within(budget_ms: u64, reply: Reply, respond: impl Fn(&Request) -> Response) -> Reply {
         let Reply::Kernel {
             call,
             ticket,
@@ -958,17 +963,10 @@ mod tests {
         else {
             panic!("expected the call to pause for the kernel, got {reply:?}")
         };
-        assert_eq!(
-            timeout_ms, 20_000,
-            "the host's own budget travels with the request"
-        );
+        assert_eq!(timeout_ms, budget_ms, "the host's own budget travels with the request");
         let (request, _) = packet::unpack_request(&bytes).unwrap();
         let packed = packet::pack_response(respond(&request), &[]).unwrap();
-        answer(
-            ticket,
-            Outcome::Replied(&packed, Duration::from_millis(1234)),
-        )
-        .unwrap();
+        answer(ticket, Outcome::Replied(&packed, Duration::from_millis(1234))).unwrap();
         // The print check sweeps the build it just made: a second pause,
         // answered with a sweep that found nothing.
         let mut reply = retry(call);
@@ -1005,13 +1003,15 @@ mod tests {
     /// still to come, then the print check, from the build kept between them.
     #[test]
     fn the_window_draws_first_and_measures_after_in_a_tab_too() {
+        // A window's step gets three times a call's budget; compiled for a tab, whose own default is as long, once.
+        let patience_ms = 60_000;
         in_tab(|_| {
             let paused = call(Input::Route {
                 method: "POST".into(),
                 path: "evaluate".into(),
                 body: json!({"graph": graph(13), "measure_later": true}),
             });
-            let drawn = through_kernel(paused, |request| {
+            let drawn = through_kernel_within(patience_ms, paused, |request| {
                 assert!(request.drawing, "only what drawing needs");
                 let mut drawn = cube(13.0);
                 if let Response::Ok(success) = &mut drawn {
@@ -1032,13 +1032,13 @@ mod tests {
                     body: json!({"graph": graph(13)}),
                 })
             };
-            let finished = through_kernel(measure(), |request| {
+            let finished = through_kernel_within(patience_ms, measure(), |request| {
                 assert!(!request.drawing && request.perceive.is_none(), "the bodies finished: {request:?}");
                 cube(13.0)
             });
             let Reply::Json(finished) = finished else { panic!("{finished:?}") };
             assert_eq!(finished["measuring"], json!([{"field": "print_check"}]));
-            let measured = through_kernel(measure(), |request| {
+            let measured = through_kernel_within(patience_ms, measure(), |request| {
                 assert!(request.perceive.is_some(), "only the sweep: the build is kept: {request:?}");
                 no_thin_walls()
             });

@@ -68,9 +68,9 @@ const tagAt = (tag: string) => (source: string) =>
   new RegExp(`\\.tag\\(\\s*["'\`]${escaped(tag)}["'\`]\\s*\\)`).exec(source)?.index;
 
 export function PartTree() {
-  const snapshot = S.snapshot.value;
-  const doc = S.lastGraph.value;
   const path = S.openPath.value;
+  const snapshot = S.ownSnapshot.value;
+  const doc = S.lastGraph.value;
 
   if (!path) return <p class="m-0 px-4 py-4 text-ink-dim">No part is open.</p>;
 

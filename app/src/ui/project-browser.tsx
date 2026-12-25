@@ -108,7 +108,7 @@ export function ProjectBrowser() {
     try {
       await backend.renameProject(from, to);
       assistant.partMoved(from, to);
-      if (S.openPath.peek() === from) S.openPath.value = to;
+      S.partMoved(from, to);
       await refresh();
     } catch (e) {
       await failed(e);
@@ -591,7 +591,7 @@ function PartMenu({
           try {
             await backend.deleteProject(part.path);
             assistant.partMoved(part.path, undefined);
-            if (S.openPath.peek() === part.path) S.openPath.value = undefined;
+            S.partMoved(part.path, undefined);
             forgetThumbnail(part.path);
             await refresh();
           } catch (e) {

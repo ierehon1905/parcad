@@ -6,6 +6,7 @@ use parcad_evaluation::{MeshMeasures, PrintCheck};
 use parcad_occt::MeshFor;
 use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 /// What a build came out of, for the copy of it on disk; a tab keeps none.
 #[cfg(not(target_os = "emscripten"))]
@@ -249,6 +250,16 @@ pub(super) fn cached_checks(key: &str) -> Option<ChecksReport> {
 
 pub(super) fn keep_checks(key: &str, checks: &ChecksReport) {
     change(key, |build| build.checks = Some(checks.clone()));
+}
+
+/// The most kernel time one step of drawing or measuring a window's part gets,
+/// within what the account may ask for: three times a call's default, since a
+/// window has no `timeout_s` to raise. The showcase engine took 22 s to draw
+/// on a busy machine, and a window that stopped at 20 showed nothing at all.
+/// A browser tab's default is already that long.
+pub(super) fn patience_of_a_window() -> Duration {
+    let times = if cfg!(target_os = "emscripten") { 1 } else { 3 };
+    (times * parcad_occt::default_timeout()).min(crate::tenant::current().limits.kernel_timeout_max)
 }
 
 #[cfg(test)]

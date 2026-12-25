@@ -37,16 +37,6 @@ import { bodySpans, type Geometry } from "./viewport";
 
 /** Whether the camera has been framed on this part yet. */
 let framed = false;
-/**
- * Which part the geometry currently on screen belongs to.
- *
- * A failed build deliberately leaves the last good part rendered, so a broken
- * keystroke does not blank the viewport. That is only defensible while the
- * geometry is still *this* part's: if the first build after opening another one
- * fails, everything on screen — the solid, its volume, its watertightness —
- * describes a part the titlebar is no longer naming.
- */
-let shownPath: string | undefined;
 let targetPreviewRequest = 0;
 /** A save is between reading the editor and writing the disk. */
 let saving = false;
@@ -214,7 +204,7 @@ export async function run() {
     const of = asked ?? variants.declared.peek()?.default;
     if (of !== undefined && textBuilt === edits) variants.keep(of, { error: e instanceof Error ? e.message : String(e) });
     const still = S.lastVariant.peek()?.name;
-    S.setStatus(shownPath === undefined ? "failed" : `failed · showing ${still === undefined || still === of ? "the last part that built" : `${still}, the last that built`}`, "failed");
+    S.setStatus(S.drawnPath.value === undefined ? "failed" : `failed · showing ${still === undefined || still === of ? "the last part that built" : `${still}, the last that built`}`, "failed");
     if (revision !== undefined) {
       report({ id: viewerId, revision, built: false, error: e instanceof Error ? e.message : String(e) });
     }
@@ -552,12 +542,12 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
   showingShipped = result.shipped === true;
   const snapshot = result.snapshot;
   S.measuring.value = result.measuring ?? [];
-  if (shownPath !== S.openPath.value) {
+  if (S.drawnPath.value !== S.openPath.value) {
     // Another part is looked at as a photo too; the bed was the last one's.
     [S.hiddenBodies.value, S.view.value] = [hiddenIn(S.openPath.value), S.printView.peek() ? "model" : S.view.peek()];
     focusBodies([]);
   }
-  shownPath = S.openPath.value;
+  S.drawnPath.value = S.openPath.value;
   S.snapshot.value = snapshot;
   const edges = result.edges;
   S.visibleEdges.value = edges;
@@ -775,12 +765,12 @@ export function showError(e: unknown) {
   // describe something the titlebar is no longer naming, and a stale volume
   // presented under a new name is the confident wrong answer this project
   // refuses to give.
-  if (shownPath !== S.openPath.value) discardShownPart();
+  if (S.drawnPath.value !== S.openPath.value) discardShownPart();
 }
 
 /** Drop the rendered part and everything measured from it. */
 function discardShownPart() {
-  shownPath = undefined;
+  S.drawnPath.value = undefined;
   drawings++;
   S.snapshot.value = undefined;
   S.measuring.value = [];
@@ -989,6 +979,8 @@ export async function openProject(path: string) {
     annotations: Transaction.addToHistory.of(false),
   });
   if (path !== S.openPath.peek()) openedHere = path;
+  // Said now, since the build may first wait for a measurement of the part being left.
+  if (openedHere === path) S.setStatus("evaluating", "busy");
   S.openPath.value = path;
   S.savedSource.value = source;
   S.docSource.value = source;

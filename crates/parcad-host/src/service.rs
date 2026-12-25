@@ -1109,7 +1109,7 @@ pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, 
 }
 
 fn evaluate_first_for(doc: &Doc, budget: Option<Duration>, mesh_for: MeshFor) -> Result<Evaluated, String> {
-    let built = build_exact(doc, budget, false, Needs::Drawing, mesh_for)?;
+    let built = build_exact(doc, Some(budget.unwrap_or_else(builds::patience_of_a_window)), false, Needs::Drawing, mesh_for)?;
     let measures = built.measures()?;
     let mut evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pending_pairs(&built.success));
@@ -1163,14 +1163,16 @@ const PAIRS_SLICE: Duration = Duration::from_secs(1);
 /// [`evaluate`] returns.
 pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     let t0 = std::time::Instant::now();
-    let mut built = build_exact(doc, None, false, Needs::Drawing, MeshFor::Showing)?;
+    let patience = builds::patience_of_a_window();
+    let opts = parcad_occt::Options { timeout: patience, ..pair_options(doc) };
+    let mut built = build_exact(doc, Some(patience), false, Needs::Drawing, MeshFor::Showing)?;
     let mut pairs = None;
     let stepped = built.success.drawing || built.success.pairs_left > 0;
     if built.success.drawing {
-        built = finished(doc, built, parcad_occt::Pairs::Held, &pair_options(doc))?;
+        built = finished(doc, built, parcad_occt::Pairs::Held, &opts)?;
         pairs = pending_pairs(&built.success);
     } else if built.success.pairs_left > 0 {
-        built = more_pairs(doc, built, Some(PAIRS_SLICE), &pair_options(doc))?;
+        built = more_pairs(doc, built, Some(PAIRS_SLICE), &opts)?;
         pairs = pending_pairs(&built.success);
     }
     let measures = built.measures()?;
@@ -1189,7 +1191,7 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
                 waiting = Some(pending);
             }
         } else {
-            judged_print_check(doc, &built, &snapshot, None)?;
+            judged_print_check(doc, &built, &snapshot, Some(patience))?;
         }
     }
     let mut measuring = with_known_verdicts(doc, &built, &mut snapshot, pairs);
@@ -3543,6 +3545,10 @@ pub(crate) mod tests {
         assert_eq!(on_server.0.kernel, Duration::from_secs(60));
         assert_eq!(on_server.0.script, Duration::from_secs(30), "a server's script stops at 30 s, however much kernel it asks for");
         assert_eq!(on_server.1.kernel, parcad_occt::default_timeout().min(Duration::from_secs(60)));
+        let windows = |account| crate::tenant::scope(account, builds::patience_of_a_window);
+        let most = Duration::from_secs(60);
+        assert_eq!(windows(crate::tenant::tests::hosted_at("a", &tenants)), (3 * parcad_occt::default_timeout()).min(most));
+        assert_eq!(windows(crate::tenant::tests::local_at(&tenants)), 3 * parcad_occt::default_timeout());
 
         let local = crate::tenant::tests::local_at(&tenants);
         let asked = crate::tenant::scope(local.clone(), || budget(Some(600.0)));

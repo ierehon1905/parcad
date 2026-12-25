@@ -22,7 +22,7 @@
  * hold it, select it or say it is stale. It may not derive one.
  */
 
-import { computed, signal } from "@preact/signals";
+import { batch, computed, signal } from "@preact/signals";
 import type { EditorView } from "codemirror";
 import type * as dsl from "./dsl";
 import type { AgentLink, AvailableUpdate, KernelLoad, McpStatus } from "./backend";
@@ -460,8 +460,28 @@ export const isDirty = computed(
 
 // ------------------------------------------------------------ the evaluation
 
+/**
+ * Which part the geometry currently on screen belongs to.
+ *
+ * A failed build deliberately leaves the last good part rendered, so a broken
+ * keystroke does not blank the viewport. That is only defensible while the
+ * geometry is still *this* part's: if the first build after opening another one
+ * fails, everything on screen — the solid, its volume, its watertightness —
+ * describes a part the titlebar is no longer naming.
+ */
+export const drawnPath = signal<string | undefined>(undefined);
 /** The last measurements, kept so a save can describe the part it saved. */
 export const snapshot = signal<EvaluationSnapshot | undefined>(undefined);
+/** The open part's own measurements: none while the part before it is still what is on screen. */
+export const ownSnapshot = computed(() => (drawnPath.value === openPath.value ? snapshot.value : undefined));
+
+/** A part's file was renamed, or put in the trash: if it is the open one, what is drawn is still it. */
+export function partMoved(from: string, to: string | undefined) {
+  batch(() => {
+    if (drawnPath.peek() === from) drawnPath.value = to;
+    if (openPath.peek() === from) openPath.value = to;
+  });
+}
 /** The last graph that evaluated cleanly, kept for export. */
 export const lastGraph = signal<dsl.Doc | null>(null);
 /**

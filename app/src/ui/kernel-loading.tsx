@@ -4,10 +4,13 @@
  * A page that carries its own kernel first downloads and compiles it; every
  * transport then builds the first part before there is geometry. Both waits
  * used to leave the viewport blank — ParCAD web's first part takes seconds
- * in a tab — so both say what is happening. Once a part has been drawn a
- * rebuild keeps the last one on screen, and this renders nothing.
+ * in a tab — so both say what is happening. A part with a saved picture waits
+ * behind that instead (`part-arriving.tsx`), and one without, opened after
+ * another, says so over the part it replaces. A rebuild keeps the last good
+ * part on screen, and this renders nothing.
  */
 
+import * as arriving from "../arriving";
 import { fmt } from "../engine";
 import * as S from "../state";
 import { Glass } from "./components/Glass";
@@ -16,7 +19,8 @@ const mb = (bytes: number) => fmt(bytes / 1_000_000);
 
 export function KernelLoading() {
   const load = S.kernelLoad.value;
-  const building = !load && !S.snapshot.value && S.status.value.tone === "busy";
+  const nothingOfIt = !S.snapshot.value || arriving.late.value;
+  const building = !load && nothingOfIt && !arriving.picture.value && S.status.value.tone === "busy";
   if (!load && !building) return null;
 
   const text = load

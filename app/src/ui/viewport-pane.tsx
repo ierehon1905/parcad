@@ -25,6 +25,7 @@ import { Viewport } from "../viewport";
 import { ViewBar } from "./components/ViewBar";
 import { EntityInspector } from "./entity-inspector";
 import { KernelLoading } from "./kernel-loading";
+import { PartArriving } from "./part-arriving";
 import { PhotoCanvas, PhotoTools } from "./photo-pane";
 import { PrintSwitch } from "./print-switch";
 import { TargetPreview } from "./target-preview";
@@ -81,6 +82,7 @@ export function ViewportPane() {
       }`}
     >
       <div id="viewport" ref={host} class="absolute inset-0" />
+      <PartArriving />
       {S.photoView.value && <PhotoCanvas />}
 
       {/* What you are looking at along the top, and under it what describes the thing you are pointing at. */}
