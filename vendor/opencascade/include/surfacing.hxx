@@ -1423,6 +1423,18 @@ inline std::unique_ptr<TopoDS_Shape> parcad_private_copy(const TopoDS_Shape &sha
   return std::make_unique<TopoDS_Shape>(copy.Shape());
 }
 
+// PARCAD: where each piece of the shape's topology is held, wherever it is
+// placed: two shapes with none in common can each be meshed on its own thread.
+inline rust::Vec<size_t> parcad_held_at(const TopoDS_Shape &shape) {
+  ParcadShapeMap pieces;
+  TopExp::MapShapes(shape, pieces);
+  rust::Vec<size_t> at;
+  for (int i = 1; i <= pieces.Extent(); ++i) {
+    at.push_back(reinterpret_cast<size_t>(pieces(i).TShape().get()));
+  }
+  return at;
+}
+
 // PARCAD: drop every face's triangulation and every edge's polygons, so the
 // next mesh starts from nothing.
 inline void parcad_clear_mesh(const TopoDS_Shape &shape) { BRepTools::Clean(shape); }

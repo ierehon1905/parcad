@@ -223,6 +223,13 @@ impl Shape {
         boxed(ffi::parcad_private_copy(&self.inner))
     }
 
+    /// Where each piece of this shape's topology is held in memory, wherever it
+    /// is placed. A mesh is written on the topology, so two shapes that have
+    /// none in common can be meshed at once.
+    pub fn held_at(&self) -> Vec<usize> {
+        ffi::parcad_held_at(&self.inner)
+    }
+
     /// Drop the triangulation, so the next mesh is made from nothing.
     pub fn clear_mesh(&self) {
         ffi::parcad_clear_mesh(&self.inner);
@@ -410,6 +417,7 @@ pub(crate) mod ffi {
         fn parcad_clear_mesh(shape: &TopoDS_Shape);
         fn parcad_bare_copy(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;
         fn parcad_private_copy(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;
+        fn parcad_held_at(shape: &TopoDS_Shape) -> Vec<usize>;
         fn parcad_polygon_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face) -> Result<Vec<f64>>;
         fn parcad_bend_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face, t: f64) -> Result<Vec<f64>>;
         fn parcad_free_edges(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;

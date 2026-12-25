@@ -66,8 +66,6 @@ mod validity;
 mod tests;
 
 pub(crate) use ahead::build_ahead;
-#[cfg(test)]
-pub(crate) use ahead::Room;
 pub use anchors::{anchors_to_measure, resolve_motion_specs};
 pub use assembly::{build_part, build_with_treatment_edges, BuiltBody, BuiltPart, NamedFaces};
 pub use cache::{with_reuse, BuildCache};

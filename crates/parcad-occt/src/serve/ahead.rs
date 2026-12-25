@@ -127,10 +127,56 @@ mod tests {
         assert_eq!(whole["bodies"].as_array().map(Vec::len), Some(4), "{}", whole["bodies"]);
     }
 
+    /// One drilled plate returned as it is, joined to a block, and turned
+    /// three ways: the first two keep faces of the plate itself.
+    fn repeated(bore_r: f64) -> Value {
+        let turned = |degrees: f64| json!({"op":"rotate","child":2,"axis":{"x":0,"y":0,"z":1},"degrees":degrees});
+        json!({"units":"mm","root":8,"nodes":[
+            {"op":"cuboid","size":{"x":20,"y":20,"z":4}},
+            {"op":"cylinder","r":bore_r,"h":10,"tag":"bore"},
+            {"op":"difference","base":0,"tools":[1],"blend":0},
+            {"op":"cuboid","size":{"x":4,"y":4,"z":30}},
+            {"op":"union","children":[2,3],"blend":0},
+            turned(20.0), turned(40.0), turned(60.0),
+            {"op":"bodies","bodies":[{"name":"plate","child":2},{"name":"post","child":4},{"name":"a","child":5},{"name":"b","child":6},{"name":"c","child":7}]}]})
+    }
+
+    #[test]
+    fn a_shape_returned_several_times_is_the_part_built_one_body_at_a_time() {
+        let whole = answered_alike(&repeated(2.0), &repeated(6.0));
+        assert_eq!(whole["status"], "ok", "{whole}");
+    }
+
+    /// A mesh is written on the topology, so bodies that hold any in common
+    /// are drawn on one thread; the turned copies hold none.
+    #[test]
+    fn bodies_that_share_topology_are_drawn_on_one_thread() {
+        let doc: Doc = serde_json::from_value(repeated(6.0)).unwrap();
+        let drawn = std::sync::Mutex::new(Vec::new());
+        backend::build_ahead(&doc, &mut BuildCache::default(), &|_, body, _| {
+            let held: std::collections::HashSet<usize> = body.shape.held_at().into_iter().collect();
+            drawn.lock().unwrap().push((body.name.unwrap().to_owned(), std::thread::current().id(), held));
+        })
+        .unwrap();
+        let mut drawn = drawn.into_inner().unwrap();
+        drawn.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(drawn.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "plate", "post"]);
+        let mut sharing = Vec::new();
+        for (at, (one, its_thread, held)) in drawn.iter().enumerate() {
+            for (other, thread, also) in &drawn[at + 1..] {
+                if !held.is_disjoint(also) {
+                    assert_eq!(its_thread, thread, "{one} and {other}");
+                    sharing.push((one.as_str(), other.as_str()));
+                }
+            }
+        }
+        assert_eq!(sharing, [("plate", "post")]);
+    }
+
     /// With no thread to be had, the one that asks does the work itself.
     #[test]
     fn a_part_is_built_where_no_thread_can_be_started() {
-        let _all = backend::Room::take(usize::MAX);
+        let _all = crate::threads::Room::take(usize::MAX);
         assert_eq!(answered_alike(&assembly(2.0), &assembly(2.5))["status"], "ok");
     }
 

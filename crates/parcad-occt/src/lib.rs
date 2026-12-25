@@ -52,6 +52,8 @@ mod skinned;
 mod stepped;
 #[cfg(feature = "kernel")]
 mod teardrop;
+#[cfg(feature = "kernel")]
+mod threads;
 
 pub use bodies::{body_meshes, measure_bodies, measure_body_stats, BodyMeshStats, MeasuredBody};
 pub use host::{

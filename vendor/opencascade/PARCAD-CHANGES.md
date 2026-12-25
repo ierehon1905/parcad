@@ -828,6 +828,8 @@ place, as a fillet was measured to under "Self-intersection, orientation, and
 a treatment that leaves its input alone" above; so two threads measuring
 against one body each work on a copy of their own, and what one boolean writes
 is never what another thread reads.
+`Shape::held_at` lists where each piece of a shape's topology is held, wherever
+it is placed: bodies with none in common are meshed each on its own thread.
 
 ## `Face::normals`, `FaceNormals`
 

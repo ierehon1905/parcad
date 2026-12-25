@@ -10,39 +10,9 @@
 //! was built beside it. docs/ARCHITECTURE.md, "Built side by side".
 
 use super::*;
-use crate::protocol::{on_thread, thread_waits};
+use crate::threads::{at_once, side_by_side, Sets};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
-/// A thread's stack: as much as the main thread has, for a graph walked by
-/// recursion. A hosted worker's memory cap counts it whole, touched or not.
-const STACK_BYTES: usize = 8 << 20;
-
-/// Threads building now, at every level together.
-static RUNNING: AtomicUsize = AtomicUsize::new(0);
-
-/// Room for some threads among those building at once, given back when dropped.
-pub(crate) struct Room(pub(crate) usize);
-
-impl Room {
-    /// Room for as many of `wanted` as are left: twice the cores in all, since
-    /// a thread that has split its own work only waits.
-    pub(crate) fn take(wanted: usize) -> Self {
-        let most = 2 * threads();
-        let mut got = 0;
-        let _ = RUNNING.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |running| {
-            got = wanted.min(most.saturating_sub(running));
-            Some(running + got)
-        });
-        Self(got)
-    }
-}
-
-impl Drop for Room {
-    fn drop(&mut self) {
-        RUNNING.fetch_sub(self.0, Ordering::Relaxed);
-    }
-}
+use std::sync::Arc;
 
 /// The least [`work`] inside one body that is worth a thread: one swept or lofted shape.
 const HEAVY: usize = 40;
@@ -65,11 +35,22 @@ struct Group {
     work: usize,
 }
 
-/// A group on its way to the thread that builds it, or back.
-struct Sent(Group);
+/// A group on its way to the thread that builds it, or bodies to the one that draws them.
+struct Sent<T>(T);
 // Every shape and maker chain a group's cache reaches is reached from no other
 // cache in use: a common one would be under a common key, and those are one group.
-unsafe impl Send for Sent {}
+unsafe impl Send for Sent<Group> {}
+// Bodies drawn at once hold no piece of topology in common, which `Shape::held_at`
+// says of the finished shapes, and what is measured of them starts in a cache of its own.
+unsafe impl Send for Sent<(Vec<&Finished<'_>>, crate::serve::MeasureCache)> {}
+
+/// A body as it was built, for its drawing.
+struct Finished<'a> {
+    name: &'a str,
+    names: NamedFaces,
+    shape: Shape,
+    key: Option<String>,
+}
 
 /// The document, each node's [`Doc::subtree_key`] and each subtree's [`work`].
 struct Plan<'a> {
@@ -97,7 +78,7 @@ pub(in crate::backend) fn still_wanted() -> Result<()> {
 /// Build into `cache` what `doc` needs and it does not hold, handing each body
 /// of several to `built`. A refusal is kept for the request to meet in its turn.
 pub(crate) fn build_ahead(doc: &Doc, cache: &mut BuildCache, built: &Built) -> Result<()> {
-    if threads() < 2 {
+    if at_once() < 2 {
         return Ok(());
     }
     cache.turn_to(doc);
@@ -108,27 +89,55 @@ pub(crate) fn build_ahead(doc: &Doc, cache: &mut BuildCache, built: &Built) -> R
         return plan.split(Piece { node: doc.root, offset: DVec3::ZERO }, cache);
     };
     let pieces: Vec<Piece> = bodies.iter().map(|body| Piece { node: body.child, offset: DVec3::ZERO }).collect();
-    let alone = plan.side_by_side(&pieces, 0, cache, &|cache, at| {
-        let body = &bodies[at];
-        breadcrumb(&format!("body {} (node {})", body.name, body.child));
+    let build = |cache: &mut BuildCache, at: usize| {
+        breadcrumb(&format!("body {} (node {})", bodies[at].name, bodies[at].child));
         plan.split(pieces[at], cache)?;
-        let (names, shape, key) = with_reuse(cache, doc, || {
-            let (shaped, _) = measuring_fits(|| build_node(doc, body.child, DVec3::ZERO));
-            shaped.map(|shaped| (NamedFaces::of(doc, &shaped.lineage), shaped.shape, build_key(doc, body.child)))
-        })?;
-        if wanted() {
-            built(&mut cache.measures, &crate::perceive::Body::new(Some(&body.name), &shape, &names), &key);
-        }
+        plan.build(pieces[at], cache)
+    };
+    let draw = |cache: &mut BuildCache, mine: &[usize]| {
+        let finished = with_reuse(cache, doc, || {
+            let finished = |at: &usize| {
+                let shaped = build_node(doc, bodies[*at].child, DVec3::ZERO)?;
+                Ok(Finished { name: &bodies[*at].name, names: NamedFaces::of(doc, &shaped.lineage), shape: shaped.shape, key: build_key(doc, bodies[*at].child) })
+            };
+            mine.iter().map(finished).collect::<Result<Vec<_>>>()
+        });
+        draw_apart(&finished?, &mut cache.measures, built);
         Ok(())
-    })?;
+    };
+    let alone = plan.in_groups(&pieces, 0, cache, &build, Some(&draw))?;
     alone.into_iter().try_for_each(|at| plan.split(pieces[at], cache))
 }
 
-fn threads() -> usize {
-    if cfg!(target_family = "wasm") {
-        return 1;
+/// Hand each of `finished` to `built`, side by side where they hold no topology
+/// in common: a stick turned 25 times over is built once and drawn 25 times.
+fn draw_apart(finished: &[Finished], measures: &mut crate::serve::MeasureCache, built: &Built) {
+    let mut sets = Sets::of(finished.len());
+    let mut first = HashMap::new();
+    for (at, body) in finished.iter().enumerate().filter(|_| finished.len() > 1) {
+        for piece in body.shape.held_at() {
+            sets.join(at, *first.entry(piece).or_insert(at));
+        }
     }
-    std::thread::available_parallelism().map_or(1, |n| n.get())
+    let mut apart: BTreeMap<usize, Vec<&Finished>> = BTreeMap::new();
+    for (at, body) in finished.iter().enumerate() {
+        apart.entry(sets.root_of(at)).or_default().push(body);
+    }
+    let owner: HashMap<&str, usize> = apart.values().enumerate().flat_map(|(set, bodies)| bodies.iter().filter_map(move |body| Some((body.key.as_deref()?, set)))).collect();
+    let mut own: Vec<_> = apart.iter().map(|_| measures.empty_like()).collect();
+    measures.hand_out(|key| owner.get(key).copied(), &mut own.iter_mut().collect::<Vec<_>>());
+    let drawings = apart.into_values().zip(own).map(Sent).collect();
+    let inside = BUILDING.with_borrow(Vec::clone);
+    let drawn = side_by_side(drawings, |mut sent: Sent<(Vec<&Finished>, crate::serve::MeasureCache)>| {
+        BUILDING.set(inside.clone());
+        let (bodies, measures) = &mut sent.0;
+        for body in bodies.iter().take_while(|_| wanted()) {
+            built(measures, &crate::perceive::Body::new(Some(body.name), &body.shape, &body.names), &body.key);
+        }
+        sent
+    });
+    BUILDING.set(inside);
+    drawn.into_iter().for_each(|Sent((_, own))| measures.join(own));
 }
 
 impl Plan<'_> {
@@ -150,15 +159,18 @@ impl Plan<'_> {
                 [only] => at = only,
                 _ => {
                     let build = |cache: &mut BuildCache, at: usize| {
-                        let piece: Piece = pieces[at];
-                        self.split(piece, cache)?;
-                        with_reuse(cache, self.doc, || measuring_fits(|| build_node(self.doc, piece.node, piece.offset)).0).map(|_| ())
+                        self.split(pieces[at], cache)?;
+                        self.build(pieces[at], cache)
                     };
-                    let alone = self.side_by_side(&pieces, HEAVY, cache, &build)?;
+                    let alone = self.in_groups(&pieces, HEAVY, cache, &build, None)?;
                     return alone.into_iter().try_for_each(|at| self.split(pieces[at], cache));
                 }
             }
         }
+    }
+
+    fn build(&self, piece: Piece, cache: &mut BuildCache) -> Result<()> {
+        with_reuse(cache, self.doc, || measuring_fits(|| build_node(self.doc, piece.node, piece.offset)).0).map(|_| ())
     }
 
     /// The shapes `at` is made from, each where [`lower_node`] asks for it;
@@ -183,58 +195,47 @@ impl Plan<'_> {
     }
 
     /// Hand each of `pieces` the cache does not hold to `build`, the groups
-    /// they fall into side by side. Where fewer than two groups come to
-    /// `least` work there is nothing to gain: nothing is built, and the pieces
-    /// that do are returned.
-    fn side_by_side(
+    /// they fall into side by side, and each group once it is built to `then`.
+    /// Where fewer than two groups come to `least` work there is nothing to
+    /// gain but from a `then` with several pieces: nothing is built, and the
+    /// pieces that do are returned.
+    fn in_groups(
         &self,
         pieces: &[Piece],
         least: usize,
         cache: &mut BuildCache,
         build: &(dyn Fn(&mut BuildCache, usize) -> Result<()> + Sync),
+        then: Option<&(dyn Fn(&mut BuildCache, &[usize]) -> Result<()> + Sync)>,
     ) -> Result<Vec<usize>> {
         let lacks: Vec<bool> = pieces.iter().map(|piece| !cache.entries.contains_key(&self.key(*piece))).collect();
         let mut groups = self.grouped(pieces, &lacks)?;
         groups.retain(|(_, work)| *work >= least);
-        if groups.len() < 2 {
-            return Ok(groups.into_iter().flat_map(|(pieces, _)| pieces).filter(|at| lacks[*at]).collect());
+        let lacking: Vec<usize> = groups.iter().flat_map(|(pieces, _)| pieces).copied().filter(|at| lacks[*at]).collect();
+        if groups.len() < 2 && (then.is_none() || lacking.len() < 2) {
+            return Ok(lacking);
         }
         let mut groups = self.apart(pieces, groups, cache)?;
         groups.sort_by_key(|group| group.work);
-        let room = Room::take(threads().min(groups.len()));
         let refused = Arc::new(AtomicUsize::new(usize::MAX));
         let inside = BUILDING.with_borrow(Vec::clone);
-        let waiting = Mutex::new(groups.into_iter().map(Sent).collect::<Vec<_>>());
-        let work_through = || {
-            let mut done = Vec::new();
-            loop {
-                let next = waiting.lock().unwrap_or_else(|e| e.into_inner()).pop();
-                let Some(mut sent) = next else { break done };
-                let Group { pieces: mine, cache, .. } = &mut sent.0;
-                for &at in mine.iter() {
-                    BUILDING.set(inside.iter().cloned().chain([(refused.clone(), at)]).collect());
-                    let Err(refusal) = build(cache, at) else { continue };
-                    if wanted() {
-                        cache.refused.insert(self.key(pieces[at]), refusal);
-                    }
-                    refused.fetch_min(at, Ordering::Relaxed);
-                    break;
+        let done = side_by_side(groups.into_iter().map(Sent).collect(), |mut sent: Sent<Group>| {
+            let Group { pieces: mine, cache, .. } = &mut sent.0;
+            for &at in mine.iter() {
+                BUILDING.set(inside.iter().cloned().chain([(refused.clone(), at)]).collect());
+                let Err(refusal) = build(cache, at) else { continue };
+                if wanted() {
+                    cache.refused.insert(self.key(pieces[at]), refusal);
                 }
-                done.push(sent);
+                refused.fetch_min(at, Ordering::Relaxed);
+                return sent;
             }
-        };
-        let done: Vec<Sent> = std::thread::scope(|scope| {
-            let start = |_| std::thread::Builder::new().stack_size(STACK_BYTES).spawn_scoped(scope, || on_thread(work_through)).ok();
-            // The system may refuse a thread; those that started do the work of the rest.
-            let threads: Vec<_> = (0..room.0).map_while(start).collect();
-            if threads.is_empty() {
-                let done = work_through();
-                BUILDING.set(inside.clone());
-                return done;
+            if let Some(then) = then.filter(|_| wanted()) {
+                // What it cannot do here is met again when the request is answered.
+                let _ = then(cache, mine);
             }
-            thread_waits();
-            threads.into_iter().flat_map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+            sent
         });
+        BUILDING.set(inside);
         for Sent(group) in done {
             cache.join(group.cache);
         }
@@ -244,26 +245,18 @@ impl Plan<'_> {
     /// `pieces` with the pieces they share a node with, and each such set's
     /// work; sets with nothing to build are left out.
     fn grouped(&self, pieces: &[Piece], lacks: &[bool]) -> Result<Vec<(Vec<usize>, usize)>> {
-        fn root_of(set: &[usize], mut at: usize) -> usize {
-            while set[at] != at {
-                at = set[at];
-            }
-            at
-        }
-        let mut set: Vec<usize> = (0..pieces.len()).collect();
+        let mut sets = Sets::of(pieces.len());
         let mut first: HashMap<&str, usize> = HashMap::new();
         let mut work_of = vec![0; pieces.len()];
         for (at, piece) in pieces.iter().enumerate() {
             self.each_under(piece.node, |node, key| {
                 work_of[at] += work(&self.doc.nodes[node].op);
-                let here = root_of(&set, at);
-                let there = root_of(&set, *first.entry(key).or_insert(at));
-                set[here.max(there)] = here.min(there);
+                sets.join(at, *first.entry(key).or_insert(at));
             })?;
         }
         let mut groups: BTreeMap<usize, (Vec<usize>, usize)> = BTreeMap::new();
         for at in 0..pieces.len() {
-            let (pieces, work) = groups.entry(root_of(&set, at)).or_default();
+            let (pieces, work) = groups.entry(sets.root_of(at)).or_default();
             pieces.push(at);
             *work += if lacks[at] { work_of[at] } else { 0 };
         }
@@ -335,5 +328,32 @@ impl BuildCache {
         self.entries.extend(other.entries);
         self.refused.extend(other.refused);
         self.measures.join(other.measures);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// An edit that leaves one body to build still has the heavy shapes inside
+    /// it built side by side.
+    #[test]
+    fn a_body_changed_alone_is_split() {
+        let doc = |r: f64| -> Doc {
+            let tube = |x: f64| json!({"op":"sweep","profile":[[-r,-r],[r,-r],[r,r],[-r,r]],"spline":[{"x":x,"y":0,"z":0},{"x":x,"y":2,"z":10},{"x":x,"y":0,"z":20}]});
+            serde_json::from_value(json!({"units":"mm","root":4,"nodes":[
+                tube(-4.0), tube(4.0), {"op":"union","children":[0,1],"blend":0}, {"op":"cylinder","r":2,"h":9},
+                {"op":"bodies","bodies":[{"name":"tubes","child":2},{"name":"peg","child":3}]}]}))
+            .unwrap()
+        };
+        let mut cache = BuildCache::default();
+        build_ahead(&doc(1.0), &mut cache, &|_, _, _| {}).unwrap();
+        let edited = doc(1.5);
+        build_ahead(&edited, &mut cache, &|_, _, _| panic!("one body is drawn by the request itself")).unwrap();
+        let mut keys = vec![None; edited.nodes.len()];
+        edited.subtree_key(edited.root, &mut keys).unwrap();
+        let held = |node: NodeId| cache.entries.contains_key(&(keys[node].clone().unwrap(), offset_key(DVec3::ZERO)));
+        assert_eq!([0, 1, 2].map(held), [true, true, false]);
     }
 }

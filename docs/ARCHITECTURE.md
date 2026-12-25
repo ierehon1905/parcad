@@ -730,17 +730,25 @@ are computed once per body rather than once per tag.
 ### Built side by side
 
 A part's bodies are built on threads of their own, and so are the heavy shapes
-one body joins (`backend/ahead.rs`). Nothing the request's answer is made from
-moved: the threads only fill the build cache, and the code that answers on one
-thread then runs as it always did and finds everything built.
+one body joins (`backend/ahead.rs`, on the threads of `threads.rs`). Nothing the
+request's answer is made from moved: the threads only fill the build cache, and
+the code that answers on one thread then runs as it always did and finds
+everything built.
 
 - **What may share a thread.** OpenCASCADE is safe on two threads only while no
   shape is reached from both. Pieces of the script that have any subtree in
   common are therefore one group, built in script order on one thread from a
   cache of its own, and the caches are joined at the end. So no shape, and no
   maker chain (`Rc`), is ever in two threads' hands.
-- **When it is skipped.** Fewer than two groups with enough work, a machine of
-  one core, or a browser tab.
+- **One shape returned many times** is such a group: a folding fan is one stick
+  turned 25 times. It is built once, and then its bodies are drawn on several
+  threads too, those that hold any topology in common on one
+  (`Shape::held_at`), since that is where a mesh is written.
+- **When it is skipped.** Fewer than two groups with enough work and fewer than
+  two bodies to draw, a machine of one core, or a browser tab.
+- **Small parts.** A thread takes the next piece when it is done with one, so
+  many small bodies share a few threads. Of 76 parts with several bodies, 34
+  were drawn at least a tenth sooner than one body at a time and none later.
 - **How many threads.** At most twice the cores at every level together, each
   with an 8 MB stack a hosted worker's cap counts whole. Where the system
   refuses one, the threads that did start do its work, or the one that asked does.
@@ -766,6 +774,7 @@ rocket engine of 4,777 faces is the same bytes both ways.
 On a 14-core Mac that engine's first open went from 18.4 s to 5.8 s. With four
 cores and a hosted worker's cap, 25.9 s to 14 s; a radial aircraft engine of
 8,891 faces, whose bodies are quicker to build than to mesh, 13.6 s to 9.1 s.
+The fan, built and drawn on the Mac: 0.39 s to 0.16 s.
 
 **The bodies are shown as they are finished.** The thread that built a body
 meshes it, writes the mesh to a file and says so on stderr (`DRAWN`), and the
