@@ -11,7 +11,7 @@ const since = new Date(Date.now() - (days - 1) * 86_400_000).toISOString().slice
 
 const where = process.argv.includes("--local") ? ["--local"] : ["--env", "production", "--remote"];
 const sql = `SELECT surface, step, SUM(times) AS times FROM page_counts WHERE day >= '${since}' GROUP BY surface, step`;
-const run = Bun.spawnSync(["bun", "x", "wrangler", "d1", "execute", "COUNTS", ...where, "--json", "--command", sql]);
+const run = Bun.spawnSync(["bun", "x", "wrangler", "d1", "execute", "COUNTS", ...where, "--json", "--command", sql], { cwd: `${import.meta.dir}/..` });
 if (run.exitCode !== 0) throw new Error(`wrangler d1 execute failed: ${run.stderr.toString().trim() || run.stdout.toString().trim()}`);
 const [{ results }] = JSON.parse(run.stdout.toString()) as [{ results: { surface: string; step: string; times: number }[] }];
 

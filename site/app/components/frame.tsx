@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { HUE, type Hue } from "../content";
+import { HUE, SITE, type Hue } from "../content";
 import { countCopy } from "../counts";
 
 export const cn = (...classes: ClassValue[]) => twMerge(clsx(classes));
+
+/** A new tab's `rel`: a page of ours sees where the visit came from, since ParCAD web counts the ones this page sent. */
+export const relTo = (href = "") => (href.startsWith(SITE) ? "noopener" : "noreferrer");
 
 /** The content rail. Its edges line up with the page-long rails drawn by <Rails />. */
 export function Rail({ className, children }: { className?: string; children: React.ReactNode }) {
@@ -93,7 +96,7 @@ export function Button({ variant = "outline", href, copy, icon, layout, children
   }
   const external = href?.startsWith("http");
   return (
-    <a className={className} href={href} {...(external ? { target: "_blank", rel: "noreferrer" } : {})}>
+    <a className={className} href={href} {...(external ? { target: "_blank", rel: relTo(href) } : {})}>
       {icon}
       {children}
       {tail}
