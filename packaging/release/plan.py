@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""What one run of release.yml has to do, written as the outputs of its first job.
+
+    packaging/release/plan.py --event push --ref refs/tags/v0.0.79 --sha <commit>
+
+stage     `build` for a push to main, `release` for a tag, `rehearsal` for a
+          run started by hand, `nothing` for a push to main whose commit carries
+          a version tag: that tag's own run builds it.
+version   the workspace's version.
+linux, macos, windows, web
+          the run that has already built this very commit there, or empty.
+
+A tag is refused before anything is built unless it names the workspace's
+version and packaging/notes/<version>.md holds its release notes: pushing the
+tag is what publishes them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tomllib
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+ARTIFACTS = {
+    "linux": "parcad-x86_64-unknown-linux-gnu",
+    "macos": "parcad-aarch64-apple-darwin",
+    "windows": "parcad-x86_64-pc-windows-msvc",
+    "web": "parcad.dev",
+}
+BUILT_BY = {".github/workflows/release.yml", ".github/workflows/web.yml"}
+
+
+def gh(path: str) -> dict:
+    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+
+
+def workspace_version(root: pathlib.Path = ROOT) -> str:
+    return tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+
+
+def release_notes(version: str, root: pathlib.Path = ROOT) -> pathlib.Path:
+    return root / "packaging/notes" / f"{version}.md"
+
+
+def refusal(tag: str, version: str, root: pathlib.Path = ROOT) -> str | None:
+    if tag != f"v{version}":
+        return f"the tag is {tag} and the workspace is {version}: tag the commit that carries the version"
+    notes = release_notes(version, root)
+    if not notes.is_file() or not notes.read_text().strip():
+        return f"{notes.relative_to(root)} is missing or empty: it is the text the release is published with"
+    return None
+
+
+def stage(event: str, ref: str, tagged: bool) -> str:
+    if event == "workflow_dispatch":
+        return "rehearsal"
+    if ref.startswith("refs/tags/"):
+        return "release"
+    return "nothing" if tagged else "build"
+
+
+def built(artifacts: list[dict], sha: str, path_of_run) -> str:
+    """The newest run whose artifact is this commit's, built by a workflow of ours in this repository.
+
+    A pull request from a fork can upload an artifact of any name, and its commit
+    can later be main's, so the repository and the workflow are checked too."""
+    for artifact in sorted(artifacts, key=lambda a: a["created_at"], reverse=True):
+        run = artifact.get("workflow_run") or {}
+        if artifact["expired"] or run.get("head_sha") != sha or run.get("head_repository_id") != run.get("repository_id"):
+            continue
+        if path_of_run(run["id"]) in BUILT_BY:
+            return str(run["id"])
+    return ""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--event", required=True)
+    parser.add_argument("--ref", required=True)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ierehon1905/parcad"))
+    args = parser.parse_args()
+
+    version = workspace_version()
+    if args.ref.startswith("refs/tags/"):
+        why = refusal(args.ref.removeprefix("refs/tags/"), version)
+        if why:
+            sys.exit(why)
+    tags = subprocess.run(
+        ["git", "ls-remote", "--tags", "origin", "v*"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+    outputs = {"stage": stage(args.event, args.ref, args.sha in tags), "version": version}
+    for platform, name in ARTIFACTS.items():
+        found = gh(f"repos/{args.repo}/actions/artifacts?per_page=100&name={name}")["artifacts"]
+        outputs[platform] = built(found, args.sha, lambda run: gh(f"repos/{args.repo}/actions/runs/{run}")["path"])
+
+    lines = "".join(f"{key}={value}\n" for key, value in outputs.items())
+    print(lines, end="")
+    if "GITHUB_OUTPUT" in os.environ:
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            out.write(lines)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

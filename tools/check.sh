@@ -215,6 +215,9 @@ fast_front_lane() {
 
   lane_step "packaging/check_plugins.py --strict"
   packaging/check_plugins.py --strict
+
+  lane_step "packaging/release/test_release.py"
+  packaging/release/test_release.py
 }
 
 if [ "$mode" = "fast" ]; then
@@ -237,6 +240,9 @@ light_lane() {
 
   lane_step "packaging/check_plugins.py --strict"
   packaging/check_plugins.py --strict
+
+  lane_step "packaging/release/test_release.py"
+  packaging/release/test_release.py
 
   # Nothing else here compiles the browser host, where a cfg can hide a module another still names.
   local emsdk="${EMSDK:-$PWD/../emsdk}"

@@ -6,13 +6,14 @@
 #
 # PARCAD_VERSION picks the image; PARCAD_TOKENS the tokens file (./tokens);
 # PARCAD_BUILDS the builds in flight across every account (2, for a 2 vCPU /
-# 4 GB box). To run a build of this checkout instead, build the image with
+# 4 GB box). PARCAD_REPOSITORY is where images come from, for a mirror or a fork
+# of your own. To run a build of this checkout instead, build the image with
 # `docker build` as packaging/docker/README.md says and set PARCAD_IMAGE to it.
 name: parcad
 
 services:
   parcad:
-    image: ${PARCAD_IMAGE:-ghcr.io/ierehon1905/parcad:${PARCAD_VERSION:-0.0.14}}
+    image: ${PARCAD_IMAGE:-${PARCAD_REPOSITORY:-ghcr.io/ierehon1905/parcad}:${PARCAD_VERSION:-0.0.14}}
     container_name: parcad
     platform: linux/amd64
     environment:

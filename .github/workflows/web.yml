@@ -9,25 +9,36 @@
 # and a page that measures parts wrong in front of visitors is worse than no
 # page. web/README.md has the recipe this follows and what it measured.
 #
-# The site lived on GitHub Pages at <owner>.github.io/parcad/ until 2026-11; the
-# last job keeps a page there that sends every old address to the same path on
-# parcad.dev.
+# release.yml calls it twice: to build with every push to main and every tag, and
+# to deploy what was built once the hosted server runs the tag's version. By hand,
+# `gh workflow run web.yml` builds and deploys a branch between releases, as a
+# change to the landing page wants.
 #
-# Manual only: deploying on every push to main is a decision to make then — add
-# `push: branches: [main]`. Needs the secrets CLOUDFLARE_API_TOKEN (Workers
-# Scripts edit on the account, Workers Routes edit and Zone read on parcad.dev)
-# and CLOUDFLARE_ACCOUNT_ID.
+# Deploying needs the secrets CLOUDFLARE_API_TOKEN (Workers Scripts edit on the
+# account, Workers Routes edit and Zone read on parcad.dev) and
+# CLOUDFLARE_ACCOUNT_ID. pages.yml keeps the site's old address.
 name: web
 
 on:
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy it to parcad.dev, rather than build it only
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      deploy:
+        type: boolean
+        required: true
+      run:
+        description: The run that built what is deployed; empty builds it here
+        type: string
+        default: ''
 
 permissions:
   contents: read
-
-concurrency:
-  group: web
-  cancel-in-progress: false
+  actions: read
 
 defaults:
   run:
@@ -38,6 +49,7 @@ env:
 
 jobs:
   build:
+    if: ${{ !inputs.run }}
     runs-on: ubuntu-24.04
     # A cold wasm OpenCASCADE is ~5 minutes on 14 cores; a 4-vCPU runner takes
     # several times that. Generous, so a wedged cmake cannot burn six hours.
@@ -135,6 +147,9 @@ jobs:
       - name: Lay out parcad.dev
         run: site/layout.sh site/build/client app/dist-web site/dist
 
+      - name: Check what the deploy would send
+        run: cd site && bun x wrangler deploy --dry-run
+
       - uses: actions/upload-artifact@v4
         with:
           name: parcad.dev
@@ -143,7 +158,11 @@ jobs:
 
   deploy:
     needs: build
+    if: ${{ !cancelled() && inputs.deploy && (needs.build.result == 'success' || inputs.run) }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: parcad.dev
+      cancel-in-progress: false
     environment:
       name: parcad.dev
       url: https://parcad.dev/
@@ -154,34 +173,11 @@ jobs:
         with:
           name: parcad.dev
           path: site/dist
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Deploy to Cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: cd site && bun install --frozen-lockfile && bun x wrangler deploy
-
-  moved:
-    needs: deploy
-    runs-on: ubuntu-24.04
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-
-      # The landing page, the app and every other old path on Pages, 404.html included.
-      - name: Lay out the forwarding page
-        run: |
-          mkdir -p _moved/app
-          for page in index.html app/index.html 404.html; do cp site/moved.html "_moved/$page"; done
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _moved
-
-      - id: deployment
-        uses: actions/deploy-pages@v4

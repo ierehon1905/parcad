@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""The decisions release.yml leaves to scripts, against what GitHub has really answered.
+
+records.json holds jobs of past runs as GitHub's API gave them, their steps cut to one."""
+
+import json
+import pathlib
+import tempfile
+import unittest
+
+import plan
+import retry
+import server
+
+RECORDS = json.loads((pathlib.Path(__file__).parent / "records.json").read_text())
+
+
+class Plan(unittest.TestCase):
+    def test_what_starts_a_run_decides_how_far_it_goes(self):
+        self.assertEqual(plan.stage("push", "refs/heads/main", tagged=False), "build")
+        self.assertEqual(plan.stage("push", "refs/heads/main", tagged=True), "nothing")
+        self.assertEqual(plan.stage("push", "refs/tags/v0.0.79", tagged=True), "release")
+        self.assertEqual(plan.stage("workflow_dispatch", "refs/heads/main", tagged=True), "rehearsal")
+        # By hand on a tag, as well: only pushing one releases it.
+        self.assertEqual(plan.stage("workflow_dispatch", "refs/tags/v0.0.79", tagged=True), "rehearsal")
+
+    def test_a_tag_needs_its_own_version_and_its_notes(self):
+        with tempfile.TemporaryDirectory() as made:
+            root = pathlib.Path(made)
+            (root / "packaging/notes").mkdir(parents=True)
+            self.assertIn("0.0.78", plan.refusal("v0.0.79", "0.0.78", root))
+            self.assertIn("packaging/notes/0.0.79.md", plan.refusal("v0.0.79", "0.0.79", root))
+            plan.release_notes("0.0.79", root).write_text(" \n")
+            self.assertIn("empty", plan.refusal("v0.0.79", "0.0.79", root))
+            plan.release_notes("0.0.79", root).write_text("### New in 0.0.79\n")
+            self.assertIsNone(plan.refusal("v0.0.79", "0.0.79", root))
+
+    def artifact(self, run, **changes):
+        of = {"id": run, "head_sha": "abc", "head_repository_id": 1, "repository_id": 1}
+        made = {"created_at": f"2026-12-25T{run:02}:00:00Z", "expired": False, "workflow_run": of}
+        of.update({key: value for key, value in changes.items() if key in of})
+        made.update({key: value for key, value in changes.items() if key in made})
+        return made
+
+    def test_only_this_commits_own_build_is_taken(self):
+        ours = lambda run: ".github/workflows/release.yml"
+        self.assertEqual(plan.built([self.artifact(1), self.artifact(2)], "abc", ours), "2")
+        self.assertEqual(plan.built([], "abc", ours), "")
+        for other in ({"head_sha": "def"}, {"expired": True}, {"head_repository_id": 2}):
+            self.assertEqual(plan.built([self.artifact(1, **other)], "abc", ours), "", other)
+        self.assertEqual(plan.built([self.artifact(1)], "abc", lambda run: ".github/workflows/ci.yml"), "")
+
+
+class Server(unittest.TestCase):
+    def watch(self, *readings):
+        watch = server.Watch("0.0.79", kept_for=120, within=900)
+        for now, version in readings:
+            settled = watch.read(now, version)
+            if settled:
+                return settled
+        return None
+
+    def test_a_version_counts_once_it_has_stayed(self):
+        self.assertIsNone(self.watch((0, "0.0.78"), (60, None), (65, "0.0.79"), (180, "0.0.79")))
+        self.assertTrue(self.watch((0, "0.0.78"), (65, "0.0.79"), (185, "0.0.79"))[0])
+
+    def test_going_back_is_a_failure(self):
+        ok, why = self.watch((0, "0.0.78"), (65, "0.0.79"), (75, None), (90, "0.0.78"))
+        self.assertFalse(ok)
+        self.assertIn("went back to 0.0.78", why)
+
+    def test_a_gap_is_neither(self):
+        self.assertTrue(self.watch((0, "0.0.79"), (60, None), (125, "0.0.79"))[0])
+        self.assertIsNone(self.watch((0, "0.0.79"), (125, None)))
+
+    def test_nothing_coming_is_a_failure(self):
+        self.assertIn("still runs 0.0.78", self.watch((0, "0.0.78"), (901, "0.0.78"))[1])
+
+    def test_a_later_version_is_no_reason_to_wait(self):
+        self.assertTrue(self.watch((0, "0.0.80"))[0])
+        self.assertTrue(self.watch((0, "0.0.100"))[0])
+
+
+class Retry(unittest.TestCase):
+    def test_what_github_answered(self):
+        for record, again in {
+            "0.0.73, first attempt": True,
+            "0.0.76": True,
+            # Cancelled by hand while it ran.
+            "0.0.73, third attempt": False,
+            # No Mac came, and Linux and Windows failed at the geometry.
+            "0.0.78, first trial": False,
+            "0.0.61": False,
+            "0.0.77": False,
+        }.items():
+            self.assertEqual(retry.decide(1, RECORDS[record])[0], again, record)
+
+    def test_it_ends(self):
+        jobs = RECORDS["0.0.76"]
+        self.assertTrue(retry.decide(retry.ATTEMPTS - 1, jobs)[0])
+        self.assertFalse(retry.decide(retry.ATTEMPTS, jobs)[0])
+
+    def test_a_push_overtaken_on_main_keeps_out_of_the_queue(self):
+        self.assertFalse(retry.decide(1, RECORDS["0.0.76"], overtaken=True)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

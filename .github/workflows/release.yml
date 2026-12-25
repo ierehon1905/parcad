@@ -1,373 +1,128 @@
-# Draft a release from a tag: the desktop app and the headless CLI with its
-# worker, for Apple silicon, Linux and Windows.
+# A release, from the push of its tag to every channel, with nobody at the wheel.
+# packaging/README.md, "On each release", is this file in words.
 #
-# It never publishes. The release is left as a draft for a human to read, check
-# the artefacts of, and press the button on — because shipping a binary is what
-# triggers the LGPL's relinking obligation, and NOTICE.md records that the
-# decision behind it is a deliberate one rather than a side effect of a tag.
+# main      every push that changes code builds and measures the three platforms
+#           and the web app, and publishes nothing: the trial, and the caches a
+#           tag can read (a tag reads main's and its own, never another tag's).
+# v* tag    the approval. What this commit has built already is taken as it is;
+#           the rest is built. Linux alone feeds the hosted server's image, which
+#           the server takes by itself within a minute; the release, its channels
+#           and the site follow once every platform passed and the server kept it.
+# by hand   `gh workflow run release.yml --ref <branch>`: the tag's whole route on
+#           that branch, stopping short of every push, publish and deploy.
 #
-# The corpus runs against the very worker that gets uploaded, on every platform.
-# A release that builds is not the claim; a release whose geometry is still
-# measured right is — and OCCT compiled by MSVC or GCC is a different binary from
-# the one the corpus was recorded against.
+# Pushing the tag is the decision to distribute: it triggers the LGPL's relinking
+# obligation NOTICE.md records, and publishes packaging/notes/<version>.md word
+# for word. Nothing after it asks again.
 #
-# The sidecar is named for the host triple (tools/build-worker.sh), so each
-# target has to build on its own runner.
-#
-# One exception: the hosted server's image, ghcr.io/ierehon1905/parcad:<version>,
-# is pushed once the Linux build passes (the image job), so for the image the tag
-# is the decision. `latest` still waits for the publish (publish.yml).
+# Every job past `plan` says when it runs, because one that needs a skipped job is
+# skipped itself unless it does, and a platform built earlier is a skipped job.
 name: release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE-*', 'site/**', 'relay/**', 'edge/**', 'field/**', 'eval/field/**']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# Pushes to main take turns, and a newer one replaces the one waiting. A tag waits for nothing.
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  bundle:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            triple: aarch64-apple-darwin
-            # --bundles app, not the default "all". The .dmg step drives Finder
-            # over AppleScript to lay out the disk image window, which has no
-            # session to talk to on a headless runner.
-            bundles: app
-          - runner: windows-2022
-            triple: x86_64-pc-windows-msvc
-            bundles: msi,nsis
-    runs-on: ${{ matrix.runner }}
-    # A cold OpenCASCADE build is ~5 minutes on 14 cores and far longer on a
-    # 3-vCPU runner. Generous on purpose; it is here so a hung cmake cannot burn
-    # a runner for six hours.
-    timeout-minutes: 240
-    env: &bundle-env
-      # linuxdeploy is itself an AppImage, and a runner has no FUSE to mount it.
-      APPIMAGE_EXTRACT_AND_RUN: '1'
-      PARCAD_BUILD_SHA: ${{ github.sha }}
-    steps: &bundle-steps
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          # WebKitGTK for the window; libclang for rquickjs's bindgen.
-          # squashfs-tools reads the AppImage's file modes in "Collect the bundles".
-          # ninja for the photo renderers' libraries (tools/build-photo.sh).
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev patchelf libclang-dev squashfs-tools ninja-build
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-${{ matrix.triple }}
-
-      # Only the first release build compiles OpenCASCADE. The key carries the
-      # OCCT tree, the patches and the flags, because vendor/occt-sys/build.rs
-      # warns that a mismatched prebuilt install links and is silently wrong.
-      - name: Restore the OpenCASCADE install
-        id: occt
-        uses: actions/cache/restore@v4
-        with:
-          path: occt-prebuilt
-          key: occt-${{ matrix.triple }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*', 'cmake/occt-toolchain.cmake', 'vendor/occt-sys/build.rs') }}
-
-      - name: Point the build at the cached install
-        if: steps.occt.outputs.cache-hit == 'true'
-        run: echo "PARCAD_OCCT_PREBUILT=$PWD/occt-prebuilt" >> "$GITHUB_ENV"
-
-      # The photo renderers' libraries are built from source once per change to
-      # how they are built: the install is under target/ospray, named for the
-      # versions and options.
-      - name: Restore the photo renderers' libraries
-        uses: actions/cache@v4
-        with:
-          path: target/ospray/install-*
-          key: ospray-${{ matrix.triple }}-${{ hashFiles('tools/build-photo.sh') }}
-
-      - name: bun install
-        run: cd app && bun install --frozen-lockfile
-
-      - name: Build the B-rep worker
-        run: tools/build-worker.sh --release
-
-      # Even when the worker failed: its OCCT install is still an hour of
-      # Windows build, and the next attempt should not pay for it again.
-      - name: Keep the OpenCASCADE install for the next run
-        id: keep
-        if: ${{ !cancelled() && steps.occt.outputs.cache-hit != 'true' }}
-        run: |
-          set -euo pipefail
-          # lib/, or libd/ from an MSVC build; vendor/occt-sys/build.rs reads either.
-          out=$(find target/release/build -type d -path '*occt-sys-*/out' \
-                -exec test -d '{}/include' ';' -print | head -1)
-          test -n "$out" && ls "$out"/lib*/*TKernel* >/dev/null 2>&1 \
-            || { echo "no finished occt-sys install found" >&2; exit 1; }
-          mkdir -p occt-prebuilt
-          cp -R "$out"/lib* "$out/include" occt-prebuilt/
-          # build-worker.sh proves -O2 took effect by reading a flags.make under
-          # the install's build tree. Carry those, or the check silently skips
-          # and the -O0 bug in docs/GOTCHAS.md comes back invisibly.
-          (cd "$out" && find build -name flags.make -path '*TKBO*') | while read -r f; do
-            mkdir -p "occt-prebuilt/$(dirname "$f")"
-            cp "$out/$f" "occt-prebuilt/$f"
-          done
-          du -sh occt-prebuilt
-
-      # Saved here rather than by actions/cache's post step, which saves only
-      # when the whole job succeeds.
-      - name: Save the OpenCASCADE install
-        if: ${{ !cancelled() && steps.keep.outcome == 'success' }}
-        uses: actions/cache/save@v4
-        with:
-          path: occt-prebuilt
-          key: ${{ steps.occt.outputs.cache-primary-key }}
-
-      - name: Measure the geometry this release would ship
-        run: cargo run --locked --release -p parcad-eval
-
-      - name: Build the photo renderers
-        run: |
-          [ "$RUNNER_OS" != macOS ] || command -v ninja >/dev/null || brew install ninja
-          tools/build-photo.sh --bundle
-
-      # The bundler writes AppRun as 0770 and fetches it only when missing (docs/GOTCHAS.md).
-      - name: Hand the AppImage bundler a launcher everyone can run
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          tools="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
-          mkdir -p "$tools"
-          curl -fsSL --retry 3 -o "$tools/AppRun-x86_64" \
-            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
-          echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $tools/AppRun-x86_64" | sha256sum -c - ||
-            { echo "AppRun-x86_64 changed upstream: read what changed, then update the hash here" >&2; exit 1; }
-          chmod 0755 "$tools/AppRun-x86_64"
-
-      # CLI and app in one cargo invocation; separately they rebuilt 98 crates (docs/GOTCHAS.md).
-      # No signing key here: this step runs every build script and bundler
-      # plugin. The draft job signs the updater bundles on a clean runner.
-      - name: Bundle the app
-        run: |
-          cd app && bun run tauri build --bundles ${{ matrix.bundles }} \
-            --config src-tauri/tauri.photo${{ runner.os == 'Windows' && '.windows' || '' }}.conf.json \
-            --config '{"build":{"beforeBuildCommand":"bun run build"}}' \
-            -- -p parcad-app -p parcad-cli --locked
-
-      # Asserted, not built: building parcad-cli alone would recompile the host (docs/GOTCHAS.md).
-      - name: Check the headless CLI was built with its UI
-        run: |
-          test -f app/dist/index.html || { echo "app/dist is missing; parcad serve would carry no UI" >&2; exit 1; }
-          test -f app/dist/viewer.html || { echo "app/dist/viewer.html is missing; MCP Apps viewer would not load" >&2; exit 1; }
-          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
-          test -f "target/release/parcad$exe" || { echo "tauri build did not build parcad-cli" >&2; exit 1; }
-
-      - name: Stage the headless CLI beside its worker
-        run: |
-          set -euo pipefail
-          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
-          out="parcad-cli-${{ matrix.triple }}"
-          for f in target/release/parcad$exe target/release/parcad-occt-worker$exe; do
-            test -f "$f" || { echo "expected $f to exist by now" >&2; exit 1; }
-          done
-          mkdir -p "$out/licenses"
-          cp target/release/parcad$exe target/release/parcad-occt-worker$exe "$out/"
-          # The Homebrew formula seeds the project folder from these.
-          cp -R examples "$out/examples"
-          cp LICENSE LICENSE-MIT NOTICE.md "$out/licenses/"
-          cp vendor/occt-sys/OCCT/LICENSE_LGPL_21.txt \
-             vendor/occt-sys/OCCT/OCCT_LGPL_EXCEPTION.txt "$out/licenses/"
-          # Its own folder: this LICENSE and ParCAD's share a name.
-          mkdir -p "$out/licenses/opencascade-rs"
-          cp vendor/opencascade/LICENSE "$out/licenses/opencascade-rs/"
-          tools/build-photo.sh --into "$out"
-          if [ "$RUNNER_OS" = Windows ]; then
-            7z a -tzip "$out.zip" "$out" > /dev/null
-          else
-            tar czf "$out.tar.gz" "$out"
-          fi
-
-      # The archive, not the build tree: unpacked somewhere else, with no
-      # PARCAD_OCCT_WORKER, it has to find its own worker and measure the
-      # bracket at the volume eval/cases/bracket.json records.
-      - name: Run the staged CLI from outside the build tree
-        run: |
-          set -euo pipefail
-          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
-          name="parcad-cli-${{ matrix.triple }}"
-          away="$RUNNER_TEMP/unpacked"
-          mkdir -p "$away"
-          if [ "$RUNNER_OS" = Windows ]; then 7z x -o"$away" "$name.zip" > /dev/null; else tar xzf "$name.tar.gz" -C "$away"; fi
-          cd "$away/$name"
-          PARCAD_PROJECTS_DIR="$away/projects" PARCAD_HTTP_PORT=4390 \
-            ./parcad$exe call evaluate_part --set script=@examples/bracket.js > reply.json
-          jq '{volume_mm3, faces, watertight, backend}' reply.json
-          jq -e '.backend == "brep" and .faces == 22 and .watertight and (.volume_mm3 - 55074.791 | fabs) < 30' reply.json > /dev/null
-          # The photo renderers load their libraries from the archive's ospray/, nowhere else.
-          if [ "$RUNNER_OS" = Linux ] && ldd parcad-photo ospray/*.so* | grep "not found"; then
-            echo "a library of the photo renderer is missing from ospray/" >&2; exit 1
-          fi
-          # First as a user has it, then with the CPU chosen, whose failure the card would otherwise hide.
-          for chosen in gpu cpu; do
-            echo "{\"trace_on\": \"$chosen\"}" > "$away/projects/.photo.json"
-            PARCAD_PROJECTS_DIR="$away/projects" PARCAD_HTTP_PORT=4390 \
-              ./parcad$exe call photograph_part --set script=@examples/bracket.js --set width:=160 --set height:=90 --set samples:=1 > photo.json
-            jq -c '{chosen: "'$chosen'", seconds, fell_back}' photo.json
-            jq -e '.width == 160 and (.bodies | length) == 1' photo.json > /dev/null
-          done
-          jq -e '.fell_back == null' photo.json > /dev/null
-
-      # What a hosted server is: the same host without the half that traces a photo
-      # on a graphics card (`gpu-photo` in crates/parcad-cli/Cargo.toml), nor its
-      # renderer. Built last, since it replaces target/release/parcad.
-      - name: Stage the server archive
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          out="parcad-server-${{ matrix.triple }}"
-          cargo build --locked --release -p parcad-cli --no-default-features
-          mkdir -p "$out"
-          cp target/release/parcad target/release/parcad-occt-worker "$out/"
-          cp -R "parcad-cli-${{ matrix.triple }}/examples" "parcad-cli-${{ matrix.triple }}/licenses" "$out/"
-          # An account lists these read-only and has nowhere to keep a picture of one, so the pictures ship with them.
-          "$out/parcad" draw-examples "$out/examples"
-          tools/build-photo.sh --server --into "$out"
-          PARCAD_PROJECTS_DIR="$RUNNER_TEMP/server" PARCAD_HTTP_PORT=4391 \
-            "$out/parcad" call photograph_part --set script=@examples/bracket.js --set width:=160 --set height:=90 --set samples:=1 > server-photo.json
-          jq -e '.width == 160' server-photo.json > /dev/null
-          tar czf "$out.tar.gz" "$out"
-
-      # The same files as the tarball plus the plugin's launcher, as an MCP
-      # bundle: what Claude Desktop installs and what the MCP Registry lists. The
-      # launcher prefers an installed parcad and uses the bundled one last. The registry
-      # refuses a bundle whose URL does not contain "mcp", hence the name.
-      # The official packer, not zip: `zip` writes directory entries that the
-      # mcpb unpacker fails on, and the packer validates the manifest too.
-      # The launcher is a POSIX shell script, so a Windows bundle starts its own
-      # parcad.exe directly and does not look for an installed one.
-      - name: Pack the MCP bundle
-        run: |
-          set -euo pipefail
-          staged="parcad-cli-${{ matrix.triple }}"
-          bundle="parcad-mcp-${{ matrix.triple }}"
-          cp -R "$staged" "$bundle"
-          cp app/src-tauri/icons/icon.png "$bundle/"
-          case "$RUNNER_OS" in
-            Windows)
-              jq '.compatibility.platforms = ["win32"]
-                  | .server.entry_point = "parcad.exe"
-                  | .server.mcp_config = {command: "${__dirname}/parcad.exe", args: ["mcp"],
-                                          env: {PARCAD_SEED_DIR: "${__dirname}/examples"}}' \
-                packaging/mcpb/manifest.json > "$bundle/manifest.json"
-              ;;
-            *)
-              cp packaging/plugin/scripts/parcad-mcp "$bundle/"
-              platform=$([ "$RUNNER_OS" = Linux ] && echo linux || echo darwin)
-              jq --arg p "$platform" '.compatibility.platforms = [$p]' \
-                packaging/mcpb/manifest.json > "$bundle/manifest.json"
-              ;;
-          esac
-          bunx @anthropic-ai/mcpb@2.1.2 pack "$bundle" "$bundle.mcpb"
-
-      - name: Collect the bundles
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          case "$RUNNER_OS" in
-            macOS)
-              app=$(find target/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)
-              test -n "$app" || { echo "no .app was bundled" >&2; exit 1; }
-              # Without a bundle signature, macOS reads the linker-embedded one as
-              # a *damaged* app: the dialog offers only Move to Trash. tauri.conf.json's
-              # ad-hoc signingIdentity signs it before the updater archive is packed,
-              # so the zip and the update carry the same signed bundle. Ad-hoc is
-              # still rejected, unsigned and unnotarised — but rejected is the
-              # ordinary "unidentified developer" path. tools/sign-mac-release.sh
-              # replaces both archives on the draft with the notarised app.
-              codesign --verify --deep --strict "$app"
-              # ditto, not zip: it preserves the bundle's symlinks and resource forks,
-              # and an .app that loses those does not launch.
-              name=$(basename "$app" .app)
-              ditto -c -k --keepParent "$app" "dist/$name-${{ matrix.triple }}.zip"
-              # What the updater installs: the signed bundle at the archive's root.
-              # No AppleDouble files or xattr headers, which it would unpack as files.
-              COPYFILE_DISABLE=1 tar --no-mac-metadata -czf \
-                "dist/$name-${{ matrix.triple }}.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
-              ;;
-            Linux)
-              img=$(find target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -1)
-              test -n "$img" || { echo "no .AppImage was bundled" >&2; exit 1; }
-              # firejail and root-extracted installs keep these files root's and enforce their modes.
-              off=$(env -u APPIMAGE_EXTRACT_AND_RUN "$img" --appimage-offset)
-              bad=$(unsquashfs -ll -o "$off" "$img" | awk '$1 ~ /^[-d]/ && length($1) == 10 {
-                m = $1
-                if (substr(m, 8, 1) != "r" || ((m ~ /^d/ || substr(m, 4, 1) ~ /[xs]/) && substr(m, 10, 1) !~ /[xt]/))
-                  print "  " m "  " $NF
-              }')
-              if [ -n "$bad" ]; then
-                echo "the AppImage holds files only their owner can read or run, so firejail cannot start it:" >&2
-                echo "$bad" >&2
-                echo "make the bundler's source 0755 in \"Hand the AppImage bundler a launcher everyone can run\"" >&2
-                exit 1
-              fi
-              cp target/release/bundle/deb/*.deb "$img" dist/
-              ;;
-            Windows)
-              cp target/release/bundle/msi/*.msi target/release/bundle/nsis/*.exe dist/
-              ;;
-          esac
-          cp parcad-cli-*.tar.gz parcad-cli-*.zip parcad-server-*.tar.gz parcad-mcp-*.mcpb dist/ 2>/dev/null || true
-          ls parcad-cli-* >/dev/null
-          ls -lh dist
-
-      # Last, once the worker is staged: testing parcad-occt without its kernel
-      # feature makes cargo delete the worker binary beside the tests, and the
-      # corpus then skips every case. See docs/GOTCHAS.md.
-      - name: Unit tests
-        run: cargo test --locked --release -p parcad-core -p parcad-occt -p parcad-host
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: parcad-${{ matrix.triple }}
-          path: dist/*
-
-  # bundle's steps for Linux alone: `needs` cannot wait on one leg of a matrix.
-  bundle-linux:
-    strategy:
-      matrix:
-        include:
-          # 22.04 rather than latest: an AppImage and a .deb run on the glibc they
-          # were linked against and newer, so the oldest runner reaches furthest.
-          - runner: ubuntu-22.04
-            triple: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
-    env: *bundle-env
-    steps: *bundle-steps
-
-  # The hosted server's image (packaging/docker) from the server archive the draft
-  # will carry, as `<version>` only; publish.yml moves `latest` onto it.
-  image:
-    needs: bundle-linux
-    if: startsWith(github.ref, 'refs/tags/')
+  plan:
     runs-on: ubuntu-latest
-    # Here, not in bundle-linux, so no build script holds packages:write.
     permissions:
       contents: read
+      actions: read
+    outputs:
+      stage: ${{ steps.plan.outputs.stage }}
+      version: ${{ steps.plan.outputs.version }}
+      linux: ${{ steps.plan.outputs.linux }}
+      macos: ${{ steps.plan.outputs.macos }}
+      windows: ${{ steps.plan.outputs.windows }}
+      web: ${{ steps.plan.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging
+
+      - name: What this commit still needs
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 packaging/release/plan.py --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --sha "$GITHUB_SHA" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.stage != 'nothing' && needs.plan.outputs.linux == ''
+    uses: ./.github/workflows/build.yml
+    with:
+      # 22.04 rather than latest: an AppImage and a .deb run on the glibc they
+      # were linked against and newer, so the oldest runner reaches furthest.
+      runner: ubuntu-22.04
+      triple: x86_64-unknown-linux-gnu
+      bundles: deb,appimage
+
+  macos:
+    needs: plan
+    if: needs.plan.outputs.stage != 'nothing' && needs.plan.outputs.macos == ''
+    uses: ./.github/workflows/build.yml
+    with:
+      runner: macos-15
+      triple: aarch64-apple-darwin
+      # app, not the default "all". The .dmg step drives Finder over AppleScript
+      # to lay out the disk image window, which has no session to talk to on a
+      # headless runner.
+      bundles: app
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.stage != 'nothing' && needs.plan.outputs.windows == ''
+    uses: ./.github/workflows/build.yml
+    with:
+      runner: windows-2022
+      triple: x86_64-pc-windows-msvc
+      bundles: msi,nsis
+
+  web:
+    needs: plan
+    if: needs.plan.outputs.stage != 'nothing' && needs.plan.outputs.web == ''
+    uses: ./.github/workflows/web.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      deploy: false
+
+  # The hosted server's image (packaging/docker) from the server archive the
+  # release will carry. `<version>` names it for good; `hosted` is the tag the
+  # server follows (packaging/hetzner/parcad-upgrade), moved here once the smoke
+  # test has passed; `latest` waits for the release (publish.yml).
+  image:
+    needs: [plan, linux]
+    if: >-
+      !cancelled() && contains(fromJSON('["release", "rehearsal"]'), needs.plan.outputs.stage)
+      && contains(fromJSON('["success", "skipped"]'), needs.linux.result)
+    runs-on: ubuntu-latest
+    # Here, not in the build, so no build script holds packages:write.
+    permissions:
+      contents: read
+      actions: read
       packages: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -377,12 +132,14 @@ jobs:
         with:
           name: parcad-x86_64-unknown-linux-gnu
           path: dist
+          run-id: ${{ needs.plan.outputs.linux || github.run_id }}
+          github-token: ${{ github.token }}
 
-      # PARCAD_SOURCE=local: a draft's files have no download URL until it is published.
+      # PARCAD_SOURCE=local: the archive has no download URL until the release is published.
       - name: Build the image from the server archive
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="$VERSION"
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
           asset=parcad-server-x86_64-unknown-linux-gnu
@@ -399,7 +156,7 @@ jobs:
       - name: Put an account through it
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="$VERSION"
           # Minted as root inside the image, then handed to the image's own user,
           # who reads the file when the host starts.
           mkdir -p smoke
@@ -411,32 +168,73 @@ jobs:
           packaging/docker/smoke.sh http://127.0.0.1:4242 "$token" || { docker logs parcad; exit 1; }
           docker rm -f parcad >/dev/null
 
-      - name: Push it
+      - name: Push it, and offer it to the server
+        if: needs.plan.outputs.stage == 'release'
         run: |
           set -euo pipefail
           echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:${GITHUB_REF_NAME#v}"
+          docker push "$IMAGE:$VERSION"
+          docker tag "$IMAGE:$VERSION" "$IMAGE:hosted"
+          docker push "$IMAGE:hosted"
 
-  # Only a tag makes a release. A manual run is a build test: it still produces
-  # the same artefacts, downloadable from the run's summary page, but leaves no
-  # release behind — there is no version for one to be about.
-  # The only job that sees the updater's signing key, and it runs no project code.
-  draft:
-    needs: [bundle, bundle-linux]
-    if: startsWith(github.ref, 'refs/tags/')
+  # Nothing here reaches the server: it pulls, checks and goes back by itself.
+  # This job reads what came of it, so that a version it refused is published nowhere.
+  server:
+    needs: [plan, image]
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          path: dist
-          merge-multiple: true
+          sparse-checkout: packaging/release
 
-      # Published with the release, so the app's endpoint (releases/latest/
-      # download/latest.json) only moves when a human presses publish.
+      - name: The server runs it and kept it
+        run: >-
+          python3 packaging/release/server.py
+          ${{ needs.plan.outputs.stage == 'release' && format('--version {0}', needs.plan.outputs.version) || '--rehearse' }}
+
+  # The only job that sees the updater's signing key, and it runs no project code
+  # but packaging's scripts.
+  release:
+    needs: [plan, linux, macos, windows, server]
+    if: >-
+      !cancelled() && needs.server.result == 'success'
+      && contains(fromJSON('["success", "skipped"]'), needs.macos.result)
+      && contains(fromJSON('["success", "skipped"]'), needs.windows.result)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.channels.outputs.tag }}
+    steps:
       - uses: actions/checkout@v4
         with:
           path: source
           sparse-checkout: packaging
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: parcad-x86_64-unknown-linux-gnu
+          path: dist
+          run-id: ${{ needs.plan.outputs.linux || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: parcad-aarch64-apple-darwin
+          path: dist
+          run-id: ${{ needs.plan.outputs.macos || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: parcad-x86_64-pc-windows-msvc
+          path: dist
+          run-id: ${{ needs.plan.outputs.windows || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Sign the updater bundles
         env:
@@ -454,68 +252,85 @@ jobs:
             test -s "$f.sig" || { echo "signing $f wrote no $f.sig" >&2; exit 1; }
           done
 
+      # Published with the release, so the app's endpoint (releases/latest/
+      # download/latest.json) only moves when the release does.
       - name: Write the updater manifest
         run: |
-          python3 source/packaging/updater-manifest.py --version "$GITHUB_REF_NAME" \
+          python3 source/packaging/updater-manifest.py --version "v$VERSION" \
             --repo "$GITHUB_REPOSITORY" --dir dist \
-            --notes "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
+            --notes "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
 
       # One checksum file for every platform, written where the files meet.
       - name: Checksum the artefacts
-        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
-      - uses: softprops/action-gh-release@v2
+      # Before anything is public: a channel's manifest that names a file this release lacks stops here.
+      - name: Render the channels' manifests once
+        run: python3 source/packaging/render.py --version "v$VERSION" --sums dist/SHA256SUMS.txt --out rendered
+
+      # The notes as the tagged commit carries them, above what every release says.
+      # The Mac paragraph there says what CI built: ad-hoc.
+      - name: Put the notes together
+        run: |
+          set -euo pipefail
+          { cat "source/packaging/notes/$VERSION.md"; echo; cat source/packaging/release/standing.md; } > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+          published=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft | not' 2>/dev/null || echo false)
+          if [ "$published" = true ] && [ "${{ needs.plan.outputs.stage }}" = release ]; then
+            echo "v$VERSION is published already, and Homebrew carries its checksums: a change needs a new version" >&2
+            exit 1
+          fi
+
+      - name: Upload it all to a draft
+        if: needs.plan.outputs.stage == 'release'
+        uses: softprops/action-gh-release@v2
         with:
           draft: true
           files: dist/*
-          # The Mac paragraph says what CI built: ad-hoc. tools/sign-mac-release.sh
-          # rewrites what lies between the two markers once Apple has notarised it.
-          body: |
-            <!-- mac -->
-            **macOS will refuse to open this the first time.** This Mac build is
-            not signed with an Apple Developer ID or notarised. Clear the
-            quarantine flag once and it opens normally:
+          body_path: notes.md
+          fail_on_unmatched_files: true
 
-            ```
-            xattr -dr com.apple.quarantine /Applications/ParCAD.app
-            ```
-            <!-- /mac -->
+      - name: Publish it, once every file is there whole
+        if: needs.plan.outputs.stage == 'release'
+        run: |
+          set -euo pipefail
+          (cd dist && stat -c '%n %s' -- * | sort) > here.txt
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"' | sort > there.txt
+          diff here.txt there.txt || { echo "the draft does not hold what was built" >&2; exit 1; }
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
-            **Windows SmartScreen will warn the first time** — the installer is
-            unsigned. Choose *More info*, then *Run anyway*.
+      # A rehearsal has no release of its own, so the channels validate the last one.
+      - name: Which release the channels carry
+        id: channels
+        run: |
+          tag="v$VERSION"
+          [ "${{ needs.plan.outputs.stage }}" = release ] || tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-            Once installed, the app offers each later release itself and
-            installs it in one click.
+  # Called, not triggered: a release published with the workflow's own token starts no other workflow.
+  channels:
+    needs: [plan, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      push: ${{ needs.plan.outputs.stage == 'release' }}
+    secrets: inherit
 
-            On a Mac, Homebrew installs the host instead of the app. An agent
-            starts it through `parcad mcp`; run `parcad serve` for the whole
-            app in your browser at http://127.0.0.1:4242:
-
-            ```
-            brew tap ierehon1905/parcad
-            brew trust ierehon1905/parcad
-            brew install parcad
-            claude mcp add parcad -- parcad mcp
-            ```
-
-            ---
-
-            **Experimental.** Measure a part before you machine it.
-
-            | platform | app | headless host |
-            |---|---|---|
-            | macOS, Apple silicon | `ParCAD-aarch64-apple-darwin.zip` — unzip, drag to Applications | `parcad-cli-aarch64-apple-darwin.tar.gz` |
-            | Linux x86_64 | `.deb` or `.AppImage` | `parcad-cli-x86_64-unknown-linux-gnu.tar.gz` |
-            | Windows x86_64 | `.msi` or `-setup.exe` | `parcad-cli-x86_64-pc-windows-msvc.zip` |
-
-            A `parcad-cli-*` archive is `parcad serve`, its B-rep worker, its
-            photo renderers, the seed parts and the licence texts; keep them
-            beside `parcad`.
-            `parcad-mcp-*.mcpb` is the same host as an MCP bundle, for Claude
-            Desktop and the MCP Registry. `SHA256SUMS.txt` checksums all of it.
-            `parcad-server-*` is one server for many accounts, as
-            `ghcr.io/ierehon1905/parcad:<version>` runs it (docs/HOSTING.md).
-
-            Contains LGPL-2.1 and MPL-2.0 components — see NOTICE.md. You may
-            replace the OpenCASCADE inside this program with your own build;
-            NOTICE.md, "How to use your own OpenCASCADE", says how.
+  # After the server, whose accounts the page signs in to. No desktop build holds it up.
+  site:
+    needs: [plan, web, server]
+    if: >-
+      !cancelled() && needs.plan.outputs.stage == 'release' && needs.server.result == 'success'
+      && contains(fromJSON('["success", "skipped"]'), needs.web.result)
+    uses: ./.github/workflows/web.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      deploy: true
+      run: ${{ needs.plan.outputs.web || github.run_id }}
+    secrets: inherit
