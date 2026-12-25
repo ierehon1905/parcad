@@ -31,11 +31,18 @@ export function MovementRows({ movements, most = MOST_ROWS }: { movements: Movem
     // A container, for the names to fit the row they are in; above the view, for its list to open over it.
     <div class="@container relative z-10 flex min-w-0 flex-col gap-1">
       {all.length <= most ? (
-        all.map((movement, i) => <MovementRow key={i} movements={movements} movement={movement} index={i} named />)
+        all.map((movement, i) => (
+          <div key={i} class="flex min-w-0 items-center gap-2.5">
+            <Play movements={movements} label={movement.label} index={i} />
+            <MovementRow movements={movements} movement={movement} index={i} named />
+          </div>
+        ))
       ) : (
         <div class="flex items-center gap-2.5">
-          <div class="shrink-0">
+          {/* Stretched together: play is as tall as the names, whichever form they are in. */}
+          <div class="flex shrink-0 gap-2.5">
             <Choice label="Movement" options={all.map(({ label }) => ({ name: label }))} chosen={chosen} onChoose={(i) => movements.choose(i)} rooms={ROOMS} opens="up" />
+            <Play movements={movements} label={all[chosen].label} index={chosen} />
           </div>
           <MovementRow movements={movements} movement={all[chosen]} index={chosen} />
         </div>
@@ -44,10 +51,18 @@ export function MovementRows({ movements, most = MOST_ROWS }: { movements: Movem
   );
 }
 
+function Play({ movements, label, index }: { movements: Movements; label: string; index: number }) {
+  const playing = movements.playing.value === index;
+  return (
+    <Toggle size="alone" pressed={playing} aria-label={playing ? `Stop ${label}` : `Move ${label}`} onClick={() => movements.play(index)}>
+      <Icon name={playing ? "pause" : "play"} class="size-3.5" />
+    </Toggle>
+  );
+}
+
 function MovementRow({ movements, movement, index, named = false }: { movements: Movements; movement: Mechanism; index: number; named?: boolean }) {
   const [low, high] = movement.drive;
   const drive = movements.drives.value[index] ?? low;
-  const playing = movements.playing.value === index;
   const along = (d: number) => (d - low) / (high - low);
   const { label } = movement;
   // The slider reads in the first moving body's own unit: a lever's degrees, a drawer's mm.
@@ -55,9 +70,6 @@ function MovementRow({ movements, movement, index, named = false }: { movements:
   const value = format(lead, valueAt(lead, drive));
   return (
     <div class="flex min-w-0 flex-1 items-center gap-2.5">
-      <Toggle size="segment" pressed={playing} aria-label={playing ? `Stop ${label}` : `Move ${label}`} onClick={() => movements.play(index)}>
-        <Icon name={playing ? "pause" : "play"} class="size-3.5" />
-      </Toggle>
       {/* The value beside its name, where the eye goes after the label, not past the end of the track. */}
       <span class="flex shrink-0 flex-col leading-tight">
         {named && <span class="max-w-20 truncate text-small text-ink-dim">{label}</span>}
