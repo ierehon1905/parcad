@@ -18,7 +18,7 @@ import { checkAccessCode, fingerprint, offered, reviewerAccount } from "./access
 import { accountFor, allowed, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
-import { answered, count, holdReturn } from "./counts";
+import { count, holdReturn, wayOn } from "./counts";
 import { accessCode, appOf, enterCode, inviteOnly, privacy, problem, signedInAlready, signIn, terms, welcome } from "./pages";
 import { type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
 
@@ -184,17 +184,19 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
     revokeExistingGrants: !perBrowser(env, resumed.request.clientId),
   });
   if (!created) return redirect(redirectTo, resumed.headers);
-  // A new account is offered a first request on the way back, and one question; no answer is kept with the account.
   await count(env, `signup:${way}`);
+  const app = appOf(resumed.request.clientId);
+  if (!app) return redirect(redirectTo, resumed.headers);
+  // A new account is offered a first request on the way back; the pick is counted and not kept with the account.
   const headers = new Headers(resumed.headers);
   for (const [name, value] of Object.entries(UNFRAMED)) headers.set(name, value);
-  return html(welcome(await holdReturn(env, redirectTo), appOf(resumed.request.clientId)), 200, headers);
+  return html(welcome(await holdReturn(env, redirectTo), app), 200, headers);
 }
 
-/** The answer to the question, counted; then on to the client the sign-in was for. */
-async function heardAnswer(request: Request, env: Env): Promise<Response> {
+/** The first request a new account picked, counted; then on to the client the sign-in was for. */
+async function pickedFirst(request: Request, env: Env): Promise<Response> {
   const form = await request.formData();
-  const next = await answered(env, String(form.get("t") ?? ""), String(form.get("a") ?? ""));
+  const next = await wayOn(env, String(form.get("t") ?? ""), String(form.get("a") ?? ""));
   if (!next) return html(problem("This page has run out", "Your sign-in went through. Go back to your app."), 400);
   return redirect(next);
 }
@@ -221,7 +223,8 @@ export async function pages(request: Request, env: Env): Promise<Response> {
     if (path === "/authorize" && request.method === "POST") return await startSignIn(request, env);
     const callback = /^\/callback\/(google|github|chatgpt|email|test)$/.exec(path);
     if (callback && request.method === "GET") return await finish(request, env, callback[1]);
-    if (path === "/heard" && request.method === "POST") return await heardAnswer(request, env);
+    // A page opened before this version was deployed posts to /heard.
+    if (["/welcome", "/heard"].includes(path) && request.method === "POST") return await pickedFirst(request, env);
   } catch (error) {
     return failed(error);
   }
