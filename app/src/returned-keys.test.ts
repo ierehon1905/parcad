@@ -34,6 +34,14 @@ describe("a brief beside the bodies", () => {
     expect(key.nodes.map((node) => node.r)).toContain(0.875);
   });
 
+  test("sets the gap of a cut half that a check takes its axis from", () => {
+    const cut = 'const [p, b] = box(200, 30, 12).splitAt(0, { up: "x", seam: "puzzle" });';
+    const checks = 'checks: [{ turns: { body: "p", about: p.face("+z"), degrees: [0, 10] }, clearOf: ["b"], atLeast: 0 }]';
+    const key = run(`${cut}\nreturn { p, b, ${checks}, brief: { jointGapMm: 0.5 } };`);
+    expect(key).toEqual(run(`brief({ jointGapMm: 0.5 });\n${cut}\nreturn { p, b, ${checks} };`));
+    expect(JSON.stringify(key).match(/"gap":[\d.]+/g)).toEqual(['"gap":0.5', '"gap":0.5']);
+  });
+
   test("is refused stated twice, on nothing, in a group or as a body, with the form to write", () => {
     expect(() => run("return { a: box(1, 1, 1), brief: brief({ envelope: [9, 9, 9] }) };")).toThrow(
       "the brief is stated twice, by a brief() call and beside the bodies; keep the one beside them, an object: return { part, brief: { envelope: [95, 70, 16] } }",

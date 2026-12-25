@@ -340,13 +340,14 @@ export function build(
           source: member.source,
         }))
       : returnedBodies(root);
-  const checks = root instanceof Group ? undefined : checksOf(root, visit);
   if (!(root instanceof Group)) {
     if ((root as Record<string, unknown>).brief instanceof Shape) {
       throw new Error('a body cannot be named "brief": that key says what the part is for (read_docs dsl, Brief); rename the body');
     }
     takeReturnedBrief(root);
   }
+  // After the brief: a check's frame may visit a cut half, whose gap the brief states.
+  const checks = root instanceof Group ? undefined : checksOf(root, visit);
   if (entries.length === 0) {
     throw new Error(
       Object.keys(root).length === 0
