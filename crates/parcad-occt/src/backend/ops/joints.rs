@@ -23,6 +23,8 @@ const MARK_FLOOR_MM: f64 = 0.4;
 const MARK_SIZES: [f64; 6] = [1.0, 0.85, 0.7, 0.6, 0.5, 0.42];
 /// A slice this far in from a flat lies in the flat's own outline, mm.
 const JUST_INSIDE_MM: f64 = 0.01;
+/// How far a wall may lean over its whole height and still run straight, mm: a tenth of the usual gap.
+const STRAIGHT_MM: f64 = 0.02;
 
 fn unit(way: Option<V3>, id: NodeId, label: &str) -> Result<DVec3> {
     let way = way.map_or(DVec3::Z, v);
@@ -243,6 +245,21 @@ pub(in crate::backend) fn lower_mark(doc: &Doc, node: &parcad_core::graph::Node,
     Ok(cut)
 }
 
+/// The solid an outline sweeps along `way`. A line sweeps a plane and an arc a
+/// cylinder; any other curve's wall is ruled between its two ends, as `extrude`
+/// makes it, since the kernel misreads the volume behind an extruded surface
+/// (docs/GOTCHAS.md, "The volume integral misreads a wavy B-spline wall").
+fn swept(outline: &Wire, way: DVec3) -> Result<Shape> {
+    let prism = Shape::from(Face::from_wire(outline).extrude(way));
+    if !prism.has_derived_surfaces() {
+        return Ok(crate::stepped::outward(prism));
+    }
+    let mut far = Wire::from_wires([outline]);
+    far.translate(way);
+    let ruled = Shape::loft_through(&[LoftProfile::Wire(outline), LoftProfile::Wire(&far)], true).map_err(|e| anyhow::anyhow!(e))?;
+    Ok(crate::stepped::outward(ruled.single_solid().unwrap_or(ruled)))
+}
+
 /// A piece let into a pocket along `up`, and the straight column its outline makes.
 struct Column {
     x: DVec3,
@@ -278,12 +295,15 @@ impl Column {
         };
         let column = Self { x: frame[0], y: frame[1], up, ends: [low.z, high.z], height, outline };
         let before = solid.signed_volume().abs();
-        let within = BooleanShape::common(solid, &column.stepped_in(0.0, 1.0)?).shape.signed_volume().abs();
-        if (before - within).abs() > 1e-4 * before {
+        let past = |by: f64| -> Result<f64> { Ok(before - BooleanShape::common(solid, &column.stepped_in(by, 1.0)?).shape.signed_volume().abs()) };
+        let straight = |past: &f64| past.abs() <= 1e-4 * before;
+        let over = past(0.0)?;
+        // Against its own walls the kernel can lose the whole piece, so a column a hair wider is asked before refusing.
+        if !straight(&over) && !past(-STRAIGHT_MM).is_ok_and(|over| straight(&over)) {
             bail!(
                 "node {id} ({label}) is let into a pocket along ({:.3}, {:.3}, {:.3}), and its walls do not run straight that way: \
                  {:.2} mm³ of it reaches past the outline of both its ends. Draw the piece as an extrude along it, or give the way its walls do run as `up`",
-                up.x, up.y, up.z, before - within
+                up.x, up.y, up.z, over
             );
         }
         Ok(column)
@@ -293,15 +313,14 @@ impl Column {
     fn stepped_in(&self, by: f64, beyond: f64) -> Result<Shape> {
         let place = |[a, b]: [f64; 2]| self.x * a + self.y * b + self.up * self.height;
         let [low, high] = self.ends;
-        let raised = |wire: &Wire| {
-            let column = Face::from_wire(wire).extrude(self.up * (high - low + 2.0 * beyond));
-            crate::stepped::outward(Shape::from(column)).translated(self.up * (low - beyond - self.height))
+        let raised = |wire: &Wire| -> Result<Shape> {
+            Ok(swept(wire, self.up * (high - low + 2.0 * beyond))?.translated(self.up * (low - beyond - self.height)))
         };
         let step = |wire: Wire, by: f64| if by == 0.0 { Ok(wire) } else { inset_wire(&wire, by, "outline", &place) };
         let mut columns = Vec::new();
         for face in &self.outline {
-            let outer = raised(&step(face.outer_wire(), by)?);
-            let holes = face.hole_wires().into_iter().map(|hole| Ok(raised(&step(hole, -by)?))).collect::<Result<Vec<_>>>()?;
+            let outer = raised(&step(face.outer_wire(), by)?)?;
+            let holes = face.hole_wires().into_iter().map(|hole| raised(&step(hole, -by)?)).collect::<Result<Vec<_>>>()?;
             columns.push(if holes.is_empty() { outer } else { BooleanShape::cut_all(&outer, &holes).shape });
         }
         let first = columns.remove(0);

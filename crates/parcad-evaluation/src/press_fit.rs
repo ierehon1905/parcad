@@ -130,7 +130,7 @@ fn note(ring: &PressRing, brief: Option<&Brief>) -> Option<String> {
     }
     if !ask.is_empty() {
         out += &format!(
-            " Ask the user {}, then state it in brief({{ holesPrintSmallerByMm, material: {{ name, strainAtYieldPct, source }} }}).",
+            " Ask the user {}, then state it as `brief: {{ holesPrintSmallerByMm, material: {{ name, strainAtYieldPct, source }} }}`.",
             ask.join(" and ")
         );
     }

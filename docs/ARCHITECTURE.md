@@ -170,7 +170,7 @@ ignore, on }`, `{ size: { max } }`, `{ standsOn: { atLeast } }`, `{ bodies }`,
 key beside `requires` (`Doc::checks`, gated by `envelope.rs` and the
 `part-checks` feature id, validated against the part's body and tag names in
 `Doc::topo_order`). `Doc::brief` rides beside it the same way — what the part
-is *for*, from `brief({ envelope, budgetCm3, ... })` at the top of the script
+is *for*, from `brief: { envelope, budgetCm3, ... }` beside the bodies
 — and is judged on every build by `parcad_evaluation::brief`, whose verdict
 is in every solid reply whether a script declares one or not. A brief is
 never a door: a part is over its envelope for most of the time it is being
@@ -1987,7 +1987,7 @@ packs tightly. A lay-flat export was built and removed in September 2026
 piece goes. What a slicer cannot know is that way up, and that is what the
 file now carries.
 
-The bed is the one `brief({ printer })` gives, or 256 mm when nobody has said.
+The bed is the one `brief: { printer }` gives, or 256 mm when nobody has said.
 The size is the user's to state, `{ name, bed: [x, y, z] }`; the table of common
 printers in `printers.rs` only saves looking one up, is the one place that knows
 any of them, and a name it does not hold leaves the brief `unjudged` with the
@@ -1996,7 +1996,7 @@ that printer. Every joint reads it as the graph is built, so the graph carries
 the sizes it came to and no copy of the number.
 A piece it does not take is the print check's first flag, with the plane to
 cut it at; a cut only makes a piece smaller, so that needs no build. Overhang
-is a flag until `brief({ supports: true })`, the user's word, turns it into a
+is a flag until `brief: { supports: true }`, the user's word, turns it into a
 line saying how much support the piece takes.
 
 ### A seam is the user's line
@@ -2083,7 +2083,7 @@ is wanted and leaves the place to the solid the kernel has:
   nothing (`crates/parcad-occt/src/dropped_in.rs`). Neither holds by itself, and
   the verdict says glue does.
 
-The gap of all of them is `brief({ jointGapMm })`, as a seam's is (`jointGap` in
+The gap of all of them is `brief: { jointGapMm }`, as a seam's is (`jointGap` in
 `app/src/dsl/seams.ts`). None has been printed yet.
 
 ### A part in several variants

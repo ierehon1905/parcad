@@ -288,8 +288,8 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   covers PLA or PETG) and the head's `"counterbore"` and `"countersink"`;
   `clearance`, `tapDrill`, `counterbore`, `countersink` and
   `holeFor({ fit })` size the same way. Each draws the brief's tested
-  diameter for that hole, `brief({ holeFits: { "M2 self-tap": { diameter,
-  because } } })`, else the standard's, plus `holesPrintSmallerByMm` where
+  diameter for that hole, `brief: { holeFits: { "M2 self-tap": { diameter,
+  because } } }`, else the standard's, plus `holesPrintSmallerByMm` where
   `drawHolesLarger: true` asks for it; a tested diameter is never corrected
   again, a depth never is. A hole on its side takes its own entry
   (`"M2 self-tap sideways"`, `{ sideways: true }`) where the brief has one:

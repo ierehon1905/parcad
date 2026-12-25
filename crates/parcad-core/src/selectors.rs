@@ -702,9 +702,9 @@ pub fn wider_language(term: &str) -> String {
         return String::new();
     }
     format!(
-        ". The compact form has no not, or or brackets: say it in the query form instead, \
-         which has dihedral, parallel, longerThan, on, between and not — \
-         {{ dihedral: \"convex\", not: {{ parallel: \"z\" }} }}. check_selector parses one \
+        ". The compact form joins terms with `and` only; the query form says the rest: \
+         {{ any: [{{ at: {{ z: \"max\" }} }}, {{ at: {{ z: \"min\" }} }}] }} for either, \
+         {{ dihedral: \"convex\", not: {{ parallel: \"z\" }} }} for all but. check_selector parses one \
          without building anything"
     )
 }

@@ -127,7 +127,10 @@ function validateEdgeQueryFields(q: EdgeQuery) {
     throw new Error(`curve must be "line", "circle" or "spline", not ${JSON.stringify(q.curve)}`);
   }
   if (q.role !== undefined && !["hole", "boundary"].includes(q.role)) {
-    throw new Error(`role must be "hole" or "boundary", not ${JSON.stringify(q.role)}`);
+    throw new Error(
+      `role must be "hole" (the rim of a hole) or "boundary" (the free edge of a surface), not ${JSON.stringify(q.role)}. ` +
+        'An outside rim is a circle that is no hole: { curve: "circle", facing: "+z", not: { role: "hole" } }',
+    );
   }
   if (q.dihedral !== undefined && !["convex", "concave", "smooth"].includes(q.dihedral)) {
     throw new Error(`dihedral must be "convex", "concave" or "smooth", not ${JSON.stringify(q.dihedral)}`);

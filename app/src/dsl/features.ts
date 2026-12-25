@@ -73,7 +73,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   {
     feature: "printer-bed",
     after: "0.0.77",
-    what: "a printer given by its own size (brief({ printer: { bed: [300, 300, 280] } }))",
+    what: "a printer given by its own size (brief: { printer: { bed: [300, 300, 280] } })",
     uses: () => false,
     doc: (doc) => typeof doc.brief?.printer === "object",
   },
@@ -124,28 +124,28 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   {
     feature: "part-brief",
     after: "0.0.9",
-    what: "a brief carried in the part (brief({ envelope, budgetCm3, ... }))",
+    what: "a brief carried in the part (brief: { envelope, budgetCm3, ... })",
     uses: () => false,
     doc: (doc) => doc.brief !== undefined,
   },
   {
     feature: "overhang-angle",
     after: "0.0.37",
-    what: "the overhang angle a brief states (brief({ overhangFromBedDeg }))",
+    what: "the overhang angle a brief states (brief: { overhangFromBedDeg })",
     uses: () => false,
     doc: (doc) => doc.brief?.overhangFromBedDeg !== undefined,
   },
   {
     feature: "accepted-supports",
     after: "0.0.67",
-    what: "the user's word that they print with supports (brief({ supports }))",
+    what: "the user's word that they print with supports (brief: { supports })",
     uses: () => false,
     doc: (doc) => doc.brief?.supports !== undefined,
   },
   {
     feature: "stated-asymmetry",
     after: "0.0.48",
-    what: "the user's reason an unmirrored pair is meant (brief({ asymmetric }))",
+    what: "the user's reason an unmirrored pair is meant (brief: { asymmetric })",
     uses: () => false,
     doc: (doc) => doc.brief?.asymmetric !== undefined,
   },
@@ -187,7 +187,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   },
   {
     feature: "split-seam",
-    after: "0.0.75",
+    after: "0.0.77",
     what: "a cut along a seam that locks (.splitAt(0, { up: \"x\", seam: \"puzzle\" }))",
     uses: (n) => n.op === "split_at" && n.seam !== undefined,
   },
@@ -394,6 +394,7 @@ export function stamped(doc: Doc): Doc {
   // that run: taking it here is what keeps one script's brief off the next.
   const brief = runState.declaredBrief;
   runState.declaredBrief = undefined;
+  runState.briefCalled = false;
   const withBrief = brief ? { ...doc, brief } : doc;
   const requires = GRAPH_FEATURES.filter((f) => withBrief.nodes.some(f.uses) || f.doc?.(withBrief)).map(({ feature, after, what }) => ({
     feature,

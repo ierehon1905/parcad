@@ -3153,7 +3153,7 @@ pub struct Doc {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub movements: Vec<crate::mechanism::Mechanism>,
     /// What the part is for, written by the author at the top of the script
-    /// (`brief({ envelope, budgetCm3, ... })`) and reported against on every
+    /// (`brief: { envelope, budgetCm3, ... }`) and reported against on every
     /// build; see [`crate::brief`]. Data, not a body, and never a door: a
     /// part is over its envelope for most of the time it is designed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
