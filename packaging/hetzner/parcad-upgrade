@@ -53,7 +53,7 @@ set_version() {
 need_token() {
     [ -s "$token_file" ] && return
     say "making the account 'smoke' a token for the check"
-    install -d -m 0755 /etc/parcad
+    [ -d /etc/parcad ] || install -d -m 0700 /etc/parcad
     (umask 077 && docker run --rm -v "$home/tokens:/work/tokens" --entrypoint parcad "$repository:$(setting PARCAD_VERSION)" \
         token new smoke --tokens /work/tokens 2>/dev/null > "$token_file.next")
     [ -s "$token_file.next" ] || die "no token was made; try: parcad-token smoke"

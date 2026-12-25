@@ -73,8 +73,12 @@ box() {
     note "a box running $1"
     systemctl disable -q --now parcad-upgrade.timer 2>/dev/null || true
     [ ! -e /srv/parcad ] || (cd /srv/parcad && docker compose down -v 2>/dev/null)
-    rm -rf /srv/parcad /etc/parcad/check-token
+    rm -rf /srv/parcad /etc/parcad
     install -d /srv/parcad
+    # As on the box that serves mcp.parcad.dev: other files of root's are there, and a sign-in edge is in front.
+    install -d -m 0700 /etc/parcad
+    local edge_key
+    edge_key=$(openssl genpkey -algorithm ed25519 | openssl pkey -pubout -outform DER | tail -c 32 | base64)
     install -m 0600 -o 10001 -g 10001 /dev/null /srv/parcad/tokens
     install -m 0755 "$kit/hetzner/parcad-upgrade" /usr/local/bin/parcad-upgrade
     install -m 0755 "$kit/docker/smoke.sh" /usr/local/bin/parcad-smoke
@@ -85,6 +89,8 @@ PARCAD_VERSION=$1
 PARCAD_REPOSITORY=$repository
 PARCAD_TOKENS=/srv/parcad/tokens
 PARCAD_BUILDS=1
+PARCAD_EDGE_KEY=$edge_key
+PARCAD_EDGE_ORIGIN=origin.example.com
 ENV
     (cd /srv/parcad && docker compose up -d --quiet-pull 2>/dev/null)
     for _ in $(seq 60); do [ "$(serves)" = "$1" ] && break; sleep 1; done
@@ -96,6 +102,7 @@ left() {
     note "what is left"
     expect "the accounts' files are there" is "$(docker exec parcad cat /data/tenants/somebody/part.js)" kept
     expect "the check's token is root's alone" is "$(stat -c '%U %a' /etc/parcad/check-token)" "root 600"
+    expect "its folder is no more open than it was" is "$(stat -c '%U %a' /etc/parcad)" "root 700"
     expect "it is one account, made once" is "$(grep -c '^smoke ' /srv/parcad/tokens)" 1
     expect "the token is in no log" is "$(journalctl -u parcad-upgrade --no-pager | grep -cF -- "$(cat /etc/parcad/check-token)" || true)" 0
 }
