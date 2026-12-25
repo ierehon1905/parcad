@@ -11,8 +11,8 @@ linux, macos, windows, web
           the run that has already built this very commit there, or empty.
 
 A tag is refused before anything is built unless it names the workspace's
-version and packaging/notes/<version>.md holds its release notes: pushing the
-tag is what publishes them.
+version, packaging/notes/<version>.md holds its release notes and that version
+is not published yet: pushing the tag is what publishes them, once.
 """
 
 from __future__ import annotations
@@ -56,6 +56,16 @@ def refusal(tag: str, version: str, root: pathlib.Path = ROOT) -> str | None:
     return None
 
 
+def published(repo: str, tag: str, run=subprocess.run) -> bool:
+    """Whether the release is out; a draft is not. Any answer but yes or 404 stops the run."""
+    asked = run(["gh", "api", f"repos/{repo}/releases/tags/{tag}"], capture_output=True, text=True)
+    if asked.returncode == 0:
+        return True
+    if "HTTP 404" in asked.stderr:
+        return False
+    sys.exit(f"GitHub did not say whether {tag} is published: {asked.stderr.strip()}")
+
+
 def stage(event: str, ref: str, tagged: bool) -> str:
     if event == "workflow_dispatch":
         return "rehearsal"
@@ -91,6 +101,8 @@ def main() -> int:
         why = refusal(args.ref.removeprefix("refs/tags/"), version)
         if why:
             sys.exit(why)
+        if published(args.repo, f"v{version}"):
+            sys.exit(f"v{version} is published already, and Homebrew carries its checksums: a change needs a new version")
     tags = subprocess.run(
         ["git", "ls-remote", "--tags", "origin", "v*"], cwd=ROOT, check=True, capture_output=True, text=True
     ).stdout

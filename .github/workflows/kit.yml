@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [follow, broken, silent, by-hand]
+        part: [follow, broken, silent, by-hand, faulty-box]
     steps:
       - uses: actions/checkout@v4
         with:

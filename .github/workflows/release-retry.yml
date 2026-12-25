@@ -21,6 +21,10 @@ permissions:
   actions: write
   checks: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   retry:
     if: github.event.workflow_run.conclusion != 'success'

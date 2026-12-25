@@ -33,6 +33,17 @@ def gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
 
+def patiently(ask, sleep=time.sleep):
+    """One request in hours of waiting may fail; the same one failing for five minutes is an answer."""
+    for _ in range(5):
+        try:
+            return ask()
+        except subprocess.CalledProcessError as lost:
+            print(f"GitHub: {(lost.stderr or '').strip()}", flush=True)
+            sleep(EVERY_S)
+    return ask()
+
+
 def never_ran(job: dict) -> bool:
     return not job["steps"] and any(NO_RUNNER in said for said in job["annotations"])
 
@@ -77,28 +88,32 @@ class Run:
         gh("run", "rerun", self.number, "--failed", "--repo", self.repo)
 
 
+def restart(run: Run, attempt: int) -> None:
+    # A request that failed may have been carried out all the same.
+    if run.state()["run_attempt"] == attempt:
+        run.again()
+
+
 def ended(run: Run, attempt: int, sleep) -> dict:
-    """The run's state once `attempt` is over. A request that fails is one look lost, not the wait."""
+    """The run's state once `attempt` is over."""
     while True:
         sleep(EVERY_S)
-        try:
-            state = run.state()
-        except subprocess.CalledProcessError as lost:
-            print(f"no answer about the run: {lost.stderr.strip()}", flush=True)
-            continue
+        state = patiently(run.state, sleep)
         if state["run_attempt"] >= attempt and state["status"] == "completed":
             return state
 
 
 def see_through(run: Run, dry_run: bool = False, sleep=time.sleep) -> None:
-    state = run.state()
+    state = patiently(run.state, sleep)
     while True:
         attempt = state["run_attempt"]
-        again, why = decide(attempt, run.jobs(), run.overtaken(state))
+        jobs = patiently(run.jobs, sleep)
+        overtaken = patiently(lambda: run.overtaken(state), sleep)
+        again, why = decide(attempt, jobs, overtaken)
         print(why, flush=True)
         if not again or dry_run:
             return
-        run.again()
+        patiently(lambda: restart(run, attempt), sleep)
         state = ended(run, attempt + 1, sleep)
 
 

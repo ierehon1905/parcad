@@ -6,15 +6,15 @@
 # on a Mac.
 #
 #     sudo packaging/hetzner/test-upgrade.sh 0.0.76 0.0.77           # one part after another
-#     sudo packaging/hetzner/test-upgrade.sh 0.0.76 0.0.77 follow    # one: follow, broken, silent or by-hand
+#     sudo packaging/hetzner/test-upgrade.sh 0.0.76 0.0.77 follow    # one: follow, broken, silent, by-hand or faulty-box
 #
-# The parts share nothing, so four machines run them at once.
+# The parts share nothing, so five machines run them at once.
 set -euo pipefail
 
 before=${1:?a published version to start from}
 after=${2:?a later published version to upgrade to}
 parts=("${@:3}")
-[ ${#parts[@]} -gt 0 ] || parts=(follow broken silent by-hand)
+[ ${#parts[@]} -gt 0 ] || parts=(follow broken silent by-hand faulty-box)
 kit=$(cd "$(dirname "$0")/.." && pwd)
 source=ghcr.io/ierehon1905/parcad
 repository=localhost:5000/parcad
@@ -97,7 +97,7 @@ left() {
     expect "the accounts' files are there" is "$(docker exec parcad cat /data/tenants/somebody/part.js)" kept
     expect "the check's token is root's alone" is "$(stat -c '%U %a' /etc/parcad/check-token)" "root 600"
     expect "it is one account, made once" is "$(grep -c '^smoke ' /srv/parcad/tokens)" 1
-    expect "the token is in no log" is "$(journalctl -u parcad-upgrade --no-pager | grep -cF "$(cat /etc/parcad/check-token)" || true)" 0
+    expect "the token is in no log" is "$(journalctl -u parcad-upgrade --no-pager | grep -cF -- "$(cat /etc/parcad/check-token)" || true)" 0
 }
 
 refuse() {
@@ -190,6 +190,30 @@ part_by-hand() {
     expect "$before answers" is "$(serves)" "$before"
     if systemctl -q is-active parcad-upgrade.timer; then bad "the timer is stopped, or it would undo this"; else ok "the timer is stopped, or it would undo this"; fi
     expect "and forward again by hand" upgrade "$after"
+    expect "$after answers" is "$(serves)" "$after"
+
+    left
+}
+
+part_faulty-box() {
+    offer "$before"
+    box "$before"
+    upgrade --follow
+    systemctl stop parcad-upgrade.timer
+    until systemctl start parcad-upgrade.service; do sleep 1; done
+    systemctl start parcad-upgrade.timer
+    note "$after offered to a box whose token opens nothing"
+    cp -p /etc/parcad/check-token /root/check-token
+    echo wrong > /etc/parcad/check-token
+    offer "$after"
+    if upgrade "$after"; then bad "it exits with a failure"; else ok "it exits with a failure"; fi
+    expect "$before is back" is "$(serves)" "$before"
+    expect "the version is not blamed" test ! -s /srv/parcad/upgrades/refused
+    expect "nothing is left open" test ! -e /srv/parcad/upgrades/unfinished
+    if systemctl -q is-active parcad-upgrade.timer; then bad "the box stops trying"; else ok "the box stops trying"; fi
+    note "the box repaired"
+    mv /root/check-token /etc/parcad/check-token
+    expect "the next look takes $after" upgrade
     expect "$after answers" is "$(serves)" "$after"
 
     left

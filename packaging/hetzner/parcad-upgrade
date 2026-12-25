@@ -76,7 +76,7 @@ works() {
 }
 
 check() {
-    if parcad-smoke "$local_url" "$(cat "$token_file")" --build-only --version "$1" --within 30 > "$state/check.txt" 2>&1; then return 0; fi
+    if parcad-smoke "$local_url" "@$token_file" --build-only --version "$1" --within 30 > "$state/check.txt" 2>&1; then return 0; fi
     say "$1 failed the check: $(grep -m1 FAIL "$state/check.txt" || tail -1 "$state/check.txt")"
     return 1
 }
@@ -117,7 +117,12 @@ settle() {
     run_version "$before" "$before_image" && works "$before" && back=1
     rm "$state/unfinished"
     [ "$version" = "$before" ] || docker rmi "$repository:$version" >/dev/null 2>&1 || true
-    [ "$back" = 1 ] || die "$version was refused, and $before does not pass the check either: look at the box or its network before the version"
+    if [ "$back" = 0 ]; then
+        # The box is at fault, so the image is not marked, and a look a minute would only restart it.
+        sed -i "\\|^$image |d" "$state/refused"
+        ! systemctl -q is-active parcad-upgrade.timer || hold
+        die "neither $version nor $before passes the check: look at the box or its network before the version, then parcad-upgrade --follow"
+    fi
     die "$version was refused and $before is back; $state/refused.log has the last of its log"
 }
 

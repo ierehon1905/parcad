@@ -38,6 +38,15 @@ class Plan(unittest.TestCase):
             plan.release_notes("0.0.79", root).write_text("### New in 0.0.79\n")
             self.assertIsNone(plan.refusal("v0.0.79", "0.0.79", root))
 
+    def test_published_is_told_from_not_known(self):
+        def answers(code, stderr=""):
+            return lambda *args, **kept: subprocess.CompletedProcess(args, code, "", stderr)
+
+        self.assertTrue(plan.published("o/r", "v1", answers(0)))
+        self.assertFalse(plan.published("o/r", "v1", answers(1, "gh: Not Found (HTTP 404)")))
+        with self.assertRaises(SystemExit):
+            plan.published("o/r", "v1", answers(1, "gh: Bad Gateway (HTTP 502)"))
+
     def artifact(self, run, **changes):
         of = {"id": run, "head_sha": "abc", "head_repository_id": 1, "repository_id": 1}
         made = {"created_at": f"2026-12-25T{run:02}:00:00Z", "expired": False, "workflow_run": of}
@@ -104,25 +113,32 @@ class Retry(unittest.TestCase):
         self.assertFalse(retry.decide(retry.ATTEMPTS, jobs)[0])
 
     def test_it_stays_with_the_run_until_nothing_is_missing(self):
+        lost = subprocess.CalledProcessError(1, "gh", stderr="HTTP 502")
+
         class Fake:
+            """Every second request fails; the first restart is carried out and fails all the same."""
             attempt = 1
-            looks = 0
+            asked = 0
+
+            def answer(self, value):
+                self.asked += 1
+                if self.asked % 2 == 0:
+                    raise lost
+                return value
 
             def state(self):
-                self.looks += 1
-                if self.looks == 3:
-                    raise subprocess.CalledProcessError(1, "gh", stderr="502")
-                status = "in_progress" if self.looks == 2 else "completed"
-                return {"run_attempt": self.attempt, "status": status}
+                return self.answer({"run_attempt": self.attempt, "status": "completed"})
 
             def overtaken(self, state):
-                return False
+                return self.answer(False)
 
             def jobs(self):
-                return RECORDS["0.0.76" if self.attempt < 3 else "0.0.77"]
+                return self.answer(RECORDS["0.0.76" if self.attempt < 3 else "0.0.77"])
 
             def again(self):
                 self.attempt += 1
+                if self.attempt == 2:
+                    raise lost
 
         run = Fake()
         said = io.StringIO()
@@ -130,6 +146,13 @@ class Retry(unittest.TestCase):
             retry.see_through(run, sleep=lambda seconds: None)
         self.assertEqual(run.attempt, 3)
         self.assertIn("no job is missing", said.getvalue())
+
+    def test_a_request_that_keeps_failing_is_said(self):
+        def never():
+            raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 403")
+
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
+            retry.patiently(never, sleep=lambda seconds: None)
 
     def test_a_push_overtaken_on_main_keeps_out_of_the_queue(self):
         self.assertFalse(retry.decide(1, RECORDS["0.0.76"], overtaken=True)[0])

@@ -7,7 +7,9 @@
 #
 #     packaging/docker/smoke.sh https://cad.example.com "$TOKEN"
 #     packaging/docker/smoke.sh http://127.0.0.1:4242 "$TOKEN" --hold 110
-#     packaging/docker/smoke.sh http://127.0.0.1:4242 "$TOKEN" --build-only --version 0.0.79 --within 30
+#     packaging/docker/smoke.sh http://127.0.0.1:4242 @/etc/parcad/check-token --build-only --version 0.0.79 --within 30
+#
+# A token written @FILE is read from FILE, which keeps it out of the process list.
 #
 # --build-only stops after the bracket: the health block, the handshake and one
 # real build. --version V also wants the health block to name V. --within N is
@@ -21,7 +23,7 @@
 # and jq.
 set -euo pipefail
 
-usage() { echo "usage: smoke.sh <base url> <token> [--hold SECONDS] [--build-only] [--version V] [--within SECONDS]" >&2; exit 2; }
+usage() { echo "usage: smoke.sh <base url> <token | @file> [--hold SECONDS] [--build-only] [--version V] [--within SECONDS]" >&2; exit 2; }
 base=${1:-}; token=${2:-}
 [ -n "$base" ] && [ -n "$token" ] || usage
 shift 2
@@ -44,6 +46,9 @@ for tool in curl jq; do command -v "$tool" >/dev/null || { echo "smoke.sh needs 
 PROTOCOL=2026-07-28
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+case "$token" in @*) token=$(cat "${token#@}") ;; esac
+# curl reads it from here for the same reason; mktemp's folder is its owner's alone.
+printf 'Authorization: Bearer %s\n' "$token" > "$work/auth"
 session=""
 reply=""
 status=""
@@ -64,7 +69,7 @@ fail() { say "  FAIL: $*"; failed=1; }
 mcp() {
     local method=$1 params=$2 notify=${3:-}
     local body headers=("-H" "Content-Type: application/json" "-H" "Accept: application/json, text/event-stream"
-                        "-H" "Authorization: Bearer $token" "-H" "MCP-Protocol-Version: $PROTOCOL" "-H" "Mcp-Method: $method")
+                        "-H" "@$work/auth" "-H" "MCP-Protocol-Version: $PROTOCOL" "-H" "Mcp-Method: $method")
     local name
     name=$(jq -r '.name // empty' <<<"$params")
     [ -n "$name" ] && headers+=("-H" "Mcp-Name: $name")

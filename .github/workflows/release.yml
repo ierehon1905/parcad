@@ -275,11 +275,16 @@ jobs:
           set -euo pipefail
           { cat "source/packaging/notes/$VERSION.md"; echo; cat source/packaging/release/standing.md; } > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
-          published=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft | not' 2>/dev/null || echo false)
-          if [ "$published" = true ] && [ "${{ needs.plan.outputs.stage }}" = release ]; then
+
+      # Asked again: this job can be run by itself long after `plan` was.
+      - name: It is not published already
+        if: needs.plan.outputs.stage == 'release'
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --silent 2> answer.txt; then
             echo "v$VERSION is published already, and Homebrew carries its checksums: a change needs a new version" >&2
             exit 1
           fi
+          grep -q "HTTP 404" answer.txt || { cat answer.txt >&2; exit 1; }
 
       - name: Upload it all to a draft
         if: needs.plan.outputs.stage == 'release'
