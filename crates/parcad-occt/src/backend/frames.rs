@@ -2,7 +2,7 @@
 
 use super::*;
 use parcad_core::frame_ref::{
-    FrameAxis, FrameLine, FrameReach, FrameRef, OverTarget, PlacementAnchor, SideAlign,
+    FrameAim, FrameAxis, FrameLine, FrameReach, FrameRef, OverTarget, PlacementAnchor, SideAlign,
 };
 use parcad_core::selectors::SelectorFrameRef;
 
@@ -270,6 +270,7 @@ pub(in crate::backend) fn resolve_frame(
             flip,
             over,
             facing,
+            aim,
             reach,
         } => {
             let mut f = resolve_frame(doc, base, id, label)?;
@@ -336,6 +337,38 @@ pub(in crate::backend) fn resolve_frame(
             if let Some(dir) = facing {
                 let z = resolve_direction_ref(doc, dir, id, label)?;
                 f = canonical_face_frame(f.origin, z, None);
+            }
+            if let Some(FrameAim { target, away, up }) = aim {
+                let method = if *away { "awayFrom" } else { "toward" };
+                let pt = match target {
+                    OverTarget::Point(p) => DVec3::from_array(*p),
+                    OverTarget::Frame(other) => resolve_frame(doc, other, id, label)?.origin,
+                };
+                let delta = if *away { f.origin - pt } else { pt - f.origin };
+                if delta.length() <= 1e-9 {
+                    bail!(
+                        "node {id} ({label}) {method}(): target coincides with this frame's origin \
+                         ({:.3}, {:.3}, {:.3}); aim at a distinct point or frame",
+                        f.origin.x, f.origin.y, f.origin.z
+                    );
+                }
+                let z = delta.normalize();
+                if let Some(up_ref) = up {
+                    let u = resolve_direction_ref(doc, up_ref, id, label)?;
+                    let across = u.cross(z);
+                    if across.length() < 1e-9 {
+                        bail!(
+                            "node {id} ({label}) {method}(): `up` direction ({:.3}, {:.3}, {:.3}) is parallel \
+                             to the aim axis ({:.3}, {:.3}, {:.3}); pass an `up` direction not collinear with the aim axis",
+                            u.x, u.y, u.z, z.x, z.y, z.z
+                        );
+                    }
+                    let x = across.normalize();
+                    let y = z.cross(x).normalize();
+                    f = ResolvedFrame { origin: f.origin, x, y, z, face: None };
+                } else {
+                    f = canonical_face_frame(f.origin, z, None);
+                }
             }
             if let Some(t) = tilt {
                 let dir = frame_axis_dir(t.toward, f.x, f.y);
@@ -422,12 +455,21 @@ pub(in crate::backend) fn compute_place_rigid(
             let rot = DMat3::from_cols(dst.x, dst.y, dst.z);
             Ok((rot, dst.origin - rot * a))
         }
-        PlacementAnchor::MateFrame { frame } => {
+        PlacementAnchor::MateFrame { frame, gap, turn, flush } => {
             let src = resolve_frame(doc, frame, id, label)?;
-            // Map src (x, y, z) -> dst (x, -y, -z): dst turned over about its x.
-            let rot = DMat3::from_cols(dst.x, -dst.y, -dst.z)
-                * DMat3::from_cols(src.x, src.y, src.z).transpose();
-            Ok((rot, dst.origin - rot * src.origin))
+            let (s, c) = turn.to_radians().sin_cos();
+            let tx = (dst.x * c + dst.y * s).normalize();
+            let ty = (dst.y * c - dst.x * s).normalize();
+            let dst_origin = dst.origin + dst.z * *gap;
+            // Default (`flush == false`) opposes z (`src -> (tx, -ty, -dst.z)`);
+            // `flush == true` aligns coplanar (`src -> (tx, ty, dst.z)`).
+            let dst_basis = if *flush {
+                DMat3::from_cols(tx, ty, dst.z)
+            } else {
+                DMat3::from_cols(tx, -ty, -dst.z)
+            };
+            let rot = dst_basis * DMat3::from_cols(src.x, src.y, src.z).transpose();
+            Ok((rot, dst_origin - rot * src.origin))
         }
     }
 }

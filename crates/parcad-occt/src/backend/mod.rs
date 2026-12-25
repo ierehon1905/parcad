@@ -47,6 +47,7 @@ mod anchors;
 mod assembly;
 mod boolean;
 mod cache;
+mod dfm;
 mod fit;
 mod frames;
 mod lineage;

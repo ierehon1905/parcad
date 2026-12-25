@@ -464,7 +464,7 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         // it cannot enlarge this conservative bound.
         Op::Fillet { child, .. } | Op::Chamfer { child, .. } | Op::BridgeHoles { child, .. } | Op::TeardropHoles { child, .. } => get(*child)?,
         // A side of a split, its pins and a piece of a shape lie inside it, and a mark is cut into it.
-        Op::SplitAt { child, .. } | Op::Pin { child, .. } | Op::Mark { child, .. } | Op::StepIn { child, .. } | Op::PocketFor { child, .. } | Op::Piece { child, .. } | Op::DefineAnchor { child, .. } => {
+        Op::SplitAt { child, .. } | Op::Pin { child, .. } | Op::Mark { child, .. } | Op::StepIn { child, .. } | Op::PocketFor { child, .. } | Op::Piece { child, .. } | Op::SelectBody { child, .. } | Op::DefineAnchor { child, .. } => {
             get(*child)?
         }
         Op::Place {

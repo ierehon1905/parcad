@@ -522,10 +522,26 @@ pub(in crate::backend) fn treatment_reach(size: f64, angle_deg: f64) -> f64 {
 /// that cut, with the cut made again through it: the hole stays through, as
 /// it would in any CAD system, where the kernel alone would roll the ball
 /// along the hole's rim and roof it, or fail (docs/GOTCHAS.md, "A fillet
-/// that runs over a hole"). Taken only when the selector names the same edges
-/// on the solid before the cuts as on `selected`, measured piece by piece,
-/// and a tool of those cuts comes within the treatment's reach of one of
-/// them; otherwise `None`, and the treatment runs where it was written.
+/// that runs over a hole").
+///
+/// Trigger conditions & Core v2 invariants (audited Phase 4B):
+/// 1. Fires only on `EdgeTarget::Edges` directly above a chain of plain
+///    (`blend == 0`) `Op::Difference` nodes; `cuts_under` stops at any
+///    `Op::DefineAnchor`, `Op::Place`, blended cut, or other op so anchors
+///    declared on or above the cut are never bypassed.
+/// 2. Re-evaluates the exact Phase 2 `SelectorExpr` on `origin` (before the
+///    cuts) and requires strict 1-to-1 geometric equivalence: every selected
+///    edge's start, midpoint, and end must lie on a pre-cut edge within
+///    `EDGE_MATCH_MM`, and every pre-cut edge must carry at least one selected
+///    piece. Selectors naming a cut/cutter tag (`on`/`between`/`generatedBy`)
+///    or selecting hole rims (`faces().edges()`) safely return `Ok(None)`.
+/// 3. Fires only when at least one cutter comes within `treatment_reach` of a
+///    pre-cut edge; otherwise returns `Ok(None)` and treats in place.
+/// 4. Preserves `origin`'s `frame` and `KernelAnchors`, extends `FaceMakers`
+///    in exact graph order (`made_by_faults == []`), and tracks `node.tag`
+///    only on the treatment's generated edges (for `generatedBy`) while keeping
+///    `solids_by_source` free of the post-cut tag during replayed cuts so
+///    `cut_collisions` never misattributes material.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::backend) fn treat_before_cuts(
     doc: &Doc,
@@ -564,16 +580,21 @@ pub(in crate::backend) fn treat_before_cuts(
     if pieces.is_empty() {
         return Ok(None);
     }
-    // The same edges, before and after the cuts: every selected piece lies on
-    // a piece found before them, and every piece found carries one.
+    // The same edges, before and after the cuts: every selected piece's start,
+    // midpoint, and end lie on a piece found before them (preventing false
+    // matches on perpendicular edges crossing at a midpoint), and every piece
+    // found carries at least one selected piece.
     let on = |piece: &Edge, point: DVec3| {
         Shape::from(piece.clone())
             .distance_to_point(point)
             .is_some_and(|(gap, _)| gap <= EDGE_MATCH_MM)
     };
+    let lies_along = |piece: &Edge, edge: &Edge| {
+        on(piece, edge.middle().0) && on(piece, edge.start_point()) && on(piece, edge.end_point())
+    };
     let covered: Vec<Vec<bool>> = pieces
         .iter()
-        .map(|(piece, _)| selected.edges.iter().map(|edge| on(piece, edge.middle().0)).collect())
+        .map(|(piece, _)| selected.edges.iter().map(|edge| lies_along(piece, edge)).collect())
         .collect();
     let every_selected_on_one = (0..selected.edges.len()).all(|k| covered.iter().any(|row| row[k]));
     let every_found_carries_one = covered.iter().all(|row| row.iter().any(|&hit| hit));
@@ -623,7 +644,25 @@ pub(in crate::backend) fn treat_before_cuts(
         vertices: Vec::new(),
         report: selected.report.clone(),
     };
-    let mut acc = apply_treatment(doc, None, id, label, kind, base, &on_origin)?;
+    let prior_solid = node
+        .tag
+        .as_deref()
+        .and_then(|tag| base.lineage.solids_by_source.get(tag).cloned());
+    let mut acc = apply_treatment(doc, node.tag.as_deref(), id, label, kind, base, &on_origin)?;
+    // Keep the post-cut treatment tag out of `solids_by_source` while replaying
+    // earlier cuts so `cut_collisions` never blames a cut for removing material
+    // from a treatment written after it. `by_source[tag]` stays intact and
+    // evolves only the treatment's generated edges through the replayed cuts.
+    if let Some(tag) = node.tag.as_deref() {
+        match prior_solid {
+            Some(solid) => {
+                acc.lineage.solids_by_source.insert(tag.to_owned(), solid);
+            }
+            None => {
+                acc.lineage.solids_by_source.remove(tag);
+            }
+        }
+    }
     acc.lineage.makers = acc.lineage.makers.completed_by(id, &acc.shape);
     for (cut, cutters) in cuts {
         let cut_node_ref = doc.node(cut)?;
@@ -633,7 +672,10 @@ pub(in crate::backend) fn treat_before_cuts(
         let cut_label = cut_node_ref.tag.as_deref().unwrap_or("untagged");
         acc = cut_node(doc, cut, cut_label, cut_node_ref.tag.as_deref(), *cut_base, tools, *blend, acc, cutters)?;
     }
-    Ok(Some(acc.named(node.tag.as_deref())))
+    if let Some(tag) = node.tag.as_deref() {
+        acc.lineage.solids_by_source.insert(tag.to_owned(), acc.shape.clone());
+    }
+    Ok(Some(acc))
 }
 
 /// How far a treated edge's midpoint may sit from the edge it lay on before

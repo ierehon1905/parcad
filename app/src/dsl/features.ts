@@ -1,6 +1,6 @@
 import { isObject } from "../selectors";
 import { type Doc, type Requirement } from "./build";
-import { selectorHasSymbolicFrame } from "./frame-ref";
+import { frameRefHasAim, selectorHasSymbolicFrame } from "./frame-ref";
 import { isPair, type P2 } from "./section";
 import { runState } from "./state";
 
@@ -293,7 +293,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.62",
     what: "v2 selectors (facing, any, in frame, band, nearest, vector directions, face-to-edge traversal)",
     uses: (n) =>
-      usesSelectorV2(n.selector, false) ||
+      (n.op !== "select_body" && usesSelectorV2(n.selector, false)) ||
       usesSelectorV2(n.vertices, true) ||
       usesSelectorV2((n.open as GraphNode | undefined)?.selector, false),
   },
@@ -339,6 +339,34 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.77",
     what: "composable multi-body groups (group({ ... }) transformed, placed, anchored, or mated as one unit)",
     uses: (n) => n.op === "group" || n.op === "group_member",
+  },
+  {
+    feature: "frame-aim",
+    after: "0.0.77",
+    what: "kernel-resolved frame aiming (.toward(target, { up }) and .awayFrom(target, { up }))",
+    uses: (n) => frameRefHasAim(n),
+    doc: (doc) =>
+      (doc.checks ?? []).some(
+        (c) =>
+          frameRefHasAim((c.turns as GraphNode | undefined)?.frame) ||
+          frameRefHasAim((c.slides as GraphNode | undefined)?.frame),
+      ),
+  },
+  {
+    feature: "mate-options",
+    after: "0.0.77",
+    what: "mate standoff/twist/flush options (.mate(mine, target, { gap, turn, flush }))",
+    uses: (n) => {
+      if (n.op !== "place" || !isObject(n.anchor) || n.anchor.kind !== "mate_frame") return false;
+      const a = n.anchor as Record<string, unknown>;
+      return (typeof a.gap === "number" && a.gap !== 0) || (typeof a.turn === "number" && a.turn !== 0) || a.flush === true;
+    },
+  },
+  {
+    feature: "select-body",
+    after: "0.0.77",
+    what: "selector-based piece selection (.piece({ at, in, size, nearest }))",
+    uses: (n) => n.op === "select_body",
   },
 ];
 

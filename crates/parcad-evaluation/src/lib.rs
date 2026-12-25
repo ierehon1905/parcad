@@ -1574,7 +1574,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                 | Op::SplitAt { .. }
                 | Op::Pin { .. } | Op::Mark { .. }
                 | Op::StepIn { .. } | Op::PocketFor { .. }
-                | Op::Piece { .. }
+                | Op::Piece { .. } | Op::SelectBody { .. }
                 | Op::SurfaceExtrude { .. }
                 | Op::SurfaceRevolve { .. }
                 | Op::SurfaceLoft { .. }

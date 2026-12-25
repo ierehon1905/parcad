@@ -38,6 +38,7 @@ pub mod scale_bar;
 pub mod seam;
 pub mod section;
 pub mod section_crossing;
+pub mod select_body;
 pub mod spine_contact;
 mod selector_expr;
 mod selector_validate;

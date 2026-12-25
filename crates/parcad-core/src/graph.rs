@@ -1094,6 +1094,13 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         open: Option<FaceTarget>,
     },
+    // --- Manufacturing-process / DFM passes ---
+    // Architectural boundary (Core v2 Phase 4B): `BridgeHoles` and `TeardropHoles`
+    // are kept in the IR for backward compatibility and lowered in `parcad-occt`'s
+    // dedicated `backend/dfm.rs` module. New manufacturing-process passes belong in
+    // `backend/dfm` or compose over face/hole selectors + standard booleans rather
+    // than adding new core B-rep `Op` variants.
+
     /// Step the material over every hole that opens up out of a flat ceiling
     /// facing down as printed, so each layer over it bridges: one layer up, a
     /// slot the hole's width run the way the ceiling's strands lie; a second,
@@ -1188,6 +1195,12 @@ pub enum Op {
         child: NodeId,
         index: usize,
         of: usize,
+    },
+    /// One solid of a multi-piece child selected by geometric intent (`at`,
+    /// `in`, `size`, `nearest`) rather than raw index order.
+    SelectBody {
+        child: NodeId,
+        selector: crate::select_body::BodySelector,
     },
 
     /// Round the B-rep edges matched by `selector`.
@@ -3292,7 +3305,8 @@ impl Doc {
                         | Op::Fillet { child: base, .. }
                         | Op::Chamfer { child: base, .. }
                         | Op::Shell { child: base, .. }
-                        | Op::Patch { child: base, .. } => vec![*base],
+                        | Op::Patch { child: base, .. }
+                        | Op::SelectBody { child: base, .. } => vec![*base],
                         _ => self.children_of(id).unwrap_or_default(),
                     };
                     stack.extend(operands.into_iter().rev());
@@ -3456,6 +3470,11 @@ impl Doc {
             | Op::StepIn { child, .. }
             | Op::PocketFor { child, .. }
             | Op::Piece { child, .. } => vec![*child],
+            Op::SelectBody { child, selector } => {
+                let mut v = vec![*child];
+                selector.referenced_nodes(&mut v);
+                v
+            }
             Op::Mark { child, mark, .. } => vec![*child, *mark],
         })
     }
@@ -3469,7 +3488,8 @@ impl Doc {
             | Op::Fillet { child, .. }
             | Op::Chamfer { child, .. }
             | Op::Shell { child, .. }
-            | Op::Patch { child, .. } => vec![*child],
+            | Op::Patch { child, .. }
+            | Op::SelectBody { child, .. } => vec![*child],
             _ => self.children_of(id)?,
         })
     }

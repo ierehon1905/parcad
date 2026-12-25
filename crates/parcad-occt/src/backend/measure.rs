@@ -233,6 +233,7 @@ pub(in crate::backend) fn op_name(op: &Op) -> &'static str {
         Op::StepIn { .. } => "step in",
         Op::PocketFor { .. } => "pocket for",
         Op::Piece { .. } => "piece",
+        Op::SelectBody { .. } => "select body",
         Op::Fillet { .. } => "fillet",
         Op::Chamfer { .. } => "chamfer",
         Op::Bodies { .. } => "bodies",

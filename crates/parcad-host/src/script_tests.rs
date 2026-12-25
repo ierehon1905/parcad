@@ -149,6 +149,18 @@ fn every_graph_feature_is_stamped_and_read() {
             "composable-groups",
             "return group({ pcb: box(40, 25, 1.6), usb: box(9, 7.5, 3.2).at(16, 0, 2.4) }).at(0, 0, 5);".to_owned(),
         ),
+        (
+            "frame-aim",
+            "const a = box(10, 10, 10).cut(cylinder(2, 12)); const b = box(10, 10, 10).at(30, 0, 10); return a.union(cylinder(2, 30).in(a.faces({ facing: \"+z\" }).frame().toward(b.face(\"+z\")), \"bottom\"));".to_owned(),
+        ),
+        (
+            "mate-options",
+            "const base = box(40, 30, 10).cut(cylinder(2, 12)); const cap = box(20, 20, 4); return { base, cap: cap.mate(cap.face(\"+z\"), base.faces({ facing: \"+z\" }).frame(), { flush: true, gap: 0.5, turn: 90 }) };".to_owned(),
+        ),
+        (
+            "select-body",
+            "const [under] = union(box(6, 6, 20).at(-12, 0, 10), box(6, 6, 20).at(12, 0, 10), box(30, 6, 4).at(0, 0, 22)).splitAt(20); return under.piece({ at: \"+x\" });".to_owned(),
+        ),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

@@ -77,6 +77,9 @@ pub const FEATURES: &[&str] = &[
     "drop-in",
     "extrude-holes",
     "composable-groups",
+    "frame-aim",
+    "mate-options",
+    "select-body",
 ];
 
 /// The version of parcad reading the graph.
@@ -138,6 +141,7 @@ fn in_the_callers_words(id: usize, op: &str, message: &str) -> String {
         "scale" => Some(".scale(x, y, z)"),
         "place" => Some(".in(frame, anchor) or .mate(mine, target)"),
         "define_anchor" => Some(".anchor(name, frame)"),
+        "select_body" => Some(".piece(query)"),
         "cuboid" => Some("box(x, y, z)"),
         "cylinder" => Some("cylinder(r, h)"),
         "sphere" => Some("sphere(r)"),

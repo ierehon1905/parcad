@@ -255,7 +255,7 @@ flowchart LR
 
 ---
 
-### Phase 4: Orthogonal Core `Op` Cleanup & High-Value Geometry Gaps
+### Phase 4: Orthogonal Core `Op` Cleanup & High-Value Geometry Gaps — **DONE (2026-12-25)**
 **Goal:** Strengthen core mechanical modeling while keeping `Op` clean and orthogonal.
 
 #### Phase 4A: 2D Regions with Holes & Composable Multi-Body Groups — **DONE (2026-12-25)**
@@ -266,12 +266,18 @@ flowchart LR
    - Added `Op::Group` and `Op::GroupMember` feature-gated under `"composable-groups"` (integrating cleanly with return-tree `"body-groups"` / `NamedBody::group` without colliding).
    - Supports `.at()`, `.translate()`, `.rotate()`, `.mirror()`, `.scale()`, `.in()` (exact combined-bounds `BoxSides` placement), `.mate()`, `.anchor()`, `.anchors()`, `.frame()`, `.body()`, `.bodies()`, nested groups, and `importPart()` (`.group()` on multi-body imports or returning a `Group`), while keeping bodies unfused with distinct materials, `.bought()` / `.made()` / `.printedUp()` / `.reference()` marks, `between_bodies` clearances, and per-body / group checks. Refuses single-solid ops (`.fillet()`, `.chamfer()`, `.shell()`, `.offset()`, booleans) at both DSL and core-validation boundaries naming the group's bodies.
 
-#### Phase 4B: DFM Boundary & Selector-Based Piece Selection — **Pending**
-3. **Separate Core B-rep Ops from Process/DFM Passes**
-   - Keep `Op::BridgeHoles` and `Op::TeardropHoles` working via `compat.rs` / a dedicated `dfm` module, and establish the rule: **new manufacturing-process helpers compose over face/hole selectors + standard booleans rather than adding new core `Op` variants** unless the kernel genuinely needs a new geometric primitive.
-4. **Revisit `treat_before_cuts` & `Op::Piece`**
-   - Replace `Op::Piece { index, of }` in `read_docs` with selector-based `Op::SelectBody` (e.g., selecting a split piece by `at` / `largest` / `on` tag, never raw index).
-   - Document and tighten `treat_before_cuts` (or make it opt-in / visibly surfaced) once `faces()` + `any` make clean treatment ordering effortless.
+#### Phase 4B: Relative Positioning Ergonomics, Selector-Based Split Pieces, DFM Boundary & `treat_before_cuts` Audit — **DONE (2026-12-25)**
+3. **Relative Positioning Ergonomics on Top of `FrameRef`**
+   - Added `frame.toward(target, options?)` and `frame.awayFrom(target, options?)` (eager numeric fast-path in JS + symbolic `FrameRef::Transform { aim }` in OCCT, feature-gated under `"frame-aim"`), supporting world points or numeric/symbolic `Frame`s, deterministic `faceFrame()` tangent axes with optional `{ up }` roll lock, and clear zero-distance / parallel-`up` refusals.
+   - Extended `Shape.mate` and `Group.mate` (backward-compatibly preserving 2-arg calls) with optional `{ gap, turn, flush }` options (`gap` along `+target.z`, `turn` around `+target.z`, `flush: true` aligning `mine.z -> +target.z`), backed by `PlacementAnchor::MateFrame` fields feature-gated under `"mate-options"` when non-default.
+4. **Selector-Based Split Piece Selection (`Op::SelectBody` / `shape.piece(query)`)**
+   - Added `Op::SelectBody` (`crates/parcad-core/src/select_body.rs`, `crates/parcad-occt/src/backend/ops/select_body.rs`, feature-gated under `"select-body"`) to pick ONE solid from a multi-piece compound by `{ at, in, size: "largest" | "smallest", nearest }` using exact B-rep volume and centroid properties, preserving `FaceMakers` and `TreatmentFeatures` via OCCT `IsSame`, refusing ties/single-solid/empty inputs clearly, and refusing `Op::Group` pointing to `.body("name")`.
+   - Kept legacy `Op::Piece` / `shape.pieces(count)` 100% backward-compatible while recommending `shape.piece(query)` in `read_docs`.
+5. **DFM Boundary & `treat_before_cuts` Audit**
+   - **DFM Boundary:** Extracted `BridgeHoles` and `TeardropHoles` lowering out of `crates/parcad-occt/src/backend/ops/treatments.rs` into dedicated `crates/parcad-occt/src/backend/dfm.rs`. Architectural rule (documented in `crates/parcad-core/src/graph.rs` and `backend/dfm.rs`): **new manufacturing-process passes belong in `backend/dfm` or compose over face/hole selectors + standard booleans rather than adding new core B-rep `Op` variants.**
+   - **`treat_before_cuts` Audit (`crates/parcad-occt/src/backend/treatment.rs`):** Verified interactions with Phase 2 `SelectorExpr`/`faces()` and Phase 3 `FrameRef`/`KernelAnchors`/`FaceMakers`. Confirmed `cuts_under` stops at `Op::DefineAnchor`/`Op::Place`/blended cuts (never bypassing post-cut anchors), `origin`'s anchors and `FaceMakers` propagate cleanly (`made_by_faults == []`), and fixed two edge cases: (a) edge-equivalence now checks start, midpoint, and end on pre-cut edges so perpendicular crossing edges cannot false-match, and (b) `node.tag` now records ONLY the treatment's generated edges in `by_source[tag]` (fixing over-broad `generatedBy` after `treat_before_cuts`) while keeping the post-cut tag out of `solids_by_source` during replayed cuts.
+
+**Core v2 Summary:** Phases 0, 1, 2, 3, and 4 (4A + 4B) are complete — modular file-size-guarded codebase, exact OCCT curve/surface/adjacency bindings and unified `FaceMakers` lineage, composable `SelectorExpr` with first-class `faces()` and open-face `shell()`, kernel-resolved `FrameRef` / `Op::Place` / `Op::DefineAnchor` with aiming & mate options, 2D extruded profiles with holes, composable multi-body `group(...)`, selector-based `shape.piece(query)`, and an explicit DFM boundary — all with 100% backward compatibility for existing scripts and saved graphs.
 
 ---
 

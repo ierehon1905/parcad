@@ -65,6 +65,11 @@ fn validate_frame_ops(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
                     .validate()
                     .map_err(|e| anyhow::anyhow!("node {id} (define_anchor) frame: {e}"))?;
             }
+            Op::SelectBody { selector, .. } => {
+                selector
+                    .validate()
+                    .map_err(|e| anyhow::anyhow!("node {id} (select_body): {e}"))?;
+            }
             _ => {}
         }
     }

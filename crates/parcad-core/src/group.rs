@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use crate::frame_ref::{FrameRef, OverTarget, PlacementAnchor};
 use crate::graph::{Doc, NamedBody, NodeId, Op, Process};
+use crate::selectors::{DirectionRef, SelectorFrameRef};
 
 /// Whether `id` evaluates to a composable multi-body group (`Op::Group` or a
 /// rigid transform / `Op::DefineAnchor` wrapping one).
@@ -127,6 +128,15 @@ fn validate_member_marks(body: &NamedBody) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn check_dir_no_group_face(doc: &Doc, id: NodeId, dir: &DirectionRef) -> anyhow::Result<()> {
+    if let DirectionRef::FrameAxis { frame, .. } = dir {
+        if let SelectorFrameRef::Ref(fref) = frame.as_ref() {
+            check_frame_ref_no_group_face(doc, id, fref)?;
+        }
+    }
+    Ok(())
+}
+
 fn check_frame_ref_no_group_face(doc: &Doc, id: NodeId, fref: &FrameRef) -> anyhow::Result<()> {
     match fref {
         FrameRef::OfFace { shape, .. } => {
@@ -134,10 +144,21 @@ fn check_frame_ref_no_group_face(doc: &Doc, id: NodeId, fref: &FrameRef) -> anyh
                 return Err(refuse_group_operand(doc, id, "select faces on", *shape));
             }
         }
-        FrameRef::Transform { base, over, .. } => {
+        FrameRef::Transform { base, over, facing, aim, .. } => {
             check_frame_ref_no_group_face(doc, id, base)?;
             if let Some(OverTarget::Frame(other)) = over {
                 check_frame_ref_no_group_face(doc, id, other)?;
+            }
+            if let Some(dir) = facing {
+                check_dir_no_group_face(doc, id, dir)?;
+            }
+            if let Some(a) = aim {
+                if let OverTarget::Frame(other) = &a.target {
+                    check_frame_ref_no_group_face(doc, id, other)?;
+                }
+                if let Some(up) = &a.up {
+                    check_dir_no_group_face(doc, id, up)?;
+                }
             }
         }
         FrameRef::World { .. } | FrameRef::Anchor { .. } | FrameRef::ShapeFrame { .. } => {}
@@ -269,6 +290,17 @@ pub(crate) fn validate_groups_and_members(doc: &Doc, live: &[NodeId]) -> anyhow:
                     return Err(refuse_group_operand(doc, id, "split or joint", *child));
                 }
             }
+            Op::SelectBody { child, selector } => {
+                if is_group_node(doc, *child) {
+                    return Err(refuse_group_operand(doc, id, "select a piece of", *child));
+                }
+                if let Some(dir) = &selector.at {
+                    check_dir_no_group_face(doc, id, dir)?;
+                }
+                if let Some(SelectorFrameRef::Ref(fref)) = &selector.in_frame {
+                    check_frame_ref_no_group_face(doc, id, fref)?;
+                }
+            }
             Op::Mark { child, mark, .. } => {
                 if is_group_node(doc, *child) {
                     return Err(refuse_group_operand(doc, id, "mark", *child));
@@ -303,7 +335,7 @@ pub(crate) fn validate_groups_and_members(doc: &Doc, live: &[NodeId]) -> anyhow:
             }
             Op::Place { target, anchor, .. } => {
                 check_frame_ref_no_group_face(doc, id, target)?;
-                if let PlacementAnchor::MateFrame { frame } = anchor {
+                if let PlacementAnchor::MateFrame { frame, .. } = anchor {
                     check_frame_ref_no_group_face(doc, id, frame)?;
                 }
             }

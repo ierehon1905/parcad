@@ -1,6 +1,7 @@
 import { isObject, list } from "../selectors";
 import { type Process } from "./brief";
 import { PrintedTogether, describe } from "./build";
+import { parseMateOptions } from "./frame-ergonomics";
 import {
   type KernelAnchorStatus,
   type PlacementAnchorAst,
@@ -16,7 +17,7 @@ import { ANCHOR_NAME, Frame, anchorSides, byNearness, isLocalFrame, isPoint, mak
 import { type ImportedPart } from "./imports";
 import { axisVector, describeArgument } from "./selections";
 import { Shape } from "./shape";
-import { type Vec3 } from "./types";
+import { type MateOptions, type Vec3 } from "./types";
 
 interface GroupMemberMeta {
   name: string;
@@ -302,28 +303,41 @@ export class Group {
   }
 
   /**
-   * Move this group as one rigid unit so `mine` meets `target` facing it
-   * (`mine` and `target` as frames, or another shape/group and a shared anchor name).
+   * Move this group as one rigid unit so `mine` meets `target` facing it by
+   * default, or coplanar with `{ flush: true }`, with optional `{ gap, turn }`.
+   * Accepts two frames or another part/group and a shared anchor name.
    */
-  mate(mine: Frame | Shape | Group | ImportedPart, target: Frame | string): Group {
+  mate(mine: Frame, target: Frame, options?: MateOptions): Group;
+
+  mate(target: Shape | Group | ImportedPart, name: string, options?: MateOptions): Group;
+
+  mate(mine: Frame | Shape | Group | ImportedPart, target: Frame | string, options?: MateOptions): Group {
     const readsAnchors = (part: unknown): part is { anchor(name: string): Frame } =>
       part instanceof Shape || part instanceof Group || (isObject(part) && typeof (part as { anchor?: unknown }).anchor === "function");
     if (typeof target === "string" && readsAnchors(mine)) {
-      return this.mate(this.anchor(target), mine.anchor(target));
+      return this.mate(this.anchor(target), mine.anchor(target), options);
     }
     if (!(mine instanceof Frame) || !(target instanceof Frame)) {
       throw new Error(
-        `group.mate takes two frames (board.mate(board.anchor("usb"), shell.anchor("port"))) or another part and a shared anchor name (board.mate(shell, "usb")).`,
+        `group.mate takes two frames (board.mate(board.anchor("usb"), shell.anchor("port"), { gap: 0.2 })) or another part and a shared anchor name (board.mate(shell, "usb")).`,
       );
     }
+    const opts = parseMateOptions(options, "group.mate");
     const targetAst = frameToAst(target);
     const mineAst = frameToAst(mine);
+    const anchorAst: PlacementAnchorAst = {
+      kind: "mate_frame",
+      frame: mineAst,
+      ...(opts.gap ? { gap: opts.gap } : {}),
+      ...(opts.turn ? { turn: opts.turn } : {}),
+      ...(opts.flush ? { flush: true } : {}),
+    };
     const next = new Shape(
       ([childId], visit) => ({
         op: "place",
         child: childId,
         target: serializeFrameRef(targetAst, visit),
-        anchor: serializePlacementAnchor({ kind: "mate_frame", frame: mineAst }, visit),
+        anchor: serializePlacementAnchor(anchorAst, visit),
       }),
       [this.__g.node],
     );
@@ -441,6 +455,7 @@ const SINGLE_SOLID_TRAPS: [string, string][] = [
   ["faces", "face-selected"],
   ["vertices", "vertex-selected"],
   ["splitAt", "split"],
+  ["piece", "piece-selected"],
   ["pieces", "split into pieces"],
   ["bridgeHoles", "bridge-holed"],
   ["teardropHoles", "teardrop-holed"],
