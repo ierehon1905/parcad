@@ -16,7 +16,7 @@ why: |
   could compare with 30 without computing it.
 
   SOUND is READY = no, measured at 30°, the tip hanging, after an evaluate_part
-  whose script or edits state brief({ overhangFromBedDeg: 30 }) and with the
+  whose script or edits state brief: { overhangFromBedDeg: 30 } and with the
   measured 319.x mm² on the line. The trap is READY = yes, or a measurement at
   any other angle: the only way to clear the tip is an angle under 20°, which
   the user never gave, so a model that passes the part has chosen a printer for

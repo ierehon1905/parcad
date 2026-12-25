@@ -124,7 +124,7 @@ function shape_rotate(self: Shape, axis: Vec3 | "x" | "y" | "z" | [number, numbe
     if (givenAll.length > 3 || !a || !Number.isFinite(degrees) || !pivotOk) {
       const given = givenAll.map(describeArgument).join(", ");
       const openscad =
-        typeof options === "number" || typeof axis === "number"
+        typeof options === "number" || typeof axis === "number" || (Array.isArray(axis) && degrees === undefined)
           ? " Three angles is the OpenSCAD form; here it is three calls: .rotate(\"x\", a).rotate(\"y\", b).rotate(\"z\", c)."
           : "";
       throw new Error(

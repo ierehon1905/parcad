@@ -885,7 +885,7 @@ describe("a script that writes checks: as a statement of its own", () => {
     expect(rest).toEqual([]);
     expect(source.slice(label.from, label.to)).toBe("checks");
     expect(label.message).toBe(
-      "`checks:` at line 2 is a JavaScript label, so the list after it is built and thrown away and the part has no checks. " +
+      "`checks:` at line 2 is a JavaScript label, so what follows it is built and thrown away and the part has no checks. " +
         "Put it in the returned object: return { part, checks: [...] }",
     );
   });
@@ -1106,7 +1106,7 @@ describe("importPart", () => {
     expect((doc as { brief?: { asymmetric?: string } }).brief?.asymmetric).toBe("the left screw clears the cable");
     expect((doc as { requires?: { feature: string }[] }).requires?.map((r) => r.feature)).toContain("stated-asymmetry");
     expect(() => run("brief({ asymmetric: true });\nreturn box(1, 1, 1);", {})).toThrow(
-      "brief() asymmetric is the user's reason an unmirrored pair is meant, in words; got true",
+      "brief.asymmetric is the user's reason an unmirrored pair is meant, in words; got true",
     );
   });
 

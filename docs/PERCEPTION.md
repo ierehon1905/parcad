@@ -3191,3 +3191,39 @@ feather at a lobe. Two things the reply did not stop:
   does. The width of the neck is not in the reply.
 - One trial told the user to slide the halves together along the body, where
   the sentence says one drops into the other along z.
+
+## 49. One whole part on the first page, and one place for what is said of it
+
+A hosted server refused about one build in four, most often for `.rotate(0, 90, 0)`.
+The entry for `Shape.rotate` gives the right form, and 13 of 75 trials opened it:
+all 13 turned their shape right. Of the 40 that turned one without opening it,
+28 were refused. So the first page of `read_docs dsl` now carries a whole part,
+which turns a cylinder, picks edges, and states its brief and checks; and the
+brief is a key of what the part returns, beside `checks`. Saved parts that call
+`brief()` build as before.
+
+Three requests (a headphone peg, a ribbon spool, half a gate hinge), five models
+(Haiku 5.5, Sonnet 5.5 and 5.6, Opus 5.5 and 5.6), five trials each, thinking at
+the client's default: 75 trials a row. Run 2026-12-25.
+
+| first page | first build refused | builds refused | trials that turned wrong | calls | docs read |
+|---|---|---|---|---|---|
+| before | 35 | 47 of 164 | 28 | 9.2 | 5.5 |
+| with the whole part | 12 | 26 of 146 | 0 | 7.9 | 4.6 |
+| and `brief` a key | 9 | 22 of 145 | 0 | 7.4 | 4.1 |
+| and the wording below | 7 | 10 of 125 | 0 | 7.4 | 4.3 |
+
+The first row to the second is the finding. The rows after it are too close to
+rank by first builds: `brief` as a key is there for one form, not for a number.
+
+- **An example teaches its words as well as its form.** Its comment first said a
+  turned cylinder "lies along Y", and `holes: { along: "y" }`, in none of the 75
+  trials before, came in 9 of the next 150. It now says the axis is y, the
+  `evaluate_part` description shows `axis`, and the last 75 have none.
+- **What the first page answers is not looked up.** Docs calls fell by a sixth
+  to a quarter, so a refusal has to carry the line to write: `role: "outer"`,
+  `along`, and a `why` or `ignore` put inside its check now do.
+- `>Z or <Z` is not settled: 5, 1, 5 and 2 trials, and in the last row both are
+  Haiku, with the rule on the page.
+- The parts came out as right as before. The peg and the spool have one volume
+  each, reached in 47, 47, 48 and 46 of 50 trials; what fell is the calls spent.

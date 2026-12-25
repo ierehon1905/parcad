@@ -1763,8 +1763,8 @@ printer can say. `press_fit` in the verdicts says this for a closed bore
 in a printed body past 1.65 % (the lowest strain any datasheet read
 allows): ask the user how much smaller their holes print and which
 filament it is, with the datasheet's strain and its URL, and write them as
-`brief({ holesPrintSmallerByMm, material: { name, strainAtYieldPct, source
-} })`; or offer a slit from the bore to the edge (no ring, nothing to
+`brief: { holesPrintSmallerByMm, material: { name, strainAtYieldPct, source
+} }`; or offer a slit from the bore to the edge (no ring, nothing to
 stretch), a looser bore, or a coupon of three bores. `fitsTestPrinted:
 true` is the user's word that a print settled it. Never invent the
 strain: the note quotes it as stated, with its source.
@@ -1775,7 +1775,7 @@ The hole helpers return numbers (`clearance("M3") / 2` is a radius the script
 goes on to use), so a hole's size is fixed the moment its helper runs. In a
 project of several files the brief cannot come first: part.js's imports run
 every module before part.js's first line, and a module sizes its holes at its
-top. So a `brief({ holeFits })` that would size a hole already asked for another
+top. So a `brief: { holeFits }` that would size a hole already asked for another
 way stops the script there (`HolesSizedEarly`), and `__parcadRunPart`, which
 every runner wraps its run and build in (`engine.ts`, `script.rs`,
 `tools/run.ts`), runs it again with that brief known from the first line. Only
