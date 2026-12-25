@@ -1857,6 +1857,13 @@ Script Host, which would *run* the part instead of showing it. The reply names
 the command that was used, because an editor found on PATH is a guess until it is
 named. `service::open_in_editor`.
 
+A command is looked for by the platform's own rule, and the file found is the one
+that runs (`service/editor/command.rs`). On Windows that rule is PATHEXT: VS Code and
+Cursor install a shell script `code` beside `code.cmd`, and only the second is a
+program there. A `.cmd` is started without the terminal window Windows would give
+it, so an editor that runs *in* a terminal is named in `PARCAD_EDITOR` by its
+`.exe`.
+
 A project name is a path *inside that folder* and nothing else. `safe()` splits on
 `/` and refuses a segment that is empty, starts with a dot, carries a `.js` or
 `.parcad` extension, or is not exactly one path component — because two of the

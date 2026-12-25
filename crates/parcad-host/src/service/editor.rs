@@ -1,5 +1,7 @@
 //! The user's own editor: which one a part's source goes to, and handing it over.
 
+mod command;
+
 use super::hosted;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -24,8 +26,8 @@ const EDITORS: [(&str, &str); 7] = [
 enum Choice {
     /// `PARCAD_EDITOR`, with whatever arguments it carries.
     Named(String),
-    /// One of [`EDITORS`], by its command.
-    OnPath { command: &'static str, app: &'static str },
+    /// One of [`EDITORS`], by its command and the file that runs from.
+    OnPath { command: &'static str, app: &'static str, file: PathBuf },
     /// One of [`EDITORS`], by its app bundle; macOS only.
     Bundle(PathBuf),
     /// The platform's text-editor opener.
@@ -36,8 +38,9 @@ fn choose_editor() -> Choice {
     if let Some(chosen) = std::env::var("PARCAD_EDITOR").ok().filter(|e| !e.trim().is_empty()) {
         return Choice::Named(chosen);
     }
-    if let Some((command, app)) = EDITORS.iter().find(|(command, _)| on_path(command)) {
-        return Choice::OnPath { command, app };
+    let on_path = EDITORS.iter().find_map(|(command, app)| Some((command, app, command::find(command)?)));
+    if let Some((command, app, file)) = on_path {
+        return Choice::OnPath { command, app, file };
     }
     if let Some(bundle) = EDITORS.iter().find_map(|(_, app)| installed_app(app)) {
         return Choice::Bundle(bundle);
@@ -66,7 +69,7 @@ pub fn editor() -> Option<Editor> {
             let bundle = app_of_command(&program);
             (bundle.as_deref().map_or(program, app_name), bundle)
         }
-        Choice::OnPath { command, app } => {
+        Choice::OnPath { command, app, .. } => {
             (app.to_string(), app_of_command(command).or_else(|| installed_app(app)))
         }
         Choice::Bundle(bundle) => (app_name(&bundle), Some(bundle)),
@@ -117,7 +120,8 @@ pub fn open_in_editor(path: &str) -> Result<String, String> {
         Choice::Named(chosen) => {
             let mut words = chosen.split_whitespace();
             let program = words.next().expect("a command with a word in it has a first word");
-            std::process::Command::new(program)
+            let runs = command::find(program).unwrap_or_else(|| PathBuf::from(program));
+            editor_command(&runs)
                 .args(words)
                 .arg(file)
                 .spawn()
@@ -130,7 +134,7 @@ pub fn open_in_editor(path: &str) -> Result<String, String> {
                     )
                 })
         }
-        Choice::OnPath { command, .. } => std::process::Command::new(command)
+        Choice::OnPath { command, file: runs, .. } => editor_command(&runs)
             .arg(file)
             .spawn()
             .map(|_| command.to_string())
@@ -182,14 +186,20 @@ fn unopened(path: &str, why: &str) -> String {
     )
 }
 
-/// Where a bare command name would run from: an executable file under PATH.
-fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|file| file.is_file())
-}
-
-fn on_path(name: &str) -> bool {
-    which(name).is_some()
+/// What hands a file to the editor `program` starts.
+///
+/// One of [`EDITORS`] opens a window of its own, and so does what a batch file
+/// starts, so the terminal Windows would give either of them stays unseen. Any
+/// other program may be an editor that runs in that terminal.
+fn editor_command(program: &Path) -> std::process::Command {
+    let stem = program.file_stem().unwrap_or_default();
+    let is_known = EDITORS.iter().any(|(command, _)| stem.eq_ignore_ascii_case(command));
+    let ending = program.extension().unwrap_or_default();
+    let is_batch = ending.eq_ignore_ascii_case("cmd") || ending.eq_ignore_ascii_case("bat");
+    if is_known || is_batch {
+        return parcad_child::unseen(program);
+    }
+    std::process::Command::new(program)
 }
 
 /// The app bundle a command belongs to: the `.app` its real path is inside
@@ -199,8 +209,8 @@ fn app_of_command(program: &str) -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let file = if program.contains('/') { Some(PathBuf::from(program)) } else { which(program) };
-    file.and_then(|file| file.canonicalize().ok())
+    command::find(program)
+        .and_then(|file| file.canonicalize().ok())
         .and_then(|real| {
             real.ancestors()
                 .find(|dir| dir.extension().is_some_and(|e| e == "app"))

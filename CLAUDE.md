@@ -378,7 +378,7 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | the MCP bundle and its registry entry | `packaging/mcpb/` — packed by the release workflow; its README is the per-release checklist |
 | which package managers carry parcad, and how a release reaches them | `packaging/README.md`; manifests are templates filled by `packaging/render.py` in `.github/workflows/publish.yml` |
 | the sandbox agent scripts run in | `crates/parcad-host/src/script.rs` |
-| opening the part in the user's own editor, and which one | `crates/parcad-host/src/service/editor.rs` — never the system's `.js` handler, which is a browser; the pencil is in `app/src/ui/titlebar.tsx` |
+| opening the part in the user's own editor, and which one | `crates/parcad-host/src/service/editor.rs` — never the system's `.js` handler, which is a browser; `editor/command.rs` beside it finds the file a command runs from; the pencil is in `app/src/ui/titlebar.tsx` |
 | where parts are stored | `crates/parcad-host/src/projects.rs` — a `.parcad` folder per part |
 | what changed in a saved part, when, and who changed it | `crates/parcad-host/src/journal.rs`, read off the versions `versions.rs` puts aside (a window's saves are one change until a ten-minute pause or an hour; the newest 25 stay, then one a day and one a week); served by `list_snapshots`, `read_project`'s `last_change` and `version`; docs/PERCEPTION.md §43 is the measurement |
 | what an export is called, and which file a hosted link fetches | `service::export_name` (the project's name, then the body's) and `keep_export` (a linked export sits under a folder named for its bytes, so its link never serves a later part); `storage::sweep_exports` removes both when the link expires |
