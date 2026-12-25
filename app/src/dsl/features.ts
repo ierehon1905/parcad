@@ -8,6 +8,9 @@ export type GraphNode = Record<string, unknown>;
 
 function sectionEntriesOf(node: GraphNode): unknown[] {
   const lists: unknown[] = [node.profile, node.curve];
+  if (Array.isArray(node.holes)) {
+    for (const hole of node.holes) lists.push(hole);
+  }
   if (Array.isArray(node.sections)) {
     for (const section of node.sections) lists.push((section as GraphNode)?.outline, (section as GraphNode)?.curve);
   }
@@ -324,6 +327,18 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
           (c.turns as GraphNode | undefined)?.frame !== undefined ||
           (c.slides as GraphNode | undefined)?.frame !== undefined,
       ),
+  },
+  {
+    feature: "extrude-holes",
+    after: "0.0.77",
+    what: "2D extruded regions with holes (extrude({ outer, holes }, height))",
+    uses: (n) => n.op === "extrude" && Array.isArray(n.holes) && n.holes.length > 0,
+  },
+  {
+    feature: "composable-groups",
+    after: "0.0.77",
+    what: "composable multi-body groups (group({ ... }) transformed, placed, anchored, or mated as one unit)",
+    uses: (n) => n.op === "group" || n.op === "group_member",
   },
 ];
 

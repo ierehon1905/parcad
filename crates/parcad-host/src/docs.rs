@@ -363,7 +363,7 @@ impl Document {
 
         let chapters = [
             ("Functions", "", Kind::Function),
-            ("Shape methods", "", Kind::Method("Shape")),
+            ("Shape methods", "", Kind::Method("Shape")), ("Group methods", "What `group(...)` returns: a multi-body sub-assembly moved as one unit.\n", Kind::Method("Group")),
             ("FaceSelection methods", "What `.faces(...)` returns.\n", Kind::Method("FaceSelection")),
             ("EdgeSelection methods", "What `.edges(...)` returns.\n", Kind::Method("EdgeSelection")),
             ("VertexSelection methods", "What `.vertices(...)` returns.\n", Kind::Method("VertexSelection")),
@@ -610,7 +610,7 @@ struct Item {
 
 /// The classes a script calls into. Their methods are half the language, and
 /// they are the half no list of exports mentions.
-const DOCUMENTED_CLASSES: [&str; 6] = ["Shape", "FaceSelection", "EdgeSelection", "VertexSelection", "Line2d", "Frame"];
+const DOCUMENTED_CLASSES: [&str; 7] = ["Shape", "Group", "FaceSelection", "EdgeSelection", "VertexSelection", "Line2d", "Frame"];
 
 /// The language reference, built from `dsl.ts` every time it is asked for.
 pub fn reference() -> String {

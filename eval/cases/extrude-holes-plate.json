@@ -1,0 +1,30 @@
+{
+  "name": "extrude-holes-plate",
+  "script": "eval/scripts/extrude-holes-plate.js",
+  "why": "80 x 50 x 6 mm plate with 2 circular R=5 holes, 1 rounded-square 12x12 R=2 hole, and 1 triangular (base 10, height 8) hole cut in 2D via extrude({ outer, holes }, 6), with the left circular hole's top rim selected via faces({ surface: 'cylinder' }) and filleted at r=0.8. Closed-form volume: (4000 - 2*25*pi - (144 - (4-pi)*4) - 40)*6 - 2*pi*0.8^2*(5*(1-pi/4) + 0.8*(5/6-pi/4)) = 21974.124 - 4.469 = 21969.655 mm^3.",
+  "brep": {
+    "size": [
+      80.0,
+      50.0,
+      6.0
+    ],
+    "volume_mm3": 21969.655,
+    "area_mm2": 9691.803,
+    "triangles": 2544,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 3662.589,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 23,
+    "edges": 122,
+    "curves": 50,
+    "tangent_curves": 10,
+    "requires": [
+      "section-curves",
+      "selector-v2",
+      "face-selectors",
+      "extrude-holes"
+    ]
+  }
+}

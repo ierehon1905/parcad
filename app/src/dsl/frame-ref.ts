@@ -420,6 +420,7 @@ export {
   mergeKernelAnchors,
   numberKernelAnchors,
   placeShapeIn,
+  prepareForPlace,
   readKernelAnchor,
   selectorHasSymbolicFrame,
   serializeFrameRef,

@@ -236,6 +236,8 @@ pub(in crate::backend) fn op_name(op: &Op) -> &'static str {
         Op::Fillet { .. } => "fillet",
         Op::Chamfer { .. } => "chamfer",
         Op::Bodies { .. } => "bodies",
+        Op::Group { .. } => "group",
+        Op::GroupMember { .. } => "group member",
         Op::SurfaceExtrude { .. } => "surface extrude",
         Op::SurfaceRevolve { .. } => "surface revolve",
         Op::SurfaceLoft { .. } => "surface loft",

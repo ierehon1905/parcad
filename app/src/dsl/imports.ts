@@ -2,8 +2,9 @@ import { isObject, list, normalize, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
 import { returnedBodies } from "./build";
 import { Frame, byNearness } from "./frames";
+import { Group, group } from "./group";
 import { HolesSizedEarly, type HoleCalibration } from "./holes";
-import { FileError, __parcadCompile, __parcadFileBody, __parcadFrames, __parcadLabelledPartKeys, __parcadPartBody, __parcadShadowedBuiltinMessage, __parcadShadowedBuiltins, fileKey, type FileFrame } from "./modules";
+import { FileError, PART_KEYS, __parcadCompile, __parcadFileBody, __parcadFrames, __parcadLabelledPartKeys, __parcadPartBody, __parcadShadowedBuiltinMessage, __parcadShadowedBuiltins, fileKey, type FileFrame } from "./modules";
 import { describeArgument } from "./selections";
 import { Shape } from "./shape";
 import { Typeface } from "./text";
@@ -539,16 +540,33 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
         `Add partParams({ ${given.map((k) => `${k}: ...`).join(", ")} }) to it, or import it without them`,
     );
   }
-  if (!(result instanceof Shape) && !isObject(result)) {
-    throw new Error(`${name} returned ${describeArgument(result)}; importPart needs a part that returns a shape, or an object of named shapes`);
+  if (!(result instanceof Shape) && !(result instanceof Group) && !isObject(result)) {
+    throw new Error(`${name} returned ${describeArgument(result)}; importPart needs a part that returns a shape, a group, or an object of named shapes`);
   }
-  if (!(result instanceof Shape) && Object.isExtensible(result)) {
+  if (!(result instanceof Shape) && !(result instanceof Group) && Object.isExtensible(result)) {
     const object = result as Record<string, unknown>;
     withBodyAnchors(name, object);
+    withBodyGroup(object);
     // Its variants are its own: what must be the same in every one of them says nothing of the part importing one.
     if (Array.isArray(object.checks)) object.checks = object.checks.filter((check) => !isObject(check) || check.sameInEvery === undefined);
   }
   return result as ImportedPart;
+}
+
+/**
+ * Attach a non-enumerable `.group()` helper on a multi-body imported part so
+ * callers can turn it into a composable `Group` without disturbing body keys.
+ */
+function withBodyGroup(object: Record<string, unknown>): void {
+  if (Object.prototype.hasOwnProperty.call(object, "group")) return;
+  const toGroup = (): Group => {
+    const bodies: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(object)) {
+      if (!PART_KEYS.includes(key)) bodies[key] = value;
+    }
+    return group(bodies as Record<string, Shape | Group>);
+  };
+  Object.defineProperty(object, "group", { value: toGroup, enumerable: false, configurable: true });
 }
 
 /**

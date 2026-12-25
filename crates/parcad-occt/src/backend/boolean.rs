@@ -31,6 +31,20 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
             };
             built.features = features;
             built.lineage.makers = makers;
+            if let Some(ref mut members) = built.group {
+                for (_, member) in members.iter_mut() {
+                    let Some((mf, mm)) = member
+                        .features
+                        .renumbered(&mut renumbering)
+                        .zip(member.lineage.makers.renumbered(&mut renumbering))
+                    else {
+                        breadcrumb(&format!("node {id}: a group member chain in its cached build leaves the subtree, so it is built again"));
+                        return None;
+                    };
+                    member.features = mf;
+                    member.lineage.makers = mm;
+                }
+            }
         }
         record(entry.measured);
         touch(&mut reuse.cache, &key);
@@ -516,6 +530,7 @@ pub(in crate::backend) fn cut_node(
         collisions: cut.collisions,
         frame,
         anchors,
+        group: None,
     })
 }
 

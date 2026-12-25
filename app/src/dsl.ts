@@ -67,6 +67,10 @@ export {
   type GraphJoint,
 } from "./dsl/checks";
 export {
+  Group,
+  group,
+} from "./dsl/group";
+export {
   type FrameAxis,
   type FaceDirection,
   type FrameLine,
@@ -144,6 +148,7 @@ export {
   cone,
   countersink,
   type OutlinePoint,
+  type ExtrudeRegion,
   extrude,
   ngon,
   union,

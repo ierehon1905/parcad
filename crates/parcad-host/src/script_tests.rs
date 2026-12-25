@@ -141,6 +141,14 @@ fn every_graph_feature_is_stamped_and_read() {
         ("cut-marks", "const [lower, upper] = box(40, 40, 60).splitAt(0, { mark: true }); return { lower, upper };".to_owned()),
         ("body-groups", "return { base: box(20, 20, 4), display: { ring: box(8, 8, 4).at(20, 0, 0) } };".to_owned()),
         ("drop-in", "return dropIn({ body: box(40, 40, 10), coat: box(10, 10, 4).at(0, 0, 3) });".to_owned()),
+        (
+            "extrude-holes",
+            "return extrude({ outer: [[-20, -15], [20, -15], [20, 15], [-20, 15]], holes: [[[-5, -5], [5, -5], [5, 5], [-5, 5]]] }, 4);".to_owned(),
+        ),
+        (
+            "composable-groups",
+            "return group({ pcb: box(40, 25, 1.6), usb: box(9, 7.5, 3.2).at(16, 0, 2.4) }).at(0, 0, 5);".to_owned(),
+        ),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

@@ -485,6 +485,7 @@ pub(in crate::backend) fn apply_treatment(
         collisions: solid.collisions,
         frame: solid.frame,
         anchors: solid.anchors,
+        group: None,
     })
 }
 

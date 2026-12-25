@@ -148,6 +148,20 @@ fails once, at its worst pair (`Check::pairs`, `judge_pairs`). A contact, an
 overlap and a motion are between two bodies, and refuse a group by listing what
 is in it. A group has no frame and moves nothing.
 
+**A composable `group({ ... })` moves several unfused bodies as one unit.**
+When a sub-assembly must be rotated, placed onto a tilted frame by its combined
+bounds (`.in(frame, "bottom")`), or mated by a shared anchor (`.mate()`),
+`group({ pcb, usb })` emits `Op::Group` and `Op::GroupMember` (the
+`composable-groups` feature). Rigid transforms (`translate`, `rotate`, `mirror`,
+`scale`, `place`) and `define_anchor` apply to every member in lockstep while
+keeping their solids unfused, with distinct materials, marks (`.bought()`,
+`.made()`, `.printedUp()`, `.reference()`), lineage, and checks intact.
+Single-solid ops (`.fillet()`, `.chamfer()`, `.shell()`, booleans) refuse a
+group by naming its members and pointing to `.body("name")`. When returned
+under a key (`return { tray, board }`), `build()` expands its members via
+`Op::GroupMember` under `NamedBody::group: ["board"]`, so it automatically
+acts as a return-tree group in the UI and checks too.
+
 **A part carries its own checks, and the verdict is read first.** A script
 may return `checks: [...]` beside its bodies — `{ clear: ["top", "stacks"],
 atLeast: 0.2, why }`, `{ interferes }`, `{ touching }`, `{ wall: { min },

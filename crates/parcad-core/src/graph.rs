@@ -882,6 +882,10 @@ pub enum Op {
         /// `[x, y]` corners and curve entries, anticlockwise, first corner not
         /// repeated.
         profile: Vec<SectionEntry>,
+        /// Optional closed cutout profiles lying strictly inside `profile` and
+        /// disjoint from each other; empty for a single-boundary extrusion.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holes: Vec<Vec<SectionEntry>>,
         /// Full thickness along Z.
         height: f64,
         /// Draft angle in degrees: the walls lean in by this much going up, so
@@ -1346,6 +1350,18 @@ pub enum Op {
     /// fuse them to mean anything, which is the opposite.
     Bodies {
         bodies: Vec<NamedBody>,
+    },
+
+    /// Composable multi-body sub-assembly that may be rigidly transformed,
+    /// placed, anchored, and mated as one unit while keeping its members unfused.
+    Group {
+        bodies: Vec<NamedBody>,
+    },
+
+    /// Extract one named solid out of a composable group (or rigid transform of one).
+    GroupMember {
+        group: NodeId,
+        name: String,
     },
 }
 
@@ -3269,6 +3285,7 @@ impl Doc {
                     }
                     // A cutter or frame reference leaves no solid of its own, so it cannot colour one.
                     let operands = match &node.op {
+                        Op::GroupMember { group, name } => crate::group::find_group_member_child(self, *group, name).into_iter().collect(),
                         Op::Difference { base, .. }
                         | Op::Place { child: base, .. }
                         | Op::DefineAnchor { child: base, .. }
@@ -3318,7 +3335,7 @@ impl Doc {
         let node = self.node(id)?;
         let mut op = serde_json::to_value(&node.op)?;
         if let Value::Object(fields) = &mut op {
-            for field in ["child", "base"] {
+            for field in ["child", "base", "group"] {
                 if let Some(v) = fields.get_mut(field) {
                     *v = Value::String("#".into());
                 }
@@ -3377,7 +3394,8 @@ impl Doc {
             | Op::SurfaceRevolve { .. }
             | Op::SurfaceLoft { .. }
             | Op::SurfaceSweep { .. } => vec![],
-            Op::Bodies { bodies } => bodies.iter().map(|b| b.child).collect(),
+            Op::Bodies { bodies } | Op::Group { bodies } => bodies.iter().map(|b| b.child).collect(),
+            Op::GroupMember { group, .. } => vec![*group],
             Op::Stitch { children, .. } => children.clone(),
             Op::Trim { child, tool, .. } => std::iter::once(*child).chain(*tool).collect(),
             Op::Patch { child, selector, .. } => {
@@ -3463,7 +3481,8 @@ impl Doc {
         let order = self.topo_order().ok()?;
         let entries = order.iter().flat_map(|&id| -> Vec<&SectionEntry> {
             match &self.nodes[id].op {
-                Op::Extrude { profile, .. } | Op::Revolve { profile } | Op::Sweep { profile, .. } => profile.iter().collect(),
+                Op::Extrude { profile, holes, .. } => profile.iter().chain(holes.iter().flatten()).collect(),
+                Op::Revolve { profile } | Op::Sweep { profile, .. } => profile.iter().collect(),
                 Op::Loft { sections, .. } => sections.iter().flat_map(|s| s.outline.iter()).collect(),
                 Op::SurfaceExtrude { curve, .. } | Op::SurfaceRevolve { curve, .. } | Op::SurfaceSweep { curve, .. } => {
                     curve.iter().collect()

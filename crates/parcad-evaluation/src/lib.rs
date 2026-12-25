@@ -1559,7 +1559,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                 | Op::Loft { .. }
                 | Op::Sweep { .. }
                 | Op::Thread { .. }
-                | Op::Bodies { .. }
+                | Op::Bodies { .. } | Op::Group { .. } | Op::GroupMember { .. }
                 | Op::Union { .. }
                 | Op::Difference { .. }
                 | Op::Intersection { .. }

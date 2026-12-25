@@ -612,7 +612,7 @@ describe("curve section entries", () => {
   });
 
   test("a script cannot state a bound for a curve it did not draw from a function", () => {
-    const claimed = { bspline: [[10, 5]], within: 0, certified: true, check: [[10, 5]] } as unknown as Parameters<typeof extrude>[0][number];
+    const claimed = { bspline: [[10, 5]], within: 0, certified: true, check: [[10, 5]] } as unknown as Extract<Parameters<typeof extrude>[0], unknown[]>[number];
     expect(() => extrude([[0, 0], [10, 0], claimed, [0, 10]], 1)).toThrow(/a script cannot state it/);
   });
 });

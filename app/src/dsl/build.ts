@@ -5,6 +5,7 @@ import { checkNamesError, checkShapeError, judgedInOneBuild, mechanismOf, type B
 import { stamped } from "./features";
 import { frameToAst, serializeFrameRef, type VisitShape } from "./frame-ref";
 import { Frame, symbolicRefOf } from "./frames";
+import { Group, groupMembersOf } from "./group";
 import { HolesTraced } from "./holes";
 import { noVariants } from "./imports";
 import { PART_KEYS } from "./modules";
@@ -144,14 +145,25 @@ interface Returned {
   value: unknown;
   group: string[];
   object?: string;
+  /** Original source shape when extracted from a composable `Group`, for marked-material checks. */
+  source?: Shape;
 }
 
-/** A returned object's bodies in the order written, those in a nested object or a `printedTogether` one by one. */
+/** A returned object's bodies in the order written, those in a nested object, a `Group`, or a `printedTogether` one by one. */
 function returnedBodies(object: Record<string, unknown>, group: string[] = []): Returned[] {
   return Object.entries(object)
     .filter(([name]) => group.length > 0 || !PART_KEYS.includes(name))
     .flatMap(([name, value]): Returned[] => {
       if (value instanceof PrintedTogether) return Object.entries(value.bodies).map(([inner, shape]) => ({ name: inner, value: shape, group, object: name }));
+      if (value instanceof Group) {
+        return groupMembersOf(value).map((member) => ({
+          name: member.name,
+          value: value.body(member.name),
+          group: [...group, name, ...member.subGroup],
+          object: member.printedTogether,
+          source: member.source,
+        }));
+      }
       // An empty one stays an entry, and one of the whole part's keys in a group too, for `build` to refuse by name.
       if (isGroup(value) && Object.keys(value).length > 0 && !PART_KEYS.includes(name)) return returnedBodies(value, [...group, name]);
       return [{ name, value, group }];
@@ -318,8 +330,17 @@ export function build(
     );
   }
   if (typeof root !== "object" || root === null) throw new Error(RETURN_HINT);
-  const entries = returnedBodies(root);
-  const checks = checksOf(root, visit);
+  const entries: Returned[] =
+    root instanceof Group
+      ? groupMembersOf(root).map((member) => ({
+          name: member.name,
+          value: root.body(member.name),
+          group: [...member.subGroup],
+          object: member.printedTogether,
+          source: member.source,
+        }))
+      : returnedBodies(root);
+  const checks = root instanceof Group ? undefined : checksOf(root, visit);
   if (entries.length === 0) {
     throw new Error(
       checks === undefined
@@ -328,7 +349,7 @@ export function build(
     );
   }
   refuseRepeatedNames(entries);
-  const bodies = entries.map(({ name, value: shape, group, object }) => {
+  const bodies = entries.map(({ name, value: shape, group, object, source }) => {
     if (!(shape instanceof Shape)) {
       if (isGroup(shape) && Object.keys(shape).length === 0) {
         throw new Error(`"${name}" is an empty object, neither a body nor a group of any; give it bodies, or leave it out — where only some variants have it, ...(has && { ${name}: { … } })`);
@@ -360,7 +381,7 @@ export function build(
     }
     refuseSteppedAnotherWay(shape, `body "${name}"`, shape.printedUpDirection ? "its .printedUp() says another" : "it prints as drawn");
     const made = shape.madeProcess;
-    refuseMarkedMaterial(shape);
+    refuseMarkedMaterial(source ?? shape);
     return {
       name,
       child: visit(shape),
@@ -388,7 +409,7 @@ export function build(
     });
   }
   const judged = checks && judgedInOneBuild(checks, names);
-  const mechanism = mechanismOf(root, names);
+  const mechanism = root instanceof Group ? undefined : mechanismOf(root, names);
   const overMechanism = (checks ?? []).findIndex((check) => check.moves !== undefined || check.pushes !== undefined);
   if (overMechanism >= 0 && mechanism === undefined) {
     throw new Error(

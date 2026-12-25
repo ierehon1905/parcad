@@ -75,6 +75,8 @@ pub const FEATURES: &[&str] = &[
     "cut-marks",
     "body-groups",
     "drop-in",
+    "extrude-holes",
+    "composable-groups",
 ];
 
 /// The version of parcad reading the graph.

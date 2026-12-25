@@ -258,10 +258,15 @@ flowchart LR
 ### Phase 4: Orthogonal Core `Op` Cleanup & High-Value Geometry Gaps
 **Goal:** Strengthen core mechanical modeling while keeping `Op` clean and orthogonal.
 
-1. **2D Regions with Holes (`Extrude` profiles with cutouts)**
-   - Allow `extrude({ outer, holes: [...] }, height)` (and 2D `offset` / 2D boolean helpers) so plates, frames, flanges, and gears cut holes in 2D before extrusion — faster, cleaner B-rep, no coplanar imprint artifacts.
-2. **Composable Multi-Body Groups (`Op::Group` / Assembly value)**
-   - Lift the root-only restriction on `Op::Bodies`: allow a named group of bodies to be returned from `importPart()`, `.at()`, `.rotate()`, `.mirror()`, `.in()`, and `.mate()` as one unit while keeping bodies unfused for per-body checks, STEP solids, and 3MF objects.
+#### Phase 4A: 2D Regions with Holes & Composable Multi-Body Groups — **DONE (2026-12-25)**
+1. **2D Regions with Holes (`extrude({ outer, holes: [...] }, height)`)**
+   - Extended `Op::Extrude` backward-compatibly with `#[serde(default, skip_serializing_if = "Vec::is_empty")] holes: Vec<Vec<SectionEntry>>`, feature-gated under `"extrude-holes"` (stamped only when `holes` is non-empty).
+   - Added `ParcadFaceWithHoles` (`BRepBuilderAPI_MakeFace` + `ShapeFix_Face` + exact `BRepExtrema_DistShapeShape` / `BRepClass_FaceClassifier` validation) in `vendor/opencascade`: normalizes outer CCW / inner CW orientations, refuses holes outside or touching/crossing the outer boundary, refuses overlapping or nested holes naming the offending holes, refuses `draft != 0` with holes, verifies closed-form face area, and preserves `FaceMakers` + tags onto cylindrical/planar hole walls for `faces()` and `.fillet()`.
+2. **Composable Multi-Body Groups (`group({ ... })` / `Op::Group` + `Op::GroupMember`)**
+   - Added `Op::Group` and `Op::GroupMember` feature-gated under `"composable-groups"` (integrating cleanly with return-tree `"body-groups"` / `NamedBody::group` without colliding).
+   - Supports `.at()`, `.translate()`, `.rotate()`, `.mirror()`, `.scale()`, `.in()` (exact combined-bounds `BoxSides` placement), `.mate()`, `.anchor()`, `.anchors()`, `.frame()`, `.body()`, `.bodies()`, nested groups, and `importPart()` (`.group()` on multi-body imports or returning a `Group`), while keeping bodies unfused with distinct materials, `.bought()` / `.made()` / `.printedUp()` / `.reference()` marks, `between_bodies` clearances, and per-body / group checks. Refuses single-solid ops (`.fillet()`, `.chamfer()`, `.shell()`, `.offset()`, booleans) at both DSL and core-validation boundaries naming the group's bodies.
+
+#### Phase 4B: DFM Boundary & Selector-Based Piece Selection — **Pending**
 3. **Separate Core B-rep Ops from Process/DFM Passes**
    - Keep `Op::BridgeHoles` and `Op::TeardropHoles` working via `compat.rs` / a dedicated `dfm` module, and establish the rule: **new manufacturing-process helpers compose over face/hole selectors + standard booleans rather than adding new core `Op` variants** unless the kernel genuinely needs a new geometric primitive.
 4. **Revisit `treat_before_cuts` & `Op::Piece`**

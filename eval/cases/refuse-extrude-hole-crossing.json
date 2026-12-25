@@ -1,0 +1,14 @@
+{
+  "name": "refuse-extrude-hole-crossing",
+  "script": "eval/scripts/refuse-extrude-hole-crossing.js",
+  "why": "A hole crossing or touching the outer profile boundary of extrude({ outer, holes }, h) must be refused with an actionable message.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "hole 1",
+        "touches or crosses the outer profile boundary"
+      ]
+    }
+  }
+}

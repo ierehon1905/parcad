@@ -2,6 +2,7 @@ import { isObject, list, normalize, render, spelled, unknownKeys } from "../sele
 import { runState } from "./state";
 import { describe, motionsThroughFrames, type PrintAxis, type PrintedTogether } from "./build";
 import { Frame } from "./frames";
+import { Group } from "./group";
 import { Shape } from "./shape";
 
 /**
@@ -22,11 +23,11 @@ import { Shape } from "./shape";
  *     const glass = cylinder(8.8, 2).at(0, 0, 8);
  *     return { base, display: { ring, glass }, checks: [{ clear: ["base", "display"], atLeast: 1 }] };
  */
-export type Part = Shape | Bodies;
+export type Part = Shape | Group | Bodies;
 
 /** @internal The named bodies of a {@link Part}, and the groups of them. */
 export interface Bodies {
-  [name: string]: Shape | PrintedTogether | Bodies | Check[] | Mechanism;
+  [name: string]: Shape | Group | PrintedTogether | Bodies | Check[] | Mechanism;
 }
 
 /**

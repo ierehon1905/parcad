@@ -6,9 +6,24 @@ use crate::graph::{Doc, NamedBody, NodeId, Op, Process, V3};
 
 pub(crate) fn validate_doc(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
     validate_bodies(doc, live)?;
+    crate::group::validate_groups_and_members(doc, live)?;
+    validate_extrude_with_holes(doc, live)?;
     validate_checks(doc)?;
     validate_frame_ops(doc, live)?;
     validate_blends(doc, live)?;
+    Ok(())
+}
+
+fn validate_extrude_with_holes(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
+    for &id in live {
+        if let Op::Extrude { profile, holes, height, draft } = &doc.nodes[id].op {
+            if !holes.is_empty() {
+                let label = doc.nodes[id].tag.as_deref().unwrap_or("untagged");
+                crate::extrude_holes::validate_extrude_holes(profile, holes, *height, *draft)
+                    .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+            }
+        }
+    }
     Ok(())
 }
 

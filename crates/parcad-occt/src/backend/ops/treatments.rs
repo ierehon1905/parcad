@@ -104,7 +104,7 @@ pub(in crate::backend) fn lower_bridge_holes(doc: &Doc, node: &parcad_core::grap
             steps.takes_mm3
         );
     }
-    BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame, anchors }
+    BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame, anchors, group: None }
     })
 }
 
@@ -177,7 +177,7 @@ pub(in crate::backend) fn lower_teardrop_holes(doc: &Doc, node: &parcad_core::gr
             drops.takes_at_most_mm3
         );
     }
-    BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame, anchors }
+    BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame, anchors, group: None }
     })
 }
 
@@ -241,6 +241,7 @@ pub(in crate::backend) fn lower_split_at(doc: &Doc, node: &parcad_core::graph::N
         collisions: solid.collisions,
         frame: KernelAnchor::at(offset),
         anchors: KernelAnchors::default(),
+        group: None,
     }
     .named(node.tag.as_deref())
     })
@@ -346,6 +347,7 @@ pub(in crate::backend) fn lower_piece(doc: &Doc, node: &parcad_core::graph::Node
         collisions: whole.collisions,
         frame: KernelAnchor::at(offset),
         anchors: KernelAnchors::default(),
+        group: None,
     }
     .named(node.tag.as_deref())
     })

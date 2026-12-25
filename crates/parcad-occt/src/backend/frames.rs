@@ -392,11 +392,11 @@ pub(in crate::backend) fn apply_rigid(shape: Shape, rot: DMat3, shift: DVec3) ->
     }
 }
 
-/// Compute the rigid transform `(R, d)` (`p -> R * p + d`) placing `child_shape`
-/// into `target` according to `anchor`.
+/// Compute the rigid transform `(R, d)` (`p -> R * p + d`) placing `child`
+/// (a single solid or multi-body group) into `target` according to `anchor`.
 pub(in crate::backend) fn compute_place_rigid(
     doc: &Doc,
-    child_shape: &Shape,
+    child: &BuiltShape,
     target: &FrameRef,
     anchor: &PlacementAnchor,
     id: NodeId,
@@ -409,7 +409,7 @@ pub(in crate::backend) fn compute_place_rigid(
             Ok((rot, dst.origin))
         }
         PlacementAnchor::BoxSides { x, y, z } => {
-            let Some((lo, hi)) = child_shape.bounds_optimal() else {
+            let Some((lo, hi)) = combined_bounds_optimal(child) else {
                 bail!("node {id} ({label}) place() could not measure the shape's bounding box");
             };
             let pick = |align: SideAlign, min: f64, max: f64| match align {
@@ -443,7 +443,7 @@ pub(in crate::backend) fn place_rigid_for_node(
 ) -> Result<(DMat3, DVec3)> {
     let label = doc.node(id).ok().and_then(|n| n.tag.as_deref()).unwrap_or("untagged");
     let inner = build_node(doc, child, DVec3::ZERO)?;
-    compute_place_rigid(doc, &inner.shape, target, anchor, id, label)
+    compute_place_rigid(doc, &inner, target, anchor, id, label)
 }
 
 /// Lower `Op::Place`: build `child` at the origin, resolve `target` / `anchor`,
@@ -462,34 +462,22 @@ pub(in crate::backend) fn lower_place(
 ) -> Result<BuiltShape> {
     let inner = build_node(doc, child, DVec3::ZERO)?;
     breadcrumb(&format!("place node {id} ({label})"));
-    let (rot, shift) = compute_place_rigid(doc, &inner.shape, target, anchor, id, label)?;
+    let (rot, shift) = compute_place_rigid(doc, &inner, target, anchor, id, label)?;
     let total_shift = shift + offset;
-    let input_shape = inner.shape.clone();
-    let shape = apply_rigid(inner.shape, rot, total_shift);
-    let features = match rigid_axis_angle(rot) {
-        Some((axis, angle)) => inner.features.rotated(DVec3::ZERO, axis, angle),
-        None => inner.features,
-    };
-    let features = if total_shift.length_squared() <= 1e-24 {
-        features
-    } else {
-        features.translated(total_shift)
-    };
-    let lineage = inner
-        .lineage
-        .through_transform(&input_shape, &shape, |part| apply_rigid(part, rot, total_shift));
-    let collisions = moved_collisions(inner.collisions, &|p| rot * p + total_shift);
-    let frame = inner.frame.transformed_rigid(rot, total_shift);
-    let anchors = inner.anchors.transformed_rigid(rot, total_shift);
-    Ok(BuiltShape {
-        shape,
-        lineage,
-        features,
-        collisions,
-        frame,
-        anchors,
+    if let Some(members) = inner.group {
+        let (shape, moved) = transform_group_rigid(members, rot, total_shift);
+        return Ok(BuiltShape {
+            shape,
+            lineage: EdgeLineage::default(),
+            features: TreatmentFeatures::default(),
+            collisions: Vec::new(),
+            frame: inner.frame.transformed_rigid(rot, total_shift),
+            anchors: inner.anchors.transformed_rigid(rot, total_shift),
+            group: Some(moved),
+        }
+        .named(node.tag.as_deref()));
     }
-    .named(node.tag.as_deref()))
+    Ok(transform_single_rigid(inner, rot, total_shift).named(node.tag.as_deref()))
 }
 
 /// Lower `Op::DefineAnchor`: build `child` at `offset`, resolve `frame` at the
