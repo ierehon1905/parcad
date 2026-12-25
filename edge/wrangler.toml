@@ -26,6 +26,13 @@ id = "set-at-deploy-oauth"
 binding = "ACCOUNTS"
 id = "set-at-deploy-accounts"
 
+# What people do on parcad.dev, by the day, and nothing else (src/page-counts.ts). Apart from the
+# accounts, so that strangers' page loads spend nothing a sign-in needs.
+[[d1_databases]]
+binding = "COUNTS"
+database_name = "parcad-counts"
+database_id = "set-at-deploy-counts"
+
 [observability]
 enabled = false
 
@@ -41,8 +48,13 @@ kv_namespaces = [
   { binding = "OAUTH_KV", id = "5d88b81ea33345afa711f9025ca93959" },
   { binding = "ACCOUNTS", id = "37d929c6c31840fbb4f35883b7bd158b" },
 ]
+d1_databases = [{ binding = "COUNTS", database_name = "parcad-counts", database_id = "05147ec9-418e-4c06-b107-a9fd32a00450" }]
 # The tunnel still names mcp.parcad.dev too (parcad-infra), so taking this route
 # away puts clients straight on the host again, with static tokens only.
-routes = [{ pattern = "mcp.parcad.dev/*", zone_name = "parcad.dev" }]
-# Only the route above reaches it: a workers.dev name would be a second issuer.
+# The second is where the site's pages post their counts, ahead of the site's own parcad.dev/* (site/wrangler.toml).
+routes = [
+  { pattern = "mcp.parcad.dev/*", zone_name = "parcad.dev" },
+  { pattern = "parcad.dev/counted", zone_name = "parcad.dev" },
+]
+# Only the routes above reach it: a workers.dev name would be a second issuer.
 workers_dev = false

@@ -10,6 +10,7 @@ import * as assistant from "../assistant";
 import * as backend from "../backend";
 import { freePath, join, leafOf, STARTER } from "../projects";
 import * as S from "../state";
+import { count } from "../usage";
 import type { Ask, Failed } from "./components/Dialog";
 
 export async function newPart(
@@ -38,6 +39,7 @@ export async function newPart(
   const script = name.from ? await backend.readProject(name.from) : STARTER;
   try {
     await backend.createProject(path, script);
+    count("part_made");
     assistant.partMoved(path, undefined);
     await refresh();
     await choose(path);

@@ -4,7 +4,7 @@
  */
 
 import * as THREE from "three";
-import { boxCorners, bufferGeometry, type Eye, gradientTexture, isTranslation, niceStep, reachOf, spanBox } from "./viewport-helpers";
+import { boxCorners, bufferGeometry, type Eye, gradientTexture, isTranslation, niceStep, reachOf, spanBox, whenTurned } from "./viewport-helpers";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
@@ -378,6 +378,11 @@ export class Viewport {
   onCamera(moved: () => void): () => void {
     this.controls.addEventListener("change", moved);
     return () => this.controls.removeEventListener("change", moved);
+  }
+
+  /** Calls `turned` whenever a hand turns, slides or zooms the part, and never for a flight or a fit. */
+  onTurned(turned: () => void) {
+    whenTurned(this.controls, turned);
   }
 
   /** Whether the pointer picks edges, corners and faces. */

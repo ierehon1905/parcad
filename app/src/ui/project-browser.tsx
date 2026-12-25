@@ -45,6 +45,7 @@ import {
 } from "../projects";
 import * as S from "../state";
 import { pictureKey } from "../thumbnails";
+import { count } from "../usage";
 import { Button } from "./components/Button";
 import { Chip } from "./components/Chip";
 import { type Ask, Dialogs, type Failed, type Tell, useDialogs } from "./components/Dialog";
@@ -95,9 +96,10 @@ export function ProjectBrowser() {
   };
 
   // Choosing a part is leaving this list for the part: the tree is what comes next.
-  const choose = async (path: string) => {
+  const choose = async (path: string, made = false) => {
     try {
       await engine.openProject(path);
+      if (!made) count("part_opened");
       engine.leavePartsList();
     } catch (e) {
       await failed(e);
@@ -145,7 +147,7 @@ export function ProjectBrowser() {
           <Button
             variant="primary"
             layout="flex-1 flex items-center justify-center gap-1.5"
-            onClick={() => void newPart(folder.value, ask, failed, refresh, choose)}
+            onClick={() => void newPart(folder.value, ask, failed, refresh, (path) => choose(path, true))}
           >
             <Icon name="plus" class="size-4 shrink-0" />
             <span>New part</span>

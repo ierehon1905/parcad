@@ -60,6 +60,10 @@ pub(crate) const TALLIED: &[&str] = &[
     // Drawn at all, and drawn straight into a pane beside the chat rather than in it.
     "drawn",
     "drawn_beside",
+    // The card said why it could not draw the part.
+    "not_drawn",
+    // Turned, slid or zoomed by hand, once for each part drawn.
+    "turned",
     // Drawn again in place after the part was saved, without a second view.
     "redrawn_live",
     "expanded",
