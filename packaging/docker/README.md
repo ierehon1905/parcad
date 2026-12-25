@@ -12,7 +12,8 @@ how the image is run.
 
 The published image is `ghcr.io/ierehon1905/parcad:<version>`, built by
 `release.yml` from a tag's server archive as soon as that build passes, before
-the release is published; `latest` follows when it is. To build the same thing
+the release is published; `hosted` moves with it, for a server that follows the
+releases (`../hetzner/parcad-upgrade`), and `latest` once the release is out. To build the same thing
 from a published release here:
 
 ```bash
@@ -127,7 +128,8 @@ the container either. `smoke.sh <base url> <token>` beside this file is the
 shell's way in: the health block, the MCP handshake, a build of the bracket,
 an export, and its signed url fetched back with no bearer, each step with its
 status and time — the check `release.yml` runs on every image and the one to
-run against a box; `--hold N` adds a build that takes N seconds, which is how
+run against a box. `--build-only --version V` is the short form the box checks an
+upgrade with; `--hold N` adds a build that takes N seconds, which is how
 a proxy's response timeout is measured.
 
 ## Data

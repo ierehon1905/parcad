@@ -1139,17 +1139,17 @@ In order.
 
 | channel | how it is fed | state |
 |---|---|---|
-| GitHub Release | tag `v*` → `release.yml` drafts every platform's files; a human reads and publishes | 0.0.6 published, latest |
+| GitHub Release | tag `v*` → `release.yml` publishes every platform's files with `packaging/notes/<version>.md` | 0.0.6 published, latest |
 | MCP Registry | `publish.yml` on publish, GitHub OIDC, no secret | 0.0.6 listed with macOS, Linux and Windows bundles |
-| Homebrew tap | `publish.yml` needs `HOMEBREW_TAP_TOKEN` (fine-grained, contents on `ierehon1905/homebrew-parcad`); without it render the formula with `packaging/render.py` and push it to the tap by hand | 0.0.6 pushed by hand; `brew audit --strict` clean; upgraded and tested on the owner's machine |
+| Homebrew tap | `publish.yml` needs `HOMEBREW_TAP_KEY`, a deploy key of `ierehon1905/homebrew-parcad`; without it render the formula with `packaging/render.py` and push it to the tap by hand | 0.0.6 pushed by hand; `brew audit --strict` clean; upgraded and tested on the owner's machine |
 | Claude Code community plugins | submitted by the owner 2026-09-14 11:11 UTC at platform.claude.com/plugins/submit (repo `ierehon1905/parcad`, path `packaging/plugin`); status only on the Console's "View submissions" page | under review: not in `anthropics/claude-plugins-community`'s `marketplace.json` as of 2026-09-15. The submission text says Apple silicon only, written before 0.0.6 |
 | winget | `publish.yml` needs `WINGET_TOKEN` (classic, `public_repo`) for Komac; the first version was submitted by hand | [microsoft/winget-pkgs#435026](https://github.com/microsoft/winget-pkgs/pull/435026) passed validation and was closed on 2026-11-16: the manifest version it used is deprecated. `packaging/winget/` still writes 1.10.0; submit again with the current one. No doc offers `winget` until it is accepted |
 | ParCAD web relay | `relay/`, `bun x wrangler deploy` from the owner's Cloudflare account; the site needs `VITE_PARCAD_RELAY` at build time | deployed 2026-09-17 at <https://parcad-relay.ierehon1905.workers.dev> |
 
-Neither secret is set, so both of those jobs skip with a notice until the owner
-adds them. A release needs the build test first: dispatch `release.yml` on
-`main` and tag only when all three platforms are green — 0.0.6's first test
-found a clearance measured twice that timed the 20-turn thread case out on every
+A job whose secret is not set skips with a notice. Tag once `release.yml` is
+green for the commit on `main`, where it builds all three platforms on every
+push: the tag takes those builds as they are (packaging/README.md, "On each
+release"). 0.0.6's first test found a clearance measured twice that timed the 20-turn thread case out on every
 runner.
 
 ## How a queue item is run

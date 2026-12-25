@@ -39,7 +39,7 @@ names the sitemap; parcad.dev's root is this page, so crawlers find both.
 
 ## Deploying
 
-`.github/workflows/web.yml` publishes this page at <https://parcad.dev/> and
+`.github/workflows/web.yml`, called by a release or dispatched by hand, publishes this page at <https://parcad.dev/> and
 ParCAD web at <https://parcad.dev/app/>, together, as one Cloudflare Worker of
 static files: `layout.sh` lays them out in `dist/`, and `wrangler.toml` deploys
 that and routes `parcad.dev/*` to it. To check a layout by hand:

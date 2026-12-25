@@ -23,6 +23,8 @@ export DOCKER_DEFAULT_PLATFORM=linux/amd64
 
 [ "$(id -u)" = 0 ] || { echo "test-upgrade.sh: run as root" >&2; exit 2; }
 [ ! -e /srv/parcad ] || { echo "test-upgrade.sh: this machine has a /srv/parcad; run it on one that has not" >&2; exit 2; }
+# The timer's service gets systemd's environment, not this shell's.
+systemctl set-environment DOCKER_DEFAULT_PLATFORM=linux/amd64
 
 failures=0
 note() { printf '\n== %s\n' "$*"; }
@@ -110,9 +112,25 @@ refuse() {
     expect "and leaves the box alone" is "$(started)" "$here"
 }
 
+# What Docker has answered to a pull that failed, word for word.
+pull_says() {
+    local fake
+    fake=$(mktemp -d)
+    # shellcheck disable=SC2016
+    printf '#!/bin/sh\n[ "$1" = pull ] || exec %s "$@"\necho "Error response from daemon: %s" >&2\nexit 1\n' "$(command -v docker)" "$1" > "$fake/docker"
+    chmod +x "$fake/docker"
+    PATH="$fake:$PATH" upgrade
+}
+
 part_follow() {
     offer "$before"
     box "$before"
+    note "a look that cannot pull"
+    hosted=localhost:5000/parcad:hosted
+    expect "no release offered yet is no failure" pull_says "failed to resolve reference \\\"$hosted\\\": $hosted: not found"
+    expect "nor in the words of an older Docker" pull_says "manifest for $hosted not found: manifest unknown: manifest unknown"
+    if pull_says "no matching manifest for linux/arm64 in the manifest list entries: no match for platform in manifest: not found"; then bad "an image for another machine is"; else ok "an image for another machine is"; fi
+    if pull_says "failed to do request: dial tcp [::1]:5999: connect: connection refused"; then bad "a registry that is away is"; else ok "a registry that is away is"; fi
     note "following: the timer takes $after by itself"
     first=$(started)
     upgrade --follow

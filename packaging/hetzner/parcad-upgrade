@@ -132,8 +132,8 @@ take() {
     local reference=$1 before before_image version image
     [ -z "$(setting PARCAD_IMAGE)" ] || die "$home/.env sets PARCAD_IMAGE, which decides the image; take that line out first"
     if ! docker pull -q "$reference" >/dev/null 2>"$state/pull.txt"; then
-        # No release has moved `hosted` yet.
-        [ "$by_hand" = 1 ] || ! grep -qiE 'manifest unknown|not found' "$state/pull.txt" || return 0
+        # No release has moved `hosted` yet. Only that: a wrong platform ends in "not found" too.
+        [ "$by_hand" = 1 ] || ! grep -qF -e 'manifest unknown' -e ": $reference: not found" "$state/pull.txt" || return 0
         die "could not pull $reference: $(tail -1 "$state/pull.txt")"
     fi
     version=$(label_version "$reference")

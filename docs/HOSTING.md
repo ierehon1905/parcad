@@ -619,14 +619,22 @@ be done from this repository.
 
 On a `v<version>` tag, `release.yml`'s `image` job waits only for the Linux
 build. It builds `ghcr.io/ierehon1905/parcad:<version>` from that build's
-archive, the same file the draft will carry. The Dockerfile gets it as
-`PARCAD_SOURCE=local`, because a draft's files have no download URL yet. The
-job then puts one account through the image with `packaging/docker/smoke.sh`
-(token, handshake, build, export, the signed url fetched back) and pushes it
-with the workflow's own token. That is about 40 minutes after the tag, where
-the draft waits up to 75 for the macOS and Windows builds. So a fix reaches the
-box (`PARCAD_VERSION` in `/srv/parcad/.env`, then `docker compose pull &&
-docker compose up -d`) before the release is read or published.
+archive, the same file the release will carry. The Dockerfile gets it as
+`PARCAD_SOURCE=local`, because the release has no download URL yet. The job then
+puts one account through the image with `packaging/docker/smoke.sh` (token,
+handshake, build, export, the signed url fetched back), pushes it with the
+workflow's own token and moves the tag `hosted` to it.
+
+A box that follows the releases looks at `hosted` every minute and upgrades
+itself ("Upgrading", below). The workflow only watches `/api/health` from
+outside: the release is published once the server has run the version for two
+minutes, and not at all if it went back.
+
+The box pulls because the other way round is worse to lose. A GitHub job that
+connects needs a key to the box among the repository's secrets, readable by any
+workflow that reaches `main`, and a port or a tunnel for it to arrive through; a
+box that pulls needs neither, and checks and goes back when GitHub is away too.
+What it trusts is what it trusted before: this repository's package.
 
 `latest` moves only when the release is published: `publish.yml` then copies
 `<version>`'s manifest to `latest`, without rebuilding, so `latest` is the very
@@ -745,7 +753,8 @@ packaging/docker/smoke.sh https://cad.example.com "$TOKEN"
 | tunnel token | Cloudflare, at tunnel creation | Hetzner's *Cloud config* (the server's metadata), then `/etc/cloudflared/tunnel.env`, root only | you, once, in the dashboard |
 | account token | `parcad-token` on the box | its hash in `/srv/parcad/tokens`; the token in the client's own secret store | you, once, on stdout |
 | link secret | the host, first start | `/data/link-secret` on the volume | nobody |
-| GitHub | — | none: `release.yml` and `publish.yml` push with the workflow's token | — |
+| the upgrade's own account, `smoke` | `parcad-upgrade` on the box, once | `/etc/parcad/check-token`, root only; its hash in `/srv/parcad/tokens` | nobody |
+| GitHub | — | none for the server: `release.yml` and `publish.yml` push with the workflow's token, and the box pulls a public image | — |
 
 Rotating: a new tunnel token is a new `tunnel.env` and `systemctl restart
 cloudflared`; a revoked account is its line deleted from the tokens file and
@@ -787,8 +796,11 @@ event stream would then be the thing to measure.
 
 ### Upgrading
 
-Edit `PARCAD_VERSION` in `/srv/parcad/.env`, then in that folder `docker
-compose pull && docker compose up -d`. The parts and the link secret stay on
+`parcad-upgrade <version>` on the box, or `parcad-upgrade --follow` once for every
+release from then on: it switches, checks the health block and one real build,
+and puts the version before it back if either fails
+(`packaging/hetzner/README.md`, "Upgrading"; `packaging/hetzner/test-upgrade.sh`
+is the rehearsal). The parts and the link secret stay on
 the volume; the backup from 03:30 UTC is in `/srv/parcad/backups`, and
 `rsync -a root@<box>:/srv/parcad/backups/ ./` pulls them off the box.
 

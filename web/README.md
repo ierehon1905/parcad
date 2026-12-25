@@ -99,7 +99,8 @@ modules built somewhere other than `target/wasm/web`. The build copies both
 modules under `kernel/<content hash>/`, one hash over the four files, so a
 deploy never pairs one build's JavaScript with another's module, and ships
 `licenses/` (NOTICE.md says why).
-`.github/workflows/web.yml` does all of this on a manual dispatch — the
+`.github/workflows/web.yml` does all of this, called by `release.yml` for each
+release or dispatched by hand between them — the
 corpus against the WebAssembly worker first — builds the landing page in
 `site/` beside it, and deploys both to parcad.dev: the landing page at the root,
 this app at `/app/` (`site/layout.sh` lays them out, `site/wrangler.toml` deploys

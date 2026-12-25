@@ -6,16 +6,16 @@ one costs something every release.
 
 | channel | source here | fed by | credential |
 |---|---|---|---|
-| GitHub Releases (app, CLI archives, `.mcpb`) | `.github/workflows/release.yml` | a `v*` tag, drafted; a human publishes | none |
-| Homebrew, macOS and Linux | `homebrew/parcad.rb.in` | `publish.yml` pushes the rendered formula to `ierehon1905/homebrew-parcad` | `HOMEBREW_TAP_TOKEN`: fine-grained, contents read/write on the tap |
+| GitHub Releases (app, CLI archives, `.mcpb`) | `.github/workflows/release.yml` | a `v*` tag, which publishes it with `notes/<version>.md` | none |
+| Homebrew, macOS and Linux | `homebrew/parcad.rb.in` | `publish.yml` pushes the rendered formula to `ierehon1905/homebrew-parcad` | `HOMEBREW_TAP_KEY`: a deploy key that writes to the tap alone |
 | winget | `winget/*.yaml.in` | `publish.yml`: the first version is submitted from these manifests; later ones are `komac update` | `WINGET_TOKEN`: classic token with `public_repo` (Komac cannot open the PR with a fine-grained one) |
 | MCP Registry | `mcpb/server.json.in` | `publish.yml`, GitHub OIDC | none |
 | Claude Code / Codex plugin | `plugin/` | the repository itself; see `plugin/README.md` | none |
 | Antigravity plugin | `antigravity-plugin/` | the repository itself: `agy plugin install` takes its GitHub URL | none |
 | Cursor plugin | `cursor-plugin/`, listed by `.cursor-plugin/marketplace.json` | the repository itself, once the marketplace application is accepted; each update is reviewed | none |
 | Claude Desktop extension | `mcpb/manifest.json` | `release.yml` packs it per platform | none |
-| the desktop app's updater | `updater-manifest.py` | `release.yml`'s draft job signs each bundle and attaches `latest.json` | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
-| the hosted server's image, `ghcr.io/ierehon1905/parcad` | `docker/` | `release.yml` builds `<version>` from the tag's server archive and pushes it once that build passes, before the draft exists; `publish.yml` points `latest` at it | none: the workflow's own token; the package is made public once, by hand |
+| the desktop app's updater | `updater-manifest.py` | `release.yml`'s `release` job signs each bundle and attaches `latest.json` | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
+| the hosted server's image, `ghcr.io/ierehon1905/parcad` | `docker/` | `release.yml` builds `<version>` from the tag's server archive and pushes it once the Linux build passes, with `hosted`, the tag a following server takes; `publish.yml` points `latest` at it once the release is out | none: the workflow's own token; the package is made public once, by hand |
 
 ## Templates
 
@@ -37,7 +37,7 @@ signed bundle per platform: the macOS `.app.tar.gz`, the AppImage, the `.deb`,
 the NSIS installer and the `.msi`. An update is installed only if its
 signature matches the public key in `app/src-tauri/tauri.conf.json`.
 
-The private key and its password are the two secrets above. Only the draft
+The private key and its password are the two secrets above. Only the `release`
 job reads them, and it builds nothing: the build jobs, which run every build
 script and bundler plugin, never see the key. The owner keeps a copy in
 `~/.tauri/parcad-updater.key` and `~/.tauri/parcad-updater.password`.
@@ -52,8 +52,11 @@ To try an update before releasing, pack and sign the new build the way
 ## A signed Mac build
 
 The Developer ID never leaves the owner's Mac: no repository secret holds it,
-and CI's macOS bundle is ad-hoc signed. Between the tag's draft and publishing
-it, on a Mac with the *Developer ID Application* certificate in its keychain
+and CI's macOS bundle is ad-hoc signed, which is what a release carries today:
+a tag now publishes without stopping at a draft, so signing by hand has no
+moment of its own. Once there is a Developer ID, either the signing moves into
+`release.yml` or its last step is taken out so that the draft waits. On a draft,
+and on a Mac with the *Developer ID Application* certificate in its keychain
 and a `parcad-notary` notarytool profile,
 
 ```bash
@@ -98,22 +101,63 @@ the steps. 0.0.14 is the first release that carries `--hosted`.
 
 ## On each release
 
-1. Bump the version everywhere; `packaging_manifests_carry_the_crate_version`
-   fails until `mcpb/manifest.json` and the plugin manifests carry it.
-2. Tag `v<version>`; `release.yml` drafts the release with every platform's files.
-   The image `ghcr.io/ierehon1905/parcad:<version>` is pushed as soon as the
-   Linux build passes (about 40 minutes in, against 75 for the draft), so the
-   box can take the fix before the release is published. Tagging is therefore
-   what ships the image; only `latest` waits for step 4.
-3. On the Mac with the Developer ID, `tools/sign-mac-release.sh v<version>`.
-   The draft's notes say the Mac app is notarised; until this runs, it is not.
-4. Read the draft, then publish it. `publish.yml` runs on that publish and
-   points the image's `latest` at `<version>`. A channel whose secret is missing
-   skips with a notice and leaves its rendered manifest in the run's `manifests`
-   artifact.
+1. On the branch that makes the release: bump the version everywhere
+   (`packaging_manifests_carry_the_crate_version` fails until
+   `mcpb/manifest.json` and the plugin manifests carry it) and write
+   `notes/<version>.md`, what is new, in the words people will read.
+   `check_plugins.py` fails until it is there.
+2. Merge to `main`. `release.yml` builds and measures macOS, Linux and Windows
+   and the web app, and publishes nothing.
+3. Push the tag, once those notes are the ones to publish:
 
-To check a release's manifests without sending anything:
+   ```bash
+   git tag v<version> && git push origin v<version>
+   ```
+
+**The tag is the approval.** Nothing after it asks again, and the notes go out
+word for word above `release/standing.md`, which every release carries. From
+there `release.yml` runs by itself:
+
+| job | waits for | does |
+|---|---|---|
+| `plan` | — | refuses a tag that is not the workspace's version or has no notes; finds what this commit has built already, on `main` or in a rehearsal, so nothing is built twice |
+| `linux`, `macos`, `windows`, `web` | `plan` | build what is missing |
+| `image` | Linux | builds and smoke-tests the server's image, pushes `<version>`, moves `hosted` to it |
+| `server` | `image` | watches mcp.parcad.dev take that image by itself (`hetzner/README.md`, "Upgrading") and keep it; fails if it went back |
+| `release` | every platform and `server` | signs the updater bundles, uploads to a draft, compares it with what was built, publishes |
+| `channels` | `release` | `publish.yml`: Homebrew, winget, the MCP Registry, the image's `latest` |
+| `site` | `web` and `server` | deploys parcad.dev |
+
+Only Linux stands between a tag and the hosted server. A version the server
+refuses is published nowhere: fix it and release the next one.
+
+**GitHub sometimes has no Mac to give.** It drops the job after 15 minutes, and
+`release-retry.yml` runs it again, five times at most, unless some other job
+failed at its work. The server has its version by then; the release and its
+channels wait for the Mac.
+
+**To try all of it without releasing anything**, on any branch:
+
+```bash
+gh workflow run release.yml --ref <branch>
+```
+
+That is the same route with every push, publish and deploy left out. A tag on
+the same commit then takes what it built.
+
+To check a published release's manifests without sending anything:
 
 ```bash
 gh workflow run publish.yml -f tag=v0.0.6
 ```
+
+### What it needs
+
+| secret | for | made by |
+|---|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the updater's signature | the owner; "The updater" above |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | deploying parcad.dev | the owner, in Cloudflare |
+| `HOMEBREW_TAP_KEY` | pushing the formula | OpenTofu in the private infrastructure repository, as a deploy key of the tap |
+| `WINGET_TOKEN` | later winget versions | nobody yet: the job skips |
+
+The server needs none: it pulls a public image, and no key to it is on GitHub.
