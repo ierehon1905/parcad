@@ -25,8 +25,16 @@ import { escape } from "../src/pages";
 import { configured } from "../src/providers";
 import { mockOpenAI } from "./openai-mock";
 
-const EDGE_PORT = 8800 + Math.floor(Math.random() * 100);
-const HOST_PORT = 4400 + Math.floor(Math.random() * 100);
+/** A port the system says is free: one picked at random can belong to another checkout's server, and the tests then talk to that. */
+function freePort(): number {
+  const held = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const { port } = held;
+  held.stop(true);
+  return port!;
+}
+
+const EDGE_PORT = freePort();
+const HOST_PORT = freePort();
 const EDGE = `http://127.0.0.1:${EDGE_PORT}`;
 const HOST = `http://127.0.0.1:${HOST_PORT}`;
 const ALLOWED = "allowed@example.test";
