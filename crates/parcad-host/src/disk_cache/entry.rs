@@ -8,12 +8,15 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 const MAGIC: [u8; 4] = *b"PCBC";
 const FORMAT_VERSION: u32 = 1;
 const ZSTD_LEVEL: i32 = 3;
 const EXTENSION: &str = ".pcbc.zst";
+const TMP_PREFIX: &str = ".tmp-";
+/// A file still unfinished after this long was left by a process that ended while writing it.
+const ABANDONED_AFTER: Duration = Duration::from_secs(3600);
 
 /// Upper bounds on header counts, so a corrupted file cannot ask for all of memory.
 const MAX_JSON_BYTES: usize = 128 * 1024 * 1024;
@@ -80,7 +83,7 @@ pub(super) fn write_entry(
 ) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = dir.join(format!(".tmp-{}-{seq}", std::process::id()));
+    let tmp_path = dir.join(format!("{TMP_PREFIX}{}-{seq}", std::process::id()));
     let final_path = entry_path(dir, hash);
 
     let write_result = (|| -> io::Result<()> {
@@ -264,6 +267,10 @@ pub(super) fn touch_mtime(path: &Path) {
     }
 }
 
+fn is_abandoned(meta: &fs::Metadata) -> bool {
+    meta.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > ABANDONED_AFTER))
+}
+
 fn evict_if_needed(dir: &Path, keep: &Path, max_bytes: u64, max_files: usize) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -276,12 +283,15 @@ fn evict_if_needed(dir: &Path, keep: &Path, max_bytes: u64, max_files: usize) {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if !name.ends_with(EXTENSION) {
-            continue;
-        }
         let Ok(meta) = entry.metadata() else {
             continue;
         };
+        if name.starts_with(TMP_PREFIX) && is_abandoned(&meta) {
+            let _ = fs::remove_file(&path);
+        }
+        if !name.ends_with(EXTENSION) {
+            continue;
+        }
         if !meta.is_file() {
             continue;
         }

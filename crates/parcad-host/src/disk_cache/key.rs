@@ -36,7 +36,7 @@ impl DeflectionKey {
 /// (NOTICE.md), and the crates that judge a build, so a fixed fillet or a
 /// changed verdict would go on being answered from before.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct MadeBy {
+pub struct MadeBy {
     /// Every source this host judges a build with, by `build.rs`.
     pub host: String,
     /// The kernel worker's file, by its contents.

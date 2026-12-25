@@ -7,9 +7,24 @@ use parcad_occt::MeshFor;
 use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock, Mutex};
 
+/// What a build came out of, for the copy of it on disk; a tab keeps none.
+#[cfg(not(target_os = "emscripten"))]
+pub(super) type MadeBy = Option<crate::disk_cache::MadeBy>;
+#[cfg(target_os = "emscripten")]
+pub(super) type MadeBy = ();
+
+/// The programs a build started now comes out of: asked before it is built,
+/// since the worker may be replaced while it is, or while it is kept.
+pub(super) fn made_by_now() -> MadeBy {
+    #[cfg(not(target_os = "emscripten"))]
+    crate::disk_cache::MadeBy::this_host()
+}
+
 /// One exact build of a graph, as the worker returned it.
 pub(super) struct Build {
     key: String,
+    #[cfg_attr(target_os = "emscripten", allow(dead_code))]
+    made_by: MadeBy,
     success: Arc<parcad_occt::Success>,
     /// Welded mesh measurements for `success`'s triangles, reused across warm
     /// hits, `finished()`, and every `measure_next` step without re-welding.
@@ -74,6 +89,7 @@ impl Build {
 
     #[cfg(not(target_os = "emscripten"))]
     fn save(&self) {
+        let Some(made_by) = &self.made_by else { return };
         let build = crate::disk_cache::CachedBuild {
             success: self.success.clone(),
             measures: self.measures.clone(),
@@ -81,7 +97,7 @@ impl Build {
             print_check: self.print_check.clone(),
             wall_ms: self.wall_ms,
         };
-        crate::disk_cache::save_async(&self.key, parcad_occt::Options::default().deflection, build);
+        crate::disk_cache::save_async(made_by, &self.key, parcad_occt::Options::default().deflection, build);
     }
 
     /// A tab has no disk of its own to keep builds on.
@@ -119,9 +135,11 @@ pub(super) fn found(key: &str, want_step: bool, mesh_for: MeshFor) -> Option<Bui
     return None;
     #[cfg(not(target_os = "emscripten"))]
     {
-        let loaded = crate::disk_cache::load(key, mesh_for, shown).filter(|loaded| fine_enough(&loaded.success))?;
+        let made_by = made_by_now();
+        let loaded = crate::disk_cache::load(made_by.as_ref()?, key, mesh_for, shown).filter(|loaded| fine_enough(&loaded.success))?;
         let build = Build {
             key: key.to_owned(),
+            made_by,
             success: Arc::new(loaded.success),
             measures: loaded.measures.map(Arc::new),
             print_check: loaded.print_check,
@@ -135,10 +153,33 @@ pub(super) fn found(key: &str, want_step: bool, mesh_for: MeshFor) -> Option<Bui
     }
 }
 
+/// Give a reply sent without its mesh the one `held` has, and say whether it
+/// needed it. The deflection goes with the mesh: another worker may hold the
+/// bodies meshed finer than the triangles kept here.
+pub(super) fn take_mesh(reply: &mut parcad_occt::Success, held: &parcad_occt::Success) -> bool {
+    if !reply.positions.is_empty() || held.positions.is_empty() {
+        return false;
+    }
+    reply.positions = held.positions.clone();
+    reply.normals = held.normals.clone();
+    reply.indices = held.indices.clone();
+    reply.face_runs = held.face_runs.clone();
+    reply.edges = held.edges.clone();
+    reply.deflection_mm = held.deflection_mm;
+    for (body, prev) in reply.bodies.iter_mut().zip(&held.bodies) {
+        if body.name == prev.name {
+            body.triangle_start = prev.triangle_start;
+            body.triangle_count = prev.triangle_count;
+        }
+    }
+    true
+}
+
 /// A build the kernel has just made, kept for the next caller.
-pub(super) fn keep(key: String, success: parcad_occt::Success, step: Option<Arc<Vec<u8>>>, wall_ms: u64) -> Built {
+pub(super) fn keep(key: String, made_by: MadeBy, success: parcad_occt::Success, step: Option<Arc<Vec<u8>>>, wall_ms: u64) -> Built {
     let build = Build {
         key,
+        made_by,
         success: Arc::new(success),
         measures: None,
         print_check: None,
@@ -208,4 +249,27 @@ pub(super) fn cached_checks(key: &str) -> Option<ChecksReport> {
 
 pub(super) fn keep_checks(key: &str, checks: &ChecksReport) {
     change(key, |build| build.checks = Some(checks.clone()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_mesh;
+    use crate::disk_cache::tests::sample_cube_success;
+
+    /// A worker that never drew this part's overview may hold its bodies meshed finer.
+    #[test]
+    fn a_mesh_kept_from_an_overview_keeps_the_overviews_deflection() {
+        let overview = sample_cube_success(0.05);
+        let mut reply = sample_cube_success(0.01);
+        reply.positions.clear();
+        reply.indices.clear();
+        assert!(take_mesh(&mut reply, &overview));
+        assert_eq!(reply.positions, overview.positions);
+        assert_eq!(reply.indices, overview.indices);
+        assert_eq!(reply.deflection_mm, 0.05);
+
+        let mut meshed = sample_cube_success(0.01);
+        assert!(!take_mesh(&mut meshed, &overview), "a reply that brought its own mesh keeps it");
+        assert_eq!(meshed.deflection_mm, 0.01);
+    }
 }

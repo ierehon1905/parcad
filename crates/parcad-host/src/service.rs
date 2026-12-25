@@ -1110,12 +1110,13 @@ pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, 
 
 fn evaluate_first_for(doc: &Doc, budget: Option<Duration>, mesh_for: MeshFor) -> Result<Evaluated, String> {
     let built = build_exact(doc, budget, false, Needs::Drawing, mesh_for)?;
-    if built.from_disk && mesh_for == MeshFor::Showing {
-        warm::a_worker_with(doc);
-    }
     let measures = built.measures()?;
     let mut evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pending_pairs(&built.success));
+    // Where something is left to measure, measuring it gives a worker the part.
+    if built.from_disk && mesh_for == MeshFor::Showing && evaluated.measuring.is_empty() {
+        warm::a_worker_with(doc);
+    }
     Ok(evaluated)
 }
 
@@ -1703,6 +1704,7 @@ fn build_exact(
         return Ok(built);
     }
 
+    let made_by = builds::made_by_now();
     let t0 = std::time::Instant::now();
     if needs == Needs::Drawing && !want_step {
         opts.drawing = true;
@@ -1725,7 +1727,7 @@ fn build_exact(
     })?;
     let wall_ms = crate::page::kernel_took().unwrap_or_else(|| t0.elapsed()).as_millis() as u64;
 
-    Ok(builds::keep(key, success, step, wall_ms))
+    Ok(builds::keep(key, made_by, success, step, wall_ms))
 }
 
 /// How much of a kernel budget an evaluate spends starting body pairs; the
@@ -1758,22 +1760,7 @@ fn more_pairs(doc: &Doc, built: Built, within: Option<Duration>, opts: &parcad_o
 fn finished(doc: &Doc, built: Built, pairs: parcad_occt::Pairs, opts: &parcad_occt::Options) -> Result<Built, String> {
     let opts = parcad_occt::Options { pairs, omit_mesh: true, ..opts.clone() };
     let mut success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
-    let reused_mesh = if success.positions.is_empty() && !built.success.positions.is_empty() {
-        success.positions = built.success.positions.clone();
-        success.normals = built.success.normals.clone();
-        success.indices = built.success.indices.clone();
-        success.face_runs = built.success.face_runs.clone();
-        success.edges = built.success.edges.clone();
-        for (body, prev) in success.bodies.iter_mut().zip(&built.success.bodies) {
-            if body.name == prev.name {
-                body.triangle_start = prev.triangle_start;
-                body.triangle_count = prev.triangle_count;
-            }
-        }
-        true
-    } else {
-        false
-    };
+    let reused_mesh = builds::take_mesh(&mut success, &built.success);
     Ok(built.with(success, reused_mesh))
 }
 

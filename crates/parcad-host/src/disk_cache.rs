@@ -14,12 +14,13 @@
 mod entry;
 mod key;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod writer;
 
 use crate::tenant::Mode;
 use entry::{entry_path, read_entry, touch_mtime};
-use key::{cache_hash, DeflectionKey, MadeBy};
+pub use key::MadeBy;
+use key::{cache_hash, DeflectionKey};
 use parcad_evaluation::checks::ChecksReport;
 use parcad_evaluation::{MeshMeasures, PrintCheck};
 use parcad_occt::protocol::MeshFor;
@@ -108,8 +109,8 @@ fn default_cache_dir() -> Option<PathBuf> {
 }
 
 /// The build kept for `service_key`, its mesh fine enough for `mesh_for`.
-pub fn load(service_key: &str, mesh_for: MeshFor, shown_deflection: f64) -> Option<LoadedBuild> {
-    load_from(&cache_dir()?, &MadeBy::this_host()?, service_key, mesh_for, shown_deflection)
+pub fn load(made_by: &MadeBy, service_key: &str, mesh_for: MeshFor, shown_deflection: f64) -> Option<LoadedBuild> {
+    load_from(&cache_dir()?, made_by, service_key, mesh_for, shown_deflection)
 }
 
 /// A mesh fine enough to show also serves an overview, so that is looked for first.
@@ -137,14 +138,15 @@ fn load_from(
 }
 
 /// Queue `build` to be written; one still waiting under the same key is replaced.
-pub fn save_async(service_key: &str, shown_deflection: f64, build: CachedBuild) {
-    let (Some(dir), Some(made_by)) = (cache_dir(), MadeBy::this_host()) else {
+/// `made_by` is what built it, which may no longer be what is installed.
+pub fn save_async(made_by: &MadeBy, service_key: &str, shown_deflection: f64, build: CachedBuild) {
+    let Some(dir) = cache_dir() else {
         return;
     };
     let deflection = DeflectionKey::for_save(build.success.deflection_mm, shown_deflection);
     writer::enqueue(writer::WriteJob {
         dir,
-        hash: cache_hash(&made_by, service_key, deflection),
+        hash: cache_hash(made_by, service_key, deflection),
         build,
         max_bytes: DEFAULT_MAX_BYTES,
         max_files: DEFAULT_MAX_FILES,

@@ -19,7 +19,7 @@ fn fresh_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn sample_cube_success(deflection_mm: f64) -> parcad_occt::Success {
+pub(crate) fn sample_cube_success(deflection_mm: f64) -> parcad_occt::Success {
     let positions: Vec<f32> = (0..8u32)
         .flat_map(|i| [(i & 1) as f32 * 10.0, ((i >> 1) & 1) as f32 * 10.0, ((i >> 2) & 1) as f32 * 10.0])
         .collect();
@@ -414,6 +414,54 @@ fn eviction_prunes_oldest_files_under_tight_byte_cap() {
 }
 
 #[test]
+fn a_file_left_half_written_is_removed_and_one_being_written_is_not() {
+    let dir = fresh_dir("abandoned");
+    fs::create_dir_all(&dir).unwrap();
+    let abandoned = dir.join(".tmp-1-0");
+    let under_way = dir.join(".tmp-2-0");
+    fs::write(&abandoned, b"half").unwrap();
+    fs::write(&under_way, b"half").unwrap();
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    fs::OpenOptions::new().write(true).open(&abandoned).unwrap().set_modified(two_hours_ago).unwrap();
+    let build = CachedBuild {
+        success: Arc::new(sample_cube_success(0.01)),
+        measures: None,
+        checks: None,
+        print_check: None,
+        wall_ms: 1,
+    };
+    write_entry(&dir, "whole", &build, DEFAULT_MAX_BYTES, DEFAULT_MAX_FILES).unwrap();
+    assert!(!abandoned.exists());
+    assert!(under_way.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A worker put in place after a part was built did not build it.
+#[test]
+fn a_build_is_kept_under_the_programs_that_made_it() {
+    let dir = fresh_dir("made-by");
+    crate::projects::tests::scoped(|_| {
+        with_dir(Some(dir.clone()), || {
+            let now = MadeBy::this_host().unwrap();
+            let before = MadeBy { worker: "replaced since".into(), ..now.clone() };
+            let shown = parcad_occt::Options::default().deflection;
+            let build = CachedBuild {
+                success: Arc::new(sample_cube_success(shown)),
+                measures: None,
+                checks: None,
+                print_check: None,
+                wall_ms: 1,
+            };
+            save_async(&before, "part", shown, build);
+            flush();
+            assert!(load(&now, "part", MeshFor::Showing, shown).is_none());
+            assert!(load(&before, "part", MeshFor::Showing, shown).is_some());
+        });
+    });
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn service_evaluate_first_hits_disk_cache_with_zero_worker_calls() {
     let dir = fresh_dir("service-hit");
     crate::projects::tests::scoped(|_| {
@@ -434,6 +482,7 @@ fn service_evaluate_first_hits_disk_cache_with_zero_worker_calls() {
 
         with_dir(Some(dir.clone()), || {
             save_async(
+                &MadeBy::this_host().unwrap(),
                 &key,
                 shown,
                 CachedBuild {
