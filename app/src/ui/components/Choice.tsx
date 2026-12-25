@@ -53,6 +53,13 @@ const LIST: Record<ChoiceProps["opens"], string> = {
   up: "absolute bottom-full left-0 z-40 mb-1.5 w-max min-w-full max-w-[86vw] max-h-[50vh] overflow-auto p-1.5",
 };
 
+/** So a long list is in view whole; one with details beside its names is as wide as it can be already. */
+function columnsFor(options: readonly ChoiceOption[]): string {
+  if (options.some(({ detail }) => detail)) return "";
+  if (options.length > 20) return "columns-3 gap-1";
+  return options.length > 10 ? "columns-2 gap-1" : "";
+}
+
 /** What a segment takes beside its name, counted in characters. */
 const SEGMENT_CHARACTERS = 3;
 
@@ -95,6 +102,9 @@ function InARow({ label, options, chosen, onChoose }: ChoiceProps) {
   );
 }
 
+/** One function for every render, so the list goes to the chosen name as it opens and not again. */
+const showInList = (chosen: HTMLButtonElement | null) => chosen?.scrollIntoView({ block: "nearest" });
+
 function AsAList({ label, options, chosen, onChoose, opens }: ChoiceProps) {
   const open = useSignal(false);
   const host = useRef<HTMLDivElement>(null);
@@ -121,10 +131,11 @@ function AsAList({ label, options, chosen, onChoose, opens }: ChoiceProps) {
       </button>
       {open.value && (
         <Glass variant="menu" layout={LIST[opens]}>
-          <div role="group" aria-label={label}>
+          <div role="group" aria-label={label} class={columnsFor(options)}>
             {options.map((option, i) => (
               <button
                 key={i}
+                ref={i === chosen ? showInList : undefined}
                 type="button"
                 aria-pressed={i === chosen}
                 class={`flex w-full items-center gap-2.5 px-2 py-1.5 text-left rounded-lg cursor-pointer border border-transparent
