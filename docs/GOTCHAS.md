@@ -2134,7 +2134,8 @@ if the cut were not there, then the cut through it" — the only reading with
 one meaning at every radius, and what every mainstream CAD builds. So
 `treat_before_cuts` in `backend.rs` builds the treatment on the solid before
 the chain of plain cuts under it and makes those cuts again through the
-result, exactly, and the reply's treatment lists them as `before_cuts`.
+result, exactly, and the reply's treatment lists them as `reordered_before_cuts`
+(renamed from `before_cuts` after Haiku read `before_cuts: [7]` backwards).
 Measured: every radius from 1 to 8 mm builds valid with the same 13 faces
 (7570.740 at 5, 7870.907 at 7, 8057.336 at 8, the harness's fillet-then-cut
 numbers to the micron), the chamfer the same, and the tray whose bottom

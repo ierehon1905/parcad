@@ -1137,9 +1137,12 @@ pub struct Treatment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continuity: Option<String>,
     /// Cuts made again after this treatment, inner first: its stripe ran over
-    /// a hole they cut, so it was built before them and the hole stays through.
+    /// a hole they cut, so the kernel reordered this treatment before them and
+    /// replayed the cuts so the hole stays through. Named with the verb
+    /// (`reordered_before_cuts`, not `before_cuts`) because small models read
+    /// `before_cuts: [7]` backwards as "cuts that came before the treatment".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub before_cuts: Vec<usize>,
+    pub reordered_before_cuts: Vec<usize>,
     /// How many edges the selector actually resolved to on the shape this
     /// treatment ran against — measured, not the `.expect()` the script
     /// wrote. For an `.edges(...)` selection it is counted the way `.expect`
@@ -1534,7 +1537,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                         }
                         .to_string(),
                     ),
-                    before_cuts: before_cuts_of(node),
+                    reordered_before_cuts: before_cuts_of(node),
                     edges: edges_of(node),
                     mixed_corners: mixed_at(node),
                 },
@@ -1546,7 +1549,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                     other_mm: unequal.as_ref().and_then(|legs| legs.other),
                     angle_deg: unequal.as_ref().and_then(|legs| legs.angle),
                     continuity: None,
-                    before_cuts: before_cuts_of(node),
+                    reordered_before_cuts: before_cuts_of(node),
                     edges: edges_of(node),
                     mixed_corners: mixed_at(node),
                 },
