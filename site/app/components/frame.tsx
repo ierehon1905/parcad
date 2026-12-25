@@ -2,6 +2,7 @@ import { useState } from "react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { HUE, type Hue } from "../content";
+import { countCopy } from "../counts";
 
 export const cn = (...classes: ClassValue[]) => twMerge(clsx(classes));
 
@@ -77,6 +78,7 @@ export function Button({ variant = "outline", href, copy, icon, layout, children
         type="button"
         className={cn(className, "normal-case tracking-normal")}
         onClick={() => {
+          countCopy(copy);
           navigator.clipboard?.writeText(copy).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 1400);

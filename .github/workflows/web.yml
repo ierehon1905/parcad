@@ -115,16 +115,21 @@ jobs:
       # (relay/README.md); without it the site builds with no way to connect an agent.
       # PARCAD_ACCOUNT names the hosted ParCAD the site signs in to
       # (web/README.md, "Signing in"); without it the site offers no sign-in.
+      # VITE_PARCAD_COUNTS is where the pages post their anonymous daily totals,
+      # which the edge answers on parcad.dev (edge/README.md, "What the pages count").
       - name: Build ParCAD web
         env:
           VITE_PARCAD_RELAY: ${{ vars.PARCAD_RELAY }}
           VITE_PARCAD_ACCOUNT: ${{ vars.PARCAD_ACCOUNT }}
+          VITE_PARCAD_COUNTS: /counted
         run: |
           cd app && bun x vite build --mode web
           bun x vite build --config vite.viewer.config.ts --outDir dist-web
           du -sh dist-web
 
       - name: Build the landing page
+        env:
+          VITE_PARCAD_COUNTS: /counted
         run: cd site && bun install --frozen-lockfile && bun run build
 
       - name: Lay out parcad.dev

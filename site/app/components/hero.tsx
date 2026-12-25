@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ADD_TO_CLAUDE, CHATGPT, FILM, GH, HERO_CLIP, HOSTED, HUE, NAV, REFUSAL, SHOWCASE, WEB, asset } from "../content";
+import { countCopy } from "../counts";
 import { MediaFrame } from "./clip";
 import { Code } from "./code";
 import { Button, Rail, SectionHead, Square, cn } from "./frame";
@@ -91,12 +92,13 @@ function CopyAddress() {
       <button
         type="button"
         className="font-mono text-[12.5px] text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
-        onClick={() =>
+        onClick={() => {
+          countCopy(HOSTED);
           navigator.clipboard?.writeText(HOSTED).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 1400);
-          })
-        }
+          });
+        }}
       >
         {copied ? "copied" : HOSTED.replace("https://", "")}
       </button>

@@ -48,6 +48,12 @@ const arriving = document.getElementById("arriving")!;
 const viewport = new Viewport(document.getElementById("viewport")!, {}, true);
 // Handle for poking at the scene from the console, as the window has.
 (window as unknown as Record<string, unknown>).__viewport = viewport;
+/** Whether a hand has turned the part since it was drawn: one part looked at is one count, however long the look. */
+let turned = false;
+viewport.onTurned(() => {
+  if (!turned) count("turned");
+  turned = true;
+});
 /** What `view_part` builds from: the project opened, or a script when the reply carried one. */
 type Source = { project: string } | { script: string };
 /** The part as open_project's `_meta` and `view_part` both carry it, or why it did not build. */
@@ -96,13 +102,15 @@ function progress(message: string) {
   say("");
 }
 
-function fail(message: string) {
+/** Say why there is no part to see. `again` is a redraw of one already drawn, which is no view that failed to open. */
+function fail(message: string, again = false) {
   pictured(undefined);
   loading.hidden = false;
   spinner.hidden = true;
   loadingText.textContent = message;
   loadingText.dataset.bad = "true";
   say(message, true);
+  if (!again) count("not_drawn");
   tell(`did not draw ${partName()}: ${message}`);
 }
 
@@ -190,11 +198,11 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
     return "lost";
   }
   if (reply.error !== undefined) {
-    fail(reply.error);
+    fail(reply.error, again);
     return "refused";
   }
   if (reply.format !== MESH_FORMAT || !reply.header || !reply.mesh) {
-    fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`);
+    fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`, again);
     return "refused";
   }
   if (!again) {
@@ -230,6 +238,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   showPart(shownBodies, motions, snapshot.print_layout, bounds, again);
   markOn(openedName(), header.faces, Math.hypot(...snapshot.bounds_max.map((hi, i) => hi - snapshot.bounds_min[i]!)));
   count(again ? "redrawn_live" : "drawn");
+  if (!again) turned = false;
   if (!again && document.body.dataset.fill === "true") count("drawn_beside");
   const size = snapshot.bounds_max.map((hi, i) => (hi - snapshot.bounds_min[i]).toFixed(1)).join(" × ");
   const measured = !header.measuring?.some((pending) => pending.field === "volume_mm3");
@@ -341,7 +350,7 @@ async function watch(project: string, version: string) {
     if (reply.changed) {
       const source = { project };
       const outcome = await show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, true).catch((e: unknown) => {
-        fail(e instanceof Error ? e.message : String(e));
+        fail(e instanceof Error ? e.message : String(e), true);
         return "refused" as const;
       });
       // Drawn, the part is watched by a wait of its own. A save that does not build is waited past: the next one may.

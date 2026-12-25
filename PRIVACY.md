@@ -15,8 +15,13 @@ Your parts are files in `~/Library/Application Support/parcad` (or
 sees that request the way it sees any download. `parcad` from Homebrew makes no
 network requests of its own.
 
-**ParCAD web.** Cloudflare serves the page at `parcad.dev/app/`, and everything
-runs in your tab. Your parts stay in your browser's storage.
+**ParCAD web and parcad.dev.** Cloudflare serves the pages, and signed out,
+everything at `parcad.dev/app/` runs in your tab: your parts stay in your
+browser's storage. The pages add to anonymous daily totals, such as pages opened,
+parts built and files exported. No cookie, no visitor id, nothing about you or
+your parts, and a browser that sends Do Not Track or Global Privacy Control is
+not counted. The [notice](https://mcp.parcad.dev/privacy) says it in full, and
+[`edge/src/counted.ts`](edge/src/counted.ts) is every name there is.
 
 **Connect your AI.** When you connect an AI client to ParCAD web, its messages
 go through a relay on Cloudflare Workers (`parcad-relay.ierehon1905.workers.dev`).
