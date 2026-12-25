@@ -287,9 +287,9 @@ async function measureRest(result: Evaluated, graph: dsl.Doc, notes: BuiltGraph[
 export function geometryOf(result: Evaluated): Geometry {
   const faces = result.faces;
   return {
-    positions: new Float32Array(result.positions),
-    normals: new Float32Array(result.normals),
-    indices: new Uint32Array(result.indices),
+    positions: result.positions instanceof Float32Array ? result.positions : new Float32Array(result.positions),
+    normals: result.normals instanceof Float32Array ? result.normals : new Float32Array(result.normals),
+    indices: result.indices instanceof Uint32Array ? result.indices : new Uint32Array(result.indices),
     edges: result.edges,
     faceRuns: result.face_runs,
     faceMaterials: faces?.map((face) => face.material),

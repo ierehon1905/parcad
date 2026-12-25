@@ -25,6 +25,7 @@ import { listen } from "@tauri-apps/api/event";
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
 import type { Said } from "./assistant-log";
 import type { FontTable } from "./dsl";
+import { asArrays, evaluatedFrom, evaluatedIn } from "./meshed";
 import type { Eye } from "./viewport-helpers";
 import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
@@ -75,9 +76,9 @@ const NOT_ANSWERING =
   "It hosts this page and its geometry kernel; start it with:\n" +
   "  cd app && bun run tauri dev";
 
-const sending = (method: string, body: unknown): RequestInit => ({
+const sending = (method: string, body: unknown, accept?: string): RequestInit => ({
   method,
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...(accept && { accept }) },
   body: JSON.stringify(body),
 });
 
@@ -373,9 +374,9 @@ export async function saveProjectPreview(name: string, preview: string, source: 
 /** A saved part built by the host, its script run in the host's sandbox rather than this page. */
 export async function buildProject<T>(name: string): Promise<T> {
   if (inTab) return (await (await page()).host.buildProject(name)) as T;
-  if (inTauri) return invoke<T>("build_project", { name });
-  const response = await request(`built/${route(name)}`, { method: "GET" }, "could not build");
-  return (await response.json()) as T;
+  if (inTauri) return evaluatedIn<T>(await invoke<ArrayBuffer>("build_project", { name }));
+  const response = await request(`built/${route(name)}`, { method: "GET", headers: { accept: asArrays } }, "could not build");
+  return evaluatedFrom<T>(response);
 }
 
 /**
@@ -816,9 +817,12 @@ export async function evaluate<T>(graph: unknown, showing?: { part?: string; sou
     if (already) return (await already) as T;
     return (await host.host.evaluate(graph, true)) as T;
   }
-  return inTauri
-    ? invoke<T>("evaluate", { graph, measureLater: true })
-    : post<T>("evaluate", { graph, measure_later: true });
+  if (inTauri) {
+    return evaluatedIn<T>(await invoke<ArrayBuffer>("evaluate", { graph, measureLater: true }));
+  }
+  const body = sending("POST", { graph, measure_later: true }, asArrays);
+  const response = await request("evaluate", body, "the host refused the request");
+  return evaluatedFrom<T>(response);
 }
 
 /** The next of what an evaluation left in `measuring`, and the snapshot as far as it goes. */

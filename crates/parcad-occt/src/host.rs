@@ -31,6 +31,12 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+mod installed;
+mod reply;
+
+pub use installed::{worker_file, WorkerFile};
+use reply::{decode_reply, describe_exit};
+
 #[derive(Debug)]
 pub enum OcctError {
     /// The kernel understood the request and refused it. Actionable.
@@ -124,6 +130,8 @@ pub struct Options {
     pub pairs: crate::protocol::Pairs,
     /// See [`Request::drawing`].
     pub drawing: bool,
+    /// See [`Request::omit_mesh`].
+    pub omit_mesh: bool,
     /// See [`Request::exactly`].
     pub exactly: Option<crate::protocol::Exactly>,
 }
@@ -139,6 +147,7 @@ impl Default for Options {
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
         }
     }
@@ -269,69 +278,6 @@ fn out_of_memory(stage: &str, said: &str) -> Option<OcctError> {
     })
 }
 
-/// Where the worker binary lives.
-///
-/// Beside the current executable in a real install; `PARCAD_OCCT_WORKER`
-/// overrides for tests and unusual layouts.
-///
-/// Two names are tried, and the second one is the whole reason this function is
-/// longer than a line. A Tauri `externalBin` is declared under a plain name and
-/// the file on disk must carry the target triple —
-/// `parcad-occt-worker-aarch64-apple-darwin` — so it is not obvious which name
-/// ends up installed. Measured, Tauri 2.11 on macOS strips the suffix again and
-/// writes `Contents/MacOS/parcad-occt-worker`, which is why the bare name is
-/// first and why a bundle built today never reaches the second candidate. That
-/// is bundler behaviour, not a contract: it differs by target and has changed
-/// between versions, and getting it wrong ships an app with no kernel at all.
-///
-/// Resolution learns both names rather than the build installing both, because
-/// the second copy would be 26 MB of geometry kernel whose only job is to be
-/// found — a thing that can go missing, go stale, or double the bundle. `TRIPLE`
-/// comes from `build.rs`, so the suffix looked for is the one this binary was
-/// actually built for rather than a string assembled at runtime.
-fn worker_path() -> Result<PathBuf, OcctError> {
-    const TRIPLE: &str = env!("PARCAD_TARGET_TRIPLE");
-
-    if let Ok(p) = std::env::var("PARCAD_OCCT_WORKER") {
-        return Ok(PathBuf::from(p));
-    }
-    let exe = std::env::current_exe()
-        .map_err(|e| OcctError::Host(format!("cannot locate the running executable: {e}")))?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| OcctError::Host("the running executable has no directory".into()))?;
-
-    let exe_suffix = std::env::consts::EXE_SUFFIX;
-    let names = [format!("{WORKER}{exe_suffix}"), format!("{WORKER}-{TRIPLE}{exe_suffix}")];
-    if let Some(found) = names.iter().map(|n| dir.join(n)).find(|p| p.exists()) {
-        return Ok(found);
-    }
-
-    // Which fix to name depends on where the application is running from: a
-    // developer needs the worker built, a packaged app needs it bundled, and
-    // the two are different commands. `Contents/MacOS` is the only reliable
-    // signal on macOS — the bundle is the directory layout, not a flag.
-    let bundled = dir.ends_with("Contents/MacOS");
-    Err(OcctError::Host(if bundled {
-        format!(
-            "this build of parcad shipped without its geometry kernel: no {WORKER} \
-             beside {}. The bundle should carry one as a Tauri sidecar — rebuild it \
-             with `tools/build-worker.sh --release && (cd app && bun run tauri build)`, which \
-             stages the worker into app/src-tauri/binaries/ for the `externalBin` \
-             entry in tauri.conf.json. To run this copy meanwhile, point \
-             PARCAD_OCCT_WORKER at a worker binary.",
-            exe.display()
-        )
-    } else {
-        format!(
-            "cannot find {WORKER} next to {}; \
-             build it with `tools/build-worker.sh` \
-             and point PARCAD_OCCT_WORKER at it if it lands elsewhere",
-            exe.display()
-        )
-    }))
-}
-
 /// Evaluate a document through the B-rep kernel.
 pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
     match run_worker(
@@ -348,6 +294,7 @@ pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
             uncached: opts.uncached,
             pairs: opts.pairs,
             drawing: opts.drawing,
+            omit_mesh: opts.omit_mesh,
             exactly: opts.exactly.clone(),
             fit_pairs: None,
         },
@@ -382,6 +329,7 @@ pub fn probe_step(path: &std::path::Path, opts: &Options) -> Result<crate::proto
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
         },
@@ -417,6 +365,7 @@ pub fn check_fit(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
         },
@@ -452,6 +401,7 @@ pub fn perceive(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
         },
@@ -493,6 +443,7 @@ pub fn fit_pairs(
             uncached: opts.uncached,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: Some(crate::protocol::FitPairs {
                 within_ms: within.map(|d| d.as_millis() as u64),
@@ -530,6 +481,7 @@ pub fn inspect_edge_target(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
         },
@@ -593,7 +545,7 @@ fn run_process(_request: Request, _opts: &Options) -> Result<Response, OcctError
 /// unchanged, only crossed less often.
 #[cfg(not(target_os = "emscripten"))]
 fn run_process(request: Request, opts: &Options) -> Result<Response, OcctError> {
-    let path = worker_path()?;
+    let file = worker_file()?;
     let reply_path = std::env::temp_dir().join(format!(
         "parcad-occt-{}-{}.json",
         std::process::id(),
@@ -610,11 +562,11 @@ fn run_process(request: Request, opts: &Options) -> Result<Response, OcctError> 
     // A pooled worker can have died since it was last used, and its stdin is
     // the first thing to notice. One fresh start covers that; a fresh worker
     // that will not take a request is the host's problem to report.
-    let pooled = Worker::take(&path, builds).and_then(|mut worker| worker.send(&frame).is_ok().then_some(worker));
+    let pooled = Worker::take(&file, builds).and_then(|mut worker| worker.send(&frame).is_ok().then_some(worker));
     let mut worker = match pooled {
         Some(worker) => worker,
         None => {
-            let mut worker = Worker::spawn(&path)?;
+            let mut worker = Worker::spawn(&file)?;
             worker
                 .send(&frame)
                 .map_err(|e| OcctError::Host(format!("cannot send work to the kernel: {e}")))?;
@@ -632,12 +584,7 @@ fn run_process(request: Request, opts: &Options) -> Result<Response, OcctError> 
         Err(e) => return Err(e),
     };
     let _ = std::fs::remove_file(&reply_path);
-    serde_json::from_slice::<Response>(&raw).map_err(|e| {
-        OcctError::Host(format!(
-            "the kernel wrote {} bytes this host could not read ({e})",
-            raw.len()
-        ))
-    })
+    decode_reply(&raw)
 }
 
 static REPLY_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -696,7 +643,7 @@ enum Event {
 /// A serving worker process: its stdin, the reader of its stderr, the last
 /// breadcrumb it printed and the memory it last reported holding.
 struct Worker {
-    path: PathBuf,
+    file: WorkerFile,
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     events: mpsc::Receiver<Event>,
@@ -710,8 +657,8 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(path: &std::path::Path) -> Result<Worker, OcctError> {
-        let mut command = Command::new(path);
+    fn spawn(file: &WorkerFile) -> Result<Worker, OcctError> {
+        let mut command = Command::new(&file.path);
         command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
         confine(&mut command);
         let mut child = command
@@ -773,7 +720,7 @@ impl Worker {
         });
 
         Ok(Worker {
-            path: path.to_path_buf(),
+            file: file.clone(),
             child,
             stdin,
             events: receiver,
@@ -789,11 +736,13 @@ impl Worker {
     /// the one whose cache holds `builds`, or else the one used last. A part's
     /// later requests — its body pairs, its sweeps — then find it built,
     /// where the oldest idle worker took every other one and built it again.
-    fn take(path: &std::path::Path, builds: Option<u64>) -> Option<Worker> {
+    fn take(file: &WorkerFile, builds: Option<u64>) -> Option<Worker> {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+        // A worker replaced since these started: what they build is the old kernel's.
+        idle.retain(|w| w.file.path != file.path || w.file == *file);
         let aside = ASIDE.get();
         loop {
-            let ours = |w: &Worker| w.path == path && w.aside == aside;
+            let ours = |w: &Worker| w.file == *file && w.aside == aside;
             let i = idle
                 .iter()
                 .rposition(|w| ours(w) && builds.is_some() && w.holds == builds)
@@ -896,59 +845,6 @@ impl Drop for Worker {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-/// Turn an exit status into something worth reading.
-fn describe_exit(status: &std::process::ExitStatus, noise: &[String]) -> String {
-    let mut detail = match status.code() {
-        Some(c) => windows_crash_text(c).unwrap_or_else(|| format!("exit code {c}")),
-        None => signal_text(status),
-    };
-
-    // OCCT names its own exception types on the way down; that line is worth
-    // far more than the exit status.
-    if let Some(line) = noise
-        .iter()
-        .rev()
-        .find(|l| l.contains("Standard_") || l.contains("terminating") || l.contains("abort"))
-    {
-        detail.push_str(&format!(", {}", line.trim()));
-    }
-    detail
-}
-
-#[cfg(unix)]
-fn signal_text(status: &std::process::ExitStatus) -> String {
-    use std::os::unix::process::ExitStatusExt;
-    match status.signal() {
-        Some(6) => "killed by SIGABRT, which is how an uncaught C++ exception ends".into(),
-        Some(11) => "killed by SIGSEGV".into(),
-        Some(s) => format!("killed by signal {s}"),
-        None => "stopped for an unknown reason".into(),
-    }
-}
-
-#[cfg(not(unix))]
-fn signal_text(_status: &std::process::ExitStatus) -> String {
-    "stopped for an unknown reason".into()
-}
-
-/// Windows has no signals: a process that faults exits with the NTSTATUS of the
-/// fault as its code, which as a decimal integer names nothing.
-fn windows_crash_text(code: i32) -> Option<String> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let what = match code as u32 {
-        0xC000_0005 => "an access violation, the Windows SIGSEGV",
-        0xC000_00FD => "a stack overflow",
-        0xC000_0409 => "a fast-fail abort, which is how an uncaught C++ exception ends",
-        0xC000_001D => "an illegal instruction",
-        // abort() under the MSVC runtime.
-        3 => "abort(), which is how an uncaught C++ exception ends",
-        _ => return None,
-    };
-    Some(format!("killed by {what} (exit code {:#010X})", code as u32))
 }
 
 #[cfg(all(test, unix))]
@@ -1222,18 +1118,18 @@ mod tests {
     #[test]
     fn a_worker_aside_is_taken_only_by_work_aside() {
         let _env = WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let path = std::path::Path::new("/bin/cat");
-        IDLE.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.path != path);
+        let cat = WorkerFile::at("/bin/cat".into());
+        IDLE.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.file != cat);
         on_a_worker_aside(|| {
-            Worker::spawn(path).unwrap().release();
-            Worker::spawn(path).unwrap().release();
+            Worker::spawn(&cat).unwrap().release();
+            Worker::spawn(&cat).unwrap().release();
         });
-        assert!(Worker::take(path, None).is_none(), "ordinary work starts its own");
-        Worker::spawn(path).unwrap().release();
-        Worker::spawn(path).unwrap().release();
-        let aside = on_a_worker_aside(|| (Worker::take(path, None).is_some(), Worker::take(path, None).is_some()));
+        assert!(Worker::take(&cat, None).is_none(), "ordinary work starts its own");
+        Worker::spawn(&cat).unwrap().release();
+        Worker::spawn(&cat).unwrap().release();
+        let aside = on_a_worker_aside(|| (Worker::take(&cat, None).is_some(), Worker::take(&cat, None).is_some()));
         assert_eq!(aside, (true, false), "one is kept for it");
-        assert!(Worker::take(path, None).is_some() && Worker::take(path, None).is_some(), "and the two others stayed");
+        assert!(Worker::take(&cat, None).is_some() && Worker::take(&cat, None).is_some(), "and the two others stayed");
     }
 
     /// A pooled worker that died while idle is replaced without the caller
@@ -1279,6 +1175,74 @@ mod tests {
                 assert!(detail.contains("SIGSEGV"), "detail was: {detail}");
             }
             other => panic!("expected Crashed, got: {other}"),
+        }
+    }
+
+    /// The caller's next build belongs to the kernel on disk, not to a process of the one it replaced.
+    #[test]
+    fn a_worker_whose_file_was_replaced_is_not_used_again() {
+        let path = std::env::temp_dir().join(format!("parcad-replaced-worker-{}", std::process::id()));
+        std::fs::copy("/bin/cat", &path).unwrap();
+        let before = WorkerFile::at(path.clone());
+        Worker::spawn(&before).unwrap().release();
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"\n").unwrap();
+        let after = WorkerFile::at(path.clone());
+        assert_ne!(before, after);
+        assert!(Worker::take(&after, None).is_none());
+        assert!(Worker::take(&before, None).is_none(), "and it was stopped rather than kept for nobody");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn decode_reply_reads_binary_packets_and_json_fallback() {
+        // 1. Plain JSON fallback (what test shims emit)
+        let json = br#"{"status":"error","stage":"shim","message":"hello from json"}"#;
+        match decode_reply(json).unwrap() {
+            Response::Error { stage, message } => {
+                assert_eq!((stage.as_str(), message.as_str()), ("shim", "hello from json"));
+            }
+            other => panic!("expected Error, got {other:?}"),
+        }
+
+        // 2. Binary packet with mesh arrays round-trips exactly
+        let success: Success = serde_json::from_value(serde_json::json!({
+            "positions": [0.0, 1.5, -2.25, 3.0, 4.0, 5.0],
+            "normals": [0.0, 0.0, 1.0, 0.0, 1.0, 0.0],
+            "indices": [0, 1, 1],
+            "deflection_mm": 0.01,
+            "edges": [],
+            "topology": { "faces": 1, "edges": 3 },
+            "timings": { "build_ms": 1, "mesh_ms": 1, "export_ms": 0 },
+            "step_path": null,
+            "stl_path": null
+        }))
+        .unwrap();
+        let expected = (success.positions.clone(), success.normals.clone(), success.indices.clone());
+        let packed = crate::packet::pack_response(Response::Ok(Box::new(success)), &[]).unwrap();
+        match decode_reply(&packed).unwrap() {
+            Response::Ok(back) => assert_eq!((back.positions, back.normals, back.indices), expected),
+            other => panic!("expected Ok, got {other:?}"),
+        }
+
+        // 3. Binary packet whose LE json_len happens to start with 0x7b ('{', i.e. 123 % 256)
+        let mut pad = 0usize;
+        let tricky = loop {
+            let msg = "x".repeat(pad);
+            let resp = Response::Error { stage: "s".into(), message: msg };
+            let bytes = crate::packet::pack_response(resp, &[]).unwrap();
+            if bytes.first() == Some(&b'{') {
+                break bytes;
+            }
+            pad += 1;
+            assert!(pad < 300, "should hit 0x7b within 256 lengths");
+        };
+        assert_eq!(tricky.first(), Some(&b'{'));
+        match decode_reply(&tricky).unwrap() {
+            Response::Error { stage, message } => {
+                assert_eq!(stage, "s");
+                assert_eq!(message.len(), pad);
+            }
+            other => panic!("expected Error, got {other:?}"),
         }
     }
 }

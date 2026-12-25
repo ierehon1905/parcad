@@ -21,100 +21,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// The part's edges as polylines to draw: [`backend::logical_edges`], the
-/// same edges selection counts. A seam, a split between faces of one surface
-/// and a sphere's degenerate pole are bookkeeping, not features of the part —
-/// drawing a seam puts a crack down every bore — and a curve only such a line
-/// cut is drawn whole. An edge no face borders belongs to no surface drawn
-/// here; one face makes it a free edge.
-///
-/// Each line runs through the nodes the shape's mesh put on its edge, so it
-/// lies on the triangles beside it; where no face's mesh carries the edge it
-/// is the exact curve's samples. Keys, length and centre come from those
-/// samples either way, and each edge is returned with its key, which
-/// numbers it, and the keys of the kernel edges it is drawn from, which
-/// say whose treatment made it. See docs/GOTCHAS.md, "An edge drawn from
-/// its own samples dashes on a curved face".
-fn edge_curves(shape: &opencascade::primitives::Shape, logical: &[backend::LogicalEdge]) -> anyhow::Result<Vec<(KeyedEdge, Vec<EdgeKey>)>> {
-    use std::collections::{HashMap, HashSet};
-
-    let samples = |edge: &opencascade::primitives::Edge| -> Vec<[f32; 3]> {
-        edge.approximation_segments().map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect()
-    };
-    let mut faces_bordering: HashMap<Vec<[i64; 3]>, usize> = HashMap::new();
-    let mut meshed: HashMap<Vec<[i64; 3]>, Vec<glam::DVec3>> = HashMap::new();
-    for face in shape.faces() {
-        let mut seen_here = HashSet::new();
-        for edge in face.edges() {
-            let key = edge_key(&samples(&edge));
-            if !meshed.contains_key(&key) {
-                if let Some(nodes) = edge.polygon_on(&face).map_err(|e| anyhow::anyhow!(e))? {
-                    meshed.insert(key.clone(), nodes);
-                }
-            }
-            if seen_here.insert(key.clone()) {
-                *faces_bordering.entry(key).or_default() += 1;
-            }
-        }
-    }
-
-    let mut edges = Vec::new();
-    for logical in logical {
-        let runs: Vec<Vec<[f32; 3]>> = logical.pieces.iter().map(samples).collect();
-        let keys: Vec<Vec<[i64; 3]>> = runs.iter().map(|run| edge_key(run)).collect();
-        let faces: Vec<usize> = keys.iter().map(|key| faces_bordering.get(key).copied().unwrap_or(0)).collect();
-        if faces.contains(&0) {
-            continue;
-        }
-        let exact: Vec<[f32; 3]> = match &logical.points {
-            Some(joined) => joined.iter().map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect(),
-            None => runs.into_iter().next().unwrap_or_default(),
-        };
-        let drawn = keys
-            .iter()
-            .map(|key| meshed.get(key).cloned())
-            .collect::<Option<Vec<_>>>()
-            .and_then(backend::joined_end_to_end)
-            .filter(|nodes| nodes.len() >= 2);
-        let order = edge_key(&exact);
-        let Some(mut curve) = edge_curve(exact) else {
-            continue;
-        };
-        if curve.length_mm <= 1e-6 {
-            continue;
-        }
-        if let Some(nodes) = drawn {
-            curve.points = nodes.iter().map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect();
-        }
-        curve.free = faces.iter().all(|&count| count == 1);
-        curve.tangent = logical.tangent;
-        edges.push(((order, curve), keys));
-    }
-    Ok(edges)
-}
-
-/// A curve as [`edge_key`] writes it.
-type EdgeKey = Vec<[i64; 3]>;
-
-/// An edge and the [`edge_key`] of its exact curve's samples.
-type KeyedEdge = (EdgeKey, EdgeCurve);
-
-/// Same stable key used to deduplicate an edge, independent of its curve
-/// direction. The visible ID is intentionally stable within one result only.
-fn edge_key(points: &[[f32; 3]]) -> Vec<[i64; 3]> {
-    let forward: Vec<[i64; 3]> = points
-        .iter()
-        .map(|p| {
-            [
-                (p[0] as f64 * 1000.0).round() as i64,
-                (p[1] as f64 * 1000.0).round() as i64,
-                (p[2] as f64 * 1000.0).round() as i64,
-            ]
-        })
-        .collect();
-    let backward: Vec<[i64; 3]> = forward.iter().rev().copied().collect();
-    forward.min(backward)
-}
+mod edges;
+use edges::{edge_curves, EdgeKey, KeyedEdge};
 
 /// Read a foreign STEP export and reply with its measured geometry.
 ///
@@ -450,7 +358,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                     }
                     unmirrored.extend(pairs);
                 }
-                whole.append(body.name, reference, measured)
+                whole.append(body.name, reference, measured, request.omit_mesh)
             }
             Err(refusal) => return named_by_node(refusal, &doc, body, fineness, cache),
         }
@@ -554,6 +462,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         mut edges,
         topology,
         numbered_faces: _,
+        numbered_triangles: _,
         bodies,
         kinds,
         surfaces,
@@ -1379,6 +1288,10 @@ struct Assembled {
     /// description does not parse (`perceive::describe_faces`) and would let
     /// that body's faces collide with the next.
     numbered_faces: usize,
+    /// Triangles counted across every body so far, even when `omit_mesh` leaves
+    /// `indices` empty, so each `BodySpan`'s `triangle_start` matches the mesh
+    /// the host already holds.
+    numbered_triangles: usize,
     bodies: Vec<BodySpan>,
     /// The part's own bodies' kinds, which decide the part's.
     kinds: Vec<BodyKind>,
@@ -1390,7 +1303,7 @@ struct Assembled {
 }
 
 impl Assembled {
-    fn append(&mut self, body: Option<&str>, reference: bool, measured: Measured) {
+    fn append(&mut self, body: Option<&str>, reference: bool, measured: Measured, omit_mesh: bool) {
         let Measured {
             mesh,
             deflection_mm,
@@ -1410,27 +1323,34 @@ impl Assembled {
         }
         self.surfaces.extend(surface);
         self.deflection_mm = self.deflection_mm.max(deflection_mm);
-        let vertex_offset = (self.positions.len() / 3) as u32;
         let face_offset = self.numbered_faces as u32;
-        let triangle_offset = (self.indices.len() / 3) as u32;
+        let triangle_offset = self.numbered_triangles as u32;
+        let triangle_count = mesh.indices.len() / 3;
 
-        self.positions.extend(
-            mesh.vertices
-                .iter()
-                .flat_map(|v| [v.x as f32, v.y as f32, v.z as f32]),
-        );
-        self.normals.extend(
-            mesh.normals
-                .iter()
-                .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32]),
-        );
-        self.indices
-            .extend(mesh.indices.iter().map(|i| *i as u32 + vertex_offset));
-        self.face_runs.extend(mesh.faces.iter().map(|run| FaceRun {
-            face: run.face as u32 + face_offset,
-            start: run.start as u32 + triangle_offset,
-            count: run.count as u32,
-        }));
+        if !omit_mesh {
+            let vertex_offset = (self.positions.len() / 3) as u32;
+            self.positions.extend(
+                mesh.vertices
+                    .iter()
+                    .flat_map(|v| [v.x as f32, v.y as f32, v.z as f32]),
+            );
+            self.normals.extend(
+                mesh.normals
+                    .iter()
+                    .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32]),
+            );
+            self.indices
+                .extend(mesh.indices.iter().map(|i| *i as u32 + vertex_offset));
+            self.face_runs.extend(mesh.faces.iter().map(|run| FaceRun {
+                face: run.face as u32 + face_offset,
+                start: run.start as u32 + triangle_offset,
+                count: run.count as u32,
+            }));
+            for (_, edge) in &mut edges {
+                edge.body = body.map(str::to_owned);
+            }
+            self.edges.extend(edges);
+        }
         for face in &mut faces {
             for adjacent in &mut face.adjacent {
                 *adjacent += face_offset;
@@ -1438,10 +1358,6 @@ impl Assembled {
             face.body = body.map(str::to_owned);
         }
         self.faces.extend(faces);
-        for (_, edge) in &mut edges {
-            edge.body = body.map(str::to_owned);
-        }
-        self.edges.extend(edges);
         if let Some(name) = body {
             self.bodies.push(BodySpan {
                 name: name.to_owned(),
@@ -1450,10 +1366,11 @@ impl Assembled {
                 faces: topology.faces,
                 edges: topology.edges,
                 triangle_start: triangle_offset as usize,
-                triangle_count: mesh.indices.len() / 3,
+                triangle_count,
                 mass,
             });
         }
+        self.numbered_triangles += triangle_count;
         self.numbered_faces += topology.faces;
         if !reference {
             self.topology.faces += topology.faces;
@@ -2185,7 +2102,7 @@ mod tests {
         let bodies = [("base", false, 8), ("object", true, 6), ("object2", true, 6), ("lid", false, 7)];
         let mut whole = Assembled::default();
         for (name, reference, count) in bodies {
-            whole.append(Some(name), reference, measured(count));
+            whole.append(Some(name), reference, measured(count), false);
         }
         assert_eq!(whole.topology.faces, 15, "the part's own faces leave references out");
         assert_eq!(whole.faces.len(), 27, "every body's faces are described");
@@ -2507,6 +2424,7 @@ mod tests {
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
         }
@@ -2780,5 +2698,51 @@ mod tests {
         let fit = the_pair(&doc)["press_fit"].clone();
         assert!(near(&fit["bore_radius_mm"], 2.4) && near(&fit["pin_radius_mm"], 2.5), "{fit}");
         assert_eq!((&fit["seats"], &fit["from_mm"]), (&serde_json::json!(2), &serde_json::json!([-10.0, 0.0, -3.0])), "{fit}");
+    }
+
+    #[test]
+    fn omit_mesh_returns_finished_metadata_without_resending_mesh_buffers() {
+        let doc: Doc = serde_json::from_value(serde_json::json!({
+            "units": "mm",
+            "root": 2,
+            "nodes": [
+                { "op": "cuboid", "size": { "x": 10, "y": 10, "z": 5 }, "tag": "base" },
+                { "op": "cylinder", "r": 2, "h": 8, "tag": "pin" },
+                { "op": "bodies", "bodies": [
+                    { "name": "base", "child": 0 },
+                    { "name": "pin", "child": 1 }
+                ] }
+            ]
+        }))
+        .unwrap();
+        let mut cache = BuildCache::default();
+        let full = match run(request(&doc, None), &mut cache) {
+            Response::Ok(s) => *s,
+            other => panic!("expected Ok, got {other:?}"),
+        };
+        let omitted = match run(Request { omit_mesh: true, ..request(&doc, None) }, &mut cache) {
+            Response::Ok(s) => *s,
+            other => panic!("expected Ok, got {other:?}"),
+        };
+        assert!(!full.positions.is_empty() && !full.indices.is_empty() && !full.edges.is_empty());
+        assert!(omitted.positions.is_empty());
+        assert!(omitted.normals.is_empty());
+        assert!(omitted.indices.is_empty());
+        assert!(omitted.face_runs.is_empty());
+        assert!(omitted.edges.is_empty());
+        assert_eq!(omitted.topology.faces, full.topology.faces);
+        assert_eq!(omitted.topology.edges, full.topology.edges);
+        assert_eq!(omitted.mass, full.mass);
+        assert_eq!(omitted.faces.len(), full.faces.len());
+        assert_eq!(omitted.bodies.len(), full.bodies.len());
+        for (a, b) in omitted.bodies.iter().zip(&full.bodies) {
+            assert_eq!(
+                (&a.name, a.triangle_start, a.triangle_count, a.mass),
+                (&b.name, b.triangle_start, b.triangle_count, b.mass)
+            );
+        }
+        assert_eq!(omitted.overhang, full.overhang);
+        assert_eq!(omitted.between.len(), full.between.len());
+        assert_eq!(omitted.tag_extents.len(), full.tag_extents.len());
     }
 }

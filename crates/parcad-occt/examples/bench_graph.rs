@@ -56,6 +56,7 @@ fn main() {
         uncached: false,
         pairs: Pairs::Every,
         drawing,
+        omit_mesh: false,
         exactly: None,
         fit_pairs: None,
     };

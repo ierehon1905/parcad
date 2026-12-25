@@ -67,6 +67,11 @@ pub struct Request {
     /// them again. The reply says so in [`Success::drawing`].
     #[serde(default, skip_serializing_if = "is_false")]
     pub drawing: bool,
+    /// Leave `positions`, `normals`, `indices`, `face_runs` and `edges` empty
+    /// in the reply: the host already holds the mesh from an earlier drawing
+    /// build and only wants the finished measurements.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub omit_mesh: bool,
     /// If present, build the part and measure its body pairs instead of
     /// replying with its mesh, for as long as this allows: the second half of
     /// an evaluate that held its pairs back ([`Pairs::Held`]).
@@ -1417,6 +1422,92 @@ pub struct Success {
     pub timings: Timings,
     pub step_path: Option<PathBuf>,
     pub stl_path: Option<PathBuf>,
+}
+
+impl Success {
+    /// Clone all metadata fields of this reply while leaving the dense mesh
+    /// arrays (`positions`, `normals`, `indices`) empty, so callers that pack
+    /// those arrays out-of-band avoid copying megabytes of floats.
+    pub fn without_mesh_arrays(&self) -> Self {
+        let Self {
+            positions: _,
+            normals: _,
+            indices: _,
+            face_runs,
+            faces,
+            deflection_mm,
+            deviation_mm,
+            loft_wall_mm,
+            facet_sag_mm,
+            thickened_mm,
+            offset_mm,
+            patch_gap_mm,
+            curvature_jump_per_mm,
+            kind,
+            surfaces,
+            edges,
+            topology,
+            bodies,
+            between,
+            pairs_left,
+            drawing,
+            tag_extents,
+            unlocated_tags,
+            collisions,
+            overhang,
+            treatment_edges,
+            uneven_finish,
+            unmirrored,
+            joints,
+            dropped_in,
+            anchors,
+            anchors_unmeasured,
+            edge_finish,
+            mass,
+            timings,
+            step_path,
+            stl_path,
+        } = self;
+        Self {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            indices: Vec::new(),
+            face_runs: face_runs.clone(),
+            faces: faces.clone(),
+            deflection_mm: *deflection_mm,
+            deviation_mm: *deviation_mm,
+            loft_wall_mm: *loft_wall_mm,
+            facet_sag_mm: *facet_sag_mm,
+            thickened_mm: *thickened_mm,
+            offset_mm: *offset_mm,
+            patch_gap_mm: *patch_gap_mm,
+            curvature_jump_per_mm: *curvature_jump_per_mm,
+            kind: *kind,
+            surfaces: surfaces.clone(),
+            edges: edges.clone(),
+            topology: topology.clone(),
+            bodies: bodies.clone(),
+            between: between.clone(),
+            pairs_left: *pairs_left,
+            drawing: *drawing,
+            tag_extents: tag_extents.clone(),
+            unlocated_tags: unlocated_tags.clone(),
+            collisions: collisions.clone(),
+            overhang: overhang.clone(),
+            treatment_edges: treatment_edges.clone(),
+            uneven_finish: uneven_finish.clone(),
+            unmirrored: unmirrored.clone(),
+            joints: joints.clone(),
+            dropped_in: dropped_in.clone(),
+            anchors: anchors.clone(),
+            anchors_unmeasured: *anchors_unmeasured,
+            edge_finish: edge_finish.clone(),
+            mass: *mass,
+            timings: timings.clone(),
+            step_path: step_path.clone(),
+            stl_path: stl_path.clone(),
+        }
+    }
 }
 
 /// One named body's share of a [`Success`]: its own face and edge counts,

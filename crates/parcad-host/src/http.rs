@@ -578,6 +578,9 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
     Sse::new(events).keep_alive(KeepAlive::default())
 }
 
+mod evaluated;
+use evaluated::{build_project, evaluate};
+
 /// Geometry work is blocking and slow — the OCCT path is a whole subprocess.
 ///
 /// Running it on the async runtime's threads would let one fillet stall every
@@ -596,19 +599,6 @@ where
     }
 }
 
-async fn evaluate(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
-    let doc = service::parse_graph(request.graph).map_err(Failed)?;
-    let evaluated = blocking(move || {
-        if request.measure_later {
-            service::evaluate_first(&doc, None)
-        } else {
-            service::evaluate(&doc, None)
-        }
-    })
-    .await?;
-    Ok(Json(evaluated).into_response())
-}
-
 async fn measure(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let measured = blocking(move || service::measure_next(&doc)).await?;
@@ -624,11 +614,6 @@ async fn measure_aside(Json(request): Json<EvaluateRequest>) -> Result<Response,
 async fn beside_each_other(Json(variants): Json<Vec<crate::variants::InWindow>>) -> Result<Response, Failed> {
     let found = blocking(move || crate::variants::beside_each_other(variants)).await?;
     Ok(Json(found).into_response())
-}
-
-async fn build_project(Path(name): Path<String>) -> Result<Response, Failed> {
-    let evaluated = blocking(move || routes::build_project(&name)).await?;
-    Ok(Json(evaluated).into_response())
 }
 
 async fn read_font(Path(name): Path<String>, Json(request): Json<routes::FontRequest>) -> Result<Response, Failed> {

@@ -211,6 +211,7 @@ mod tests {
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
         }

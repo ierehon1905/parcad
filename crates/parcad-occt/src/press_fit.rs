@@ -5,9 +5,10 @@
 //! searched. Geometry only: what the stretch means is the reader's to say.
 //! docs/NEXT.md, "A press fit that cracks its hole".
 
-use crate::protocol::{CurveProbe, PressFit, StepProbe, SurfaceProbe};
+use crate::protocol::PressFit;
 use glam::DVec3;
 use opencascade::adhoc::AdHocShape;
+use opencascade::inspect::{CurveType, SurfaceType};
 use opencascade::primitives::{Edge, PointState, Shape};
 
 /// How far apart two axes may lie, mm, and be one axis.
@@ -114,42 +115,55 @@ pub fn seat(first: &Shape, second: &Shape, common: &Shape) -> Option<Seat> {
     Some(most)
 }
 
-/// The cylinders of `shape` by axis line and radius; `None` when the kernel's description does not parse.
+/// The cylinders of `shape` by axis line and radius, read straight off each
+/// solid's cylindrical faces without dumping the whole shape to JSON.
 fn bands(shape: &Shape) -> Option<Vec<Band>> {
-    let probe: StepProbe = serde_json::from_str(&shape.geometry_json()).ok()?;
     let mut bands: Vec<Band> = Vec::new();
-    for face in probe.solids.iter().flat_map(|solid| &solid.faces) {
-        let SurfaceProbe::Cylinder { origin, axis, radius } = &face.surface else { continue };
-        let mut axis = DVec3::from_array(*axis).normalize();
-        let widest = axis.abs().max_element();
-        if axis.to_array().into_iter().find(|c| c.abs() == widest).is_some_and(|c| c < 0.0) {
-            axis = -axis;
-        }
-        let origin = DVec3::from_array(*origin);
-        let foot = origin - axis * origin.dot(axis);
-        let along = face
-            .wires
-            .iter()
-            .flat_map(|wire| &wire.edges)
-            .flat_map(|edge| {
-                let (a, b) = edge.endpoints();
-                let between = match edge {
-                    CurveProbe::Other { samples, .. } => samples.clone(),
-                    _ => Vec::new(),
-                };
-                [a, b].into_iter().chain(between)
-            })
-            .map(|p| DVec3::from_array(p).dot(axis));
-        let (low, high) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), t| (low.min(t), high.max(t)));
-        if !low.is_finite() {
-            continue;
-        }
-        let same = |band: &&mut Band| {
-            (band.axis - axis).length() <= PARALLEL && (band.foot - foot).length() <= COAXIAL_MM && (band.radius - radius).abs() <= SAME_RADIUS_MM
-        };
-        match bands.iter_mut().find(same) {
-            Some(band) => (band.low, band.high) = (band.low.min(low), band.high.max(high)),
-            None => bands.push(Band { axis, foot, radius: *radius, low, high }),
+    for solid in shape.solids() {
+        for face in solid.faces() {
+            let Some(surface) = face.surface_info() else { continue };
+            if surface.kind != SurfaceType::Cylinder {
+                continue;
+            }
+            let (Some(origin), Some(raw_axis), Some(radius)) = (surface.origin, surface.axis, surface.radius) else {
+                continue;
+            };
+            let mut axis = raw_axis.normalize();
+            let widest = axis.abs().max_element();
+            if axis.to_array().into_iter().find(|c| c.abs() == widest).is_some_and(|c| c < 0.0) {
+                axis = -axis;
+            }
+            let foot = origin - axis * origin.dot(axis);
+            let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+            for edge in face.edges() {
+                let Some(curve) = edge.curve_info() else { continue };
+                match curve.kind {
+                    CurveType::Line | CurveType::Circle => {
+                        for p in [curve.start, curve.end] {
+                            let t = p.dot(axis);
+                            low = low.min(t);
+                            high = high.max(t);
+                        }
+                    }
+                    _ => {
+                        for p in [curve.start, curve.end].into_iter().chain(edge.approximation_segments()) {
+                            let t = p.dot(axis);
+                            low = low.min(t);
+                            high = high.max(t);
+                        }
+                    }
+                }
+            }
+            if !low.is_finite() {
+                continue;
+            }
+            let same = |band: &&mut Band| {
+                (band.axis - axis).length() <= PARALLEL && (band.foot - foot).length() <= COAXIAL_MM && (band.radius - radius).abs() <= SAME_RADIUS_MM
+            };
+            match bands.iter_mut().find(same) {
+                Some(band) => (band.low, band.high) = (band.low.min(low), band.high.max(high)),
+                None => bands.push(Band { axis, foot, radius, low, high }),
+            }
         }
     }
     Some(bands)

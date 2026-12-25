@@ -16,84 +16,114 @@ use parcad_occt::protocol::{
     HoleMeasure, MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionMeasure, MotionReading, MotionSpec,
     MotionsLeft, ThicknessResult, ThicknessSample, ThinKind,
 };
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 mod wall;
 use wall::judge_wall;
 
+type StaticStr = &'static str;
+
+fn de_check_verdict<'de, D: Deserializer<'de>>(d: D) -> Result<StaticStr, D::Error> {
+    match String::deserialize(d)?.as_str() {
+        "passed" => Ok("passed"),
+        "failed" => Ok("failed"),
+        other => Err(serde::de::Error::custom(format!("unknown check verdict {other:?}"))),
+    }
+}
+
+fn de_motion_verdict<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    match String::deserialize(d)?.as_str() {
+        "passed" => Ok("passed"),
+        "failed" => Ok("failed"),
+        "uncertified" => Ok("uncertified"),
+        other => Err(serde::de::Error::custom(format!("unknown motion verdict {other:?}"))),
+    }
+}
+
+fn de_mechanism_kind<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    match String::deserialize(d)?.as_str() {
+        "moves" => Ok("moves"),
+        "pushes" => Ok("pushes"),
+        other => Err(serde::de::Error::custom(format!("unknown mechanism kind {other:?}"))),
+    }
+}
+
 /// Every check the part carries, judged: `passed` when nothing failed —
 /// four words when there is nothing to say — or `failed` with each failure
 /// named, measured and located.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChecksReport {
     /// `passed` or `failed`.
-    pub verdict: &'static str,
+    #[serde(deserialize_with = "de_check_verdict")]
+    pub verdict: StaticStr,
     /// How many of the part's checks hold.
     pub passed: usize,
     /// The ones that do not, worst first in the script's order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<FailedCheck>,
     /// Every `turns` and `slides` check, measured, whether it held or not:
     /// the motion and the pose it came nearest at, which is what a viewer
     /// needs to show it moving.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motions: Vec<MotionReport>,
     /// Every `moves` and `pushes` check, measured over the whole drive
     /// whether it held or not: the pair and drive value it is worst at, and
     /// every moving body's pose there, which is what a viewer jumps to.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mechanism: Vec<MechanismReport>,
 }
 
 /// One mechanism check as measured along the drive. Every number is the
 /// kernel's at a pose the bodies were put in; `poses` are the transforms a
 /// viewer applies to each moving body as drawn to show that pose.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MechanismReport {
     /// The check as the script wrote it.
     pub check: String,
     /// `passed`, `failed`, or `uncertified` — the drive could not be proven
     /// within the sweep's budget, which fails the check.
-    pub verdict: &'static str,
+    #[serde(deserialize_with = "de_motion_verdict")]
+    pub verdict: StaticStr,
     /// `moves` or `pushes`.
-    pub kind: &'static str,
+    #[serde(deserialize_with = "de_mechanism_kind")]
+    pub kind: StaticStr,
     /// The pair the numbers below are about: the worst of a `moves` check's
     /// pairs, or the pair `pushes` names.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub a: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub b: Option<String>,
     /// For `moves`: the least clearance of any pair at any drive value, mm.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub least_clearance_mm: Option<f64>,
     /// For `pushes`: the widest the two stood apart at any drive value, mm.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widest_gap_mm: Option<f64>,
     /// How deep one reaches into the other at the pose reported, mm; present
     /// when they interfere somewhere in the drive.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepest_mm: Option<f64>,
     /// The drive value the numbers above were measured at.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_drive: Option<f64>,
     /// A point on `a` at that pose, then one on `b`; or where the bite is
     /// deepest, twice.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closest_mm: Option<[[f64; 3]; 2]>,
     /// Every moving body's pose at `at_drive`, row-major 4×4.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub poses: BTreeMap<String, [f64; 16]>,
     /// For `moves`: a clearance proven for every pair at every drive value.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certified_above_mm: Option<f64>,
     /// For `pushes`: a gap, and a depth, proven never exceeded.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certified_gap_below_mm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certified_depth_below_mm: Option<f64>,
     /// Why the sweep could not finish, when it could not.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncertified: Option<String>,
     /// How many exact measurements the sweep took.
     pub measurements: usize,
@@ -153,50 +183,51 @@ impl From<&Linkage> for MechanismPath {
 /// One motion check as measured over its whole range. Every number is the
 /// kernel's at a pose the body was put in; `worst_pose` is the transform a
 /// viewer applies to the body as drawn to show that pose.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MotionReport {
     /// The check as the script wrote it.
     pub check: String,
     /// `passed`, `failed`, or `uncertified` — the range could not be proven
     /// within the sweep's budget, which fails the check.
-    pub verdict: &'static str,
+    #[serde(deserialize_with = "de_motion_verdict")]
+    pub verdict: StaticStr,
     /// The body that moves.
     pub body: String,
     #[serde(flatten)]
     pub path: MotionPath,
     /// The least clearance measured at any pose of the range, mm, and the
     /// body it is to; absent when the body interferes.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub least_clearance_mm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub against: Option<String>,
     /// The pose that clearance, or the deepest interference, was measured at.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_degrees: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_mm: Option<f64>,
     /// A point on the moving body at that pose, then one on `against`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closest_mm: Option<[[f64; 3]; 2]>,
     /// A clearance proven at every pose of the range, mm.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certified_above_mm: Option<f64>,
     /// How deep the body reaches into `against` at the pose above, mm, and
     /// where; present when it interferes somewhere in the range.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepest_mm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepest_at_mm: Option<[f64; 3]>,
     /// The pose the two first meet at, coming from the start of the range.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touches_from_degrees: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touches_from_mm: Option<f64>,
     /// Row-major 4×4, taking the body as drawn to the pose reported.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worst_pose: Option<[f64; 16]>,
     /// Why the sweep could not finish, when it could not.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncertified: Option<String>,
     /// How many exact measurements the sweep took.
     pub measurements: usize,
@@ -204,7 +235,7 @@ pub struct MotionReport {
 
 /// The motion itself, as the check resolved it: a unit axis or direction and
 /// the range, so a viewer never reads the script to animate it.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MotionPath {
     Turn { axis: [f64; 3], at: [f64; 3], degrees: [f64; 2] },
@@ -227,7 +258,7 @@ impl ChecksReport {
 }
 
 /// One check that did not hold, with what was measured in its place.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FailedCheck {
     /// The check as the script wrote it: `clear top↔stacks atLeast 0.2`.
     pub check: String,

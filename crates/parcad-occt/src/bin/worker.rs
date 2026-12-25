@@ -38,7 +38,7 @@ fn main() {
                 message,
             },
         };
-        write_reply(&reply_path, &response);
+        write_json_reply(&reply_path, &response);
         return;
     }
 
@@ -89,7 +89,7 @@ fn answer(line: String, cache: &mut BuildCache) -> Option<String> {
         Ok(request) => run(request, cache),
         Err(message) => Response::Error { stage: "reading the request".into(), message },
     };
-    write_reply(&reply, &response);
+    write_packet_reply(&reply, response);
     Some(reply)
 }
 
@@ -130,13 +130,30 @@ fn read_request(value: serde_json::Value) -> Result<Request, String> {
 
 /// Not stdout: OCCT prints its own banners there and we cannot stop it, so
 /// stdout is discarded and the protocol gets a channel nobody else writes to.
-fn write_reply(reply_path: &str, response: &Response) {
+/// One-shot CLI callers expect plain JSON.
+fn write_json_reply(reply_path: &str, response: &Response) {
     let json = serde_json::to_string(response).unwrap_or_else(|e| {
         format!(
             r#"{{"status":"error","stage":"replying","message":"cannot encode the response: {e}"}}"#
         )
     });
     if let Err(e) = std::fs::write(reply_path, json) {
+        eprintln!("cannot write the reply to {reply_path}: {e}");
+        std::process::exit(3);
+    }
+}
+
+/// Framed worker replies travel as a binary packet (`packet::pack_response`) so
+/// the mesh arrays are raw little-endian values instead of tens of megabytes of
+/// JSON numbers.
+fn write_packet_reply(reply_path: &str, response: Response) {
+    let bytes = parcad_occt::packet::pack_response(response, &[]).unwrap_or_else(|e| {
+        format!(
+            r#"{{"status":"error","stage":"replying","message":"cannot encode the response: {e}"}}"#
+        )
+        .into_bytes()
+    });
+    if let Err(e) = std::fs::write(reply_path, bytes) {
         eprintln!("cannot write the reply to {reply_path}: {e}");
         std::process::exit(3);
     }

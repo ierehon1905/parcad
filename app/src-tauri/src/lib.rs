@@ -8,17 +8,22 @@
 //! capabilities and both hosts are `parcad-host`, which `parcad serve` embeds
 //! too, with no window.
 
-use parcad_host::{http, live_photo, mcp, photo, projects, routes, service, session, variants};
-use service::Evaluated;
+use parcad_host::{http, live_photo, mcp, meshed, photo, projects, routes, service, session, variants};
 
-#[tauri::command]
-fn evaluate(graph: serde_json::Value, measure_later: Option<bool>) -> Result<Evaluated, String> {
+#[tauri::command(async)]
+async fn evaluate(graph: serde_json::Value, measure_later: Option<bool>) -> Result<tauri::ipc::Response, String> {
     let doc = service::parse_graph(graph)?;
-    if measure_later == Some(true) {
-        service::evaluate_first(&doc, None)
-    } else {
-        service::evaluate(&doc, None)
-    }
+    tokio::task::spawn_blocking(move || {
+        let evaluated = if measure_later == Some(true) {
+            service::evaluate_first(&doc, None)?
+        } else {
+            service::evaluate(&doc, None)?
+        };
+        meshed::pack(evaluated)
+    })
+    .await
+    .map_err(|e| format!("the evaluation task did not finish: {e}"))?
+    .map(tauri::ipc::Response::new)
 }
 
 /// Off the main thread: the part is on screen while this runs.
@@ -41,8 +46,11 @@ fn beside_each_other(variants: Vec<variants::InWindow>) -> Result<variants::Besi
 /// Off the main thread: a thumbnail is built in the background, and must not
 /// hold up the window while it is.
 #[tauri::command(async)]
-fn build_project(name: String) -> Result<Evaluated, String> {
-    routes::build_project(&name)
+async fn build_project(name: String) -> Result<tauri::ipc::Response, String> {
+    tokio::task::spawn_blocking(move || meshed::pack(routes::build_project(&name)?))
+        .await
+        .map_err(|e| format!("the build task did not finish: {e}"))?
+        .map(tauri::ipc::Response::new)
 }
 
 /// A font beside a part, read into the glyph table its `text()` lays out. Off

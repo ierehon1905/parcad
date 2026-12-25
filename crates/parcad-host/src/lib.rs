@@ -17,6 +17,8 @@ pub mod arguments;
 pub mod assets;
 mod chat_viewer;
 pub mod close_up;
+#[cfg(not(target_os = "emscripten"))]
+pub mod disk_cache;
 pub mod docs;
 pub(crate) mod dsl_sources {
     include!(concat!(env!("OUT_DIR"), "/dsl_sources.rs"));
@@ -33,6 +35,7 @@ pub mod limits;
 #[cfg(not(target_os = "emscripten"))]
 pub mod http;
 pub mod mcp;
+pub mod meshed;
 mod mesh_walk;
 pub mod page;
 pub mod people;

@@ -807,33 +807,9 @@ fn json_of(value: &impl Serialize) -> Result<Reply, String> {
         .map_err(|e| format!("encoding the reply: {e}"))
 }
 
-/// An evaluation with its mesh as arrays rather than JSON numbers: a pleated
-/// shade's 3.5 million triangles are 190 MB of JSON text to write and parse.
-/// Four little-endian u32 lengths (JSON bytes, then positions, normals and
-/// indices in elements), the JSON with those three arrays empty, and the
-/// arrays, each starting on a multiple of four bytes.
-fn meshed(mut evaluated: service::Evaluated) -> Result<Reply, String> {
-    let positions = std::mem::take(&mut evaluated.positions);
-    let normals = std::mem::take(&mut evaluated.normals);
-    let indices = std::mem::take(&mut evaluated.indices);
-    let text = serde_json::to_vec(&evaluated).map_err(|e| format!("encoding the reply: {e}"))?;
-    let pad = (4 - text.len() % 4) % 4;
-    let mut out = Vec::with_capacity(
-        16 + text.len() + pad + 4 * (positions.len() + normals.len() + indices.len()),
-    );
-    for len in [text.len(), positions.len(), normals.len(), indices.len()] {
-        out.extend_from_slice(&(len as u32).to_le_bytes());
-    }
-    out.extend_from_slice(&text);
-    out.resize(out.len() + pad, b' ');
-    positions
-        .iter()
-        .chain(&normals)
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    indices
-        .iter()
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    Ok(Reply::Meshed(out))
+/// An evaluation with its mesh as arrays rather than JSON numbers (`meshed.rs`).
+fn meshed(evaluated: service::Evaluated) -> Result<Reply, String> {
+    crate::meshed::pack(evaluated).map(Reply::Meshed)
 }
 
 #[cfg(test)]
