@@ -597,6 +597,25 @@ pub fn on_a_worker_aside<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// How a request is waited for.
+struct Waiting<'a> {
+    pub timeout: Duration,
+    pub on_drawn: Option<&'a OnDrawn>,
+}
+
+impl Waiting<'_> {
+    /// Give a body of the request answered at `reply` to whoever asked for them, and remove its file.
+    fn pass_on(&self, reply: &std::path::Path, body: &std::path::Path) {
+        // One of an earlier, abandoned request has another name, and nobody waiting.
+        if body.file_stem() == reply.file_stem() {
+            if let (Some(on_drawn), Ok(drawn)) = (self.on_drawn, std::fs::read(body)) {
+                on_drawn(drawn);
+            }
+        }
+        let _ = std::fs::remove_file(body);
+    }
+}
+
 /// What the stderr reader hands the caller. Breadcrumbs update a shared slot
 /// instead, so a timeout can read the last one while the worker is wedged.
 enum Event {
@@ -767,7 +786,7 @@ impl Worker {
     }
 
     /// The reply's bytes, or how the worker failed to produce them.
-    fn wait_for_reply(&mut self, reply_path: &std::path::Path, opts: &ask::Waiting) -> Result<Vec<u8>, OcctError> {
+    fn wait_for_reply(&mut self, reply_path: &std::path::Path, opts: &Waiting) -> Result<Vec<u8>, OcctError> {
         let timeout = opts.timeout;
         let deadline = std::time::Instant::now() + timeout;
         loop {

@@ -24,7 +24,8 @@ pub(super) struct EvaluateRequest {
 
 /// The bodies drawn so far of an evaluation still under way, after the first `seen`.
 pub(super) async fn arriving(Path((name, seen)): Path<(String, usize)>) -> Response {
-    ([(header::CONTENT_TYPE, crate::meshed::CONTENT_TYPE)], service::arriving::next(&name, seen).await).into_response()
+    let drawn = service::arriving::next(&name, seen).await.into_iter().map(Ok::<_, std::convert::Infallible>);
+    ([(header::CONTENT_TYPE, crate::meshed::CONTENT_TYPE)], axum::body::Body::from_stream(tokio_stream::iter(drawn))).into_response()
 }
 
 pub(super) async fn evaluate(headers: HeaderMap, Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {

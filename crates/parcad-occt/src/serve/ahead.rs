@@ -127,6 +127,13 @@ mod tests {
         assert_eq!(whole["bodies"].as_array().map(Vec::len), Some(4), "{}", whole["bodies"]);
     }
 
+    /// With no thread to be had, the one that asks does the work itself.
+    #[test]
+    fn a_part_is_built_where_no_thread_can_be_started() {
+        let _all = backend::Room::take(usize::MAX);
+        assert_eq!(answered_alike(&assembly(2.0), &assembly(2.5))["status"], "ok");
+    }
+
     /// A part of one body has nothing to build beside it but what is inside it.
     #[test]
     fn one_body_is_split_into_the_heavy_shapes_it_joins() {

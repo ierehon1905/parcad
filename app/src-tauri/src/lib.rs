@@ -35,7 +35,7 @@ async fn evaluate(
 /// The bodies drawn so far of an evaluation still under way, after the first `seen`.
 #[tauri::command(async)]
 async fn arriving(name: String, seen: usize) -> tauri::ipc::Response {
-    tauri::ipc::Response::new(service::arriving::next(&name, seen).await)
+    tauri::ipc::Response::new(service::arriving::next(&name, seen).await.concat())
 }
 
 /// Off the main thread: the part is on screen while this runs.

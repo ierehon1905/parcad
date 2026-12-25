@@ -5,6 +5,7 @@
 //! that name until the part itself arrives. Nothing here is a measurement:
 //! what is on screen once the build ends is the reply's own.
 
+use bytes::Bytes;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -15,14 +16,14 @@ use tokio::sync::Notify;
 const WAIT: Duration = Duration::from_secs(1);
 
 /// The bodies of each build under way, by account and by the name its window gave it.
-static UNDER_WAY: LazyLock<Mutex<HashMap<String, Vec<Vec<u8>>>>> = LazyLock::new(Default::default);
+static UNDER_WAY: LazyLock<Mutex<HashMap<String, Vec<Bytes>>>> = LazyLock::new(Default::default);
 static ANOTHER: Notify = Notify::const_new();
 
 thread_local! {
     static NAMED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-fn under_way<T>(work: impl FnOnce(&mut HashMap<String, Vec<Vec<u8>>>) -> T) -> T {
+fn under_way<T>(work: impl FnOnce(&mut HashMap<String, Vec<Bytes>>) -> T) -> T {
     work(&mut UNDER_WAY.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -48,7 +49,7 @@ pub(super) fn on_drawn() -> Option<parcad_occt::OnDrawn> {
     Some(Arc::new(move |body| {
         under_way(|builds| {
             if let Some(bodies) = builds.get_mut(&named) {
-                bodies.push(body);
+                bodies.push(body.into());
             }
         });
         ANOTHER.notify_waiters();
@@ -57,8 +58,9 @@ pub(super) fn on_drawn() -> Option<parcad_occt::OnDrawn> {
 
 /// The bodies drawn after the first `seen` of the build named `name`, each
 /// behind its length as a u32: what is there now, or else the next one, or
-/// nothing if none is drawn in [`WAIT`].
-pub async fn next(name: &str, seen: usize) -> Vec<u8> {
+/// nothing if none is drawn in [`WAIT`]. Shared with the build and not copied:
+/// a hosted server does not count these askings.
+pub async fn next(name: &str, seen: usize) -> Vec<Bytes> {
     let key = crate::tenant::key(name);
     let until = tokio::time::Instant::now() + WAIT;
     loop {
@@ -68,12 +70,8 @@ pub async fn next(name: &str, seen: usize) -> Vec<u8> {
         another.as_mut().enable();
         let drawn = under_way(|builds| {
             let bodies = builds.get(&key).map(Vec::as_slice).unwrap_or_default();
-            let mut drawn = Vec::new();
-            for body in bodies.iter().skip(seen) {
-                drawn.extend_from_slice(&(body.len() as u32).to_le_bytes());
-                drawn.extend_from_slice(body);
-            }
-            drawn
+            let behind_its_length = |body: &Bytes| [Bytes::copy_from_slice(&(body.len() as u32).to_le_bytes()), body.clone()];
+            bodies.iter().skip(seen).flat_map(behind_its_length).collect::<Vec<_>>()
         });
         if !drawn.is_empty() || tokio::time::timeout_at(until, another).await.is_err() {
             return drawn;
@@ -98,10 +96,10 @@ mod tests {
         assert!(next("window-1", 0).await.is_empty(), "nothing is drawn yet");
 
         drawn.send(b"lid!".to_vec()).unwrap();
-        assert_eq!(next("window-1", 0).await, *b"\x04\0\0\0lid!");
+        assert_eq!(next("window-1", 0).await.concat(), *b"\x04\0\0\0lid!");
         let waiting = tokio::spawn(next("window-1", 1));
         drawn.send(b"base".to_vec()).unwrap();
-        assert_eq!(waiting.await.unwrap(), *b"\x04\0\0\0base");
+        assert_eq!(waiting.await.unwrap().concat(), *b"\x04\0\0\0base");
         assert!(next("window-2", 0).await.is_empty(), "another window's name");
 
         drop(drawn);

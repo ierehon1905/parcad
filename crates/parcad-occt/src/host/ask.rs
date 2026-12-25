@@ -28,25 +28,6 @@ pub(super) fn run_process(request: Request, opts: &Options) -> Result<Response, 
     }
 }
 
-/// How a request is waited for.
-pub(super) struct Waiting<'a> {
-    pub timeout: Duration,
-    pub on_drawn: Option<&'a OnDrawn>,
-}
-
-impl Waiting<'_> {
-    /// Give a body of the request answered at `reply` to whoever asked for them, and remove its file.
-    pub(super) fn pass_on(&self, reply: &std::path::Path, body: &std::path::Path) {
-        // One of an earlier, abandoned request has another name, and nobody waiting.
-        if body.file_stem() == reply.file_stem() {
-            if let (Some(on_drawn), Ok(drawn)) = (self.on_drawn, std::fs::read(body)) {
-                on_drawn(drawn);
-            }
-        }
-        let _ = std::fs::remove_file(body);
-    }
-}
-
 /// A request with no reply to it.
 struct Unanswered {
     error: OcctError,

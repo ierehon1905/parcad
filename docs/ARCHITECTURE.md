@@ -741,6 +741,9 @@ thread then runs as it always did and finds everything built.
   maker chain (`Rc`), is ever in two threads' hands.
 - **When it is skipped.** Fewer than two groups with enough work, a machine of
   one core, or a browser tab.
+- **How many threads.** At most twice the cores at every level together, each
+  with an 8 MB stack a hosted worker's cap counts whole. Where the system
+  refuses one, the threads that did start do its work, or the one that asked does.
 - **A refusal** is the one the script meets first, whichever thread met its own
   first, in the same words. A piece after a refused one is given up.
 - **A crash** names the operation it was in. Each thread writes its own

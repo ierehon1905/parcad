@@ -18,6 +18,32 @@ use std::sync::{Arc, Mutex};
 /// recursion. A hosted worker's memory cap counts it whole, touched or not.
 const STACK_BYTES: usize = 8 << 20;
 
+/// Threads building now, at every level together.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Room for some threads among those building at once, given back when dropped.
+pub(crate) struct Room(pub(crate) usize);
+
+impl Room {
+    /// Room for as many of `wanted` as are left: twice the cores in all, since
+    /// a thread that has split its own work only waits.
+    pub(crate) fn take(wanted: usize) -> Self {
+        let most = 2 * threads();
+        let mut got = 0;
+        let _ = RUNNING.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |running| {
+            got = wanted.min(most.saturating_sub(running));
+            Some(running + got)
+        });
+        Self(got)
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
+
 /// The least [`work`] inside one body that is worth a thread: one swept or lofted shape.
 const HEAVY: usize = 40;
 
@@ -175,7 +201,7 @@ impl Plan<'_> {
         }
         let mut groups = self.apart(pieces, groups, cache)?;
         groups.sort_by_key(|group| group.work);
-        let count = threads().min(groups.len());
+        let room = Room::take(threads().min(groups.len()));
         let refused = Arc::new(AtomicUsize::new(usize::MAX));
         let inside = BUILDING.with_borrow(Vec::clone);
         let waiting = Mutex::new(groups.into_iter().map(Sent).collect::<Vec<_>>());
@@ -197,12 +223,16 @@ impl Plan<'_> {
                 done.push(sent);
             }
         };
-        thread_waits();
         let done: Vec<Sent> = std::thread::scope(|scope| {
-            let start = |_| {
-                std::thread::Builder::new().stack_size(STACK_BYTES).spawn_scoped(scope, || on_thread(work_through)).expect("the system starts a thread")
-            };
-            let threads: Vec<_> = (0..count).map(start).collect();
+            let start = |_| std::thread::Builder::new().stack_size(STACK_BYTES).spawn_scoped(scope, || on_thread(work_through)).ok();
+            // The system may refuse a thread; those that started do the work of the rest.
+            let threads: Vec<_> = (0..room.0).map_while(start).collect();
+            if threads.is_empty() {
+                let done = work_through();
+                BUILDING.set(inside.clone());
+                return done;
+            }
+            thread_waits();
             threads.into_iter().flat_map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
         });
         for Sent(group) in done {
