@@ -180,7 +180,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   },
   {
     feature: "split-seam",
-    after: "0.0.75",
+    after: "0.0.77",
     what: "a cut along a seam that locks (.splitAt(0, { up: \"x\", seam: \"puzzle\" }))",
     uses: (n) => n.op === "split_at" && n.seam !== undefined,
   },
