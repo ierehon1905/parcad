@@ -152,7 +152,7 @@ cd app && bun run tauri dev
 
 ## Status
 
-**0.0.78, experimental.** Made by Leon Minasian and Maging Studio, and the DSL
+**0.0.79, experimental.** Made by Leon Minasian and Maging Studio, and the DSL
 still moves. Every operation is checked against measured geometry
 ([eval/cases/](eval/cases/)), but none of it has had the years of abuse that make a
 CAD kernel trustworthy. Measure a part before you machine it.
