@@ -40,7 +40,9 @@
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_Curve.hxx>
 #include <Geom_OffsetCurve.hxx>
+#include <Geom_Circle.hxx>
 #include <Geom_TrimmedCurve.hxx>
+#include <Precision.hxx>
 #include <NCollection_Array1.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_Orientation.hxx>
@@ -829,6 +831,23 @@ inline std::unique_ptr<ParcadInsetMeasure> parcad_measure_inset(const TopoDS_Wir
 // offset builder has of leaving nothing to measure.
 enum class ParcadInsetOutcome : int { Built = 0, NothingLeft = 1, Split = 2, NotBuilt = 3 };
 
+// The circle an outline of one edge runs once round, null where it is
+// anything else.
+inline Handle(Geom_Circle) parcad_whole_circle(const TopoDS_Edge& edge) {
+  double first = 0.0;
+  double last = 0.0;
+  Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+  while (!curve.IsNull() && curve->IsKind(STANDARD_TYPE(Geom_TrimmedCurve))) {
+    curve = Handle(Geom_TrimmedCurve)::DownCast(curve)->BasisCurve();
+  }
+  Handle(Geom_Circle) circle = Handle(Geom_Circle)::DownCast(curve);
+  if (circle.IsNull() || std::abs(last - first - 2.0 * M_PI) > 1e-9) return nullptr;
+  circle = Handle(Geom_Circle)::DownCast(circle->Copy());
+  // Begun where the outline begins, as an inset of any other outline is.
+  circle->Rotate(circle->Axis(), first);
+  return circle;
+}
+
 // A closed planar outline stepped inward by `distance` with
 // BRepOffsetAPI_MakeOffset (intersection joins, so a corner stays a corner
 // and the edge count of a polygon is kept), then measured against the
@@ -855,6 +874,10 @@ class ParcadInset {
         Handle(Geom_Curve) curve = BRep_Tool::Curve(whole, first, last);
         if (curve.IsNull()) {
           throw std::runtime_error("the outline's edge carries no 3D curve");
+        }
+        if (Handle(Geom_Circle) circle = parcad_whole_circle(whole); !circle.IsNull()) {
+          step_circle(outline, circle, distance, tolerance);
+          return;
         }
         const double mid = (first + last) / 2.0;
         BRepBuilderAPI_MakeWire halves(BRepBuilderAPI_MakeEdge(curve, first, mid).Edge(),
@@ -912,6 +935,24 @@ class ParcadInset {
   }
 
  private:
+  // A circle stepped in is a circle. Joined from the offset builder's halves it
+  // was the same curve as a B-spline, and the wall extruded from that lost a
+  // rounded ring whole in one boolean in three (docs/GOTCHAS.md, "A round piece
+  // was stepped in with a spline").
+  void step_circle(const TopoDS_Wire& outline, const Handle(Geom_Circle)& circle, double distance, double tolerance) {
+    loops_ = 1;
+    if (circle->Radius() - distance <= Precision::Confusion()) {
+      loops_ = 0;
+      outcome_ = ParcadInsetOutcome::NothingLeft;
+      return;
+    }
+    circle->SetRadius(circle->Radius() - distance);
+    const TopoDS_Wire stepped = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire();
+    wire_ = parcad_aligned_wire(stepped, outline);
+    measure_ = ParcadInsetMeasure(outline, wire_, distance, tolerance);
+    outcome_ = ParcadInsetOutcome::Built;
+  }
+
   ParcadInsetOutcome outcome_ = ParcadInsetOutcome::NotBuilt;
   int loops_ = 0;
   TopoDS_Wire wire_;
