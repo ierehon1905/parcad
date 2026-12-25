@@ -3,8 +3,11 @@
 
 records.json holds jobs of past runs as GitHub's API gave them, their steps cut to one."""
 
+import contextlib
+import io
 import json
 import pathlib
+import subprocess
 import tempfile
 import unittest
 
@@ -99,6 +102,34 @@ class Retry(unittest.TestCase):
         jobs = RECORDS["0.0.76"]
         self.assertTrue(retry.decide(retry.ATTEMPTS - 1, jobs)[0])
         self.assertFalse(retry.decide(retry.ATTEMPTS, jobs)[0])
+
+    def test_it_stays_with_the_run_until_nothing_is_missing(self):
+        class Fake:
+            attempt = 1
+            looks = 0
+
+            def state(self):
+                self.looks += 1
+                if self.looks == 3:
+                    raise subprocess.CalledProcessError(1, "gh", stderr="502")
+                status = "in_progress" if self.looks == 2 else "completed"
+                return {"run_attempt": self.attempt, "status": status}
+
+            def overtaken(self, state):
+                return False
+
+            def jobs(self):
+                return RECORDS["0.0.76" if self.attempt < 3 else "0.0.77"]
+
+            def again(self):
+                self.attempt += 1
+
+        run = Fake()
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            retry.see_through(run, sleep=lambda seconds: None)
+        self.assertEqual(run.attempt, 3)
+        self.assertIn("no job is missing", said.getvalue())
 
     def test_a_push_overtaken_on_main_keeps_out_of_the_queue(self):
         self.assertFalse(retry.decide(1, RECORDS["0.0.76"], overtaken=True)[0])

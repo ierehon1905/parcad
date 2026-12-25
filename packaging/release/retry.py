@@ -9,6 +9,10 @@ is retried, up to ATTEMPTS runs in all, and only when every job that did not
 pass ended that way. A job that failed at its work, or that a person cancelled,
 is for a person. A push to main that a later one has overtaken is left alone:
 builds of main take turns, and this one would push the later one out of its turn.
+
+It stays until the run it restarted has ended, and decides again. GitHub does
+not say whether a rerun asked for with a workflow's own token announces its end
+to `workflow_run`; where it does, the second job of this finds nothing to do.
 """
 
 from __future__ import annotations
@@ -18,9 +22,11 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 ATTEMPTS = 6
 NO_RUNNER = "was not acquired by Runner"
+EVERY_S = 60
 
 
 def gh(*args: str) -> str:
@@ -46,27 +52,63 @@ def decide(attempt: int, jobs: list[dict], overtaken: bool = False) -> tuple[boo
     return True, f"no runner for {names}: attempt {attempt + 1} of {ATTEMPTS}"
 
 
+class Run:
+    def __init__(self, repo: str, number: str):
+        self.repo = repo
+        self.number = number
+
+    def state(self) -> dict:
+        return json.loads(gh("api", f"repos/{self.repo}/actions/runs/{self.number}"))
+
+    def overtaken(self, state: dict) -> bool:
+        on_main = state["event"] == "push" and state["head_branch"] == "main"
+        return on_main and json.loads(gh("api", f"repos/{self.repo}/commits/main"))["sha"] != state["head_sha"]
+
+    def jobs(self) -> list[dict]:
+        listed = json.loads(gh("api", f"repos/{self.repo}/actions/runs/{self.number}/jobs?filter=latest&per_page=100"))
+        jobs = listed["jobs"]
+        for job in jobs:
+            passed = job["conclusion"] in ("success", "skipped")
+            notes = [] if passed else json.loads(gh("api", f"repos/{self.repo}/check-runs/{job['id']}/annotations"))
+            job["annotations"] = [note["message"] for note in notes]
+        return jobs
+
+    def again(self) -> None:
+        gh("run", "rerun", self.number, "--failed", "--repo", self.repo)
+
+
+def ended(run: Run, attempt: int, sleep) -> dict:
+    """The run's state once `attempt` is over. A request that fails is one look lost, not the wait."""
+    while True:
+        sleep(EVERY_S)
+        try:
+            state = run.state()
+        except subprocess.CalledProcessError as lost:
+            print(f"no answer about the run: {lost.stderr.strip()}", flush=True)
+            continue
+        if state["run_attempt"] >= attempt and state["status"] == "completed":
+            return state
+
+
+def see_through(run: Run, dry_run: bool = False, sleep=time.sleep) -> None:
+    state = run.state()
+    while True:
+        attempt = state["run_attempt"]
+        again, why = decide(attempt, run.jobs(), run.overtaken(state))
+        print(why, flush=True)
+        if not again or dry_run:
+            return
+        run.again()
+        state = ended(run, attempt + 1, sleep)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ierehon1905/parcad"))
-    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--dry-run", action="store_true", help="say what it would do")
     args = parser.parse_args()
-
-    where = f"repos/{args.repo}/actions/runs/{args.run}"
-    run = json.loads(gh("api", where))
-    on_main = run["event"] == "push" and run["head_branch"] == "main"
-    overtaken = on_main and json.loads(gh("api", f"repos/{args.repo}/commits/main"))["sha"] != run["head_sha"]
-    jobs = json.loads(gh("api", f"{where}/jobs?filter=latest&per_page=100"))["jobs"]
-    for job in jobs:
-        passed = job["conclusion"] in ("success", "skipped")
-        job["annotations"] = [] if passed else [
-            note["message"] for note in json.loads(gh("api", f"repos/{args.repo}/check-runs/{job['id']}/annotations"))
-        ]
-    again, why = decide(run["run_attempt"], jobs, overtaken)
-    print(why)
-    if again and not args.dry_run:
-        gh("run", "rerun", args.run, "--failed", "--repo", args.repo)
+    see_through(Run(args.repo, args.run), args.dry_run)
     return 0
 
 

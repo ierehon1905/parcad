@@ -11,6 +11,11 @@ on:
     workflows: [release]
     types: [completed]
 
+# One at a time for a run: retry.py stays with it to the end.
+concurrency:
+  group: release-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   actions: write
@@ -20,6 +25,7 @@ jobs:
   retry:
     if: github.event.workflow_run.conclusion != 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
         with:
