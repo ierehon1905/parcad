@@ -102,11 +102,17 @@ class Deployed(unittest.TestCase):
 
     def test_what_a_deploy_would_undo_is_named(self):
         live = [self.commit("7e4f27f8bd39", self.COUNTERS)]
-        self.assertEqual(deployed.undone(live, [self.commit("e97543419", "0.0.79")]), [f"7e4f27f8 {self.COUNTERS}"])
+        new = [self.commit("e97543419", "0.0.79")]
+        touched = lambda sha: ["eval/cases/a.json", "site/app/counts.ts"]
+        self.assertEqual(deployed.undone(live, new, touched), [f"7e4f27f8 {self.COUNTERS}"])
+
+    def test_a_commit_that_only_moves_a_test_undoes_nothing(self):
+        live = [self.commit("e296cea20000", "Give the folding fan's case 600 s")]
+        self.assertEqual(deployed.undone(live, [], lambda sha: ["eval/cases/folding-fan.json"]), [])
 
     def test_a_cherry_pick_is_carried_under_another_id(self):
         live = [self.commit("7e4f27f8bd39", self.COUNTERS), self.commit("aaaaaaaaaaaa", "Merge main", parents=2)]
-        self.assertEqual(deployed.undone(live, [self.commit("33b3c1020000", self.COUNTERS)]), [])
+        self.assertEqual(deployed.undone(live, [self.commit("33b3c1020000", self.COUNTERS)], None), [])
 
     def test_only_a_deploy_that_succeeded_is_live(self):
         states = {3: ["in_progress"], 2: ["failure", "in_progress"], 1: ["inactive", "success"]}

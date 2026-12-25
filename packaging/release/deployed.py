@@ -7,7 +7,7 @@ Between releases the site is deployed by hand from a branch, and a tag cut from
 an older commit would put it back without a word. A commit counts as carried
 when the one to deploy has it, or has one of the same title: such a branch is
 made of cherry-picks, and one adapted on the way is the same change with
-another patch.
+another patch. A commit that touches only NOT_THE_SITE undoes nothing.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ import subprocess
 import sys
 
 ENVIRONMENT = "parcad.dev"
+# Read by tests and by GitHub, never by what is deployed.
+NOT_THE_SITE = ("eval/", "field/", ".github/")
 
 
 def gh(path: str):
@@ -33,7 +35,7 @@ def live(deployments: list[dict], states_of) -> str | None:
     return None
 
 
-def undone(only_live: list[dict], only_new: list[dict]) -> list[str]:
+def undone(only_live: list[dict], only_new: list[dict], files_of) -> list[str]:
     def title(commit: dict) -> str:
         return commit["commit"]["message"].splitlines()[0]
 
@@ -42,6 +44,7 @@ def undone(only_live: list[dict], only_new: list[dict]) -> list[str]:
         f"{commit['sha'][:8]} {title(commit)}"
         for commit in only_live
         if len(commit["parents"]) < 2 and title(commit) not in carried
+        and not all(file.startswith(NOT_THE_SITE) for file in files_of(commit["sha"]))
     ]
 
 
@@ -71,7 +74,11 @@ def main() -> int:
     if deployed is None:
         print(f"nothing has been deployed to {ENVIRONMENT}")
         return 0
-    lost = undone(commits(args.repo, args.sha, deployed), commits(args.repo, deployed, args.sha))
+    lost = undone(
+        commits(args.repo, args.sha, deployed),
+        commits(args.repo, deployed, args.sha),
+        lambda sha: [file["filename"] for file in gh(f"repos/{args.repo}/commits/{sha}")["files"]],
+    )
     if lost:
         sys.exit(
             f"{ENVIRONMENT} runs {deployed[:8]}, and deploying {args.sha[:8]} would undo:\n  "
