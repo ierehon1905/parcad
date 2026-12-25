@@ -346,15 +346,32 @@ impl Tessellation {
         if shells.len() <= 1 {
             return vec![Vec::new(); shells.len()];
         }
+        let boxes: Vec<[[f64; 3]; 2]> = shells.iter().map(|shell| self.box_of(shell)).collect();
         shells
             .iter()
             .enumerate()
-            .map(|(i, shell)| (0..shells.len()).filter(|&j| j != i && self.lies_inside(shell, &shells[j])).collect())
+            .map(|(i, shell)| {
+                (0..shells.len()).filter(|&j| j != i && self.lies_inside(shell, &shells[j], &boxes[j])).collect()
+            })
             .collect()
     }
 
+    fn box_of(&self, shell: &[[usize; 3]]) -> [[f64; 3]; 2] {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for &vertex in shell.iter().flatten() {
+            for axis in 0..3 {
+                let at = self.vertices[vertex][axis] as f64;
+                lo[axis] = lo[axis].min(at);
+                hi[axis] = hi[axis].max(at);
+            }
+        }
+        [lo, hi]
+    }
+
     /// Whether `shell` lies inside `other`, by ray parity from the first of its points that is off `other`'s surface.
-    fn lies_inside(&self, shell: &[[usize; 3]], other: &[[usize; 3]]) -> bool {
+    /// A point outside `other`'s box is outside `other`: a 146-body assembly spent 7 s asking its triangles that.
+    fn lies_inside(&self, shell: &[[usize; 3]], other: &[[usize; 3]], [lo, hi]: &[[f64; 3]; 2]) -> bool {
         // A piece standing on another has points in the face they share, where a ray starts neither in nor out.
         const ON_SURFACE_MM: f64 = 1e-4;
         let dir = [0.3163_f64, 0.5203, 0.7933];
@@ -362,6 +379,9 @@ impl Tessellation {
         for vertex in shell.iter().flatten().copied().filter(|v| tried.insert(*v)) {
             let p = self.vertices[vertex];
             let origin = [p[0] as f64, p[1] as f64, p[2] as f64];
+            if (0..3).any(|axis| origin[axis] < lo[axis] - ON_SURFACE_MM || origin[axis] > hi[axis] + ON_SURFACE_MM) {
+                return false;
+            }
             let crossings: Vec<f64> = other.iter().filter_map(|t| self.ray_meets(origin, dir, t)).collect();
             if crossings.iter().all(|at| at.abs() > ON_SURFACE_MM) {
                 return crossings.iter().filter(|at| **at > 0.0).count() % 2 == 1;
