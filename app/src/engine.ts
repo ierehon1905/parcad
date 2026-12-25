@@ -17,7 +17,9 @@
 import { isolateHistory } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import * as arriving from "./arriving";
 import * as backend from "./backend";
+import { boundsOf, geometryOf } from "./drawable";
 import * as dsl from "./dsl";
 import { Shape } from "./dsl";
 import { setTreatmentHover } from "./editor-marks";
@@ -32,7 +34,7 @@ import { store, stored } from "./store";
 import type { EdgeCurve, Evaluated, TargetPreview } from "./state";
 import * as variants from "./variant-sweep";
 import type { Shown } from "./backend";
-import { bodySpans, type Geometry } from "./viewport";
+import type { Geometry } from "./viewport";
 
 /** Whether the camera has been framed on this part yet. */
 let framed = false;
@@ -56,12 +58,6 @@ interface BuiltGraph {
   variants?: dsl.DeclaredVariants;
   /** The line of the project that made each node. */
   madeAt: (dsl.FileFrame | undefined)[];
-}
-
-/** The snapshot's bounds in the shape the viewport and the section take. */
-export function boundsOf(snapshot: S.EvaluationSnapshot): S.Bounds {
-  const v = ([x, y, z]: [number, number, number]) => ({ x, y, z });
-  return { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
 }
 
 // ------------------------------------------------------------ the eval cycle
@@ -142,7 +138,8 @@ export async function run() {
   const opened = openings;
   const left = () => opened !== openings;
   // Kept short once the part is up, since an edit waits for the build before it.
-  const first = switching || S.drawnPath.peek() !== S.openPath.peek();
+  const drawnBefore = S.drawnPath.peek() === S.openPath.peek();
+  const first = switching || !drawnBefore;
   if (switching) switching = false;
   else variants.forget();
 
@@ -186,7 +183,10 @@ export async function run() {
     if (left()) throw new Error("another part was opened");
     nodeLines = built.madeAt;
     variants.declared.value = built.variants;
-    const result = await backend.evaluate<Evaluated>(built.graph, { part: name ?? undefined, source, first });
+    const asArriving = first && !drawnBefore ? `${viewerId}-${opened}-${edits}` : undefined;
+    const whole = backend.evaluate<Evaluated>(built.graph, { part: name ?? undefined, source, first, arriving: asArriving });
+    if (asArriving) void arriving.bodiesUntil(asArriving, whole, left, discardShownPart);
+    const result = await whole;
     if (left()) throw new Error("another part was opened");
     // The host measured the graph; the notes came out of the script here.
     if (built.notes) result.snapshot.notes = built.notes;
@@ -287,23 +287,6 @@ async function measureRest(result: Evaluated, graph: dsl.Doc, notes: BuiltGraph[
     S.measuring.value = step.measuring ?? [];
     S.setStatus(reportOf(result, ms), S.measuring.value.length ? "busy" : "");
   }
-}
-
-/** An evaluation's mesh in the shape the viewport draws. */
-export function geometryOf(result: Evaluated): Geometry {
-  const faces = result.faces;
-  return {
-    positions: result.positions instanceof Float32Array ? result.positions : new Float32Array(result.positions),
-    normals: result.normals instanceof Float32Array ? result.normals : new Float32Array(result.normals),
-    indices: result.indices instanceof Uint32Array ? result.indices : new Uint32Array(result.indices),
-    edges: result.edges,
-    faceRuns: result.face_runs,
-    faceMaterials: faces?.map((face) => face.material),
-    bodies:
-      result.snapshot.named_bodies && result.face_runs && faces
-        ? bodySpans(result.face_runs, (face) => faces[face]?.body)
-        : undefined,
-  };
 }
 
 /** A saved part the script imported, as reading it last answered: its part.js and the files beside it. */
@@ -576,10 +559,8 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
 
   // Frame once, then leave the camera alone — nothing is more irritating than a
   // view that resets itself every time you change a number.
-  if (!framed) {
-    S.viewportRef.current?.frameAll(bounds);
-    framed = true;
-  }
+  if (!framed && !arriving.framedFor(bounds)) S.viewportRef.current?.frameAll(bounds);
+  framed = true;
 
   // The plane's travel is the part's own extent, so the section covers exactly
   // the cuts that can show anything and no more.

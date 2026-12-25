@@ -727,6 +727,53 @@ warm on the smallest part. The tag extents and face report added to every
 reply are, at 14 ms on the bracket and 123 ms on the plate stand, and both
 are computed once per body rather than once per tag.
 
+### Built side by side
+
+A part's bodies are built on threads of their own, and so are the heavy shapes
+one body joins (`backend/ahead.rs`). Nothing the request's answer is made from
+moved: the threads only fill the build cache, and the code that answers on one
+thread then runs as it always did and finds everything built.
+
+- **What may share a thread.** OpenCASCADE is safe on two threads only while no
+  shape is reached from both. Pieces of the script that have any subtree in
+  common are therefore one group, built in script order on one thread from a
+  cache of its own, and the caches are joined at the end. So no shape, and no
+  maker chain (`Rc`), is ever in two threads' hands.
+- **When it is skipped.** Fewer than two groups with enough work, a machine of
+  one core, or a browser tab.
+- **A refusal** is the one the script meets first, whichever thread met its own
+  first, in the same words. A piece after a refused one is given up.
+- **A crash** names the operation it was in. Each thread writes its own
+  breadcrumbs, but a dead process cannot say which thread killed it, so the host
+  asks again with `one_at_a_time`, inside the same deadline, and reports what
+  that says; where the time runs out first, it reports the crash.
+- **The kernel's own leftovers.** About twenty file-level variables in
+  OpenCASCADE were shared by every thread; patch 0020 gives each thread its own.
+- **Memory.** glibc gives every thread a pool that keeps what the thread freed.
+  The engine below built on four cores held 1.28 GB, past a hosted worker's
+  1.25 GB cap; from two pools (`resident::share_pools`) it holds 0.68 to 0.85 GB,
+  against 0.73 GB one body at a time. One pool holds less and makes threads wait.
+
+What holds it to the same answer: `examples/side_by_side.rs` builds graphs
+beside each other and compares each reply with the one built alone (389 graphs,
+none that differs only beside others), and the same tool built with
+ThreadSanitizer finds nothing shared between two groups. An 85 MB reply for a
+rocket engine of 4,777 faces is the same bytes both ways.
+
+On a 14-core Mac that engine's first open went from 18.4 s to 5.8 s. With four
+cores and a hosted worker's cap, 25.9 s to 14 s; a radial aircraft engine of
+8,891 faces, whose bodies are quicker to build than to mesh, 13.6 s to 9.1 s.
+
+**The bodies are shown as they are finished.** The thread that built a body
+meshes it, writes the mesh to a file and says so on stderr (`DRAWN`), and the
+host keeps it under the name the window gave its evaluation
+(`service/arriving.rs`). The window asks `GET /api/arriving/{name}/{seen}`, which
+waits until there is something new, and draws each over the part's last picture
+(`app/src/arriving.ts`). For the two to agree the picture says what box it was
+framed on (`parcad:framed` in the PNG). Only a part's first draw does this: an
+edit keeps the last good part on screen. Nothing on these bodies is measured or
+can be picked, and the whole part replaces them.
+
 ### The feature split
 
 `parcad-occt` builds by default as *just the host half* — no C++ at all. The

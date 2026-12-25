@@ -17,13 +17,22 @@ pub(super) struct EvaluateRequest {
     /// Nothing of this part is on screen yet, so its drawing may take `service::patience_of_a_window`.
     #[serde(default)]
     pub(super) first_draw: bool,
+    /// The name this window asks `/api/arriving` for the part's bodies by, while they are built.
+    #[serde(default)]
+    pub(super) arriving: Option<String>,
+}
+
+/// The bodies drawn so far of an evaluation still under way, after the first `seen`.
+pub(super) async fn arriving(Path((name, seen)): Path<(String, usize)>) -> Response {
+    ([(header::CONTENT_TYPE, crate::meshed::CONTENT_TYPE)], service::arriving::next(&name, seen).await).into_response()
 }
 
 pub(super) async fn evaluate(headers: HeaderMap, Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     meshed(headers, move || {
         if request.measure_later {
-            service::evaluate_first(&doc, request.first_draw.then(service::patience_of_a_window))
+            let budget = request.first_draw.then(service::patience_of_a_window);
+            service::arriving::watched(request.arriving, || service::evaluate_first(&doc, budget))
         } else {
             service::evaluate(&doc, None)
         }

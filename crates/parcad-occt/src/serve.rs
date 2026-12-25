@@ -11,7 +11,7 @@ use crate::motion;
 use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
-    breadcrumb, deflection_refused, edge_curve, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
+    breadcrumb, deflection_refused, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
     FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request, Response,
     Success, SurfaceMeasure,
     TargetPreview, Timings, Topology, WallRange,
@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod ahead;
 mod edges;
 use edges::{edge_curves, EdgeKey, KeyedEdge};
 
@@ -203,16 +204,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
 
     breadcrumb("lowering the graph");
     let t0 = Instant::now();
-    let (part, measured) =
-        backend::measuring_fits(|| backend::with_reuse(cache, &doc, || backend::build_part(&doc)));
-    let part = match part {
-        Ok(part) => part,
-        Err(e) => {
-            return Response::Error {
-                stage: "lowering the graph".into(),
-                message: format!("{e:#}"),
-            }
-        }
+    let (part, measured) = match ahead::build(&doc, cache, &request, fineness) {
+        Ok(built) => built,
+        Err(refusal) => return refusal,
     };
     let shape = &part.shape;
     let build_ms = t0.elapsed().as_millis() as u64;
@@ -1302,6 +1296,10 @@ struct Assembled {
     deflection_mm: f64,
 }
 
+fn as_floats(of: &[glam::DVec3]) -> impl Iterator<Item = f32> + '_ {
+    of.iter().flat_map(|v| [v.x as f32, v.y as f32, v.z as f32])
+}
+
 impl Assembled {
     fn append(&mut self, body: Option<&str>, reference: bool, measured: Measured, omit_mesh: bool) {
         let Measured {
@@ -1329,16 +1327,8 @@ impl Assembled {
 
         if !omit_mesh {
             let vertex_offset = (self.positions.len() / 3) as u32;
-            self.positions.extend(
-                mesh.vertices
-                    .iter()
-                    .flat_map(|v| [v.x as f32, v.y as f32, v.z as f32]),
-            );
-            self.normals.extend(
-                mesh.normals
-                    .iter()
-                    .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32]),
-            );
+            self.positions.extend(as_floats(&mesh.vertices));
+            self.normals.extend(as_floats(&mesh.normals));
             self.indices
                 .extend(mesh.indices.iter().map(|i| *i as u32 + vertex_offset));
             self.face_runs.extend(mesh.faces.iter().map(|run| FaceRun {
@@ -2427,6 +2417,8 @@ mod tests {
             omit_mesh: false,
             exactly: None,
             fit_pairs: None,
+            one_at_a_time: false,
+            drawn_to: None,
         }
     }
 

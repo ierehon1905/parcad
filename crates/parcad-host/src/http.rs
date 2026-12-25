@@ -273,6 +273,7 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/session/events", get(session_events))
         .route("/api/session/shown", post(session_shown))
         .route("/api/evaluate", post(evaluate))
+        .route("/api/arriving/{name}/{seen}", get(arriving))
         .route("/api/measure", post(measure))
         .route("/api/measure-aside", post(measure_aside))
         .route("/api/beside-each-other", post(beside_each_other))
@@ -314,13 +315,14 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
 /// 429 with `Retry-After` when waiting would let it in, 413 for a body or a
 /// script too large, 507 for a full account. A geometry route is a build; a
 /// signed link's download is a file read, which a chat client showing
-/// pictures makes many of, and is not counted. Only a build asked again is a
+/// pictures makes many of, and is not counted; nor is a body arriving early,
+/// part of the answer to an evaluation already admitted. Only a build asked again is a
 /// loop: the rest is what a window reads and reports, on a timer and from
 /// every window of the account alike.
 async fn admitted(request: Request, next: Next) -> Response {
     let tenant = tenant::current();
     let route = request.uri().path().to_string();
-    if tenant.mode != tenant::Mode::Hosted || route.starts_with("/api/exports/") {
+    if tenant.mode != tenant::Mode::Hosted || ["/api/exports/", "/api/arriving/"].iter().any(|free| route.starts_with(free)) {
         return next.run(request).await;
     }
     let builds = ["/api/evaluate", "/api/measure", "/api/beside-each-other", "/api/built/", "/api/inspect-edge-target", "/api/export/", "/api/photo"]
@@ -571,7 +573,7 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
 }
 
 mod evaluated;
-use evaluated::{build_project, evaluate, EvaluateRequest};
+use evaluated::{arriving, build_project, evaluate, EvaluateRequest};
 
 /// Geometry work is blocking and slow — the OCCT path is a whole subprocess.
 ///

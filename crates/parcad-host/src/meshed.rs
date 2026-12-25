@@ -22,23 +22,7 @@ pub fn pack(mut evaluated: service::Evaluated) -> Result<Vec<u8>, String> {
     let normals = std::mem::take(&mut evaluated.normals);
     let indices = std::mem::take(&mut evaluated.indices);
     let text = serde_json::to_vec(&evaluated).map_err(|e| format!("encoding the reply: {e}"))?;
-    let pad = (4 - text.len() % 4) % 4;
-    let mut out = Vec::with_capacity(
-        16 + text.len() + pad + 4 * (positions.len() + normals.len() + indices.len()),
-    );
-    for len in [text.len(), positions.len(), normals.len(), indices.len()] {
-        out.extend_from_slice(&(len as u32).to_le_bytes());
-    }
-    out.extend_from_slice(&text);
-    out.resize(out.len() + pad, b' ');
-    positions
-        .iter()
-        .chain(&normals)
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    indices
-        .iter()
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    Ok(out)
+    Ok(parcad_occt::packet::meshed(&text, &positions, &normals, &indices))
 }
 
 #[cfg(test)]

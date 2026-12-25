@@ -26,6 +26,10 @@ name = "bench_graph"
 required-features = ["kernel"]
 
 [[example]]
+name = "side_by_side"
+required-features = ["kernel"]
+
+[[example]]
 name = "section_fuzz"
 required-features = ["kernel"]
 

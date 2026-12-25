@@ -77,7 +77,7 @@ export function ViewportPane() {
     // In a narrow window the part is above the editor pane, at a height that leaves the pane the larger share;
     // while a phone's keyboard is up over the assistant it has whatever the field leaves (`state.askingOnPhone`).
     <section
-      class={`relative flex-1 min-w-0 max-md:order-first max-md:min-h-0 ${
+      class={`relative isolate flex-1 min-w-0 max-md:order-first max-md:min-h-0 ${
         S.codeVisible.value && !S.askingOnPhone.value ? "max-md:flex-none max-md:h-[40%]" : ""
       }`}
     >

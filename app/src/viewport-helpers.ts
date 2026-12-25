@@ -54,6 +54,17 @@ export function isTranslation(matrix: THREE.Matrix4): boolean {
   return diagonal && m[1] === 0 && m[2] === 0 && m[4] === 0 && m[6] === 0 && m[8] === 0 && m[9] === 0;
 }
 
+/** A mesh as three reads it, over the arrays the kernel sent. */
+export function bufferGeometry(geo: Geometry): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(geo.positions, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(geo.normals, 3));
+  // Expanded triangles carry per-corner normals, so there is nothing to index.
+  if (geo.indices.length > 0) g.setIndex(new THREE.BufferAttribute(geo.indices, 1));
+  g.computeBoundingSphere();
+  return g;
+}
+
 /** The box one body's triangles fill, as drawn. */
 export function spanBox(geo: Geometry, span: { start: number; count: number }): THREE.Box3 {
   const box = new THREE.Box3();
@@ -63,4 +74,23 @@ export function spanBox(geo: Geometry, span: { start: number; count: number }): 
     box.expandByPoint(point.fromArray(geo.positions, (indexed ? geo.indices[corner] : corner) * 3));
   }
   return box;
+}
+
+/** The box `points` fill once `matrix` has moved them. */
+export function reachOf(points: Float32Array, matrix: THREE.Matrix4): THREE.Box3 {
+  const m = matrix.elements;
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < points.length; i += 3) {
+    const x = points[i];
+    const y = points[i + 1];
+    const z = points[i + 2];
+    // Column-major, as three keeps it.
+    for (let axis = 0; axis < 3; axis++) {
+      const v = m[axis] * x + m[axis + 4] * y + m[axis + 8] * z + m[axis + 12];
+      if (v < lo[axis]) lo[axis] = v;
+      if (v > hi[axis]) hi[axis] = v;
+    }
+  }
+  return new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi));
 }

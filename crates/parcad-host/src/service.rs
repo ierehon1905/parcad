@@ -31,6 +31,7 @@ pub use parcad_evaluation::{
 use parcad_evaluation::treatments;
 pub use parcad_occt::MeshFor;
 mod alone;
+pub mod arriving;
 mod builds;
 pub use builds::patience_of_a_window;
 mod thickness;
@@ -1711,6 +1712,7 @@ fn build_exact(
     let t0 = std::time::Instant::now();
     if needs == Needs::Drawing && !want_step {
         opts.drawing = true;
+        opts.on_drawn = arriving::on_drawn();
         opts.pairs = parcad_occt::Pairs::Held;
     } else {
         opts.pairs = parcad_occt::Pairs::Within(pairs_within.as_millis() as u64);

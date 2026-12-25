@@ -57,6 +57,10 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         breadcrumb(&format!("node {id} reused from the last build"));
         return Ok(built);
     }
+    super::ahead::still_wanted()?;
+    if let Some(refusal) = REUSE.with(|slot| slot.borrow_mut().as_mut().and_then(|reuse| reuse.cache.refused.remove(&key))) {
+        return Err(refusal);
+    }
     REUSE.with(|slot| {
         if let Some(reuse) = slot.borrow_mut().as_mut() {
             reuse.under.push(Vec::new());

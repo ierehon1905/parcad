@@ -6,6 +6,9 @@
  * part exactly, and taking it away reads as the picture coming into focus. It
  * is out of focus while it waits because it is of the last save and nothing in
  * it has been measured; a band of focus crossing it says work is going on.
+ *
+ * Once bodies of the part are drawn it lies under the canvas instead, which
+ * draws nothing behind them until the picture is taken away.
  */
 
 import { useEffect } from "preact/hooks";
@@ -22,12 +25,13 @@ export function PartArriving() {
   const url = arriving.picture.value?.url;
   if (!url) return null;
   const waiting = arriving.waiting.value;
+  const under = arriving.begun.value;
 
   return (
     <div
       id="part-arriving"
       aria-hidden="true"
-      class={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity ease-out ${waiting ? "" : "opacity-0"}`}
+      class={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity ease-out ${under ? "-z-10" : waiting ? "" : "opacity-0"}`}
       style={{ containerType: "size", background: `linear-gradient(${skyTop}, ${skyBottom})`, transitionDuration: `${arriving.FADE_MS}ms` }}
     >
       <div

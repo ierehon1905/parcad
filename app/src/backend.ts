@@ -25,8 +25,9 @@ import { listen } from "@tauri-apps/api/event";
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
 import type { Said } from "./assistant-log";
 import type { FontTable } from "./dsl";
-import { asArrays, evaluatedFrom, evaluatedIn } from "./meshed";
+import { asArrays, evaluatedFrom, evaluatedIn, unpackEach } from "./meshed";
 import type { Eye } from "./viewport-helpers";
+import type { ProjectList } from "./project-list";
 import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
 /**
@@ -140,58 +141,6 @@ function save(blob: Blob, filename: string) {
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
-}
-
-/** One part, as much as the host can say without evaluating it. */
-export interface ProjectPart {
-  kind: "part";
-  /** The leaf, for a label. */
-  name: string;
-  /** Slash-separated from the project root. This is the id everything takes. */
-  path: string;
-  /** The manifest's title, or the file stem made readable. Never empty. */
-  title: string;
-  /** False for a loose `.js`, which cannot carry a title or a thumbnail. */
-  bundle: boolean;
-  /** The script's digest: what a thumbnail must have been drawn from to be current. */
-  source: string;
-  /** The `preview.png` there is to ask for, and what it was drawn from; null when there is none. */
-  thumbnail: Drawn | null;
-  tags: string[];
-  /** Bodies the window hides when it opens the part, kept in its folder; absent when none are. */
-  hidden?: string[];
-  /** Seconds since the epoch, from the file itself. */
-  modified: number | null;
-  /** One of the parts a hosted server gives every account: saving it makes a copy of the account's own. */
-  shipped?: boolean;
-  /** In an account on a hosted server, the day (`YYYY-MM-DD`) this part is deleted unless it is opened, built or saved first. */
-  expires?: string;
-}
-
-/** Both null for a picture from before thumbnails carried them. */
-export interface Drawn {
-  source: string | null;
-  look: number | null;
-}
-
-export interface ProjectFolder {
-  kind: "folder";
-  name: string;
-  path: string;
-  children: ProjectEntry[];
-}
-
-export type ProjectEntry = ProjectFolder | ProjectPart;
-
-export interface ProjectList {
-  /** Every part, flattened — the same paths MCP lists. */
-  projects: string[];
-  /** The same parts with their folders, which is what the picker draws. */
-  tree: ProjectEntry[];
-  /** The folder on disk, so the UI can tell the user where their parts are. */
-  directory: string;
-  /** The part to open on a first visit, when this transport has an opinion. */
-  preferred?: string;
 }
 
 export async function listProjects(): Promise<ProjectList> {
@@ -363,12 +312,12 @@ export function editor(): Promise<Editor | null> {
  * Write a thumbnail of the script whose digest is `source`, without touching
  * the script. Refused when `part.js` has changed since.
  */
-export async function saveProjectPreview(name: string, preview: string, source: string, look: number): Promise<void> {
+export async function saveProjectPreview(name: string, preview: string, source: string, look: number, framed: number[]): Promise<void> {
   if (inTauri) {
-    await invoke("save_project_preview", { name, preview, source, look });
+    await invoke("save_project_preview", { name, preview, source, look, framed });
     return;
   }
-  await put(`preview/${route(name)}`, { preview, source, look });
+  await put(`preview/${route(name)}`, { preview, source, look, framed });
 }
 
 /** A saved part built by the host, its script run in the host's sandbox rather than this page. */
@@ -802,7 +751,10 @@ export function watchFirstRebuild(listener: (evaluated: unknown) => void): () =>
  * The part, as soon as it is meshed: what the snapshot does not say yet is
  * named in `measuring`, for {@link measure} to fill in while it is on screen.
  */
-export async function evaluate<T>(graph: unknown, showing?: { part?: string; source: string; first?: boolean }): Promise<T> {
+export async function evaluate<T>(
+  graph: unknown,
+  showing?: { part?: string; source: string; first?: boolean; arriving?: string },
+): Promise<T> {
   if (inTab) {
     const host = await page();
     const shipped = showing && (await host.prebuilt.take(showing.part, showing.source));
@@ -818,11 +770,24 @@ export async function evaluate<T>(graph: unknown, showing?: { part?: string; sou
     return (await host.host.evaluate(graph, true)) as T;
   }
   if (inTauri) {
-    return evaluatedIn<T>(await invoke<ArrayBuffer>("evaluate", { graph, measureLater: true, firstDraw: showing?.first }));
+    return evaluatedIn<T>(await invoke<ArrayBuffer>("evaluate", { graph, measureLater: true, firstDraw: showing?.first, arriving: showing?.arriving }));
   }
-  const body = sending("POST", { graph, measure_later: true, first_draw: showing?.first }, asArrays);
+  const body = sending("POST", { graph, measure_later: true, first_draw: showing?.first, arriving: showing?.arriving }, asArrays);
   const response = await request("evaluate", body, "the host refused the request");
   return evaluatedFrom<T>(response);
+}
+
+/**
+ * The bodies drawn so far of an evaluation still under way, past the first
+ * `seen`: `name` is what it was sent as `arriving`. Waits a second for one, and
+ * answers with none where the kernel is in this page and nothing runs beside it.
+ */
+export async function arriving<T>(name: string, seen: number): Promise<T[]> {
+  if (inTab) return [];
+  const drawn = inTauri
+    ? await invoke<ArrayBuffer>("arriving", { name, seen })
+    : await (await request(`arriving/${name}/${seen}`, { method: "GET" }, "no bodies")).arrayBuffer();
+  return unpackEach(drawn) as T[];
 }
 
 /** The next of what an evaluation left in `measuring`, and the snapshot as far as it goes. */

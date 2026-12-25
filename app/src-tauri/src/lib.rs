@@ -11,11 +11,17 @@
 use parcad_host::{http, live_photo, mcp, meshed, photo, projects, routes, service, session, variants};
 
 #[tauri::command(async)]
-async fn evaluate(graph: serde_json::Value, measure_later: Option<bool>, first_draw: Option<bool>) -> Result<tauri::ipc::Response, String> {
+async fn evaluate(
+    graph: serde_json::Value,
+    measure_later: Option<bool>,
+    first_draw: Option<bool>,
+    arriving: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
     let doc = service::parse_graph(graph)?;
     tokio::task::spawn_blocking(move || {
         let evaluated = if measure_later == Some(true) {
-            service::evaluate_first(&doc, (first_draw == Some(true)).then(service::patience_of_a_window))?
+            let budget = (first_draw == Some(true)).then(service::patience_of_a_window);
+            service::arriving::watched(arriving, || service::evaluate_first(&doc, budget))?
         } else {
             service::evaluate(&doc, None)?
         };
@@ -24,6 +30,12 @@ async fn evaluate(graph: serde_json::Value, measure_later: Option<bool>, first_d
     .await
     .map_err(|e| format!("the evaluation task did not finish: {e}"))?
     .map(tauri::ipc::Response::new)
+}
+
+/// The bodies drawn so far of an evaluation still under way, after the first `seen`.
+#[tauri::command(async)]
+async fn arriving(name: String, seen: usize) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(service::arriving::next(&name, seen).await)
 }
 
 /// Off the main thread: the part is on screen while this runs.
@@ -257,8 +269,8 @@ fn editor() -> Option<service::Editor> {
 /// The thumbnail alone. See the HTTP adapter's `save_project_preview` for why
 /// this does not go through `save_project`.
 #[tauri::command]
-fn save_project_preview(name: String, preview: String, source: String, look: u32) -> Result<(), String> {
-    projects::write_preview_data_url(&name, &preview, &source, look)
+fn save_project_preview(name: String, preview: String, source: String, look: u32, framed: Option<[f64; 6]>) -> Result<(), String> {
+    projects::write_preview_data_url(&name, &preview, &source, look, framed)
 }
 
 /// A part's thumbnail as a data URL, asked for one card at a time.
@@ -521,6 +533,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             evaluate,
+            arriving,
             measure,
             measure_aside,
             beside_each_other,

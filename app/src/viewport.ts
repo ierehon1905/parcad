@@ -4,7 +4,7 @@
  */
 
 import * as THREE from "three";
-import { boxCorners, type Eye, gradientTexture, isTranslation, niceStep, spanBox } from "./viewport-helpers";
+import { boxCorners, bufferGeometry, type Eye, gradientTexture, isTranslation, niceStep, reachOf, spanBox } from "./viewport-helpers";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
@@ -273,6 +273,7 @@ const AWAKE_MS = 300;
 export class Viewport {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private readonly sky: THREE.Color | THREE.Texture;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
   private readonly partGroup = new THREE.Group();
@@ -347,6 +348,8 @@ export class Viewport {
   private focus: readonly string[] = [];
   /** A camera move under way, from `look`: interpolated by the render loop. */
   private flight?: Flight;
+  /** Whether a hand has turned the view since `frameAll`. */
+  steered = false;
   /** Where the near plane cuts into the part: see `buildNearCut`. */
   private nearCut?: { world: THREE.Group; screen: THREE.Group };
   /** Set by the ResizeObserver; applied by the frame that then draws. */
@@ -397,7 +400,7 @@ export class Viewport {
   ) {
     // `stencil` defaults to false since three r163, and the cap's stencil test
     // does not fail safe without a buffer: it passes over the whole viewport.
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = sceneLook.lights.some((light) => light.kind === "sun");
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -410,10 +413,11 @@ export class Viewport {
     container.appendChild(this.renderer.domElement);
     this.axes = new AxisTriad(container);
 
-    this.scene.background =
+    this.sky =
       typeof sceneLook.sky === "string"
         ? new THREE.Color(backdrop(sceneLook.sky, sceneLook))
         : gradientTexture([backdrop(sceneLook.sky[0], sceneLook), backdrop(sceneLook.sky[1], sceneLook)]);
+    this.scene.background = this.sky;
 
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100000);
     // Z is up, as everywhere else in this project.
@@ -424,7 +428,10 @@ export class Viewport {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     // A hand on the part outranks a preset on its way.
-    this.controls.addEventListener("start", () => (this.flight = undefined));
+    this.controls.addEventListener("start", () => {
+      this.flight = undefined;
+      this.steered = true;
+    });
     this.controls.addEventListener("change", this.wake);
     for (const type of ["pointerdown", "pointermove", "pointerup", "pointerleave", "wheel"]) {
       this.renderer.domElement.addEventListener(type, this.wake, { passive: true });
@@ -1028,18 +1035,40 @@ export class Viewport {
     return patches;
   }
 
+  /**
+   * Add one body of a part still being built, where the part in the box
+   * `whole` will have it, over the part's picture or the scene's own backdrop.
+   * `setGeometry` takes these down. Nothing on them can be picked.
+   */
+  arrive(body: Geometry, whole: Bounds) {
+    const g = bufferGeometry(body);
+    const mesh = new THREE.Mesh(g, wornAlone(dressFaces(g, body, this.sceneLook, this.scene.environment), this.sceneLook));
+    mesh.castShadow = true;
+    const { group, hairlines, wide } = edgeLines(body.edges ?? [], this.sceneLook.edges);
+    for (const { line, width } of wide) this.fitFatLine(line.material, width);
+    this.hairlines.push(...hairlines);
+    this.wideEdges.push(...wide);
+    this.partGroup.add(group.add(mesh));
+    this.outline.setCreases(false);
+    this.partBounds = whole;
+    this.layGround();
+    this.setBackdrop(this.scene.background !== null);
+    this.fitPosedBox(this.drawnBox());
+    this.wake();
+  }
+
+  /** Draw the scene's own backdrop, or nothing behind the part, for the picture under the canvas to show: that has a grid and a shadow of its own. */
+  setBackdrop(on: boolean) {
+    this.scene.background = on ? this.sky : null;
+    for (const floor of [this.grid, this.ground]) if (floor) floor.visible = on;
+    this.wake();
+  }
+
   /** Replace the displayed part. */
   setGeometry(geo: Geometry, bounds: Bounds) {
     this.clearPart();
 
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(geo.positions, 3));
-    g.setAttribute("normal", new THREE.BufferAttribute(geo.normals, 3));
-    // Expanded triangles carry per-corner normals, so there is nothing to index.
-    if (geo.indices.length > 0) {
-      g.setIndex(new THREE.BufferAttribute(geo.indices, 1));
-    }
-    g.computeBoundingSphere();
+    const g = bufferGeometry(geo);
     const material =
       DEBUG === "normals" ? new THREE.MeshNormalMaterial() : dressFaces(g, geo, this.sceneLook, this.scene.environment);
     const triangles = (geo.indices.length || geo.positions.length / 3) / 3;
@@ -1379,8 +1408,7 @@ export class Viewport {
   }
 
   /** The depth range and the sun, around the part as it now stands. */
-  private fitPosedBox() {
-    const box = this.posedBox();
+  private fitPosedBox(box = this.posedBox()) {
     if (box.isEmpty()) return;
     this.partCorners = boxCorners(box);
     this.depthPoints = [...this.partCorners, ...this.groundCorners];
@@ -1845,6 +1873,7 @@ export class Viewport {
 
   /** Frame the part, filling the view. */
   frameAll(bounds: Bounds) {
+    this.steered = false;
     const box = new THREE.Box3(
       new THREE.Vector3(bounds.min.x, bounds.min.y, bounds.min.z),
       new THREE.Vector3(bounds.max.x, bounds.max.y, bounds.max.z),
@@ -1957,46 +1986,4 @@ function bodyPoints(body: DrawnBody): Float32Array {
 }
 
 
-/** The box `points` fill once `matrix` has moved them. */
-function reachOf(points: Float32Array, matrix: THREE.Matrix4): THREE.Box3 {
-  const m = matrix.elements;
-  const lo = [Infinity, Infinity, Infinity];
-  const hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < points.length; i += 3) {
-    const x = points[i];
-    const y = points[i + 1];
-    const z = points[i + 2];
-    // Column-major, as three keeps it.
-    for (let axis = 0; axis < 3; axis++) {
-      const v = m[axis] * x + m[axis + 4] * y + m[axis + 8] * z + m[axis + 12];
-      if (v < lo[axis]) lo[axis] = v;
-      if (v > hi[axis]) hi[axis] = v;
-    }
-  }
-  return new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi));
-}
-
 const scratch = new THREE.Vector3();
-
-
-
-
-
-/** Bump when the thumbnail's camera or scene changes, and every card redraws. */
-export const THUMBNAIL_LOOK = 2;
-
-let still: Viewport | undefined;
-
-/**
- * The part as its picker card shows it: this viewport's scene, framed from the
- * default angle, drawn off screen. One viewport serves every card, so a folder
- * of a thousand parts is a thousand frames and still one WebGL context.
- */
-export function drawThumbnail(geo: Geometry, bounds: Bounds): string {
-  still ??= new Viewport(document.createElement("div"), {}, false);
-  still.setGeometry(geo, bounds);
-  still.frameAll(bounds);
-  const png = still.snapshot();
-  still.clearPart();
-  return png;
-}

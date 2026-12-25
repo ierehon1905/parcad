@@ -9,7 +9,10 @@ use parcad_core::measure::MassProperties;
 use parcad_core::mechanism::Linkage;
 use serde::{Deserialize, Serialize};
 
+mod breadcrumbs;
 mod thickness;
+
+pub use breadcrumbs::{breadcrumb, on_thread, thread_waits, BREADCRUMB, DRAWN, REPLY, RESIDENT, THREAD_BREADCRUMB};
 pub use thickness::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -77,6 +80,15 @@ pub struct Request {
     /// an evaluate that held its pairs back ([`Pairs::Held`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_pairs: Option<FitPairs>,
+    /// Build every body on one thread, in the script's order: what the host
+    /// asks after a build side by side died, so the crash names its operation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_at_a_time: bool,
+    /// Where to write each body as soon as it is drawn, for a window to show
+    /// before the part is whole: this path and the body's number, said on
+    /// stderr behind [`DRAWN`]. Only bodies built side by side are written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_to: Option<PathBuf>,
 }
 
 /// The finest deflection asked of the mesher, in mm: a shown mesh's.
@@ -2170,28 +2182,6 @@ impl BuildId {
         }
         None
     }
-}
-
-/// What a serving worker prints to stderr, followed by the reply path, once
-/// the reply is on disk. The host reads stderr anyway, for breadcrumbs, and
-/// stdout is OCCT's.
-pub const REPLY: &str = "@reply ";
-
-/// What a serving worker prints to stderr before each `@reply`, followed by
-/// the kilobytes it still holds now the request is answered (`resident`), so
-/// the host can decide whether to keep it without a syscall of its own.
-pub const RESIDENT: &str = "@resident ";
-
-/// Marker the worker prints to stderr before each risky step.
-///
-/// When OCCT takes the process down there is no error value to return, so the
-/// last breadcrumb is the only evidence of what it was doing. Turning "the
-/// kernel died" into "the kernel died filleting node 3 at radius 6" is the
-/// difference between an agent that can recover and one that is stuck.
-pub const BREADCRUMB: &str = "@stage ";
-
-pub fn breadcrumb(stage: &str) {
-    eprintln!("{BREADCRUMB}{stage}");
 }
 
 #[cfg(test)]

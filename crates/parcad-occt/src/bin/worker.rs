@@ -20,6 +20,7 @@ use parcad_occt::serve::run;
 use std::io::{BufRead, Read};
 
 fn main() {
+    resident::share_pools();
     let mut cache = BuildCache::default();
     if let Some(reply_path) = std::env::args().nth(1) {
         let mut input = Vec::new();

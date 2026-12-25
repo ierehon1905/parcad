@@ -68,6 +68,22 @@ pub fn unpack_response(bytes: &[u8]) -> Result<(Response, Vec<Carried>), String>
     Ok((response, parts.files))
 }
 
+/// A mesh as a window reads it (`app/src/meshed.ts`): the lengths of `json`
+/// and of the three arrays as four u32, then each, `json` padded with spaces to
+/// where an array of four-byte values may start.
+pub fn meshed(json: &[u8], positions: &[f32], normals: &[f32], indices: &[u32]) -> Vec<u8> {
+    let pad = (4 - json.len() % 4) % 4;
+    let mut out = Vec::with_capacity(16 + json.len() + pad + 4 * (positions.len() + normals.len() + indices.len()));
+    for len in [json.len(), positions.len(), normals.len(), indices.len()] {
+        out.extend_from_slice(&(len as u32).to_le_bytes());
+    }
+    out.extend_from_slice(json);
+    out.resize(out.len() + pad, b' ');
+    positions.iter().chain(normals).for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+    indices.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+    out
+}
+
 /// `[json, positions, normals, indices, files]` as five u32 counts, then each
 /// in that order; a file is a u32-prefixed path and a u32-prefixed body.
 fn pack(
@@ -214,6 +230,8 @@ mod tests {
             omit_mesh: false,
             exactly: None,
             fit_pairs: None,
+            one_at_a_time: false,
+            drawn_to: None,
         }
     }
 

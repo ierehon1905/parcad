@@ -23,7 +23,7 @@ import type {
   ProjectFolder,
   ProjectList,
   ProjectPart,
-} from "./backend";
+} from "./project-list";
 
 export type { ProjectEntry, ProjectFolder, ProjectPart };
 

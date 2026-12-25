@@ -3,35 +3,43 @@
 //! sampled (`sample bench_graph 5`), and timings without a process per run.
 //!
 //!     cargo run -p parcad-occt --features kernel --profile iterate --example bench_graph -- \
-//!         graph.json [--runs N] [--warm] [--edit before.json] [--drawing] [--overview] [--reply out.json]
+//!         graph.json [--runs N] [--warm] [--edit before.json] [--drawing] [--overview] [--reply out.json] [--one-at-a-time] [--nearest N]
 //!
 //! Each run builds from an empty cache unless `--warm`, which keeps one cache
 //! across runs, as a worker serving the same part again does. `--edit` builds
 //! `before.json` into the run's cache first, untimed, so the run times the
 //! graph as an edit of it. `--reply` writes the last run's reply with its
 //! timings zeroed, to compare two builds of the worker reply for reply.
+//! `--nearest` measures that many of the nearest body pairs exactly, as an
+//! evaluate from the app does with 17; without it every pair is measured,
+//! which takes minutes on a part of a hundred bodies.
 
 use parcad_occt::backend::BuildCache;
-use parcad_occt::protocol::{MeshFor, Pairs, Request, Response, SHOWN_DEFLECTION_MM};
+use parcad_occt::protocol::{Exactly, MeshFor, Pairs, Request, Response, SHOWN_DEFLECTION_MM};
 use std::time::Instant;
 
 fn main() {
+    parcad_occt::resident::share_pools();
     let mut args = std::env::args().skip(1);
     let Some(path) = args.next() else {
-        eprintln!("usage: bench_graph <graph.json> [--runs N] [--warm] [--edit before.json] [--drawing] [--overview] [--reply out.json]");
+        eprintln!("usage: bench_graph <graph.json> [--runs N] [--warm] [--edit before.json] [--drawing] [--overview] [--reply out.json] [--one-at-a-time] [--nearest N]");
         std::process::exit(2);
     };
     let mut runs = 5;
     let mut warm = false;
     let mut drawing = false;
+    let mut one_at_a_time = false;
+    let mut nearest: Option<usize> = None;
     let mut mesh_for = MeshFor::Showing;
     let mut before: Option<parcad_core::graph::Doc> = None;
     let mut reply: Option<String> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--nearest" => nearest = args.next().and_then(|n| n.parse().ok()),
             "--runs" => runs = args.next().and_then(|n| n.parse().ok()).expect("--runs takes a number"),
             "--warm" => warm = true,
             "--drawing" => drawing = true,
+            "--one-at-a-time" => one_at_a_time = true,
             "--overview" => mesh_for = MeshFor::Overview,
             "--reply" => reply = Some(args.next().expect("--reply takes a path")),
             "--edit" => {
@@ -57,8 +65,10 @@ fn main() {
         pairs: Pairs::Every,
         drawing,
         omit_mesh: false,
-        exactly: None,
+        exactly: nearest.map(|nearest| Exactly { nearest, ..Exactly::default() }),
         fit_pairs: None,
+        one_at_a_time,
+        drawn_to: None,
     };
     let mut cache = BuildCache::default();
     for run in 0..runs {

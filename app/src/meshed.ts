@@ -21,6 +21,17 @@ export function unpackMeshed(payload: ArrayBuffer | Uint8Array): unknown {
   return json;
 }
 
+/** Several of the above, each behind its length as a u32. */
+export function unpackEach(payload: ArrayBuffer): unknown[] {
+  const found: unknown[] = [];
+  for (let at = 0; at < payload.byteLength; ) {
+    const [length] = new Uint32Array(payload, at, 1);
+    found.push(unpackMeshed(new Uint8Array(payload, at + 4, length)));
+    at += 4 + length;
+  }
+  return found;
+}
+
 /** What a request asks for to be answered this way, and what such an answer says it is. */
 export const asArrays = "application/octet-stream";
 

@@ -28,6 +28,16 @@ fn held_kb_trimming_over(threshold_kb: u64) -> Option<u64> {
     held_kb_now()
 }
 
+/// Have every thread allocate from the same few pools, to be called before
+/// this process starts a thread. glibc gives each thread one of its own, and
+/// one that built a body keeps what it freed. docs/ARCHITECTURE.md, "Built side by side".
+pub fn share_pools() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn return_freed_pages() {
     extern "C" {

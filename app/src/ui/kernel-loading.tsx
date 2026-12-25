@@ -20,7 +20,7 @@ const mb = (bytes: number) => fmt(bytes / 1_000_000);
 export function KernelLoading() {
   const load = S.kernelLoad.value;
   const nothingOfIt = !S.snapshot.value || arriving.late.value;
-  const building = !load && nothingOfIt && !arriving.picture.value && S.status.value.tone === "busy";
+  const building = !load && nothingOfIt && !arriving.picture.value && !arriving.begun.value && S.status.value.tone === "busy";
   if (!load && !building) return null;
 
   const text = load
