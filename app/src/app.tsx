@@ -26,6 +26,7 @@ import { Titlebar } from "./ui/titlebar";
 import { TooltipLayer } from "./ui/tooltip";
 import { UpdateBar } from "./ui/update-bar";
 import { ViewportPane } from "./ui/viewport-pane";
+import { watchUsage } from "./usage";
 
 export function App() {
   useEffect(() => engine.watchMcp(), []);
@@ -34,6 +35,7 @@ export function App() {
   useEffect(() => engine.watchUpdates(), []);
   useEffect(assistant.watch, []);
   useEffect(watchThumbnails, []);
+  useEffect(watchUsage, []);
   useEffect(S.watchVisibleHeight, []);
   useEffect(keys, []);
 

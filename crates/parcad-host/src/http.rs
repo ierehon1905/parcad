@@ -1538,6 +1538,7 @@ mod tests {
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
         assert_eq!(day.calls["/api"], 38, "{day:?}");
+        assert_eq!((day.calls_by_route["GET /api/projects"], day.calls_by_route["GET /api/built/{*name}"]), (12, 11), "{day:?}");
         assert_eq!(day.limited["same_call"], 1, "{day:?}");
         assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["same_call"], 1, "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();

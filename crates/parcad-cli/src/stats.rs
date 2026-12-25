@@ -34,6 +34,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
         "day", "calls", "builds", "build s", "failed", "limited", "starts"
     );
     let mut tools = std::collections::BTreeMap::<String, u64>::new();
+    let mut routes = std::collections::BTreeMap::<String, u64>::new();
     let mut failures = std::collections::BTreeMap::<String, u64>::new();
     let mut refused = std::collections::BTreeMap::<String, u64>::new();
     let mut timed_out = std::collections::BTreeMap::<String, u64>::new();
@@ -64,7 +65,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
             sum(&day.limited),
             day.starts
         );
-        for (into, from) in [(&mut tools, &day.calls), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited)] {
+        for (into, from) in [(&mut tools, &day.calls), (&mut routes, &day.calls_by_route), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited)] {
             for (name, count) in from {
                 *into.entry(name.clone()).or_default() += count;
             }
@@ -95,6 +96,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     println!("\noffers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
     println!("door:     {written_after_refusal} saves, edits or exports went through after a failing verdict refused one");
     println!("\ncalls:    {}", ranked(tools));
+    println!("window:   {}", ranked(routes));
     println!("people:   the most in one day, and the days anyone called it");
     let mut people: Vec<_> = people.into_iter().collect();
     people.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));

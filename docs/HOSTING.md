@@ -285,7 +285,8 @@ turns it off) the server counts, per UTC day, what tells an operator whether
 the service works, and nothing that names anyone
 (`crates/parcad-host/src/stats.rs`):
 
-- calls by tool name, every `/api` request as one `/api`;
+- calls by tool name, every `/api` request as one `/api`, and those requests by
+  route, as the router spells it, which says what ParCAD web signed in is used for;
 - how many different accounts called each tool that day. Which ones is held in
   memory until the day ends and never written, so a restart can count an
   account twice that day;

@@ -302,7 +302,7 @@ const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
 const EFFECTIVE = "10 November 2026";
-const PRIVACY_EFFECTIVE = "20 December 2026";
+const PRIVACY_EFFECTIVE = "26 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -319,7 +319,7 @@ export function privacy(assistant: AssistantProviders = "none"): string {
   return page(
     "Privacy · ParCAD",
     `<h1>Privacy</h1>
-<p>Effective ${PRIVACY_EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev is run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
+<p>Effective ${PRIVACY_EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev and the site parcad.dev are run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
 <h2>What we keep</h2>
 <ul>
 <li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted.</li>
@@ -335,6 +335,7 @@ ${
 <li><strong>Statistics</strong>: we count totals of how the service is used, by day or by week, such as tool calls, builds and their failures, calls a limit refused, how many people sign up, come back and get a file, what stops the others, which AI client accounts used (such as ChatGPT or Claude), how new accounts signed in, and the answers to the optional question "Where did you hear about ParCAD?"${
   assistant !== "none" ? ", and of the built-in assistant's requests: how many accounts made one, how many ended in a saved part, how many accounts used up their week's allowance, how many requests were refused and why, and what the model use cost by provider" : ""
 }. Each total is a number for a day or a week under a name from a fixed list. None holds an IP address, email address, account id, anything you wrote or any per-person record, none is combined with data that could identify you, and none reads anything from your device. Totals are added and dropped as the service changes, always within these limits; anything beyond them is a change to this notice (see Changes).</li>
+<li><strong>Visits to parcad.dev</strong>: the landing page and ParCAD web count, by the day, which pages are opened, what kind of place a visit came from (such as a search engine or an AI chat), whether the screen is a phone's and whether you are signed in, and which steps are taken, such as pressing Add to Claude, building a part or exporting a file. Each is a total under a name from a fixed list, deleted after two years. For this we set no cookie, store nothing in your browser and give your visit no id, and we keep no IP address, no account, no part and nothing you typed. A browser that sends Do Not Track or Global Privacy Control is not counted.</li>
 </ul>
 <p>Your parts hold whatever you or your AI client put in them, so keep other people's personal data and your own secrets out of them. We look inside a part only to run the service, to deal with abuse or a legal demand, or when you ask us to.</p>
 <h2>Why</h2>

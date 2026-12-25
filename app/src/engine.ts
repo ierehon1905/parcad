@@ -32,6 +32,7 @@ import { instrumentTreatmentCalls, sourceOffset, treatmentAtCursor, treatmentCal
 import * as S from "./state";
 import { store, stored } from "./store";
 import type { EdgeCurve, Evaluated, TargetPreview } from "./state";
+import { count, countFailure } from "./usage";
 import * as variants from "./variant-sweep";
 import type { Shown } from "./backend";
 import type { Geometry } from "./viewport";
@@ -201,6 +202,8 @@ export async function run() {
     // edit that changed it would be a confident wrong answer.
     resolvedTargets.clear();
     const shown = show(result);
+    // One built before the page was served says nothing of this visitor's own kernel.
+    if (!result.shipped) count("built");
     // The picker's card is a picture of the part as it opens.
     if (name !== null && !result.shipped && S.lastVariant.peek()?.opens !== false) held = { ...shown, source: built.source, files, path: name };
     previewTreatmentAtCursor();
@@ -214,6 +217,7 @@ export async function run() {
   } catch (e) {
     if (!left()) {
       e = e instanceof Error ? new Error(locateNodes(e.message)) : e;
+      countFailure(e, () => edits);
       showError(e);
       const of = asked ?? variants.declared.peek()?.default;
       if (of !== undefined && textBuilt === edits) variants.keep(of, { error: e instanceof Error ? e.message : String(e) });
@@ -882,6 +886,7 @@ export function dismissUpdate(): void {
 export function watchKernel(): () => void {
   const stopLoad = backend.watchKernelLoad((load) => {
     S.kernelLoad.value = load.phase === "ready" ? undefined : load;
+    if (load.phase === "failed") count("kernel_failed");
   });
   // A build that travelled with the page is replaced by this tab's own, unless
   // the reader has moved on to something else in the meantime.
@@ -889,6 +894,7 @@ export function watchKernel(): () => void {
     const result = evaluated as Evaluated;
     if (!showingShipped) return;
     show(result);
+    count("built");
     S.setStatus(reportOf(result));
   });
   return () => {
@@ -1196,9 +1202,11 @@ export async function runExport(format: keyof typeof EXPORTERS) {
     // actually is, and the file manager has just been opened on it; saying only
     // "exported part.stl" is what made the old export impossible to find.
     const ahead = variants.shown.peek();
+    count(`exported_${format}`);
     S.setStatus(of && ahead !== undefined && ahead !== of.name ? `exported ${name}, which is ${of.name}: ${ahead} is not on screen yet` : `exported ${name}`);
     clearError();
   } catch (err) {
+    count("export_failed");
     showError(err);
     S.setStatus("export failed", "failed");
   }
@@ -1451,6 +1459,8 @@ export function typedPart(): { name: string; script: string } | undefined {
 export async function signInToAccount(ask?: string) {
   const door = backend.accountDoor;
   if (!door) return;
+  count("sign_in");
+  if (ask) count("assistant_asked");
   S.setStatus("opening the sign-in", "busy");
   try {
     if (!door.signedIn && S.isDirty.peek()) await saveOpenPart();

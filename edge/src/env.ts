@@ -52,6 +52,8 @@ export interface Env {
   TEST_SIGN_IN?: string;
   OAUTH_KV: KVNamespace;
   ACCOUNTS: KVNamespace;
+  /** The daily totals of parcad.dev's pages (`page-counts.ts`); unset, a page's report is answered and kept nowhere. */
+  COUNTS?: D1Database;
   OAUTH_PROVIDER: OAuthHelpers;
 }
 

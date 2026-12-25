@@ -24,6 +24,7 @@ import { hoverTooltip, type EditorView, type Tooltip } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
 import { Fragment, render } from "preact";
 
+import { byHand } from "./editor-marks";
 import type { Info } from "./intellisense/analyzer";
 import { Card, InfoCard, Rule } from "./intellisense/card";
 import { hoverCardOpen } from "./intellisense/extensions";
@@ -236,7 +237,7 @@ function HoverCard({
                        rounded-xs cursor-pointer hover:border-accent hover:text-accent"
                 title={action.detail}
                 onClick={() => {
-                  view.dispatch({ changes: action.edit });
+                  view.dispatch({ changes: action.edit, annotations: byHand.of(true) });
                   view.focus();
                 }}
               >

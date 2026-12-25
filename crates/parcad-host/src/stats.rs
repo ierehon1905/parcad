@@ -29,6 +29,8 @@ pub struct Day {
     pub starts: u32,
     /// MCP calls by tool name; every `/api` request under `/api`.
     pub calls: BTreeMap<String, u64>,
+    /// Those `/api` requests by route, as the router spells it (`POST /api/export/3mf`): what a signed-in window was used for.
+    pub calls_by_route: BTreeMap<String, u64>,
     /// Different accounts that called each MCP tool. A restart forgets who was counted, so its day can count one twice.
     pub people_by_tool: BTreeMap<String, u64>,
     /// Calls answered with an error, by its kind (`mcp::error_data`).
@@ -241,6 +243,9 @@ impl Stats {
         let tool = asked.counted();
         self.change(unix_now(), |day| {
             *day.calls.entry(tool.to_string()).or_default() += 1;
+            if let Asked::Route(route) = asked {
+                *day.calls_by_route.entry(route.to_string()).or_default() += 1;
+            }
             match outcome {
                 Outcome::Answered => {}
                 Outcome::Failed { kind, cause } => {
@@ -487,6 +492,7 @@ mod tests {
         assert_eq!(day.limited_by_tool["read_docs"]["calls_per_minute"], 1);
         assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["builds_per_minute"], 1);
         assert_eq!(day.calls["/api"], 2, "every route is one /api among the calls");
+        assert_eq!(day.calls_by_route, BTreeMap::from([("GET /api/built/{*name}".to_string(), 2)]), "and by route, tools left out");
         assert_eq!(day.failed_by_tool["/api"]["api"], 1);
         assert_eq!((day.builds, day.build_ms, day.starts), (1, 1500, 1));
         let _ = std::fs::remove_dir_all(&dir);

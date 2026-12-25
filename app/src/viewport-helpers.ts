@@ -3,6 +3,7 @@
 import * as THREE from "three";
 
 import type { Geometry } from "./viewport";
+import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 /** A camera as the photo renderer takes it (`Eye` in crates/parcad-photo). */
 export interface Eye {
@@ -93,4 +94,14 @@ export function reachOf(points: Float32Array, matrix: THREE.Matrix4): THREE.Box3
     }
   }
   return new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi));
+}
+
+/** Calls `turned` as a hand moves the camera. `start` is the press itself, which a click has too, so the camera has to move while it is held. */
+export function whenTurned(controls: OrbitControls, turned: () => void) {
+  let held = false;
+  controls.addEventListener("start", () => (held = true));
+  controls.addEventListener("end", () => (held = false));
+  controls.addEventListener("change", () => {
+    if (held) turned();
+  });
 }
