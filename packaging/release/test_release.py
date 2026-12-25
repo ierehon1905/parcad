@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
+import deployed
 import plan
 import retry
 import server
@@ -91,6 +92,27 @@ class Server(unittest.TestCase):
     def test_a_later_version_is_no_reason_to_wait(self):
         self.assertTrue(self.watch((0, "0.0.80"))[0])
         self.assertTrue(self.watch((0, "0.0.100"))[0])
+
+
+class Deployed(unittest.TestCase):
+    COUNTERS = "Count what people do on parcad.dev by the day, and never who"
+
+    def commit(self, sha, title, parents=1):
+        return {"sha": sha, "commit": {"message": f"{title}\n\nWhy."}, "parents": [{}] * parents}
+
+    def test_what_a_deploy_would_undo_is_named(self):
+        live = [self.commit("7e4f27f8bd39", self.COUNTERS)]
+        self.assertEqual(deployed.undone(live, [self.commit("e97543419", "0.0.79")]), [f"7e4f27f8 {self.COUNTERS}"])
+
+    def test_a_cherry_pick_is_carried_under_another_id(self):
+        live = [self.commit("7e4f27f8bd39", self.COUNTERS), self.commit("aaaaaaaaaaaa", "Merge main", parents=2)]
+        self.assertEqual(deployed.undone(live, [self.commit("33b3c1020000", self.COUNTERS)]), [])
+
+    def test_only_a_deploy_that_succeeded_is_live(self):
+        states = {3: ["in_progress"], 2: ["failure", "in_progress"], 1: ["inactive", "success"]}
+        listed = [{"id": number, "sha": f"sha{number}"} for number in states]
+        self.assertEqual(deployed.live(listed, states.get), "sha1")
+        self.assertIsNone(deployed.live(listed[:2], states.get))
 
 
 class Retry(unittest.TestCase):

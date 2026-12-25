@@ -126,7 +126,7 @@ there `release.yml` runs by itself:
 | `server` | `image` | watches mcp.parcad.dev take that image by itself (`hetzner/README.md`, "Upgrading") and keep it; fails if it went back |
 | `release` | every platform and `server` | signs the updater bundles, uploads to a draft, compares it with what was built, publishes |
 | `channels` | `release` | `publish.yml`: Homebrew, winget, the MCP Registry, the image's `latest` |
-| `site` | `web` and `server` | deploys parcad.dev |
+| `site` | `web` and `server` | deploys parcad.dev, unless that would undo a commit deployed there by hand since: it names the commit, and the rest of the release goes on |
 
 Only Linux stands between a tag and the hosted server. A version the server
 refuses is published nowhere: fix it and release the next one.

@@ -377,7 +377,7 @@ source comment. Run it before calling anything in docs/PERCEPTION.md done, read
 | the Claude Code and Codex plugin | `packaging/plugin/`, listed by `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`; its README says how to release and submit it |
 | the plugin in Claude's directory | `packaging/claude-plugin/` — the same skills pointed at mcp.parcad.dev, with no local server or scripts, which the directory takes only from a Verified organisation; `tools/publish-claude-plugin.sh` copies it to `ierehon1905/parcad-claude-plugin`, the repository the directory reads |
 | the MCP bundle and its registry entry | `packaging/mcpb/` — packed by the release workflow; its README is the per-release checklist |
-| what a release does once its tag is pushed, and what it takes from an earlier build | `.github/workflows/release.yml` over `packaging/release/*.py` (`plan`, `server`, `retry`, each tested on GitHub's own records); the notes it publishes are `packaging/notes/<version>.md`; packaging/README.md, "On each release" |
+| what a release does once its tag is pushed, and what it takes from an earlier build | `.github/workflows/release.yml` over `packaging/release/*.py` (`plan`, `server`, `deployed`, `retry`, each tested on GitHub's own records); the notes it publishes are `packaging/notes/<version>.md`; packaging/README.md, "On each release" |
 | how the hosted box takes a new version, and goes back | `packaging/hetzner/parcad-upgrade`, rehearsed by `test-upgrade.sh` there |
 | which package managers carry parcad, and how a release reaches them | `packaging/README.md`; manifests are templates filled by `packaging/render.py` in `.github/workflows/publish.yml` |
 | the sandbox agent scripts run in | `crates/parcad-host/src/script.rs` |

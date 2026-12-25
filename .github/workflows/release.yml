@@ -103,6 +103,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      deployments: read
     with:
       deploy: false
 
@@ -335,6 +336,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      deployments: read
     with:
       deploy: true
       run: ${{ needs.plan.outputs.web || github.run_id }}
