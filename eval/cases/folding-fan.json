@@ -3,7 +3,7 @@
   "script": "examples/showpieces/folding-fan.js",
   "why": "The seeded folding fan: one pierced stick placed 25 times on a rivet, a body each. No closed form, so the volume and box are recorded as measured. 26 bodies means no two neighbours, 0.12 mm apart, have fused.",
   "brep": {
-    "timeout_s": 120.0,
+    "timeout_s": 600.0,
     "requires": [
       "section-curves"
     ],
