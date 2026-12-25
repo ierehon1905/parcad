@@ -87,3 +87,30 @@ fn worker_path() -> Result<PathBuf, OcctError> {
         )
     }))
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::super::{tests::WORKER_ENV, Worker};
+    use super::WorkerFile;
+    use std::io::Write;
+
+    /// The caller's next build belongs to the kernel on disk, not to a process of the one it replaced.
+    #[test]
+    fn a_worker_whose_file_was_replaced_is_not_used_again() {
+        let _env = WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let path = std::env::temp_dir().join(format!("parcad-replaced-worker-{}", std::process::id()));
+        let newer = path.with_extension("newer");
+        std::fs::copy("/bin/cat", &path).unwrap();
+        std::fs::copy("/bin/cat", &newer).unwrap();
+        std::fs::OpenOptions::new().append(true).open(&newer).unwrap().write_all(b"\n").unwrap();
+        let before = WorkerFile::at(path.clone());
+        Worker::spawn(&before).unwrap().release();
+        // As an installer does it: Linux refuses to write into a file that is running.
+        std::fs::rename(&newer, &path).unwrap();
+        let after = WorkerFile::at(path.clone());
+        assert_ne!(before, after);
+        assert!(Worker::take(&after, None).is_none());
+        assert!(Worker::take(&before, None).is_none(), "and it was stopped rather than kept for nobody");
+        let _ = std::fs::remove_file(&path);
+    }
+}

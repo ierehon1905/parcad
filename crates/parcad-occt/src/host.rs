@@ -853,7 +853,7 @@ mod tests {
 
     /// `PARCAD_OCCT_WORKER` is process-wide and cargo runs tests in parallel,
     /// so every test that points it at a shim holds this while it does.
-    static WORKER_ENV: Mutex<()> = Mutex::new(());
+    pub(super) static WORKER_ENV: Mutex<()> = Mutex::new(());
 
     fn shim(name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -1176,21 +1176,6 @@ mod tests {
             }
             other => panic!("expected Crashed, got: {other}"),
         }
-    }
-
-    /// The caller's next build belongs to the kernel on disk, not to a process of the one it replaced.
-    #[test]
-    fn a_worker_whose_file_was_replaced_is_not_used_again() {
-        let path = std::env::temp_dir().join(format!("parcad-replaced-worker-{}", std::process::id()));
-        std::fs::copy("/bin/cat", &path).unwrap();
-        let before = WorkerFile::at(path.clone());
-        Worker::spawn(&before).unwrap().release();
-        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"\n").unwrap();
-        let after = WorkerFile::at(path.clone());
-        assert_ne!(before, after);
-        assert!(Worker::take(&after, None).is_none());
-        assert!(Worker::take(&before, None).is_none(), "and it was stopped rather than kept for nobody");
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
