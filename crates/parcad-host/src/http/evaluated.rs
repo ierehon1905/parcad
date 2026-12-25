@@ -1,17 +1,29 @@
 //! The two routes that answer with a mesh.
 
-use super::{blocking, EvaluateRequest, Failed};
+use super::{blocking, Failed};
 use crate::{routes, service};
 use axum::extract::Path;
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+pub(super) struct EvaluateRequest {
+    pub(super) graph: serde_json::Value,
+    /// Reply once the part is meshed, leaving the rest to `/api/measure`.
+    #[serde(default)]
+    pub(super) measure_later: bool,
+    /// Nothing of this part is on screen yet, so its drawing may take `service::patience_of_a_window`.
+    #[serde(default)]
+    pub(super) first_draw: bool,
+}
 
 pub(super) async fn evaluate(headers: HeaderMap, Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     meshed(headers, move || {
         if request.measure_later {
-            service::evaluate_first(&doc, None)
+            service::evaluate_first(&doc, request.first_draw.then(service::patience_of_a_window))
         } else {
             service::evaluate(&doc, None)
         }

@@ -18,7 +18,7 @@ export const picture = signal<{ path: string; url?: string } | undefined>(undefi
 
 /** The open part has yet to be drawn, and its build has not failed. */
 export const waiting = computed(
-  () => S.openPath.value !== undefined && S.drawnPath.value !== S.openPath.value && S.status.value.tone !== "failed",
+  () => S.openPath.value !== undefined && S.drawnPath.value !== S.openPath.value && !S.errorText.value,
 );
 
 /** The wait has gone on for `SHOWN_AFTER_MS`. */

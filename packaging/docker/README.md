@@ -171,7 +171,7 @@ workspace, and the front page says so.
 | `PARCAD_LIMIT_<NAME>` | the hosted defaults | one per-account limit, `--limit name=value`: `PARCAD_LIMIT_CALLS_PER_MINUTE=30`, `PARCAD_LIMIT_STORAGE_MB=off`. docs/HOSTING.md, "Limits", has every name |
 | `PARCAD_WORKER_MEMORY_MB` | unset (the container's limit less 1 GB, shared among the builds) | the memory each kernel worker may allocate, or `off`; `--worker-memory-mb` |
 | `PARCAD_OCCT_WORKER` | unset | the worker binary; unset, it is the one beside `parcad` |
-| `PARCAD_OCCT_TIMEOUT` | unset (20 s) | seconds a kernel request may run before the worker is stopped, when a call asks for no `timeout_s`; the window, which cannot ask, gets three times it, outside a browser tab; raise it when emulated |
+| `PARCAD_OCCT_TIMEOUT` | unset (20 s) | seconds a kernel request may run before the worker is stopped, when a call asks for no `timeout_s`; the window, which cannot ask, gets three times it to draw a part it opens and to measure it, outside a browser tab; raise it when emulated |
 
 The tokens file is `/etc/parcad/tokens`, the accounts live under
 `/data/tenants` and the link secret at `/data/link-secret`; all three are

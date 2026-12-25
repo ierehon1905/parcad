@@ -17,7 +17,7 @@ beforeEach(() => {
   S.projects.value = { parts: [part("engine", true), part("knob", true), part("new", false)] } as never;
   S.openPath.value = undefined;
   S.drawnPath.value = undefined;
-  S.setStatus("evaluating", "busy");
+  S.errorText.value = "";
   arriving.picture.value = undefined;
   stop = arriving.watch();
 });
@@ -67,15 +67,16 @@ test("a part without a picture, or whose picture cannot be read, leaves the card
   answer = async (path) => `picture of ${path}`;
 });
 
-test("a build that fails takes the picture down, and the next try brings it back", async () => {
+test("a build that fails takes the picture down until one succeeds, whatever the status says next", async () => {
   S.openPath.value = "engine";
   await after(arriving.SHOWN_AFTER_MS + 50);
-  S.setStatus("failed", "failed");
+  S.errorText.value = "the kernel refused";
   await after(arriving.FADE_MS + 50);
   expect(arriving.picture.value).toBeUndefined();
-  S.setStatus("evaluating", "busy");
+  S.setStatus("saved");
   await after(arriving.SHOWN_AFTER_MS + 50);
-  expect(arriving.picture.value?.url).toBe("picture of engine");
+  expect(arriving.waiting.value).toBe(false);
+  expect(arriving.picture.value).toBeUndefined();
 });
 
 test("a part renamed while it is on screen is still drawn", async () => {

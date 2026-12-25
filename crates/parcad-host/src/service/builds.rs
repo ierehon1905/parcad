@@ -252,12 +252,12 @@ pub(super) fn keep_checks(key: &str, checks: &ChecksReport) {
     change(key, |build| build.checks = Some(checks.clone()));
 }
 
-/// The most kernel time one step of drawing or measuring a window's part gets,
+/// The most kernel time a window's first draw of a part, or one step of measuring it, gets,
 /// within what the account may ask for: three times a call's default, since a
 /// window has no `timeout_s` to raise. The showcase engine took 22 s to draw
 /// on a busy machine, and a window that stopped at 20 showed nothing at all.
 /// A browser tab's default is already that long.
-pub(super) fn patience_of_a_window() -> Duration {
+pub fn patience_of_a_window() -> Duration {
     let times = if cfg!(target_os = "emscripten") { 1 } else { 3 };
     (times * parcad_occt::default_timeout()).min(crate::tenant::current().limits.kernel_timeout_max)
 }

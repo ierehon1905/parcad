@@ -32,6 +32,7 @@ use parcad_evaluation::treatments;
 pub use parcad_occt::MeshFor;
 mod alone;
 mod builds;
+pub use builds::patience_of_a_window;
 mod thickness;
 mod warm;
 pub use thickness::{wall_thickness, ThicknessReport, ThinKind, ThinSpot};
@@ -1109,7 +1110,7 @@ pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, 
 }
 
 fn evaluate_first_for(doc: &Doc, budget: Option<Duration>, mesh_for: MeshFor) -> Result<Evaluated, String> {
-    let built = build_exact(doc, Some(budget.unwrap_or_else(builds::patience_of_a_window)), false, Needs::Drawing, mesh_for)?;
+    let built = build_exact(doc, budget, false, Needs::Drawing, mesh_for)?;
     let measures = built.measures()?;
     let mut evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pending_pairs(&built.success));

@@ -11,11 +11,11 @@
 use parcad_host::{http, live_photo, mcp, meshed, photo, projects, routes, service, session, variants};
 
 #[tauri::command(async)]
-async fn evaluate(graph: serde_json::Value, measure_later: Option<bool>) -> Result<tauri::ipc::Response, String> {
+async fn evaluate(graph: serde_json::Value, measure_later: Option<bool>, first_draw: Option<bool>) -> Result<tauri::ipc::Response, String> {
     let doc = service::parse_graph(graph)?;
     tokio::task::spawn_blocking(move || {
         let evaluated = if measure_later == Some(true) {
-            service::evaluate_first(&doc, None)?
+            service::evaluate_first(&doc, (first_draw == Some(true)).then(service::patience_of_a_window))?
         } else {
             service::evaluate(&doc, None)?
         };

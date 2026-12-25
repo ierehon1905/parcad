@@ -1003,7 +1003,7 @@ mod tests {
     /// still to come, then the print check, from the build kept between them.
     #[test]
     fn the_window_draws_first_and_measures_after_in_a_tab_too() {
-        // A window's step gets three times a call's budget; compiled for a tab, whose own default is as long, once.
+        // A step of measuring gets three times a call's budget; compiled for a tab, whose own default is as long, once.
         let patience_ms = 60_000;
         in_tab(|_| {
             let paused = call(Input::Route {
@@ -1011,7 +1011,7 @@ mod tests {
                 path: "evaluate".into(),
                 body: json!({"graph": graph(13), "measure_later": true}),
             });
-            let drawn = through_kernel_within(patience_ms, paused, |request| {
+            let drawn = through_kernel(paused, |request| {
                 assert!(request.drawing, "only what drawing needs");
                 let mut drawn = cube(13.0);
                 if let Response::Ok(success) = &mut drawn {

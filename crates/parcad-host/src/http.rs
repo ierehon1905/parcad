@@ -69,14 +69,6 @@ pub fn loopback(port: u16) -> SocketAddr {
 }
 
 #[derive(Deserialize)]
-struct EvaluateRequest {
-    graph: serde_json::Value,
-    /// Reply once the part is meshed, leaving the rest to `/api/measure`.
-    #[serde(default)]
-    measure_later: bool,
-}
-
-#[derive(Deserialize)]
 struct InspectRequest {
     graph: serde_json::Value,
     node: usize,
@@ -579,7 +571,7 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
 }
 
 mod evaluated;
-use evaluated::{build_project, evaluate};
+use evaluated::{build_project, evaluate, EvaluateRequest};
 
 /// Geometry work is blocking and slow — the OCCT path is a whole subprocess.
 ///

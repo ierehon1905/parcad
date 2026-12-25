@@ -802,7 +802,7 @@ export function watchFirstRebuild(listener: (evaluated: unknown) => void): () =>
  * The part, as soon as it is meshed: what the snapshot does not say yet is
  * named in `measuring`, for {@link measure} to fill in while it is on screen.
  */
-export async function evaluate<T>(graph: unknown, showing?: { part?: string; source: string }): Promise<T> {
+export async function evaluate<T>(graph: unknown, showing?: { part?: string; source: string; first?: boolean }): Promise<T> {
   if (inTab) {
     const host = await page();
     const shipped = showing && (await host.prebuilt.take(showing.part, showing.source));
@@ -818,9 +818,9 @@ export async function evaluate<T>(graph: unknown, showing?: { part?: string; sou
     return (await host.host.evaluate(graph, true)) as T;
   }
   if (inTauri) {
-    return evaluatedIn<T>(await invoke<ArrayBuffer>("evaluate", { graph, measureLater: true }));
+    return evaluatedIn<T>(await invoke<ArrayBuffer>("evaluate", { graph, measureLater: true, firstDraw: showing?.first }));
   }
-  const body = sending("POST", { graph, measure_later: true }, asArrays);
+  const body = sending("POST", { graph, measure_later: true, first_draw: showing?.first }, asArrays);
   const response = await request("evaluate", body, "the host refused the request");
   return evaluatedFrom<T>(response);
 }
