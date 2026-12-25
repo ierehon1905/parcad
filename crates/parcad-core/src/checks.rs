@@ -501,6 +501,11 @@ impl Check {
         self.clear.as_ref().or(self.interferes.as_ref()).or(self.touching.as_ref())
     }
 
+    /// Whether answering it takes sweeping a body through its range.
+    pub fn moves_a_body(&self) -> bool {
+        self.turns.is_some() || self.slides.is_some() || self.moves.is_some() || self.pushes.is_some()
+    }
+
     /// The motion a `turns` or `slides` check describes.
     pub fn motion(&self) -> Option<Motion<'_>> {
         if let Some(turn) = &self.turns {

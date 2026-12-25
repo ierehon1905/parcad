@@ -15,6 +15,8 @@ use std::collections::HashMap;
 /// Steps a coordinate is rounded to over the part's longest side: 0.005 mm on an 80 mm part.
 const POSITION_BITS: u32 = 14;
 const NORMAL_BITS: u32 = 10;
+/// Wide enough for any second difference of two points of the grid and of an edge standing a little outside it.
+const LINE_BITS: u32 = 24;
 
 /// What the walk met across an open edge. `mesh.ts` spells the same numbers.
 #[derive(Clone, Copy)]
@@ -186,18 +188,60 @@ fn planes(out: &mut Vec<u8>, values: &[u32], bytes: usize) {
     }
 }
 
-/// The mesh as bytes for zstd: counts, the grid, each face's triangle count, then the streams.
-pub(crate) fn walk(positions: &[f32], normals: &[f32], indices: &[u32], face_runs: &[FaceRun]) -> Vec<u8> {
-    let mut low = [f32::INFINITY; 3];
-    let mut longest = f32::MIN_POSITIVE;
-    for axis in 0..3 {
-        let along = || positions.iter().skip(axis).step_by(3).copied();
-        low[axis] = along().fold(f32::INFINITY, f32::min);
-        longest = longest.max(along().fold(f32::NEG_INFINITY, f32::max) - low[axis]);
+/// The grid a part's vertices are rounded to, and the points of its edges with them, so a line stays on its corner.
+pub(crate) struct Grid {
+    low: [f32; 3],
+    step: f32,
+}
+
+impl Grid {
+    pub(crate) fn over(positions: &[f32]) -> Self {
+        let mut low = [f32::INFINITY; 3];
+        let mut longest = f32::MIN_POSITIVE;
+        for axis in 0..3 {
+            let along = || positions.iter().skip(axis).step_by(3).copied();
+            low[axis] = along().fold(f32::INFINITY, f32::min);
+            longest = longest.max(along().fold(f32::NEG_INFINITY, f32::max) - low[axis]);
+        }
+        Self { low, step: longest / ((1 << POSITION_BITS) - 1) as f32 }
     }
-    let grid = longest / ((1 << POSITION_BITS) - 1) as f32;
-    let on_grid: Vec<[i32; 3]> =
-        positions.chunks_exact(3).map(|p| std::array::from_fn(|axis| ((p[axis] - low[axis]) / grid).round() as i32)).collect();
+
+    fn place(&self, point: &[f32]) -> [i32; 3] {
+        std::array::from_fn(|axis| ((point[axis] - self.low[axis]) / self.step).round() as i32)
+    }
+}
+
+/// Every edge's points as bytes for zstd: how many edges, each one's count of
+/// points, then how far each point lies from where the two before it lead. A
+/// line's first point is told from the last of the edge before.
+pub(crate) fn lines<'a>(grid: &Grid, edges: impl Iterator<Item = &'a [[f32; 3]]>) -> Vec<u8> {
+    let mut counts = Vec::new();
+    let mut residues: [Vec<u32>; 3] = Default::default();
+    let mut last = [0; 3];
+    for points in edges {
+        counts.push(points.len() as u32);
+        let mut before = None;
+        for point in points {
+            let at = grid.place(point);
+            for axis in 0..3 {
+                let expected = before.map_or(last[axis], |before: [i32; 3]| 2 * last[axis] - before[axis]);
+                residues[axis].push(residue(at[axis] - expected, LINE_BITS));
+            }
+            before = Some(if before.is_none() { at } else { last });
+            last = at;
+        }
+    }
+    let mut out = (counts.len() as u32).to_le_bytes().to_vec();
+    planes(&mut out, &counts, 3);
+    for residues in &residues {
+        planes(&mut out, residues, 3);
+    }
+    out
+}
+
+/// The mesh as bytes for zstd: counts, the grid, each face's triangle count, then the streams.
+pub(crate) fn walk(grid: &Grid, positions: &[f32], normals: &[f32], indices: &[u32], face_runs: &[FaceRun]) -> Vec<u8> {
+    let on_grid: Vec<[i32; 3]> = positions.chunks_exact(3).map(|p| grid.place(p)).collect();
     let unfolded: Vec<[i32; 2]> = normals.chunks_exact(3).map(octahedral).collect();
     let mut walk = Walk {
         positions: &on_grid,
@@ -217,7 +261,7 @@ pub(crate) fn walk(positions: &[f32], normals: &[f32], indices: &[u32], face_run
     for count in [walk.count, face_runs.len() as u32, walk.steps.len() as u32, walk.links.len() as u32] {
         out.extend(count.to_le_bytes());
     }
-    for value in [low[0], low[1], low[2], grid] {
+    for value in [grid.low[0], grid.low[1], grid.low[2], grid.step] {
         out.extend(value.to_le_bytes());
     }
     for run in face_runs {
@@ -280,16 +324,22 @@ mod tests {
         let mut mesh = Mesh::default();
         bent_plate(9, 4, 0.0, &mut mesh);
         bent_plate(4, 1, 6.0, &mut mesh);
-        let packed = walk(&mesh.positions, &mesh.normals, &mesh.indices, &mesh.face_runs);
+        let packed = walk(&Grid::over(&mesh.positions), &mesh.positions, &mesh.normals, &mesh.indices, &mesh.face_runs);
         let packed = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, packed);
-        let shared = serde_json::json!({ "mesh": mesh, "packed": packed });
+        let along = |from: u32, to: u32| (from..=to).map(|v| std::array::from_fn(|axis| mesh.positions[v as usize * 3 + axis])).collect::<Vec<[f32; 3]>>();
+        // One along the plate, one of a single point, one off the plate and back to where it began.
+        let edges = [along(0, 9), along(12, 12), vec![[-1.0, 20.0, 3.0], [4.0, -2.5, 9.0], [-1.0, 20.0, 3.0]]];
+        let drawn = lines(&Grid::over(&mesh.positions), edges.iter().map(Vec::as_slice));
+        let drawn = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, drawn);
+        let shared = serde_json::json!({ "mesh": mesh, "packed": packed, "edges": edges, "lines": drawn });
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval/viewer-mesh.json");
         if std::env::var_os("PARCAD_RECORD").is_some() {
             std::fs::write(path, format!("{shared}\n")).unwrap();
         }
         let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(
-            recorded["packed"], shared["packed"],
+            (&recorded["packed"], &recorded["lines"]),
+            (&shared["packed"], &shared["lines"]),
             "the mesh is written another way: change app/src/viewer/mesh.ts and VIEWER_FORMAT with it, then record with PARCAD_RECORD=1"
         );
     }
@@ -301,7 +351,7 @@ mod tests {
         let normals = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let indices = [0, 1, 2, 1, 0, 3, 1, 0, 4, 0, 0, 1, 2, 2, 2];
         let runs = [FaceRun { face: 0, start: 0, count: 5 }];
-        let packed = walk(&positions, &normals, &indices, &runs);
+        let packed = walk(&Grid::over(&positions), &positions, &normals, &indices, &runs);
         assert_eq!(u32::from_le_bytes(packed[..4].try_into().unwrap()), 5, "every vertex is written once");
     }
 }

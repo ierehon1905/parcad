@@ -11,11 +11,9 @@
 //! What a photo looks like is decided in [`scene`], as plain numbers, so it is
 //! tested without either and the same everywhere a renderer runs.
 
-#[cfg(feature = "gpu-renderer")]
 mod bvh;
 #[cfg(any(feature = "renderer", feature = "gpu-renderer"))]
 pub mod denoise;
-#[cfg(feature = "gpu-renderer")]
 mod gloss;
 #[cfg(feature = "gpu-renderer")]
 pub mod gpu;
@@ -29,6 +27,8 @@ pub mod scene;
 pub mod trace;
 #[cfg(feature = "renderer")]
 mod ospray;
+pub mod wire;
+pub mod world;
 
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -58,6 +58,10 @@ pub enum Scene {
     Dark,
     /// Sun and sky over a warm grey ground.
     Outdoor,
+}
+
+impl Scene {
+    pub const ALL: [Scene; 5] = [Scene::Studio, Scene::Window, Scene::Clay, Scene::Dark, Scene::Outdoor];
 }
 
 /// What a body is made of. Plastics and anodised metal take the body's

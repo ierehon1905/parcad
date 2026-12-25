@@ -404,6 +404,14 @@ pub struct ViewRequest {
     #[serde(default)]
     #[schemars(skip)]
     pub marks: Option<crate::marked_view::Asked>,
+    // How the viewer's own photo is dressed (`viewer_pack::PHOTO_FORMAT`).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub photo: crate::photo::Dress,
+    // The next piece of a photo too long for one reply: nothing is built.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub piece: Option<crate::in_pieces::Asked>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -849,6 +857,9 @@ pub struct OnScreen {
     /// carries the viewer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shown_in_chat: bool,
+    /// Why a chat that draws parts was sent none with the reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_in_chat: Option<String>,
 }
 
 /// edit_part's arguments: which text, which changes, and then evaluate_part's
@@ -1471,9 +1482,16 @@ impl Parcad {
             let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
             return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::image(data, "image/png")]));
         }
+        let photo = request.format.as_deref() == Some(PHOTO_FORMAT);
         let format = MeshFormat::asked(request.format.as_deref());
         let viewed = blocking(move || {
-            viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s, format)
+            if let Some(asked) = &request.piece {
+                return crate::in_pieces::later(asked);
+            }
+            if photo {
+                return viewer_photo(request.script.as_deref(), request.project.as_deref(), request.variant, request.photo, request.timeout_s);
+            }
+            viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s, format, PackedFor::ThePage)
         })
         .await?;
         let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
@@ -2056,7 +2074,7 @@ impl Parcad {
         name = "open_project",
         annotations(title = "Show a part to the user in 3D", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("open_project"),
-        description = "Opens a saved project for the user to see, once: a chat's 3D view of a part stays open and redraws itself after each edit_part and save_project, so after a change call this only when that reply's `chat_view` says no view is open. It shows in the parcad app, ParCAD web, every open window, and any MCP Apps chat as a 3D view beside the reply, which is all a hosted parcad has. Takes a path from list_projects. A part that has only been built has no path until save_project writes it. Reply fields: `shown_in_chat` is true when the reply carried the part inline for the chat to draw, and absent when the client draws nothing, the part did not build, or it exceeded the inline size limit. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. Waits up to `wait_s` for a window to report."
+        description = "Opens a saved project for the user to see, once: a chat's 3D view of a part stays open and redraws itself after each edit_part and save_project, so after a change call this only when that reply's `chat_view` says no view is open. It shows in the parcad app, ParCAD web, every open window, and any MCP Apps chat as a 3D view beside the reply, which is all a hosted parcad has. Takes a path from list_projects. A part that has only been built has no path until save_project writes it. Reply fields: `shown_in_chat` is true when the reply carried the part for the chat to draw; `not_in_chat` says why a chat that draws parts was sent none, and with neither the client draws nothing. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. Waits up to `wait_s` for a window to report."
     )]
     async fn open_project(
         &self,
@@ -2071,28 +2089,30 @@ impl Parcad {
             if !the_chat_draws_the_part() || crate::page::active() {
                 return None;
             }
-            Some(blocking(move || viewer_mesh(None, Some(&project), None, None, format)).await)
+            Some(blocking(move || viewer_mesh(None, Some(&project), None, None, format, PackedFor::TheReply)).await)
         };
         let (shown, packed) = tokio::join!(on_screen(opened, request.wait_s, request.script), for_the_chat);
-        let viewer = packed.map(|packed| match packed {
-            Ok(mesh) => mesh,
-            Err(refused) => serde_json::json!({ "error": refused.message }),
-        });
-        let mut reply = serde_json::to_value(OnScreen { shown_in_chat: true, ..shown })
-            .map_err(|e| ErrorData::internal_error(format!("serialising the session: {e}"), None))?;
-        let viewer = viewer.filter(|viewer| {
-            // Errors are tiny and must always reach the viewer inline.
-            viewer.get("error").is_some() || inline_viewer_fits(&reply, viewer)
-        });
-        let carried = viewer.as_ref().is_some_and(|viewer| viewer.get("error").is_none());
-        let key = if carried { format.meta_key() } else { VIEWER_META };
-        if !carried {
-            if let Some(obj) = reply.as_object_mut() {
-                obj.remove("shown_in_chat");
+        let told = |shown: OnScreen| serde_json::to_value(shown).map_err(|e| ErrorData::internal_error(format!("serialising the session: {e}"), None));
+        let (reply, for_the_page) = match packed {
+            None => (told(shown)?, None),
+            Some(Err(refused)) => {
+                let why = refused.message.to_string();
+                (told(OnScreen { not_in_chat: Some(why.clone()), ..shown })?, Some(serde_json::json!({ VIEWER_META: { "error": why } })))
             }
-        }
-        Ok(rmcp::model::CallToolResult::structured(reply)
-            .with_meta(viewer.map(|viewer| rmcp::model::MetaObject(meta(serde_json::json!({ key: viewer }))))))
+            Some(Ok(part)) => {
+                let mut reply = told(OnScreen { shown_in_chat: true, ..shown })?;
+                if inline_viewer_fits(&reply, &part) {
+                    (reply, Some(serde_json::json!({ format.meta_key(): part })))
+                } else {
+                    let why = too_large_inline(&part);
+                    let said = reply.as_object_mut().expect("the session is an object");
+                    said.remove("shown_in_chat");
+                    said.insert("not_in_chat".into(), format!("{why}; its view asks for it by a call of its own, which not every chat passes on").into());
+                    (reply, Some(serde_json::json!({ VIEWER_APART_META: { "why": why } })))
+                }
+            }
+        };
+        Ok(rmcp::model::CallToolResult::structured(reply).with_meta(for_the_page.map(|page| rmcp::model::MetaObject(meta(page)))))
     }
 
     /// Change what is on the user's screen, as an ordinary edit.
@@ -3345,6 +3365,7 @@ fn identified(session: session::Session, viewers: Vec<session::Viewer>, with_scr
         script: with_script.then_some(session.script),
         viewers,
         shown_in_chat: false,
+        not_in_chat: None,
     }
 }
 
@@ -4335,23 +4356,23 @@ mod tests {
     }
 
     /// The chat viewer draws a part before it is measured and says which
-    /// figures are still the mesh's, but measures first a part whose sliders
-    /// and fail marks read judged checks: the lever's `pushes` check opens at
-    /// drive 1, and its card marks it there.
+    /// figures are still the mesh's, and waits a little for a part whose fail
+    /// marks read judged checks: the lever's `pushes` check opens at drive 1,
+    /// and its card marks it there. The print check, which no page reads, it never waits for.
     #[test]
     #[ignore = "needs the kernel worker"]
     fn the_viewer_draws_first_unless_a_check_moves_a_body() {
         crate::projects::tests::scoped(|_| {
             let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
             let header = |script: &str| {
-                let viewed = viewer_mesh(Some(script), None, None, None, MeshFormat::Walk).expect("the part should build");
+                let viewed = viewer_mesh(Some(script), None, None, None, MeshFormat::Walk, PackedFor::ThePage).expect("the part should build");
                 let packed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, viewed["header"].as_str().unwrap()).unwrap();
                 serde_json::from_slice::<serde_json::Value>(&zstd::decode_all(packed.as_slice()).unwrap()).unwrap()
             };
             let drawn = header("return { a: box(10, 10, 10), b: box(10, 10, 10).at(20, 0, 0) };");
             assert_eq!(drawn["measuring"][0]["field"], "volume_mm3", "{}", drawn["measuring"]);
             let lever = header(include_str!("../../../eval/scripts/lever-push-opens.js"));
-            assert!(lever.get("measuring").is_none(), "{}", lever["measuring"]);
+            assert_eq!(lever["measuring"], serde_json::json!([{ "field": "print_check" }]));
             let failing: Vec<&serde_json::Value> = lever["snapshot"]["checks"]["mechanism"]
                 .as_array()
                 .into_iter()
@@ -4360,6 +4381,28 @@ mod tests {
                 .map(|report| &report["at_drive"])
                 .collect();
             assert_eq!(failing, [&serde_json::json!(1.0)], "{}", lever["snapshot"]["checks"]);
+        });
+    }
+
+    /// A part too heavy for the reply goes in it with fewer triangles, and
+    /// says that the page can ask for the whole; the build kept for everyone
+    /// else stays as fine as it was.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn the_viewer_is_sent_a_heavy_part_at_a_glance() {
+        crate::projects::tests::scoped(|_| {
+            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
+            let planter = include_str!("../../../examples/twisted-planter.js").rsplit_once("return").unwrap().0;
+            // Ribs of their own on each, so that no pot packs as another's copy.
+            let script = format!("{planter}\nconst pots = {{}};\nfor (let i = 0; i < 32; i++) pots[`pot${{i}}`] = loft(levels.map((z) => star(z * (1 + i / 50), i / 40))).at(130 * i, 0, 0);\nreturn pots;");
+            let viewed = |for_whom| viewer_mesh(Some(&script), None, None, None, MeshFormat::Drawn, for_whom).expect("the part should build");
+            let whole = viewed(PackedFor::ThePage);
+            assert!(json_byte_len(&whole) > VIEWER_INLINE_MAX_BYTES, "the case is too light: {}", json_byte_len(&whole));
+            let glance = viewed(PackedFor::TheReply);
+            assert!(json_byte_len(&glance) < VIEWER_INLINE_MAX_BYTES, "{}", json_byte_len(&glance));
+            assert_eq!(glance["finer"], true);
+            assert!(whole["finer"].is_null());
+            assert_eq!(viewed(PackedFor::ThePage)["mesh"], whole["mesh"], "a glance changed the kept mesh");
         });
     }
 

@@ -95,7 +95,16 @@ pub enum MeshFor {
     /// planes, cylinders, cones, spheres and tori. docs/GOTCHAS.md, "A part
     /// seen whole is meshed to its size".
     Overview,
+    /// Drawn in place of an overview too heavy for a chat's reply: every body
+    /// meshed afresh to [`GLANCE_OF_DIAGONAL`] of its size, so a build's own
+    /// finer mesh is not what comes back. Never kept, and never measured from.
+    Glance,
 }
+
+/// The deflection a [`MeshFor::Glance`] mesh is asked for, of the body's diagonal: about a pixel in a pane.
+const GLANCE_OF_DIAGONAL: f64 = 0.001;
+/// The coarsest one is asked for, in mm.
+const GLANCE_MAX_MM: f64 = 0.5;
 
 impl MeshFor {
     pub fn is_showing(&self) -> bool {
@@ -110,6 +119,7 @@ impl MeshFor {
             (MeshFor::Overview, Some(diagonal)) if diagonal.is_finite() => {
                 ((diagonal / 5.0).floor() / 1000.0).clamp(shown, MEASURING_DEFLECTION_MAX_MM.max(shown))
             }
+            (MeshFor::Glance, Some(diagonal)) if diagonal.is_finite() => (diagonal * GLANCE_OF_DIAGONAL).clamp(shown, GLANCE_MAX_MM.max(shown)),
             _ => shown,
         }
     }

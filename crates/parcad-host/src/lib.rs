@@ -33,6 +33,7 @@ pub mod limits;
 #[cfg(not(target_os = "emscripten"))]
 pub mod http;
 pub mod mcp;
+mod in_pieces;
 mod mesh_walk;
 pub mod page;
 pub mod people;

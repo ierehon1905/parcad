@@ -1196,9 +1196,11 @@ because the client's iframe may load nothing). The page is
 `app/src/viewer/main.ts`, and the client hands it the call's result. For a
 client that declares the viewer's media type, `open_project` builds the part
 while it waits for the windows and puts it in the result's
-`_meta["parcad/viewer"]` — the mesh, or `{ error }` when it did not build —
-which reaches the page and not the model; `shown_in_chat` is true only when the
-mesh went with it. The page draws that with the window's own `Viewport`. The
+`_meta["parcad/drawn"]` (`{ error }` under `parcad/viewer` when it did not
+build), which reaches the page and not the model; `shown_in_chat` is true only
+when the part went with it, and `not_in_chat` says why it did not. A part too
+large for the reply leaves its reason under `parcad/apart`, which the page shows
+if its own request for the part is lost too. The page draws that with the window's own `Viewport`. The
 page used to fetch the mesh itself, through `view_part`, and Claude's Code tab
 renders the page but forwards none of its tool calls: the card said "IPC not
 available for MCP tool call" while the reply told the model the part was shown.
@@ -1316,16 +1318,47 @@ from where the triangle behind it would be mirrored to. Coordinates are held to
 0.01, and normals to 10 bits a side of an octahedron. The triangles stay in runs
 by face, which is what the viewport picks and colours by. The planter's whole
 reply is 159 KB against 397 KB as Draco, the bracket's 18 against 32, and no part
-measured came out heavier; it is written in about 20 ms. A part over 300 000
-triangles is refused. `eval/viewer-mesh.json` holds the writer and the reader to
-each other.
+measured came out heavier; it is written in about 20 ms.
+`eval/viewer-mesh.json` holds the writer and the reader to each other.
+
+**A part too heavy for the reply goes at a glance first** (`PackedFor`
+in `viewer_pack.rs`, `MeshFor::Glance` in the worker), as Onshape shows an
+assembly: every body meshed on a bare copy at a thousandth of its diagonal, at
+most 0.5 mm. That is what the mesher is asked, not what it measured, so the page
+quotes no number. The page draws that, asks `view_part` for the
+whole mesh and swaps it in under the same view (`sharpen` in `main.ts`). Ten
+different planters beside the 66-body part, 1.3 million triangles, are 1.1 MB
+whole and 685 KB at a glance. Over 1.5 million triangles, or 300 000 where the
+page reads Draco, the glance is all there is, and the line under the part says
+"simplified view": the pleated shade, 3.2 million, is 287 KB. Only
+a part whose glance is over the limit too is refused.
+
+**Only what the page reads goes beside the mesh** (`parcad-mesh/4`,
+`DrawnHeader` in `viewer_pack.rs`). A reply holds 768 KiB, and a 66-body part
+with 79 000 triangles came to 988: a third of it was the points of its edges as
+JSON, and the rest of the header was the window's whole snapshot. The edges now
+stand on the mesh's own grid as second differences, and the part is 435 KB. It
+is also sent before its motions are swept: `evaluate_to_play` gives the checks
+two seconds, since that part's 158 swept pairs took longer than the minute the
+viewer has, and drawing it takes seven.
+
+**A photo's scene goes as corners, not triangles** (`parcad-photo/2`,
+`crates/parcad-photo/src/wire.rs`, read by `unpack` in `viewer/photo.ts`). The
+buffers the shader binds say each corner some six times and each box of the tree
+twice, so they are written as one list of corners, pointers back to it, and how
+many triangles each node holds; the page works the rest out. The same part went
+from 21.6 MB to 3.2, the planter from 9.4 to 1.8. `eval/viewer-photo.json` holds
+the two sides to each other. A scene over 3 MiB goes in pieces
+(`in_pieces.rs`, `whole` in `viewer/photo.ts`), since Claude's app holds back a
+reply over 4: the 1.3 million triangles above are 13.7 MB in five. Past five
+pieces the photo is taken of the part at a glance.
 
 **Draco still goes to pages from before 0.0.74.** ChatGPT serves the page its
 directory last reviewed, and any client may keep a page for a day. `view_part`
 returns the walk to a page that asks for `parcad-mesh/3` and Draco to one that
 names no format. open_project's reply carries Draco to ChatGPT under
-`parcad/viewer`, and the walk to everyone else under `parcad/part`, where an
-older page finds nothing and asks `view_part`. `draco-core` can go once ChatGPT
+`parcad/viewer`, and `parcad-mesh/4` to everyone else under `parcad/drawn`, where
+an older page finds nothing and asks `view_part`. `draco-core` can go once ChatGPT
 has reviewed a page that reads the walk.
 
 `viewer.html` is 1.29 MB of plain text with its names kept and its lines short

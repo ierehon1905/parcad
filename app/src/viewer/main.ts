@@ -15,22 +15,27 @@ import { decompress } from "fzstd";
 
 import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
-import type { EvaluationSnapshot, FaceSummary, Pending } from "../state";
+import type { EvaluationSnapshot, FaceSummary, MotionReport, Pending } from "../state";
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial } from "../viewport";
 import { frameResized, mountControls, setDisplayMode, showPart } from "./controls";
 import { heard, markOn, mountMarks } from "./marks";
-import { readMesh } from "./mesh";
+import { readLines, readMesh } from "./mesh";
+import type { DressOffer } from "../ui/photo-dress";
+import { card, follow, PHOTO_FORMAT, whole, type Dress, type Following, type PackedPhoto, type Photographer } from "./photo";
 import { count, reportWith } from "./tally";
 
 /** The mesh this page reads, by `viewer_pack.rs`'s name for it. */
-const MESH_FORMAT = "parcad-mesh/3";
+const MESH_FORMAT = "parcad-mesh/4";
 
-/** What `view_part` packs beside the mesh: the window's reply, less its arrays. */
+/** What the server packs beside the mesh: `DrawnHeader` in viewer_pack.rs. */
 interface ViewedHeader {
-  edges: EdgeCurve[];
+  /** Without their points, which are the part's `lines`, one for each. */
+  edges: Omit<EdgeCurve, "points">[];
   /** By kernel face number; `body` names the face's body in a part of several. */
   faces?: (FaceSummary & { material?: FaceMaterial })[];
-  snapshot: EvaluationSnapshot;
+  snapshot: Pick<EvaluationSnapshot, "bounds_min" | "bounds_max" | "volume_mm3" | "named_bodies" | "mechanism" | "checks" | "print_layout">;
+  /** The motions the script's checks declare, where they are not judged yet. */
+  motions?: Pick<MotionReport, "body" | "turn" | "slide">[];
   /** What the snapshot does not say yet: a part drawn before it was measured has only its mesh's volume. */
   measuring?: Pending[];
 }
@@ -50,9 +55,12 @@ interface Packed {
   format?: string;
   header?: string;
   mesh?: string;
+  lines?: string;
   script_sha256?: string;
   /** The saved project's digest when it was built; a project drawn with one is watched for the next save. */
   version?: string;
+  /** Said of a part drawn at a glance: whether `view_part` has the finer mesh. */
+  finer?: boolean;
   error?: string;
 }
 /** open_project's reply, as much of it as this page reads. */
@@ -62,8 +70,14 @@ interface Opened {
   viewers?: unknown;
 }
 let shown: string | undefined;
+/** The version of the part on screen, or its script's digest where nothing saved it: the same for its light and its whole mesh. */
+let drawnAs: string | undefined;
+/** What the part on screen was built from, for a photo of it. */
+let drawnFrom: Source | undefined;
 /** The project `open_project` was called with, for a result that arrives without its structured half. */
 let requested: string | undefined;
+/** Why the part did not come with the reply, in the server's words. */
+let apart: string | undefined;
 /** The part this card is for, as the reply or the call named it. */
 let named: string | undefined;
 
@@ -134,9 +148,15 @@ function note(message: string) {
 /** Said when the chat would not pass the page's request for the part on to the server. */
 function notPassed(reply: Opened | undefined) {
   const onScreen = Array.isArray(reply?.viewers) && reply.viewers.length > 0;
-  note(onScreen ? "This chat did not pass the part to its viewer. It is open in ParCAD." : "This chat did not pass the part to its viewer.");
-  tell(`did not draw ${partName()}: the chat passed it neither the part nor the viewer's request for it.`);
+  const refused = "This chat did not pass the part to its viewer.";
+  note([apart ? `${sentence(apart)} ${refused}` : refused, onScreen ? "It is open in ParCAD." : ""].join(" ").trim());
+  tell(`did not draw ${partName()}: ${apart ? `${apart}, and ` : ""}the chat passed it neither the part nor the viewer's request for it.`);
 }
+
+const sentence = (words: string) => `${words[0]!.toUpperCase()}${words.slice(1)}.`;
+
+/** The most a part's build is waited for: past the server's own limit, so that its reason arrives and not the SDK's minute. */
+const BUILD_WAIT_MS = 180_000;
 
 /** The part from the server, for a reply that arrived without it. */
 async function fetchPart(source: Source, reply: Opened | undefined, quietly = false): Promise<Packed | undefined> {
@@ -146,10 +166,13 @@ async function fetchPart(source: Source, reply: Opened | undefined, quietly = fa
     return undefined;
   };
   if (!app.getHostCapabilities()?.serverTools) return lost();
-  if (!quietly) progress("Building the part…");
+  if (!quietly) {
+    progress("Building the part…");
+    tell(`is still building ${partName()}, and shows no part yet.`);
+  }
   let result;
   try {
-    result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: MESH_FORMAT } });
+    result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: MESH_FORMAT } }, { timeout: BUILD_WAIT_MS });
   } catch {
     return lost();
   }
@@ -159,19 +182,33 @@ async function fetchPart(source: Source, reply: Opened | undefined, quietly = fa
     const text = result.content.find((block) => block.type === "text");
     return { error: text && "text" in text ? text.text : "The part did not build." };
   }
-  return result.structuredContent as Packed | undefined;
+  // Some chats answer the call and leave its content out.
+  return (result.structuredContent as Packed | undefined) ?? lost();
 }
 
+/** Said under a part whose finer mesh is not coming. */
+const SIMPLIFIED = " · simplified view";
+
+/** Why a part is drawn: opened; the same project after a save; or the finer mesh of one shown at a glance. */
+type Why = "opened" | "saved" | "finer";
+
 /**
- * Draw a part. `again` is the same project redrawn after a save: the view,
- * the section and what is hidden stay as the person left them. Says whether
- * the part was drawn, refused with its reason shown, or never arrived.
+ * Draw a part. After a save, or with its finer mesh, the view, the section
+ * and what is hidden stay as the person left them. Says whether the part was
+ * drawn, refused with its reason shown, or never arrived.
  */
-async function show(key: string, load: () => Promise<Packed | undefined>, project?: string, again = false): Promise<"drawn" | "refused" | "lost"> {
+async function show(key: string, load: () => Promise<Packed | undefined>, project?: string, why: Why = "opened"): Promise<"drawn" | "refused" | "lost"> {
   if (key === shown) return "lost";
+  const again = why !== "opened";
+  const before = shown;
   shown = key;
   const reply = await load();
   if (key !== shown) return "lost";
+  // A finer mesh that does not come leaves the light one, which is the same part.
+  if (why === "finer" && (!reply || reply.error !== undefined)) {
+    shown = before;
+    return "lost";
+  }
   if (!reply) {
     shown = undefined;
     return "lost";
@@ -180,7 +217,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
     fail(reply.error);
     return "refused";
   }
-  if (reply.format !== MESH_FORMAT || !reply.header || !reply.mesh) {
+  if (reply.format !== MESH_FORMAT || !reply.header || !reply.mesh || !reply.lines) {
     fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`);
     return "refused";
   }
@@ -196,12 +233,13 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   const mesh = readMesh(decompress(bytesOf(reply.mesh)), (face) => bodyOfFace[face] ?? -1);
   const v = ([x, y, z]: [number, number, number]) => ({ x, y, z });
   const bounds = { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
-  const motions = slidersOf(snapshot);
+  const lines = readLines(decompress(bytesOf(reply.lines)), mesh.grid);
+  const motions = slidersOf(snapshot, header.motions);
   const shownBodies = named.map((body) => ({ name: body.name, reference: body.reference === true }));
   viewport.setGeometry(
     {
       ...mesh,
-      edges: header.edges,
+      edges: header.edges.map((edge, i) => ({ ...edge, points: lines[i]! })),
       faceMaterials: header.faces?.map((face) => face.material),
       bodies: bodySpans(mesh.faceRuns, (face) => named[bodyOfFace[face] ?? -1]?.name),
     },
@@ -210,17 +248,35 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   viewport.setTravel(travelPoses(motions));
   if (!again) viewport.look(VIEWS.threeQuarter, false);
   showPart(shownBodies, motions, snapshot.print_layout, bounds, again);
-  markOn(openedName(), header.faces, Math.hypot(...snapshot.bounds_max.map((hi, i) => hi - snapshot.bounds_min[i]!)));
-  count(again ? "redrawn_live" : "drawn");
+  const same = drawnAs;
+  drawnAs = reply.version ?? reply.script_sha256;
+  // The finer mesh has the same faces under the same numbers: what was marked on the light one stands.
+  if (why !== "finer" || drawnAs !== same) markOn(openedName(), header.faces, Math.hypot(...snapshot.bounds_max.map((hi, i) => hi - snapshot.bounds_min[i]!)));
+  if (why !== "finer") count(again ? "redrawn_live" : "drawn");
   if (!again && document.body.dataset.fill === "true") count("drawn_beside");
   const size = snapshot.bounds_max.map((hi, i) => (hi - snapshot.bounds_min[i]).toFixed(1)).join(" × ");
   const measured = !header.measuring?.some((pending) => pending.field === "volume_mm3");
   const volume = snapshot.volume_mm3 == null || !measured ? "" : ` · ${snapshot.volume_mm3.toFixed(1)} mm³`;
   loading.hidden = true;
-  say(`${size} mm${volume}`);
-  tell(again ? `redrew ${partName()} after it was saved again, as the user now sees it: ${size} mm${volume}.` : `drew ${partName()} for the user: ${size} mm${volume}.`);
-  if (project && reply.version) watch(project, reply.version);
+  const finer = reply.finer === true && drawnFrom !== undefined && app.getHostCapabilities()?.serverTools !== undefined;
+  const light = reply.finer === undefined ? "" : finer ? " · adding detail…" : SIMPLIFIED;
+  say(`${size} mm${volume}${light}`);
+  tell(why === "saved" ? `redrew ${partName()} after it was saved again, as the user now sees it: ${size} mm${volume}.` : `drew ${partName()} for the user: ${size} mm${volume}.`);
+  if (finer) void sharpen(drawnFrom!, key, project, reply, `${size} mm${volume}`);
+  else if (project && reply.version) watch(project, reply.version);
   return "drawn";
+}
+
+/** The whole mesh of a part shown at a glance, swapped in under the same view; then the part is watched. */
+async function sharpen(source: Source, key: string, project: string | undefined, light: Packed, words: string) {
+  const sharper = `${key}+finer`;
+  const outcome = await show(sharper, () => fetchPart(source, undefined, true), project, "finer").catch(() => {
+    if (shown === sharper) shown = key;
+    return "lost" as const;
+  });
+  if (outcome === "drawn" || shown !== key) return;
+  say(`${words}${SIMPLIFIED}`);
+  if (project && light.version) watch(project, light.version);
 }
 
 /** A failed wait is asked again after this long, each time longer up to the most: a server restarting or a laptop waking comes back. */
@@ -240,19 +296,28 @@ let waitAnswered = false;
  * view out of sight must not be the one a change is left to.
  */
 const sight = new EventTarget();
-let laidOut = true;
+let onScreen = true;
 let inView = true;
 function lookAgain() {
-  const now = laidOut && document.visibilityState === "visible";
+  // The frame's own width too: a page loaded with none is told of no crossing once it is given some.
+  const now = onScreen && innerWidth > 0 && document.visibilityState === "visible";
   if (now === inView) return;
   inView = now;
   sight.dispatchEvent(new Event("change"));
 }
-new IntersectionObserver(([entry]) => {
-  laidOut = !!entry && entry.isIntersecting && entry.intersectionRect.width > 0;
+const crossing = new IntersectionObserver((entries) => {
+  onScreen = entries.at(-1)?.isIntersecting ?? false;
   lookAgain();
-}).observe(document.body);
-document.addEventListener("visibilitychange", lookAgain);
+});
+/** A page hidden as it loads can be told it is off the screen and never that it is back, so each change asks anew. */
+function askAnew() {
+  crossing.unobserve(document.body);
+  crossing.observe(document.body);
+  lookAgain();
+}
+crossing.observe(document.body);
+addEventListener("resize", askAnew);
+document.addEventListener("visibilitychange", askAnew);
 
 /** Settles once the page is in sight, at once if it is. */
 function inSight(): Promise<void> {
@@ -265,6 +330,67 @@ function inSight(): Promise<void> {
     };
     sight.addEventListener("change", back);
   });
+}
+
+/** The scenes this page has, newest last: one photographed again after a look at the model is not fetched again. */
+const photos = new Map<string, Promise<PackedPhoto>>();
+const PHOTOS_KEPT = 3;
+
+function photoOf(source: Source, dress: Dress): Promise<PackedPhoto> {
+  const key = `${drawnAs}|${JSON.stringify(dress)}`;
+  const kept = photos.get(key);
+  if (kept) return kept;
+  const send = async (what: Record<string, unknown>) => {
+    const result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: PHOTO_FORMAT, ...what } }, { timeout: BUILD_WAIT_MS });
+    const text = result.content.find((block) => block.type === "text");
+    if (result.isError) throw new Error(text && "text" in text ? text.text : "the server gave no reason.");
+    return result.structuredContent;
+  };
+  const asked = aheadOfTheWait(async () => {
+    const photo = (await send({ photo: dress })) as PackedPhoto | undefined;
+    if (photo?.format !== PHOTO_FORMAT) throw new Error("This ParCAD takes no photo in a chat; update it.");
+    return whole(photo, async (of, at) => ((await send({ piece: { of, at } })) as { piece: string }).piece);
+  });
+  photos.set(key, asked);
+  asked.catch(() => photos.delete(key));
+  if (photos.size > PHOTOS_KEPT) photos.delete(photos.keys().next().value!);
+  return asked;
+}
+
+function photograph(canvas: HTMLCanvasElement, says: (what: string | undefined) => void, offers: (what: DressOffer) => void): Photographer {
+  let asked = 0;
+  let following: Following | undefined;
+  async function take(dress: Dress) {
+    const mine = ++asked;
+    says("Setting up the photo…");
+    try {
+      const gpu = await card();
+      if (!gpu) throw new Error("this page has no graphics card to draw on.");
+      if (!drawnFrom) throw new Error("there is no part yet.");
+      const photo = await photoOf(drawnFrom, dress);
+      if (mine !== asked) return;
+      offers(photo.offers);
+      // The photo before stays on screen until this one's first picture.
+      if (following) following.wear(photo);
+      else {
+        following = follow(gpu, photo, viewport, canvas, inSight, (why) => {
+          following = undefined;
+          says(`No photo: ${why}`);
+        });
+      }
+      says(undefined);
+      (window as unknown as Record<string, unknown>).__photo = following;
+    } catch (err) {
+      if (mine === asked) says(`No photo: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return {
+    take: (dress) => void take(dress),
+    stop() {
+      asked++;
+      following?.stop();
+    },
+  };
 }
 
 let letGo = () => {};
@@ -321,7 +447,7 @@ async function watch(project: string, version: string) {
     waitAnswered = true;
     if (reply.changed) {
       const source = { project };
-      const outcome = await show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, true).catch((e: unknown) => {
+      const outcome = await show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, "saved").catch((e: unknown) => {
         fail(e instanceof Error ? e.message : String(e));
         return "refused" as const;
       });
@@ -405,7 +531,7 @@ mountControls(viewport, document.getElementById("on-view")!, document.getElement
     .catch((err: unknown) => {
       console.warn("ParCAD viewer display-mode request failed:", err);
     });
-});
+}, photograph);
 app.addEventListener("hostcontextchanged", (params) => {
   syncDisplayMode(params.displayMode !== undefined);
 });
@@ -421,10 +547,12 @@ app.addEventListener("toolresult", (result) => {
   }
   const reply = (result.structuredContent ?? replyText(result.content)) as Opened | undefined;
   named = typeof reply?.name === "string" ? reply.name : requested;
+  apart = (result._meta?.["parcad/apart"] as { why?: string } | undefined)?.why;
   // "parcad/viewer" is also where a page from before this format finds its mesh.
   const other = result._meta?.["parcad/viewer"] as Packed | undefined;
-  const packed = (result._meta?.["parcad/part"] as Packed | undefined) ?? (other?.error !== undefined ? other : undefined);
+  const packed = (result._meta?.["parcad/drawn"] as Packed | undefined) ?? (other?.error !== undefined ? other : undefined);
   if (packed) {
+    drawnFrom = named === undefined ? undefined : { project: named };
     show(`mesh:${packed.script_sha256 ?? packed.error}`, async () => packed, named).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
     return;
   }
@@ -432,7 +560,7 @@ app.addEventListener("toolresult", (result) => {
   // it names is what the server builds from otherwise. A chat reloaded from
   // history may deliver the result without either (claude-ai-mcp #1158); the
   // project the call asked for is then what to build.
-  const source: Source | undefined =
+  const source: Source | undefined = drawnFrom =
     typeof reply?.script === "string" ? { script: reply.script }
     : typeof reply?.name === "string" ? { project: reply.name }
     : requested !== undefined ? { project: requested }

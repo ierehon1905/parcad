@@ -91,6 +91,34 @@ impl Request {
     }
 }
 
+/// How the chat viewer's photo is dressed. The page adds the camera and does the tracing.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Dress {
+    scene: Option<String>,
+    material: Option<String>,
+    layer_lines: bool,
+    without: Vec<String>,
+}
+
+impl Dress {
+    pub(crate) fn on(self, doc: &parcad_core::graph::Doc) -> Result<Asked, String> {
+        Ok(Asked {
+            scene: self.scene.as_deref().map(scene_named).transpose()?.unwrap_or_default(),
+            material: self.material.as_deref().map(material_named).transpose()?,
+            colour: None,
+            view: View::default(),
+            width: 1,
+            height: 1,
+            samples: 1,
+            body: None,
+            without: self.without,
+            eye: None,
+            printed: if self.layer_lines { printed(doc) } else { Vec::new() },
+        })
+    }
+}
+
 /// Keeps a photo beside its part, under a name no earlier photo has.
 pub fn keep(project: &str, png: &[u8]) -> Result<std::path::PathBuf, String> {
     if !png.starts_with(b"\x89PNG") {
@@ -159,6 +187,15 @@ pub fn scene_word(scene: Scene) -> &'static str {
 
 pub fn material_name(material: Material) -> String {
     serde_json::to_value(material).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// The scenes and materials there are to pick from.
+pub(crate) fn dresses() -> serde_json::Value {
+    serde_json::json!({
+        "scenes": Scene::ALL.map(scene_word),
+        "materials": Material::ALL.map(material_name),
+        "printed_in_lines": Material::ALL.into_iter().filter(|m| m.printed_in_lines()).map(material_name).collect::<Vec<_>>(),
+    })
 }
 
 /// Whether this host can take photos, and of what: the window shows its

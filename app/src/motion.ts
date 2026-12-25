@@ -38,13 +38,19 @@ export interface Mechanism {
 /** Within this, two checks name the same axis or point; the reply rounds directions to a millionth. */
 const SAME = 1e-6;
 
+/** A motion with what its check measured of it, or without where it is not judged yet. */
+type Declared = Pick<MotionReport, "body"> & Partial<MotionReport>;
+
+/** Whether a check over the motion was swept and did not hold. */
+const failed = ({ verdict }: Declared) => verdict !== undefined && verdict !== "passed";
+
 /**
  * The single-body motions a part's checks declare, one mechanism per body,
  * kind, axis and point, in the order the checks first name them. Every check
  * over the same hinge widens one range rather than adding a second slider for
  * the same pin, and the drive starts at the drawn pose.
  */
-export function motionsOf(reports: MotionReport[]): Mechanism[] {
+export function motionsOf(reports: Declared[]): Mechanism[] {
   const found: { move: Move; lo: number; hi: number; fails: number[] }[] = [];
   for (const report of reports) {
     const kind = report.turn ? "turn" : "slide";
@@ -63,7 +69,7 @@ export function motionsOf(reports: MotionReport[]): Mechanism[] {
     entry.lo = Math.min(entry.lo, ...range);
     entry.hi = Math.max(entry.hi, ...range);
     const worst = report.at_degrees ?? report.at_mm;
-    if (report.verdict !== "passed" && worst !== undefined) entry.fails.push(worst);
+    if (failed(report) && worst !== undefined) entry.fails.push(worst);
   }
   return found
     .filter(({ lo, hi }) => lo !== hi)
@@ -127,16 +133,17 @@ export function mechanismOf(snapshot: Pick<EvaluationSnapshot, "mechanism" | "ch
  * motion its checks declare on a body the mechanism does not move. A body the
  * mechanism moves is posed by its row alone, so a `turns` or `slides` check on
  * it adds no row: where it fails at a pose the joint reaches at exactly one
- * drive value, the mechanism's row is marked there.
+ * drive value, the mechanism's row is marked there. `declared` is the checks'
+ * motions as written, for a part whose checks are not judged yet.
  */
-export function slidersOf(snapshot: Pick<EvaluationSnapshot, "mechanism" | "checks">): Mechanism[] {
-  const reports = snapshot.checks?.motions ?? [];
+export function slidersOf(snapshot: Pick<EvaluationSnapshot, "mechanism" | "checks">, declared: Declared[] = []): Mechanism[] {
+  const reports: Declared[] = snapshot.checks?.motions ?? declared;
   const mechanism = mechanismOf(snapshot);
   if (!mechanism) return motionsOf(reports);
   const moved = new Set(mechanism.moves.map((move) => move.body));
   const marks: number[] = [];
   for (const report of reports) {
-    if (!moved.has(report.body) || report.verdict === "passed") continue;
+    if (!moved.has(report.body) || !failed(report)) continue;
     const drive = driveOf(mechanism, report);
     if (drive !== undefined) marks.push(drive);
   }
@@ -151,7 +158,7 @@ export function slidersOf(snapshot: Pick<EvaluationSnapshot, "mechanism" | "chec
  * the report is worst at: through the body's own joint, the same pin or
  * direction either way round, and only where the knots pass that value once.
  */
-function driveOf(mechanism: Mechanism, report: MotionReport): number | undefined {
+function driveOf(mechanism: Mechanism, report: Declared): number | undefined {
   const move = mechanism.moves.find((m) => m.body === report.body);
   const worst = report.at_degrees ?? report.at_mm;
   if (!move || move.parent !== undefined || worst === undefined) return undefined;

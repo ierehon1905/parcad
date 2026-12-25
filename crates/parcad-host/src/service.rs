@@ -1115,18 +1115,70 @@ pub fn evaluate_shapes(doc: &Doc, budget: Duration) -> Result<Evaluated, String>
     evaluate_first_for(doc, Some(budget), MeshFor::Overview)
 }
 
-/// What the chat viewer, which draws the part and plays its motions, needs:
-/// the drawing, as soon as there is one, and the rest only for a part with a
-/// motion check, whose slider and fail marks read the judged checks. Its mesh
-/// is an overview: the part is framed whole, as a view is.
+/// The part as a picture of it needs it: drawn, and measured no further. Its
+/// mesh is an overview: the part is framed whole, as a view is.
 pub fn evaluate_to_view(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
-    let moving = |check: &parcad_core::checks::Check| {
-        check.turns.is_some() || check.slides.is_some() || check.moves.is_some() || check.pushes.is_some()
+    evaluate_first_for(doc, Some(budget), MeshFor::Overview)
+}
+
+/// [`evaluate_to_view`] on a mesh a chat's reply can carry, however heavy the
+/// part. Not kept with the builds: every other caller wants the finer one.
+pub fn evaluate_at_a_glance(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
+    let opts = parcad_occt::Options {
+        timeout: budget,
+        mesh_for: MeshFor::Glance,
+        drawing: true,
+        pairs: parcad_occt::Pairs::Held,
+        ..pair_options(doc)
     };
-    if doc.checks.iter().any(moving) {
+    let from = std::time::Instant::now();
+    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
+    parcad_evaluation::evaluated(doc, &success, from.elapsed().as_millis() as u64, false)
+}
+
+/// How long the chat viewer's part waits for its checks once it can be drawn:
+/// long enough for a hinge, and a 66-body part with 158 motion pairs, minutes of them, is on screen without.
+const CHECKS_WHILE_WAITING: Duration = Duration::from_secs(2);
+
+/// [`evaluate_to_view`] for the chat viewer, which also marks its sliders where
+/// a motion check fails: with the checks if they are judged by
+/// [`CHECKS_WHILE_WAITING`], and without them if they are not. What was measured
+/// of them stays with the build, so the next caller goes on from there.
+pub fn evaluate_to_play(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
+    let drawn = evaluate_to_view(doc, budget)?;
+    if drawn.snapshot.verdicts.checks.is_some() || !doc.checks.iter().any(|check| check.moves_a_body()) {
+        return Ok(drawn);
+    }
+    // A slider needs the axis, and one the script left to the kernel comes back with the swept checks.
+    if doc.checks.iter().any(|check| check.motion().is_some_and(|motion| motion.frame().is_some())) {
         return evaluate_naming(doc, Some(budget), &[], MeshFor::Overview);
     }
-    evaluate_first_for(doc, Some(budget), MeshFor::Overview)
+    // The part is drawn: whatever stops its checks here is told by the call that asks for them.
+    Ok(checked_soon(doc, budget, CHECKS_WHILE_WAITING).ok().flatten().unwrap_or(drawn))
+}
+
+/// The part with its checks, if they are all judged `within` that; `None` when time runs out first.
+fn checked_soon(doc: &Doc, budget: Duration, within: Duration) -> Result<Option<Evaluated>, String> {
+    let from = std::time::Instant::now();
+    let left = || within.saturating_sub(from.elapsed());
+    let mut built = build_exact(doc, Some(budget), false, Needs::Drawing, MeshFor::Overview)?;
+    let opts = parcad_occt::Options { timeout: budget, mesh_for: MeshFor::Overview, ..pair_options(doc) };
+    if built.success.drawing {
+        built = finished(doc, built, parcad_occt::Pairs::Held, &opts)?;
+    }
+    if built.success.pairs_left > 0 {
+        built = more_pairs(doc, built, Some(left()), &opts)?;
+    }
+    if built.success.pairs_left > 0 || left().is_zero() {
+        return Ok(None);
+    }
+    let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
+    let time = MotionTime { timeout: budget, soft: left(), hard: left() };
+    if !matches!(judged_checks(doc, &built, &evaluated.snapshot, Some(budget), time)?, Some(ChecksNow::Judged(_))) {
+        return Ok(None);
+    }
+    evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, None);
+    Ok(Some(evaluated))
 }
 
 /// One more of what [`evaluate_first`] left to measure, and the snapshot as
@@ -1255,13 +1307,16 @@ enum ChecksNow {
 }
 
 /// How long a request of motion pairs has: pairs started until `soft`, the
-/// first not yet in until nine tenths of `timeout`, when the host stops the
+/// first not yet in until `hard`, before `timeout`, when the host stops the
 /// worker; so the worker answers first, keeping what it swept.
 struct MotionTime {
     timeout: Duration,
     soft: Duration,
+    hard: Duration,
 }
 
+/// The share of the kernel's time its first motion pair may take, so that the worker still answers.
+const ANSWERS_WITHIN: f64 = 0.9;
 /// The share of a call's kernel time its motion pairs may start in.
 const MOTIONS_SHARE: f64 = 0.75;
 /// How long a window's step of motion pairs is, between two status lines.
@@ -1271,19 +1326,20 @@ impl MotionTime {
     /// A tool call's: the time it asked for, or the host's default.
     fn of_call(budget: Option<Duration>) -> Self {
         let timeout = budget.unwrap_or_else(|| kernel_options().timeout);
-        Self { timeout, soft: timeout.mul_f64(MOTIONS_SHARE) }
+        Self { timeout, soft: timeout.mul_f64(MOTIONS_SHARE), hard: timeout.mul_f64(ANSWERS_WITHIN) }
     }
 
     /// A window's step: short, so its status moves, and the most this host
     /// gives a request for the one pair it always finishes.
     fn for_window() -> Self {
-        Self { timeout: tenant::current().limits.kernel_timeout_max, soft: MOTIONS_SLICE }
+        let timeout = tenant::current().limits.kernel_timeout_max;
+        Self { timeout, soft: MOTIONS_SLICE, hard: timeout.mul_f64(ANSWERS_WITHIN) }
     }
 
     fn within(&self) -> parcad_occt::protocol::MotionsWithin {
         parcad_occt::protocol::MotionsWithin {
             soft_ms: self.soft.as_millis() as u64,
-            hard_ms: self.timeout.mul_f64(0.9).as_millis() as u64,
+            hard_ms: self.hard.as_millis() as u64,
         }
     }
 }

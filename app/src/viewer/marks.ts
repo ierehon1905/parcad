@@ -49,8 +49,10 @@ export const markCount = computed(() => marks.value.length);
 /** The pencil on the view, taken by a press and kept until the next. */
 export const pencil = signal(false);
 const shiftHeld = signal(false);
+/** Whether the view on screen takes marks: a photo lies over them, so one made there would go unseen. */
+export const markable = signal(true);
 /** Whether a drag draws now. */
-export const drawing = computed(() => pencil.value || shiftHeld.value);
+export const drawing = computed(() => markable.value && (pencil.value || shiftHeld.value));
 
 /** A press that moves less than this is a click. */
 const CLICK_SLOP_PX = 5;
@@ -109,7 +111,7 @@ export function mountMarks(viewport: Viewport, stage: HTMLElement, tell: Tell) {
   effect(() => {
     stage.style.cursor = drawing.value ? "crosshair" : "";
   });
-  effect(() => viewport.turnWithTwoFingers(pencil.value));
+  effect(() => viewport.turnWithTwoFingers(markable.value && pencil.value));
   // The frame hears no keys until it is pressed; the pointer says whether Shift is held before that.
   for (const kind of ["keydown", "keyup", "pointermove", "pointerdown"] as const) {
     window.addEventListener(kind, (event) => (shiftHeld.value = event.shiftKey), true);
@@ -130,7 +132,7 @@ export function mountMarks(viewport: Viewport, stage: HTMLElement, tell: Tell) {
   stage.addEventListener(
     "pointerdown",
     (event) => {
-      if (handingOver || !(event.target instanceof HTMLCanvasElement) || event.button !== 0) return;
+      if (!markable.value || handingOver || !(event.target instanceof HTMLCanvasElement) || event.button !== 0) return;
       // The first finger of a touch: one whose lift was never heard is not still down.
       if (event.isPrimary) down.clear();
       down.add(event.pointerId);
@@ -172,7 +174,7 @@ export function mountMarks(viewport: Viewport, stage: HTMLElement, tell: Tell) {
     abandon();
   });
   window.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || !markable.value) return;
     abandon();
     // The pencil goes down first; the marks stay until the next press.
     if (pencil.value) pencil.value = false;

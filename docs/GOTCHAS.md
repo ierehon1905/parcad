@@ -1464,15 +1464,17 @@ Measured, a median of three on an M4 Pro, worker only:
 
 `view_part` on a fresh host, before and after: the planter 344 kB of Draco
 against 272 kB; `untitled2-v1` 548 kB against 342 kB and 2.5 s against 1.3 s;
-the walled pleats still over the viewer's 300 000 triangles, refused after
-1.8 s rather than 6.8.
+the walled pleats were over the viewer's limit of the time, 300 000 triangles,
+refused after 1.8 s rather than 6.8.
 
 **What the build already meshed stays meshed.** The build meshes many shapes
 at 0.01 mm for its own checks (`backend::bbox` before and after a boolean or
 a fillet, `walls_at` on a thickened wall), and `BRepMesh` keeps a finer mesh
 it finds. The flange and the bracket mesh to the same triangles at every
 deflection asked, and `pleated-shade` drops only from 3 492 160 triangles to
-3 191 288, its 13.7 s barely moved. `crates/parcad-occt/examples/mesh_settings.rs`
+3 191 288, its 13.7 s barely moved. A lighter mesh needs a shape with no mesh on
+it: `MeasureCache::glance` meshes a `bare_copy` of each body, and the kept one
+stays as fine as it was. `crates/parcad-occt/examples/mesh_settings.rs`
 clears the mesh before each setting, so its corpus survey — `BRepMesh` alone
 13.9 s at 0.01 mm against 4.1 s under the rule without the analytic
 exception, 221 scripts — is the most the rule could save, not what a build
@@ -3971,7 +3973,16 @@ frame's and never change when content grows inside them. The viewer measured
 428 px before its panel rendered and stayed there. `viewer.html` sets `h-auto`
 on both, so the client is told the height the page needs.
 
-## Claude's Code tab draws the chat viewer and forwards none of its calls
+## Claude's Code tab draws the chat viewer and forwarded none of its calls
+
+**It forwards them now.** On 2026-12-24, Claude for macOS 19.56994.1, the page's
+own `view_part` call brought the 3.2 MB photo scene of a 66-body part into the
+panel. Its app holds back a reply over 4 MiB, and the page is told only "Claude
+Code could not complete the call": a 13.7 MB scene, answered in 3.8 s, never
+arrived. So a photo's scene goes in pieces of 3 MiB (`in_pieces.rs`), and a test
+page that stands in for a chat has to refuse what the chat refuses. What follows
+is why the mesh still rides in open_project's reply: an
+older app, or another chat, may not forward.
 
 Claude for macOS 6.28899.6, Code tab, parcad over stdio: the tab declares the
 MCP Apps media type, reads `ui://parcad/viewer` and hands the page
@@ -3980,9 +3991,11 @@ fetched the mesh with `callServerTool("view_part")`, and the tab answered that
 call itself with "IPC not available for MCP tool call": an empty frame with the
 error in red. Nothing on the server side ever saw the call.
 
-So the mesh rides in open_project's own result, under `_meta["parcad/viewer"]`
-(`{ error }` when the part did not build for it), and `shown_in_chat` is true
-only when it went. `view_part` is the fallback for a result that arrives
+So the mesh rides in open_project's own result, under `_meta["parcad/drawn"]`
+(`{ error }` under `parcad/viewer` when the part did not build for it), and
+`shown_in_chat` is true only when it went. Until 2026-12-24 a part over 768 KiB
+went without it and without a word, so the panel kept the part before: now the
+reply says so in `not_in_chat` and the page says it too. `view_part` is the fallback for a result that arrives
 without `_meta`; a host that will not forward it — no `serverTools` in its
 capabilities, a rejected call, or an error result that carries neither
 `parcad/refusal` nor `parcad/limit` — gets a sentence instead of its error.

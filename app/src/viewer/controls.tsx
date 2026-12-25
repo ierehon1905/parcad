@@ -21,11 +21,13 @@ import { IconButton } from "../ui/components/IconButton";
 import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { ViewBar } from "../ui/components/ViewBar";
 import { TooltipLayer, tip } from "../ui/tooltip";
+import { PhotoDress, type DressOffer, type DressSignals } from "../ui/photo-dress";
 import { useDismiss } from "../ui/use-dismiss";
 import { ViewToolsPanel, cutAcross, type SectionSignals } from "../ui/view-tools-panel";
 import { standAsDrawn, standOnBed, type PrintLayout } from "../print-view";
 import type { Bounds, Viewport } from "../viewport";
-import { clearMarks, drawing, heard, markCount, pencil, takePencil } from "./marks";
+import { card, type Dress, type Photographer } from "./photo";
+import { clearMarks, drawing, heard, markable, markCount, pencil, takePencil } from "./marks";
 import { count } from "./tally";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
@@ -46,20 +48,31 @@ const partBounds = signal<Bounds | undefined>(undefined);
 const viewportRef: { current: Viewport | undefined } = { current: undefined };
 /** The pieces on the printer's bed, for a part that has some. */
 const layout = signal<PrintLayout | undefined>(undefined);
-type View = "model" | "print";
+type View = "model" | "print" | "photo";
 const view = signal<View>("model");
 const printing = computed(() => view.value === "print");
 const VIEWS: Record<View, { icon: IconName; label: string; text: string }> = {
   model: { icon: "kernel", label: "Model", text: "The part as it is used." },
   print: { icon: "plate", label: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red." },
+  photo: { icon: "photo", label: "Photo", text: "Lit and photographed as you turn it. It sharpens once you stop." },
 };
+/** Whether this page has a graphics card to trace a photo on. */
+const photographed = signal(false);
+/** How the part is photographed: by a window, as it comes off the printer, until the person picks otherwise. */
+const dress: DressSignals = { scene: signal("window"), material: signal(""), layerLines: signal(true) };
+/** What there is to pick from: the server's word, with the first photo. */
+const dresses = signal<DressOffer | undefined>(undefined);
+/** What the photo is waiting for, or why there is none. */
+const photoSays = signal<string | undefined>(undefined);
 /** The views this part and this page have, Model always among them. */
 const views = computed(() => {
-  const offered: Record<View, boolean> = { model: true, print: layout.value !== undefined };
+  const offered: Record<View, boolean> = { model: true, print: layout.value !== undefined, photo: photographed.value };
   return (Object.keys(VIEWS) as View[]).filter((name) => offered[name]);
 });
 /** The mechanism sweeping on its own, if one is. */
 const playing = signal<number | undefined>(undefined);
+/** Counts the parts drawn, so that a save is photographed again. */
+const partDrawn = signal(0);
 /** Whether a part has arrived: a one-body part names no bodies and still gets its controls. */
 const partShown = signal(false);
 
@@ -85,14 +98,47 @@ export function mountControls(
   onView: HTMLElement,
   under: HTMLElement,
   marksLine: HTMLElement,
-  onRequestDisplayMode?: (mode: McpUiDisplayMode) => void,
+  onRequestDisplayMode: ((mode: McpUiDisplayMode) => void) | undefined,
+  /** Traces photos of the part into `canvas`. */
+  photograph: (canvas: HTMLCanvasElement, says: (what: string | undefined) => void, offers: (what: DressOffer) => void) => Photographer,
 ) {
   framed = viewport;
   viewportRef.current = viewport;
+  void card().then((found) => (photographed.value = found !== undefined));
+  const photo = document.createElement("canvas");
+  photo.className = "absolute inset-0 size-full pointer-events-none opacity-0";
+  onView.before(photo);
+  effect(() => {
+    markable.value = view.value !== "photo";
+    if (view.value !== "photo") return;
+    viewport.setPicking(false);
+    const photographer = photograph(
+      photo,
+      (what) => (photoSays.value = what),
+      (what) => (dresses.value = what),
+    );
+    const undress = effect(() => {
+      void partDrawn.value;
+      const asked: Dress = {
+        scene: dress.scene.value,
+        material: dress.material.value || undefined,
+        layer_lines: dress.layerLines.value,
+        without: [...hidden.value],
+      };
+      photographer.take(asked);
+    });
+    return () => {
+      undress();
+      photographer.stop();
+      photoSays.value = undefined;
+      viewport.setPicking(true);
+    };
+  });
   effect(() => {
     if (section.axis.value) count("section");
   });
   effect(() => {
+    void view.value;
     // A part in one body has no name to give, and is drawn under none.
     const names = bodies.value.length ? bodies.value.map((body) => body.name) : [""];
     if (printing.value && layout.value) standOnBed(viewport, layout.value, names, hidden.value);
@@ -100,6 +146,8 @@ export function mountControls(
   });
   effect(() => {
     if (printing.value) return;
+    // The photo is of the part as it was drawn.
+    if (view.value === "photo") return;
     // Showing or hiding a body stands every one as drawn again, just above.
     void hidden.value;
     const poses = bodyPoses(mechanisms.value, drives.value);
@@ -133,6 +181,7 @@ export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], p
     drives.value = partMechanisms.map(drawnDrive);
   }
   partShown.value = true;
+  partDrawn.value += 1;
 }
 
 let containerHeightFixed = false;
@@ -194,11 +243,12 @@ function OnView({
           shown={
             <>
               {small.value ? <MoreMenu viewport={viewport} /> : <ViewSwitch viewport={viewport} />}
+              <PhotoTools />
               <FloatingBodies />
             </>
           }
           tools={
-            // A section cuts the part as drawn; on the bed there is none to place.
+            // A section cuts the part as drawn; on the bed and in a photo there is none to place.
             view.value === "model" && (!small.value || section.axis.value !== "") && (
               <div class="pointer-events-auto">
                 <ViewToolsPanel section={section} bounds={partBounds} viewport={viewportRef} />
@@ -212,7 +262,7 @@ function OnView({
               <IconButton icon={expanded ? "collapse" : "expand"} label={modeLabel} onClick={() => onRequestDisplayMode(target)} {...tip({ title: modeLabel })} />
             </Glass>
           )}
-          <Tools />
+          {view.value !== "photo" && <Tools />}
         </div>
       </div>
       <TooltipLayer />
@@ -231,7 +281,7 @@ function show(name: View, viewport: Viewport) {
   if (printing.value !== stood) viewport.lookAgain();
 }
 
-/** Model, and Print for a part that has pieces to print. */
+/** Model, Print for a part that has pieces to print, and Photo where there is a graphics card for it. */
 function ViewSwitch({ viewport }: { viewport: Viewport }) {
   if (views.value.length < 2) return null;
   return (
@@ -288,7 +338,10 @@ function MoreMenu({ viewport }: { viewport: Viewport }) {
                 </>
               )}
               {/* Where the chat passes no marks on, there is nobody to draw for. */}
-              {heard.value && <MenuRow role="menuitemcheckbox" icon="pencil" label="Draw on the part" on={drawing.value} onClick={pick(() => takePencil(!pencil.value))} />}
+              {heard.value && <MenuRow role="menuitemcheckbox" icon="pencil" label="Draw on the part" on={drawing.value} onClick={pick(() => {
+                show("model", viewport);
+                takePencil(!pencil.value);
+              })} />}
               <MenuRow
                 role="menuitemcheckbox"
                 icon="section"
@@ -303,6 +356,25 @@ function MoreMenu({ viewport }: { viewport: Viewport }) {
           </Glass>
         )}
       </div>
+    </>
+  );
+}
+
+/** What the photo is taken of the part in, where there is room (in a narrow pane it is under it, `Panel`; in a small card, nowhere), and what it waits for. */
+function PhotoTools() {
+  if (view.value !== "photo") return null;
+  return (
+    <>
+      {wide.value && dresses.value && (
+        <Glass variant="hud" layout="pointer-events-auto flex max-w-full flex-col gap-1 p-1 text-ink-dim text-tiny">
+          <PhotoDress dress={dress} offer={dresses.value} />
+        </Glass>
+      )}
+      {photoSays.value && (
+        <Glass variant="hud" layout="max-w-60 px-2.5 py-1.5 text-tiny text-ink-dim">
+          {photoSays.value}
+        </Glass>
+      )}
     </>
   );
 }
@@ -363,7 +435,7 @@ function howToMark(): string {
 
 /** What is marked for the assistant, on the status line under the part rather than over it. */
 function Marks() {
-  if (!partShown.value) return null;
+  if (!partShown.value || view.value === "photo") return null;
   const count = markCount.value;
   if (count === 0) {
     return <span class="truncate text-ink-dim">{howToMark()}</span>;
@@ -392,9 +464,21 @@ function Panel() {
   // Bodies float over the part where there is room (`OnView`); here only in a narrow card.
   const many = bodies.value.length > 1 && !wide.value;
   // On the bed every printed piece shows, and nothing moves.
-  if (printing.value || (!many && mechanisms.value.length === 0)) return null;
+  const moving = view.value === "model" ? mechanisms.value : [];
+  // A small card shows the photo; what it is taken in is picked where the card expands to.
+  const dressing = view.value === "photo" && !wide.value && !small.value ? dresses.value : undefined;
+  if (printing.value || (!many && moving.length === 0 && !dressing)) return null;
   return (
     <div class="flex flex-col gap-1 border-t border-line bg-panel px-2 py-1.5">
+      {dressing && (
+        <div class="flex flex-col gap-1 text-ink-dim text-tiny">
+          <PhotoDress dress={dress} offer={dressing} />
+        </div>
+      )}
+      {moving.map((mechanism, i) => (
+        <MotionRow key={i} mechanism={mechanism} index={i} />
+      ))}
+      {/* Last: a part of sixty bodies scrolls here, and what moves or dresses it stays in sight. */}
       {many && (
         <div class="flex flex-wrap gap-x-1">
           {bodies.value.map((body) => (
@@ -402,9 +486,6 @@ function Panel() {
           ))}
         </div>
       )}
-      {mechanisms.value.map((mechanism, i) => (
-        <MotionRow key={i} mechanism={mechanism} index={i} />
-      ))}
     </div>
   );
 }

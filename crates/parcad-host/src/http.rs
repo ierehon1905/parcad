@@ -1887,9 +1887,9 @@ mod tests {
     /// The viewer takes the part from open_project's reply, because Claude's
     /// Code tab renders it and forwards none of its own tool calls. A part
     /// that does not build carries the reason instead, and the model is not
-    /// told the chat drew it; a client that draws nothing gets neither.
+    /// told the chat drew it but why it did not; a client that draws nothing gets neither.
     #[test]
-    fn open_project_carries_the_reason_a_part_did_not_build_to_the_viewer_alone() {
+    fn open_project_carries_the_reason_a_part_did_not_build_to_the_viewer_and_the_model() {
         let (dir, acme, _, port) = two_accounts();
         let project = dir.join("tenants/acme/bracket.parcad");
         std::fs::create_dir_all(&project).unwrap();
@@ -1900,11 +1900,12 @@ mod tests {
         assert!(drawn["structuredContent"].get("shown_in_chat").is_none(), "nothing was drawn: {drawn}");
         let error = drawn["_meta"]["parcad/viewer"]["error"].as_str().unwrap_or_else(|| panic!("{drawn}"));
         assert!(error.contains("gizmo-arm-left"), "{error}");
-        assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("gizmo-arm-left"), "the model reads the session, not the viewer's half");
+        assert_eq!(drawn["structuredContent"]["not_in_chat"], error, "{drawn}");
 
         let not_drawn = open_project_for(port, &acme, "bracket", serde_json::json!({}));
         assert_eq!(not_drawn["structuredContent"]["name"], "bracket", "{not_drawn}");
         assert!(not_drawn["structuredContent"].get("shown_in_chat").is_none(), "{not_drawn}");
+        assert!(not_drawn["structuredContent"].get("not_in_chat").is_none(), "{not_drawn}");
         assert!(not_drawn.get("_meta").is_none(), "a client that draws nothing is sent no part: {not_drawn}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1921,8 +1922,8 @@ mod tests {
 
         let drawn = open_project_for(port, &acme, "bracket", draws_mcp_apps());
         assert_eq!(drawn["structuredContent"]["shown_in_chat"], true, "{drawn}");
-        let viewer = &drawn["_meta"]["parcad/part"];
-        assert!(viewer["format"] == "parcad-mesh/3" && viewer["mesh"].as_str().is_some_and(|mesh| !mesh.is_empty()), "{drawn}");
+        let viewer = &drawn["_meta"]["parcad/drawn"];
+        assert!(viewer["format"] == "parcad-mesh/4" && viewer["mesh"].as_str().is_some_and(|mesh| !mesh.is_empty()), "{drawn}");
         assert_eq!(viewer["script_sha256"], drawn["structuredContent"]["script_sha256"]);
         assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("parcad-mesh"), "the mesh stays out of what the model reads");
         assert!(drawn["_meta"].get("parcad/viewer").is_none(), "an older page finds nothing it cannot read, and asks view_part: {drawn}");

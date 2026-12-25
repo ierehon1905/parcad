@@ -220,6 +220,24 @@ impl From<&Motion> for MotionPath {
     }
 }
 
+/// A motion as its check writes it, not yet swept: what a viewer moves the body by before it is told how near it comes.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeclaredMotion {
+    pub body: String,
+    #[serde(flatten)]
+    pub path: MotionPath,
+}
+
+/// Every `turns` and `slides` check's motion, in order, but for one whose axis is a frame only the kernel can resolve.
+pub fn declared_motions(doc: &Doc) -> Vec<DeclaredMotion> {
+    doc.checks
+        .iter()
+        .filter_map(|check| motion_spec(check, &[]))
+        .filter(|spec| spec.frame.is_none())
+        .map(|spec| DeclaredMotion { path: MotionPath::from(&spec.motion), body: spec.body })
+        .collect()
+}
+
 impl ChecksReport {
     pub fn failing(&self) -> bool {
         !self.failed.is_empty()

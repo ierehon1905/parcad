@@ -99,7 +99,7 @@ impl<'a> Body<'a> {
 
     /// This body on `shape`, a copy of its own with the same faces in the
     /// same order: the tags and makers carried by face number.
-    fn on<'c>(&self, shape: &'c Shape) -> Body<'c>
+    pub(crate) fn on<'c>(&self, shape: &'c Shape) -> Body<'c>
     where
         'a: 'c,
     {

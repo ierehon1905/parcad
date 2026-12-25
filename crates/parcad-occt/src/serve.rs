@@ -4,6 +4,8 @@
 //! (`bin/worker.rs`); ParCAD web calls [`run`] from a Web
 //! Worker and hands the reply straight back. Both answer from this code.
 
+mod glance;
+
 use parcad_core::graph::Material;
 use crate::backend::{self, BuildCache};
 use crate::backstop::{self, Backstop};
@@ -13,8 +15,7 @@ use crate::perceive;
 use crate::protocol::{
     breadcrumb, deflection_refused, edge_curve, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
     FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request, Response,
-    Success, SurfaceMeasure,
-    TargetPreview, Timings, Topology, WallRange,
+    Success, SurfaceMeasure, TargetPreview, Timings, Topology, WallRange,
 };
 use opencascade::primitives::Shape;
 use std::collections::{BTreeMap, HashMap};
@@ -221,7 +222,7 @@ impl Fineness {
         match self.mesh_for {
             MeshFor::Showing => self.shown,
             MeshFor::Overview if shape.is_analytic() => self.shown,
-            MeshFor::Overview => self.mesh_for.deflection(self.shown, perceive::rough_diagonal(shape)),
+            MeshFor::Overview | MeshFor::Glance => self.mesh_for.deflection(self.shown, perceive::rough_diagonal(shape)),
         }
     }
 }
@@ -396,7 +397,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     for ((body, material), key) in every_body.iter().zip(materials).zip(&part.keys) {
         let who = body.name.map(|name| format!("body `{name}`: ")).unwrap_or_default();
         let reference = body.name.is_some_and(|name| references.contains(&name));
-        match cache.measures.measure(body, key, &who, !request.drawing, fineness) {
+        match cache.measures.measure_or_glance(body, key, &who, !request.drawing, fineness) {
             Ok(measured) => {
                 let mut measured = measured.named(body, &part.treatment_owners);
                 for face in &mut measured.faces {
@@ -1737,7 +1738,7 @@ mod tests {
         reply
     }
 
-    fn drawn(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
+    pub(super) fn drawn(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
         let request: Request = serde_json::from_value(serde_json::json!({
             "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null, "drawing": true,
         }))

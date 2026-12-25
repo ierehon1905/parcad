@@ -14,7 +14,7 @@ renderer = ["dep:png", "dep:libloading"]
 # The host half of a photo on this machine's graphics card: absent from a hosted server's build, which has none.
 gpu = []
 # The renderer that half starts, `parcad-photo-gpu`.
-gpu-renderer = ["gpu", "dep:png", "dep:wgpu", "dep:pollster", "dep:bytemuck", "dep:libloading"]
+gpu-renderer = ["gpu", "dep:png", "dep:wgpu", "dep:pollster", "dep:libloading"]
 
 [[bin]]
 name = "parcad-photo"
@@ -33,5 +33,5 @@ glam.workspace = true
 png = { version = "0.18", optional = true }
 wgpu = { version = "30.0.2", optional = true }
 pollster = { version = "0.4", optional = true }
-bytemuck = { version = "1.23", features = ["derive"], optional = true }
+bytemuck = { version = "1.23", features = ["derive"] }
 libloading = { version = "0.8", optional = true }
