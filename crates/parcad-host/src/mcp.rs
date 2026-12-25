@@ -2054,7 +2054,7 @@ impl Parcad {
     /// Put a project on the user's screen.
     #[tool(
         name = "open_project",
-        annotations(title = "Show a part to the user in 3D", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
+        annotations(title = "3D view", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("open_project"),
         description = "Opens a saved project for the user to see, once: a chat's 3D view of a part stays open and redraws itself after each edit_part and save_project, so after a change call this only when that reply's `chat_view` says no view is open. It shows in the parcad app, ParCAD web, every open window, and any MCP Apps chat as a 3D view beside the reply, which is all a hosted parcad has. Takes a path from list_projects. A part that has only been built has no path until save_project writes it. Reply fields: `shown_in_chat` is true when the reply carried the part inline for the chat to draw, and absent when the client draws nothing, the part did not build, or it exceeded the inline size limit. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. Waits up to `wait_s` for a window to report."
     )]
@@ -2463,6 +2463,7 @@ impl ServerHandler for Parcad {
         let mut server_info = Implementation::default();
         server_info.name = "parcad".into();
         server_info.version = parcad_core::envelope::HOST_VERSION.into();
+        server_info.icons = Some(vec![crate::chat_viewer::icon()]);
 
         // What this host can do beyond its version, under the name a client
         // switches on: `capabilities.experimental.parcad`. Evaluate `viewer`

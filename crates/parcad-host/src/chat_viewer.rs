@@ -10,6 +10,16 @@
 pub(crate) const VIEWER_URI: &str = "ui://parcad/viewer";
 pub(crate) const VIEWER_MIME: &str = "text/html;profile=mcp-app";
 
+/// ParCAD's mark for a client's own title bar and tabs. Inline, because Claude fetches no icon by
+/// address: a PNG of 64 to 128 px under 10 KB, or it draws the site's favicon and says nothing.
+pub(crate) fn icon() -> rmcp::model::Icon {
+    let png = include_bytes!("../../../app/public/favicon-96.png");
+    let inline = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
+    rmcp::model::Icon::new(format!("data:image/png;base64,{inline}"))
+        .with_mime_type("image/png")
+        .with_sizes(vec!["96x96".to_string()])
+}
+
 /// What a tool carries for the viewer, or `None` for a tool it is not drawn beside.
 pub(crate) fn tool_meta(tool: &str) -> Option<serde_json::Value> {
     match tool {
@@ -120,6 +130,20 @@ mod tests {
             tool_meta("evaluate_part").is_none(),
             "a draft is not drawn beside the chat"
         );
+    }
+
+    /// Claude drops the whole of `serverInfo` past about 16,000 characters, and an icon past its limits.
+    #[test]
+    fn the_icon_is_one_claude_draws() {
+        use rmcp::ServerHandler as _;
+        let server = crate::mcp::Parcad::new().get_info().server_info;
+        assert!(serde_json::to_string(&server).unwrap().len() < 16_000);
+        let icons = server.icons.expect("the server declares an icon");
+        let inline = icons[0].src.strip_prefix("data:image/png;base64,").expect("an inline PNG");
+        let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, inline).unwrap();
+        assert!(png.len() < 10_000, "{} bytes", png.len());
+        let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        assert_eq!((side(16), side(20)), (96, 96), "the size the icon states is the PNG's own");
     }
 
     /// Only the closed set is kept, each count capped, and a chat is one word of its own set.

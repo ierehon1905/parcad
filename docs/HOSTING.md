@@ -654,11 +654,15 @@ replaced without touching them.
 
 ### The connector's icon
 
-claude.ai draws a custom connector's mark from the favicon of the connector
-URL's registrable domain, through Google's favicon service
-(`google.com/s2/favicons?domain=<domain>`), and ignores `serverInfo.icons`,
-`logo_uri` and whatever the MCP origin itself serves — several operators
-measured it in anthropics/claude-ai-mcp#152 through 2026-07. So a
+The server declares its mark inline in `serverInfo.icons` (`chat_viewer::icon`).
+Claude's docs say it draws that one in the title bar and tab of a 3D view, for a
+Verified listing or a custom connector whose address no listing has
+([the rules](https://claude.com/docs/connectors/building/mcp-apps/design-guidelines#declare-an-app-icon-for-claude)).
+For every other connector, and everywhere else, claude.ai draws the favicon of
+the connector URL's registrable domain, through Google's favicon service
+(`google.com/s2/favicons?domain=<domain>`), whatever `logo_uri` says or the MCP
+origin itself serves — several operators measured it in
+anthropics/claude-ai-mcp#152 through 2026-07. So a
 `*.trycloudflare.com` connector wears Cloudflare's mark, a platform subdomain
 a globe, and only a domain of our own can wear ParCAD's. A hosted host answers
 `/` with a front page linking the bundle's icons, and serves `/favicon.ico`
