@@ -88,11 +88,8 @@ pub fn measure_body_stats(s: &Success) -> Vec<BodyMeshStats> {
         return Vec::new();
     }
     let whole = unwelded(s);
-    s.bodies
-        .iter()
-        .enumerate()
-        .filter_map(|(index, span)| measure_body_mesh(&whole, index, span))
-        .collect()
+    let each: Vec<(usize, &BodySpan)> = s.bodies.iter().enumerate().collect();
+    parcad_core::par::map_with(&each, || (), |_, (index, span)| measure_body_mesh(&whole, *index, span)).into_iter().flatten().collect()
 }
 
 /// Every named body of a reply, in the script's order. Empty for a one-solid

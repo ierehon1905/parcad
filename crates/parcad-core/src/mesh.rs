@@ -1,6 +1,7 @@
 //! The triangle mesh the kernel hands back, and what is measured off it.
 
 use anyhow::Result;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
@@ -47,6 +48,9 @@ pub struct Piece {
     /// mesh, whose triangles wind as the solid's faces do.
     pub volume_mm3: f64,
 }
+
+/// Shells times triangles from which asking each shell what it lies in is spread over threads: about a millisecond of it.
+const WORTH_THREADS: usize = 1 << 20;
 
 fn one() -> usize {
     1
@@ -177,9 +181,7 @@ impl Tessellation {
 
     /// The mesh welded, and whether any two points it merged were not the very same point.
     fn weld_and_note(&self, tolerance: f64) -> (Tessellation, bool) {
-        use std::collections::HashMap;
-
-        let mut map: HashMap<[i64; 3], usize> = HashMap::new();
+        let mut map: HashMap<[i64; 3], usize> = HashMap::default();
         let mut vertices: Vec<[f32; 3]> = Vec::new();
         let mut remap = Vec::with_capacity(self.vertices.len());
         let mut merged_apart = false;
@@ -213,15 +215,14 @@ impl Tessellation {
     /// Whether points sharing a `tolerance` cell are always joined by a path along the mesh's own edges that stays
     /// beside them: small triangles, and never two walls or two pieces that near each other across a gap.
     fn crowds_only_along_itself(&self, tolerance: f64) -> bool {
-        use std::collections::{HashMap, HashSet};
         let beside = 100.0 * tolerance;
         let near = |a: usize, b: usize| (0..3).all(|k| (self.vertices[a][k] as f64 - self.vertices[b][k] as f64).abs() <= beside);
-        let mut crowds: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+        let mut crowds: HashMap<[i64; 3], Vec<usize>> = HashMap::default();
         for (i, v) in self.vertices.iter().enumerate() {
             crowds.entry(cell(v, tolerance)).or_default().push(i);
         }
         crowds.retain(|_, crowd| crowd.len() > 1);
-        let mut short: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut short: HashMap<usize, Vec<usize>> = HashMap::default();
         for t in &self.triangles {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 if near(a, b) {
@@ -232,7 +233,7 @@ impl Tessellation {
         }
         crowds.values().all(|crowd| {
             let from = crowd[0];
-            let mut reached = HashSet::from([from]);
+            let mut reached = HashSet::from_iter([from]);
             let mut ahead = vec![from];
             while let Some(at) = ahead.pop() {
                 ahead.extend(short.get(&at).into_iter().flatten().copied().filter(|next| near(from, *next) && reached.insert(*next)));
@@ -347,13 +348,12 @@ impl Tessellation {
             return vec![Vec::new(); shells.len()];
         }
         let boxes: Vec<[[f64; 3]; 2]> = shells.iter().map(|shell| self.box_of(shell)).collect();
-        shells
-            .iter()
-            .enumerate()
-            .map(|(i, shell)| {
-                (0..shells.len()).filter(|&j| j != i && self.lies_inside(shell, &shells[j], &boxes[j])).collect()
-            })
-            .collect()
+        let around = |i: &usize| (0..shells.len()).filter(|j| j != i && self.lies_inside(&shells[*i], &shells[*j], &boxes[*j])).collect();
+        let each: Vec<usize> = (0..shells.len()).collect();
+        if shells.len() * self.triangles.len() < WORTH_THREADS {
+            return each.iter().map(around).collect();
+        }
+        crate::par::map_with(&each, || (), |_, i| around(i))
     }
 
     fn box_of(&self, shell: &[[usize; 3]]) -> [[f64; 3]; 2] {
@@ -375,7 +375,7 @@ impl Tessellation {
         // A piece standing on another has points in the face they share, where a ray starts neither in nor out.
         const ON_SURFACE_MM: f64 = 1e-4;
         let dir = [0.3163_f64, 0.5203, 0.7933];
-        let mut tried = std::collections::HashSet::new();
+        let mut tried = HashSet::default();
         for vertex in shell.iter().flatten().copied().filter(|v| tried.insert(*v)) {
             let p = self.vertices[vertex];
             let origin = [p[0] as f64, p[1] as f64, p[2] as f64];
@@ -468,7 +468,6 @@ impl Tessellation {
     /// an index-joined count splits a single floor along every seam it did
     /// not weld.
     fn shells<'a>(&self, triangles: impl Iterator<Item = &'a [usize; 3]>) -> Vec<Vec<[usize; 3]>> {
-        use std::collections::HashMap;
         fn root(parent: &mut Vec<usize>, mut i: usize) -> usize {
             while parent[i] != i {
                 parent[i] = parent[parent[i]];
@@ -476,7 +475,7 @@ impl Tessellation {
             }
             i
         }
-        let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
+        let mut ids: HashMap<[i64; 3], usize> = HashMap::default();
         let mut parent: Vec<usize> = Vec::new();
         let mut id_of = |v: [f32; 3], parent: &mut Vec<usize>| {
             let key = [
@@ -502,7 +501,7 @@ impl Tessellation {
         }
         // In the order the mesh reaches them, so that shells of one size —
         // two feet, four pegs — come out the same way round on every run.
-        let mut shell_of: HashMap<usize, usize> = HashMap::new();
+        let mut shell_of: HashMap<usize, usize> = HashMap::default();
         let mut shells: Vec<Vec<[usize; 3]>> = Vec::new();
         for (t, a) in owned {
             let r = root(&mut parent, a);
@@ -523,8 +522,8 @@ impl Tessellation {
     }
 
     /// How many triangles border each edge, by its two vertices, the lower first.
-    fn edge_uses(&self) -> std::collections::HashMap<(usize, usize), u32> {
-        let mut uses = std::collections::HashMap::new();
+    fn edge_uses(&self) -> HashMap<(usize, usize), u32> {
+        let mut uses = HashMap::default();
         for t in &self.triangles {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 *uses.entry((a.min(b), a.max(b))).or_insert(0) += 1;

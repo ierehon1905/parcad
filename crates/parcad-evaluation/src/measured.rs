@@ -73,8 +73,8 @@ impl MeshMeasures {
 
 /// Weld `s`'s mesh once and measure it, whole and body by body.
 pub fn measure_mesh(s: &parcad_occt::Success) -> Result<MeshMeasures, String> {
-    let (_, whole) = welded(s)?;
-    Ok(MeshMeasures { bodies: parcad_occt::measure_body_stats(s), ..whole })
+    let (whole, bodies) = parcad_core::par::both(|| welded(s).map(|(_, whole)| whole), || parcad_occt::measure_body_stats(s));
+    Ok(MeshMeasures { bodies, ..whole? })
 }
 
 /// Measure a B-rep result off its welded mesh, and hand back that surface.
