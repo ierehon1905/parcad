@@ -676,6 +676,20 @@ which may widen tolerances on its arguments in place. The check is folded from
 its units in the order it names them, and the first that hits or cannot be
 held decides it; a unit after that one is stopped at its next measurement.
 
+Two shortcuts keep a sweep off the kernel where the kernel has nothing to add.
+**A face the turn carries onto itself** (`motion/round.rs`: a surface of
+revolution about the axis, bounded only by circles about it) is measured once
+for the whole turn, on either side of the pair; before, a ring round a round
+holder was posed until its budget ran out, since a gap that never changes leaves
+every step's bound the same distance short. **The meshes choose what is
+measured** (`motion/nearby.rs`): a mesh lies within `STRAY_MM` of its face, so a
+step the meshes hold is not posed, and one they do not is posed against only the
+pieces that could be nearest. A kernel distance past what the meshes allow is
+measured again against every piece. Neither changes a number: every distance
+reported is still the kernel's. In 340 000 steps of the corpus's motion checks and
+a 66-body desk controller's 77 pairs, each measured both ways, no reading differed
+by 1e-7 mm.
+
 A request of motion units has a soft deadline and a hard one
 (`MotionsWithin`): units not in by the soft one are left for the next request,
 except the first one not yet in, which goes on to the hard one, nine tenths of
@@ -694,6 +708,19 @@ byte, as for every corpus part with a motion or mechanism check. Spans and a
 mesh of the sweep's own moved two corpus readings in their last digits, within
 the 0.005 mm (`LOCATE_MM`) a sweep locates a pose to, and made the window, a tool call
 and the corpus agree on them, which a body's earlier mesh had kept apart.
+
+Workers and the host's own few builds in memory end with the process, so a build
+is also **kept on disk** (`crates/parcad-host/src/disk_cache.rs`): the mesh, what
+was measured of it, and the verdicts reached, up to 512 MB or 128 parts, the
+oldest dropped first. A part opened again after a restart is drawn from there
+without the kernel. An entry is found by the graph, the fineness of its mesh, and
+the two programs that made it — a digest of every source the host judges with
+(`build.rs`), and of the worker binary itself, so a rebuilt OpenCASCADE, or a
+print check worded anew, is never answered from before. Nothing of a hosted
+account is kept there, because its folder expires and is deleted whole. No worker
+holds a part read back, so the window has one build it in the background
+(`service/warm.rs`) for the first edit to find. `PARCAD_BUILD_CACHE_DIR` moves the
+folder, and set empty turns it off.
 
 The process floor — spawn, request, reply file — was never the cost: 11 ms
 warm on the smallest part. The tag extents and face report added to every

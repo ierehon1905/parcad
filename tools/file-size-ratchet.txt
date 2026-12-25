@@ -3,32 +3,32 @@
 # production / 900 code LOC test) and is removed. No new file may be added.
 # Run: tools/check-file-sizes.sh --update-ratchet
   4218  crates/parcad-host/src/mcp.rs
-  3821  crates/parcad-host/src/service.rs
+  3701  crates/parcad-host/src/service.rs
   2601  crates/parcad-core/src/graph.rs
-  2315  crates/parcad-occt/src/serve.rs
+  2298  crates/parcad-occt/src/serve.rs
   2247  crates/parcad-occt/src/perceive.rs
   2098  crates/parcad-core/src/section.rs
-  2086  crates/parcad-occt/src/motion.rs
-  1781  crates/parcad-evaluation/src/print.rs
-  1583  app/src/viewport.ts
+  1750  crates/parcad-occt/src/motion.rs
+  1746  crates/parcad-evaluation/src/print.rs
+  1487  app/src/viewport.ts
   1719  crates/parcad-eval/src/case.rs
-  1688  crates/parcad-host/src/http.rs
+  1670  crates/parcad-host/src/http.rs
   1583  crates/parcad-host/src/projects.rs
-  1498  crates/parcad-occt/src/protocol.rs
-  1495  crates/parcad-evaluation/src/lib.rs
+  1355  crates/parcad-occt/src/protocol.rs
+  1479  crates/parcad-evaluation/src/lib.rs
   1431  crates/parcad-core/src/render.rs
   1272  crates/parcad-host/src/limits.rs
-  1268  crates/parcad-evaluation/src/checks.rs
+   777  crates/parcad-evaluation/src/checks.rs
   1204  crates/parcad-host/src/variants.rs
   1181  crates/parcad-cli/src/main.rs
-  1178  crates/parcad-host/src/page.rs
+  1158  crates/parcad-host/src/page.rs
   1142  crates/parcad-core/src/checks.rs
-  1083  app/src/engine.ts
+  1082  app/src/engine.ts
    998  crates/parcad-occt/src/surfaces.rs
    981  app/src/svg-regions.ts
    979  crates/parcad-occt/src/overhang.rs
    978  app/src/dsl.test.ts
-   970  crates/parcad-occt/src/host.rs
+   961  crates/parcad-occt/src/host.rs
    960  crates/parcad-host/src/reply_budget.rs
    946  crates/parcad-host/src/tenant.rs
    822  crates/parcad-occt/src/skinned.rs
