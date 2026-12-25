@@ -389,6 +389,7 @@ const SURFACE_OPS = [
   "offset_surface",
 ];
 
+/** @internal The graph with the brief its run declared, and the version it needs. */
 export function stamped(doc: Doc): Doc {
   // A brief belongs to the run that declared it, and `build` is the end of
   // that run: taking it here is what keeps one script's brief off the next.

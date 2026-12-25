@@ -9,7 +9,7 @@ import { type SplitOptions } from "./types";
 const JOINT_GAP_MM = 0.2;
 
 /**
- * The room between two pieces of a joint, asked for as the graph is built, so
+ * @internal The room between two pieces of a joint, asked for as the graph is built, so
  * a brief may come after the joint it sizes. An importer's word wins over an
  * imported part's: one printer prints them both.
  */
@@ -50,7 +50,7 @@ export type ReadySeamName = keyof typeof READY_SEAMS;
 const readySeam = (name: string): ReadySeam | undefined => (Object.hasOwn(READY_SEAMS, name) ? READY_SEAMS[name as ReadySeamName] : undefined);
 const NAMES = Object.keys(READY_SEAMS).map((name) => `"${name}"`).join(", ");
 
-/** The seam `splitAt` cuts along, as the graph carries it; `printUp` is the way the shape prints. */
+/** @internal The seam `splitAt` cuts along, as the graph carries it; `printUp` is the way the shape prints. */
 export function seamOf(printUp: readonly [number, number, number] | undefined, options: SplitOptions): (() => Record<string, unknown>) | undefined {
   const stray = Object.keys(options).find((key) => !["up", "seam", "gap", "pins", "mark"].includes(key));
   if (stray !== undefined) throw new Error(`splitAt has no option "${stray}"; it takes up, seam, gap, pins and mark: .splitAt(0, { up: "x", seam: "puzzle" })`);
@@ -87,7 +87,7 @@ export interface PinsAsked {
   fields: () => Record<string, unknown>;
 }
 
-/** The loose pins of a cut out of the plane `up`, as the graph carries them. */
+/** @internal The loose pins of a cut out of the plane `up`, as the graph carries them. */
 export function pinsOf(up: V3, options: SplitOptions): PinsAsked | undefined {
   if (options.pins === undefined) return undefined;
   const example = "how many loose pins, pins: 2, or their sizes too, pins: { count: 2, across: 8, deep: 16 }";
@@ -122,7 +122,7 @@ export function pinsOf(up: V3, options: SplitOptions): PinsAsked | undefined {
   return { count, lying, fields };
 }
 
-/** The word both sides of a cut carry, the next number when the script leaves it to us. */
+/** @internal The word both sides of a cut carry, the next number when the script leaves it to us. */
 export function markOf(options: SplitOptions): string | undefined {
   const { mark } = options;
   if (mark === undefined) return undefined;

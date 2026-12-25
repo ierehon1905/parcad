@@ -13,17 +13,18 @@ const MARK_MM = 10;
 const MARK_DEEP_MM = 0.6;
 const MARK_DRAWN_MM = 4 * MARK_DEEP_MM;
 
+/** @internal A direction as the graph writes it. */
 export const vector = ([x, y, z]: Direction) => ({ x, y, z });
 const against = ([x, y, z]: Direction): [number, number, number] => [0 - x, 0 - y, 0 - z];
 
-/** One side of a cut with `word` in its cut face, or by a seam in the face it prints on. */
+/** @internal One side of a cut with `word` in its cut face, or by a seam in the face it prints on. */
 export function markedOnTheCut(side: Shape, word: string, up: [number, number, number], over: boolean, printUp: Direction | undefined): Shape {
     const outOfTheCut = over ? against(up) : up;
     const where = printUp ? { out: vector(against(printUp)), toward: vector(outOfTheCut) } : { out: vector(outOfTheCut) };
     return cutting(new Shape(([child, mark]) => ({ op: "mark", child, mark, ...where, deep: MARK_DEEP_MM }), [side, text(word, MARK_MM, MARK_DRAWN_MM)]));
   }
 
-/** The pins of a cut, each a body of its own that prints lying down. */
+/** @internal The pins of a cut, each a body of its own that prints lying down. */
 export function loosePins(cutShape: Shape, cut: Record<string, unknown>, pins: PinsAsked | undefined): Shape[] {
   return Array.from({ length: pins?.count ?? 0 }, (_, index) => {
     const pin = new Shape(([child]) => ({ op: "pin", child, ...cut, pins: pins!.fields(), index }), [cutShape]);

@@ -23,7 +23,7 @@ export function brief(declared: Brief): void {
 const BRIEF_FORM = "return { bodies: { part }, brief: { envelope: [95, 70, 16] } }";
 
 /**
- * State the brief a returned object carries beside its bodies, and take it off
+ * @internal State the brief a returned object carries beside its bodies, and take it off
  * the object: an importer spreads the bodies of a part, never what it was for.
  */
 export function takeReturnedBrief(returned: unknown): void {
