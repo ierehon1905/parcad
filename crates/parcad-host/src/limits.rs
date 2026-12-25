@@ -18,6 +18,10 @@
 //! MCP TypeScript SDK 1.x checks against the tool's output schema even on an
 //! error (docs/GOTCHAS.md); `/api` answers 429, 413 or 507 with both.
 
+mod tools;
+pub use tools::{kind, BUILD_TOOLS, LIGHT_TOOLS};
+use tools::NOT_A_LOOP;
+
 use crate::tenant::{Mode, Tenant};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -362,49 +366,6 @@ pub fn local_builds() -> Option<&'static Gate> {
 pub enum Kind {
     Light,
     Build,
-}
-
-/// The tools that reach the kernel, a script or a render. A tool named in
-/// neither list counts as a build; a test holds every tool to one of them.
-pub const BUILD_TOOLS: &[&str] = &[
-    "evaluate_part",
-    "edit_part",
-    "view_part",
-    "list_entities",
-    "inspect_treatment_target",
-    "probe_part",
-    "measure_wall_thickness",
-    "export_part",
-    "photograph_part",
-    "probe_step_export",
-    "check_fit",
-    "save_project",
-];
-
-/// The tools that read or write a little text and nothing else.
-pub const LIGHT_TOOLS: &[&str] = &[
-    "read_docs",
-    "check_selector",
-    "list_projects",
-    "read_project",
-    "get_session",
-    "open_project",
-    "set_script",
-    "list_snapshots",
-    "restore_snapshot",
-    "send_feedback",
-];
-
-/// Called by the in-chat viewer, not the model: every viewer of a part in a
-/// long chat asks for it with the same arguments as it loads, which is no loop.
-const NOT_A_LOOP: &[&str] = &["view_part"];
-
-pub fn kind(tool: &str) -> Kind {
-    if LIGHT_TOOLS.contains(&tool) {
-        Kind::Light
-    } else {
-        Kind::Build
-    }
 }
 
 /// What a call asks to be admitted for.

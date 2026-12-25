@@ -87,6 +87,7 @@ required-features = ["kernel"]
 
 [dependencies]
 parcad-core = { path = "../parcad-core" }
+parcad-child = { path = "../parcad-child" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -60,6 +60,7 @@ pub(crate) fn viewer_mesh(
     let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
     // Read before the build, so a save during it is newer than what is drawn and wakes the viewer's wait.
     let version = project.filter(|project| *project != "@session").map(crate::projects::digest).transpose()?;
+    let as_it_opens = variant.is_none();
     let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
     let built = source.build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
@@ -69,6 +70,9 @@ pub(crate) fn viewer_mesh(
     // What a viewer waits past to be told the part was saved again (`part_watch`); the screen's script has none.
     if let Some(version) = version {
         viewed["version"] = serde_json::json!(version);
+        if let Some(project) = project.filter(|_| as_it_opens) {
+            crate::parts_page::keep_picture(project, viewed["version"].as_str().unwrap_or_default(), &evaluated);
+        }
     }
     Ok(viewed)
 }

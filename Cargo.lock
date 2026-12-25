@@ -2285,6 +2285,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3144,6 +3150,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "parcad-child"
+version = "0.0.0"
+
+[[package]]
 name = "parcad-cli"
 version = "0.0.0"
 dependencies = [
@@ -3218,6 +3228,8 @@ dependencies = [
  "governor",
  "http",
  "http-body-util",
+ "jpeg-encoder",
+ "parcad-child",
  "parcad-core",
  "parcad-evaluation",
  "parcad-font",
@@ -3246,6 +3258,7 @@ dependencies = [
  "glam 0.23.0",
  "libc",
  "opencascade",
+ "parcad-child",
  "parcad-core",
  "serde",
  "serde_json",
@@ -3258,6 +3271,7 @@ dependencies = [
  "bytemuck",
  "glam 0.30.10",
  "libloading 0.8.9",
+ "parcad-child",
  "png 0.18.1",
  "pollster",
  "serde",

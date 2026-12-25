@@ -644,7 +644,7 @@ struct Worker {
 
 impl Worker {
     fn spawn(file: &WorkerFile) -> Result<Worker, OcctError> {
-        let mut command = Command::new(&file.path);
+        let mut command = parcad_child::unseen(&file.path);
         command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
         confine(&mut command);
         let mut child = command

@@ -12,24 +12,28 @@
        asks the user for no details and sells nothing. The source is
        https://github.com/ierehon1905/parcad, in app/src/viewer. -->
   <!-- Sized by its content, not the frame: the client sizes the frame from what this page reports. -->
-  <body class="group/root m-0 h-auto bg-bg text-ink font-sans data-[fill=true]:flex data-[fill=true]:h-screen data-[fill=true]:flex-col" data-display-mode="inline" data-fill="false">
+  <body class="group/root m-0 h-auto bg-bg text-ink font-sans data-[fill=true]:flex data-[fill=true]:h-screen data-[fill=true]:flex-col" data-display-mode="inline" data-fill="false" data-page="part">
+    <!-- My parts, drawn by parts-page.tsx in place of the part when the chat opened the list. -->
+    <div id="parts" data-strip class="hidden h-[400px] min-h-0 flex-col bg-panel group-data-[page=parts]/root:flex group-data-[fill=true]/root:h-auto group-data-[fill=true]/root:flex-1"></div>
     <!-- The part, and under it the motions, and the bodies where the frame is too narrow to float them over the part. -->
-    <div class="flex flex-col group-data-[fill=true]/root:min-h-0 group-data-[fill=true]/root:flex-1">
+    <div class="flex flex-col group-data-[page=parts]/root:hidden group-data-[fill=true]/root:min-h-0 group-data-[fill=true]/root:flex-1">
       <div class="relative h-[400px] min-w-0 w-full touch-none bg-stage group-data-[fill=true]/root:h-auto group-data-[fill=true]/root:min-h-0 group-data-[fill=true]/root:flex-1">
         <div id="viewport" class="h-full w-full"></div>
         <!-- Model or Print and the section, drawn by controls.tsx once there is a part. -->
         <div id="on-view"></div>
         <!-- Plain markup, so it shows before the scripts have run. -->
-        <div id="loading" data-strip class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-bg px-6 text-center text-sm text-ink-dim">
-          <div id="spinner" class="size-8 animate-spin rounded-full border-2 border-line border-t-accent"></div>
-          <div id="loading-text" class="data-[bad=true]:text-bad">Loading the viewer…</div>
+        <div id="loading" data-strip class="group/loading absolute inset-0 flex flex-col items-center justify-center gap-3 bg-bg px-6 text-center text-sm text-ink-dim">
+          <!-- The picture My parts had of the part, until the part is drawn. -->
+          <div id="arriving"></div>
+          <div id="spinner" class="group-data-[pictured=true]/loading:hidden size-8 animate-spin rounded-full border-2 border-line border-t-accent"></div>
+          <div id="loading-text" class="group-data-[pictured=true]/loading:sr-only data-[bad=true]:text-bad">Loading the viewer…</div>
         </div>
       </div>
       <!-- Bodies to show or hide, and a slider per motion: absent for one body that does not move. -->
       <div id="controls" data-strip class="relative z-10 shrink-0"></div>
     </div>
     <!-- A fixed height: a client may size the frame before the first status arrives. -->
-    <div data-strip class="flex shrink-0 items-start gap-3 bg-panel px-3 text-tiny">
+    <div data-strip class="flex shrink-0 items-start gap-3 bg-panel px-3 text-tiny group-data-[page=parts]/root:hidden">
       <div id="status" class="h-7 min-w-0 max-w-full shrink-0 truncate data-[bad=true]:shrink leading-7 text-ink-dim data-[bad=true]:h-auto data-[bad=true]:whitespace-normal data-[bad=true]:py-2 data-[bad=true]:leading-5 data-[bad=true]:text-bad"></div>
       <!-- What is marked for the assistant, drawn by controls.tsx: under the part, never over it. -->
       <div id="marks" class="ml-auto flex h-7 min-w-0 items-center"></div>
