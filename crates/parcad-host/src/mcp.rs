@@ -2365,13 +2365,7 @@ impl ServerHandler for Parcad {
             .extensions
             .get::<http::request::Parts>()
             .map_or_else(tenant::current, |parts| tenant::carried(&parts.extensions));
-        let named = context.peer.peer_info().map(|info| info.client_info.name.clone());
-        let agent = context
-            .extensions
-            .get::<http::request::Parts>()
-            .and_then(|parts| parts.headers.get(http::header::USER_AGENT))
-            .and_then(|agent| agent.to_str().ok())
-            .map(str::to_string);
+        let (named, agent) = stats::said_of_itself(&context);
         let client = stats::client_of(named.as_deref(), agent.as_deref());
         // ChatGPT names the conversation on each call and keeps no session; others keep one, or say only who they are.
         let conversation = context.meta.get("openai/session").and_then(|id| id.as_str());
@@ -2464,9 +2458,11 @@ impl ServerHandler for Parcad {
     async fn list_tools(
         &self,
         _request: Option<rmcp::model::PaginatedRequestParams>,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
-        Ok(rmcp::model::ListToolsResult::with_all_items(self.tool_router.list_all())
+        let (named, agent) = stats::said_of_itself(&context);
+        let tools = crate::chat_viewer::listed_for(stats::client_of(named.as_deref(), agent.as_deref()), self.tool_router.list_all());
+        Ok(rmcp::model::ListToolsResult::with_all_items(tools)
             .with_ttl_ms(TOOL_LIST_TTL_MS)
             .with_cache_scope(rmcp::model::CacheScope::Public))
     }

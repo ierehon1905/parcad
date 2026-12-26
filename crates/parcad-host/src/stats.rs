@@ -118,6 +118,18 @@ impl<'a> Asked<'a> {
 
 const TODAY: &str = "today.json";
 
+/// The name a client gave when it connected, and its User-Agent.
+pub(crate) fn said_of_itself(context: &rmcp::service::RequestContext<rmcp::RoleServer>) -> (Option<String>, Option<String>) {
+    let named = context.peer.peer_info().map(|info| info.client_info.name.clone());
+    let agent = context
+        .extensions
+        .get::<http::request::Parts>()
+        .and_then(|parts| parts.headers.get(http::header::USER_AGENT))
+        .and_then(|agent| agent.to_str().ok())
+        .map(str::to_string);
+    (named, agent)
+}
+
 /// The AI client a call came through, from the name it gave when it
 /// connected and its User-Agent, as one of a closed set: nothing either
 /// says reaches the totals but this word.
