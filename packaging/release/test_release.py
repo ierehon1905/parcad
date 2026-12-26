@@ -110,6 +110,8 @@ class Geometry(unittest.TestCase):
         of = lambda version: f'[workspace.package]\nversion = "{version}"\n[package]\nversion = "0.0.7"\n'
         self.assertEqual(geometry.without_version(of("0.0.79"), "0.0.79"), geometry.without_version(of("0.0.80"), "0.0.80"))
         self.assertIn('"0.0.7"', geometry.without_version(of("0.0.79"), "0.0.79"))
+        self.assertEqual(geometry.version_of('[package]\nversion = "0.0.7"\n[workspace.package]\nedition = "2021"\nversion = "0.0.80"\n'), "0.0.80")
+        self.assertEqual(geometry.version_of((plan.ROOT / "Cargo.toml").read_text()), plan.workspace_version())
 
 
 class Kept(unittest.TestCase):

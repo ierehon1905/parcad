@@ -14,7 +14,6 @@ import hashlib
 import pathlib
 import re
 import subprocess
-import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # Neither the worker, the corpus runner nor tools/run.ts (which runs parcad-font) compiles, imports or reads these.
@@ -34,12 +33,20 @@ def counts(path: str) -> bool:
     return not path.startswith(ELSEWHERE) and not path.endswith(".md")
 
 
+def version_of(manifest: str) -> str:
+    """The workspace's version, without tomllib: the machine that links the worker has Python 3.10."""
+    found = re.search(r'^\[workspace\.package\]\n(?:(?!\[).*\n)*?version = "([^"]+)"', manifest, flags=re.M)
+    if not found:
+        raise SystemExit("no version under [workspace.package] in Cargo.toml")
+    return found[1]
+
+
 def without_version(text: str, version: str) -> str:
     return re.sub(rf'^version = "{re.escape(version)}"$', 'version = ""', text, flags=re.M)
 
 
 def key(root: pathlib.Path = ROOT) -> str:
-    version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    version = version_of((root / "Cargo.toml").read_text())
     digest = hashlib.sha256()
     listed = subprocess.run(["git", "ls-files", "-sz"], cwd=root, check=True, capture_output=True, text=True).stdout
     for entry in listed.split("\0"):

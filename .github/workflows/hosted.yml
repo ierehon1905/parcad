@@ -60,7 +60,11 @@ jobs:
         run: git ls-remote --tags origin 'v*' | grep -q "^$GITHUB_SHA" && echo "tagged=true" >> "$GITHUB_OUTPUT" || true
       - name: What the geometry depends on
         id: geometry
-        run: echo "key=$(packaging/release/geometry.py)" | tee -a "$GITHUB_OUTPUT"
+        run: |
+          key=$(packaging/release/geometry.py)
+          # An empty key would name one worker for every geometry.
+          [[ "$key" =~ ^[0-9a-f]{64}$ ]] || { echo "geometry.py gave no key: '$key'" >&2; exit 1; }
+          echo "key=$key" | tee -a "$GITHUB_OUTPUT"
       - name: The worker that passed the corpus on exactly this
         id: measured
         uses: actions/cache/restore@v4
