@@ -5,6 +5,8 @@ name: kit
 
 on:
   push:
+    # Not tags: GitHub compares no paths for one, so every release ran this, on machines its server build waited for.
+    branches: ['**']
     paths: ['packaging/hetzner/**', 'packaging/docker/**', '.github/workflows/kit.yml']
   pull_request:
     paths: ['packaging/hetzner/**', 'packaging/docker/**', '.github/workflows/kit.yml']

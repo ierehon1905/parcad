@@ -20,9 +20,10 @@ import { FolderCover } from "../ui/components/FolderCover";
 import { IconButton } from "../ui/components/IconButton";
 import { WayBack } from "../ui/components/WayBack";
 import { Icon } from "../ui/icons";
+import { words } from "../words";
 import { type Asking, type Card, CardDrawing } from "./card-drawing";
 import { availableDisplayModes, displayMode } from "./controls";
-import { asked, FIRST_REQUESTS } from "./first-requests";
+import { FIRST_REQUESTS } from "./first-requests";
 import { found, frontPage, hasParts } from "./parts-list";
 import { count } from "./tally";
 
@@ -86,8 +87,8 @@ function PartsPage() {
           <Field
             type="search"
             layout="min-w-0 flex-1"
-            aria-label="Search"
-            placeholder="Search parts, folders, tags"
+            aria-label={words.value.search}
+            placeholder={words.value.searchHint}
             value={query.value}
             onInput={(event) => (query.value = event.currentTarget.value)}
             onKeyDown={(event) => {
@@ -101,21 +102,21 @@ function PartsPage() {
       <div class="mx-auto flex w-full max-w-[64rem] flex-col gap-6 px-4 pt-1" style={{ paddingBottom: `${covered.value + 24}px` }}>
         {opened && !matches && (
           <div class="-mb-3 flex flex-col items-start gap-1">
-            <WayBack to={out === undefined ? "My parts" : out === EXAMPLES ? "Examples" : leafOf(out)} onClick={() => go(out)} />
-            <h2 class="m-0 text-base font-medium text-ink">{opened.name}</h2>
+            <WayBack to={out === undefined ? words.value.myParts : out === EXAMPLES ? words.value.examples : leafOf(out)} onClick={() => go(out)} />
+            <h2 class="m-0 text-base font-medium text-ink">{folderName(opened)}</h2>
           </div>
         )}
         {matches ? (
-          <Tiles entries={matches} mixed empty={`Nothing matches “${query.value.trim()}”.`} onFolder={go} />
+          <Tiles entries={matches} mixed empty={words.value.noMatch(query.value.trim())} onFolder={go} />
         ) : opened ? (
-          <Tiles entries={opened.children} empty="This folder has no parts." onFolder={go} />
+          <Tiles entries={opened.children} empty={words.value.emptyFolder} onFolder={go} />
         ) : (
           <>
             {!hasParts(listing.value) && <FirstRequests />}
             {frontPage(listing.value).map((section, i) => (
               <section key={section.title ?? i} class="flex flex-col gap-2">
-                {section.title && <Heading>{section.title}</Heading>}
-                <Tiles entries={section.entries} mixed={section.title !== "All parts"} onFolder={go} />
+                {section.title && <Heading>{words.value[section.title]}</Heading>}
+                <Tiles entries={section.entries} mixed={section.title !== "allParts"} onFolder={go} />
               </section>
             ))}
           </>
@@ -130,6 +131,8 @@ function pick(part: ProjectPart) {
   chat.open(part);
 }
 
+const folderName = (folder: ProjectFolder) => (folder.path === EXAMPLES ? words.value.examples : folder.name);
+
 const Heading = ({ children }: { children: string }) => <h2 class="m-0 text-body font-medium text-ink">{children}</h2>;
 
 /** Whole page or back into the chat, where the chat offers it. */
@@ -137,7 +140,7 @@ function Resize() {
   const expanded = displayMode.value !== "inline";
   const target: McpUiDisplayMode = expanded ? "inline" : "fullscreen";
   if (!availableDisplayModes.value.includes(target)) return null;
-  return <IconButton icon={expanded ? "collapse" : "expand"} label={expanded ? "Back to chat" : "Expand"} onClick={() => chat.resize(target)} />;
+  return <IconButton icon={expanded ? "collapse" : "expand"} label={expanded ? words.value.backToChat : words.value.expand} onClick={() => chat.resize(target)} />;
 }
 
 /** Folders and parts in one grid. `mixed` parts come from several folders and say which. */
@@ -164,7 +167,7 @@ function FolderTile({ folder, onOpen }: { folder: ProjectFolder; onOpen: () => v
   return (
     <button type="button" class={TILE} onClick={onOpen}>
       <FolderCover folder={folder} size="tile" picture={(part) => <Picture key={part.path} part={part} small />} />
-      <Words icon name={folder.name} under={`${parts} part${parts === 1 ? "" : "s"}`} />
+      <Named icon name={folderName(folder)} under={words.value.parts(parts)} />
     </button>
   );
 }
@@ -174,13 +177,13 @@ function PartTile({ part, mixed }: { part: ProjectPart; mixed: boolean }) {
   return (
     <button type="button" class={TILE} onClick={() => pick(part)}>
       <Picture part={part} />
-      <Words
+      <Named
         name={part.title}
         under={
           expiresSoon(part) ? (
-            <Chip variant="note">until {day(part.expires!)}</Chip>
+            <Chip variant="note">{words.value.until(day(part.expires!, words.value))}</Chip>
           ) : part.shipped ? undefined : (
-            [where, when(part.modified)].filter(Boolean).join(" · ")
+            [where, when(part.modified, undefined, words.value)].filter(Boolean).join(" · ")
           )
         }
       />
@@ -188,7 +191,7 @@ function PartTile({ part, mixed }: { part: ProjectPart; mixed: boolean }) {
   );
 }
 
-function Words({ name, under, icon = false }: { name: string; icon?: boolean; under?: preact.ComponentChildren }) {
+function Named({ name, under, icon = false }: { name: string; icon?: boolean; under?: preact.ComponentChildren }) {
   return (
     <span class="flex min-w-0 flex-col">
       <span class="flex min-w-0 items-center gap-1 text-body text-ink">
@@ -338,20 +341,20 @@ function FirstRequests() {
   const send = chat.send();
   return (
     <section class="flex flex-col gap-2">
-      <Heading>What should we make first?</Heading>
+      <Heading>{words.value.whatFirst}</Heading>
       <div class="-mx-1.5 grid gap-1 sm:grid-cols-3">
-        {FIRST_REQUESTS.map((request) => (
-          <Request key={request.part} {...request} send={send} />
+        {FIRST_REQUESTS.map((example) => (
+          <Request key={example} example={example} send={send} />
         ))}
       </div>
     </section>
   );
 }
 
-function Request({ example, part, send }: (typeof FIRST_REQUESTS)[number] & { send: ReturnType<Chat["send"]> }) {
+function Request({ example, send }: { example: (typeof FIRST_REQUESTS)[number]; send: ReturnType<Chat["send"]> }) {
   const state = useSignal<"ready" | "sending" | "refused">("ready");
   const shown = flatten(listing.value.examples.children).find((entry) => entry.path === example);
-  const words = part[0]!.toUpperCase() + part.slice(1);
+  const part = words.value.requests[example];
   const inside = (
     <>
       {shown && (
@@ -360,11 +363,11 @@ function Request({ example, part, send }: (typeof FIRST_REQUESTS)[number] & { se
         </span>
       )}
       <span class="flex min-w-0 flex-col gap-1">
-        <span class="text-body text-ink">{words}</span>
+        <span class="text-body text-ink">{part[0]!.toUpperCase() + part.slice(1)}</span>
         {state.value === "refused" ? (
-          <span class="text-tiny text-ink-dim">The chat did not take it. Type it in the chat.</span>
+          <span class="text-tiny text-ink-dim">{words.value.notTaken}</span>
         ) : (
-          send && <span class="text-tiny text-accent">{state.value === "sending" ? "Sending…" : "Ask in the chat"}</span>
+          send && <span class="text-tiny text-accent">{state.value === "sending" ? words.value.sending : words.value.ask}</span>
         )}
       </span>
     </>
@@ -379,7 +382,7 @@ function Request({ example, part, send }: (typeof FIRST_REQUESTS)[number] & { se
       disabled={state.value === "sending"}
       onClick={async () => {
         state.value = "sending";
-        const taken = await send(asked(part)).catch(() => false);
+        const taken = await send(words.value.request(part)).catch(() => false);
         if (taken) count("request_sent");
         state.value = taken ? "ready" : "refused";
       }}

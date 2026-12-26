@@ -379,6 +379,30 @@ computes what it did. Held by `serve::ahead`'s tests and by
 `crates/parcad-occt/examples/side_by_side.rs`; docs/ARCHITECTURE.md, "Built side
 by side". Not yet offered upstream.
 
+`patches/0021-let-two-plate-boundaries-meet-at-their-ends.patch` and
+`patches/0022-carry-a-crease-round-a-corner-patch.patch`: a post's rounded corner
+under a wider cap, or over a wider foot, where the ledge between them stays sharp.
+`ChFi3d_Builder::PerformMoreThreeCorner` fills it with a `GeomPlate` surface.
+`GeomPlate_BuildPlateSurface::Intersect` missed, on the last bits, that two
+boundaries end at one point, and the plate's system was singular: one solid with
+one 1 mm fillet was sound on arm64 macOS and ran into itself on x86_64 Linux. Two
+ends that coincide now meet. The plate was also held tangent to a fillet at a
+point where its next boundary lies on the face across the sharp edge, which no
+surface can be, so it missed its boundary by a tenth of the radius everywhere; it
+is now held to that fillet's position only, and the crease goes on round the
+corner. Held by `eval/cases/rounds-under-a-flared-cap.json` and
+`eval/cases/rounds-over-a-tapered-foot.json`; docs/DEV_GOTCHAS.md, "A rounded
+corner beside a sharp ledge came out as anything". Not yet reported upstream.
+
+`patches/0023-cut-a-sharp-edge-where-its-chamfer-ends.patch`: the same corner with
+chamfers, which failed at every size tried. `PerformMoreThreeCorner` cut the ledge
+where the furthest strip ends, 0.0003 mm past the end of the chamfer beside it, and
+the boundary between the two was too short for the plate to follow. The ledge is
+cut at the chamfer's end when the gap is under a twentieth of the corner. 0022 also
+releases a plate held tangent to two chamfers that meet at an angle. Held by
+`eval/cases/chamfers-beside-a-sharp-ledge.json` and
+`eval/cases/refuse-chamfers-past-their-room.json`. Not yet reported upstream.
+
 `patches/0004-concat-closed-chain-appends.patch`: `Geom2dConvert::ConcatC1`
 joins each piece of a chain with `CompCurveToBSplineCurve::Add`, whose `After`
 argument defaults to `false`; on a chain that closes, the last piece meets both

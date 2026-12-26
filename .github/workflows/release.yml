@@ -2,8 +2,9 @@
 # packaging/README.md, "On each release", is this file in words.
 #
 # main      every push that changes code builds and measures the three platforms
-#           and the web app, and publishes nothing: the trial, and the caches a
-#           tag can read (a tag reads main's and its own, never another tag's).
+#           and publishes nothing: the trial, and the caches a tag can read (a tag
+#           reads main's and its own, never another tag's). The hosted server's image
+#           and the site are built beside it, by hosted.yml and web.yml.
 # v* tag    the approval. What this commit has built already is taken as it is;
 #           the rest is built. The hosted server's image has a build of its own
 #           (hosted.yml) and goes live the moment its tests pass, whatever the
@@ -29,6 +30,11 @@ on:
 
 permissions:
   contents: read
+
+# hosted.yml says why.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 15
 
 # Pushes to main take turns, and a newer one replaces the one waiting. A tag waits for nothing.
 concurrency:
@@ -98,13 +104,17 @@ jobs:
       triple: x86_64-pc-windows-msvc
       bundles: msi,nsis
 
+  # Unless main's own run has built this commit's (web.yml), as with the server's image below.
+  # After `live`: GitHub gives us twenty machines at once, and the server's build has the use of them first.
   web:
-    needs: plan
-    if: needs.plan.outputs.stage != 'nothing' && needs.plan.outputs.web == ''
+    needs: [plan, live]
+    if: >-
+      !cancelled() && needs.live.result == 'success'
+      && contains(fromJSON('["release", "rehearsal"]'), needs.plan.outputs.stage) && needs.plan.outputs.web == ''
     uses: ./.github/workflows/web.yml
     permissions:
       contents: read
-      actions: read
+      actions: write
       deployments: read
     with:
       deploy: false
@@ -325,7 +335,7 @@ jobs:
     uses: ./.github/workflows/web.yml
     permissions:
       contents: read
-      actions: read
+      actions: write
       deployments: read
     with:
       deploy: true

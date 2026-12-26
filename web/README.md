@@ -99,12 +99,12 @@ modules built somewhere other than `target/wasm/web`. The build copies both
 modules under `kernel/<content hash>/`, one hash over the four files, so a
 deploy never pairs one build's JavaScript with another's module, and ships
 `licenses/` (NOTICE.md says why).
-`.github/workflows/web.yml` does all of this, called by `release.yml` for each
-release or dispatched by hand between them — the
-corpus against the WebAssembly worker first — builds the landing page in
-`site/` beside it, and deploys both to parcad.dev: the landing page at the root,
-this app at `/app/` (`site/layout.sh` lays them out, `site/wrangler.toml` deploys
-them).
+`.github/workflows/web.yml` does all of this for every push to `main`, puts the
+corpus to the WebAssembly worker, and builds the landing page in `site/` beside
+it. A release deploys what passed to parcad.dev, or a dispatch by hand between
+releases: the landing page at the root, this app at `/app/` (`site/layout.sh` lays
+them out, `site/wrangler.toml` deploys them). A push that changes nothing the
+geometry depends on takes the kernel that passed and measures nothing again.
 
 What a visitor gets: 25 MB of files, of which the page itself is 1.2 MB of
 JavaScript (361 KB gzipped) and paints before the kernel starts downloading. The

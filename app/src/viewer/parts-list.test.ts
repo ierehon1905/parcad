@@ -3,6 +3,7 @@ import { FIRST_REQUESTS as ON_SIGN_IN } from "../../../edge/src/pages";
 import type { ProjectEntry, ProjectPart } from "../project-list";
 import { FIRST_REQUESTS } from "./first-requests";
 import { coverOf, EXAMPLES, listingOf, openedFolder } from "../listing";
+import { EN } from "../words";
 import { found, frontPage, hasParts } from "./parts-list";
 
 const part = (path: string, modified: number, shipped = false): ProjectPart => ({
@@ -64,7 +65,7 @@ test("a newcomer sees examples laid out, then the rest of them", () => {
 });
 
 test("the requests are the ones the sign-in offers", () => {
-  expect(FIRST_REQUESTS.map(({ example, part }) => ({ picture: example, part }))).toEqual(ON_SIGN_IN as never);
+  expect(FIRST_REQUESTS.map((example) => ({ picture: example, part: EN.requests[example] }))).toEqual(ON_SIGN_IN as never);
 });
 
 test("a search finds one's own parts before the examples, by title, path and folder", () => {

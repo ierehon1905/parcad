@@ -15,7 +15,7 @@
  * here addresses a project by its slash-separated path.
  */
 
-// Types only: this module is pure so that its rules can be tested without a
+// Types and words only: this module is pure so that its rules can be tested without a
 // DOM or a host, the same way `selectors.ts` is. The two functions that talk to
 // the backend are one line each and live at the call site.
 import type {
@@ -24,6 +24,7 @@ import type {
   ProjectList,
   ProjectPart,
 } from "./project-list";
+import { EN, type Words } from "./words-en";
 
 export type { ProjectEntry, ProjectFolder, ProjectPart };
 
@@ -188,23 +189,22 @@ export function freePath(taken: Iterable<string>, folder: string, name: string):
 /** A label for the picker: the file stem is already the name. */
 export const label = (name: string) => name.replace(/[-_]/g, " ");
 
-/** "3 minutes ago", for a card. Seconds since the epoch, as the host reports. */
-export function when(modified: number | null, now = Date.now()): string {
+/** "3 min ago", for a card. Seconds since the epoch, as the host reports. */
+export function when(modified: number | null, now = Date.now(), { justNow, ago }: Pick<Words, "justNow" | "ago"> = EN): string {
   if (modified === null) return "";
   const seconds = Math.max(0, now / 1000 - modified);
-  if (seconds < 90) return "just now";
+  if (seconds < 90) return justNow;
   const minutes = seconds / 60;
-  if (minutes < 60) return `${Math.round(minutes)} min ago`;
+  if (minutes < 60) return ago(Math.round(minutes), "minute");
   const hours = minutes / 60;
-  if (hours < 24) return `${Math.round(hours)} h ago`;
-  const days = Math.round(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
+  if (hours < 24) return ago(Math.round(hours), "hour");
+  return ago(Math.round(hours / 24), "day");
 }
 
 /** "5 Jan", for a card: the day a hosted account's part is deleted, from the host's `YYYY-MM-DD`. */
-export function day(date: string): string {
+export function day(date: string, words: Pick<Words, "day"> = EN): string {
   const [year, month, dayOfMonth] = date.split("-").map(Number);
-  return new Date(year, month - 1, dayOfMonth).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return words.day(new Date(year, month - 1, dayOfMonth));
 }
 
 /**

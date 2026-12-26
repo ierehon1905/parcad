@@ -1,0 +1,82 @@
+Cut a sharp edge where the chamfer beside it ends.
+
+What it fixes
+  ChFi3d_Builder::PerformMoreThreeCorner chooses where to cut a sharp edge that
+  arrives at a corner. It goes out as far as the furthest strip ends, then comes
+  back to the point where the strip beside it already meets the edge, if that is
+  within the point's tolerance, 0.0001 mm. Chamfers of size d end d and
+  d * sqrt(1 + x^2) from the corner, x small: 1.000000 and 1.000316 mm under the cap
+  below. The 0.0003 mm between them became a boundary of the plate, 0.00045 mm
+  long and running across its neighbours, and the plate missed it by a hundred
+  times its length. Rounds of one radius end at the same distance to the last bit
+  or far apart, so they did not meet this.
+
+  The edge is now cut at that point when the point lies on this very edge and the
+  gap is under a twentieth of the corner's size.
+
+  The branch above it had the same gap by another way. It is taken when the cut
+  lies nearer than a strip's end, which for two equal distances is the last bit. It
+  took the further strip's point if that lies on an edge, or the second strip's,
+  and neither where only the first and nearer one does. It takes that one now.
+
+Measured
+  With 0021 and 0022. Posts of four outlines (rectangle, skewed, kite, triangle)
+  under four flares each, 0.6 mm chamfers, sixteen corners:
+    shortest boundary          0.0003 to 0.003 mm -> 0.10 to 0.53 mm
+    plate off its boundary     0.0004 to 0.23 mm -> 0.00004 mm at most
+    widest vertex tolerance    0.007 to 0.76 mm -> 0.0001 to 0.0009 mm
+  The same sixteen with rounds: identical. Of 121 scripts of ours, tests and
+  examples, none that builds changes shape.
+
+  Chamfers now build up to the size there is room for. That is known without the
+  kernel: the flare's slanted edge must be longer than d * cot(a / 2), a its angle
+  with the cap's edge. On four of five posts 0.99 of it builds and 1.01 is refused;
+  on the fifth the cap is too low first. The volumes are the closed form's.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_CnCrn.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_CnCrn.cxx
+@@ -2278,11 +2278,21 @@
+         {
+           samecompoint = cp1.Point().Distance(cp2.Point()) < tolapp;
+         }
++        // Whether the strip beside this edge ends on it, <theGap> of the corner's
++        // size from the cut at most. A longer gap is a boundary of its own; a
++        // shorter one makes a boundary the plate cannot follow.
++        const auto endsHere = [&](const ChFiDS_CommonPoint& thePoint, const double theGap) {
++          return thePoint.IsOnArc() && thePoint.Arc().IsSame(Evive.Value(ic))
++                 && thePoint.Point().Distance(PE) < theGap * thePoint.Point().Distance(sommet);
++        };
++        const double aShortGap = 0.05;
+         if ((dS < d1 || dS < d2) && !samecompoint)
+         {
+           // step back till Common Points
+           // without leaving the Edge ??
+-          if (d2 < d1 && cp1.IsOnArc())
++          // the nearer one when only it is on the edge: which of the two is
++          // further can hang on the last bit
++          if (cp1.IsOnArc() && (d2 < d1 || (!cp2.IsOnArc() && endsHere(cp1, aShortGap))))
+           {
+             // cp1 is chosen
+             p.SetValue(ic, icmoins, cp1.ParameterOnArc());
+@@ -2315,7 +2325,8 @@
+           // step back till Common Point only if it is very close
+           if (!sharp.Value(icplus))
+           {
+-            if ((cp1.Point().Distance(PE) < cp1.Tolerance() || samecompoint || nconges == 1)
++            if ((cp1.Point().Distance(PE) < cp1.Tolerance() || endsHere(cp1, aShortGap)
++                 || samecompoint || nconges == 1)
+                 && cp1.IsOnArc())
+             {
+               // it is very close to cp1
+@@ -2334,7 +2345,8 @@
+           }
+           if (!sharp.Value(icmoins))
+           {
+-            if ((cp2.Point().Distance(PE) < cp2.Tolerance() || samecompoint || nconges == 1)
++            if ((cp2.Point().Distance(PE) < cp2.Tolerance() || endsHere(cp2, aShortGap)
++                 || samecompoint || nconges == 1)
+                 && cp2.IsOnArc())
+             {
+               // it is very close to cp2

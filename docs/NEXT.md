@@ -464,6 +464,26 @@ face silently. Not built: `brief({ overhangFromBedDeg })` landed without it.
 every printed body in the part, which is right while a part is one print job.
 A part whose bodies go to different printers has no way to say so.
 
+### A bell under a neck, refused as crossing itself (2026-12-26, open)
+
+Left from the sharp ledge (DEV_GOTCHAS, "A rounded corner beside a sharp ledge"),
+and another fault: no patch misses its boundary here.
+
+- **"A face crosses itself", probably a false alarm.** A 12 × 8 neck, 20 tall, on
+  a bell lofted out to 24 × 14 over 6 mm, convex edges rounded: 1.2 and 1.5 mm are
+  refused, 1 and 2.1 build. The line the check walked is 0.0002 mm long at most on
+  a smooth face, the widest tolerance is 0.003 mm and no face's mesh passes through
+  another's. Look first at whether both preimages of the walked points are one
+  point, as at a fillet ring's seam.
+- **A square waist.** A loft 24 → 10 → 24 mm square over 28, 0.6 to 1 mm: contacts
+  at the fold, tolerances of 0.015 to 0.022 mm. Not looked into.
+- **A check that does not end on a sound body.** A 14 × 8 post flared to 17.5 × 10
+  over 1.5 mm, its uprights rounded by 0.7 and then every convex edge by 0.35. The
+  corners are sound (widest tolerance 0.0024 mm, volume on the law, `BRepCheck`
+  passes) and 0.4 with 0.2 and 1 with 0.5 build, but the self-intersection check
+  runs past 100 s, fitting one intersection curve (`IntTools_FaceFace::MakeCurve`,
+  `Approx::Compute`). Look first at which two faces it is between.
+
 ### A fillet that uses its face up exactly (2026-12-16, refused)
 
 Left from patch 0014, which builds a foot that touches an edge, a corner or

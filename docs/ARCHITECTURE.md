@@ -1522,8 +1522,8 @@ names no format. open_project's reply carries Draco to ChatGPT under
 an older page finds nothing and asks `view_part`. `draco-core` can go once ChatGPT
 has reviewed a page that reads the walk.
 
-`viewer.html` is 1.38 MB of plain text with its names kept and its lines short
-(0.32 MB where something on the way gzips it, which this host does not). Claude's
+`viewer.html` is 1.50 MB of plain text with its names kept and its lines short
+(0.37 MB where something on the way gzips it, which this host does not). Claude's
 directory refused the connector twice over this page: it wants each page under
 2048 KB, all of them together under 2 MB, no payment form, and code that is not
 scrambled, and it does not say which it found. So the build fails on a page past
@@ -1606,6 +1606,19 @@ window that opens the part draws its own over it, and the server leaves a
 window's alone. The examples of a hosted server belong to no account and have
 nowhere to keep one: the release draws them once (`parcad draw-examples`) into
 `.previews/` beside the parts.
+
+The page, a part in it and the controls over the part are in eleven languages.
+`words-en.ts` is the list of what they say and the measure of the others
+(`viewer/languages/`, one file each): each is an object of its type, so a language
+that lacks a word does not compile. The language is the one the chat names
+(`hostContext.locale`, `openai.locale`), else the browser's, else English, and may
+come after the page has begun to speak, so what is on screen is kept as what was
+meant (`Said`) and said again. Numbers take their plural, and days their names,
+from the browser's `Intl`. English stay what the model reads, the names people
+gave, and what the server says when it refuses. The window shares the controls,
+never picks another language and does not carry them. The build turns the letters
+back from the escapes esbuild writes them in, which would be code nobody can read,
+and leaves the characters nobody can see escaped.
 
 ChatGPT serves a page as its directory last reviewed it, by address, so a page
 that reads a new kind of reply needs a new address: `VIEWER_URI` is numbered, and

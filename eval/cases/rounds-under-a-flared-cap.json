@@ -1,0 +1,79 @@
+{
+  "name": "rounds-under-a-flared-cap",
+  "script": "eval/scripts/rounds-under-a-flared-cap.js",
+  "why": "Posts under a wider, flared cap, every convex edge rounded. The ledge where the cap starts stays sharp and runs into the post's rounded corner, and the patch there was filled through a singular system or held to two planes at once (vendored patches 0021 and 0022). Unpatched, none of the four came back on arm64 macOS, two refused in 5 and 23 s and two past a minute, and a post like the first at 1 mm was refused on x86_64 Linux after up to a minute. Two outlines and three radii, because which one fails is the last bits: the turned post built at 0.8 and 1 mm. The volumes are held to a law and not to the kernel alone: the sharp solid less A·r² - B·r³, A in closed form from the lengths of the edges and the turn at each, B one number per shape whatever the radius. docs/DEV_GOTCHAS.md, \"A rounded corner beside a sharp ledge came out as anything\".",
+  "tolerance": {
+    "size_mm": 0.01,
+    "volume_pct": 0.005,
+    "triangles_pct": 5.0
+  },
+  "brep": {
+    "timeout_s": 40.0,
+    "size": [
+      43.6,
+      39.481,
+      19.0
+    ],
+    "volume_mm3": 8554.856,
+    "area_mm2": 4500.321,
+    "bodies": 4,
+    "voids": 0,
+    "watertight": true,
+    "faces": 222,
+    "edges": 916,
+    "named_bodies": {
+      "boredOne": {
+        "size": [
+          13.0,
+          13.0,
+          19.0
+        ],
+        "volume_mm3": 1953.544,
+        "faces": 57,
+        "edges": 234,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "boredWide": {
+        "size": [
+          13.0,
+          13.0,
+          19.0
+        ],
+        "volume_mm3": 1916.335,
+        "faces": 57,
+        "edges": 234,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "turnedSmall": {
+        "size": [
+          18.864,
+          15.962,
+          19.0
+        ],
+        "volume_mm3": 2371.166,
+        "faces": 54,
+        "edges": 224,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "turnedWide": {
+        "size": [
+          18.336,
+          15.434,
+          19.0
+        ],
+        "volume_mm3": 2313.812,
+        "faces": 54,
+        "edges": 224,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    }
+  }
+}

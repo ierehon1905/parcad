@@ -1,0 +1,89 @@
+Let two boundary curves of a plate meet where they end.
+
+What it fixes
+  GeomPlate_BuildPlateSurface::Intersect finds where two of a plate's boundary
+  curves meet, so that the point they share constrains the surface once. It asks
+  the 2D intersector, and the intersector finds or misses two ends that join
+  tangentially on the last bits of their coordinates. A meeting it misses leaves
+  the point a constraint of both curves: two equal rows in the plate's linear
+  system, which is then singular, and a surface that may be anything. The plate
+  reports IsDone() == true.
+
+  Fillets meet this at the corner of a post under a wider cap, or over a wider
+  foot, where the ledge between the two keeps its edge sharp: the patch
+  ChFi3d_Builder::PerformMoreThreeCorner fills there has boundaries that run into
+  one another tangentially. Which radius lost a meeting depended on the platform:
+  the same solid with the same 1 mm fillet was sound on arm64 macOS and ran into
+  itself on x86_64 Linux, and arm64 lost others.
+
+  Curves of which two ends coincide, in space and on the plate's own parameters,
+  now meet there whether or not the intersector says so.
+
+Measured
+  A square post with a flared, bored cap, every convex edge rounded, 30 radii from
+  0.05 to 1.5 mm, on arm64. Before: at 9 radii the patch was up to 5.6 mm off its
+  own boundary, the vertex tolerance up to 16.5 mm and the volume up to 4.7 mm3
+  out; parcad refused each as running into itself. After: all 30 built, 57 faces
+  each, tolerance in proportion to the radius. That proportion, a fifth, is what
+  0022 is about.
+
+  Every edge of these solids is straight or a circle, and each corner is the same
+  corner scaled, so a fillet of radius r takes A r^2 - B r^3 off with A in closed
+  form and B one number. docs/DEV_GOTCHAS.md, "A rounded corner beside a sharp
+  ledge came out as anything", has B before and after both patches;
+  eval/cases/rounds-under-a-flared-cap.json and rounds-over-a-tapered-foot.json
+  hold it.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKGeomAlgo/GeomPlate/GeomPlate_BuildPlateSurface.cxx
++++ b/src/ModelingAlgorithms/TKGeomAlgo/GeomPlate/GeomPlate_BuildPlateSurface.cxx
+@@ -1939,13 +1939,45 @@
+         Intersection.Perform(Ci, Cj, myTol2d * 10, myTol2d * 10);
+       }
+ 
+-      if (!Intersection.IsEmpty())
++      // Two curves that end at one point meet there whether or not the
++      // intersector says so. It finds or misses ends that join tangentially on
++      // the last bits of their coordinates, and a meeting it misses leaves the
++      // shared point a constraint of both curves: two equal rows in the
++      // plate's system, and a surface that may be anything.
++      NCollection_Sequence<IntRes2d_IntersectionPoint> aMeetings;
++      for (int k = 1; !Intersection.IsEmpty() && k <= Intersection.NbPoints(); k++)
++      {
++        aMeetings.Append(Intersection.Point(k));
++      }
++      for (int anEnds = 0; i != j && anEnds < 4; anEnds++)
++      {
++        const double aParI = (anEnds & 1) ? Ci.LastParameter() : Ci.FirstParameter();
++        const double aParJ = (anEnds & 2) ? Cj.LastParameter() : Cj.FirstParameter();
++        const gp_XY  aGap  = Ci.Value(aParI).XY() - Cj.Value(aParJ).XY();
++        myLinCont->Value(i)->D0(aParI, P1);
++        myLinCont->Value(j)->D0(aParJ, P2);
++        bool isNew = P1.Distance(P2) < myTol3d && std::abs(aGap.X()) < myTolU
++                     && std::abs(aGap.Y()) < myTolV;
++        for (int k = 1; isNew && k <= aMeetings.Length(); k++)
++        {
++          myLinCont->Value(i)->D0(aMeetings.Value(k).ParamOnFirst(), P2);
++          isNew = P1.Distance(P2) >= myTol3d;
++        }
++        if (isNew)
++        {
++          const IntRes2d_Transition aNone;
++          aMeetings.Append(
++            IntRes2d_IntersectionPoint(Ci.Value(aParI), aParI, aParJ, aNone, aNone, false));
++        }
++      }
++
++      if (!aMeetings.IsEmpty())
+       { // there is one intersection
+-        int nbpt = Intersection.NbPoints();
++        int nbpt = aMeetings.Length();
+         // number of points of intersection
+         for (int k = 1; k <= nbpt; k++)
+         {
+-          int2d = Intersection.Point(k);
++          int2d = aMeetings.Value(k);
+           myLinCont->Value(i)->D0(int2d.ParamOnFirst(), P1);
+           myLinCont->Value(j)->D0(int2d.ParamOnSecond(), P2);
+ #ifdef OCCT_DEBUG
