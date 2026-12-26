@@ -265,6 +265,15 @@ cp -R target/release/bundle/macos/parcad.app /tmp/ && cd /tmp
 env -u PARCAD_OCCT_WORKER PARCAD_HTTP_PORT=4299 /tmp/parcad.app/Contents/MacOS/parcad-app
 ```
 
+### tauri-build before 2.7 cannot bundle on Rust 1.101
+
+It takes the target directory as three levels above `OUT_DIR`, and Cargo 1.101
+put a level more there: it copied the sidecars and licences into
+`target/release/build/`, among Cargo's own folders. CI's bundle for Linux, with
+the photo renderers, stopped with `Is a directory` at `tauri-build-2.6.3/src/lib.rs:80`
+(2026-12-26). 2.7.0 and later look for the folder named `build` instead. The
+Tauri crates and both `@tauri-apps` packages move together, at one minor version.
+
 ### tauri-build copies the sidecar beside every app it builds
 
 Its build step (`copy_binaries`, tauri-build 2.6.3) deletes
@@ -326,11 +335,11 @@ gave exit 126, and the same image repacked with 0755 reached `parcad-app`.
 
 ### zsh aborts a command on an unmatched glob
 
-`rm -rf target/release/build/occt-sys-* target/debug/build/occt-sys-*` dies on
+`rm -rf target/release/build/occt-sys/* target/debug/build/occt-sys/*` dies on
 the second (already-deleted) glob *before running anything*. Use:
 
 ```bash
-find target -maxdepth 3 -name "occt-sys-*" -type d -exec rm -rf {} +
+find target -maxdepth 3 -name occt-sys -type d -exec rm -rf {} +
 ```
 
 ### The WebAssembly kernel: four ways a build links something else

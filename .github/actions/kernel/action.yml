@@ -26,7 +26,7 @@ runs:
     - name: Start OpenCASCADE from nothing
       if: steps.occt.outputs.cache-hit != 'true'
       shell: bash
-      run: rm -rf target/release/build/occt-sys-* target/release/.fingerprint/occt-sys-*
+      run: rm -rf target/release/build/occt-sys
 
     - name: Build the B-rep worker
       shell: bash
@@ -41,7 +41,7 @@ runs:
       run: |
         set -euo pipefail
         # lib/, or libd/ from an MSVC build; vendor/occt-sys/build.rs reads either.
-        out=$(find target/release/build -type d -path '*occt-sys-*/out' \
+        out=$(find target/release/build -type d -path '*/occt-sys/*/out' \
               -exec test -d '{}/include' ';' -print | head -1)
         test -n "$out" && ls "$out"/lib*/*TKernel* >/dev/null 2>&1 \
           || { echo "no finished occt-sys install found" >&2; exit 1; }

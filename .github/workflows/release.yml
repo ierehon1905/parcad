@@ -239,7 +239,7 @@ jobs:
           fi
           shopt -s nullglob
           for f in dist/*.app.tar.gz dist/*.AppImage dist/*.deb dist/*-setup.exe dist/*.msi; do
-            npx --yes @tauri-apps/cli@2.11.4 signer sign "$f" > /dev/null
+            npx --yes @tauri-apps/cli@2.12.6 signer sign "$f" > /dev/null
             test -s "$f.sig" || { echo "signing $f wrote no $f.sig" >&2; exit 1; }
           done
 

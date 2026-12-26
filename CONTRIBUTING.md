@@ -67,11 +67,16 @@ and runs no geometry, so it is the edit loop, not the claim. Never reach for
   is not checked again. `PARCAD_CHECK_AGAIN=1` runs it anyway;
   `PARCAD_CHECK_NOW=1` does not wait.
 - **Optional local speedups (macOS/Linux)**: install `cargo-nextest` (auto-used
-  by `tools/check.sh` when on `PATH`) and `sccache` (set
-  `rustc-wrapper = "sccache"` in `~/.cargo/config.toml`; default cap is 10 GiB).
-  `sccache` shares compiled third-party crates across worktrees without sharing
-  `CARGO_TARGET_DIR` (which would contend on Cargo's lock and collide on
-  `parcad-occt-worker` `BuildId`s).
+  by `tools/check.sh` when on `PATH`) and [kache](https://github.com/kunobi-ninja/kache)
+  (set `rustc-wrapper` to its path in `~/.cargo/config.toml`). Worktrees get
+  what another one compiled as clones of one store, so a worktree with every
+  test built holds 0.2 GB of its own on APFS, against 3.9 GB with `sccache`
+  (kache 2.6.0, 2026-12-26). Two settings in `~/.config/kache/config.toml` matter:
+  `incremental_crates = ["parcad_host"]`, without which a rebuild after an edit
+  costs a third more CPU, and `auto_clean_unused_units_days = 0`, since it can
+  delete units in use when one target is inside another, as `target/wasm-check`
+  is. Give each worktree its own `target/` all the same: a shared
+  `CARGO_TARGET_DIR` contends on Cargo's lock and mixes up worker `BuildId`s.
 
 ## What a change has to satisfy
 
