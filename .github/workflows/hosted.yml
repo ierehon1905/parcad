@@ -83,6 +83,7 @@ jobs:
         if: steps.measured.outputs.cache-hit != 'true'
         with:
           triple: x86_64-unknown-linux-gnu
+          go-on: 'true'
       - name: Set the worker aside
         if: steps.measured.outputs.cache-hit != 'true'
         run: mkdir -p worker && cp target/release/parcad-occt-worker worker/
@@ -462,7 +463,8 @@ jobs:
         with:
           path: pictures
           key: pictures-${{ needs.kernel.outputs.geometry }}-${{ github.run_id }}
-      # Each run's is another entry of up to a gigabyte, and GitHub keeps ten in all.
+      # Each run's is another entry of up to a gigabyte, and GitHub keeps ten in all. Past that it drops what was
+      # read longest ago: on 2026-12-26 the Mac's OpenCASCADE and photo libraries, 34 minutes of a release.
       - name: Drop the builds this one replaces
         run: |
           beyond() { gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$2" --sort created_at --order desc --limit 100 --json id --jq ".[$1:][].id"; }
@@ -470,4 +472,10 @@ jobs:
             for name in kernel judge host tests-host tests-kernel-crates; do beyond 1 "hosted-$name-"; done
             beyond 2 pictures-
             beyond 3 worker-
+            beyond 1 occt-objects-x86_64-unknown-linux-gnu-
+            # The desktop builds' and check's (Swatinem/rust-cache), each under a new name with every Cargo.lock.
+            for name in release-x86_64-unknown-linux-gnu release-aarch64-apple-darwin release-x86_64-pc-windows-msvc fast; do beyond 1 "v0-rust-$name-"; done
+            # No other run can read a tag's, which GitHub lists under refs/heads/refs/tags/.
+            gh cache list --repo "$GITHUB_REPOSITORY" --limit 100 --json id,ref,createdAt --jq \
+              '.[] | select((.ref | contains("refs/tags/")) and .createdAt < (now - 86400 | todate)) | .id'
           } | while read -r old; do gh cache delete "$old" --repo "$GITHUB_REPOSITORY"; done

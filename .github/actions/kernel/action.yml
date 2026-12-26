@@ -4,6 +4,9 @@ inputs:
   triple:
     description: The host triple, which names the kept install
     required: true
+  go-on:
+    description: "`true` compiles only what a patch touches, from objects main keeps: 180 MB of them, so the server's build alone asks"
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -33,6 +36,24 @@ runs:
       if: steps.occt.outputs.cache-hit != 'true'
       shell: bash
       run: rm -rf target/release/build/occt-sys
+
+    # cmake reads its flags and cargo names the folder on a first build only, so objects made under others are no start.
+    - name: Or from the objects of the one before
+      if: inputs.go-on == 'true' && steps.occt.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: target/release/build/occt-sys
+        key: occt-objects-${{ inputs.triple }}-${{ hashFiles('cmake/occt-toolchain.cmake', '.cargo/config.toml', 'vendor/occt-sys/build.rs', 'rust-toolchain.toml') }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*.patch') }}
+        restore-keys: occt-objects-${{ inputs.triple }}-${{ hashFiles('cmake/occt-toolchain.cmake', '.cargo/config.toml', 'vendor/occt-sys/build.rs', 'rust-toolchain.toml') }}-
+
+    # Without the old install, a patch that does not compile leaves none for "Keep" below to take for its own.
+    # As new as the checkout made them, the sources are compared by content, whatever kept.py dated them to.
+    - name: Take nothing from them on trust
+      if: inputs.go-on == 'true' && steps.occt.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        rm -rf target/release/build/occt-sys/*/out/{lib,include}
+        find vendor/occt-sys -exec touch {} +
 
     - name: Build the B-rep worker
       shell: bash
@@ -70,3 +91,22 @@ runs:
       with:
         path: occt-prebuilt
         key: ${{ steps.occt.outputs.cache-primary-key }}
+
+    # Off target/ in any case: a kept build would carry them on every push.
+    - name: Set the objects aside for the next patch
+      if: ${{ !cancelled() && inputs.go-on == 'true' && steps.keep.outcome == 'success' }}
+      shell: bash
+      run: |
+        for out in target/release/build/occt-sys/*/out; do
+          [ -d "$out/include" ] || rm -rf "$(dirname "$out")"
+        done
+        rm -rf target/release/build/occt-sys/*/out/{lib,include}
+    - name: Keep them
+      if: ${{ !cancelled() && inputs.go-on == 'true' && steps.keep.outcome == 'success' && github.ref == 'refs/heads/main' }}
+      uses: actions/cache/save@v4
+      with:
+        path: target/release/build/occt-sys
+        key: occt-objects-${{ inputs.triple }}-${{ hashFiles('cmake/occt-toolchain.cmake', '.cargo/config.toml', 'vendor/occt-sys/build.rs', 'rust-toolchain.toml') }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*.patch') }}
+    - if: ${{ !cancelled() && inputs.go-on == 'true' && steps.keep.outcome == 'success' }}
+      shell: bash
+      run: rm -rf target/release/build/occt-sys
