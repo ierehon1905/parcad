@@ -25,7 +25,9 @@ OpenAI's guide is <https://developers.openai.com/apps-sdk/deploy/submission>.
   the live server, which OpenAI rescans daily, and a listing change should not
   wait for a release.
 - `mcp.json` declares the OAuth sign-in under the server's
-  `extensions["com.openai"]`, where OpenAI's guide puts it. The Agent Plugins
+  `extensions["com.openai"]`, where OpenAI's guide puts it. The portal
+  refuses a package without `authorizationUrl` and `tokenUrl`, though the server
+  publishes both. The Agent Plugins
   schema at agent-plugins.org refuses extra keys on a server, so a generic
   validator flags that block; OpenAI's portal is the reader that counts.
 - Reviewer credentials go in the portal's Review details, never in the ZIP.

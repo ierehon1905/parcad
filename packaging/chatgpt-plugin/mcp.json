@@ -8,6 +8,8 @@
         "com.openai": {
           "auth": {
             "type": "oauth",
+            "authorizationUrl": "https://mcp.parcad.dev/authorize",
+            "tokenUrl": "https://mcp.parcad.dev/oauth/token",
             "client": { "mode": "cimd" },
             "baseScopes": ["mcp"]
           }
