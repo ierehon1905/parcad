@@ -139,6 +139,8 @@ what the next one goes on from: each job's `target/`, so cargo compiles only wha
 changed (`release/kept.py`), the examples' pictures, and the worker under a name
 made from everything the corpus depends on (`release/geometry.py`). A push that
 touches none of that takes the worker that passed, and measures nothing again.
+Where a tag came with the push, the tag's run does the testing, and `main`'s waits
+for it and keeps its pictures and worker: no other run can read a tag's own caches.
 
 **GitHub sometimes has no Mac to give.** It drops the job after 15 minutes, and
 `release-retry.yml` runs it again, five times at most, unless some other job

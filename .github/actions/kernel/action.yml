@@ -22,6 +22,12 @@ runs:
       shell: bash
       run: echo "PARCAD_OCCT_PREBUILT=$PWD/occt-prebuilt" >> "$GITHUB_ENV"
 
+    # A target/ carried from an earlier run may hold another tree's install, which "Keep" below could take for this one's.
+    - name: Start OpenCASCADE from nothing
+      if: steps.occt.outputs.cache-hit != 'true'
+      shell: bash
+      run: rm -rf target/release/build/occt-sys-* target/release/.fingerprint/occt-sys-*
+
     - name: Build the B-rep worker
       shell: bash
       run: tools/build-worker.sh --release

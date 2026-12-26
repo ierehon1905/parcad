@@ -73,18 +73,26 @@ class Plan(unittest.TestCase):
 
     def test_a_run_of_main_is_waited_for_only_while_it_will_test_the_commit(self):
         run = {"id": 1, "path": plan.HOSTED, "head_sha": "abc", "event": "push", "status": "in_progress"}
-        looked = lambda at: lambda run: [{"steps": []}, {"steps": [{"name": plan.LOOKS_FOR_A_TAG, "completed_at": at}]}]
+        def looked(at, image=None):
+            jobs = [{"name": "image", "conclusion": image, "steps": []}, {"name": "kernel", "conclusion": None, "steps": []}]
+            jobs[1]["steps"] = [{"name": plan.LOOKS_FOR_A_TAG, "completed_at": at}]
+            return lambda run: jobs
+
         early, late = looked("2026-12-26T10:00:12Z"), looked("2026-12-26T10:03:09Z")
         tagged = "2026-12-26T10:03:00Z"
         self.assertEqual(plan.underway([run], "abc", tagged, early), run)
         # Pushed with the tag, it finds the tag and tests nothing.
         self.assertIsNone(plan.underway([run], "abc", tagged, late))
         self.assertIsNone(plan.underway([run], "abc", tagged, looked(None)))
+        # It saw the tag a moment before the tag's run was made, and waits for that run itself.
+        self.assertIsNone(plan.underway([run], "abc", tagged, looked("2026-12-26T10:02:59Z", image="skipped")))
         for other in ({"status": "queued"}, {"status": "completed"}, {"head_sha": "def"}, {"path": "ci.yml"}):
             self.assertIsNone(plan.underway([run | other], "abc", tagged, early), other)
 
     def test_the_step_it_reads_is_there(self):
-        self.assertIn(f"- name: {plan.LOOKS_FOR_A_TAG}\n", (plan.ROOT / plan.HOSTED).read_text())
+        workflow = (plan.ROOT / plan.HOSTED).read_text()
+        self.assertIn(f"- name: {plan.LOOKS_FOR_A_TAG}\n", workflow)
+        self.assertIn("\n  image:\n", workflow)
 
 
 class Geometry(unittest.TestCase):

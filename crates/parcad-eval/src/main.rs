@@ -650,6 +650,10 @@ fn main() -> Result<()> {
     if updated_files > 0 {
         println!("{updated_files} case file(s) rewritten — review the diff before committing");
     }
+    // A share's worker came from another machine and is remembered as measured, so a case it skipped is a failure.
+    if args.shard.is_some() && skipped > 0 {
+        anyhow::bail!("{skipped} case(s) of this share were not measured; the lines marked skipped say why");
+    }
     if failed > 0 {
         std::process::exit(1);
     }

@@ -56,17 +56,17 @@ jobs:
       # Its tag's own run measures this commit; here it only leaves the compiled pieces.
       - name: Whether main's commit carries a release's tag
         id: tagged
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: git ls-remote --tags origin 'v*' | grep -q "^$GITHUB_SHA" && echo "tagged=true" >> "$GITHUB_OUTPUT" || true
       - name: What the geometry depends on
         id: geometry
-        run: echo "key=worker-$(packaging/release/geometry.py)" | tee -a "$GITHUB_OUTPUT"
+        run: echo "key=$(packaging/release/geometry.py)" | tee -a "$GITHUB_OUTPUT"
       - name: The worker that passed the corpus on exactly this
         id: measured
         uses: actions/cache/restore@v4
         with:
           path: worker
-          key: ${{ steps.geometry.outputs.key }}
+          key: worker-${{ steps.geometry.outputs.key }}
       - uses: ./.github/actions/kept-build
         if: steps.measured.outputs.cache-hit != 'true'
         with:
@@ -249,19 +249,19 @@ jobs:
           tar xf hosted-host.tar
           install -m 0755 parcad-occt-worker "$ASSET/"
       # An account lists these read-only and has nowhere to keep a picture of one,
-      # so the pictures ship with them. One of an unchanged script is not drawn again.
+      # so the pictures ship with them. The last ones serve while script and geometry are the same.
       - name: The pictures of the examples as they were last drawn
         uses: actions/cache/restore@v4
         with:
           path: pictures
-          key: pictures-${{ github.run_id }}
-          restore-keys: pictures-
+          key: pictures-${{ needs.kernel.outputs.geometry }}-${{ github.run_id }}
+          restore-keys: pictures-${{ needs.kernel.outputs.geometry }}-
       - name: Draw what changed, and take a photograph
         run: |
           set -euo pipefail
           [ ! -d pictures ] || cp -R pictures "$ASSET/examples/.previews"
           "$ASSET/parcad" draw-examples "$ASSET/examples"
-          rm -rf pictures && cp -R "$ASSET/examples/.previews" pictures
+          tar cf pictures.tar -C "$ASSET/examples/.previews" .
           PARCAD_PROJECTS_DIR="$RUNNER_TEMP/server" PARCAD_HTTP_PORT=4391 \
             "$ASSET/parcad" call photograph_part --set script=@"$ASSET/examples/bracket.js" --set width:=160 --set height:=90 --set samples:=1 > photo.json
           jq -e '.width == 160' photo.json > /dev/null
@@ -314,51 +314,81 @@ jobs:
           path: ${{ env.ASSET }}.tar.gz
           compression-level: 0
           retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 90 }}
-      - uses: actions/cache/save@v4
-        if: github.ref == 'refs/heads/main'
+      - uses: actions/upload-artifact@v4
         with:
-          path: pictures
-          key: pictures-${{ github.run_id }}
+          name: hosted-pictures
+          path: pictures.tar
+          compression-level: 0
+          retention-days: 3
 
-  # What a later tag on this commit looks for, and the caches as the next build wants them.
+  # What a later tag on this commit looks for, and main's run where the tag has done the testing.
   tested:
     needs: [kernel, corpus, tests, image]
     if: >-
-      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.image.result == 'success'
-      && needs.tests.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.corpus.result)
+      !cancelled() && needs.image.outputs.digest != '' && needs.tests.result == 'success'
+      && (needs.corpus.result == 'success' || needs.corpus.result == 'skipped' && needs.kernel.outputs.measured == 'true')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: packaging/release
-      - uses: actions/download-artifact@v4
-        if: needs.kernel.outputs.measured != 'true'
-        with:
-          name: hosted-worker
-          path: worker
-      - name: Remember that this worker measures right
-        if: needs.kernel.outputs.measured != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: worker
-          key: ${{ needs.kernel.outputs.geometry }}
       - run: echo "${{ needs.image.outputs.digest }}" > digest
       - uses: actions/upload-artifact@v4
         with:
           name: parcad-server-tested
           path: digest
           retention-days: 14
+
+  # The caches as the next build wants them. Only main's are readable by every
+  # run, so what a tag tested is fetched from the tag's run once it has passed.
+  keep:
+    needs: [kernel, judge, tests, host, tested]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Which run tested this commit
+        id: by
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.tested.result }}" = success ]; then echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "${{ needs.kernel.outputs.tagged }}" = true ] || exit 0
+          for _ in $(seq 60); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=parcad-server-tested&per_page=100" --jq \
+              "[.artifacts[].workflow_run | select(.head_sha == \"$GITHUB_SHA\" and .head_repository_id == .repository_id)][0].id // empty")
+            if [ -n "$run" ]; then echo "run=$run" >> "$GITHUB_OUTPUT"; exit 0; fi
+            sleep 15
+          done
+          echo "the tag's run has not passed in 15 minutes, so nothing is kept from it"
+      - uses: actions/download-artifact@v4
+        if: steps.by.outputs.run != ''
+        with:
+          pattern: hosted-{worker,pictures}
+          path: kept
+          run-id: ${{ steps.by.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Lay them out as they are looked for
+        if: steps.by.outputs.run != ''
+        run: mv kept/hosted-worker worker && mkdir pictures && tar xf kept/hosted-pictures/pictures.tar -C pictures
+      - name: Remember that this worker measures right
+        if: steps.by.outputs.run != '' && needs.kernel.outputs.measured != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: worker
+          key: worker-${{ needs.kernel.outputs.geometry }}
+      - uses: actions/cache/save@v4
+        if: steps.by.outputs.run != ''
+        with:
+          path: pictures
+          key: pictures-${{ needs.kernel.outputs.geometry }}-${{ github.run_id }}
       # Each run's is another entry of up to a gigabyte, and GitHub keeps ten in all.
       - name: Drop the builds this one replaces
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           beyond() { gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$2" --sort created_at --order desc --limit 100 --json id --jq ".[$1:][].id"; }
           {
             for name in kernel judge host tests-host tests-kernel-crates; do beyond 1 "hosted-$name-"; done
-            beyond 1 pictures-
+            beyond 2 pictures-
             beyond 3 worker-
           } | while read -r old; do gh cache delete "$old" --repo "$GITHUB_REPOSITORY"; done

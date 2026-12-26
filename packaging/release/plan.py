@@ -102,7 +102,11 @@ def underway(runs: list[dict], sha: str, tagged_at: str, jobs_of) -> dict | None
         ours = run["path"] == HOSTED and run["head_sha"] == sha and run["event"] == "push"
         if not ours or run["status"] != "in_progress":
             continue
-        looked = [step["completed_at"] for job in jobs_of(run["id"]) for step in job["steps"] if step["name"] == LOOKS_FOR_A_TAG]
+        jobs = jobs_of(run["id"])
+        # The tag can be there a moment before its run is: main's saw it then, and now waits for this one.
+        if any(job["name"] == "image" and job["conclusion"] == "skipped" for job in jobs):
+            continue
+        looked = [step["completed_at"] for job in jobs for step in job["steps"] if step["name"] == LOOKS_FOR_A_TAG]
         if any(at and datetime.fromisoformat(at) < datetime.fromisoformat(tagged_at) for at in looked):
             return run
     return None
