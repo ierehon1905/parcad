@@ -111,6 +111,15 @@ async function open() {
   return opened;
 }
 
+/** Where to go for a photo when `card` finds none, for the browser this is. */
+export function whyNoCard({ userAgent, maxTouchPoints }: { userAgent: string; maxTouchPoints: number }): string {
+  // An iPad calls itself a Mac, and every browser on one is Safari inside.
+  if (/iPhone|iPad/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)) return "It needs iOS 26 or newer.";
+  if (/Chrom(e|ium)\//.test(userAgent)) return "It needs the graphics card, and this browser gives pages none. Look for graphics acceleration in its settings.";
+  if (/Macintosh/.test(userAgent) && /Safari\//.test(userAgent)) return "It needs Chrome, or Safari on macOS 26 or newer.";
+  return "This browser cannot draw it. It needs Chrome.";
+}
+
 const bytesOf = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
 interface World {

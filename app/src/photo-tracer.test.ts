@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import shared from "../../eval/viewer-photo.json";
-import { type PackedPhoto, unpack } from "./photo-tracer";
+import { type PackedPhoto, unpack, whyNoCard } from "./photo-tracer";
 
 const { buffers } = unpack(shared.packed as unknown as PackedPhoto);
 const floats = buffers.map((bytes) => new Float32Array(bytes.slice().buffer));
@@ -55,4 +55,14 @@ test("the lights and materials come through whole, the sky and the distances to 
     expect(is.length).toBe(was.length);
     for (const [i, value] of was.entries()) expect(Math.abs(is[i]! - value)).toBeLessThanOrEqual(Math.abs(value) / 4096);
   }
+});
+
+test("a browser with no card to draw on is told where a photo is", () => {
+  const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+  const why = (userAgent: string, maxTouchPoints = 0) => whyNoCard({ userAgent, maxTouchPoints });
+  expect(why(`${mac} Version/27.2 Safari/605.1.15`)).toContain("Safari on macOS 26");
+  expect(why(`${mac} Version/18.5 Safari/605.1.15`, 5)).toContain("iOS 26");
+  expect(why("Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0 Mobile/15E148 Safari/604.1")).toContain("iOS 26");
+  expect(why("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")).toContain("graphics acceleration");
+  expect(why("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")).toContain("needs Chrome");
 });

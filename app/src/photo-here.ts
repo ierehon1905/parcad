@@ -8,16 +8,23 @@
 import { computed, effect, signal } from "@preact/signals";
 
 import * as backend from "./backend";
-import { card, follow, PHOTO_FORMAT, type Following } from "./photo-tracer";
+import { card, follow, PHOTO_FORMAT, whyNoCard, type Following } from "./photo-tracer";
 import { dress, failed, offer, settled } from "./photo-view";
 import * as S from "./state";
 import type { DressOffer } from "./ui/photo-dress";
 import type { Viewport } from "./viewport";
 
-/** Whether this page may draw on a graphics card. */
-const hasCard = signal(false);
-/** Whether the photo here is this page's to trace: the host's own renderer comes first where it has one. */
-export const tracedHere = computed(() => hasCard.value && offer.value?.live !== true && offer.value?.in_page === true);
+/** Whether this page may draw on a graphics card, once it has been asked for. */
+const hasCard = signal<boolean | undefined>(undefined);
+/** The host's own renderer comes first where it has one. */
+const leftToPage = computed(() => offer.value?.live !== true && offer.value?.in_page === true);
+/** Whether the photo here is this page's to trace. */
+export const tracedHere = computed(() => leftToPage.value && hasCard.value === true);
+/** Why this browser gets no photo, where another would. */
+export const missingHere = computed(() => {
+  if (!leftToPage.value || hasCard.value !== false) return undefined;
+  return whyNoCard(navigator) + (offer.value?.available ? " Export has a still photo of this view." : "");
+});
 /** What there is to pick from, with the first photo. */
 export const offers = signal<DressOffer | undefined>(undefined);
 /** Until the first picture of the part as it is now asked for. */

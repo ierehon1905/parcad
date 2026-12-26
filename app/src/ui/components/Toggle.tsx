@@ -35,11 +35,13 @@ export interface ToggleProps extends Omit<JSX.IntrinsicElements["button"], "clas
   size?: Size;
   /** Takes its share of the room left in the row. */
   grow?: boolean;
+  /** Not to be had here. Not `disabled`: Safari tells such a button nothing, so its tooltip could not say why. */
+  off?: boolean;
 }
 
-export function Toggle({ pressed, size = "group", grow = false, ...rest }: ToggleProps) {
-  const tone = pressed ? ON[size] : OFF[size];
-  return <button type="button" aria-pressed={pressed} class={`${SHAPE[size]} ${tone}${grow ? " flex-auto" : ""}`} {...rest} />;
+export function Toggle({ pressed, size = "group", grow = false, off = false, ...rest }: ToggleProps) {
+  const tone = off ? "text-ink-dim opacity-45 cursor-default!" : pressed ? ON[size] : OFF[size];
+  return <button type="button" aria-pressed={pressed} aria-disabled={off || undefined} class={`${SHAPE[size]} ${tone}${grow ? " flex-auto" : ""}`} {...rest} />;
 }
 
 /** The trough a row of `segment` toggles sits in. */

@@ -9,7 +9,7 @@
 import { useEffect } from "preact/hooks";
 
 import { photosOffered } from "../backend";
-import { lookForCard, tracedHere } from "../photo-here";
+import { lookForCard, missingHere, tracedHere } from "../photo-here";
 import * as photo from "../photo-view";
 import * as S from "../state";
 import { Glass } from "./components/Glass";
@@ -26,7 +26,8 @@ export function PrintSwitch() {
 
   const printed = S.snapshot.value?.print_layout !== undefined;
   const photographed = S.snapshot.value !== undefined && (photo.offer.value?.live || tracedHere.value);
-  if (!printed && !photographed) return null;
+  const missing = S.snapshot.value === undefined ? undefined : missingHere.value;
+  if (!printed && !photographed && !missing) return null;
   const show = (view: typeof S.view.value) => {
     if (view === S.view.peek()) return;
     S.view.value = view;
@@ -59,6 +60,11 @@ export function PrintSwitch() {
             onClick={() => show("photo")}
             {...tip({ title: "Photo", text: "Lit and photographed as you turn it. It sharpens once you stop." })}
           >
+            <span class="px-1">Photo</span>
+          </Toggle>
+        )}
+        {missing && (
+          <Toggle size="segment" off pressed={false} {...tip({ title: "Photo", text: missing })}>
             <span class="px-1">Photo</span>
           </Toggle>
         )}
