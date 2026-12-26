@@ -35,7 +35,7 @@ export interface ToggleProps extends Omit<JSX.IntrinsicElements["button"], "clas
   size?: Size;
   /** Takes its share of the room left in the row. */
   grow?: boolean;
-  /** Not to be had here. Not `disabled`: Safari tells such a button nothing, so its tooltip could not say why. */
+  /** Not to be had in this browser, and pressed it says where: what is of no use anywhere is left out instead. Not `disabled`, which Safari gives no tooltip. */
   off?: boolean;
 }
 

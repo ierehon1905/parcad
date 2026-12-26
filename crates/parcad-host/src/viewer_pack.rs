@@ -30,7 +30,7 @@ pub(crate) const VIEWER_KERNEL_S: f64 = 60.0;
 pub(crate) enum MeshFormat {
     /// `mesh_walk.rs`'s for the mesh and the edges, with only what today's page reads beside them.
     Drawn,
-    /// The same mesh with the edges as JSON, which the pages of 0.0.74 to 0.0.79 read.
+    /// The same mesh with the edges as JSON, which the pages of 0.0.74 to 0.0.80 read.
     Walk,
     /// What the pages before 0.0.74 read. ChatGPT serves the page its directory
     /// last reviewed, and any client may keep a page for a day.
@@ -338,7 +338,7 @@ pub(crate) const VIEWER_APART_META: &str = "parcad/apart";
 /// reaches the page and not the model, and a host that does not proxy the
 /// page's own tool calls (Claude's Code tab) still draws it.
 pub(crate) const VIEWER_DRAWN_META: &str = "parcad/drawn";
-/// The same for a page of 0.0.74 to 0.0.79.
+/// The same for a page of 0.0.74 to 0.0.80.
 pub(crate) const VIEWER_WALK_META: &str = "parcad/part";
 /// The same for a page that reads Draco; `{ error }` goes here for every page.
 pub(crate) const VIEWER_META: &str = "parcad/viewer";
@@ -473,7 +473,7 @@ impl<'a> DrawnHeader<'a> {
     }
 }
 
-/// The window's whole reply, for a page of 0.0.79 or before.
+/// The window's whole reply, for a page of 0.0.80 or before.
 #[derive(Serialize)]
 pub(crate) struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
     edges: &'a [E],
