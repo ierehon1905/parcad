@@ -93,7 +93,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: target/wasm/occt
-          key: occt-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*', 'cmake/occt-toolchain.cmake', 'web/occt-emscripten.cmake', 'web/build-kernel.sh', 'vendor/opencascade-sys/build.rs') }}
+          key: occt-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*.patch', 'cmake/occt-toolchain.cmake', 'web/occt-emscripten.cmake', 'web/build-kernel.sh', 'vendor/opencascade-sys/build.rs') }}
 
       - name: Build OpenCASCADE for wasm32
         if: steps.occt.outputs.cache-hit != 'true'

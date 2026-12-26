@@ -15,7 +15,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: occt-prebuilt
-        key: occt-${{ inputs.triple }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*', 'cmake/occt-toolchain.cmake', 'vendor/occt-sys/build.rs') }}
+        key: occt-${{ inputs.triple }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*.patch', 'cmake/occt-toolchain.cmake', 'vendor/occt-sys/build.rs') }}
 
     - name: Point the build at the cached install
       if: steps.occt.outputs.cache-hit == 'true'
