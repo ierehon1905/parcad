@@ -148,6 +148,10 @@ touches none of that takes the worker that passed, and measures nothing again.
 Where a tag came with the push, the tag's run does the testing, and `main`'s waits
 for it and keeps its pictures and worker: no other run can read a tag's own caches.
 
+An OpenCASCADE patch recompiles only what it touches, from objects `main` keeps;
+`occt-objects.yml` looks every night that they are there. GitHub keeps 10 GB for us and
+drops first what was read longest ago, so `keep` removes what a newer build replaces.
+
 **GitHub gives us twenty machines at once**, and the server's build has the use of
 them first: the site's, the tag's and `main`'s both, begins once `live` is done. 0.0.85
 queued for machines at both of its steps, and went live 8.5 minutes after its tag.

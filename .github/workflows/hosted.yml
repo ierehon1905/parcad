@@ -83,7 +83,7 @@ jobs:
         if: steps.measured.outputs.cache-hit != 'true'
         with:
           triple: x86_64-unknown-linux-gnu
-          go-on: 'true'
+          objects: use
       - name: Set the worker aside
         if: steps.measured.outputs.cache-hit != 'true'
         run: mkdir -p worker && cp target/release/parcad-occt-worker worker/
