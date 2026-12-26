@@ -5,6 +5,7 @@
 
 import type { Signal } from "@preact/signals";
 
+import { words } from "../words";
 import { Segments } from "./components/Segments";
 import { Toggle } from "./components/Toggle";
 import { tip } from "./tooltip";
@@ -24,18 +25,15 @@ export interface DressOffer {
   printed_in_lines: string[];
 }
 
-const SCENES: Record<string, { label: string; text: string }> = {
-  studio: { label: "Studio", text: "A white sweep under soft boxes." },
-  window: { label: "Window", text: "Daylight from one side: ribs and layers stand out." },
-  clay: { label: "Clay", text: "Every body in one grey, to judge the form alone." },
-  dark: { label: "Dark", text: "Rim light on black." },
-  outdoor: { label: "Outdoor", text: "Low sun and an open sky." },
-};
+/** A scene or a material of a newer server's, by its own name. */
+const spelled = (name: string) => name[0]!.toUpperCase() + name.slice(1).replace(/_/g, " ");
 
-const words = (name: string) => {
-  const spaced = name.replace(/_/g, " ").replace(/\b(pla|petg|tpu)\b/g, (plastic) => plastic.toUpperCase());
-  return spaced[0]!.toUpperCase() + spaced.slice(1);
-};
+function sceneOf(name: string) {
+  const [title, text] = (words.value.scenes as Record<string, [string, string] | undefined>)[name] ?? [spelled(name), ""];
+  return { value: name, label: title, tip: { title, text } };
+}
+
+const materialOf = (name: string) => (words.value.materials as Record<string, string | undefined>)[name] ?? spelled(name);
 
 export function PhotoDress({ dress, offer }: { dress: DressSignals; offer: DressOffer }) {
   const printedInLines = !dress.material.value || offer.printed_in_lines.includes(dress.material.value);
@@ -44,11 +42,11 @@ export function PhotoDress({ dress, offer }: { dress: DressSignals; offer: Dress
       <Segments
         fill
         value={dress.scene.value}
-        options={offer.scenes.map((name) => ({ value: name, label: SCENES[name]?.label ?? words(name), tip: { title: SCENES[name]?.label ?? name, text: SCENES[name]?.text ?? "" } }))}
+        options={offer.scenes.map(sceneOf)}
         onPick={(name) => (dress.scene.value = name)}
       />
       <div class={ROW}>
-        <label for="photo-material">Material</label>
+        <label for="photo-material">{words.value.material}</label>
         <select
           id="photo-material"
           class="flex-1 min-w-0"
@@ -56,10 +54,10 @@ export function PhotoDress({ dress, offer }: { dress: DressSignals; offer: Dress
           value={dress.material.value}
           onChange={(e) => (dress.material.value = e.currentTarget.value)}
         >
-          <option value="">As in the script</option>
+          <option value="">{words.value.asInScript}</option>
           {offer.materials.map((name) => (
             <option key={name} value={name}>
-              {words(name)}
+              {materialOf(name)}
             </option>
           ))}
         </select>
@@ -68,9 +66,9 @@ export function PhotoDress({ dress, offer }: { dress: DressSignals; offer: Dress
             size="segment"
             pressed={dress.layerLines.value}
             onClick={() => (dress.layerLines.value = !dress.layerLines.value)}
-            {...tip({ title: "Layer lines", text: "As it comes off the printer: 0.2 mm layers, along the way each body stands on the bed." })}
+            {...tip({ title: words.value.layerLines, text: words.value.layerLinesText })}
           >
-            Layers
+            {words.value.layers}
           </Toggle>
         )}
       </div>

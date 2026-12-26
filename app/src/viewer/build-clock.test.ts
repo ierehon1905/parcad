@@ -24,7 +24,7 @@ const at = (seconds: number) => {
 };
 
 test("a wait is said from the third second, and only while it lasts", () => {
-  const said: string[] = [];
+  const said: number[] = [];
   setSystemTime(new Date(1_000_000));
   const arrived = startClock((words) => said.push(words));
   at(1);
@@ -34,7 +34,7 @@ test("a wait is said from the third second, and only while it lasts", () => {
   at(14);
   arrived();
   at(15);
-  expect(said).toEqual(["Building the part… 3 s", "Building the part… 14 s"]);
+  expect(said).toEqual([3, 14]);
 });
 
 test("a part that arrives late does not stop the clock of the one opened after it", () => {

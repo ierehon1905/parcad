@@ -20,7 +20,13 @@ runs:
     - name: Point the build at the cached install
       if: steps.occt.outputs.cache-hit == 'true'
       shell: bash
-      run: echo "PARCAD_OCCT_PREBUILT=$PWD/occt-prebuilt" >> "$GITHUB_ENV"
+      env:
+        KEY: ${{ steps.occt.outputs.cache-primary-key }}
+      # Under a name of its own: cargo reads the path alone, so a target/ carried from before a patch would link the old one.
+      run: |
+        named="$PWD/occt-prebuilt-${KEY##*-}"
+        mv occt-prebuilt "$named"
+        echo "PARCAD_OCCT_PREBUILT=$named" >> "$GITHUB_ENV"
 
     # A target/ carried from an earlier run may hold another tree's install, which "Keep" below could take for this one's.
     - name: Start OpenCASCADE from nothing

@@ -2,6 +2,7 @@
 """What one run of release.yml has to do, written as the outputs of its first job.
 
     packaging/release/plan.py --event push --ref refs/tags/v0.0.79 --sha <commit>
+    packaging/release/plan.py --built web --sha <commit>    # only the run that built it, or nothing
 
 stage     `build` for a push to main, `release` for a tag, `rehearsal` for a
           run started by hand, `nothing` for a push to main whose commit carries
@@ -34,7 +35,7 @@ ARTIFACTS = {
     "linux": "parcad-x86_64-unknown-linux-gnu",
     "macos": "parcad-aarch64-apple-darwin",
     "windows": "parcad-x86_64-pc-windows-msvc",
-    "web": "parcad.dev",
+    "web": "parcad.dev-tested",
     "server": "parcad-server-tested",
 }
 HOSTED = ".github/workflows/hosted.yml"
@@ -100,7 +101,8 @@ def underway(runs: list[dict], sha: str, tagged_at: str, jobs_of) -> dict | None
     """main's run of hosted.yml on this commit, if it is at work and looked for a tag before there was one."""
     for run in runs:
         ours = run["path"] == HOSTED and run["head_sha"] == sha and run["event"] == "push"
-        if not ours or run["status"] != "in_progress":
+        # Not `in_progress` alone: between two jobs, while the next one waits for a machine, GitHub says `queued`.
+        if not ours or run["status"] == "completed":
             continue
         jobs = jobs_of(run["id"])
         # The tag can be there a moment before its run is: main's saw it then, and now waits for this one.
@@ -114,11 +116,22 @@ def underway(runs: list[dict], sha: str, tagged_at: str, jobs_of) -> dict | None
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--event", required=True)
-    parser.add_argument("--ref", required=True)
+    parser.add_argument("--event", default="")
+    parser.add_argument("--ref", default="")
+    parser.add_argument("--built", choices=ARTIFACTS)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ierehon1905/parcad"))
     args = parser.parse_args()
+
+    def look(name: str) -> str:
+        found = gh(f"repos/{args.repo}/actions/artifacts?per_page=100&name={name}")["artifacts"]
+        return built(found, args.sha, lambda run: gh(f"repos/{args.repo}/actions/runs/{run}")["path"])
+
+    if args.built:
+        print(look(ARTIFACTS[args.built]))
+        return 0
+    if not args.event or not args.ref:
+        parser.error("--event and --ref say what the run is; without them only --built can be asked")
 
     version = workspace_version()
     if args.ref.startswith("refs/tags/"):
@@ -131,11 +144,6 @@ def main() -> int:
         ["git", "ls-remote", "--tags", "origin", "v*"], cwd=ROOT, check=True, capture_output=True, text=True
     ).stdout
     outputs = {"stage": stage(args.event, args.ref, args.sha in tags), "version": version}
-
-    def look(name: str) -> str:
-        found = gh(f"repos/{args.repo}/actions/artifacts?per_page=100&name={name}")["artifacts"]
-        return built(found, args.sha, lambda run: gh(f"repos/{args.repo}/actions/runs/{run}")["path"])
-
     if outputs["stage"] in ("release", "rehearsal"):
         tagged_at = gh(f"repos/{args.repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}")["created_at"]
         jobs_of = lambda run: gh(f"repos/{args.repo}/actions/runs/{run}/jobs?per_page=50")["jobs"]

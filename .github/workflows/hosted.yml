@@ -42,6 +42,9 @@ defaults:
 
 env:
   PARCAD_BUILD_SHA: ${{ github.sha }}
+  # A fetch GitHub leaves hanging is given up, and checkout tries again: one held 0.0.85 for 158 s.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 15
 
 jobs:
   # ubuntu-22.04 wherever something is linked: the image is Debian 12, whose glibc is newer than its and older than 24.04's.
@@ -193,6 +196,7 @@ jobs:
   driven:
     name: driven (${{ matrix.part }})
     needs: [kernel, tests]
+    if: needs.kernel.outputs.tagged != 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     strategy:
@@ -273,7 +277,8 @@ jobs:
 
   # What stands between a visitor and the host, each under `wrangler dev`, the edge before the host that ships.
   workers:
-    needs: host
+    needs: [kernel, host]
+    if: needs.kernel.outputs.tagged != 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
