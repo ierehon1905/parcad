@@ -17,7 +17,7 @@ Pinned, and everything installed outside the repository:
 | tool | version | from |
 |---|---|---|
 | Emscripten SDK | 6.0.9 | <https://github.com/emscripten-core/emsdk> (`./emsdk install 6.0.9 && ./emsdk activate 6.0.9`) |
-| Rust | 1.97.1 (`rust-toolchain.toml`) with the `wasm32-unknown-emscripten` target | `rustup target add wasm32-unknown-emscripten` |
+| Rust | 1.101.0 (`rust-toolchain.toml`) with the `wasm32-unknown-emscripten` target | `rustup target add wasm32-unknown-emscripten` |
 | Node | 22 | only to run the corpus against the build |
 
 ```bash

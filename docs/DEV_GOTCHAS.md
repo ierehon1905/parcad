@@ -326,11 +326,11 @@ gave exit 126, and the same image repacked with 0755 reached `parcad-app`.
 
 ### zsh aborts a command on an unmatched glob
 
-`rm -rf target/release/build/occt-sys-* target/debug/build/occt-sys-*` dies on
+`rm -rf target/release/build/occt-sys/* target/debug/build/occt-sys/*` dies on
 the second (already-deleted) glob *before running anything*. Use:
 
 ```bash
-find target -maxdepth 3 -name "occt-sys-*" -type d -exec rm -rf {} +
+find target -maxdepth 3 -name occt-sys -type d -exec rm -rf {} +
 ```
 
 ### The WebAssembly kernel: four ways a build links something else

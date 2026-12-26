@@ -44,6 +44,9 @@ if [ "$notarize" = 1 ] && ! xcrun notarytool history --keychain-profile "$profil
   exit 1
 fi
 
+# What ships is compiled here, never taken from a compiler cache.
+export RUSTC_WRAPPER=
+
 tools/build-worker.sh --release
 tools/build-photo.sh --bundle
 photo=src-tauri/tauri.photo.conf.json
