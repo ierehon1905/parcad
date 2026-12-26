@@ -70,10 +70,14 @@ export function followHere(viewport: Viewport, canvas: HTMLCanvasElement): () =>
       if (mine === asked) preparing.value = false;
     }
   }
+  let taken: { graph: unknown; how: string } | undefined;
   const unwatch = effect(() => {
     const graph = S.lastGraph.value;
     const how = dress();
-    if (graph) void take(graph, how);
+    // Opening a part sets what is hidden anew, to the same: each photo is a build on a hosted account.
+    if (!graph || (taken?.graph === graph && taken.how === JSON.stringify(how))) return;
+    taken = { graph, how: JSON.stringify(how) };
+    void take(graph, how);
   });
   return () => {
     asked++;
