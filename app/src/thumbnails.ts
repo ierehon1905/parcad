@@ -116,6 +116,9 @@ async function step() {
   } catch (e) {
     console.warn(`parcad: no thumbnail for ${part.path}`, e);
     failed.add(`${part.path}@${part.source}`);
+    // The host refuses an empty picture, which is what a scene draws once its WebGL context is lost: the next card gets a new one.
+    still?.dispose();
+    still = undefined;
   } finally {
     drawing = false;
   }
