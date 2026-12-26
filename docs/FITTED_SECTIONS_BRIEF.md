@@ -5,7 +5,7 @@ exact curve it is *told*, and cannot take a curve it is *given*. Everything
 generative — a simulation, a scan, a contour, an involute — arrives as points.
 
 Written for a single session. Read this, then `docs/ARCHITECTURE.md` and
-`docs/GOTCHAS.md`. The evidence below was measured, not assumed.
+`docs/DEV_GOTCHAS.md`. The evidence below was measured, not assumed.
 
 ## What is missing, measured
 

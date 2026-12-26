@@ -6,7 +6,8 @@ Read with the root [CLAUDE.md](../../CLAUDE.md).
   result against something independent (a closed form, a containment box, a count) and
   refuses otherwise. [docs/VALIDITY_CHECKS.md](../../docs/VALIDITY_CHECKS.md) says what
   each check catches.
-- **Search [docs/GOTCHAS.md](../../docs/GOTCHAS.md) for the operation before debugging it.**
+- **Search [docs/DEV_GOTCHAS.md](../../docs/DEV_GOTCHAS.md) and
+  [docs/GOTCHAS.md](../../docs/GOTCHAS.md) for the operation before debugging it.**
   A refusal, a crash or a wrong volume has usually been met before.
 - **The worker is a subprocess because OCCT can segfault or hang.** It refuses a host of
   another profile or other sources and names the rebuild: run `tools/build-worker.sh`.

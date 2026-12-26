@@ -38,7 +38,7 @@ HELD = "PARCAD_CHECK_TURN"
 MAX_RUN = float(os.environ.get("PARCAD_CHECK_MAX_MIN", "60")) * 60
 # The toolchain is part of what passed, but not everything a machine holds is.
 PASS_LASTS = 7 * 24 * 3600
-# What `taskpolicy -c utility` caps a process at; a normal one shows 31. See docs/GOTCHAS.md.
+# What `taskpolicy -c utility` caps a process at; a normal one shows 31. See docs/DEV_GOTCHAS.md.
 UTILITY_PRIORITY = 20
 LOOK_EVERY = 0.5
 SAY_EVERY = 60

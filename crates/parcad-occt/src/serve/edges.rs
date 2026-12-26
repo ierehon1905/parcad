@@ -15,7 +15,7 @@ use crate::protocol::{edge_curve, EdgeCurve};
 /// is the exact curve's samples. Keys, length and centre come from those
 /// samples either way, and each edge is returned with its key, which
 /// numbers it, and the keys of the kernel edges it is drawn from, which
-/// say whose treatment made it. See docs/GOTCHAS.md, "An edge drawn from
+/// say whose treatment made it. See docs/DEV_GOTCHAS.md, "An edge drawn from
 /// its own samples dashes on a curved face".
 pub(super) fn edge_curves(shape: &opencascade::primitives::Shape, logical: &[backend::LogicalEdge]) -> anyhow::Result<Vec<(KeyedEdge, Vec<EdgeKey>)>> {
     use std::collections::{HashMap, HashSet};

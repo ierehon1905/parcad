@@ -108,20 +108,41 @@ pub fn keep_picture(project: &str, version: &str, evaluated: &crate::service::Ev
 const EXAMPLE_KERNEL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Draw every part of a folder of examples, for the server that ships it: a part of no account keeps no picture of
-/// its own. Says each part drawn, or why it was not.
+/// its own. A picture already there of the script as it is stays. Says each part drawn, or why it was not.
 pub fn draw_examples(shipped: &std::path::Path, mut say: impl FnMut(&str, Result<(), String>)) -> Result<(), String> {
-    for path in projects::list()? {
-        let drawn = || {
-            let version = projects::digest(&path)?;
-            let built = crate::service::resolve_script(None, Some(&path), &[], None)?.build(crate::script::BACKSTOP)?;
-            let doc = crate::service::parse_graph(built.graph)?;
-            let evaluated = crate::service::evaluate_shapes(&doc, EXAMPLE_KERNEL)?;
-            let png = crate::service::card(&evaluated, PICTURE_WIDTH as u32)?;
-            projects::write_shipped_preview(shipped, &path, &png, &version, LOOK).map(|_| ())
-        };
-        say(&path, drawn());
-    }
+    let parts = projects::list()?;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let at_once = std::thread::available_parallelism().map_or(1, |threads| threads.get());
+    let (done, drawn) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        for _ in 0..at_once {
+            let done = done.clone();
+            let (parts, next) = (&parts, &next);
+            threads.spawn(move || {
+                while let Some(path) = parts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let _ = done.send((path, draw_example(shipped, path)));
+                }
+            });
+        }
+        drop(done);
+        for (path, result) in drawn {
+            say(path, result);
+        }
+    });
     Ok(())
+}
+
+fn draw_example(shipped: &std::path::Path, path: &str) -> Result<(), String> {
+    let version = projects::digest(path)?;
+    let kept = projects::shipped_pictured(shipped, path);
+    if kept.is_some_and(|kept| kept.source.as_deref() == Some(&version) && kept.look == Some(LOOK)) {
+        return Ok(());
+    }
+    let built = crate::service::resolve_script(None, Some(path), &[], None)?.build(crate::script::BACKSTOP)?;
+    let doc = crate::service::parse_graph(built.graph)?;
+    let evaluated = crate::service::evaluate_shapes(&doc, EXAMPLE_KERNEL)?;
+    let png = crate::service::card(&evaluated, PICTURE_WIDTH as u32)?;
+    projects::write_shipped_preview(shipped, path, &png, &version, LOOK).map(|_| ())
 }
 
 /// A kept PNG at a card's size, as a JPEG over the well its card stands on.

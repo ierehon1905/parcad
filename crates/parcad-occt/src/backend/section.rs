@@ -614,7 +614,7 @@ pub(in crate::backend) fn facet_sag_between(ruled: &Shape, smooth: &Shape) -> f6
 /// only its own point, so the points are asked in runs side by side, each
 /// thread with a lookup of its own.
 pub(in crate::backend) fn boundary_distances(points: &[DVec3], to: &Shape) -> Vec<Option<f64>> {
-    // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+    // A finished shape is only read here, and OCCT reads one from many threads: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
     struct Read<'a>(&'a Shape);
     unsafe impl Sync for Read<'_> {}
     impl Read<'_> {

@@ -119,8 +119,10 @@ the user's folder once, so changing one does not change their copy.
 ## Read before you change
 
 - Anything structural: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-- Something that looks like a bug: search [docs/GOTCHAS.md](docs/GOTCHAS.md) first. Most
-  have been diagnosed once.
+- Something that looks like a bug: search [docs/DEV_GOTCHAS.md](docs/DEV_GOTCHAS.md) (the
+  build, the kernel, MCP, hosting, the window) and [docs/GOTCHAS.md](docs/GOTCHAS.md)
+  (modelling a part) first. Most have been diagnosed once. A new one goes in the first,
+  unless someone writing a part needs it: `read_docs` serves the second to every model.
 - What an agent sees of a part: [docs/PERCEPTION.md](docs/PERCEPTION.md).
 - The language: [docs/DSL_GAPS.md](docs/DSL_GAPS.md) for what it makes hard,
   [docs/OP_ROADMAP.md](docs/OP_ROADMAP.md) for which op next,

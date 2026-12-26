@@ -1,8 +1,8 @@
 //! What an evaluate_part or edit_part reply is held to, whatever the part.
 //!
-//! A reply over 50,000 characters never reaches the model (docs/GOTCHAS.md,
-//! "A tool reply over 50,000 characters…"), and a part in many bodies passed
-//! that on its own: 31 bodies were 465 pairs in `between_bodies` and an
+//! A reply over 50,000 characters never reaches the model (docs/DEV_GOTCHAS.md,
+//! "A tool reply over 50,000 characters reaches the model as a 2 KB preview"),
+//! and a part in many bodies passed that on its own: 31 bodies were 465 pairs in `between_bodies` and an
 //! 87,631-character reply. So every list that grows with the part is ranked
 //! problems first and cut at a cap, and what was cut is counted beside it, in
 //! `<list>_unlisted`, with the argument that lists it. The window is handed

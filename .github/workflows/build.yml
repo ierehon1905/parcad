@@ -1,5 +1,5 @@
 # One platform built, measured and packed: the desktop app, the headless CLI with
-# its worker, the MCP bundle and, on Linux, the server's archive. release.yml
+# its worker and the MCP bundle. The server's is hosted.yml's. release.yml
 # calls it for a push to main and for a tag; what it leaves is the artifact
 # `parcad-<triple>`, uploaded last, so the artifact exists only if all of it passed.
 #
@@ -65,20 +65,6 @@ jobs:
           # 760 MB each, and a tag's are readable by no other tag: main's serve everyone.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # Only the first release build compiles OpenCASCADE. The key carries the
-      # OCCT tree, the patches and the flags, because vendor/occt-sys/build.rs
-      # warns that a mismatched prebuilt install links and is silently wrong.
-      - name: Restore the OpenCASCADE install
-        id: occt
-        uses: actions/cache/restore@v4
-        with:
-          path: occt-prebuilt
-          key: occt-${{ inputs.triple }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*', 'cmake/occt-toolchain.cmake', 'vendor/occt-sys/build.rs') }}
-
-      - name: Point the build at the cached install
-        if: steps.occt.outputs.cache-hit == 'true'
-        run: echo "PARCAD_OCCT_PREBUILT=$PWD/occt-prebuilt" >> "$GITHUB_ENV"
-
       # The photo renderers' libraries are built from source once per change to
       # how they are built: the install is under target/ospray, named for the
       # versions and options.
@@ -91,40 +77,9 @@ jobs:
       - name: bun install
         run: cd app && bun install --frozen-lockfile
 
-      - name: Build the B-rep worker
-        run: tools/build-worker.sh --release
-
-      # Even when the worker failed: its OCCT install is still an hour of
-      # Windows build, and the next attempt should not pay for it again.
-      - name: Keep the OpenCASCADE install for the next run
-        id: keep
-        if: ${{ !cancelled() && steps.occt.outputs.cache-hit != 'true' }}
-        run: |
-          set -euo pipefail
-          # lib/, or libd/ from an MSVC build; vendor/occt-sys/build.rs reads either.
-          out=$(find target/release/build -type d -path '*occt-sys-*/out' \
-                -exec test -d '{}/include' ';' -print | head -1)
-          test -n "$out" && ls "$out"/lib*/*TKernel* >/dev/null 2>&1 \
-            || { echo "no finished occt-sys install found" >&2; exit 1; }
-          mkdir -p occt-prebuilt
-          cp -R "$out"/lib* "$out/include" occt-prebuilt/
-          # build-worker.sh proves -O2 took effect by reading a flags.make under
-          # the install's build tree. Carry those, or the check silently skips
-          # and the -O0 bug in docs/GOTCHAS.md comes back invisibly.
-          (cd "$out" && find build -name flags.make -path '*TKBO*') | while read -r f; do
-            mkdir -p "occt-prebuilt/$(dirname "$f")"
-            cp "$out/$f" "occt-prebuilt/$f"
-          done
-          du -sh occt-prebuilt
-
-      # Saved here rather than by actions/cache's post step, which saves only
-      # when the whole job succeeds.
-      - name: Save the OpenCASCADE install
-        if: ${{ !cancelled() && steps.keep.outcome == 'success' }}
-        uses: actions/cache/save@v4
+      - uses: ./.github/actions/kernel
         with:
-          path: occt-prebuilt
-          key: ${{ steps.occt.outputs.cache-primary-key }}
+          triple: ${{ inputs.triple }}
 
       - name: Measure the geometry this release would ship
         run: cargo run --locked --release -p parcad-eval
@@ -134,7 +89,7 @@ jobs:
           [ "$RUNNER_OS" != macOS ] || command -v ninja >/dev/null || brew install ninja
           tools/build-photo.sh --bundle
 
-      # The bundler writes AppRun as 0770 and fetches it only when missing (docs/GOTCHAS.md).
+      # The bundler writes AppRun as 0770 and fetches it only when missing (docs/DEV_GOTCHAS.md).
       - name: Hand the AppImage bundler a launcher everyone can run
         if: runner.os == 'Linux'
         run: |
@@ -147,7 +102,7 @@ jobs:
             { echo "AppRun-x86_64 changed upstream: read what changed, then update the hash here" >&2; exit 1; }
           chmod 0755 "$tools/AppRun-x86_64"
 
-      # CLI and app in one cargo invocation; separately they rebuilt 98 crates (docs/GOTCHAS.md).
+      # CLI and app in one cargo invocation; separately they rebuilt 98 crates (docs/DEV_GOTCHAS.md).
       # No signing key here: this step runs every build script and bundler
       # plugin. release.yml's release job signs the updater bundles on a clean runner.
       - name: Bundle the app
@@ -157,7 +112,7 @@ jobs:
             --config '{"build":{"beforeBuildCommand":"bun run build"}}' \
             -- -p parcad-app -p parcad-cli --locked
 
-      # Asserted, not built: building parcad-cli alone would recompile the host (docs/GOTCHAS.md).
+      # Asserted, not built: building parcad-cli alone would recompile the host (docs/DEV_GOTCHAS.md).
       - name: Check the headless CLI was built with its UI
         run: |
           test -f app/dist/index.html || { echo "app/dist is missing; parcad serve would carry no UI" >&2; exit 1; }
@@ -219,26 +174,6 @@ jobs:
             jq -e '.width == 160 and (.bodies | length) == 1' photo.json > /dev/null
           done
           jq -e '.fell_back == null' photo.json > /dev/null
-
-      # What a hosted server is: the same host without the half that traces a photo
-      # on a graphics card (`gpu-photo` in crates/parcad-cli/Cargo.toml), nor its
-      # renderer. Built last, since it replaces target/release/parcad.
-      - name: Stage the server archive
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          out="parcad-server-${{ inputs.triple }}"
-          cargo build --locked --release -p parcad-cli --no-default-features
-          mkdir -p "$out"
-          cp target/release/parcad target/release/parcad-occt-worker "$out/"
-          cp -R "parcad-cli-${{ inputs.triple }}/examples" "parcad-cli-${{ inputs.triple }}/licenses" "$out/"
-          # An account lists these read-only and has nowhere to keep a picture of one, so the pictures ship with them.
-          "$out/parcad" draw-examples "$out/examples"
-          tools/build-photo.sh --server --into "$out"
-          PARCAD_PROJECTS_DIR="$RUNNER_TEMP/server" PARCAD_HTTP_PORT=4391 \
-            "$out/parcad" call photograph_part --set script=@examples/bracket.js --set width:=160 --set height:=90 --set samples:=1 > server-photo.json
-          jq -e '.width == 160' server-photo.json > /dev/null
-          tar czf "$out.tar.gz" "$out"
 
       # The same files as the tarball plus the plugin's launcher, as an MCP
       # bundle: what Claude Desktop installs and what the MCP Registry lists. The
@@ -319,13 +254,13 @@ jobs:
               cp target/release/bundle/msi/*.msi target/release/bundle/nsis/*.exe dist/
               ;;
           esac
-          cp parcad-cli-*.tar.gz parcad-cli-*.zip parcad-server-*.tar.gz parcad-mcp-*.mcpb dist/ 2>/dev/null || true
+          cp parcad-cli-*.tar.gz parcad-cli-*.zip parcad-mcp-*.mcpb dist/ 2>/dev/null || true
           ls parcad-cli-* >/dev/null
           ls -lh dist
 
       # Last, once the worker is staged: testing parcad-occt without its kernel
       # feature makes cargo delete the worker binary beside the tests, and the
-      # corpus then skips every case. See docs/GOTCHAS.md.
+      # corpus then skips every case. See docs/DEV_GOTCHAS.md.
       - name: Unit tests
         run: cargo test --locked --release -p parcad-core -p parcad-occt -p parcad-host
 

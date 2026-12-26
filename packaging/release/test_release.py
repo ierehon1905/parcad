@@ -6,15 +6,23 @@ records.json holds jobs of past runs as GitHub's API gave them, their steps cut 
 import contextlib
 import io
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
 import unittest
 
 import deployed
+import geometry
+import kept
 import plan
 import retry
 import server
+
+# A commit hook hands down GIT_DIR and the like, and git would then work on this
+# repository wherever a test sends it.
+for name in [name for name in os.environ if name.startswith("GIT_")]:
+    del os.environ[name]
 
 RECORDS = json.loads((pathlib.Path(__file__).parent / "records.json").read_text())
 
@@ -62,6 +70,74 @@ class Plan(unittest.TestCase):
         for other in ({"head_sha": "def"}, {"expired": True}, {"head_repository_id": 2}):
             self.assertEqual(plan.built([self.artifact(1, **other)], "abc", ours), "", other)
         self.assertEqual(plan.built([self.artifact(1)], "abc", lambda run: ".github/workflows/ci.yml"), "")
+
+    def test_a_run_of_main_is_waited_for_only_while_it_will_test_the_commit(self):
+        run = {"id": 1, "path": plan.HOSTED, "head_sha": "abc", "event": "push", "status": "in_progress"}
+        def looked(at, image=None):
+            jobs = [{"name": "image", "conclusion": image, "steps": []}, {"name": "kernel", "conclusion": None, "steps": []}]
+            jobs[1]["steps"] = [{"name": plan.LOOKS_FOR_A_TAG, "completed_at": at}]
+            return lambda run: jobs
+
+        early, late = looked("2026-12-26T10:00:12Z"), looked("2026-12-26T10:03:09Z")
+        tagged = "2026-12-26T10:03:00Z"
+        self.assertEqual(plan.underway([run], "abc", tagged, early), run)
+        # Pushed with the tag, it finds the tag and tests nothing.
+        self.assertIsNone(plan.underway([run], "abc", tagged, late))
+        self.assertIsNone(plan.underway([run], "abc", tagged, looked(None)))
+        # It saw the tag a moment before the tag's run was made, and waits for that run itself.
+        self.assertIsNone(plan.underway([run], "abc", tagged, looked("2026-12-26T10:02:59Z", image="skipped")))
+        for other in ({"status": "queued"}, {"status": "completed"}, {"head_sha": "def"}, {"path": "ci.yml"}):
+            self.assertIsNone(plan.underway([run | other], "abc", tagged, early), other)
+
+    def test_the_step_it_reads_is_there(self):
+        workflow = (plan.ROOT / plan.HOSTED).read_text()
+        self.assertIn(f"- name: {plan.LOOKS_FOR_A_TAG}\n", workflow)
+        self.assertIn("\n  image:\n", workflow)
+
+
+class Geometry(unittest.TestCase):
+    def test_what_the_corpus_can_depend_on_counts(self):
+        for path in (
+            "crates/parcad-core/src/graph.rs", "vendor/occt-sys/patches/0001-a.patch", "app/src/dsl/holes.ts",
+            "app/src/glyphs.ts", "eval/cases/bracket.json", "examples/bracket.js", "crates/parcad-font/src/lib.rs", "tools/run.ts", "Cargo.lock",
+            ".cargo/config.toml", "rust-toolchain.toml", "app/bun.lock", ".github/workflows/hosted.yml", "never/seen/before.rs",
+        ):
+            self.assertTrue(geometry.counts(path), path)
+        for path in ("crates/parcad-host/src/mcp.rs", "app/src/ui/editor.tsx", "docs/GOTCHAS.md", "packaging/notes/0.0.79.md", "README.md"):
+            self.assertFalse(geometry.counts(path), path)
+
+    def test_a_release_alone_measures_nothing_again(self):
+        of = lambda version: f'[workspace.package]\nversion = "{version}"\n[package]\nversion = "0.0.7"\n'
+        self.assertEqual(geometry.without_version(of("0.0.79"), "0.0.79"), geometry.without_version(of("0.0.80"), "0.0.80"))
+        self.assertIn('"0.0.7"', geometry.without_version(of("0.0.79"), "0.0.79"))
+        self.assertEqual(geometry.version_of('[package]\nversion = "0.0.7"\n[workspace.package]\nedition = "2021"\nversion = "0.0.80"\n'), "0.0.80")
+        self.assertEqual(geometry.version_of((plan.ROOT / "Cargo.toml").read_text()), plan.workspace_version())
+
+
+class Kept(unittest.TestCase):
+    def test_only_what_stayed_as_it_was_looks_old(self):
+        with tempfile.TemporaryDirectory() as made:
+            root = pathlib.Path(made)
+            git = lambda *args: subprocess.run(["git", "-C", made, *args], check=True, capture_output=True)
+            git("init", "-q")
+            for name in ("a/same.rs", "a/edited.rs", "b/same.rs", "b/gone.rs"):
+                (root / name).parent.mkdir(exist_ok=True)
+                (root / name).write_text(name)
+            git("add", "a", "b")
+            kept.note(root, root / "target")
+            (root / "a/edited.rs").write_text("edited")
+            git("add", "a")
+            git("rm", "-q", "-f", "b/gone.rs")
+            self.assertEqual(kept.use(root, root / "target"), (2, 1))
+            old = lambda name: (root / name).stat().st_mtime == kept.LONG_AGO[1]
+            self.assertTrue(old("a/same.rs") and old("b/same.rs") and old("a"))
+            self.assertFalse(old("a/edited.rs"), "cargo has to see an edit")
+            self.assertFalse(old("b"), "a build script watching the folder has to see that a file is gone")
+
+    def test_with_nothing_kept_everything_is_new(self):
+        with tempfile.TemporaryDirectory() as made:
+            subprocess.run(["git", "-C", made, "init", "-q"], check=True)
+            self.assertEqual(kept.use(pathlib.Path(made), pathlib.Path(made, "target")), (0, 0))
 
 
 class Server(unittest.TestCase):

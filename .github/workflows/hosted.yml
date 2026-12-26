@@ -1,0 +1,399 @@
+# The hosted server's image, from a commit to an image that may go live, with
+# every piece on a machine of its own. It publishes nothing by itself: release.yml
+# calls it for a tag and moves the names the server follows.
+#
+# main      every push that changes code, so that a tag on a commit that has been
+#           through here only has to be named, and to leave the compiled pieces
+#           and pictures the next build goes on from. A tag can read main's.
+# a tag     the same jobs inside the tag's own run, on what main left.
+#
+# The corpus runs once per content of what it depends on (packaging/release/geometry.py):
+# the worker that passed it is kept under that name, and a push that touches none
+# of it takes that very worker.
+name: hosted
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE-*', 'site/**', 'relay/**', 'edge/**', 'field/**', 'eval/field/**']
+  workflow_call:
+    inputs:
+      push:
+        description: Push the image, under no name the server follows
+        type: boolean
+        required: true
+    outputs:
+      digest:
+        description: The pushed image that passed
+        value: ${{ jobs.image.outputs.digest }}
+
+permissions:
+  contents: read
+
+# Pushes to main take turns, the newest replacing the one that waits: one that cut a running
+# build short would, on a busy day, let none finish and leave nothing kept. A tag waits for nothing.
+concurrency:
+  group: hosted-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PARCAD_BUILD_SHA: ${{ github.sha }}
+
+jobs:
+  # ubuntu-22.04 wherever something is linked: the image is Debian 12, whose glibc is newer than its and older than 24.04's.
+  kernel:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      geometry: ${{ steps.geometry.outputs.key }}
+      measured: ${{ steps.measured.outputs.cache-hit }}
+      tagged: ${{ steps.tagged.outputs.tagged }}
+    steps:
+      - uses: actions/checkout@v4
+      # Its tag's own run measures this commit; here it only leaves the compiled pieces.
+      - name: Whether main's commit carries a release's tag
+        id: tagged
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: git ls-remote --tags origin 'v*' | grep -q "^$GITHUB_SHA" && echo "tagged=true" >> "$GITHUB_OUTPUT" || true
+      - name: What the geometry depends on
+        id: geometry
+        run: |
+          key=$(packaging/release/geometry.py)
+          # An empty key would name one worker for every geometry.
+          [[ "$key" =~ ^[0-9a-f]{64}$ ]] || { echo "geometry.py gave no key: '$key'" >&2; exit 1; }
+          echo "key=$key" | tee -a "$GITHUB_OUTPUT"
+      - name: The worker that passed the corpus on exactly this
+        id: measured
+        uses: actions/cache/restore@v4
+        with:
+          path: worker
+          key: worker-${{ steps.geometry.outputs.key }}
+      - uses: ./.github/actions/kept-build
+        if: steps.measured.outputs.cache-hit != 'true'
+        with:
+          name: kernel
+      - uses: ./.github/actions/kernel
+        if: steps.measured.outputs.cache-hit != 'true'
+        with:
+          triple: x86_64-unknown-linux-gnu
+      - name: Set the worker aside
+        if: steps.measured.outputs.cache-hit != 'true'
+        run: mkdir -p worker && cp target/release/parcad-occt-worker worker/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-worker
+          path: worker/parcad-occt-worker
+          compression-level: 1
+          retention-days: 3
+      - uses: ./.github/actions/kept-build
+        if: github.ref == 'refs/heads/main' && steps.measured.outputs.cache-hit != 'true'
+        with:
+          name: kernel
+          do: keep
+
+  # The program that puts the cases to the worker, and what reads a case its own font.
+  judge:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kept-build
+        with:
+          name: judge
+      - run: cargo build --locked --release -p parcad-eval -p parcad-font
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-judge
+          path: |
+            target/release/parcad-eval
+            target/release/parcad-font
+          compression-level: 1
+          retention-days: 3
+      - uses: ./.github/actions/kept-build
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: judge
+          do: keep
+
+  # Every case, on the worker that ships, dealt over eight machines: more would
+  # only wait for the one with the folding fan, which takes two minutes by itself.
+  corpus:
+    needs: [kernel, judge]
+    if: needs.kernel.outputs.measured != 'true' && needs.kernel.outputs.tagged != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app
+            crates/parcad-eval
+            eval
+            examples
+            tools
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hosted-{worker,judge}
+          merge-multiple: true
+          path: bin
+      - run: cd app && bun install --frozen-lockfile
+      - name: Measure this share of the corpus
+        run: |
+          chmod +x bin/*
+          export PARCAD_FONT_READER="$PWD/bin/parcad-font"
+          PARCAD_OCCT_WORKER="$PWD/bin/parcad-occt-worker" bin/parcad-eval --shard ${{ matrix.share }}/8
+
+  tests:
+    name: tests (${{ matrix.of }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - of: host
+            packages: -p parcad-host
+          - of: kernel-crates
+            packages: -p parcad-core -p parcad-occt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/kept-build
+        with:
+          name: tests-${{ matrix.of }}
+      - run: cd app && bun install --frozen-lockfile
+      - run: cargo test --locked --release ${{ matrix.packages }}
+      - uses: ./.github/actions/kept-build
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: tests-${{ matrix.of }}
+          do: keep
+
+  # `parcad serve` with its window, and the photo renderer it has no graphics card for.
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/kept-build
+        with:
+          name: host
+      # The desktop build's cache too, whichever of them builds the libraries first.
+      - name: Restore the photo renderers' libraries
+        uses: actions/cache@v4
+        with:
+          path: target/ospray/install-*
+          key: ospray-x86_64-unknown-linux-gnu-${{ hashFiles('tools/build-photo.sh') }}
+      # Cargo starts beside the page, on everything the page is not part of, and
+      # its second call puts the page in.
+      - name: Build the page, the renderer and the host
+        run: |
+          set -euo pipefail
+          out=parcad-server-x86_64-unknown-linux-gnu
+          mkdir -p "$out/licenses/opencascade-rs" app/dist
+          (cd app && bun install --frozen-lockfile)
+          (cd app && bun run build > ../page.log 2>&1) & page=$!
+          cargo build --locked --release -p parcad-cli --no-default-features
+          wait "$page" || { cat page.log >&2; exit 1; }
+          test -f app/dist/index.html && test -f app/dist/viewer.html
+          touch app/dist
+          cargo build --locked --release -p parcad-cli --no-default-features
+          cp target/release/parcad "$out/"
+          tools/build-photo.sh --server --into "$out"
+          cp -R examples "$out/examples"
+          cp LICENSE LICENSE-MIT NOTICE.md vendor/occt-sys/OCCT/LICENSE_LGPL_21.txt \
+             vendor/occt-sys/OCCT/OCCT_LGPL_EXCEPTION.txt "$out/licenses/"
+          # Its own folder: this LICENSE and ParCAD's share a name.
+          cp vendor/opencascade/LICENSE "$out/licenses/opencascade-rs/"
+          tar cf hosted-host.tar "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-host
+          path: hosted-host.tar
+          compression-level: 1
+          retention-days: 3
+      - uses: ./.github/actions/kept-build
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: host
+          do: keep
+
+  # The archive a release carries and the image made from it (packaging/docker),
+  # put through every hosted path once while the corpus and the tests still run.
+  image:
+    needs: [kernel, host]
+    if: needs.kernel.outputs.tagged != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Here, not in the builds, so no build script holds packages:write.
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      ASSET: parcad-server-x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/docker
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hosted-{worker,host}
+          merge-multiple: true
+      - name: Put the archive together
+        run: |
+          tar xf hosted-host.tar
+          install -m 0755 parcad-occt-worker "$ASSET/"
+      # An account lists these read-only and has nowhere to keep a picture of one,
+      # so the pictures ship with them. The last ones serve while script and geometry are the same.
+      - name: The pictures of the examples as they were last drawn
+        uses: actions/cache/restore@v4
+        with:
+          path: pictures
+          key: pictures-${{ needs.kernel.outputs.geometry }}-${{ github.run_id }}
+          restore-keys: pictures-${{ needs.kernel.outputs.geometry }}-
+      - name: Draw what changed, and take a photograph
+        run: |
+          set -euo pipefail
+          [ ! -d pictures ] || cp -R pictures "$ASSET/examples/.previews"
+          "$ASSET/parcad" draw-examples "$ASSET/examples"
+          tar cf pictures.tar -C "$ASSET/examples/.previews" .
+          PARCAD_PROJECTS_DIR="$RUNNER_TEMP/server" PARCAD_HTTP_PORT=4391 \
+            "$ASSET/parcad" call photograph_part --set script=@"$ASSET/examples/bracket.js" --set width:=160 --set height:=90 --set samples:=1 > photo.json
+          jq -e '.width == 160' photo.json > /dev/null
+
+      # PARCAD_SOURCE=local: the archive has no download URL until the release is published.
+      - name: Build the image from the archive
+        run: |
+          set -euo pipefail
+          version=$("$ASSET/parcad" --version | grep -oE '[0-9]+(\.[0-9]+)+')
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          { echo "IMAGE=$image"; echo "VERSION=$version"; } >> "$GITHUB_ENV"
+          docker build --build-arg PARCAD_SOURCE=local --build-arg "PARCAD_VERSION=$version" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --build-context "archive=$ASSET" -t "$image:candidate" packaging/docker
+          docker run --rm --entrypoint parcad "$image:candidate" --version | grep -F "$version"
+
+      # Every hosted path once, on the image that will be pushed: a token
+      # minted by the image's own parcad, the host up, a build, an export and
+      # its signed url fetched back with no bearer.
+      - name: Put an account through it
+        run: |
+          set -euo pipefail
+          # Minted as root inside the image, then handed to the image's own user,
+          # who reads the file when the host starts.
+          mkdir -p smoke
+          token=$(docker run --rm --user 0 -v "$PWD/smoke:/work" --entrypoint bash "$IMAGE:candidate" \
+                    -c 'parcad token new ci --tokens /work/tokens 2>/dev/null && chown 10001 /work/tokens')
+          docker run -d --name parcad -p 127.0.0.1:4242:4242 -e PARCAD_PUBLIC_HOST=http://127.0.0.1:4242 \
+            -v "$PWD/smoke/tokens:/etc/parcad/tokens:ro" "$IMAGE:candidate"
+          for _ in $(seq 60); do curl -fs http://127.0.0.1:4242/api/health >/dev/null && break; sleep 0.5; done
+          packaging/docker/smoke.sh http://127.0.0.1:4242 "$token" || { docker logs parcad; exit 1; }
+          docker rm -f parcad >/dev/null
+
+      # Nothing follows `candidate`. Whatever names this image later does it by the digest.
+      - name: Push it, ready to be named
+        id: push
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.push
+        run: |
+          set -euo pipefail
+          echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push -q "$IMAGE:candidate"
+          digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:candidate" | grep -F "$IMAGE@" | head -1)
+          echo "digest=${digest#*@}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Pack the archive
+        run: tar cf - "$ASSET" | gzip -1 > "$ASSET.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parcad-server
+          path: ${{ env.ASSET }}.tar.gz
+          compression-level: 0
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 90 }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-pictures
+          path: pictures.tar
+          compression-level: 0
+          retention-days: 3
+
+  # What a later tag on this commit looks for, and main's run where the tag has done the testing.
+  tested:
+    needs: [kernel, corpus, tests, image]
+    if: >-
+      !cancelled() && needs.image.outputs.digest != '' && needs.tests.result == 'success'
+      && (needs.corpus.result == 'success' || needs.corpus.result == 'skipped' && needs.kernel.outputs.measured == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ needs.image.outputs.digest }}" > digest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parcad-server-tested
+          path: digest
+          retention-days: 14
+
+  # The caches as the next build wants them. Only main's are readable by every
+  # run, so what a tag tested is fetched from the tag's run once it has passed.
+  keep:
+    needs: [kernel, judge, tests, host, tested]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Which run tested this commit
+        id: by
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.tested.result }}" = success ]; then echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "${{ needs.kernel.outputs.tagged }}" = true ] || exit 0
+          for _ in $(seq 60); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=parcad-server-tested&per_page=100" --jq \
+              "[.artifacts[].workflow_run | select(.head_sha == \"$GITHUB_SHA\" and .head_repository_id == .repository_id)][0].id // empty")
+            if [ -n "$run" ]; then echo "run=$run" >> "$GITHUB_OUTPUT"; exit 0; fi
+            sleep 15
+          done
+          echo "the tag's run has not passed in 15 minutes, so nothing is kept from it"
+      - uses: actions/download-artifact@v4
+        if: steps.by.outputs.run != ''
+        with:
+          pattern: hosted-{worker,pictures}
+          path: kept
+          run-id: ${{ steps.by.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Lay them out as they are looked for
+        if: steps.by.outputs.run != ''
+        run: mv kept/hosted-worker worker && mkdir pictures && tar xf kept/hosted-pictures/pictures.tar -C pictures
+      - name: Remember that this worker measures right
+        if: steps.by.outputs.run != '' && needs.kernel.outputs.measured != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: worker
+          key: worker-${{ needs.kernel.outputs.geometry }}
+      - uses: actions/cache/save@v4
+        if: steps.by.outputs.run != ''
+        with:
+          path: pictures
+          key: pictures-${{ needs.kernel.outputs.geometry }}-${{ github.run_id }}
+      # Each run's is another entry of up to a gigabyte, and GitHub keeps ten in all.
+      - name: Drop the builds this one replaces
+        run: |
+          beyond() { gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$2" --sort created_at --order desc --limit 100 --json id --jq ".[$1:][].id"; }
+          {
+            for name in kernel judge host tests-host tests-kernel-crates; do beyond 1 "hosted-$name-"; done
+            beyond 2 pictures-
+            beyond 3 worker-
+          } | while read -r old; do gh cache delete "$old" --repo "$GITHUB_REPOSITORY"; done

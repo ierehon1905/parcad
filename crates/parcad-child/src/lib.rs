@@ -1,5 +1,5 @@
 //! How parcad starts the programs that work for it unseen: the kernel worker,
-//! the photo renderers, and the shell that hands a file to its application.
+//! the photo renderers, and what hands a file to its application or an editor.
 //!
 //! On Windows a console program started by one that has no console, as the app
 //! has none, is given a terminal window of its own. It stands on the taskbar
@@ -10,8 +10,9 @@ use std::process::Command;
 
 /// A command for a program that works for parcad and has nothing to show.
 ///
-/// A program the user is meant to see, such as their editor, is a plain
-/// [`Command`].
+/// A windowed program still shows its window, so this also starts the `.cmd` an
+/// editor is opened through. A program the user is meant to see in a terminal is
+/// a plain [`Command`].
 pub fn unseen(program: impl AsRef<OsStr>) -> Command {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = Command::new(program);

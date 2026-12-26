@@ -73,7 +73,7 @@ pub struct PartReport {
     /// `mass_from_mesh` says so.
     pub mass: measure::MassProperties,
     /// True when `mass` is the mesh's: the B-rep's integrals misread a face
-    /// this part has (docs/GOTCHAS.md, "A part's volume is the B-rep's, except
+    /// this part has (docs/DEV_GOTCHAS.md, "A part's volume is the B-rep's, except
     /// on derived surfaces").
     #[serde(default)]
     pub mass_from_mesh: bool,

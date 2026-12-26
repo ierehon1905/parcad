@@ -6,8 +6,9 @@ which is the most useful report this project gets:
 [docs/DSL_GAPS.md](docs/DSL_GAPS.md) was written from exactly that.
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), then
-[docs/GOTCHAS.md](docs/GOTCHAS.md). Most of what looks like a bug here has
-already been diagnosed once. [CLAUDE.md](CLAUDE.md) holds the same rules for a
+[docs/DEV_GOTCHAS.md](docs/DEV_GOTCHAS.md). Most of what looks like a bug here has
+already been diagnosed once; the traps of modelling a part are in
+[docs/GOTCHAS.md](docs/GOTCHAS.md). [CLAUDE.md](CLAUDE.md) holds the same rules for a
 coding agent.
 
 ## Setting up

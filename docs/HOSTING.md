@@ -210,7 +210,7 @@ the call has to change, and `storage_full`. The block is not in
 (1.32.2, `Client.callTool`) checks `structuredContent` against the tool's
 output schema even on an error, and throws on a mismatch, which would turn
 the limit into the protocol error claude.ai shows as "unavailable"
-(docs/GOTCHAS.md). `/api` answers the same sentence and block with 429 and
+(docs/DEV_GOTCHAS.md). `/api` answers the same sentence and block with 429 and
 `Retry-After`, 413, or 507; HTTP 429 is kept for refusals made before any tool
 runs, because one client read a 429 on `tools/list` as a dead server, and
 `initialize` and `tools/list` are never limited.
@@ -418,7 +418,7 @@ another. `parcad serve --hosted` requires `--tokens`, `--tenants-dir` and
 `--hosted`, because a kernel that evaluates anyone's script must never sit on
 a routable address unauthenticated. rmcp's host allow-list must name the
 public hostname, which is what `--public-host` does, or every request behind
-the tunnel is a 403 (docs/GOTCHAS.md). The flag takes the host with an
+the tunnel is a 403 (docs/DEV_GOTCHAS.md). The flag takes the host with an
 optional port and an optional scheme, `https://` when none is written:
 `cad.example.com` behind a TLS front, `http://127.0.0.1:4398` for a host under
 test with none, and every `url` a reply carries starts with it; a path, a
@@ -624,15 +624,16 @@ be done from this repository.
 
 ### The release and its image
 
-On a `v<version>` tag, `release.yml`'s `image` job waits only for the Linux
-build. It builds `ghcr.io/ierehon1905/parcad:<version>` from that build's
-archive, the same file the release will carry. The Dockerfile gets it as
-`PARCAD_SOURCE=local`, because the release has no download URL yet. The job then
-puts one account through the image with `packaging/docker/smoke.sh` (token,
-handshake, build, export, the signed url fetched back), pushes it with the
-workflow's own token and moves the tag `hosted` to it.
+On a `v<version>` tag, `release.yml` calls `hosted.yml`, which builds the server
+apart from the desktop apps. Its archive is the same file the release will carry.
+The Dockerfile gets it as `PARCAD_SOURCE=local`, because the release has no
+download URL yet. While the corpus and the unit tests run, the `image` job puts
+one account through the image with `packaging/docker/smoke.sh` (token, handshake,
+build, export, the signed url fetched back) and pushes it with the workflow's own
+token as `candidate`, which nothing follows. Once all of it has passed, the `live`
+job names that digest `<version>` and `hosted`.
 
-A box that follows the releases looks at `hosted` every minute and upgrades
+A box that follows the releases looks at `hosted` every ten seconds and upgrades
 itself ("Upgrading", below). The workflow only watches `/api/health` from
 outside: the release is published once the server has run the version for two
 minutes, and not at all if it went back.

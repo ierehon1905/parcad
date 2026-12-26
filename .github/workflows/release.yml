@@ -5,9 +5,10 @@
 #           and the web app, and publishes nothing: the trial, and the caches a
 #           tag can read (a tag reads main's and its own, never another tag's).
 # v* tag    the approval. What this commit has built already is taken as it is;
-#           the rest is built. Linux alone feeds the hosted server's image, which
-#           the server takes by itself within a minute; the release, its channels
-#           and the site follow once every platform passed and the server kept it.
+#           the rest is built. The hosted server's image has a build of its own
+#           (hosted.yml) and goes live the moment its tests pass, whatever the
+#           desktop builds are at; the release, its channels and the site follow
+#           once every platform passed and the server kept it.
 # by hand   `gh workflow run release.yml --ref <branch>`: the tag's whole route on
 #           that branch, stopping short of every push, publish and deploy.
 #
@@ -51,6 +52,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       windows: ${{ steps.plan.outputs.windows }}
       web: ${{ steps.plan.outputs.web }}
+      server: ${{ steps.plan.outputs.server }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,82 +109,63 @@ jobs:
     with:
       deploy: false
 
-  # The hosted server's image (packaging/docker) from the server archive the
-  # release will carry. `<version>` names it for good; `hosted` is the tag the
-  # server follows (packaging/hetzner/parcad-upgrade), moved here once the smoke
-  # test has passed; `latest` waits for the release (publish.yml).
-  image:
-    needs: [plan, linux]
+  # The hosted server's image, built and put through every test beside the rest,
+  # unless main's own run has done that for this commit (hosted.yml).
+  hosted:
+    needs: plan
+    if: contains(fromJSON('["release", "rehearsal"]'), needs.plan.outputs.stage) && needs.plan.outputs.server == ''
+    uses: ./.github/workflows/hosted.yml
+    permissions:
+      contents: read
+      packages: write
+      actions: write
+    with:
+      push: ${{ needs.plan.outputs.stage == 'release' }}
+
+  # The tested image goes live here, by name alone: `<version>` for good, and
+  # `hosted`, which the server follows (packaging/hetzner/parcad-upgrade). `latest`
+  # waits for the release (publish.yml).
+  live:
+    needs: [plan, hosted]
     if: >-
       !cancelled() && contains(fromJSON('["release", "rehearsal"]'), needs.plan.outputs.stage)
-      && contains(fromJSON('["success", "skipped"]'), needs.linux.result)
+      && (needs.hosted.result == 'success' || needs.hosted.result == 'skipped' && needs.plan.outputs.server != '')
     runs-on: ubuntu-latest
-    # Here, not in the build, so no build script holds packages:write.
     permissions:
       contents: read
       actions: read
       packages: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      DIGEST: ${{ needs.hosted.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: packaging/docker
-
       - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.server != ''
         with:
-          name: parcad-x86_64-unknown-linux-gnu
-          path: dist
-          run-id: ${{ needs.plan.outputs.linux || github.run_id }}
+          name: parcad-server-tested
+          run-id: ${{ needs.plan.outputs.server }}
           github-token: ${{ github.token }}
 
-      # PARCAD_SOURCE=local: the archive has no download URL until the release is published.
-      - name: Build the image from the server archive
+      - name: Name the tested image, and so offer it to the server
         run: |
           set -euo pipefail
-          version="$VERSION"
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          echo "IMAGE=$image" >> "$GITHUB_ENV"
-          asset=parcad-server-x86_64-unknown-linux-gnu
-          sha256sum "dist/$asset.tar.gz"
-          mkdir unpacked
-          tar -xzf "dist/$asset.tar.gz" -C unpacked
-          docker build --build-arg PARCAD_SOURCE=local --build-arg "PARCAD_VERSION=$version" \
-            --build-context "archive=unpacked/$asset" -t "$image:$version" packaging/docker
-          docker run --rm --entrypoint parcad "$image:$version" --version | grep -F "$version"
-
-      # Every hosted path once, on the image that will be pushed: a token
-      # minted by the image's own parcad, the host up, a build, an export and
-      # its signed url fetched back with no bearer.
-      - name: Put an account through it
-        run: |
-          set -euo pipefail
-          version="$VERSION"
-          # Minted as root inside the image, then handed to the image's own user,
-          # who reads the file when the host starts.
-          mkdir -p smoke
-          token=$(docker run --rm --user 0 -v "$PWD/smoke:/work" --entrypoint bash "$IMAGE:$version" \
-                    -c 'parcad token new ci --tokens /work/tokens 2>/dev/null && chown 10001 /work/tokens')
-          docker run -d --name parcad -p 127.0.0.1:4242:4242 -e PARCAD_PUBLIC_HOST=http://127.0.0.1:4242 \
-            -v "$PWD/smoke/tokens:/etc/parcad/tokens:ro" "$IMAGE:$version"
-          for _ in $(seq 30); do curl -fs http://127.0.0.1:4242/api/health >/dev/null && break; sleep 1; done
-          packaging/docker/smoke.sh http://127.0.0.1:4242 "$token" || { docker logs parcad; exit 1; }
-          docker rm -f parcad >/dev/null
-
-      - name: Push it, and offer it to the server
-        if: needs.plan.outputs.stage == 'release'
-        run: |
-          set -euo pipefail
+          digest=${DIGEST:-$(cat digest 2>/dev/null || true)}
+          if [ -z "$digest" ] && [ "${{ needs.plan.outputs.stage }}" = rehearsal ]; then
+            echo "a rehearsal pushed no image, so there is none to name"; exit 0
+          fi
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest of a tested image: '$digest'" >&2; exit 1; }
+          name=(docker buildx imagetools create --prefer-index=false -t "$image:$VERSION" -t "$image:hosted" "$image@$digest")
+          if [ "${{ needs.plan.outputs.stage }}" = rehearsal ]; then echo "would run: ${name[*]}"; exit 0; fi
           echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:$VERSION"
-          docker tag "$IMAGE:$VERSION" "$IMAGE:hosted"
-          docker push "$IMAGE:hosted"
+          "${name[@]}"
+          docker buildx imagetools inspect "$image:hosted" | grep -F "$digest" || { echo "hosted does not name $digest" >&2; exit 1; }
 
   # Nothing here reaches the server: it pulls, checks and goes back by itself.
   # This job reads what came of it, so that a version it refused is published nowhere.
   server:
-    needs: [plan, image]
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    needs: [plan, live]
+    if: ${{ !cancelled() && needs.live.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -201,6 +184,7 @@ jobs:
     needs: [plan, linux, macos, windows, server]
     if: >-
       !cancelled() && needs.server.result == 'success'
+      && contains(fromJSON('["success", "skipped"]'), needs.linux.result)
       && contains(fromJSON('["success", "skipped"]'), needs.macos.result)
       && contains(fromJSON('["success", "skipped"]'), needs.windows.result)
     runs-on: ubuntu-latest
@@ -223,6 +207,12 @@ jobs:
           name: parcad-x86_64-unknown-linux-gnu
           path: dist
           run-id: ${{ needs.plan.outputs.linux || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: parcad-server
+          path: dist
+          run-id: ${{ needs.plan.outputs.server || github.run_id }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:

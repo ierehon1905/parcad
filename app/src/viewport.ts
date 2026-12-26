@@ -110,7 +110,7 @@ export interface SceneLook {
   /**
    * The kernel's edges and the silhouette; `width` in CSS px draws them as screen-space lines.
    * `tangent` is the share of a crease's weight a tangent edge gets, 0 to 1: its opacity as a
-   * hairline, its width as a wide line, which cannot be translucent (docs/GOTCHAS.md).
+   * hairline, its width as a wide line, which cannot be translucent (docs/DEV_GOTCHAS.md).
    */
   edges: { color: string; opacity: number; width?: number; tangent: number };
   /** The ground grid's centre lines and the rest; no grid when absent. */

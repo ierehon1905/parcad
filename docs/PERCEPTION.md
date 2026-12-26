@@ -162,7 +162,7 @@ so a boss standing off a part's +Y face drew at column 94 of 128 in the `left`
 view where it belongs at 34. Nothing had noticed, because a mirrored picture of
 a symmetric part is the same picture and every part in `examples/` is symmetric
 about at least one of these planes; an agent reading a side view of a *handed*
-part got the handedness backwards. docs/GOTCHAS.md has the fix and the pixels.
+part got the handedness backwards. docs/DEV_GOTCHAS.md has the fix and the pixels.
 
 ## 3. Point and ray probes — **DONE**, and moved onto the exact kernel
 
@@ -852,7 +852,7 @@ stencil examples do by clearing the stencil between objects, and what the
 window's signed stencil count already gave it (two overlapping shells count
 ±2, not 0). And a parity is only as good as its count: a sample on a shared
 edge used to fall to neither triangle in f32, which drew a line down an M10
-bolt's cut face; GOTCHAS, "A section cap with a line through it".
+bolt's cut face; DEV_GOTCHAS, "A section cap with a line through it".
 
 **What is reported, because the failure is silent.** A plane clear of the
 material, or one this view looks *along*, produces a perfectly ordinary picture
@@ -1801,7 +1801,8 @@ reply's `worst_pose` is what both will read.
 ## 25. A reply that fits — parts in many bodies
 
 A reply the client hides does not exist for the model (§15, and
-docs/GOTCHAS.md, "A tool reply over 50,000 characters…"). `read_docs` was
+docs/DEV_GOTCHAS.md, "A tool reply over 50,000 characters
+reaches the model as a 2 KB preview"). `read_docs` was
 held to that in September; evaluate_part and edit_part were not, and a part
 in many bodies passed the limit by itself. The plant-shelves session
 (2026-11-08..11) lost 9 of 32 of those replies to "result (87,631
@@ -1912,7 +1913,7 @@ so the cut description lost neither the curve nor the framing rules.
 `between_bodies` too, unheld: a part of 20 printed bodies would send about
 27 KB of pairs. No open model was measured: opencode 2.0.29, the one client
 its free models answer, stalls before it starts any MCP server
-(docs/GOTCHAS.md). The real plant-shelves question — does every plant clear
+(docs/DEV_GOTCHAS.md). The real plant-shelves question — does every plant clear
 the shelf above — was not put to a model.
 
 ## 26. A flag a model is not asked about — the ceiling that reads as a bridge
@@ -1923,7 +1924,7 @@ bed, 226 mm² of it, cut through by slots. It was the fifth of five
 flags, behind four thin walls a 0.4 mm nozzle lays, described as "bridges
 14.79 mm", under a note that said a flagged part prints.
 
-Three things changed (docs/GOTCHAS.md, "A ceiling with a slot through it was
+Three things changed (docs/DEV_GOTCHAS.md, "A ceiling with a slot through it was
 reported as a bridge"). The kernel measures what of a ceiling no straight
 strand carries from wall to wall, the best of ninety directions; a ceiling
 that hangs is the first flag, named by the tag only its own faces carry; and
@@ -2930,7 +2931,7 @@ change a day, and ChatGPT.
 ## 44. A script that does not build, answered instead of refused
 
 `evaluate_part` answered a script that does not build as a tool error, which a
-directory counts against the server (docs/GOTCHAS.md, "A script that does not
+directory counts against the server (docs/DEV_GOTCHAS.md, "A script that does not
 build is an answer"). Since 2026-12-21 it is an ordinary result, `{ built:
 false, error }`. The risk is a model reading an ordinary result as a build that
 went through, so the same prompts ran on both hosts the same day, Haiku 5.5 and

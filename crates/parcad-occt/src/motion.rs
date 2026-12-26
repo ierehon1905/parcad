@@ -445,7 +445,7 @@ pub fn sweep(
         }
     }
     let settings = opencascade::mesh::MeshSettings { deflection: SHOWN_DEFLECTION_MM, ..Default::default() };
-    // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+    // A finished shape is only read here, and OCCT reads one from many threads: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
     struct Read<'a>(&'a BuiltPart);
     unsafe impl Sync for Read<'_> {}
     impl Read<'_> {

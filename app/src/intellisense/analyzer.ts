@@ -419,7 +419,7 @@ export type Analyzer = ReturnType<typeof createAnalyzer>;
  * — every list of points a part computes rather than writes out lands here. The
  * elements themselves are checked: a string among the numbers, or a written-out
  * `[0, 0, 0]` where two are wanted, is a different code and still reported. See
- * docs/GOTCHAS.md, "The editor does not check array lengths".
+ * docs/DEV_GOTCHAS.md, "The editor does not check the length of an array".
  */
 const UNPROVABLE_LENGTH = new Set([2620, 2621]);
 

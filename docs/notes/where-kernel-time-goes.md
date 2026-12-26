@@ -84,7 +84,7 @@ heavy parts, and each of those has one dominant stage.
   hit a letter only at the same place, and a translated subtree is keyed by
   its translation: one inserted letter misses every letter after it, and the
   same letter twice is built twice.
-- **Tessellation** is the studied one (docs/GOTCHAS.md, "A part seen whole is
+- **Tessellation** is the studied one (docs/DEV_GOTCHAS.md, "A part seen whole is
   meshed to its size"): time follows the triangle count. In
   `walled-twisted-pleats` 32 % of it is `BRepMesh_Classifier` testing each
   inserted node against the face's boundary polygon (`CSLib_Class2d`), a

@@ -11,8 +11,8 @@ how the image is run.
 ## Build
 
 The published image is `ghcr.io/ierehon1905/parcad:<version>`, built by
-`release.yml` from a tag's server archive as soon as that build passes, before
-the release is published; `hosted` moves with it, for a server that follows the
+`hosted.yml` with a server archive of its own and named by `release.yml` once its
+tests pass, before the release is published; `hosted` moves with it, for a server that follows the
 releases (`../hetzner/parcad-upgrade`), and `latest` once the release is out. To build the same thing
 from a published release here:
 
@@ -33,7 +33,7 @@ docker build --platform linux/amd64 --build-arg PARCAD_SOURCE=local --build-arg 
   --build-context archive=/path/to/parcad-server-x86_64-unknown-linux-gnu -t parcad:0.0.14 packaging/docker
 ```
 
-The directory is laid out as `release.yml` stages it: `parcad`,
+The directory is laid out as `hosted.yml` stages it: `parcad`,
 `parcad-occt-worker`, `parcad-photo`, `ospray/`, `examples/`, `licenses/`. It is
 the headless archive without what traces a photo on a graphics card, which a
 server has none of. Only `x86_64` is published
@@ -103,7 +103,7 @@ of the container, so a published port reaches it directly; publish it on
 `127.0.0.1` and put the TLS front (docs/HOSTING.md, Cloudflare Tunnel) in
 front of that. `PARCAD_PUBLIC_HOST` is the name clients use through that
 front: rmcp answers a `Host` header only from the names it was given, so
-without it every request through the proxy is a 403 (docs/GOTCHAS.md). Every
+without it every request through the proxy is a 403 (docs/DEV_GOTCHAS.md). Every
 `url` a reply carries starts with `https://` and that name; a container tried
 over plain HTTP says so as `http://127.0.0.1:4242`.
 
