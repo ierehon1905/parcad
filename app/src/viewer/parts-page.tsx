@@ -29,7 +29,7 @@ import { count } from "./tally";
 /** What the page needs of the chat around it. */
 export interface Chat {
   open: (part: ProjectPart) => void;
-  /** Pictures of these parts by path, as data URLs; one without a picture is left out. */
+  /** Pictures of these parts by path, as data URLs; one without a picture is left out. Rejects when no answer came. */
   pictures: (paths: string[]) => Promise<Record<string, string>>;
   /** Have the server draw parts that have no picture. */
   draw: Asking["ask"];
@@ -216,7 +216,10 @@ let asking = false;
 /** A picture the server drew for this page, until a listing says the part has it. */
 const drawnKey = (part: ProjectPart) => `${part.path}@${part.source}`;
 /** No picture, or one of the part before it changed. A loose script has nowhere to keep one, and the examples have theirs drawn before they are shipped. */
-const lacksPicture = (part: ProjectPart) => part.thumbnail?.source !== part.source && part.bundle && !part.shipped;
+const lacksPicture = (part: ProjectPart, gone: ReadonlySet<string>) =>
+  (part.thumbnail?.source !== part.source || gone.has(pictureKey(part)!)) && part.bundle && !part.shipped;
+/** Pictures the listing names and the server has not: a chat keeps the listing it was given, and shows it for as long as it is there. */
+const gonePictures = signal<ReadonlySet<string>>(new Set());
 
 /** The picture already here for a part, for the wait while it is built. */
 export function pictureOf(part: ProjectPart): string | undefined {
@@ -256,17 +259,28 @@ async function askForPictures() {
   while (wanted.size) {
     const batch = [...wanted].slice(0, AT_ONCE);
     for (const [key] of batch) wanted.delete(key);
-    const got = await chat.pictures(batch.map(([, path]) => path)).catch(() => ({}) as Record<string, string>);
+    const got = await chat.pictures(batch.map(([, path]) => path)).catch(() => undefined);
+    if (!got) continue;
     const next = new Map(pictures.peek());
-    for (const [key, path] of batch) if (got[path]) next.set(key, got[path]);
+    const gone = new Set(gonePictures.peek());
+    for (const [key, path] of batch) {
+      const picture = got[path];
+      if (!picture) {
+        gone.add(key);
+        continue;
+      }
+      next.set(key, picture);
+      gone.delete(key);
+    }
     pictures.value = next;
+    gonePictures.value = gone;
   }
   asking = false;
 }
 
 /** Have the server draw the part while its card is on the screen and it has no picture. */
 function useDrawing(part: ProjectPart, box: { current: HTMLSpanElement | null }): boolean {
-  const lacking = lacksPicture(part);
+  const lacking = lacksPicture(part, gonePictures.value);
   const key = drawnKey(part);
   useEffect(() => {
     if (!lacking) return;

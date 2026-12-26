@@ -637,7 +637,9 @@ mountParts(document.getElementById("parts")!, {
   open: openPart,
   pictures: async (paths) => {
     const answer = await app.callServerTool({ name: "parts_page", arguments: { pictures: paths } });
-    return (answer.structuredContent as { pictures?: Record<string, string> } | undefined)?.pictures ?? {};
+    const { pictures } = (answer.structuredContent ?? {}) as { pictures?: Record<string, string> };
+    if (answer.isError || !pictures) throw new Error("no pictures came");
+    return pictures;
   },
   draw: async (paths, signal) => {
     const answer = await app.callServerTool({ name: "view_part", arguments: { draw: paths } }, { signal, timeout: BUILD_WAIT_MS });

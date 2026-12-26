@@ -970,7 +970,7 @@ pub fn preview_path(path: &str) -> Option<String> {
 pub fn preview(path: &str) -> Result<Vec<u8>, String> {
     let file = locate(path)?
         .picture(path)
-        .filter(|file| file.is_file())
+        .filter(|file| file.is_file() && !crate::png_text::is_empty_picture(file))
         .ok_or_else(|| format!("{path:?} has no preview image"))?;
     std::fs::read(&file).map_err(|e| format!("reading {}: {e}", tenant::shown(&file)))
 }
@@ -1914,6 +1914,7 @@ pub(crate) mod tests {
             };
             assert_eq!(part.thumbnail, None, "the window and My parts both draw it again");
             assert!(pictured("knob").unwrap().is_none());
+            assert!(preview("knob").is_err(), "a chat's old listing names it still, and is not sent the empty one");
             write_preview("knob", &crate::png_text::pixel(), &source, 2, None).expect("a real one takes its place");
             assert!(pictured("knob").unwrap().is_some());
         })
