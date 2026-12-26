@@ -2420,6 +2420,7 @@ impl ServerHandler for Parcad {
             return replied;
         }
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome, client);
+        crate::mistakes::count(&tenant, outcome, &replied);
         stats::took(&tenant, &tool, started.elapsed());
         stuck(&tenant.account, &tool, outcome, self.capability.courier, crate::unbuilt::answered(&tool, outcome, replied), || stats::stuck_offer(&tenant))
     }
@@ -3538,8 +3539,7 @@ pub(crate) fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorDa
         Some("invalid_request") => "invalid_request",
         _ => "other",
     };
-    let message = result.content.first().and_then(|block| block.as_text()).map_or("", |text| text.text.as_str());
-    stats::Outcome::Failed { kind, cause: cause_of(kind, message) }
+    stats::Outcome::Failed { kind, cause: cause_of(kind, crate::mistakes::said_by(replied)) }
 }
 
 /// Which verdict shut `service::Door`, read from the refusal it wrote.

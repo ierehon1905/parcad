@@ -37,6 +37,7 @@ pub mod http;
 pub mod mcp;
 pub mod meshed;
 mod mesh_walk;
+mod mistakes;
 pub mod page;
 pub mod parts_page;
 pub mod people;

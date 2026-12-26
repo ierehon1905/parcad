@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 /// `parcad stats DIR [--days N]`: the daily totals a hosted server keeps
 /// with `--stats-dir DIR`, a line a day, then the calls, failures and
-/// refusals summed, the last two also by the tool or route they were of.
+/// refusals summed, the last two also by the tool or route they were of, and
+/// the mistakes behind the failures by how many people made each.
 pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     const USAGE: &str = "usage: parcad stats DIR [--days N]   # DIR is the server's --stats-dir";
     let mut args = args;
@@ -46,6 +47,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut written_after_refusal = 0u64;
     let mut viewer = causes.clone();
     let mut people = std::collections::BTreeMap::<String, (u64, u64)>::new();
+    let mut mistakes = std::collections::BTreeMap::<String, (u64, u64)>::new();
     for day in shown {
         stuck_offers += day.stuck_offers;
         written_after_refusal += day.written_after_refusal;
@@ -53,6 +55,11 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
             let (most, days) = people.entry(tool.clone()).or_default();
             *most = (*most).max(*count);
             *days += 1;
+        }
+        for (mistake, count) in &day.mistakes {
+            let (people, calls) = mistakes.entry(mistake.clone()).or_default();
+            *people += day.people_by_mistake.get(mistake).copied().unwrap_or(0);
+            *calls += count;
         }
         let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
         println!(
@@ -105,6 +112,13 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     }
     println!("failed:   {}", ranked(failures));
     by_tool(causes);
+    println!("mistakes: the people who made each, counted again each day, and the calls it cost");
+    println!("  {:<20} {:>6} {:>6}", "", "people", "calls");
+    let mut mistakes: Vec<_> = mistakes.into_iter().collect();
+    mistakes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (mistake, (people, calls)) in mistakes {
+        println!("  {mistake:<20} {people:>6} {calls:>6}");
+    }
     println!("refused:  {}", ranked(refused));
     println!("timeout:  {}", ranked(timed_out));
     println!("limited:  {}", ranked(limits));

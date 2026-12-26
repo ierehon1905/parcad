@@ -297,6 +297,13 @@ the service works, and nothing that names anyone
   `print_check`, `not_judged`, `not_found`, `selector`, `look`,
   `docs_not_found`, … `unclassified`), read from the host's own refusal,
   never from what the caller sent;
+- the same failures where the caller had written something wrong, by the
+  mistake, with how many different accounts made it that day
+  (`crates/parcad-host/src/mistakes.rs`). A common one has a name
+  (`selector_or_not`, `key_as_label`, `name_not_defined`); any other thing a
+  script got wrong is under the DSL's own call the refusal is about (`rotate`,
+  `cylinder`), and `other` is mostly a script's own `throw`. Read the people
+  before the calls: one model retrying is many calls;
 - the kernel's refusals of an MCP call by the op of the node the refusal
   names first (`fillet`, `shell`, …, the graph's own op names), which says what
   models ask for that the kernel will not build. One by a check on the finished

@@ -1,10 +1,11 @@
 //! A hosted server's daily totals, and nothing that names anyone: calls by
-//! tool, builds and the seconds they took, failures by kind and by tool and
-//! cause, the kernel's refusals by the op refused, the builds stopped at the
-//! time limit by what they were on, and refusals by limit and by the tool or
-//! route refused. Integers under names from closed sets. No account id,
-//! address, part name or argument reaches this module, which is what the
-//! edge's privacy notice promises (`edge/src/pages.ts`).
+//! tool, builds and the seconds they took, failures by kind, by tool and
+//! cause, and by the mistake behind them, the kernel's refusals by the op
+//! refused, the builds stopped at the time limit by what they were on, and
+//! refusals by limit and by the tool or route refused. Integers under names
+//! from closed sets. No account id, address, part name or argument reaches
+//! this module, which is what the edge's privacy notice promises
+//! (`edge/src/pages.ts`).
 //!
 //! Every account is counted but the ones the operator lists as their own, a
 //! test's or a reviewer's (`service_accounts.rs`). Whether people get on
@@ -38,6 +39,11 @@ pub struct Day {
     /// The same calls by tool, then by cause (`mcp::cause_of`): which tool a
     /// model calls wrong, and how.
     pub failed_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
+    /// The same calls where the caller had written something wrong, by the
+    /// mistake (`mistakes::of`): which form of the language a model gets wrong.
+    pub mistakes: BTreeMap<String, u64>,
+    /// Different accounts that made each mistake, counted as `people_by_tool` is.
+    pub people_by_mistake: BTreeMap<String, u64>,
     /// MCP calls the kernel refused, by the op of the node the refusal names
     /// first as the graph spells it; the check behind meshing that refused it
     /// before that op; `no_node_` and the check or phase when it names no node
@@ -175,6 +181,14 @@ pub fn took(tenant: &crate::tenant::Tenant, tool: &str, elapsed: std::time::Dura
     stats.change(unix_now(), |day| *day.seconds_by_tool.entry(tool.to_string()).or_default().entry(band.to_string()).or_default() += 1);
 }
 
+/// Count a mistake of `tenant`'s, a name from [`crate::mistakes::of`]'s closed
+/// set, when its server keeps totals.
+pub(crate) fn mistaken(tenant: &crate::tenant::Tenant, mistake: &'static str) {
+    if let Some(stats) = &tenant.stats {
+        stats.mistaken_by(mistake, &tenant.id, unix_now());
+    }
+}
+
 /// Count a refusal of the kernel's under `op`, a name from the graph's own
 /// closed set, when `tenant`'s server keeps totals.
 pub fn refused(tenant: &crate::tenant::Tenant, op: &str) {
@@ -217,11 +231,18 @@ pub struct Stats {
     callers: Mutex<Callers>,
 }
 
-/// Who has called which tool today: held in memory alone, and dropped when the day ends.
+/// Who has called which tool and made which mistake today: held in memory alone, and dropped when the day ends.
 #[derive(Debug, Default)]
 struct Callers {
     day: String,
-    seen: BTreeSet<(String, String)>,
+    seen: BTreeSet<(Did, String, String)>,
+}
+
+/// What an account is counted once a day for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Did {
+    CalledTool,
+    MadeMistake,
 }
 
 impl Stats {
@@ -262,6 +283,24 @@ impl Stats {
 
     /// `account` called `tool`: counted the first time that day.
     fn used_by(&self, tool: &str, account: &crate::tenant::TenantId, now: u64) {
+        if self.first_today(Did::CalledTool, tool, account, now) {
+            self.change(now, |day| *day.people_by_tool.entry(tool.to_string()).or_default() += 1);
+        }
+    }
+
+    /// `account` made `mistake`: the call every time, the account the first time that day.
+    fn mistaken_by(&self, mistake: &str, account: &crate::tenant::TenantId, now: u64) {
+        let first = self.first_today(Did::MadeMistake, mistake, account, now);
+        self.change(now, |day| {
+            *day.mistakes.entry(mistake.to_string()).or_default() += 1;
+            if first {
+                *day.people_by_mistake.entry(mistake.to_string()).or_default() += 1;
+            }
+        });
+    }
+
+    /// Whether `account` had not done this yet on `now`'s day.
+    fn first_today(&self, did: Did, name: &str, account: &crate::tenant::TenantId, now: u64) -> bool {
         let today = date_of(now);
         let mut callers = self.callers.lock().unwrap_or_else(|e| e.into_inner());
         if callers.day != today {
@@ -270,9 +309,7 @@ impl Stats {
                 seen: BTreeSet::new(),
             };
         }
-        if callers.seen.insert((tool.to_string(), account.as_str().to_string())) {
-            self.change(now, |day| *day.people_by_tool.entry(tool.to_string()).or_default() += 1);
-        }
+        callers.seen.insert((did, name.to_string(), account.as_str().to_string()))
     }
 
     /// A build ran and was charged `ms`.
@@ -388,6 +425,27 @@ mod tests {
         assert_eq!((days[0].starts, days[0].builds, days[0].calls["evaluate_part"]), (2, 1, 2));
         assert_eq!((days[1].day.as_str(), days[1].stuck_offers, days[1].starts), ("2026-11-11", 1, 0));
         assert!(dir.join("2026-11.jsonl").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A mistake counts every time it is made, and its account once a day.
+    #[test]
+    fn a_mistake_counts_each_call_and_each_account_once_a_day() {
+        let dir = fresh("mistakes");
+        let stats = Stats::open(&dir).unwrap();
+        let ann = crate::tenant::TenantId::new("u-annannanna").unwrap();
+        let bob = crate::tenant::TenantId::new("u-bobbobbobb").unwrap();
+        for account in [&ann, &ann, &ann, &bob] {
+            stats.mistaken_by("rotate", account, NOV_10);
+        }
+        stats.used_by("rotate", &ann, NOV_10);
+        stats.mistaken_by("rotate", &ann, NOV_11);
+
+        let days = read(&dir).unwrap();
+        let of_day = |day: &str| days.iter().find(|d| d.day == day).unwrap();
+        assert_eq!((of_day("2026-11-10").mistakes["rotate"], of_day("2026-11-10").people_by_mistake["rotate"]), (4, 2), "{days:?}");
+        assert_eq!((of_day("2026-11-11").mistakes["rotate"], of_day("2026-11-11").people_by_mistake["rotate"]), (1, 1), "{days:?}");
+        assert!(!format!("{days:?}").contains("u-ann"), "{days:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
