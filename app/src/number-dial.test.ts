@@ -8,14 +8,13 @@
  */
 
 import { expect, test } from "bun:test";
-import { javascript } from "@codemirror/lang-javascript";
-import { EditorState } from "@codemirror/state";
 
+import { parsedState } from "./parsed-state";
 import { numberAt, stepFor, stepped } from "./number-dial";
 
 /** The literal the dial would engage at `pos`, as text. */
 function at(doc: string, pos: number): string | undefined {
-  const state = EditorState.create({ doc, extensions: [javascript()] });
+  const state = parsedState(doc);
   const range = numberAt(state, pos);
   return range && doc.slice(range.from, range.to);
 }
