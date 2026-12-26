@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "parcad",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL.",
   "author": {
     "name": "Leon Minasian",
@@ -14,17 +14,25 @@
   "keywords": [
     "cad",
     "3d-printing",
-    "step",
-    "3mf",
+    "3d-print",
+    "3d-printer",
+    "3d-model",
+    "3d-design",
     "stl",
-    "parametric"
+    "3mf",
+    "step",
+    "parametric",
+    "cnc",
+    "bracket",
+    "enclosure",
+    "phone-stand"
   ],
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "ParCAD",
-        "shortDescription": "Design parts you can print",
-        "longDescription": "Describe a part. Get one that fits.\n\nAsk ChatGPT for a bracket, a box with a hinged lid, a stand for your phone. ParCAD builds it on a real CAD kernel and checks it before you print: the size you asked for, the walls, whether the lid actually closes.\n\nDownload a 3MF for your slicer or a STEP for any CAD.\n\nOpen source. Sign in with Google or GitHub.",
+        "displayName": "ParCAD: CAD & 3D Printing",
+        "shortDescription": "Design parts, get STL & STEP",
+        "longDescription": "Describe a part. Get one that fits.\n\nAsk ChatGPT for a bracket, a box with a hinged lid, a stand for your phone. ParCAD builds it on a real CAD kernel and checks it before you print: the size you asked for, the walls, whether the lid actually closes.\n\nDownload an STL or 3MF for 3D printing, or a STEP for any CAD.\n\nOpen source. Sign in with Google or GitHub.",
         "developerName": "Leon Minasian",
         "category": "Creativity",
         "capabilities": [
@@ -95,7 +103,7 @@
         "demo_recording_url": "https://www.youtube.com/watch?v=orbZTZztxEY"
       },
       "publication": {
-        "release_notes": "First release for ChatGPT. Build parts with ParCAD's hosted CAD kernel, measure them (size, volume, wall thickness, fit), and export 3MF, STEP or STL by download link. Sign in with Google or GitHub; parts are kept in your own account."
+        "release_notes": "The listing now says in its name and subtitle what ParCAD does: CAD and 3D printing. The tools and sign-in are unchanged."
       }
     }
   }
