@@ -44,8 +44,10 @@ if [ "$notarize" = 1 ] && ! xcrun notarytool history --keychain-profile "$profil
   exit 1
 fi
 
-# What ships is compiled here, never taken from a compiler cache.
+# What ships is compiled here, never taken from a compiler cache: nor from
+# target/release, where a cache may have put what cargo would call fresh.
 export RUSTC_WRAPPER=
+cargo clean --locked --release
 
 tools/build-worker.sh --release
 tools/build-photo.sh --bundle
