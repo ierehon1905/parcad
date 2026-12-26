@@ -5,6 +5,8 @@
 //! The places on the bed are for looking at. A slicer arranges better than we
 //! do (docs/NEXT.md), so nothing here packs tightly or claims to; what is ours
 //! is the piece, its way up and its size against the bed.
+//!
+//! docs/ARCHITECTURE.md, "On the bed".
 
 use parcad_core::graph::{Doc, V3};
 use parcad_core::measure::{self, BedFit};

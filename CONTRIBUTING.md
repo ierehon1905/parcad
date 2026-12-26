@@ -7,8 +7,8 @@ which is the most useful report this project gets:
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), then
 [docs/GOTCHAS.md](docs/GOTCHAS.md). Most of what looks like a bug here has
-already been diagnosed once. [CLAUDE.md](CLAUDE.md) is the same material at
-length, addressed to a coding agent.
+already been diagnosed once. [CLAUDE.md](CLAUDE.md) holds the same rules for a
+coding agent.
 
 ## Setting up
 

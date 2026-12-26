@@ -1,3 +1,6 @@
+//! Threads, held to the closed form of each end: docs/GOTCHAS.md, "Threads: how an end
+//! is finished".
+
 use super::*;
 
 /// How far a built thread's volume may read from its closed form, relative.

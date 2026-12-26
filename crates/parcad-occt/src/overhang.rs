@@ -10,6 +10,9 @@
 //! crosses the threshold, its area the triangles' own, to the mesher's
 //! deflection, and the reply says so. Report the geometry, never a verdict
 //! about a printer.
+//!
+//! A split is measured piece by piece: docs/GOTCHAS.md, "A split is measured piece by
+//! piece".
 
 use crate::perceive::Body;
 use crate::protocol::{Bridge, CutThin, FaceSummary, Overhang, OverhangFace, Split, Teardrop, TeardropOn, Turned};

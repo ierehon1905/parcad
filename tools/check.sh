@@ -210,6 +210,9 @@ fast_front_lane() {
   lane_step "file sizes"
   tools/check-file-sizes.sh
 
+  lane_step "CLAUDE.md: size, and files that exist"
+  tools/check-agent-docs.py
+
   lane_step "field/selftest.py"
   field/selftest.py
 
@@ -234,6 +237,9 @@ light_lane() {
 
   lane_step "file sizes"
   tools/check-file-sizes.sh
+
+  lane_step "CLAUDE.md: size, and files that exist"
+  tools/check-agent-docs.py
 
   lane_step "field/selftest.py"
   field/selftest.py

@@ -60,6 +60,8 @@
 //! a worker keeps it under the two bodies' build keys (`serve::MeasureCache`)
 //! and sweeps the rest side by side, and the check is folded from them in the
 //! order it names its bodies.
+//!
+//! docs/ARCHITECTURE.md, "One worker serves many requests".
 
 use crate::backend::surfaces::{kind_of, Kind};
 use crate::backend::{self, BuiltPart};

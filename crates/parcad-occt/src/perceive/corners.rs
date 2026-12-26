@@ -1,5 +1,7 @@
 //! Sharp corners an outline drew: told apart from a cut that grazed a feature,
 //! and measured for how much of the point a slicer leaves off.
+//!
+//! docs/GOTCHAS.md, "A sharp corner drawn in an outline failed the print check".
 
 use super::*;
 

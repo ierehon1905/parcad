@@ -203,7 +203,8 @@ impl ChamferFace {
 
 /// A chamfer whose two legs differ: the node's `distance` lies on `face`,
 /// and exactly one of `other` and `angle` says how far the bevel reaches on
-/// the face across the edge.
+/// the face across the edge. docs/GOTCHAS.md, "A chamfer with unequal legs
+/// is measured".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChamferLegs {
@@ -1494,7 +1495,7 @@ pub struct NamedBody {
     pub printed_up: Option<V3>,
     /// How the body is made when it is not printed: cut from a sheet.
     /// `print_check` holds it to that process instead of to a printer's.
-    /// Written by `.made()`.
+    /// Written by `.made()`. What is not built yet: docs/SHEET_GOODS.md.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<Process>,
     /// What the body is when it is bought rather than made, in the author's
