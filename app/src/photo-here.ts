@@ -39,6 +39,7 @@ const inSight = () =>
 /** Draws the photo into `canvas` until the returned stop. */
 export function followHere(viewport: Viewport, canvas: HTMLCanvasElement): () => void {
   let asked = 0;
+  let taken = "";
   const say = (err: unknown) => {
     failed.value = err instanceof Error ? err.message : String(err);
   };
@@ -65,18 +66,21 @@ export function followHere(viewport: Viewport, canvas: HTMLCanvasElement): () =>
           settled: (yes) => (settled.value = yes),
         });
     } catch (err) {
-      if (mine === asked) say(err);
+      if (mine !== asked) return;
+      taken = "";
+      say(err);
     } finally {
       if (mine === asked) preparing.value = false;
     }
   }
-  let taken: { graph: unknown; how: string } | undefined;
   const unwatch = effect(() => {
     const graph = S.lastGraph.value;
     const how = dress();
-    // Opening a part sets what is hidden anew, to the same: each photo is a build on a hosted account.
-    if (!graph || (taken?.graph === graph && taken.how === JSON.stringify(how))) return;
-    taken = { graph, how: JSON.stringify(how) };
+    if (!graph) return;
+    // A part being opened is run and dressed more than once, to the same: each photo is a build on a hosted account.
+    const now = JSON.stringify([graph, how]);
+    if (now === taken) return;
+    taken = now;
     void take(graph, how);
   });
   return () => {
