@@ -521,7 +521,7 @@ pub(in crate::backend) fn treatment_reach(size: f64, angle_deg: f64) -> f64 {
 /// A treatment whose stripe would run over a hole cut before it, built before
 /// that cut, with the cut made again through it: the hole stays through, as
 /// it would in any CAD system, where the kernel alone would roll the ball
-/// along the hole's rim and roof it, or fail (docs/GOTCHAS.md, "A fillet
+/// along the hole's rim and roof it, or fail (docs/DEV_GOTCHAS.md, "A fillet
 /// that runs over a hole").
 ///
 /// Trigger conditions & Core v2 invariants (audited Phase 4B):

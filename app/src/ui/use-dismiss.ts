@@ -4,7 +4,7 @@
  * Capture phase, and containment: a press on another group's button must close
  * the open one before that button's own handler runs, and a press *inside* must
  * not close it at all — doing so removes the pressed element before the click,
- * which Safari then fires at an ancestor. docs/GOTCHAS.md has that one.
+ * which Safari then fires at an ancestor.
  */
 
 import { useEffect } from "preact/hooks";

@@ -16,7 +16,7 @@
 #     `--features kernel`: that builds the crate without its binary target, and
 #     cargo then deletes the `parcad-occt-worker` it finds next to it — every
 #     case in the corpus turns to SKIP, which reads exactly like a pass. See the
-#     gotcha of the same name in docs/GOTCHAS.md.
+#     gotcha of the same name in docs/DEV_GOTCHAS.md.
 #   * The corpus runs last because it is the only step that needs the release
 #     worker, and it finds it beside its own executable in target/release.
 #   * `field/selftest.py` is in every path and costs nothing: it runs no model
@@ -213,6 +213,9 @@ fast_front_lane() {
   lane_step "CLAUDE.md: size, and files that exist"
   tools/check-agent-docs.py
 
+  lane_step "cited sections exist"
+  tools/check-doc-citations.py
+
   lane_step "field/selftest.py"
   field/selftest.py
 
@@ -240,6 +243,9 @@ light_lane() {
 
   lane_step "CLAUDE.md: size, and files that exist"
   tools/check-agent-docs.py
+
+  lane_step "cited sections exist"
+  tools/check-doc-citations.py
 
   lane_step "field/selftest.py"
   field/selftest.py
@@ -289,7 +295,7 @@ host_tests_with_the_kernel() {
 
 host_lane() {
   # One package selection for every step: cargo unifies features over what is
-  # selected, so another selection compiles our crates again. See docs/GOTCHAS.md.
+  # selected, so another selection compiles our crates again. See docs/DEV_GOTCHAS.md.
   lane_step "test (iterate): workspace"
   run_tests --workspace --exclude occt-sys
 
@@ -347,7 +353,7 @@ release_lane() {
   (cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/release/parcad" bun test test)
 
   # After `cargo build`, which builds parcad-occt without its binary target and
-  # so deletes a worker it finds beside it. See docs/GOTCHAS.md.
+  # so deletes a worker it finds beside it. See docs/DEV_GOTCHAS.md.
   lane_step "tools/build-worker.sh --release"
   tools/build-worker.sh --release
 
@@ -362,7 +368,7 @@ release_lane() {
 
 iterate_lane() {
   # `occt-sys` is excluded because selecting it builds its build script as a
-  # second unit, whose run *is* the OpenCASCADE compile. See docs/GOTCHAS.md.
+  # second unit, whose run *is* the OpenCASCADE compile. See docs/DEV_GOTCHAS.md.
   lane_step "test (iterate): workspace"
   run_tests --workspace --exclude occt-sys
 

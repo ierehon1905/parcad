@@ -431,7 +431,7 @@ fn a_blend_corner_that_folds_over_is_refused_by_its_own_face() {
 /// Sixteen beads on a sphere, every rim rounded: each round is one
 /// B-spline face closed by a seam, and the kernel's check of a face
 /// against itself read that seam as a crossing at some radii — 0.1 and
-/// 0.15 on arm64, 0.2 on x86_64 Windows (docs/GOTCHAS.md, "A closed fillet
+/// 0.15 on arm64, 0.2 on x86_64 Windows (docs/DEV_GOTCHAS.md, "A closed fillet
 /// ring was reported as crossing itself at its seam"). The volumes are the
 /// bare union's 2152.326 mm³ plus what sixteen concave rounds fill.
 #[test]

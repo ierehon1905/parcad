@@ -123,7 +123,7 @@ later release of it exists, so there is no version to bump to.
   viewport and a face described here are the same face — in every solid of a
   compound, and on a shell or a loose face. It once walked the first solid
   only, and a body in two pieces described its second piece's faces as the
-  next body's (parcad's docs/GOTCHAS.md, "`Shape_faces_json` described the
+  next body's (parcad's docs/DEV_GOTCHAS.md, "`Shape_faces_json` described the
   first solid only"). A face two solids share is visited once for each, and
   listed at both numbers; `adjacent` names a neighbour by its first. That
   agreement is checked from Rust
@@ -342,7 +342,7 @@ Added for docs/VALIDITY_CHECKS.md, all in `include/wrapper.hxx`, declared in
   sharing a node, so a face closed by a seam seeds it from the seam's two
   sides, and the lines walked from there run along the seam or outside the
   face; stock `BOPAlgo_CheckerSI::CheckFaceSelfIntersection` reports them
-  (docs/GOTCHAS.md, "A closed fillet ring was reported as crossing itself at
+  (docs/DEV_GOTCHAS.md, "A closed fillet ring was reported as crossing itself at
   its seam"). A face the stock check passes still passes.
 - `Shape_orientation_report(shape)` / `Shape_turned_outward(shape)` — per
   solid, per shell: a point outside the solid's box classified

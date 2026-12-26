@@ -961,7 +961,7 @@ The model corrected `plane → axis` and called again:
 middle of the part, and reasoned about coin fit from the resulting picture. The
 round trip is the small half; a measurement silently taken somewhere other than
 where it was asked for is the half that matters, and it is exactly the failure
-class docs/GOTCHAS.md exists for.
+class docs/DEV_GOTCHAS.md exists for.
 
 ### (b) Root cause
 
@@ -2047,7 +2047,7 @@ message above by making the retry cheap.
   trip on belongs in the error, not only in the reference."*
 - **docs/DSL_GAPS.md §7**: the reserved-word entry gains a second, dated instance
   with the cost attached (one retry, one wasted `read_docs`, 3.2 KB).
-- **docs/GOTCHAS.md**: an unknown MCP argument is silently dropped — `section`
+- **docs/DEV_GOTCHAS.md**: an unknown MCP argument is silently dropped — `section`
   with `offset` cuts through the middle and says so only in the reply's resolved
   `section`. Until L4 lands that is a gotcha; after it, delete the entry.
 - **docs/PERCEPTION.md**: worth a column — **script bytes sent per field case**,

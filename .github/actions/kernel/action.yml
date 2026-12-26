@@ -49,7 +49,7 @@ runs:
         cp -R "$out"/lib* "$out/include" occt-prebuilt/
         # build-worker.sh proves -O2 took effect by reading a flags.make under
         # the install's build tree. Carry those, or the check silently skips
-        # and the -O0 bug in docs/GOTCHAS.md comes back invisibly.
+        # and the -O0 bug in docs/DEV_GOTCHAS.md comes back invisibly.
         (cd "$out" && find build -name flags.make -path '*TKBO*') | while read -r f; do
           mkdir -p "occt-prebuilt/$(dirname "$f")"
           cp "$out/$f" "occt-prebuilt/$f"

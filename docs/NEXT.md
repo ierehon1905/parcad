@@ -85,7 +85,7 @@ One session at a time, because each rewrites the same core files (`graph.rs`,
      sonnet not run. Left: sonnet before, the whole round after, then rebuild
      and redeploy the site — the live site still serves the old wording, and
      a kernel that builds a fit's reference from the part's cache
-     (docs/GOTCHAS.md).
+     (docs/DEV_GOTCHAS.md).
    - **The in-chat viewer in claude.ai**: the connector works there; whether
      the 3D card shows under `open_project` was not checked.
    - **Measure `show-me-the-part` for the web**: a tab gives no render path a
@@ -381,7 +381,7 @@ and in the next two sections.
   put a spline hook's wall 5.8 % and a six-lobe fit's 0.6 % off the adaptive
   integral. `list_entities` and the viewport's face listing quote those
   areas. Integrate each B-spline face adaptively there too, as the part's
-  area now is (docs/GOTCHAS.md, "A part's volume is the B-rep's, except on
+  area now is (docs/DEV_GOTCHAS.md, "A part's volume is the B-rep's, except on
   derived surfaces"), and time it on `fitted-ring`.
 - **The area integral costs a fitted ring 0.76 s.** The part's area is
   `BRepGProp`'s adaptive integral now, 4–100 ms on an ordinary part and 0.76 s
@@ -497,7 +497,7 @@ described where it lives:
 
 1. **The tag that makes the saucer crawl** — **done 2026-11-05**. Lineage
    bookkeeping, as guessed: a tag's face list doubled at every boolean layer
-   that split a face on the same domain (GOTCHAS, "A tag's face list doubled
+   that split a face on the same domain (DEV_GOTCHAS, "A tag's face list doubled
    at every boolean layer"). Below under the planter saucer.
 2. **`check_motion`** (queue item 5's mechanics witness) — **done
    2026-11-05** as the `turns` and `slides` check kinds: a body's clearance
@@ -562,7 +562,7 @@ are worth. Leon's read is in brackets.
   "A union that drops solids"); still unknown is where the fuse loses it, and
   whether a fuzzy value or another grouping builds it instead of refusing.
 - **Delabella meshes faster and does not close.** Measured and reverted; the
-  repro, the numbers and what it does not break are in GOTCHAS, "Delabella,
+  repro, the numbers and what it does not break are in DEV_GOTCHAS, "Delabella,
   OCCT's other triangulator". Worth a minimal C++ report upstream one day.
 - **A tag on a union of many curved solids makes it crawl** — **fixed
   2026-11-05**. The same saucer (a dish unioned with 37 revolved B-spline
@@ -573,7 +573,7 @@ are worth. Leon's read is in brackets.
   fuse, 2^37 entries. `EdgeLineage` now keeps each name's faces and edges
   unique by sub-shape identity; the saucer builds tagged in its untagged time,
   and a tagged union of 24 overlapping tools went from 20.7 s to 47 ms
-  (`eval/cases/tagged-stack.json`, GOTCHAS "A tag's face list doubled at
+  (`eval/cases/tagged-stack.json`, DEV_GOTCHAS "A tag's face list doubled at
   every boolean layer", docs/notes/tag-lineage-doubling.md for the
   measurements).
 - **`.smooth()` / `.squircle()` build, measured G2 (2026-10-14).** A fourth
@@ -607,10 +607,10 @@ it hit five refusals in a row, three of them naming a fix that did not exist.
 What it took landed from the `revolve-inset` branch on 2026-11-09: `revolve`'s
 `wall` (a turned wall, exact), an inset outline allowed `by` past the axis,
 `shell` measured against what a shell is instead of a 1e-6 volume identity, and
-`shell(t, { corners: "sharp" })` (GOTCHAS, "`shell` refused every revolved
+`shell(t, { corners: "sharp" })` (DEV_GOTCHAS, "`shell` refused every revolved
 B-spline wall" and "A sharp shell"; DSL_GAPS, "hollowing a part with faces left
 open"). The inset half of that branch was already on main by then, measured
-point by point (GOTCHAS, "Every outline with an inward corner"). Left:
+point by point (DEV_GOTCHAS, "Every outline with an inward corner"). Left:
 
 - **`shell` with faces left open.** The Fusion route. OpenCASCADE's
   `MakeThickSolid` takes the faces to remove, but its offset aborts on the
@@ -727,7 +727,7 @@ the kernel's common solid took the ring for part of the plate.
 `brief({ holeFits })`, and by `holesPrintSmallerByMm` where `drawHolesLarger`
 asks for it; a brief after the holes, `holeCoupon()`, and the reply's `holes`
 and `holes_note` (docs/DSL_GAPS.md, "a hole sized for the printer"; docs/
-GOTCHAS.md, "A number does not say which call returned it";
+DEV_GOTCHAS.md, "A number does not say which call returned it";
 `eval/cases/hole-coupon.json` and `holes-of-one-size.json`;
 `eval/field/size-the-holes-for-my-printer.md` and
 `holes-before-the-printer-is-measured.md`). Measured on Haiku 5.5 and
@@ -1019,7 +1019,7 @@ A part whose bodies go to different printers has no way to say so.
 ### A fillet that uses its face up exactly (2026-12-16, refused)
 
 Left from patch 0014, which builds a foot that touches an edge, a corner or
-another foot at a point (docs/GOTCHAS.md, "A foot that touches the plate's own
+another foot at a point (docs/DEV_GOTCHAS.md, "A foot that touches the plate's own
 edge"). Where the foot lies along the face's edge, or along another foot,
 nothing of the face is left between the two, and the part is refused. Each of
 these builds 0.01 mm short, at the volume its closed form gives, and the exact part is as well
@@ -1213,7 +1213,7 @@ a new session should keep doing:
   the ruling, inside parcad's 0.001 mm weld, which fused the two walls' last
   nodes into one vertex; arm64's rounding stopped a pass short. Vendor patch
   0005 splits a boundary segment where the normal turns more than an
-  interior link may, a node both faces share; docs/GOTCHAS.md has the
+  interior link may, a node both faces share; docs/DEV_GOTCHAS.md has the
   mechanism.
 - **`pipe-tee` is refused in an emulated x86_64 container, and builds on
   real x86_64.** Under GCC 13 on Ubuntu 24.04, run as linux/amd64 in Docker
@@ -1306,7 +1306,7 @@ split the 148 errors of 2026-12-17 to 19 (1,294 calls):
   - *Fresh workers refused sound solids, and that is fixed.* A part that meets
     itself along a line, and one the kernel broke, are still refused, and now
     name the operation; a blend under zero says what a blend is.
-    docs/GOTCHAS.md, "A mesh refused on a sound solid".
+    docs/DEV_GOTCHAS.md, "A mesh refused on a sound solid".
   - *Which of these the hosted ones were is not known.* The totals now say, by
     the check and the op whose result failed it (`mesh_touching_difference`,
     `solid_broken_chamfer`), or `no_node_mesh_open` and the like where no op
@@ -1318,7 +1318,7 @@ split the 148 errors of 2026-12-17 to 19 (1,294 calls):
     correct, and `mesh_open` or `solid_broken` is a kernel defect to find.
   - *Open*: a `smooth()` breaks `smooth-blend-has-no-edges` with one corner of
     its outline moved 1 mm, so that it kinks inward by 17°: the edge the blend
-    ends on there is 0.55 mm loose. docs/GOTCHAS.md, "A vertex on the seam that
+    ends on there is 0.55 mm loose. docs/DEV_GOTCHAS.md, "A vertex on the seam that
     no seam edge reaches", says what is known of it. The chamfer over a tangent
     floor that stood here was another defect, and is fixed in the kernel.
 - **12 builds stopped at the time limit**, measuring and overhang: kernel time,
@@ -1330,7 +1330,7 @@ split the 148 errors of 2026-12-17 to 19 (1,294 calls):
   refusals of its geometry, 23 script errors, 15 saves and edits the verdicts
   refused, edits whose `old` text was not there. Since 2026-12-21
   `evaluate_part` answers a script that does not build as an ordinary result,
-  since that is what it is asked (GOTCHAS, "A script that does not build is an
+  since that is what it is asked (DEV_GOTCHAS, "A script that does not build is an
   answer"); a tool that wrote nothing and a call that was wrong stay `isError`.
   Fewer of either comes from docs and examples a model gets right first time.
 

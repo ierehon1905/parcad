@@ -89,7 +89,7 @@ jobs:
           [ "$RUNNER_OS" != macOS ] || command -v ninja >/dev/null || brew install ninja
           tools/build-photo.sh --bundle
 
-      # The bundler writes AppRun as 0770 and fetches it only when missing (docs/GOTCHAS.md).
+      # The bundler writes AppRun as 0770 and fetches it only when missing (docs/DEV_GOTCHAS.md).
       - name: Hand the AppImage bundler a launcher everyone can run
         if: runner.os == 'Linux'
         run: |
@@ -102,7 +102,7 @@ jobs:
             { echo "AppRun-x86_64 changed upstream: read what changed, then update the hash here" >&2; exit 1; }
           chmod 0755 "$tools/AppRun-x86_64"
 
-      # CLI and app in one cargo invocation; separately they rebuilt 98 crates (docs/GOTCHAS.md).
+      # CLI and app in one cargo invocation; separately they rebuilt 98 crates (docs/DEV_GOTCHAS.md).
       # No signing key here: this step runs every build script and bundler
       # plugin. release.yml's release job signs the updater bundles on a clean runner.
       - name: Bundle the app
@@ -112,7 +112,7 @@ jobs:
             --config '{"build":{"beforeBuildCommand":"bun run build"}}' \
             -- -p parcad-app -p parcad-cli --locked
 
-      # Asserted, not built: building parcad-cli alone would recompile the host (docs/GOTCHAS.md).
+      # Asserted, not built: building parcad-cli alone would recompile the host (docs/DEV_GOTCHAS.md).
       - name: Check the headless CLI was built with its UI
         run: |
           test -f app/dist/index.html || { echo "app/dist is missing; parcad serve would carry no UI" >&2; exit 1; }
@@ -260,7 +260,7 @@ jobs:
 
       # Last, once the worker is staged: testing parcad-occt without its kernel
       # feature makes cargo delete the worker binary beside the tests, and the
-      # corpus then skips every case. See docs/GOTCHAS.md.
+      # corpus then skips every case. See docs/DEV_GOTCHAS.md.
       - name: Unit tests
         run: cargo test --locked --release -p parcad-core -p parcad-occt -p parcad-host
 

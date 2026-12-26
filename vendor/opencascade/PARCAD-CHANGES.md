@@ -518,7 +518,7 @@ made of arcs and splines.
 - Correction to `Edge::fit` above: the closed seam is G1, not C1.
   `AppParCurves_TangencyPoint` imposes the tangent's direction and the least
   squares solves each end's magnitude freely, so the two ends meet at
-  different speeds, and a magnitude near zero cusps (docs/GOTCHAS.md,
+  different speeds, and a magnitude near zero cusps (docs/DEV_GOTCHAS.md,
   "`Edge::fit`'s closed seam is only G1, and can loop").
 - `skin::Skinner` (`include/skin.hxx`, its own bridge) — a solid sewn from
   B-spline surfaces the caller computed: `set_surface` builds a non-rational,
@@ -552,7 +552,7 @@ made of arcs and splines.
   (`BRepMesh_IncrementalMesh_ctor_full`, the sys crate's full constructor, with
   `isInParallel` set); the defaults for the other arguments are unchanged.
   Faces are meshed independently after their edges, so the triangulation is
-  the serial one (docs/GOTCHAS.md, "One large B-spline face meshes far slower").
+  the serial one (docs/DEV_GOTCHAS.md, "One large B-spline face meshes far slower").
 - `Shape::face_grid(per_side)` — points on every face, over the sys crate's
   `Shape_face_grid`: what a surface-to-surface distance is sampled at.
 - `NearestBoundary::evaluate`, `edge_wedges`, `close_pairs` and
@@ -744,7 +744,7 @@ edge must come from `face.edges()`, since the polygon is looked up by the
 edge's location relative to the face's. `None` when the face is not meshed or
 its mesh holds no polygon for the edge. For a seam it is whichever of the two
 polygons the edge's orientation returns; both run through the same points.
-ParCAD draws its edge lines through these nodes: see docs/GOTCHAS.md, "An edge
+ParCAD draws its edge lines through these nodes: see docs/DEV_GOTCHAS.md, "An edge
 drawn from its own samples dashes on a curved face".
 
 ## `Shape::shell_points`

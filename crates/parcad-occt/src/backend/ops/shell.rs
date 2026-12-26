@@ -159,7 +159,7 @@ fn lower_shell_closed(
     let hollow = hollowed.shape;
     // The cavity lies inside the part, so the hollow part holds the
     // difference of the two volumes, to the volume integral's own noise:
-    // 2e-6 of the part on a revolved B-spline wall (docs/GOTCHAS.md,
+    // 2e-6 of the part on a revolved B-spline wall (docs/DEV_GOTCHAS.md,
     // "`shell` refused every revolved B-spline wall"). What is left to
     // catch here is a cut that removed nothing or too much.
     let (outer, inner, left) = (solid.shape.signed_volume(), cavity.signed_volume(), hollow.signed_volume());

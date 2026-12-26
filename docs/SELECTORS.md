@@ -87,7 +87,7 @@ by geometry. A fillet's new faces take the names of the faces its edge lay
 between, and the same-domain merge after every boolean is followed through
 its own history rather than assumed. Lost through offset, shell and
 intersection, which report no history, and the refusal says so. Cases:
-`scoped-corner`, `local-extrema`; GOTCHAS records the two ways it failed
+`scoped-corner`, `local-extrema`; DEV_GOTCHAS records the two ways it failed
 first. One consequence to know: a face the unify pass merges from two
 features carries both names, so across a coplanar join `on` reaches into
 the neighbour — `local-extrema` widens one block to keep the faces apart,

@@ -1,7 +1,7 @@
 //! Hand the release's version to the library as `PARCAD_VERSION`.
 //!
 //! Every crate of ours stays at 0.0.0: cargo hashes a crate by its version, so a
-//! release bump would compile each of them from nothing. See docs/GOTCHAS.md, "A
+//! release bump would compile each of them from nothing. See docs/DEV_GOTCHAS.md, "A
 //! release bump compiled everything from nothing".
 const WORKSPACE: &str = "../../Cargo.toml";
 

@@ -483,7 +483,7 @@ while the outside stays the child's. A face merged from several makers'
 faces lists each of them, so a reader never gets one maker where there were
 two. A cache hit reports the ids of the document that hit it, and every
 corpus case is held to the rule that each chain is a path of inputs ending
-at its body's root (`protocol::made_by_faults`). docs/GOTCHAS.md, "Which
+at its body's root (`protocol::made_by_faults`). docs/DEV_GOTCHAS.md, "Which
 node made a face is not a tag per node", has what it cost to find out.
 
 The window reads it against each node's creation stack (`app/src/provenance.ts`):
@@ -610,7 +610,7 @@ whose cache was last filled from the same document, else the one used last
 (`Worker::take`). The pool used to hand out the oldest, which sent a part's
 requests to two workers in turn once anything had started a second — a
 thumbnail is enough — and each built and measured again what the other held
-(docs/GOTCHAS.md, "The oldest idle worker took every other request").
+(docs/DEV_GOTCHAS.md, "The oldest idle worker took every other request").
 
 What the worker keeps between requests is a **build cache**
 (`backend::BuildCache`): every subtree it built, keyed by what the subtree is
@@ -629,7 +629,7 @@ so a repeated letter or a patterned boss is built once. Anything above a leaf
 stays keyed by where it stands, since a boolean computed at another place is
 not the same numbers. The keys are remembered by node id for one document, so a request
 that builds two — `check_fit` — builds the second under keys of its own, and a
-node of any other document is built without the cache (docs/GOTCHAS.md). Measured on `examples/plate-stand.js`, whose blended union is
+node of any other document is built without the cache (docs/DEV_GOTCHAS.md). Measured on `examples/plate-stand.js`, whose blended union is
 2.7 s of its 3.2 s build: the same part again 475 ms, a ray probe 122 ms,
 and a change to the slot chamfer at the root 697 ms against 3.2 s cold. An
 edit to a peg still costs the blend above it, which is where the time is. A
@@ -656,7 +656,7 @@ a thumbnail neither reads these nor ages them. Proven the way the build cache
 was: for a 25-body assembly and a one-body keycap, the same graph and two
 edits of each answered by a warm worker and by a fresh one, compared field by
 field with the timings left out (the differences found are in
-docs/GOTCHAS.md, "A warm worker and a fresh one differ in the thirteenth
+docs/DEV_GOTCHAS.md, "A warm worker and a fresh one differ in the thirteenth
 digit, and in which of two equal clearances they name", and are the build
 cache's own).
 
@@ -873,17 +873,17 @@ bulge out of it (`Shape_proven_within`). A point inside a face of a union's
 result is on that result (`Shape_face_grid_off`). Each proof encloses geometry
 in boxes that are certain to hold it, control points and analytic bounds, and
 answers "not proven" for anything else, at which point the kernel is asked as
-before. A box of sampled points proves nothing, which docs/GOTCHAS.md,
-"`BRepBndLib::Add` does not enclose the shape", found out; and docs/GOTCHAS.md,
-"An edge that runs beside a B-spline face", has a shortcut that looked like a
-proof and was not.
+before. A box of sampled points proves nothing, which docs/DEV_GOTCHAS.md,
+"`BRepBndLib::Add` does not enclose the shape", found out; and docs/DEV_GOTCHAS.md,
+"An edge beside a B-spline face cost a boolean thousands of searches", has a
+shortcut that looked like a proof and was not.
 
 Work spread over cores is held to the same rule. A unit is handed to a thread
 only when nothing it computes reads another unit's result, and the results are
 combined in the order one thread would combine them: the faces of a thickness
 sweep, of an integral, of a face description, the runs of a point
 classification (kept only when the classifier says no run's answer rested on
-the points before it, occt-sys patch 0010). docs/GOTCHAS.md, "A sweep reads one
+the points before it, occt-sys patch 0010). docs/DEV_GOTCHAS.md, "A sweep reads one
 shape from every core", has each and what it bought; "Body pairs are measured
 one after another" has the one that was not taken.
 
@@ -923,7 +923,7 @@ Tiller's *compatible skinning* (§10.3), with the arithmetic in
   per stretch between sections, each on its own segment of the surface —
   split even when smooth, because the mesher took 102 s on one lamp skin as a
   single face and 18.7 s in bands, and segmented because a boolean's
-  `UnifySameDomain` welds faces that share a surface back into one (docs/GOTCHAS.md)
+  `UnifySameDomain` welds faces that share a surface back into one (docs/DEV_GOTCHAS.md)
   — and flat ends bounded by the skin's own iso-curves.
 
 `loft(sections, { wall })` adds the inside, and the pairing is what it is for.
@@ -1095,7 +1095,7 @@ are no edge there:
   curvature along it — a loft's bands, a torus in two halves, the flank strips of
   a thread, a `smooth()` blend and the faces it runs into. "The same" is the
   tolerance `smooth()` is built to, well above a blend builder's round-off
-  (docs/GOTCHAS.md, "A smooth blend drew half of its boundaries");
+  (docs/DEV_GOTCHAS.md, "A smooth blend drew half of its boundaries");
 - a sphere's degenerate pole.
 
 A fillet's boundary, where the faces are tangent and the curvature jumps, is an
@@ -1183,7 +1183,7 @@ short: it starts body pairs for three quarters of the budget at most and
 replies with the rest named in `measuring`, the checks that read them
 unjudged, and the next evaluate of the graph carries on from the pairs the
 host holds. A model reads that as `still_to_measure` at the top of its reply,
-and the door will not judge a part whose checks wait on pairs; docs/GOTCHAS.md,
+and the door will not judge a part whose checks wait on pairs; docs/DEV_GOTCHAS.md,
 "A server out of kernel time measures the rest of the pairs in the next call".
 
 Three constraints on the HTTP half, each deliberate:
@@ -1723,7 +1723,7 @@ What QuickJS *can* still do is never return or allocate without bound, so a
 counted work budget and a 64 MB cap turn both into ordinary refusals. The
 budget counts interpreter steps, not seconds, so a part builds or is refused
 identically on any machine under any load; a script raises it for itself with
-`scriptBudget(n)`, so every route that builds the part agrees. GOTCHAS.md has
+`scriptBudget(n)`, so every route that builds the part agrees. DEV_GOTCHAS.md has
 the measurements. See ROADMAP.md for what this closed and what it did not.
 
 The DSL those scripts run against is `app/src/dsl.ts`, bundled into the binary by
@@ -1766,7 +1766,7 @@ inside with `tenant::scope`, an RAII scope that puts the thread's previous
 tenant back, panic included, because the pool reuses threads. In a hosted
 process (`tenant::require()`) a request that reaches the service outside every
 scope panics naming that rule rather than falling through to `local`, which
-would put one account's files in the operator's folder. GOTCHAS.md has the
+would put one account's files in the operator's folder. DEV_GOTCHAS.md has the
 entry.
 
 **What is shared on purpose.** The worker pool and each worker's own build
@@ -1794,7 +1794,7 @@ sees the server's layout. There is no UI: a browser cannot send a bearer.
 ### Projects are files, not fixtures
 
 `projects.rs` owns one directory — `~/Library/Application Support/parcad` (the platform's
-data folder; docs/GOTCHAS.md says why not Documents), or `PARCAD_PROJECTS_DIR`
+data folder; docs/DEV_GOTCHAS.md says why not Documents), or `PARCAD_PROJECTS_DIR`
 — shared by all three local callers; a hosted account has one of its own
 under the tenants folder, as the previous section says. The parts that ship are *seeded* into it on first
 run and are then ordinary projects: editable, renamable, deletable. Seeding only
@@ -2035,7 +2035,7 @@ is geometry the script draws on the halves, not another option of `splitAt`.
   walls run the way the part prints, so both halves lie flat and the knob is
   printed in the plane of the layers. A cut lying on the bed has no such way
   and is refused. The gap, 0.2 mm unless the script says, comes off one side,
-  stepped in close round the line (GOTCHAS, "A seam's gap is stepped near its line").
+  stepped in close round the line (DEV_GOTCHAS, "A seam's gap is stepped near its line").
 - **The lock** is measured on the finished bodies (`parcad-occt`'s `seam.rs`),
   never read off the line: a hole beside the seam or a chamfer over it can
   free what the line held. Both are sliced at three heights and the outlines

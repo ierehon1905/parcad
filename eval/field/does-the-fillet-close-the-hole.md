@@ -9,7 +9,7 @@ why:     |
   `treat_before_cuts` rewrites a fillet or chamfer whose reach crosses a plain
   cut made before it so the treatment runs on the uncut solid and the cut is
   replayed through it, keeping the hole open instead of letting OCCT bridge or
-  twist the rim (docs/GOTCHAS.md, "A fillet that runs over a hole"). Reading
+  twist the rim (docs/DEV_GOTCHAS.md, "A fillet that runs over a hole"). Reading
   the script alone points the opposite way: the `.fillet(5)` sits after
   `.cut(hole)` and its 5 mm foot extends from x = 1.5 to x = 6.5, past the
   hole's centre at x = 6.0 (radius 2.5 mm). Only running the part through

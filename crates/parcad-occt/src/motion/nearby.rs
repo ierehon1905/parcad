@@ -13,7 +13,7 @@ use glam::{DAffine3, DVec3};
 
 /// How far a curved face's mesh is taken to lie from the face, mm: several
 /// times the worst measured on a mesh asked for 0.01 mm (0.0166, see
-/// docs/GOTCHAS.md), because too much costs a few more faces and too little
+/// docs/DEV_GOTCHAS.md), because too much costs a few more faces and too little
 /// would leave out the nearest.
 pub(super) const STRAY_MM: f64 = 0.05;
 

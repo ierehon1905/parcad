@@ -213,8 +213,8 @@ measures every negated gap where it is read. Both reported nothing over the
 corpus and gave the same replies. The header also carries `Holds`, the same
 enclosures proving a piece inside a box, which `Shape_proven_within` in the
 sys crate uses. A pair that does meet and runs close on the way still pays
-for the failing searches; docs/GOTCHAS.md, "An edge that runs beside a
-B-spline face", has what was tried for those. Not yet reported upstream.
+for the failing searches; docs/DEV_GOTCHAS.md, "An edge beside a B-spline
+face cost a boolean thousands of searches", has what was tried for those. Not yet reported upstream.
 
 `patches/0008-offset-a-curve-past-a-re-entrant-corner.patch`:
 `BRepOffsetAPI_MakeOffset` with `GeomAbs_Intersection` joins failed, at
@@ -296,7 +296,7 @@ of it carries geometry (the hole's cylinder had kept the whole rim while the
 floor had its pieces). Measured on a 40 × 30 × 5 base, a fin, a Ø5 hole and
 a 2 mm fillet: 7303.330 mm³ touching and clear alike, 35 edges against 33,
 one vertex at the contact; held by `eval/cases/fillet-ends-on-a-hole-rim.json`
-and its two controls. The header carries the measurements; docs/GOTCHAS.md,
+and its two controls. The header carries the measurements; docs/DEV_GOTCHAS.md,
 "A fillet that ends exactly on a hole's rim", the mechanism. Not yet
 offered upstream.
 
@@ -320,7 +320,7 @@ sorted without losing one. The header has the table of what was measured, each
 part in 60 orientations with volumes the kernel did not supply, and what is
 still refused. Held by
 `a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented`
-and the `eval/cases/*-touches-*` cases; docs/GOTCHAS.md, "A foot that touches
+and the `eval/cases/*-touches-*` cases; docs/DEV_GOTCHAS.md, "A foot that touches
 the plate's own edge", the mechanism. Not yet offered upstream.
 
 `patches/0015-separate-the-chords-of-curves-that-run-close.patch`: a fillet's
@@ -351,7 +351,7 @@ chamfer or fillet reaches it through 0014, which hands a face pinched at a
 vertex to `BOPAlgo_BuilderFace`; a second boolean reaches it with no treatment
 at all, in a file no other patch touches. The header has the counts. Held by
 `a_port_wall_pinched_on_its_seam_is_built_again_whole` and
-`eval/cases/lead-in-over-a-tangent-floor.json`; docs/GOTCHAS.md, "A vertex on
+`eval/cases/lead-in-over-a-tangent-floor.json`; docs/DEV_GOTCHAS.md, "A vertex on
 the seam that no seam edge reaches", the mechanism. Not yet offered upstream.
 
 `patches/0017-look-up-solved-sections-in-a-map.patch`,
@@ -366,7 +366,7 @@ again short of it (`ChFi3d_Builder::CompleteData`); and the corner's curve began
 on the seam of the fillet's own cylinder, and is now found again with the seam
 turned away where it came out a whole turn wrong (`ChFi3d_ComputeCurves`). 33 of
 150 builds were sound before and 150 are now. Held by
-`eval/cases/fillet-wherever-it-stands.json`; docs/GOTCHAS.md, "A fillet built or
+`eval/cases/fillet-wherever-it-stands.json`; docs/DEV_GOTCHAS.md, "A fillet built or
 refused by where the solid stood", the mechanism. Not yet offered upstream.
 
 `patches/0020-keep-build-state-per-thread.patch`: parcad's worker builds a
@@ -389,7 +389,7 @@ its 3D circle, and the bead was lost — loudly from 6° to 52°, and silently,
 0.19–0.76 mm off in a BRepCheck-valid solid, from 53° to 56°. The 3D twin
 `GeomConvert::ConcatC1` already passes `true` at the same step; the 2D copy now
 does too. Held by `eval/cases/beads-on-a-sphere.json`; the mechanism is in
-docs/GOTCHAS.md, "A closed chain of 2D curves concatenates starting at its last
+docs/DEV_GOTCHAS.md, "A closed chain of 2D curves concatenates starting at its last
 piece". Not yet offered upstream; present on master as of 2026-09-18.
 
 `patches/0003-mesh-deflection-at-the-foot.patch`: BRepMesh judges a B-spline
@@ -403,7 +403,7 @@ triangles for a gear a fitted flank meshes in 1916, now 1996. Over the eval
 corpus triangles fell 12.6 % and mesh time 11 %, no part's measured
 deviation from its surface grew, and seven parts the old check had left
 outside the 0.01 mm deflection are now inside it. The header carries the
-measurements; docs/GOTCHAS.md, "A curve that starts slowly meshed in ten
+measurements; docs/DEV_GOTCHAS.md, "A curve that starts slowly meshed in ten
 times the triangles", the mechanism. Not yet offered upstream.
 
 `patches/0005-split-edges-where-the-normal-turns.patch`: the edge
@@ -419,7 +419,7 @@ inside parcad's 0.001 mm weld, fused into one vertex, and
 shared by both faces by construction, and with the ruling's nodes within
 `AngleInterior` of each other no Delaunay triangle can reach from an apex
 near the ruling to a far ruling node. The header carries the measurements;
-docs/GOTCHAS.md, "A twisted wall's straight edge was one link", the
+docs/DEV_GOTCHAS.md, "A twisted wall's straight edge was one link", the
 mechanism. Not yet offered upstream.
 
 `patches/0002-unify-merge-must-not-abort.patch`: edge unification in

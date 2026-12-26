@@ -103,7 +103,7 @@ of the container, so a published port reaches it directly; publish it on
 `127.0.0.1` and put the TLS front (docs/HOSTING.md, Cloudflare Tunnel) in
 front of that. `PARCAD_PUBLIC_HOST` is the name clients use through that
 front: rmcp answers a `Host` header only from the names it was given, so
-without it every request through the proxy is a 403 (docs/GOTCHAS.md). Every
+without it every request through the proxy is a 403 (docs/DEV_GOTCHAS.md). Every
 `url` a reply carries starts with `https://` and that name; a container tried
 over plain HTTP says so as `http://127.0.0.1:4242`.
 

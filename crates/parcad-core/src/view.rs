@@ -134,8 +134,8 @@ impl View {
             // The two side views were mirrored until the axes were written
             // down: their screen basis had determinant -1, which is a
             // reflection and not a camera, so a boss at +Y was drawn on the
-            // left of the `right` view. See docs/GOTCHAS.md, "The side views
-            // were mirrored".
+            // left of the `right` view. See
+            // docs/DEV_GOTCHAS.md, "The `left` and `right` views were mirrored".
             View::Left => (
                 Vector3::new(0.0, -1.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),

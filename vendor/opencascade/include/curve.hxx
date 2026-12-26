@@ -937,7 +937,7 @@ class ParcadInset {
  private:
   // A circle stepped in is a circle. Joined from the offset builder's halves it
   // was the same curve as a B-spline, and the wall extruded from that lost a
-  // rounded ring whole in one boolean in three (docs/GOTCHAS.md, "A round piece
+  // rounded ring whole in one boolean in three (docs/DEV_GOTCHAS.md, "A round piece
   // was stepped in with a spline").
   void step_circle(const TopoDS_Wire& outline, const Handle(Geom_Circle)& circle, double distance, double tolerance) {
     loops_ = 1;

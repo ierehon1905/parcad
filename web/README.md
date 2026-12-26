@@ -72,7 +72,7 @@ wrangler dev --port 8787` and `VITE_PARCAD_RELAY=http://127.0.0.1:8787`; its
 `PAGE_ORIGINS` already allows `localhost:1420` and `127.0.0.1:4173`. The viewer
 build puts `viewer.html` beside the site, which the tab hands its host so a chat
 client that speaks MCP Apps shows the part in 3D; a site without it offers no
-viewer. Restart the dev server after rebuilding either module (docs/GOTCHAS.md,
+viewer. Restart the dev server after rebuilding either module (docs/DEV_GOTCHAS.md,
 "New page script against an old host module reads nonsense").
 
 `prebuild.sh` evaluates the part ParCAD web opens first and writes the
@@ -280,7 +280,7 @@ parcad serve --hosted --tokens $K/tokens --tenants-dir $K/tenants --port 4398 \
   Chrome 95, Firefox 100 and Safari 15.2.
 - **`OCC_CONVERT_SIGNALS` is undefined**: its `setjmp` inside a Wasm-EH `try`
   made clang emit a function V8 refuses. Nothing in parcad installs the signal
-  handler it serves, and wasm has no signals. docs/GOTCHAS.md has this and three
+  handler it serves, and wasm has no signals. docs/DEV_GOTCHAS.md has this and three
   other build traps found here.
 - **Single-threaded.** OCCT is built without TBB, and the worker never asks
   BRepMesh for parallelism, so there is no `SharedArrayBuffer` and no
@@ -288,7 +288,7 @@ parcad serve --hosted --tokens $K/tokens --tenants-dir $K/tenants --port 4398 \
   also why the host cannot block on the kernel and pauses its calls instead
   (docs/ARCHITECTURE.md).
 - **The host's QuickJS gets a 256 KB stack limit**, because under Emscripten the
-  engine's own stack runs out first (docs/GOTCHAS.md).
+  engine's own stack runs out first (docs/DEV_GOTCHAS.md).
 - **Memory** grows from 64 MB up to the 4 GB wasm32 ceiling; the shadow stack is
   16 MB because OpenCASCADE recurses deeply.
 
@@ -372,8 +372,8 @@ the WebAssembly corpus has not been recorded since.
 
 One case needed a tolerance: `re-entrant-loft`'s triangle count, whose planar
 walls mesh to two triangles natively and a few hundred here, with volume, area
-and topology exact in both. Its `why` says why, and docs/GOTCHAS.md, "A planar
-wall meshes two ways", has the instrumented trace behind it.
+and topology exact in both. Its `why` says why, and docs/DEV_GOTCHAS.md, "A planar
+wall meshed two ways", has the instrumented trace behind it.
 
 ## How big, how fast
 

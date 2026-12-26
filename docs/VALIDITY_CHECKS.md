@@ -48,7 +48,7 @@ both preimages or outside the face in one. `ParcadFaceSelfIntersection`
 point has both preimages inside the face and not both on a seam. Stock
 `BOPAlgo_CheckerSI` reported the sixteen beads' rounds as crossing themselves
 at 0.1 and 0.15 mm on arm64 and at 0.2 mm on x86_64 Windows, the other radii
-clear (docs/GOTCHAS.md, "A closed fillet ring was reported as crossing itself
+clear (docs/DEV_GOTCHAS.md, "A closed fillet ring was reported as crossing itself
 at its seam"). The whole-shape check, `self_interference` without `since`,
 goes through the same subclass.
 
@@ -141,10 +141,10 @@ to be intersected with itself.
   classify the part's orientation. The tray chamfered through its walls, the
   self-intersection gate's founding chamfer case, is held on the kernel
   directly now: through the graph it is built before the pocket
-  (docs/GOTCHAS.md, "A fillet that runs over a hole is built before the cut"). One `BRepCheck` fault the fillet builder
+  (docs/DEV_GOTCHAS.md, "A fillet that runs over a hole is built before the cut"). One `BRepCheck` fault the fillet builder
   used to produce, two wires of a face touching with no vertex there when a
   trim line ends exactly on a hole's rim, is now built right by the vendored
-  kernel (docs/GOTCHAS.md, "A fillet that ends exactly on a hole's rim"). Of 400 fuzzed treatments, one fails
+  kernel (docs/DEV_GOTCHAS.md, "A fillet that ends exactly on a hole's rim"). Of 400 fuzzed treatments, one fails
   `BRepCheck` and one leaves a second shell enclosing material; both are
   refused by the mesh backstop, with its generic message. Fed into a cut or a
   union, both still failed the mesh backstop (4 of 4 tried), or were cut away

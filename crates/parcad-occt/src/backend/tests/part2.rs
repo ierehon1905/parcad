@@ -50,7 +50,7 @@ fn fillets_one_selected_box_corner() {
 /// `BRepCheck` rejects. The vendored kernel patch 0007 has the fillet
 /// builder cut both edges there, sharing one vertex, and the volume is the
 /// one a point contact gives — the same part with the hole clear.
-/// docs/GOTCHAS.md, "A fillet that ends exactly on a hole's rim". Through
+/// docs/DEV_GOTCHAS.md, "A fillet that ends exactly on a hole's rim". Through
 /// the graph the same part is built before its cut (see
 /// `treat_before_cuts`), which is why this test does not go that way.
 #[test]
@@ -87,7 +87,7 @@ fn a_fillet_ending_on_a_hole_rim_builds_valid_with_the_touch_as_a_vertex() {
 }
 
 /// A post whose fillet or chamfer just reaches the side of its plate, put
-/// to the kernel directly: patch 0014, docs/GOTCHAS.md, "A foot that
+/// to the kernel directly: patch 0014, docs/DEV_GOTCHAS.md, "A foot that
 /// touches the plate's own edge". Turned to angles no axis lines up with as
 /// well, because the faulty face passed `BRepCheck` at some and not at others.
 #[test]
@@ -157,7 +157,7 @@ fn a_foot_touching_the_plates_edge_builds_valid_wherever_it_touches() {
 /// A port whose flat floor is tangent to a bore under it, its seam at each of the two points where the bore's holes in
 /// the port's wall touch the floor's circle, and clear of them, plus a closed non-periodic B-spline wall. A chamfer or
 /// fillet on the rim and a later cut all build that wall again, and patch 0016 is why it is not torn where the seam
-/// meets such a point: docs/GOTCHAS.md, "A vertex on the seam that no seam edge reaches". The volumes are closed forms
+/// meets such a point: docs/DEV_GOTCHAS.md, "A vertex on the seam that no seam edge reaches". The volumes are closed forms
 /// but for the bore and port's overlap, integrated here.
 #[test]
 fn a_port_wall_pinched_on_its_seam_is_built_again_whole() {
@@ -296,7 +296,7 @@ fn a_port_wall_pinched_on_its_seam_is_built_again_whole() {
 /// treatment goes through, then meshed at the finest and coarsest a reply uses.
 /// The volumes are not the kernel's: closed forms, and where the foot has
 /// passed an edge the section the kernel defines there, integrated here.
-/// The refused rows are the limits docs/GOTCHAS.md states ("A foot that
+/// The refused rows are the limits docs/DEV_GOTCHAS.md states ("A foot that
 /// touches the plate's own edge"); one that starts to build is moved there.
 #[test]
 fn a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented() {

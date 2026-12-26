@@ -321,7 +321,7 @@ pub fn overhang(
         .then(|| support_volume(body.shape, &body_faces, &hits.iter().map(|h| (h.face, h.top)).collect::<Vec<_>>(), up, bed));
 
     // The trials below are cut from a copy: a piece keeps the faces its cut missed, and meshing the piece would
-    // re-mesh them on the body. docs/GOTCHAS.md, "A kept face met a neighbour meshed finer".
+    // re-mesh them on the body. docs/DEV_GOTCHAS.md, "A kept face met a neighbour meshed finer".
     let trial = std::cell::LazyCell::new(|| body.shape.private_copy().unwrap_or_else(|_| body.shape.clone()));
 
     // Cut at a ceiling's plane, what lies in that plane stops facing down: it is the bed of the pieces over the cut.
@@ -614,7 +614,7 @@ struct Solid<'a, 'b> {
     faces: &'a [Face],
 }
 
-// A finished shape is only read here: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+// A finished shape is only read here: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
 unsafe impl Sync for Solid<'_, '_> {}
 
 impl<'a, 'b> Solid<'a, 'b> {

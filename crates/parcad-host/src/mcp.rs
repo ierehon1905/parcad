@@ -276,14 +276,14 @@ pub type Transport = rmcp::transport::streamable_http_server::StreamableHttpServ
 /// The MCP endpoint as a tower service, before a host mounts it: on a socket
 /// by [`service`], or in a browser tab by `page.rs`. `public_host` is the host
 /// and port a hosted server is reached by (`PublicHost::authority`), which rmcp
-/// must be told or it answers every request there with 403 (docs/GOTCHAS.md,
+/// must be told or it answers every request there with 403 (docs/DEV_GOTCHAS.md,
 /// "rmcp's HTTP service answers only a loopback `Host`").
 ///
 /// The sessions are rmcp's and live in memory: a client on a protocol before
 /// 2026-07-28 is given one at `initialize`, which `LocalSessionManager` keeps
 /// with a handler of its own until the client hangs up or the process ends,
 /// and which `record` counts connected agents by; a client on 2026-07-28 gets
-/// none, and each request builds its own handler (docs/GOTCHAS.md). Neither
+/// none, and each request builds its own handler (docs/DEV_GOTCHAS.md). Neither
 /// keeps a document: a script carries its whole part, and the screen is
 /// `session.rs`'s, so two calls cannot disagree about what is on it.
 pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, window: Option<&'static str>) -> Transport {
@@ -292,7 +292,7 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, windo
     // reply is far easier to drive from a shell when something is wrong.
     config.json_response = true;
     // An empty `data:` priming event opens every SSE reply otherwise, and an
-    // MCP Python SDK before 1.25 fails parsing it (docs/GOTCHAS.md). The
+    // MCP Python SDK before 1.25 fails parsing it (docs/DEV_GOTCHAS.md). The
     // handshake reads the first setting, every later call the session's.
     config.sse_retry = None;
     let mut sessions = rmcp::transport::streamable_http_server::session::local::LocalSessionManager::default();
@@ -312,7 +312,7 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, windo
 /// running as silence and drops the session under it, its reply with it, and
 /// its own default is 300 s where `timeout_s` goes to 600: past the longest
 /// call, then, which builds for that long and may judge its checks for as long
-/// again (docs/GOTCHAS.md, "A call over five minutes was answered with nothing").
+/// again (docs/DEV_GOTCHAS.md, "A call over five minutes was answered with nothing").
 fn session_idle_limit(hosted: bool) -> Duration {
     let limits = if hosted { limits::Limits::hosted() } else { limits::Limits::local() };
     let longest_call = 2 * limits.kernel_timeout_max + Duration::from_secs(60);
@@ -1563,7 +1563,7 @@ impl Parcad {
     #[tool(
         name = "measure_wall_thickness",
         annotations(title = "Find the thinnest wall", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Find the thinnest material anywhere in the part, and where it is. Use this before saying a part is ready to print, cast or mill, and any time you cut a pocket, a bore or a shell into something — it is the check that catches a wall you thinned without meaning to. Unlike probe_part it needs no guess about where to look: it reads every edge, searches every pair of faces for thin material between them, and measures from thousands of points over the whole surface, and reports the worst.\n\nThe thickness at a point is the diameter of the largest ball that fits inside the material touching the surface there — the wall thickness a moulder or a print check means. Through a slanted wall it is the distance across the wall, not along any line: a 2 mm slab tilted 30° reads 2.0 here and 2.31 straight down with probe_part. Use this for how thick a wall is, probe_part for how much material a particular line crosses.\n\nReports `thinnest` — the thickness in mm, the point, and `surface_of` and `opposite_surface_of`, the tags of the two faces the material lies between, which is what tells you *which* wall is thin. Pass `threshold_mm` (the process minimum, e.g. 1.2 for a print) and it also reports `below_threshold`, how many samples failed it, plus `thin_spots`: every thin sample grouped into the place it belongs to, with its `kind`, `samples` and `extent_mm`, so a pocket floor thin all over and one thin corner are different entries.\n\nRead `kind` first. `feather` is a sliver: real material that thins to a knife edge where two faces meet at a shallow angle, what a cut leaves when it grazes another feature. Its `thickness_mm` is 0 because the material really does run out to nothing along that edge — it is the thinnest material in the part, not a measuring artefact and not an `edge` reading — with `wedge_deg` the angle and `extent_mm` the stretch that sharp. It will not print or cast cleanly and is almost never intended, so fix it or say why it stays. `wall` is two faces that do not meet — a floor, a wall, a web between holes — and is thin because a dimension made it so. `edge` is a ball wedged into a corner — beside every sharp edge, and on every round, which reads twice its radius — so it comes last and is not a wall. `surface` and `opposite_surface` say what each face is, which names the feature when no tag does.\n\nMeasured on the exact solid with every fillet and chamfer in it: a rounded edge is in the number, not a caveat beside it. What is certain, at any `max_samples`: every feather is found, however short, and every wall thinner than `threshold_mm` between two faces that do not meet is found and measured exactly where it is thinnest. Only a thin place of another shape — across a single curved face, like a thin pin — rests on the samples, which are never more than `sample_spacing_mm` apart; raise `max_samples` to narrow that. A minimum that tapers toward zero at a groove rim or a run-off blend is real material geometry, not a defect: docs/GOTCHAS.md, in `read_docs`, has the two shipped parts it happens on. A surface has no material to be thick and is refused here, naming `.thicken(t)`; in a part that mixes solids and surfaces the surfaces are left out and listed in `surfaces_skipped`."
+        description = "Find the thinnest material anywhere in the part, and where it is. Use this before saying a part is ready to print, cast or mill, and any time you cut a pocket, a bore or a shell into something — it is the check that catches a wall you thinned without meaning to. Unlike probe_part it needs no guess about where to look: it reads every edge, searches every pair of faces for thin material between them, and measures from thousands of points over the whole surface, and reports the worst.\n\nThe thickness at a point is the diameter of the largest ball that fits inside the material touching the surface there — the wall thickness a moulder or a print check means. Through a slanted wall it is the distance across the wall, not along any line: a 2 mm slab tilted 30° reads 2.0 here and 2.31 straight down with probe_part. Use this for how thick a wall is, probe_part for how much material a particular line crosses.\n\nReports `thinnest` — the thickness in mm, the point, and `surface_of` and `opposite_surface_of`, the tags of the two faces the material lies between, which is what tells you *which* wall is thin. Pass `threshold_mm` (the process minimum, e.g. 1.2 for a print) and it also reports `below_threshold`, how many samples failed it, plus `thin_spots`: every thin sample grouped into the place it belongs to, with its `kind`, `samples` and `extent_mm`, so a pocket floor thin all over and one thin corner are different entries.\n\nRead `kind` first. `feather` is a sliver: real material that thins to a knife edge where two faces meet at a shallow angle, what a cut leaves when it grazes another feature. Its `thickness_mm` is 0 because the material really does run out to nothing along that edge — it is the thinnest material in the part, not a measuring artefact and not an `edge` reading — with `wedge_deg` the angle and `extent_mm` the stretch that sharp. It will not print or cast cleanly and is almost never intended, so fix it or say why it stays. `wall` is two faces that do not meet — a floor, a wall, a web between holes — and is thin because a dimension made it so. `edge` is a ball wedged into a corner — beside every sharp edge, and on every round, which reads twice its radius — so it comes last and is not a wall. `surface` and `opposite_surface` say what each face is, which names the feature when no tag does.\n\nMeasured on the exact solid with every fillet and chamfer in it: a rounded edge is in the number, not a caveat beside it. What is certain, at any `max_samples`: every feather is found, however short, and every wall thinner than `threshold_mm` between two faces that do not meet is found and measured exactly where it is thinnest. Only a thin place of another shape — across a single curved face, like a thin pin — rests on the samples, which are never more than `sample_spacing_mm` apart; raise `max_samples` to narrow that. A minimum that tapers toward zero at a groove rim or a run-off blend is real material geometry, not a defect. A surface has no material to be thick and is refused here, naming `.thicken(t)`; in a part that mixes solids and surfaces the surfaces are left out and listed in `surfaces_skipped`."
     )]
     async fn measure_wall_thickness(
         &self,
@@ -1820,7 +1820,7 @@ impl Parcad {
             .map_err(|e| invalid(format!("encoding the probe reply: {e}")))?;
 
         // Not `Json<serde_json::Value>`: a Value has no schema, and one
-        // typeless output schema hides every tool. See docs/GOTCHAS.md.
+        // typeless output schema hides every tool. See docs/DEV_GOTCHAS.md.
         let mut result =
             rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
                 value.to_string(),
@@ -3457,7 +3457,7 @@ where
 /// Pass them through whole, with what a program can read out of them as `data`.
 /// A tool that refuses answers with a result marked `isError`: claude.ai shows
 /// a model a JSON-RPC error only as "the tool failed (unavailable)", so the
-/// refusal naming the fix never reached it (docs/GOTCHAS.md). The refusal's
+/// refusal naming the fix never reached it (docs/DEV_GOTCHAS.md). The refusal's
 /// `kind`, `line`, `node` and `stage` ride in `_meta`, since a client checks
 /// `structuredContent` against the tool's output schema.
 pub(crate) fn refused_in_the_result(error: ErrorData) -> Result<rmcp::model::CallToolResponse, ErrorData> {
@@ -3472,7 +3472,7 @@ pub(crate) fn refused_in_the_result(error: ErrorData) -> Result<rmcp::model::Cal
 /// whether to call again or tell the user, and under `_meta["parcad/limit"]`
 /// what a program reads — `{ type, retry_after_seconds, limit }`. Not in
 /// `structuredContent`, which a client checks against the tool's output
-/// schema even on an error (docs/GOTCHAS.md).
+/// schema even on an error (docs/DEV_GOTCHAS.md).
 fn limited_in_the_result(limited: &limits::Limited) -> rmcp::model::CallToolResponse {
     let mut result = rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(limited.sentence.clone())]);
     result.meta = Some(rmcp::model::MetaObject(meta(serde_json::json!({ "parcad/limit": limited.block() }))));
@@ -3809,7 +3809,7 @@ mod tests {
 
     /// A client validates the whole descriptor, so one typeless schema — input
     /// or output — hides every tool. Absent is fine; typeless is not. The
-    /// failure this regresses is in docs/GOTCHAS.md.
+    /// failure this regresses is in docs/DEV_GOTCHAS.md.
     #[test]
     fn the_instructions_fit_the_client_window() {
         // Claude Code truncates server instructions at 2048 characters and

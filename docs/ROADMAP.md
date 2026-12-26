@@ -187,7 +187,7 @@ app, Codex CLI and IDE extension share one MCP config, but the desktop app
 [cannot reliably reach a local Streamable HTTP MCP server on
 macOS](https://github.com/openai/codex/issues/13920) — handshake and decode
 failures, which no front-end work touches. A stdio-to-HTTP shim, or documenting
-`npx mcp-remote` beside the `claude mcp add` line in [GOTCHAS.md](GOTCHAS.md),
+`npx mcp-remote` beside the `claude mcp add` line in [DEV_GOTCHAS.md](DEV_GOTCHAS.md),
 converts one whole client from unreachable to working. Hours rather than weeks.
 
 If there is a browser deliverable worth building later, it is a URL that opens
