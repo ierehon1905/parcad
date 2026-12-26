@@ -1,0 +1,13 @@
+{
+  "name": "refuse-extrude-holes-draft",
+  "script": "eval/scripts/refuse-extrude-holes-draft.js",
+  "why": "Combining draft != 0 with holes in extrude({ outer, holes }, h, { draft }) must be refused clearly rather than producing fragile geometry.",
+  "brep": {
+    "refuses": {
+      "kind": "error",
+      "message_contains": [
+        "does not support draft"
+      ]
+    }
+  }
+}

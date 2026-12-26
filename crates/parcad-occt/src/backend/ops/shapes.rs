@@ -187,23 +187,65 @@ pub(in crate::backend) fn lower_torus(node: &parcad_core::graph::Node, id: NodeI
     })
 }
 
-pub(in crate::backend) fn lower_extrude(node: &parcad_core::graph::Node, id: NodeId, label: &str, offset: DVec3, profile: &[parcad_core::section::SectionEntry], height: &f64, draft: &f64) -> Result<BuiltShape> {
+#[allow(clippy::too_many_arguments)]
+pub(in crate::backend) fn lower_extrude(
+    node: &parcad_core::graph::Node,
+    id: NodeId,
+    label: &str,
+    offset: DVec3,
+    profile: &[parcad_core::section::SectionEntry],
+    holes: &[Vec<parcad_core::section::SectionEntry>],
+    height: &f64,
+    draft: &f64,
+) -> Result<BuiltShape> {
     Ok({
     breadcrumb(&format!(
-        "extrude node {id} ({label}) of a {}-entry outline, {height} mm thick, {draft}° draft",
-        profile.len()
+        "extrude node {id} ({label}) of a {}-entry outline with {} hole(s), {height} mm thick, {draft}° draft",
+        profile.len(),
+        holes.len()
     ));
     if !height.is_finite() || *height <= 0.0 {
         bail!("node {id} ({label}) extrudes by {height}, which is not a thickness");
     }
     // The graph owns the rules, including how much draft this outline
     // can carry, so the refusal is decided before the kernel builds.
-    let (section, _, top) = Op::draft_inset(profile, *height, *draft)
-        .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+    let (section, _, top, hole_sections) =
+        parcad_core::extrude_holes::validate_extrude_holes(profile, holes, *height, *draft)
+            .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
 
     // The outline is drawn at z = -height/2 and swept up, which centres
     // the solid on the origin like every other primitive.
     let base = -height / 2.0;
+    if !hole_sections.is_empty() {
+        let (outer_wire, outer_fitted) =
+            section_wire_fitted(&section, |[x, y]| DVec3::new(x, y, base), "extrude profile")
+                .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+        checked_face(&section, &outer_wire, &outer_fitted, "extrude profile")
+            .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+        let mut hole_wires = Vec::with_capacity(hole_sections.len());
+        for (index, hole_section) in hole_sections.iter().enumerate() {
+            let what = format!("extrude hole {}", index + 1);
+            let (wire, fitted) =
+                section_wire_fitted(hole_section, |[x, y]| DVec3::new(x, y, base), &what)
+                    .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+            checked_face(hole_section, &wire, &fitted, &what)
+                .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+            hole_wires.push(wire);
+        }
+        let hole_refs: Vec<&Wire> = hole_wires.iter().collect();
+        let holed_face = Face::from_wire_with_holes(&outer_wire, &hole_refs, base)
+            .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+        if let Err(report) = Shape::from(holed_face.clone()).check_validity(true) {
+            bail!(
+                "node {id} ({label}): the planar region with holes failed validity check: {}",
+                report.lines().take(3).collect::<Vec<_>>().join("; ")
+            );
+        }
+        let solid = holed_face.extrude(DVec3::Z * *height);
+        let placed = facing_outward(Shape::from(solid), &|| format!("node {id} ({label})'s extrusion"))?;
+        let placed = if offset == DVec3::ZERO { placed } else { placed.translated(offset) };
+        return Ok(BuiltShape::primitive(placed, node.tag.as_deref()));
+    }
     let solid = match top {
         None if section.is_polygon() => {
             let (wire, fitted) = section_wire_fitted(&section, |[x, y]| DVec3::new(x, y, base), "extrude profile")

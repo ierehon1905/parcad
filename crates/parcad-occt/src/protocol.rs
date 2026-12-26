@@ -9,7 +9,12 @@ use parcad_core::measure::MassProperties;
 use parcad_core::mechanism::Linkage;
 use serde::{Deserialize, Serialize};
 
+mod breadcrumbs;
+mod mesh_for;
 mod thickness;
+
+pub use breadcrumbs::{breadcrumb, on_thread, thread_waits, BREADCRUMB, DRAWN, REPLY, RESIDENT, THREAD_BREADCRUMB};
+pub use mesh_for::MeshFor;
 pub use thickness::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -67,11 +72,25 @@ pub struct Request {
     /// them again. The reply says so in [`Success::drawing`].
     #[serde(default, skip_serializing_if = "is_false")]
     pub drawing: bool,
+    /// Leave `positions`, `normals`, `indices`, `face_runs` and `edges` empty
+    /// in the reply: the host already holds the mesh from an earlier drawing
+    /// build and only wants the finished measurements.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub omit_mesh: bool,
     /// If present, build the part and measure its body pairs instead of
     /// replying with its mesh, for as long as this allows: the second half of
     /// an evaluate that held its pairs back ([`Pairs::Held`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_pairs: Option<FitPairs>,
+    /// Build every body on one thread, in the script's order: what the host
+    /// asks after a build side by side died, so the crash names its operation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_at_a_time: bool,
+    /// Where to write each body as soon as it is drawn, for a window to show
+    /// before the part is whole: this path and the body's number, said on
+    /// stderr behind [`DRAWN`]. Only bodies built side by side are written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_to: Option<PathBuf>,
 }
 
 /// The finest deflection asked of the mesher, in mm: a shown mesh's.
@@ -80,50 +99,6 @@ pub const SHOWN_DEFLECTION_MM: f64 = 0.01;
 /// The coarsest an overview mesh gets, in mm. Past it the volume backstop's
 /// allowance, `2 · area · deflection`, is a fifth of a thin wall's volume.
 pub const MEASURING_DEFLECTION_MAX_MM: f64 = 0.05;
-
-/// What a reply's mesh is for, which sets how fine it is made.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MeshFor {
-    /// Drawn in a window, where it is zoomed into, or written to STL or 3MF:
-    /// at the request's `deflection`.
-    #[default]
-    Showing,
-    /// Seen whole at a known size, or only measured: a reply's numbers and
-    /// views, the chat viewer, a STEP export's figures. [`MeshFor::deflection`]
-    /// for a body with a free-form face, the shown deflection for one of
-    /// planes, cylinders, cones, spheres and tori. docs/GOTCHAS.md, "A part
-    /// seen whole is meshed to its size".
-    Overview,
-    /// Drawn in place of an overview too heavy for a chat's reply: every body
-    /// meshed afresh to [`GLANCE_OF_DIAGONAL`] of its size, so a build's own
-    /// finer mesh is not what comes back. Never kept, and never measured from.
-    Glance,
-}
-
-/// The deflection a [`MeshFor::Glance`] mesh is asked for, of the body's diagonal: about a pixel in a pane.
-const GLANCE_OF_DIAGONAL: f64 = 0.001;
-/// The coarsest one is asked for, in mm.
-const GLANCE_MAX_MM: f64 = 0.5;
-
-impl MeshFor {
-    pub fn is_showing(&self) -> bool {
-        *self == MeshFor::Showing
-    }
-
-    /// The deflection a free-form body of this diagonal is meshed at, in
-    /// mm, no finer than `shown`. An overview mesh is a five-thousandth of
-    /// the diagonal, to the micron below, up to [`MEASURING_DEFLECTION_MAX_MM`].
-    pub fn deflection(self, shown: f64, diagonal_mm: Option<f64>) -> f64 {
-        match (self, diagonal_mm) {
-            (MeshFor::Overview, Some(diagonal)) if diagonal.is_finite() => {
-                ((diagonal / 5.0).floor() / 1000.0).clamp(shown, MEASURING_DEFLECTION_MAX_MM.max(shown))
-            }
-            (MeshFor::Glance, Some(diagonal)) if diagonal.is_finite() => (diagonal * GLANCE_OF_DIAGONAL).clamp(shown, GLANCE_MAX_MM.max(shown)),
-            _ => shown,
-        }
-    }
-}
 
 /// Why `deflection` is not one a worker meshes at, if it is not.
 pub fn deflection_refused(deflection: f64) -> Option<String> {
@@ -294,9 +269,10 @@ pub struct Perceive {
     pub motions: Vec<MotionSpec>,
     /// Move every body of a mechanism along its drive at once and measure
     /// what its `moves` and `pushes` checks read, pair by pair over the
-    /// whole drive.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mechanism: Option<MechanismSpec>,
+    /// whole drive: one entry per named movement, the rest of the part as
+    /// drawn in each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mechanism: Vec<MechanismSpec>,
     /// How long the motions' pairs may take; absent, until every one is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motions_within: Option<MotionsWithin>,
@@ -1429,6 +1405,92 @@ pub struct Success {
     pub stl_path: Option<PathBuf>,
 }
 
+impl Success {
+    /// Clone all metadata fields of this reply while leaving the dense mesh
+    /// arrays (`positions`, `normals`, `indices`) empty, so callers that pack
+    /// those arrays out-of-band avoid copying megabytes of floats.
+    pub fn without_mesh_arrays(&self) -> Self {
+        let Self {
+            positions: _,
+            normals: _,
+            indices: _,
+            face_runs,
+            faces,
+            deflection_mm,
+            deviation_mm,
+            loft_wall_mm,
+            facet_sag_mm,
+            thickened_mm,
+            offset_mm,
+            patch_gap_mm,
+            curvature_jump_per_mm,
+            kind,
+            surfaces,
+            edges,
+            topology,
+            bodies,
+            between,
+            pairs_left,
+            drawing,
+            tag_extents,
+            unlocated_tags,
+            collisions,
+            overhang,
+            treatment_edges,
+            uneven_finish,
+            unmirrored,
+            joints,
+            dropped_in,
+            anchors,
+            anchors_unmeasured,
+            edge_finish,
+            mass,
+            timings,
+            step_path,
+            stl_path,
+        } = self;
+        Self {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            indices: Vec::new(),
+            face_runs: face_runs.clone(),
+            faces: faces.clone(),
+            deflection_mm: *deflection_mm,
+            deviation_mm: *deviation_mm,
+            loft_wall_mm: *loft_wall_mm,
+            facet_sag_mm: *facet_sag_mm,
+            thickened_mm: *thickened_mm,
+            offset_mm: *offset_mm,
+            patch_gap_mm: *patch_gap_mm,
+            curvature_jump_per_mm: *curvature_jump_per_mm,
+            kind: *kind,
+            surfaces: surfaces.clone(),
+            edges: edges.clone(),
+            topology: topology.clone(),
+            bodies: bodies.clone(),
+            between: between.clone(),
+            pairs_left: *pairs_left,
+            drawing: *drawing,
+            tag_extents: tag_extents.clone(),
+            unlocated_tags: unlocated_tags.clone(),
+            collisions: collisions.clone(),
+            overhang: overhang.clone(),
+            treatment_edges: treatment_edges.clone(),
+            uneven_finish: uneven_finish.clone(),
+            unmirrored: unmirrored.clone(),
+            joints: joints.clone(),
+            dropped_in: dropped_in.clone(),
+            anchors: anchors.clone(),
+            anchors_unmeasured: *anchors_unmeasured,
+            edge_finish: edge_finish.clone(),
+            mass: *mass,
+            timings: timings.clone(),
+            step_path: step_path.clone(),
+            stl_path: stl_path.clone(),
+        }
+    }
+}
+
 /// One named body's share of a [`Success`]: its own face and edge counts,
 /// and where its triangles sit in the shared buffers. The mesh is built body
 /// by body and concatenated, so a body's triangles are one contiguous run and
@@ -2089,28 +2151,6 @@ impl BuildId {
         }
         None
     }
-}
-
-/// What a serving worker prints to stderr, followed by the reply path, once
-/// the reply is on disk. The host reads stderr anyway, for breadcrumbs, and
-/// stdout is OCCT's.
-pub const REPLY: &str = "@reply ";
-
-/// What a serving worker prints to stderr before each `@reply`, followed by
-/// the kilobytes it still holds now the request is answered (`resident`), so
-/// the host can decide whether to keep it without a syscall of its own.
-pub const RESIDENT: &str = "@resident ";
-
-/// Marker the worker prints to stderr before each risky step.
-///
-/// When OCCT takes the process down there is no error value to return, so the
-/// last breadcrumb is the only evidence of what it was doing. Turning "the
-/// kernel died" into "the kernel died filleting node 3 at radius 6" is the
-/// difference between an agent that can recover and one that is stuck.
-pub const BREADCRUMB: &str = "@stage ";
-
-pub fn breadcrumb(stage: &str) {
-    eprintln!("{BREADCRUMB}{stage}");
 }
 
 #[cfg(test)]

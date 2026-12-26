@@ -416,7 +416,7 @@ impl Processor {
 
     /// Its renderer, ready to be told what to do.
     pub fn command(self) -> Result<Command, PhotoError> {
-        let mut command = Command::new(self.renderer()?);
+        let mut command = parcad_child::unseen(self.renderer()?);
         if self == Processor::Cpu && Self::ONE_RENDERER {
             command.env(SOFTWARE_CARD, "1");
         }

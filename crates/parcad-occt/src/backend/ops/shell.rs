@@ -184,6 +184,7 @@ fn lower_shell_closed(
         collisions: solid.collisions,
         frame: solid.frame,
         anchors: solid.anchors,
+        group: None,
     }
     .named(node.tag.as_deref()))
 }
@@ -520,6 +521,7 @@ fn lower_shell_open(
         collisions: solid.collisions,
         frame: solid.frame,
         anchors: solid.anchors,
+        group: None,
     }
     .named(node.tag.as_deref()))
 }

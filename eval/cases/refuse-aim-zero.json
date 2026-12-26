@@ -1,0 +1,14 @@
+{
+  "name": "refuse-aim-zero",
+  "script": "eval/scripts/refuse-aim-zero.js",
+  "why": "Symbolic Frame.toward must refuse clearly when the target coincides with the frame's origin (zero distance).",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "toward()",
+        "coincides"
+      ]
+    }
+  }
+}

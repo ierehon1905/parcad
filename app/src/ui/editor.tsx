@@ -23,7 +23,7 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { useSignalEffect } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 
-import { insertFlashField, treatmentHoverField } from "../editor-marks";
+import { byHand, insertFlashField, treatmentHoverField } from "../editor-marks";
 import { hiddenBodiesField, setHiddenBodies } from "../hidden-marks";
 import * as engine from "../engine";
 import { madeByMarks } from "../made-by-marks";
@@ -39,6 +39,7 @@ import * as S from "../state";
 import { onTreatmentChain, treatmentAtCursor } from "../source-link";
 import { treatmentHover, type TreatmentHoverSource } from "../treatment-hover";
 import type { TreatmentNode } from "../treatment-info";
+import { count } from "../usage";
 
 /**
  * Run when the window has nothing better to do, wherever it is running.
@@ -95,7 +96,7 @@ export function Editor() {
   useSignalEffect(() => {
     const names = [...S.hiddenBodies.value];
     S.editorRef.current?.dispatch({
-      effects: setHiddenBodies.of({ names, show: (name) => engine.setBodyHidden(name, false) }),
+      effects: setHiddenBodies.of({ names, show: (name) => engine.setBodiesHidden([name], false) }),
     });
   });
 
@@ -175,6 +176,7 @@ export function Editor() {
           engine.forgetTreatmentPreview();
           madeBy.edited();
           engine.schedule();
+          if (v.transactions.some((made) => made.isUserEvent("input") || made.isUserEvent("delete") || made.annotation(byHand))) count("edited");
         }
         if (v.selectionSet) void engine.previewTreatmentAtCursor();
       }),

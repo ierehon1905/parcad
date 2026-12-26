@@ -139,3 +139,8 @@ dropping it.
   on the same cylinder with its seam turned away. A fillet's cylinder starts on
   its seam, so the curve's first point was read on either side of it by a
   rounding error. Header inside the patch; not yet offered upstream.
+- `0020-keep-build-state-per-thread.patch` — the file-level state that
+  `TopOpeBRepBuild`, `FEmTool`, `BRepLib::Plane()` and `BOPAlgo`'s message texts
+  still shared between threads is each thread's own, or made once. Two fillets
+  on two threads at once read each other's. Header inside the patch, with how
+  the variables were found; not yet offered upstream.

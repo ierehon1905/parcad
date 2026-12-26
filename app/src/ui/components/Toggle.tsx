@@ -7,23 +7,27 @@
 
 import type { JSX } from "preact";
 
-type Size = "group" | "segment";
+type Size = "group" | "segment" | "alone";
 
 const SHAPE: Record<Size, string> = {
   group: "flex items-center gap-1.5 px-2 py-1 rounded-md border cursor-pointer",
   /** At least 28 px across and 24 high: X, Y and Z are one letter each, and a target that size is hard to hit. */
   segment: "flex items-center justify-center gap-1 min-w-7 min-h-6 px-1.5 rounded cursor-pointer",
+  /** One icon on its own: stretched to what it stands beside, and a finger's size on a phone. */
+  alone: "flex items-center justify-center shrink-0 w-7 min-h-7 rounded-md cursor-pointer max-md:w-10 max-md:min-h-10",
 };
 
 const OFF: Record<Size, string> = {
   /** Full ink: dimmed is how a disabled button reads, and these are live. */
   group: "text-ink border-transparent hover:border-line",
   segment: "text-ink-dim hover:text-ink",
+  alone: "text-ink-dim hover:text-ink",
 };
 
 const ON: Record<Size, string> = {
   group: "text-accent bg-accent-deep/45 border-accent-edge",
   segment: "text-accent bg-accent-deep/70",
+  alone: "text-accent bg-accent-deep/70",
 };
 
 export interface ToggleProps extends Omit<JSX.IntrinsicElements["button"], "class"> {

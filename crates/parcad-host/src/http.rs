@@ -69,14 +69,6 @@ pub fn loopback(port: u16) -> SocketAddr {
 }
 
 #[derive(Deserialize)]
-struct EvaluateRequest {
-    graph: serde_json::Value,
-    /// Reply once the part is meshed, leaving the rest to `/api/measure`.
-    #[serde(default)]
-    measure_later: bool,
-}
-
-#[derive(Deserialize)]
 struct InspectRequest {
     graph: serde_json::Value,
     node: usize,
@@ -281,6 +273,7 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/session/events", get(session_events))
         .route("/api/session/shown", post(session_shown))
         .route("/api/evaluate", post(evaluate))
+        .route("/api/arriving/{name}/{seen}", get(arriving))
         .route("/api/measure", post(measure))
         .route("/api/measure-aside", post(measure_aside))
         .route("/api/beside-each-other", post(beside_each_other))
@@ -322,13 +315,14 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
 /// 429 with `Retry-After` when waiting would let it in, 413 for a body or a
 /// script too large, 507 for a full account. A geometry route is a build; a
 /// signed link's download is a file read, which a chat client showing
-/// pictures makes many of, and is not counted. Only a build asked again is a
+/// pictures makes many of, and is not counted; nor is a body arriving early,
+/// part of the answer to an evaluation already admitted. Only a build asked again is a
 /// loop: the rest is what a window reads and reports, on a timer and from
 /// every window of the account alike.
 async fn admitted(request: Request, next: Next) -> Response {
     let tenant = tenant::current();
     let route = request.uri().path().to_string();
-    if tenant.mode != tenant::Mode::Hosted || route.starts_with("/api/exports/") {
+    if tenant.mode != tenant::Mode::Hosted || ["/api/exports/", "/api/arriving/"].iter().any(|free| route.starts_with(free)) {
         return next.run(request).await;
     }
     let builds = ["/api/evaluate", "/api/measure", "/api/beside-each-other", "/api/built/", "/api/inspect-edge-target", "/api/export/", "/api/photo"]
@@ -578,6 +572,9 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
     Sse::new(events).keep_alive(KeepAlive::default())
 }
 
+mod evaluated;
+use evaluated::{arriving, build_project, evaluate, EvaluateRequest};
+
 /// Geometry work is blocking and slow — the OCCT path is a whole subprocess.
 ///
 /// Running it on the async runtime's threads would let one fillet stall every
@@ -596,19 +593,6 @@ where
     }
 }
 
-async fn evaluate(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
-    let doc = service::parse_graph(request.graph).map_err(Failed)?;
-    let evaluated = blocking(move || {
-        if request.measure_later {
-            service::evaluate_first(&doc, None)
-        } else {
-            service::evaluate(&doc, None)
-        }
-    })
-    .await?;
-    Ok(Json(evaluated).into_response())
-}
-
 async fn measure(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let measured = blocking(move || service::measure_next(&doc)).await?;
@@ -624,11 +608,6 @@ async fn measure_aside(Json(request): Json<EvaluateRequest>) -> Result<Response,
 async fn beside_each_other(Json(variants): Json<Vec<crate::variants::InWindow>>) -> Result<Response, Failed> {
     let found = blocking(move || crate::variants::beside_each_other(variants)).await?;
     Ok(Json(found).into_response())
-}
-
-async fn build_project(Path(name): Path<String>) -> Result<Response, Failed> {
-    let evaluated = blocking(move || routes::build_project(&name)).await?;
-    Ok(Json(evaluated).into_response())
 }
 
 async fn read_font(Path(name): Path<String>, Json(request): Json<routes::FontRequest>) -> Result<Response, Failed> {
@@ -1559,6 +1538,7 @@ mod tests {
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
         assert_eq!(day.calls["/api"], 38, "{day:?}");
+        assert_eq!((day.calls_by_route["GET /api/projects"], day.calls_by_route["GET /api/built/{*name}"]), (12, 11), "{day:?}");
         assert_eq!(day.limited["same_call"], 1, "{day:?}");
         assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["same_call"], 1, "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();

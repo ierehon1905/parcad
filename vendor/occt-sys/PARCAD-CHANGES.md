@@ -369,6 +369,16 @@ turned away where it came out a whole turn wrong (`ChFi3d_ComputeCurves`). 33 of
 `eval/cases/fillet-wherever-it-stands.json`; docs/GOTCHAS.md, "A fillet built or
 refused by where the solid stood", the mechanism. Not yet offered upstream.
 
+`patches/0020-keep-build-state-per-thread.patch`: parcad's worker builds a
+part's bodies on several threads, and about twenty file-level variables that
+8.0 had left shared could be read by one build while another wrote them: the
+maps and flags `TopOpeBRepBuild` keeps while a fillet is put together, three
+tables in `FEmTool`, `BRepLib::Plane()` and the message texts of `BOPAlgo`. Each
+is now the thread's own, or made once before any thread can ask. One thread
+computes what it did. Held by `serve::ahead`'s tests and by
+`crates/parcad-occt/examples/side_by_side.rs`; docs/ARCHITECTURE.md, "Built side
+by side". Not yet offered upstream.
+
 `patches/0004-concat-closed-chain-appends.patch`: `Geom2dConvert::ConcatC1`
 joins each piece of a chain with `CompCurveToBSplineCurve::Add`, whose `After`
 argument defaults to `false`; on a chain that closes, the last piece meets both

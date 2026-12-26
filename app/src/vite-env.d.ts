@@ -9,4 +9,6 @@ interface ImportMetaEnv {
   readonly VITE_PARCAD_PAGE?: string;
   /** The hosted ParCAD that ParCAD web signs in to, e.g. `https://mcp.parcad.dev`; unset, the site offers no sign-in. */
   readonly VITE_PARCAD_ACCOUNT?: string;
+  /** Where parcad.dev's pages post their anonymous daily totals, `/counted`; unset, nothing is counted. */
+  readonly VITE_PARCAD_COUNTS?: string;
 }

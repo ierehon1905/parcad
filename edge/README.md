@@ -157,6 +157,30 @@ Each of these steps belongs to the operator:
    `--edge-key FILE --edge-origin https://origin.parcad.dev`.
 6. **Deploy.** `bun x wrangler deploy --env production`.
 
+## What the pages count
+
+The landing page and ParCAD web post what is done on them to
+`parcad.dev/counted`, which this Worker answers (`src/page-counts.ts`): a day, a
+page and a name from the closed list in `src/counted.ts`, with how many. Each
+name counts at most once per page load, so a number reads against `opened`.
+Nothing is kept in the browser and nothing says who. The pages' half is
+`client/counter.ts`, in a build that sets `VITE_PARCAD_COUNTS`; the desktop app
+and anybody else's build set none and carry no counter.
+
+```bash
+bun tools/page-counts.ts --days 30
+```
+
+These are page loads, never people, and anyone can post a report by hand, so read
+them as shares and trends. To add a name, put it in `src/counted.ts` with the
+question it answers in mind, and check it is within what `/privacy` says.
+
+The totals are in the D1 database `parcad-counts`, kept in the EU. A deployment of
+your own makes one with `bun x wrangler d1 create parcad-counts --jurisdiction eu`,
+puts its id in `wrangler.toml`, and makes the table with `bun x wrangler d1
+migrations apply COUNTS --env production --remote`. Deploy the edge before the
+site. Without the binding a report is answered and dropped.
+
 ## A notice to account holders
 
 `/privacy` promises an email before a material change to how account data is

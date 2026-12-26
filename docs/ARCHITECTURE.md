@@ -134,15 +134,44 @@ Region maps, `tag_extents`, `probe_part` and `measure_wall_thickness` run
 body by body: a crossing, a point and a thin spot each name the `body` they
 are in.
 
+**A group is a name over bodies, and nothing built reads it.** An object
+inside the returned one, `return { base, display: { ring, glass } }`, groups
+the bodies in it, to any depth. Each body keeps its own name, unique over the
+part, and carries the groups it is in as `NamedBody::group` (the `body-groups`
+feature), so a part grouped or not is the same solids, the same files and the
+same print. What it changes is what a reader handles at once: one row to fold,
+hide or light in the window's tree and the chat viewer (`app/src/body-tree.ts`),
+one name for a tool's `bodies`, and one name in a check. A name is a body's or
+one group's and never both, so a check that says it means one thing. `clear`,
+`clearOf`, `moves` and `sameInEvery` read every body of a group: one check, which
+fails once, at its worst pair (`Check::pairs`, `judge_pairs`). A contact, an
+overlap and a motion are between two bodies, and refuse a group by listing what
+is in it. A group has no frame and moves nothing.
+
+**A composable `group({ ... })` moves several unfused bodies as one unit.**
+When a sub-assembly must be rotated, placed onto a tilted frame by its combined
+bounds (`.in(frame, "bottom")`), or mated by a shared anchor (`.mate()`),
+`group({ pcb, usb })` emits `Op::Group` and `Op::GroupMember` (the
+`composable-groups` feature). Rigid transforms (`translate`, `rotate`, `mirror`,
+`scale`, `place`) and `define_anchor` apply to every member in lockstep while
+keeping their solids unfused, with distinct materials, marks (`.bought()`,
+`.made()`, `.printedUp()`, `.reference()`), lineage, and checks intact.
+Single-solid ops (`.fillet()`, `.chamfer()`, `.shell()`, booleans) refuse a
+group by naming its members and pointing to `.body("name")`. When returned
+under a key (`return { tray, board }`), `build()` expands its members via
+`Op::GroupMember` under `NamedBody::group: ["board"]`, so it automatically
+acts as a return-tree group in the UI and checks too.
+
 **A part carries its own checks, and the verdict is read first.** A script
-may return `checks: [...]` beside its bodies — `{ clear: ["top", "stacks"],
+may return `checks: [...]` beside its bodies, `return { bodies: { base, lid },
+checks }` — `{ clear: ["top", "stacks"],
 atLeast: 0.2, why }`, `{ interferes }`, `{ touching }`, `{ wall: { min },
 ignore, on }`, `{ size: { max } }`, `{ standsOn: { atLeast } }`, `{ bodies }`,
 `{ watertight }` — and `build()` stamps the list on the graph as a top-level
 key beside `requires` (`Doc::checks`, gated by `envelope.rs` and the
 `part-checks` feature id, validated against the part's body and tag names in
 `Doc::topo_order`). `Doc::brief` rides beside it the same way — what the part
-is *for*, from `brief({ envelope, budgetCm3, ... })` at the top of the script
+is *for*, from `brief: { envelope, budgetCm3, ... }` beside the bodies
 — and is judged on every build by `parcad_evaluation::brief`, whose verdict
 is in every solid reply whether a script declares one or not. A brief is
 never a door: a part is over its envelope for most of the time it is being
@@ -648,6 +677,20 @@ which may widen tolerances on its arguments in place. The check is folded from
 its units in the order it names them, and the first that hits or cannot be
 held decides it; a unit after that one is stopped at its next measurement.
 
+Two shortcuts keep a sweep off the kernel where the kernel has nothing to add.
+**A face the turn carries onto itself** (`motion/round.rs`: a surface of
+revolution about the axis, bounded only by circles about it) is measured once
+for the whole turn, on either side of the pair; before, a ring round a round
+holder was posed until its budget ran out, since a gap that never changes leaves
+every step's bound the same distance short. **The meshes choose what is
+measured** (`motion/nearby.rs`): a mesh lies within `STRAY_MM` of its face, so a
+step the meshes hold is not posed, and one they do not is posed against only the
+pieces that could be nearest. A kernel distance past what the meshes allow is
+measured again against every piece. Neither changes a number: every distance
+reported is still the kernel's. In 340 000 steps of the corpus's motion checks and
+a 66-body desk controller's 77 pairs, each measured both ways, no reading differed
+by 1e-7 mm.
+
 A request of motion units has a soft deadline and a hard one
 (`MotionsWithin`): units not in by the soft one are left for the next request,
 except the first one not yet in, which goes on to the hard one, nine tenths of
@@ -667,10 +710,110 @@ mesh of the sweep's own moved two corpus readings in their last digits, within
 the 0.005 mm (`LOCATE_MM`) a sweep locates a pose to, and made the window, a tool call
 and the corpus agree on them, which a body's earlier mesh had kept apart.
 
+Workers and the host's own few builds in memory end with the process, so a build
+is also **kept on disk** (`crates/parcad-host/src/disk_cache.rs`): the mesh, what
+was measured of it, and the verdicts reached, up to 512 MB or 128 parts, the
+oldest dropped first. A part opened again after a restart is drawn from there
+without the kernel. An entry is found by the graph, the fineness of its mesh, and
+the two programs that made it — a digest of every source the host judges with
+(`build.rs`), and of the worker binary itself, so a rebuilt OpenCASCADE, or a
+print check worded anew, is never answered from before. Nothing of a hosted
+account is kept there, because its folder expires and is deleted whole. No worker
+holds a part read back, so the window has one build it in the background
+(`service/warm.rs`) for the first edit to find. `PARCAD_BUILD_CACHE_DIR` moves the
+folder, and set empty turns it off.
+
 The process floor — spawn, request, reply file — was never the cost: 11 ms
 warm on the smallest part. The tag extents and face report added to every
 reply are, at 14 ms on the bracket and 123 ms on the plate stand, and both
 are computed once per body rather than once per tag.
+
+### Movements
+
+A part moves on one drive (`mechanism: { lever, slider }`) or in several named
+ways (`mechanism: { "left key": { key0, keel0, puck0 }, ring: {...} }`), and
+the graph says which: `Doc::mechanism` or `Doc::movements`, read together
+through `Doc::linkages`. The name is data in a list rather than a second level
+inside `mechanism` so that a host from before it refuses the graph by its
+`named-movements` stamp and an older viewer, handed a snapshot, finds no
+`mechanism` and draws no slider.
+
+**A movement is measured with everything outside it as drawn.** A `moves` check
+is read over each movement that moves one of its bodies, a report each with the
+movement's name, and fails once, at the worst. That is what a slider shows, and
+the product of every drive with every other is not a sweep that finishes. It is
+also why no body is in two movements (its pose would be the sum of two drives
+and neither sweep's) and why a `pushes` pair split across two is refused: one
+body pushes another on one drive. The kernel is asked per movement, and
+`Linkage::name` never reaches it, so an edit to one key sweeps nothing of the
+others and a new name sweeps nothing at all.
+
+**One set of rules says how they play**, in the window and in a chat:
+`Movements` in `app/src/movements.ts` (what a rebuild keeps, what stopping
+does) under `ui/movement-rows.tsx`, a row beneath the part and never over it.
+Up to two movements get a row each; more share one row and a switch, because
+twelve sliders under a chat's part left it half the height. In the window
+`app/src/standing.ts` poses the bodies, there since the Print view stands the
+same bodies on the bed.
+
+### Built side by side
+
+A part's bodies are built on threads of their own, and so are the heavy shapes
+one body joins (`backend/ahead.rs`, on the threads of `threads.rs`). Nothing the
+request's answer is made from moved: the threads only fill the build cache, and
+the code that answers on one thread then runs as it always did and finds
+everything built.
+
+- **What may share a thread.** OpenCASCADE is safe on two threads only while no
+  shape is reached from both. Pieces of the script that have any subtree in
+  common are therefore one group, built in script order on one thread from a
+  cache of its own, and the caches are joined at the end. So no shape, and no
+  maker chain (`Rc`), is ever in two threads' hands.
+- **One shape returned many times** is such a group: a folding fan is one stick
+  turned 25 times. It is built once, and then its bodies are drawn on several
+  threads too, those that hold any topology in common on one
+  (`Shape::held_at`), since that is where a mesh is written.
+- **When it is skipped.** Fewer than two groups with enough work and fewer than
+  two bodies to draw, a machine of one core, or a browser tab.
+- **Small parts.** A thread takes the next piece when it is done with one, so
+  many small bodies share a few threads. Of 76 parts with several bodies, 34
+  were drawn at least a tenth sooner than one body at a time and none later.
+- **How many threads.** At most twice the cores at every level together, each
+  with an 8 MB stack a hosted worker's cap counts whole. Where the system
+  refuses one, the threads that did start do its work, or the one that asked does.
+- **A refusal** is the one the script meets first, whichever thread met its own
+  first, in the same words. A piece after a refused one is given up.
+- **A crash** names the operation it was in. Each thread writes its own
+  breadcrumbs, but a dead process cannot say which thread killed it, so the host
+  asks again with `one_at_a_time`, inside the same deadline, and reports what
+  that says; where the time runs out first, it reports the crash.
+- **The kernel's own leftovers.** About twenty file-level variables in
+  OpenCASCADE were shared by every thread; patch 0020 gives each thread its own.
+- **Memory.** glibc gives every thread a pool that keeps what the thread freed.
+  The engine below built on four cores held 1.28 GB, past a hosted worker's
+  1.25 GB cap; from two pools (`resident::share_pools`) it holds 0.68 to 0.85 GB,
+  against 0.73 GB one body at a time. One pool holds less and makes threads wait.
+
+What holds it to the same answer: `examples/side_by_side.rs` builds graphs
+beside each other and compares each reply with the one built alone (389 graphs,
+none that differs only beside others), and the same tool built with
+ThreadSanitizer finds nothing shared between two groups. An 85 MB reply for a
+rocket engine of 4,777 faces is the same bytes both ways.
+
+On a 14-core Mac that engine's first open went from 18.4 s to 5.8 s. With four
+cores and a hosted worker's cap, 25.9 s to 14 s; a radial aircraft engine of
+8,891 faces, whose bodies are quicker to build than to mesh, 13.6 s to 9.1 s.
+The fan, built and drawn on the Mac: 0.39 s to 0.16 s.
+
+**The bodies are shown as they are finished.** The thread that built a body
+meshes it, writes the mesh to a file and says so on stderr (`DRAWN`), and the
+host keeps it under the name the window gave its evaluation
+(`service/arriving.rs`). The window asks `GET /api/arriving/{name}/{seen}`, which
+waits until there is something new, and draws each over the part's last picture
+(`app/src/arriving.ts`). For the two to agree the picture says what box it was
+framed on (`parcad:framed` in the PNG). Only a part's first draw does this: an
+edit keeps the last good part on screen. Nothing on these bodies is measured or
+can be picked, and the whole part replaces them.
 
 ### The feature split
 
@@ -1189,7 +1332,7 @@ A client that speaks MCP Apps shows `open_project`'s part in 3D beside the
 call. The viewer hangs on the call that shows the user a finished part, not on
 `evaluate_part`: a model builds a part in many drafts, some of which fail, and
 a client draws a card for every call of a tool that names a view, whatever it
-returned. The tool's `_meta.ui.resourceUri` names `ui://parcad/viewer`, which
+returned. The tool's `_meta.ui.resourceUri` names `ui://parcad/viewer/2`, which
 `read_resource` answers with `viewer.html` from the same frontend build the
 host serves (`vite.viewer.config.ts` inlines everything into that one file,
 because the client's iframe may load nothing). The page is
@@ -1361,16 +1504,19 @@ names no format. open_project's reply carries Draco to ChatGPT under
 an older page finds nothing and asks `view_part`. `draco-core` can go once ChatGPT
 has reviewed a page that reads the walk.
 
-`viewer.html` is 1.29 MB of plain text with its names kept and its lines short
-(0.30 MB where something on the way gzips it, which this host does not). Claude's
+`viewer.html` is 1.38 MB of plain text with its names kept and its lines short
+(0.32 MB where something on the way gzips it, which this host does not). Claude's
 directory refused the connector twice over this page: it wants each page under
 2048 KB, all of them together under 2 MB, no payment form, and code that is not
 scrambled, and it does not say which it found. So the build fails on a page past
 1.95 MB, on a word for a payment, and on a long run of packed data. Three things
 had to go: three's Draco decoder, 500 KB of compiled code nobody can read; the
 names of card and bank formats, which zod loads with its messages; and the pay
-button Tailwind tells Safari by. Only `open_project` names the page, so it is
-counted once. The same scanner takes a `tools/list` under 120 KB, which
+button Tailwind tells Safari by. The page that was accepted was named by one
+tool, `open_project`; `my_parts` names it too since 2026-12-25, at the same
+address. Whether the directory adds a page up per address or per tool is not
+known: per tool, this one is over the 2 MB, so if the page is refused again, look
+there first. The same scanner takes a `tools/list` under 120 KB, which
 `TOOL_LIST_WIRE_BUDGET_CHARS` holds, and it judges the list and the page it last
 read: read the tools again in the directory's editor before resubmitting.
 
@@ -1378,6 +1524,48 @@ To try it without a chat client, run the reference host from
 `modelcontextprotocol/ext-apps` (`examples/basic-host`, `SERVERS=...`) against
 a `parcad serve` on a spare port. It connects from the browser, and `/mcp`
 sends no CORS headers, so put a proxy that adds them in between.
+
+### My parts
+
+`my_parts` shows a person their saved parts as a page of the chat, and a press
+opens one in 3D in the same page. The person opens it, not the model: the tool's
+`openai/ui` entrypoint of type `global` puts it in ChatGPT's sidebar and on
+Claude's Artifacts page, where it can be pinned. Both call it with `{}`. Claude
+opens only a tool its model may call as well, so it carries no `visibility`, and
+a model may call it when asked for the list: the reply is a count and the last
+few names, and the listing itself goes to the page in `_meta["parcad/parts"]`.
+
+The page is the viewer's (`viewer.html`): `main.ts` shows the list or the part,
+`viewer/parts-page.tsx` draws the list, and `viewer/parts-list.ts` decides what is
+on it and in what order, tested without a page. A listing is `projects::tree`,
+as the window's picker reads it, and `projects.ts` searches both. Recent comes
+first, then folders and parts as the picker orders them. The parts ParCAD ships
+are one folder, Examples, after the person's own; a person with no parts yet gets
+the sign-in's three requests, ready to send, and a few examples laid out. The way
+back from a part is over the view in the place of a home button, and finds the
+list as it was left. A part the assistant opened has it only expanded: in a card
+in the chat, the chat is where one goes back to.
+
+The page reads what it needs through `parts_page`, kept to pages by
+`visibility: ["app"]`: the listing again on the way back, and pictures twelve at a
+time as their tiles come near the screen, as JPEGs at a tile's size, about 9 KB
+each. A tile is keyed by what its picture was drawn from, so a part saved since
+asks for a new one, and one with no picture shows its initials.
+
+Pictures are the ones the window's picker keeps (`preview.png`, keyed to the
+script). A hosted account's parts were often never opened in a window and had
+none, so the server draws one itself (`parcad_core::render::card`, in the window's
+colours and from its angle) when a part is opened in a chat, from the build that
+opening made: `parts_page::keep_picture`. No build is made for a picture. It is
+kept under a look number of the server's own, so a window that opens the part
+draws its own over it, and the server leaves a window's alone. The examples of a
+hosted server belong to no account and have nowhere to keep one: the release draws
+them once (`parcad draw-examples`) into `.previews/` beside the parts.
+
+ChatGPT serves a page as its directory last reviewed it, by address, so a page
+that reads a new kind of reply needs a new address: `VIEWER_URI` is numbered, and
+the last one is still answered, with today's page. A new tool there waits for that
+review too.
 
 ### A photo for a person
 
@@ -1833,7 +2021,7 @@ packs tightly. A lay-flat export was built and removed in September 2026
 piece goes. What a slicer cannot know is that way up, and that is what the
 file now carries.
 
-The bed is the one `brief({ printer })` gives, or 256 mm when nobody has said.
+The bed is the one `brief: { printer }` gives, or 256 mm when nobody has said.
 The size is the user's to state, `{ name, bed: [x, y, z] }`; the table of common
 printers in `printers.rs` only saves looking one up, is the one place that knows
 any of them, and a name it does not hold leaves the brief `unjudged` with the
@@ -1842,7 +2030,7 @@ that printer. Every joint reads it as the graph is built, so the graph carries
 the sizes it came to and no copy of the number.
 A piece it does not take is the print check's first flag, with the plane to
 cut it at; a cut only makes a piece smaller, so that needs no build. Overhang
-is a flag until `brief({ supports: true })`, the user's word, turns it into a
+is a flag until `brief: { supports: true }`, the user's word, turns it into a
 line saying how much support the piece takes.
 
 ### A seam is the user's line
@@ -1929,7 +2117,7 @@ is wanted and leaves the place to the solid the kernel has:
   nothing (`crates/parcad-occt/src/dropped_in.rs`). Neither holds by itself, and
   the verdict says glue does.
 
-The gap of all of them is `brief({ jointGapMm })`, as a seam's is (`jointGap` in
+The gap of all of them is `brief: { jointGapMm }`, as a seam's is (`jointGap` in
 `app/src/dsl/seams.ts`). None has been printed yet.
 
 ### A part in several variants

@@ -29,6 +29,9 @@ pub struct PreviewRequest {
     pub source: String,
     /// The window's look number; see `projects::Drawn`.
     pub look: u32,
+    /// The box it was framed on; see `projects::Drawn`.
+    #[serde(default)]
+    pub framed: Option<[f64; 6]>,
 }
 
 #[derive(Deserialize)]
@@ -138,7 +141,7 @@ pub fn delete_project(name: &str) -> Result<Value, String> {
 /// `part.js` to do that would touch the user's source — and its mtime, which
 /// the picker reports — for a picture.
 pub fn save_project_preview(name: &str, request: &PreviewRequest) -> Result<Value, String> {
-    projects::write_preview_data_url(name, &request.preview, &request.source, request.look)?;
+    projects::write_preview_data_url(name, &request.preview, &request.source, request.look, request.framed)?;
     Ok(json!({ "name": name }))
 }
 

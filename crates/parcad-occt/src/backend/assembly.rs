@@ -139,6 +139,42 @@ pub fn build_part(doc: &Doc) -> Result<BuiltPart> {
     doc.topo_order()?;
     let Some(named) = doc.bodies() else {
         let built = build_node(doc, doc.root, DVec3::ZERO)?;
+        if let Some(members) = built.group {
+            let meta = parcad_core::group::underlying_group(doc, doc.root);
+            let mut features = TreatmentFeatures::default();
+            let mut bodies: Vec<BuiltBody> = Vec::with_capacity(members.len());
+            let mut names = Vec::with_capacity(members.len());
+            let mut collisions = Vec::new();
+            let mut anchors = Vec::new();
+            for (name, body) in members {
+                validity_probe(&format!("body {name}"), &body.shape);
+                let found = meta.and_then(|list| list.iter().find(|b| b.name == name));
+                features.extend(body.features);
+                names.push(NamedFaces::of(doc, &body.lineage));
+                collisions.extend(body.collisions.into_iter().map(|mut c| {
+                    c.body = Some(name.clone());
+                    c
+                }));
+                anchors.extend(body.anchors.to_measured_anchors(Some(&name)));
+                bodies.push(BuiltBody {
+                    name,
+                    shape: body.shape,
+                    reference: found.is_some_and(|b| b.reference),
+                    together: found.and_then(|b| b.printed_together.clone()),
+                });
+            }
+            let keys = bodies.iter().map(|_| None).collect();
+            return Ok(BuiltPart {
+                shape: compound_of(bodies.iter().filter(|b| !b.reference).map(|b| &b.shape)),
+                treatment_owners: features.edge_owners(),
+                treatment_edges: features.treatment_edges(),
+                bodies,
+                names,
+                keys,
+                collisions,
+                anchors,
+            });
+        }
         validity_probe("final shape", &built.shape);
         return Ok(BuiltPart {
             names: vec![NamedFaces::of(doc, &built.lineage)],
@@ -222,6 +258,9 @@ pub(in crate::backend) struct BuiltShape {
     pub(in crate::backend) frame: KernelAnchor,
     /// Named anchors carried on this shape in world mm (used by `FrameRef::Anchor`).
     pub(in crate::backend) anchors: KernelAnchors,
+    /// When this node is a composable multi-body group (`Op::Group` or a rigid
+    /// transform / anchor wrapper over one), each named member kept unfused.
+    pub(in crate::backend) group: Option<Vec<(String, BuiltShape)>>,
 }
 
 impl BuiltShape {
@@ -233,6 +272,7 @@ impl BuiltShape {
             collisions: Vec::new(),
             frame: KernelAnchor::IDENTITY,
             anchors: KernelAnchors::default(),
+            group: None,
         }
     }
 
@@ -245,6 +285,7 @@ impl BuiltShape {
             collisions: Vec::new(),
             frame: KernelAnchor::IDENTITY,
             anchors: KernelAnchors::default(),
+            group: None,
         }
     }
 

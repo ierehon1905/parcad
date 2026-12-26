@@ -14,11 +14,31 @@
 
 import { effect, signal } from "@preact/signals";
 import * as backend from "./backend";
-import type { ProjectPart } from "./backend";
-import { boundsOf, geometryOf, heldBuild, quietForMs } from "./engine";
+import { boundsOf, geometryOf } from "./drawable";
+import { heldBuild, quietForMs } from "./engine";
+import type { ProjectPart } from "./project-list";
 import * as S from "./state";
 import type { Evaluated } from "./state";
-import { drawThumbnail, THUMBNAIL_LOOK } from "./viewport";
+import { type Geometry, Viewport } from "./viewport";
+
+/** Bump when the thumbnail's camera or scene changes, and every card redraws. */
+const THUMBNAIL_LOOK = 2;
+
+let still: Viewport | undefined;
+
+/**
+ * The part as its picker card shows it: the viewport's scene, framed from the
+ * default angle, drawn off screen. One viewport serves every card, so a folder
+ * of a thousand parts is a thousand frames and still one WebGL context.
+ */
+function drawThumbnail(geo: Geometry, bounds: S.Bounds): string {
+  still ??= new Viewport(document.createElement("div"), {}, false);
+  still.setGeometry(geo, bounds);
+  still.frameAll(bounds);
+  const png = still.snapshot();
+  still.clearPart();
+  return png;
+}
 
 /** Quiet this long before a draw starts: a pause in typing, not the end of it. */
 const IDLE_MS = 1500;
@@ -38,18 +58,27 @@ export function pictureKey(part: ProjectPart): string | undefined {
   return part.thumbnail ? `${part.thumbnail.source}/${part.thumbnail.look}` : undefined;
 }
 
+const isSettled = (part: ProjectPart) =>
+  !part.bundle || failed.has(`${part.path}@${part.source}`) || drawn.peek().get(part.path) === part.source;
+
 function isStale(part: ProjectPart): boolean {
-  if (!part.bundle || failed.has(`${part.path}@${part.source}`)) return false;
-  if (drawn.peek().get(part.path) === part.source) return false;
+  if (isSettled(part)) return false;
   return part.thumbnail?.source !== part.source || part.thumbnail?.look !== THUMBNAIL_LOOK;
 }
 
-/** The open part first: it is the one just edited, and the one the picker opens on. */
-function nextStale(): ProjectPart | undefined {
+/** A picture that does not say where it was framed, which no body can be stood on while the part is next built. */
+const isUnframed = (part: ProjectPart) => !isSettled(part) && part.thumbnail?.framed === null;
+
+/** The next picture to draw, and what of when that is on screen already. */
+async function nextPicture(): Promise<{ part: ProjectPart; built?: Shown } | undefined> {
   const parts = S.projects.peek()?.parts ?? [];
+  // The open part first: it is the one just edited, and the one the picker opens on.
   const open = parts.find((part) => part.path === S.openPath.peek());
-  if (open && isStale(open)) return open;
-  return backend.buildsAreCounted ? undefined : parts.find(isStale);
+  const built = open && (await heldBuild(open.path, open.source));
+  if (open && built && (isStale(open) || isUnframed(open))) return { part: open, built };
+  if (backend.buildsAreCounted) return undefined;
+  const part = open && isStale(open) ? open : parts.find(isStale);
+  return part && { part };
 }
 
 function later(ms: number) {
@@ -57,28 +86,32 @@ function later(ms: number) {
   timer = window.setTimeout(step, ms);
 }
 
+interface Shown {
+  geometry: Geometry;
+  bounds: S.Bounds;
+}
+
+const shownAs = (built: Evaluated): Shown => ({ geometry: geometryOf(built), bounds: boundsOf(built.snapshot) });
+
 async function step() {
   if (drawing) return;
-  const part = nextStale();
-  if (!part) return;
   const quiet = quietForMs();
   if (quiet < IDLE_MS) return later(IDLE_MS - quiet);
 
   drawing = true;
+  const next = await nextPicture();
+  if (!next) return void (drawing = false);
+  const { part } = next;
   try {
-    const held = await heldBuild(part.path, part.source);
-    let png: string;
-    if (held) {
-      png = drawThumbnail(held.geometry, held.bounds);
-    } else if (backend.buildsAreCounted) {
-      return;
-    } else {
-      const built = await backend.buildProject<Evaluated>(part.path);
-      png = drawThumbnail(geometryOf(built), boundsOf(built.snapshot));
-    }
+    const built = next.built ?? shownAs(await backend.buildProject<Evaluated>(part.path));
+    const png = drawThumbnail(built.geometry, built.bounds);
     if (!png) throw new Error("the thumbnail drew nothing");
     // Refused if part.js changed since the listing: the next listing has it stale again.
-    await backend.saveProjectPreview(part.path, png, part.source, THUMBNAIL_LOOK);
+    const { min, max } = built.bounds;
+    const framed = [min.x, min.y, min.z, max.x, max.y, max.z];
+    await backend.saveProjectPreview(part.path, png, part.source, THUMBNAIL_LOOK, framed);
+    // As the next listing will say it: opened again before then, its bodies are stood on this picture.
+    part.thumbnail = { source: part.source, look: THUMBNAIL_LOOK, framed };
     drawn.value = new Map(drawn.peek()).set(part.path, part.source);
   } catch (e) {
     console.warn(`parcad: no thumbnail for ${part.path}`, e);

@@ -8,17 +8,34 @@
 //! capabilities and both hosts are `parcad-host`, which `parcad serve` embeds
 //! too, with no window.
 
-use parcad_host::{http, live_photo, mcp, photo, projects, routes, service, session, variants};
-use service::Evaluated;
+use parcad_host::{http, live_photo, mcp, meshed, photo, projects, routes, service, session, variants};
 
-#[tauri::command]
-fn evaluate(graph: serde_json::Value, measure_later: Option<bool>) -> Result<Evaluated, String> {
+#[tauri::command(async)]
+async fn evaluate(
+    graph: serde_json::Value,
+    measure_later: Option<bool>,
+    first_draw: Option<bool>,
+    arriving: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
     let doc = service::parse_graph(graph)?;
-    if measure_later == Some(true) {
-        service::evaluate_first(&doc, None)
-    } else {
-        service::evaluate(&doc, None)
-    }
+    tokio::task::spawn_blocking(move || {
+        let evaluated = if measure_later == Some(true) {
+            let budget = (first_draw == Some(true)).then(service::patience_of_a_window);
+            service::arriving::watched(arriving, || service::evaluate_first(&doc, budget))?
+        } else {
+            service::evaluate(&doc, None)?
+        };
+        meshed::pack(evaluated)
+    })
+    .await
+    .map_err(|e| format!("the evaluation task did not finish: {e}"))?
+    .map(tauri::ipc::Response::new)
+}
+
+/// The bodies drawn so far of an evaluation still under way, after the first `seen`.
+#[tauri::command(async)]
+async fn arriving(name: String, seen: usize) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(service::arriving::next(&name, seen).await.concat())
 }
 
 /// Off the main thread: the part is on screen while this runs.
@@ -41,8 +58,11 @@ fn beside_each_other(variants: Vec<variants::InWindow>) -> Result<variants::Besi
 /// Off the main thread: a thumbnail is built in the background, and must not
 /// hold up the window while it is.
 #[tauri::command(async)]
-fn build_project(name: String) -> Result<Evaluated, String> {
-    routes::build_project(&name)
+async fn build_project(name: String) -> Result<tauri::ipc::Response, String> {
+    tokio::task::spawn_blocking(move || meshed::pack(routes::build_project(&name)?))
+        .await
+        .map_err(|e| format!("the build task did not finish: {e}"))?
+        .map(tauri::ipc::Response::new)
 }
 
 /// A font beside a part, read into the glyph table its `text()` lays out. Off
@@ -249,8 +269,8 @@ fn editor() -> Option<service::Editor> {
 /// The thumbnail alone. See the HTTP adapter's `save_project_preview` for why
 /// this does not go through `save_project`.
 #[tauri::command]
-fn save_project_preview(name: String, preview: String, source: String, look: u32) -> Result<(), String> {
-    projects::write_preview_data_url(&name, &preview, &source, look)
+fn save_project_preview(name: String, preview: String, source: String, look: u32, framed: Option<[f64; 6]>) -> Result<(), String> {
+    projects::write_preview_data_url(&name, &preview, &source, look, framed)
 }
 
 /// A part's thumbnail as a data URL, asked for one card at a time.
@@ -513,6 +533,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             evaluate,
+            arriving,
             measure,
             measure_aside,
             beside_each_other,

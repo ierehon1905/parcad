@@ -508,11 +508,13 @@ described where it lives:
    bench showed. **Mechanisms — done 2026-11-06:** `mechanism: {...}` beside
    the bodies drives several on one input (a joint and a law per body, `on`
    to ride another), and `moves` and `pushes` checks are certified over the
-   coupled travel (`checks.mechanism`); the chat viewer plays the whole
-   mechanism on one slider. `eval/field/does-the-lever-keep-pushing` went from 0/8 SOUND to 6/8
+   coupled travel (`checks.mechanism`); the window and the chat viewer play
+   the whole mechanism on one slider. **Named movements — done 2026-12-25:**
+   `mechanism: { "left key": {...}, ring: {...} }`, a drive, a slider and a
+   sweep each (docs/ARCHITECTURE.md, "Movements"). `eval/field/does-the-lever-keep-pushing` went from 0/8 SOUND to 6/8
    on Haiku 5.5 (its `why` has the rest). Left: gears (a range is a ratio, so
    a pair can be driven, but no case measures a mesh yet), a screw (turn and
-   slide at once), the window's scrub.
+   slide at once), pressing or turning the moving body on the part itself.
 3. **The G2 blend** behind `.smooth()` / `.squircle()` — built 2026-10-14,
    below under the planter saucer; what is left is the three-edge corner.
 
@@ -1143,7 +1145,7 @@ In order.
 | MCP Registry | `publish.yml` on publish, GitHub OIDC, no secret | 0.0.6 listed with macOS, Linux and Windows bundles |
 | Homebrew tap | `publish.yml` needs `HOMEBREW_TAP_TOKEN` (fine-grained, contents on `ierehon1905/homebrew-parcad`); without it render the formula with `packaging/render.py` and push it to the tap by hand | 0.0.6 pushed by hand; `brew audit --strict` clean; upgraded and tested on the owner's machine |
 | Claude Code community plugins | submitted by the owner 2026-09-14 11:11 UTC at platform.claude.com/plugins/submit (repo `ierehon1905/parcad`, path `packaging/plugin`); status only on the Console's "View submissions" page | under review: not in `anthropics/claude-plugins-community`'s `marketplace.json` as of 2026-09-15. The submission text says Apple silicon only, written before 0.0.6 |
-| winget | `publish.yml` needs `WINGET_TOKEN` (classic, `public_repo`) for Komac; the first version was submitted by hand | [microsoft/winget-pkgs#435026](https://github.com/microsoft/winget-pkgs/pull/435026) from the fork `ierehon1905/winget-pkgs`: CLA signed, every validation stage passed, awaiting a moderator. Its description discloses it was AI-generated |
+| winget | `publish.yml` needs `WINGET_TOKEN` (classic, `public_repo`) for Komac; the first version was submitted by hand | [microsoft/winget-pkgs#435026](https://github.com/microsoft/winget-pkgs/pull/435026) passed validation and was closed on 2026-11-16: the manifest version it used is deprecated. `packaging/winget/` still writes 1.10.0; submit again with the current one. No doc offers `winget` until it is accepted |
 | ParCAD web relay | `relay/`, `bun x wrangler deploy` from the owner's Cloudflare account; the site needs `VITE_PARCAD_RELAY` at build time | deployed 2026-09-17 at <https://parcad-relay.ierehon1905.workers.dev> |
 
 Neither secret is set, so both of those jobs skip with a notice until the owner
@@ -1197,7 +1199,8 @@ a new session should keep doing:
   updater"). 0.0.6 and earlier have no updater, so their users reinstall by
   hand once. It was tested locally from a fake older build. Homebrew's
   `parcad` is updated by `brew upgrade`, not by this.
-- **The Linux and Windows bundles have not been opened on a desktop**, and the
+- **The Linux bundle has not been opened on a desktop** (Windows was, on
+  2026-12-25: 11 and Server 2025, install, edit, export, update), and the
   Homebrew formula is macOS only. Linux arm64 measures 109 of 110 (the fillet
   bisection in `refuse-unblendable-junction` lands on 1.25 mm) and is not a
   release target.

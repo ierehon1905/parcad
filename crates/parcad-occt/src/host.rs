@@ -21,7 +21,7 @@
 // A tab has no processes to start: the pool below is the native host's alone.
 #![cfg_attr(target_os = "emscripten", allow(dead_code, unused_imports))]
 
-use crate::protocol::{BuildId, Frame, Request, Response, Success, TargetPreview, BREADCRUMB, REPLY, RESIDENT};
+use crate::protocol::{BuildId, Frame, Request, Response, Success, TargetPreview, BREADCRUMB, DRAWN, REPLY, RESIDENT, THREAD_BREADCRUMB};
 use parcad_core::graph::Doc;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
@@ -30,6 +30,16 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
+
+#[cfg(not(target_os = "emscripten"))]
+mod ask;
+mod installed;
+mod reply;
+mod trail;
+
+pub use installed::{worker_file, WorkerFile};
+use reply::{decode_reply, describe_exit};
+use trail::Trail;
 
 #[derive(Debug)]
 pub enum OcctError {
@@ -124,9 +134,16 @@ pub struct Options {
     pub pairs: crate::protocol::Pairs,
     /// See [`Request::drawing`].
     pub drawing: bool,
+    /// See [`Request::omit_mesh`].
+    pub omit_mesh: bool,
     /// See [`Request::exactly`].
     pub exactly: Option<crate::protocol::Exactly>,
+    /// Given each body as soon as it is drawn, while the part is still being
+    /// built, as [`crate::packet::meshed`] packs it; not every body is.
+    pub on_drawn: Option<OnDrawn>,
 }
+
+pub type OnDrawn = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
 impl Default for Options {
     fn default() -> Self {
@@ -139,7 +156,9 @@ impl Default for Options {
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
+            on_drawn: None,
         }
     }
 }
@@ -269,69 +288,6 @@ fn out_of_memory(stage: &str, said: &str) -> Option<OcctError> {
     })
 }
 
-/// Where the worker binary lives.
-///
-/// Beside the current executable in a real install; `PARCAD_OCCT_WORKER`
-/// overrides for tests and unusual layouts.
-///
-/// Two names are tried, and the second one is the whole reason this function is
-/// longer than a line. A Tauri `externalBin` is declared under a plain name and
-/// the file on disk must carry the target triple —
-/// `parcad-occt-worker-aarch64-apple-darwin` — so it is not obvious which name
-/// ends up installed. Measured, Tauri 2.11 on macOS strips the suffix again and
-/// writes `Contents/MacOS/parcad-occt-worker`, which is why the bare name is
-/// first and why a bundle built today never reaches the second candidate. That
-/// is bundler behaviour, not a contract: it differs by target and has changed
-/// between versions, and getting it wrong ships an app with no kernel at all.
-///
-/// Resolution learns both names rather than the build installing both, because
-/// the second copy would be 26 MB of geometry kernel whose only job is to be
-/// found — a thing that can go missing, go stale, or double the bundle. `TRIPLE`
-/// comes from `build.rs`, so the suffix looked for is the one this binary was
-/// actually built for rather than a string assembled at runtime.
-fn worker_path() -> Result<PathBuf, OcctError> {
-    const TRIPLE: &str = env!("PARCAD_TARGET_TRIPLE");
-
-    if let Ok(p) = std::env::var("PARCAD_OCCT_WORKER") {
-        return Ok(PathBuf::from(p));
-    }
-    let exe = std::env::current_exe()
-        .map_err(|e| OcctError::Host(format!("cannot locate the running executable: {e}")))?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| OcctError::Host("the running executable has no directory".into()))?;
-
-    let exe_suffix = std::env::consts::EXE_SUFFIX;
-    let names = [format!("{WORKER}{exe_suffix}"), format!("{WORKER}-{TRIPLE}{exe_suffix}")];
-    if let Some(found) = names.iter().map(|n| dir.join(n)).find(|p| p.exists()) {
-        return Ok(found);
-    }
-
-    // Which fix to name depends on where the application is running from: a
-    // developer needs the worker built, a packaged app needs it bundled, and
-    // the two are different commands. `Contents/MacOS` is the only reliable
-    // signal on macOS — the bundle is the directory layout, not a flag.
-    let bundled = dir.ends_with("Contents/MacOS");
-    Err(OcctError::Host(if bundled {
-        format!(
-            "this build of parcad shipped without its geometry kernel: no {WORKER} \
-             beside {}. The bundle should carry one as a Tauri sidecar — rebuild it \
-             with `tools/build-worker.sh --release && (cd app && bun run tauri build)`, which \
-             stages the worker into app/src-tauri/binaries/ for the `externalBin` \
-             entry in tauri.conf.json. To run this copy meanwhile, point \
-             PARCAD_OCCT_WORKER at a worker binary.",
-            exe.display()
-        )
-    } else {
-        format!(
-            "cannot find {WORKER} next to {}; \
-             build it with `tools/build-worker.sh` \
-             and point PARCAD_OCCT_WORKER at it if it lands elsewhere",
-            exe.display()
-        )
-    }))
-}
-
 /// Evaluate a document through the B-rep kernel.
 pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
     match run_worker(
@@ -348,8 +304,11 @@ pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
             uncached: opts.uncached,
             pairs: opts.pairs,
             drawing: opts.drawing,
+            omit_mesh: opts.omit_mesh,
             exactly: opts.exactly.clone(),
             fit_pairs: None,
+            one_at_a_time: false,
+            drawn_to: None,
         },
         opts,
     )? {
@@ -382,8 +341,11 @@ pub fn probe_step(path: &std::path::Path, opts: &Options) -> Result<crate::proto
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
+            one_at_a_time: false,
+            drawn_to: None,
         },
         opts,
     )? {
@@ -417,8 +379,11 @@ pub fn check_fit(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
+            one_at_a_time: false,
+            drawn_to: None,
         },
         opts,
     )? {
@@ -452,8 +417,11 @@ pub fn perceive(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
+            one_at_a_time: false,
+            drawn_to: None,
         },
         opts,
     )? {
@@ -493,12 +461,15 @@ pub fn fit_pairs(
             uncached: opts.uncached,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: Some(crate::protocol::FitPairs {
                 within_ms: within.map(|d| d.as_millis() as u64),
                 known,
                 exactly: opts.exactly.clone(),
             }),
+            one_at_a_time: false,
+            drawn_to: None,
         },
         opts,
     )? {
@@ -530,8 +501,11 @@ pub fn inspect_edge_target(
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
+            one_at_a_time: false,
+            drawn_to: None,
         },
         opts,
     )? {
@@ -572,6 +546,9 @@ pub fn with_kernel<T>(kernel: Rc<Kernel>, work: impl FnOnce() -> T) -> T {
 fn run_worker(request: Request, opts: &Options) -> Result<Response, OcctError> {
     match KERNEL.with(|slot| slot.borrow().clone()) {
         Some(kernel) => kernel(request, opts),
+        #[cfg(not(target_os = "emscripten"))]
+        None => ask::run_process(request, opts),
+        #[cfg(target_os = "emscripten")]
         None => run_process(request, opts),
     }
 }
@@ -583,71 +560,6 @@ fn run_process(_request: Request, _opts: &Options) -> Result<Response, OcctError
          answers kernel requests through parcad_occt::with_kernel, and none was attached"
             .into(),
     ))
-}
-
-/// Send one request to a kernel worker and return its raw reply.
-///
-/// The worker is taken from a small pool of warm ones, or started; a worker
-/// that answers goes back to the pool, and one that dies or is stopped does
-/// not. Every outcome still arrives as a value: the process boundary is
-/// unchanged, only crossed less often.
-#[cfg(not(target_os = "emscripten"))]
-fn run_process(request: Request, opts: &Options) -> Result<Response, OcctError> {
-    let path = worker_path()?;
-    let reply_path = std::env::temp_dir().join(format!(
-        "parcad-occt-{}-{}.json",
-        std::process::id(),
-        REPLY_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let builds = request.doc.as_ref().filter(|_| !request.uncached).map(document_digest);
-    let frame = serde_json::to_vec(&Frame {
-        reply: reply_path.to_string_lossy().into_owned(),
-        request,
-        build: BuildId::this_build(),
-    })
-    .map_err(|e| OcctError::Host(format!("cannot encode the request: {e}")))?;
-
-    // A pooled worker can have died since it was last used, and its stdin is
-    // the first thing to notice. One fresh start covers that; a fresh worker
-    // that will not take a request is the host's problem to report.
-    let pooled = Worker::take(&path, builds).and_then(|mut worker| worker.send(&frame).is_ok().then_some(worker));
-    let mut worker = match pooled {
-        Some(worker) => worker,
-        None => {
-            let mut worker = Worker::spawn(&path)?;
-            worker
-                .send(&frame)
-                .map_err(|e| OcctError::Host(format!("cannot send work to the kernel: {e}")))?;
-            worker
-        }
-    };
-
-    let outcome = worker.wait_for_reply(&reply_path, opts.timeout);
-    let raw = match outcome {
-        Ok(raw) => {
-            worker.holds = builds.or(worker.holds);
-            worker.release();
-            raw
-        }
-        Err(e) => return Err(e),
-    };
-    let _ = std::fs::remove_file(&reply_path);
-    serde_json::from_slice::<Response>(&raw).map_err(|e| {
-        OcctError::Host(format!(
-            "the kernel wrote {} bytes this host could not read ({e})",
-            raw.len()
-        ))
-    })
-}
-
-static REPLY_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Which document a request builds, for sending it to the worker that built it last.
-fn document_digest(doc: &Doc) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_vec(doc).unwrap_or_default().hash(&mut hasher);
-    hasher.finish()
 }
 
 /// Warm workers with nothing to do. A window and an agent make two callers
@@ -685,22 +597,43 @@ pub fn on_a_worker_aside<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// How a request is waited for.
+struct Waiting<'a> {
+    pub timeout: Duration,
+    pub on_drawn: Option<&'a OnDrawn>,
+}
+
+impl Waiting<'_> {
+    /// Give a body of the request answered at `reply` to whoever asked for them, and remove its file.
+    fn pass_on(&self, reply: &std::path::Path, body: &std::path::Path) {
+        // One of an earlier, abandoned request has another name, and nobody waiting.
+        if body.file_stem() == reply.file_stem() {
+            if let (Some(on_drawn), Ok(drawn)) = (self.on_drawn, std::fs::read(body)) {
+                on_drawn(drawn);
+            }
+        }
+        let _ = std::fs::remove_file(body);
+    }
+}
+
 /// What the stderr reader hands the caller. Breadcrumbs update a shared slot
 /// instead, so a timeout can read the last one while the worker is wedged.
 enum Event {
     Resident(u64),
     Reply(String),
+    /// A body of the part being built, in this file.
+    Drawn(String),
     Eof,
 }
 
 /// A serving worker process: its stdin, the reader of its stderr, the last
 /// breadcrumb it printed and the memory it last reported holding.
 struct Worker {
-    path: PathBuf,
+    file: WorkerFile,
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     events: mpsc::Receiver<Event>,
-    latest: Arc<Mutex<String>>,
+    trail: Arc<Mutex<Trail>>,
     noise: Arc<Mutex<Vec<String>>>,
     held_kb: Option<u64>,
     /// The document its build cache was last filled from, by [`document_digest`].
@@ -710,8 +643,8 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(path: &std::path::Path) -> Result<Worker, OcctError> {
-        let mut command = Command::new(path);
+    fn spawn(file: &WorkerFile) -> Result<Worker, OcctError> {
+        let mut command = parcad_child::unseen(&file.path);
         command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
         confine(&mut command);
         let mut child = command
@@ -730,7 +663,7 @@ impl Worker {
         // is last when it dies names the culprit. Shared rather than sent: a
         // wedged worker never closes its stderr, so a channel filled at the
         // end of the trail has nothing in it at the moment a timeout asks.
-        let latest = Arc::new(Mutex::new(String::from("starting up")));
+        let trail = Arc::new(Mutex::new(Trail::new()));
         let noise = Arc::new(Mutex::new(Vec::new()));
         let (events, receiver) = mpsc::channel();
         // Only the last breadcrumb survives a successful run, which is all a
@@ -738,18 +671,29 @@ impl Worker {
         // instead, for when the question is what the kernel did rather than
         // where it died.
         let echo = std::env::var("PARCAD_BREADCRUMBS").is_ok_and(|v| v != "0");
-        let (latest_seen, noise_seen) = (Arc::clone(&latest), Arc::clone(&noise));
+        let (trail_seen, noise_seen) = (Arc::clone(&trail), Arc::clone(&noise));
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if let Some(stage) = line.strip_prefix(BREADCRUMB) {
                     if echo {
                         eprintln!("[kernel] {stage}");
                     }
-                    if let Ok(mut seen) = latest_seen.lock() {
-                        *seen = stage.to_string();
+                    if let Ok(mut seen) = trail_seen.lock() {
+                        seen.stage(stage);
+                    }
+                } else if let Some(said) = line.strip_prefix(THREAD_BREADCRUMB) {
+                    if echo {
+                        eprintln!("[kernel {said}]");
+                    }
+                    if let Ok(mut seen) = trail_seen.lock() {
+                        seen.thread(said);
                     }
                 } else if let Some(reply) = line.strip_prefix(REPLY) {
                     if events.send(Event::Reply(reply.to_string())).is_err() {
+                        break;
+                    }
+                } else if let Some(body) = line.strip_prefix(DRAWN) {
+                    if events.send(Event::Drawn(body.to_string())).is_err() {
                         break;
                     }
                 } else if let Some(kb) = line.strip_prefix(RESIDENT).and_then(|kb| kb.trim().parse().ok()) {
@@ -773,11 +717,11 @@ impl Worker {
         });
 
         Ok(Worker {
-            path: path.to_path_buf(),
+            file: file.clone(),
             child,
             stdin,
             events: receiver,
-            latest,
+            trail,
             noise,
             held_kb: None,
             holds: None,
@@ -789,11 +733,13 @@ impl Worker {
     /// the one whose cache holds `builds`, or else the one used last. A part's
     /// later requests — its body pairs, its sweeps — then find it built,
     /// where the oldest idle worker took every other one and built it again.
-    fn take(path: &std::path::Path, builds: Option<u64>) -> Option<Worker> {
+    fn take(file: &WorkerFile, builds: Option<u64>) -> Option<Worker> {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+        // A worker replaced since these started: what they build is the old kernel's.
+        idle.retain(|w| w.file.path != file.path || w.file == *file);
         let aside = ASIDE.get();
         loop {
-            let ours = |w: &Worker| w.path == path && w.aside == aside;
+            let ours = |w: &Worker| w.file == *file && w.aside == aside;
             let i = idle
                 .iter()
                 .rposition(|w| ours(w) && builds.is_some() && w.holds == builds)
@@ -819,8 +765,8 @@ impl Worker {
     }
 
     fn send(&mut self, frame: &[u8]) -> std::io::Result<()> {
-        if let Ok(mut seen) = self.latest.lock() {
-            *seen = "starting up".into();
+        if let Ok(mut seen) = self.trail.lock() {
+            *seen = Trail::new();
         }
         if let Ok(mut seen) = self.noise.lock() {
             seen.clear();
@@ -831,19 +777,23 @@ impl Worker {
     }
 
     fn stage(&self) -> String {
-        self.latest
-            .lock()
-            .map(|seen| seen.clone())
-            .unwrap_or_else(|_| "an unknown operation".into())
+        self.trail.lock().map(|seen| seen.last()).unwrap_or_else(|_| "an unknown operation".into())
+    }
+
+    /// Whether the last it said was from several threads building at once.
+    fn died_side_by_side(&self) -> bool {
+        self.trail.lock().is_ok_and(|seen| seen.is_side_by_side())
     }
 
     /// The reply's bytes, or how the worker failed to produce them.
-    fn wait_for_reply(&mut self, reply_path: &std::path::Path, timeout: Duration) -> Result<Vec<u8>, OcctError> {
+    fn wait_for_reply(&mut self, reply_path: &std::path::Path, opts: &Waiting) -> Result<Vec<u8>, OcctError> {
+        let timeout = opts.timeout;
         let deadline = std::time::Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             match self.events.recv_timeout(remaining) {
                 Ok(Event::Resident(kb)) => self.held_kb = Some(kb),
+                Ok(Event::Drawn(path)) => opts.pass_on(reply_path, std::path::Path::new(&path)),
                 Ok(Event::Reply(path)) => {
                     if std::path::Path::new(&path) != reply_path {
                         // A reply to an earlier, abandoned request. Nothing
@@ -879,7 +829,14 @@ impl Worker {
                     // yet read when the deadline fires. Bounded, so a worker
                     // that left a child holding the pipe open cannot hold this.
                     let _ = self.child.kill();
-                    let _ = self.events.recv_timeout(Duration::from_millis(500));
+                    let drained = std::time::Instant::now() + Duration::from_millis(500);
+                    loop {
+                        match self.events.recv_timeout(drained.saturating_duration_since(std::time::Instant::now())) {
+                            Ok(Event::Drawn(path)) => drop(std::fs::remove_file(path)),
+                            Ok(Event::Eof) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                    }
                     let _ = self.child.wait();
                     return Err(OcctError::TimedOut {
                         stage: self.stage(),
@@ -898,68 +855,15 @@ impl Drop for Worker {
     }
 }
 
-/// Turn an exit status into something worth reading.
-fn describe_exit(status: &std::process::ExitStatus, noise: &[String]) -> String {
-    let mut detail = match status.code() {
-        Some(c) => windows_crash_text(c).unwrap_or_else(|| format!("exit code {c}")),
-        None => signal_text(status),
-    };
-
-    // OCCT names its own exception types on the way down; that line is worth
-    // far more than the exit status.
-    if let Some(line) = noise
-        .iter()
-        .rev()
-        .find(|l| l.contains("Standard_") || l.contains("terminating") || l.contains("abort"))
-    {
-        detail.push_str(&format!(", {}", line.trim()));
-    }
-    detail
-}
-
-#[cfg(unix)]
-fn signal_text(status: &std::process::ExitStatus) -> String {
-    use std::os::unix::process::ExitStatusExt;
-    match status.signal() {
-        Some(6) => "killed by SIGABRT, which is how an uncaught C++ exception ends".into(),
-        Some(11) => "killed by SIGSEGV".into(),
-        Some(s) => format!("killed by signal {s}"),
-        None => "stopped for an unknown reason".into(),
-    }
-}
-
-#[cfg(not(unix))]
-fn signal_text(_status: &std::process::ExitStatus) -> String {
-    "stopped for an unknown reason".into()
-}
-
-/// Windows has no signals: a process that faults exits with the NTSTATUS of the
-/// fault as its code, which as a decimal integer names nothing.
-fn windows_crash_text(code: i32) -> Option<String> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let what = match code as u32 {
-        0xC000_0005 => "an access violation, the Windows SIGSEGV",
-        0xC000_00FD => "a stack overflow",
-        0xC000_0409 => "a fast-fail abort, which is how an uncaught C++ exception ends",
-        0xC000_001D => "an illegal instruction",
-        // abort() under the MSVC runtime.
-        3 => "abort(), which is how an uncaught C++ exception ends",
-        _ => return None,
-    };
-    Some(format!("killed by {what} (exit code {:#010X})", code as u32))
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// `PARCAD_OCCT_WORKER` is process-wide and cargo runs tests in parallel,
     /// so every test that points it at a shim holds this while it does.
-    static WORKER_ENV: Mutex<()> = Mutex::new(());
+    pub(super) static WORKER_ENV: Mutex<()> = Mutex::new(());
 
-    fn shim(name: &str, body: &str) -> PathBuf {
+    pub(super) fn shim(name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = std::env::temp_dir().join(format!("parcad-{name}-shim-{}.sh", std::process::id()));
         std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
@@ -967,7 +871,7 @@ mod tests {
         path
     }
 
-    fn unit_cube() -> Doc {
+    pub(super) fn unit_cube() -> Doc {
         serde_json::from_str(
             r#"{"units":"mm","root":0,"nodes":[{"op":"cuboid","size":{"x":1,"y":1,"z":1}}]}"#,
         )
@@ -1222,18 +1126,18 @@ mod tests {
     #[test]
     fn a_worker_aside_is_taken_only_by_work_aside() {
         let _env = WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let path = std::path::Path::new("/bin/cat");
-        IDLE.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.path != path);
+        let cat = WorkerFile::at("/bin/cat".into());
+        IDLE.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.file != cat);
         on_a_worker_aside(|| {
-            Worker::spawn(path).unwrap().release();
-            Worker::spawn(path).unwrap().release();
+            Worker::spawn(&cat).unwrap().release();
+            Worker::spawn(&cat).unwrap().release();
         });
-        assert!(Worker::take(path, None).is_none(), "ordinary work starts its own");
-        Worker::spawn(path).unwrap().release();
-        Worker::spawn(path).unwrap().release();
-        let aside = on_a_worker_aside(|| (Worker::take(path, None).is_some(), Worker::take(path, None).is_some()));
+        assert!(Worker::take(&cat, None).is_none(), "ordinary work starts its own");
+        Worker::spawn(&cat).unwrap().release();
+        Worker::spawn(&cat).unwrap().release();
+        let aside = on_a_worker_aside(|| (Worker::take(&cat, None).is_some(), Worker::take(&cat, None).is_some()));
         assert_eq!(aside, (true, false), "one is kept for it");
-        assert!(Worker::take(path, None).is_some() && Worker::take(path, None).is_some(), "and the two others stayed");
+        assert!(Worker::take(&cat, None).is_some() && Worker::take(&cat, None).is_some(), "and the two others stayed");
     }
 
     /// A pooled worker that died while idle is replaced without the caller
@@ -1279,6 +1183,59 @@ mod tests {
                 assert!(detail.contains("SIGSEGV"), "detail was: {detail}");
             }
             other => panic!("expected Crashed, got: {other}"),
+        }
+    }
+
+    #[test]
+    fn decode_reply_reads_binary_packets_and_json_fallback() {
+        // 1. Plain JSON fallback (what test shims emit)
+        let json = br#"{"status":"error","stage":"shim","message":"hello from json"}"#;
+        match decode_reply(json).unwrap() {
+            Response::Error { stage, message } => {
+                assert_eq!((stage.as_str(), message.as_str()), ("shim", "hello from json"));
+            }
+            other => panic!("expected Error, got {other:?}"),
+        }
+
+        // 2. Binary packet with mesh arrays round-trips exactly
+        let success: Success = serde_json::from_value(serde_json::json!({
+            "positions": [0.0, 1.5, -2.25, 3.0, 4.0, 5.0],
+            "normals": [0.0, 0.0, 1.0, 0.0, 1.0, 0.0],
+            "indices": [0, 1, 1],
+            "deflection_mm": 0.01,
+            "edges": [],
+            "topology": { "faces": 1, "edges": 3 },
+            "timings": { "build_ms": 1, "mesh_ms": 1, "export_ms": 0 },
+            "step_path": null,
+            "stl_path": null
+        }))
+        .unwrap();
+        let expected = (success.positions.clone(), success.normals.clone(), success.indices.clone());
+        let packed = crate::packet::pack_response(Response::Ok(Box::new(success)), &[]).unwrap();
+        match decode_reply(&packed).unwrap() {
+            Response::Ok(back) => assert_eq!((back.positions, back.normals, back.indices), expected),
+            other => panic!("expected Ok, got {other:?}"),
+        }
+
+        // 3. Binary packet whose LE json_len happens to start with 0x7b ('{', i.e. 123 % 256)
+        let mut pad = 0usize;
+        let tricky = loop {
+            let msg = "x".repeat(pad);
+            let resp = Response::Error { stage: "s".into(), message: msg };
+            let bytes = crate::packet::pack_response(resp, &[]).unwrap();
+            if bytes.first() == Some(&b'{') {
+                break bytes;
+            }
+            pad += 1;
+            assert!(pad < 300, "should hit 0x7b within 256 lengths");
+        };
+        assert_eq!(tricky.first(), Some(&b'{'));
+        match decode_reply(&tricky).unwrap() {
+            Response::Error { stage, message } => {
+                assert_eq!(stage, "s");
+                assert_eq!(message.len(), pad);
+            }
+            other => panic!("expected Error, got {other:?}"),
         }
     }
 }

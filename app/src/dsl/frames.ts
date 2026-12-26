@@ -1,11 +1,12 @@
 import { isObject } from "../selectors";
+import { aimFrame } from "./frame-ergonomics";
 import { type FrameRefAst, frameToAst, hasFaceProvenance, symbolicRefusal } from "./frame-ref";
 import { editDistance } from "./modules";
 import { isPair, type SectionEntry } from "./section";
 import { describeArgument } from "./selections";
 import { Shape } from "./shape";
 import { DEG, cross3, type V3, unit3 } from "./text-layout";
-import { type AxisDirection } from "./types";
+import { type AimOptions, type AxisDirection } from "./types";
 
 // ---------------------------------------------------------------------------
 // Frames: a place and three directions, read off the shapes the script made.
@@ -146,6 +147,7 @@ const DROPPING_OPS: Record<string, string> = {
   step_in: "dropIn",
   pocket_for: "dropIn",
   piece: "pieces",
+  select_body: "piece",
   patch: "patch",
   stitch: "stitchSurfaces",
   offset_surface: "offsetSurface",
@@ -486,6 +488,42 @@ export class Frame {
       });
     }
     return faceFrame(this._origin, z);
+  }
+
+  /**
+   * Rotated in place (keeping `origin`) so `+z` points toward `target` (a world
+   * point `[x, y, z]` or another `Frame`, numeric or kernel-resolved).
+   *
+   * - Uses `face()`'s canonical tangent orientation by default, or locks roll
+   *   with `{ up }` (refused if `up` is parallel to the aim axis or zero).
+   * - Refused if `target` coincides with this frame's origin.
+   *
+   * @example
+   *     // a strut aimed from one post's top face to another post's top face
+   *     const a = box(10, 10, 10).at(-20, 0, 5);
+   *     const b = box(10, 10, 20).at(20, 0, 10);
+   *     return union(a, b, cylinder(2, 41).in(a.face("+z").toward(b.face("+z")), "bottom"));
+   */
+  toward(target: [number, number, number] | Frame, options?: AimOptions): Frame {
+    return aimFrame(this, target, options, false);
+  }
+
+  /**
+   * Rotated in place (keeping `origin`) so `+z` points away from `target` (a
+   * world point `[x, y, z]` or another `Frame`, numeric or kernel-resolved).
+   *
+   * - Uses `face()`'s canonical tangent orientation by default, or locks roll
+   *   with `{ up }` (refused if `up` is parallel to the aim axis or zero).
+   * - Refused if `target` coincides with this frame's origin.
+   *
+   * @example
+   *     // a mounting boss pointing radially outward away from the origin
+   *     const hub = cylinder(15, 10);
+   *     const mount = frame(15, 0, 0).awayFrom([0, 0, 0]);
+   *     return hub.union(cylinder(4, 12).in(mount, "bottom"));
+   */
+  awayFrom(target: [number, number, number] | Frame, options?: AimOptions): Frame {
+    return aimFrame(this, target, options, true);
   }
 
   /**

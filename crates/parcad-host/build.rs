@@ -1,8 +1,56 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() {
     bundle_dsl();
     bundle_modules();
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-env=PARCAD_JUDGED_WITH={:016x}", judged_with());
+}
+
+/// Every source this host reads a build and judges it with, for the key a
+/// build is kept on disk by (`disk_cache/key.rs`). The kernel is not here: the
+/// worker is another program, and that key digests its file.
+const JUDGED_WITH: &[&str] = &[
+    "src",
+    "../parcad-evaluation/src",
+    "../parcad-occt/src",
+    "../parcad-core/src",
+    "../../Cargo.lock",
+];
+
+/// FNV-1a over every file in `JUDGED_WITH`, by relative path and contents, in a fixed order.
+fn judged_with() -> u64 {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let mut files = Vec::new();
+    for source in JUDGED_WITH {
+        println!("cargo:rerun-if-changed={source}");
+        sources_under(&manifest.join(source), &mut files);
+    }
+    files.sort();
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    for file in files {
+        let relative = file.strip_prefix(&manifest).expect("every source is under the manifest");
+        let contents = std::fs::read(&file).unwrap_or_else(|e| panic!("cannot read {}: {e}", file.display()));
+        for byte in relative.to_string_lossy().bytes().chain([0]).chain(contents).chain([0]) {
+            digest ^= u64::from(byte);
+            digest = digest.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    digest
+}
+
+/// Dotfiles are left out: an editor's swap file or a `.DS_Store` is not source.
+fn sources_under(path: &Path, files: &mut Vec<PathBuf>) {
+    if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
+        return;
+    }
+    if path.is_dir() {
+        for entry in std::fs::read_dir(path).unwrap_or_else(|e| panic!("cannot list {}: {e}", path.display())) {
+            sources_under(&entry.expect("a directory entry").path(), files);
+        }
+    } else if path.is_file() {
+        files.push(path.to_path_buf());
+    }
 }
 
 /// Compile `app/src/dsl.ts` into one plain-JS file for the script sandbox.

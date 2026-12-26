@@ -43,10 +43,12 @@ use std::rc::Rc;
 pub(crate) mod surfaces;
 pub use surfaces::{kind_of, Kind};
 
+mod ahead;
 mod anchors;
 mod assembly;
 mod boolean;
 mod cache;
+mod dfm;
 mod fit;
 mod frames;
 mod lineage;
@@ -63,6 +65,7 @@ mod validity;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use ahead::build_ahead;
 pub use anchors::{anchors_to_measure, resolve_motion_specs};
 pub use assembly::{build_part, build_with_treatment_edges, BuiltBody, BuiltPart, NamedFaces};
 pub use cache::{with_reuse, BuildCache};

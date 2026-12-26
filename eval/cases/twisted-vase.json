@@ -1,0 +1,26 @@
+{
+  "name": "twisted-vase",
+  "script": "examples/showpieces/twisted-vase.js",
+  "why": "The seeded vase: a smooth loft through 45 seven-lobed sections that turn 150 degrees from foot to lip, hollowed by a 2 mm wall with a closed floor. No closed form, so the volume and box are recorded as measured. One watertight body with no void is what goes wrong when either skin crosses itself or the hollow breaks through; its print check passed with a 1.995 mm thinnest wall on 2026-12-24.",
+  "brep": {
+    "timeout_s": 120.0,
+    "requires": [
+      "fitted-sections",
+      "loft-wall"
+    ],
+    "volume_mm3": 114627.87,
+    "size": [
+      117.309,
+      116.316,
+      190.0
+    ],
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "tolerance": {
+      "size_mm": 0.02,
+      "volume_pct": 0.2,
+      "triangles_pct": 5.0
+    }
+  }
+}

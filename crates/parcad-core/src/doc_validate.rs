@@ -6,9 +6,24 @@ use crate::graph::{Doc, NamedBody, NodeId, Op, Process, V3};
 
 pub(crate) fn validate_doc(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
     validate_bodies(doc, live)?;
+    crate::group::validate_groups_and_members(doc, live)?;
+    validate_extrude_with_holes(doc, live)?;
     validate_checks(doc)?;
     validate_frame_ops(doc, live)?;
     validate_blends(doc, live)?;
+    Ok(())
+}
+
+fn validate_extrude_with_holes(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
+    for &id in live {
+        if let Op::Extrude { profile, holes, height, draft } = &doc.nodes[id].op {
+            if !holes.is_empty() {
+                let label = doc.nodes[id].tag.as_deref().unwrap_or("untagged");
+                crate::extrude_holes::validate_extrude_holes(profile, holes, *height, *draft)
+                    .map_err(|e| anyhow::anyhow!("node {id} ({label}): {e}"))?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -49,6 +64,11 @@ fn validate_frame_ops(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
                 frame
                     .validate()
                     .map_err(|e| anyhow::anyhow!("node {id} (define_anchor) frame: {e}"))?;
+            }
+            Op::SelectBody { selector, .. } => {
+                selector
+                    .validate()
+                    .map_err(|e| anyhow::anyhow!("node {id} (select_body): {e}"))?;
             }
             _ => {}
         }
@@ -162,6 +182,7 @@ fn validate_bodies(doc: &Doc, live: &[NodeId]) -> anyhow::Result<()> {
             }
         }
         validate_printed_together(bodies)?;
+        validate_groups(bodies)?;
         let mut seen = std::collections::HashSet::new();
         for body in bodies {
             if body.name.trim().is_empty() {
@@ -247,29 +268,60 @@ fn validate_printed_together(bodies: &[NamedBody]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A check says one name and means one thing, so no name is a body's and a
+/// group's, or that of two groups in different places.
+fn validate_groups(bodies: &[NamedBody]) -> anyhow::Result<()> {
+    let mut places: Vec<&[String]> = Vec::new();
+    for body in bodies {
+        let elsewhere = |b: &&NamedBody| b.printed_together.is_some() && b.printed_together == body.printed_together && b.group != body.group;
+        if let Some(other) = bodies.iter().find(elsewhere) {
+            let object = body.printed_together.as_deref().unwrap_or_default();
+            anyhow::bail!("bodies {:?} and {:?} print together in {object:?} from two different groups; give each printedTogether its own name", body.name, other.name);
+        }
+        for depth in 1..=body.group.len() {
+            let place = &body.group[..depth];
+            let name = &place[depth - 1];
+            if name.trim().is_empty() {
+                anyhow::bail!("body {:?} is in a group with an empty name; name each group: `return {{ display: {{ ring, glass }} }}`", body.name);
+            }
+            if bodies.iter().any(|b| b.name == *name) {
+                anyhow::bail!("{name:?} names a body and a group of them; a check could mean either, so rename one");
+            }
+            if bodies.iter().any(|b| b.printed_together.as_ref() == Some(name)) {
+                anyhow::bail!("{name:?} names a printedTogether and a group; rename one");
+            }
+            if places.iter().any(|other| other.last() == Some(name) && *other != place) {
+                anyhow::bail!("two groups are both named {name:?}; give each group its own name");
+            }
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_checks(doc: &Doc) -> anyhow::Result<()> {
-    if doc.checks.is_empty() && doc.mechanism.is_none() {
+    if doc.checks.is_empty() && doc.mechanism.is_none() && doc.movements.is_empty() {
         return Ok(());
     }
-    let bodies: Vec<&str> = doc
-        .bodies()
-        .map(|b| b.iter().map(|b| b.name.as_str()).collect())
-        .unwrap_or_default();
-    let linkage = match &doc.mechanism {
-        Some(mechanism) => {
-            mechanism.validate(&bodies).map_err(|e| anyhow::anyhow!("{e}"))?;
-            Some(mechanism.resolve().map_err(|e| anyhow::anyhow!("{e}"))?)
-        }
-        None => None,
-    };
+    let names = doc.names();
+    if doc.mechanism.is_some() && !doc.movements.is_empty() {
+        anyhow::bail!("the graph has a mechanism and movements; a part has one mechanism on one drive, or names every movement");
+    }
+    crate::mechanism::validate_movements(&doc.movements).map_err(|e| anyhow::anyhow!("{e}"))?;
+    for mechanism in doc.mechanism.iter().chain(&doc.movements) {
+        mechanism.validate(&names.bodies).map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    let linkages = doc.linkages().map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut tags: Vec<&str> = doc.tags().into_iter().map(|(_, tag)| tag).collect();
     tags.dedup();
     for (index, check) in doc.checks.iter().enumerate() {
         check
-            .validate(index + 1, &bodies, &tags, linkage.as_ref())
+            .validate(index + 1, &names, &tags, &linkages)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
-        if let (Some(linkage), Some(_)) = (&linkage, &check.moves) {
-            if check.moving_pairs(linkage, &bodies, &doc.checks).is_empty() {
+        if check.moves.is_some() {
+            if linkages.iter().all(|linkage| check.moving_pairs(linkage, &names, &doc.checks).is_empty()) {
                 anyhow::bail!(
                     "check {} ({}) reads no pair: every pair the mechanism moves is named by a pushes check, so drop \
                      this check or name the bodies it is about",

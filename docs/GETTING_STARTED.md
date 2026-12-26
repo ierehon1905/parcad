@@ -42,8 +42,9 @@ brew tap ierehon1905/parcad && brew trust ierehon1905/parcad && brew install par
 parcad serve   # then open http://127.0.0.1:4242
 ```
 
-Windows: `winget install ParCAD.ParCAD`. The rest is in the
-[README](../README.md#install-it).
+Windows: run the installer from the
+[latest release](https://github.com/ierehon1905/parcad/releases/latest). The
+rest is in the [README](../README.md#install-it).
 
 Then connect your agent:
 

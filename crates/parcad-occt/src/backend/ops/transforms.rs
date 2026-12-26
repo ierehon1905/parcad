@@ -35,6 +35,20 @@ pub(in crate::backend) fn lower_mirror(doc: &Doc, node: &parcad_core::graph::Nod
         }
     };
 
+    if let Some(members) = inner.group {
+        let (shape, moved) = mirror_group(members, n, offset);
+        return Ok(BuiltShape {
+            shape,
+            lineage: EdgeLineage::default(),
+            features: TreatmentFeatures::default(),
+            collisions: Vec::new(),
+            frame: inner.frame.mirrored(n, offset),
+            anchors: inner.anchors.mirrored(n, offset),
+            group: Some(moved),
+        }
+        .named(node.tag.as_deref()));
+    }
+
     let input_shape = inner.shape.clone();
     let shape = place(reflect(inner.shape));
     let features = TreatmentFeatures {
@@ -59,6 +73,7 @@ pub(in crate::backend) fn lower_mirror(doc: &Doc, node: &parcad_core::graph::Nod
         collisions,
         frame,
         anchors,
+        group: None,
     }
     .named(node.tag.as_deref())
     })
@@ -78,10 +93,27 @@ pub(in crate::backend) fn lower_rotate(doc: &Doc, node: &parcad_core::graph::Nod
         "rotate node {id} ({label}) {degrees}° about ({}, {}, {})",
         axis.x, axis.y, axis.z
     ));
+    let axis_dir = dir.normalize();
+    let radians = degrees.to_radians();
+    let turn = glam::DQuat::from_axis_angle(axis_dir, radians);
+    let rot = DMat3::from_quat(turn);
+    if let Some(members) = inner.group {
+        let (shape, moved) = transform_group_rigid(members, rot, offset);
+        return Ok(BuiltShape {
+            shape,
+            lineage: EdgeLineage::default(),
+            features: TreatmentFeatures::default(),
+            collisions: Vec::new(),
+            frame: inner.frame.transformed_rigid(rot, offset),
+            anchors: inner.anchors.transformed_rigid(rot, offset),
+            group: Some(moved),
+        }
+        .named(node.tag.as_deref()));
+    }
     let input_shape = inner.shape.clone();
     let turned = inner
         .shape
-        .rotated(DVec3::ZERO, dir.normalize(), degrees.to_radians());
+        .rotated(DVec3::ZERO, axis_dir, radians);
     let shape = if offset == DVec3::ZERO {
         turned
     } else {
@@ -89,14 +121,12 @@ pub(in crate::backend) fn lower_rotate(doc: &Doc, node: &parcad_core::graph::Nod
     };
     let features = inner
         .features
-        .rotated(DVec3::ZERO, dir.normalize(), degrees.to_radians());
+        .rotated(DVec3::ZERO, axis_dir, radians);
     let features = if offset == DVec3::ZERO {
         features
     } else {
         features.translated(offset)
     };
-    let axis_dir = dir.normalize();
-    let radians = degrees.to_radians();
     let lineage = inner.lineage.through_transform(&input_shape, &shape, |shape| {
         let turned = shape.rotated(DVec3::ZERO, axis_dir, radians);
         if offset == DVec3::ZERO {
@@ -105,8 +135,6 @@ pub(in crate::backend) fn lower_rotate(doc: &Doc, node: &parcad_core::graph::Nod
             turned.translated(offset)
         }
     });
-    let turn = glam::DQuat::from_axis_angle(axis_dir, radians);
-    let rot = DMat3::from_quat(turn);
     let collisions = moved_collisions(inner.collisions, &|p| turn * p + offset);
     let frame = inner.frame.transformed_rigid(rot, offset);
     let anchors = inner.anchors.transformed_rigid(rot, offset);
@@ -117,6 +145,7 @@ pub(in crate::backend) fn lower_rotate(doc: &Doc, node: &parcad_core::graph::Nod
         collisions,
         frame,
         anchors,
+        group: None,
     }
     .named(node.tag.as_deref())
     })
@@ -140,6 +169,19 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
         let factors = v(*by);
         let inner = build_node(doc, *child, DVec3::ZERO)?;
         breadcrumb(&format!("scale node {id} ({label}) by {factors}"));
+        if let Some(members) = inner.group {
+            let (shape, moved) = scale_group_axes(members, factors, offset, id, label)?;
+            return Ok(BuiltShape {
+                shape,
+                lineage: EdgeLineage::default(),
+                features: TreatmentFeatures::default(),
+                collisions: Vec::new(),
+                frame: inner.frame.scaled(factors, offset),
+                anchors: inner.anchors.scaled(factors, offset),
+                group: Some(moved),
+            }
+            .named(node.tag.as_deref()));
+        }
         let stretch = |shape: Shape| -> Option<Shape> {
             let scaled = shape.scaled_axes(factors)?;
             Some(if offset == DVec3::ZERO { scaled } else { scaled.translated(offset) })
@@ -192,11 +234,26 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
             collisions,
             frame,
             anchors,
+            group: None,
         }
         .named(node.tag.as_deref()));
     }
     let inner = build_node(doc, *child, DVec3::ZERO)?;
     breadcrumb(&format!("scale node {id} ({label}) by {uniform}"));
+    if let Some(members) = inner.group {
+        let factors = DVec3::splat(uniform);
+        let (shape, moved) = scale_group_uniform(members, uniform, offset);
+        return Ok(BuiltShape {
+            shape,
+            lineage: EdgeLineage::default(),
+            features: TreatmentFeatures::default(),
+            collisions: Vec::new(),
+            frame: inner.frame.scaled(factors, offset),
+            anchors: inner.anchors.scaled(factors, offset),
+            group: Some(moved),
+        }
+        .named(node.tag.as_deref()));
+    }
     let input_shape = inner.shape.clone();
     let scaled = inner.shape.scaled_uniform(DVec3::ZERO, uniform);
     let shape = if offset == DVec3::ZERO {
@@ -229,6 +286,7 @@ pub(in crate::backend) fn lower_scale(doc: &Doc, node: &parcad_core::graph::Node
         collisions,
         frame,
         anchors,
+        group: None,
     }
     .named(node.tag.as_deref())
     })
@@ -337,6 +395,7 @@ pub(in crate::backend) fn lower_offset(doc: &Doc, node: &parcad_core::graph::Nod
         collisions: solid.collisions,
         frame: KernelAnchor::at(offset),
         anchors: KernelAnchors::default(),
+        group: None,
     }
     .named(node.tag.as_deref())
     })

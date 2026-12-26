@@ -1,0 +1,418 @@
+{
+  "name": "frame-aim-and-mate-options",
+  "script": "eval/scripts/frame-aim-and-mate-options.js",
+  "why": "Closed-form verification of Frame.toward (symbolic postA.top -> postB.top), Frame.awayFrom with custom up (+y), Shape.mate({ gap: 0.5, turn: 90 }), Shape.mate({ flush: true }) in a 9x9 cutout, and Group.mate({ flush: true, gap: 1 }). Exact body volumes: postA = 1440 - 40*pi = 1314.336, postB = 2880 - 80*pi = 2628.673, strut = 80*pi = 251.327, boss = 240, panel = 4800 - 24*pi - 486 = 4238.602, cap = 640, button = 256, carrier = 128, die = 32. Total = 9728.938 mm^3.",
+  "brep": {
+    "size": [
+      52.0,
+      56.0,
+      34.0
+    ],
+    "volume_mm3": 9728.938,
+    "area_mm2": 6331.451,
+    "triangles": 844,
+    "bodies": 9,
+    "voids": 0,
+    "stands_on_mm2": 969.423,
+    "stands_on_patches": 3,
+    "watertight": true,
+    "faces": 58,
+    "edges": 240,
+    "curves": 116,
+    "tangent_curves": 0,
+    "requires": [
+      "part-checks",
+      "body-groups",
+      "body-process",
+      "frame-ref",
+      "composable-groups",
+      "frame-aim",
+      "mate-options"
+    ],
+    "named_bodies": {
+      "boss": {
+        "size": [
+          10.0,
+          6.0,
+          4.0
+        ],
+        "volume_mm3": 240.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "button": {
+        "size": [
+          8.0,
+          8.0,
+          4.0
+        ],
+        "volume_mm3": 256.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "cap": {
+        "size": [
+          10.0,
+          16.0,
+          4.0
+        ],
+        "volume_mm3": 640.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "carrier": {
+        "size": [
+          8.0,
+          8.0,
+          2.0
+        ],
+        "volume_mm3": 128.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "die": {
+        "size": [
+          4.0,
+          4.0,
+          2.0
+        ],
+        "volume_mm3": 32.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "panel": {
+        "size": [
+          40.0,
+          20.0,
+          6.0
+        ],
+        "volume_mm3": 4238.602,
+        "faces": 11,
+        "edges": 54,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "postA": {
+        "size": [
+          12.0,
+          12.0,
+          10.0
+        ],
+        "volume_mm3": 1314.336,
+        "faces": 7,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "postB": {
+        "size": [
+          12.0,
+          12.0,
+          20.0
+        ],
+        "volume_mm3": 2628.673,
+        "faces": 7,
+        "edges": 30,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "strut": {
+        "size": [
+          20.372,
+          3.995,
+          8.729
+        ],
+        "volume_mm3": 251.327,
+        "faces": 3,
+        "edges": 6,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "boss/button": {
+        "verdict": "clear",
+        "clearance_mm": 40.915,
+        "interference_mm3": 0.0
+      },
+      "boss/cap": {
+        "verdict": "clear",
+        "clearance_mm": 34.946,
+        "interference_mm3": 0.0
+      },
+      "boss/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 29.155,
+        "interference_mm3": 0.0
+      },
+      "boss/die": {
+        "verdict": "clear",
+        "clearance_mm": 28.601,
+        "interference_mm3": 0.0
+      },
+      "boss/panel": {
+        "verdict": "clear",
+        "clearance_mm": 36.125,
+        "interference_mm3": 0.0
+      },
+      "button/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 11.254,
+        "interference_mm3": 0.0
+      },
+      "button/die": {
+        "verdict": "clear",
+        "clearance_mm": 13.975,
+        "interference_mm3": 0.0
+      },
+      "cap/button": {
+        "verdict": "clear",
+        "clearance_mm": 4.192,
+        "interference_mm3": 0.0
+      },
+      "cap/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 6.185,
+        "interference_mm3": 0.0
+      },
+      "cap/die": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "carrier/die": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 16.0,
+        "contact_patches": 1
+      },
+      "panel/button": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "panel/cap": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "panel/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 4.0,
+        "interference_mm3": 0.0
+      },
+      "panel/die": {
+        "verdict": "clear",
+        "clearance_mm": 6.0,
+        "interference_mm3": 0.0
+      },
+      "postA/boss": {
+        "verdict": "clear",
+        "clearance_mm": 21.932,
+        "interference_mm3": 0.0
+      },
+      "postA/button": {
+        "verdict": "clear",
+        "clearance_mm": 37.202,
+        "interference_mm3": 0.0
+      },
+      "postA/cap": {
+        "verdict": "clear",
+        "clearance_mm": 27.156,
+        "interference_mm3": 0.0
+      },
+      "postA/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 14.903,
+        "interference_mm3": 0.0
+      },
+      "postA/die": {
+        "verdict": "clear",
+        "clearance_mm": 17.705,
+        "interference_mm3": 0.0
+      },
+      "postA/panel": {
+        "verdict": "clear",
+        "clearance_mm": 24.0,
+        "interference_mm3": 0.0
+      },
+      "postA/postB": {
+        "verdict": "clear",
+        "clearance_mm": 28.0,
+        "interference_mm3": 0.0
+      },
+      "postA/strut": {
+        "verdict": "clear",
+        "clearance_mm": 4.179,
+        "interference_mm3": 0.0
+      },
+      "postB/boss": {
+        "verdict": "clear",
+        "clearance_mm": 13.454,
+        "interference_mm3": 0.0
+      },
+      "postB/button": {
+        "verdict": "clear",
+        "clearance_mm": 30.0,
+        "interference_mm3": 0.0
+      },
+      "postB/cap": {
+        "verdict": "clear",
+        "clearance_mm": 27.916,
+        "interference_mm3": 0.0
+      },
+      "postB/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 16.389,
+        "interference_mm3": 0.0
+      },
+      "postB/die": {
+        "verdict": "clear",
+        "clearance_mm": 19.216,
+        "interference_mm3": 0.0
+      },
+      "postB/panel": {
+        "verdict": "clear",
+        "clearance_mm": 24.0,
+        "interference_mm3": 0.0
+      },
+      "postB/strut": {
+        "verdict": "clear",
+        "clearance_mm": 4.411,
+        "interference_mm3": 0.0
+      },
+      "strut/boss": {
+        "verdict": "clear",
+        "clearance_mm": 11.339,
+        "interference_mm3": 0.0
+      },
+      "strut/button": {
+        "verdict": "clear",
+        "clearance_mm": 35.548,
+        "interference_mm3": 0.0
+      },
+      "strut/cap": {
+        "verdict": "clear",
+        "clearance_mm": 30.129,
+        "interference_mm3": 0.0
+      },
+      "strut/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 17.884,
+        "interference_mm3": 0.0
+      },
+      "strut/die": {
+        "verdict": "clear",
+        "clearance_mm": 19.188,
+        "interference_mm3": 0.0
+      },
+      "strut/panel": {
+        "verdict": "clear",
+        "clearance_mm": 28.683,
+        "interference_mm3": 0.0
+      }
+    },
+    "checks": {
+      "passed": 5
+    },
+    "overhang": {
+      "boss": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 60.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "button": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 64.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "cap": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 160.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "panel": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 706.474,
+        "faces": 0,
+        "bridges": 0
+      },
+      "postA": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 131.474,
+        "faces": 0,
+        "bridges": 0
+      },
+      "postB": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 131.474,
+        "faces": 0,
+        "bridges": 0
+      },
+      "strut": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 60.264,
+        "bed_mm2": 0.0,
+        "faces": 1,
+        "bridges": 0
+      }
+    }
+  }
+}

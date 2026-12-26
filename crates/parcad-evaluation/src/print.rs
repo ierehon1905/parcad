@@ -17,10 +17,26 @@ use parcad_core::brief::OverhangAngle;
 use parcad_core::graph::{js_string, Doc, Op};
 use parcad_occt::protocol::{DrawnCorner, FaceSummary, Overhang, ThicknessResult, ThicknessSample, ThinKind, ThreadReading};
 use serde::ser::{SerializeMap, Serializer};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+type StaticStr = &'static str;
+
+const PRINT_CHECK_NOTE: &str = "`failed` is material under floor_mm, a returned shape in several pieces or a piece \
+               above its bed: export_part, save_project and a saving edit_part refuse it unless \
+               allow_failing gives the reason. `flagged` may not print as drawn, the likeliest to fail \
+               first: a piece bigger than the bed, a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
+               another feature, overhang under overhang_deg. `passed` found none of these and \
+               measured nothing else. `tricks` are ops in the script that changed the shape so it prints, \
+               listed under any verdict: the user's choice, not a fix. A part is done when this is \
+               `passed` or the user has been told each flag left, and has been told of a trick you \
+               added: say the first and its fix once, and change the part on their yes";
+
+const ANGLE_FROM_BRIEF: &str = "the brief's overhangFromBedDeg, the user's word on their printer";
+const ANGLE_FROM_DEFAULT: &str = "the default, the slicers' usual";
 
 mod bed;
 mod drawn;
+mod read_back;
 mod tricks;
 use bed::held_up;
 use drawn::{corner_in_plan, in_object, InObject};
@@ -56,49 +72,50 @@ const LISTED: usize = 6;
 const PIECES_LISTED: usize = 12;
 
 /// The verdict on whether the part prints, judged on the build it is about.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PrintCheck {
     /// `passed` (nothing found in pieces, walls or overhang), `flagged`
     /// (places that may not print as drawn, the likeliest first) or `failed`
     /// (nothing prints there; export_part, save_project and a saving
     /// edit_part refuse it unless `allow_failing` gives a reason).
-    pub verdict: &'static str,
+    #[serde(deserialize_with = "read_back::print_verdict")]
+    pub verdict: StaticStr,
     /// What fails: the one shape a script returns, in several pieces; a
     /// piece that starts above its body's bed; then material under
     /// `floor_mm`, worst first.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<PrintFinding>,
     /// What is flagged: a named body in several pieces, a ceiling no bridge
     /// carries whole, walls between `floor_mm` and `minimum_mm`, every cut
     /// into a feature it was not for, and any other overhang but a ceiling a
     /// few lines across, such as an engraving's on the bed.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flagged: Vec<PrintFinding>,
     /// Print tricks in the script, whatever the verdict: each op that
     /// changed the drawn shape so it prints, kind `trick`, with the faces it
     /// left on the part. The user's choice; absent when the script has none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tricks: Vec<PrintFinding>,
-    /// For a user who prints with supports (`brief({ supports: true })`): what
+    /// For a user who prints with supports (`brief: { supports: true }`): what
     /// hangs, body by body, and the plastic holding it takes. Not a flag.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports: Option<String>,
     /// Findings past the `LISTED` each list carries.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub unlisted: usize,
     /// The thinnest wall anywhere in the part that is not a sharp edge's own
     /// reading, with the two features it lies between. Absent when the sweep
     /// found nothing under `minimum_mm` and nothing else to report.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinnest: Option<PrintFinding>,
     /// Each body as it prints — up its declared `.printedUp()` axis, or +z as
     /// drawn — with its bed contact and overhang in that orientation. A
     /// reference body is never printed and is not here.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<BodyPrint>,
     /// The bodies that are not printed (`.made()`, `.bought()`) and what
     /// they are held to instead; absent when every body prints.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_printed: Option<String>,
     pub floor_mm: f64,
     pub minimum_mm: f64,
@@ -107,11 +124,13 @@ pub struct PrintCheck {
     pub overhang_deg: f64,
     /// Where `overhang_deg` came from: the default, or the brief's
     /// `overhangFromBedDeg`, the user's word on their printer.
-    pub overhang_deg_from: &'static str,
+    #[serde(deserialize_with = "read_back::angle_from")]
+    pub overhang_deg_from: StaticStr,
     /// Surface points the sweep measured from.
     pub samples: usize,
     /// What was measured and what the thresholds mean.
-    pub note: &'static str,
+    #[serde(deserialize_with = "read_back::print_note")]
+    pub note: StaticStr,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -120,7 +139,7 @@ fn is_zero(n: &usize) -> bool {
 
 
 /// One body as it prints.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BodyPrint {
     /// The body's name; `part` for a part in one solid.
     pub body: String,
@@ -139,14 +158,14 @@ pub struct BodyPrint {
     /// The largest of them: its angle to the bed (0° a ceiling, exact on a
     /// plane, else the steepest sampled part of a curved face), area, centre,
     /// widest span across the bed and height above it.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overhangs: Vec<OverhangFaceReport>,
     /// Ceilings crossed through the middle from wall to wall: the shortest
     /// such line, with the drop beneath it. `hanging_mm2` is what of the
     /// ceiling a hole, a slot or an open edge keeps every straight strand
     /// from carrying wall to wall, laid the best way: absent on a ceiling
     /// that bridges whole.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bridges: Vec<BridgeReport>,
     /// The axis that leaves the least facing down, when another does better
     /// than this one: what the overhang flag's `fix` says, and nowhere else.
@@ -179,9 +198,9 @@ pub struct BodyPrint {
     pub sampled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverhangFaceReport {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     pub surface: String,
     pub angle_deg: f64,
@@ -192,22 +211,22 @@ pub struct OverhangFaceReport {
     pub height_mm: f64,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BridgeReport {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     pub span_mm: f64,
     pub drop_mm: f64,
     pub at: [f64; 3],
     /// The least area that strands laid one way leave short of a wall, mm²,
     /// and the longest of those strands.
-    #[serde(skip_serializing_if = "is_nothing")]
+    #[serde(default, skip_serializing_if = "is_nothing")]
     pub hanging_mm2: f64,
-    #[serde(skip_serializing_if = "is_nothing")]
+    #[serde(default, skip_serializing_if = "is_nothing")]
     pub hanging_reach_mm: f64,
     /// What `.bridgeHoles()` would leave hanging of it, mm²: present when the
     /// ceiling has a hole that can be stepped over.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stepped_mm2: Option<f64>,
 }
 
@@ -507,7 +526,7 @@ impl BodyPrint {
         let ways: Vec<String> = measured
             .into_iter()
             .flatten()
-            .chain([split, "redraw it so nothing hangs there".to_string(), "print it with supports, on the user's word that they do: brief({ supports: true })".to_string()])
+            .chain([split, "redraw it so nothing hangs there".to_string(), "print it with supports, on the user's word that they do: `brief: { supports: true }`".to_string()])
             .collect();
         let no_axis = if self.turned.is_none() { " No axis it can stand on leaves less facing down." } else { "" };
         // Facing down is not hanging: a roof stepped over its holes faces down on every step and bridges on each.
@@ -557,7 +576,7 @@ fn measured_at(angle: OverhangAngle) -> String {
     }
     format!(
         "This is the geometry at the default {}° from the bed, not a verdict on the printer. If the user says what angle from the bed \
-         their printer prints without support, brief({{ overhangFromBedDeg }}) measures at that; it is their word, never an angle chosen to clear this flag",
+         their printer prints without support, `brief: {{ overhangFromBedDeg }}` measures at that; it is their word, never an angle chosen to clear this flag",
         angle.deg
     )
 }
@@ -565,60 +584,61 @@ fn measured_at(angle: OverhangAngle) -> String {
 /// Where the print check's angle came from, as the reply says it.
 fn angle_from(angle: OverhangAngle) -> &'static str {
     if angle.stated {
-        "the brief's overhangFromBedDeg, the user's word on their printer"
+        ANGLE_FROM_BRIEF
     } else {
-        "the default, the slicers' usual"
+        ANGLE_FROM_DEFAULT
     }
 }
 
 /// One place the print check has something to say about.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PrintFinding {
     /// `pieces` (a body in several), `floating` (pieces that start above
     /// the bed), `bed` (a piece bigger than the bed), `thin` (a wall or a feather), `collision` (a cut into a
     /// feature it was not for) or `overhang`; in `tricks`, `trick`.
-    pub kind: &'static str,
+    #[serde(deserialize_with = "read_back::finding_kind")]
+    pub kind: StaticStr,
     /// The finding in one sentence, with its measurement and where.
     pub what: String,
     /// What to change, in a sentence.
     pub fix: String,
     /// The named body it is in, for a part in several.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
     /// For `thin`: the wall's thickness, and `feather`, `wall`, `edge`, `corner` (a point an outline drew, which a slicer leaves off), `colour` (a colour running out against one printed with it) or `thread` (a screw thread's own crest).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thickness_mm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thin_kind: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_back::thin_kind")]
+    pub thin_kind: Option<StaticStr>,
     /// For `collision`: the mm³ the cut took from the feature.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_mm3: Option<f64>,
     /// For `overhang`: the unsupported area in the body's print orientation.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported_mm2: Option<f64>,
     /// Where: a point on the surface, and for a wall the point opposite.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<[f64; 3]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opposite: Option<[f64; 3]>,
     /// The two features the material lies between, or the cut and the
     /// feature it took from: tags where there are tags, else the geometry.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub between: Option<[String; 2]>,
     /// For `pieces`: each piece, largest first, the first `PIECES_LISTED`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pieces: Vec<PieceReport>,
     /// For `overhang`: the faces it is about by their number in the part,
     /// the one `what` opens with first; for `trick`, the faces it made. For
     /// a window to light; a tool reply drops it.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(skip)]
     pub faces: Vec<u32>,
 }
 
 /// One free-standing piece of a printed body, off the mesh, to its
 /// `resolution_mm`.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PieceReport {
     pub size: [f64; 3],
     pub bounds_min: [f64; 3],
@@ -1215,15 +1235,7 @@ pub fn judge(
         overhang_deg: angle.deg,
         overhang_deg_from: angle_from(angle),
         samples: result.samples,
-        note: "`failed` is material under floor_mm, a returned shape in several pieces or a piece \
-               above its bed: export_part, save_project and a saving edit_part refuse it unless \
-               allow_failing gives the reason. `flagged` may not print as drawn, the likeliest to fail \
-               first: a piece bigger than the bed, a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
-               another feature, overhang under overhang_deg. `passed` found none of these and \
-               measured nothing else. `tricks` are ops in the script that changed the shape so it prints, \
-               listed under any verdict: the user's choice, not a fix. A part is done when this is \
-               `passed` or the user has been told each flag left, and has been told of a trick you \
-               added: say the first and its fix once, and change the part on their yes",
+        note: PRINT_CHECK_NOTE,
     }))
 }
 
@@ -1237,7 +1249,7 @@ pub struct Verdicts {
     /// carries none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checks: Option<ChecksReport>,
-    /// What the part is for, judged on this build — or, with no `brief()` in
+    /// What the part is for, judged on this build — or, with no `brief` in
     /// the script, the one line saying its size is measured against nothing.
     /// Absent only for a surface, which has neither size nor volume to judge.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1581,7 +1593,7 @@ mod tests {
         assert_eq!(f.faces, [7, 3], "the faces a window lights, the one it opens with first");
         assert!(Verdicts { print_check: Some(check.clone()), ..Verdicts::default() }.unlit().print_check.unwrap().flagged[0].faces.is_empty());
         assert_eq!(f.what, "a 186.2 mm² ceiling on `lip`, 12 mm over the bed, is 1.5 mm across with no two walls to bridge between; body `lid` printed up -z has 214.3 mm² facing down under 45° from the bed on 9 faces; other bridges: 12.4 mm on `slot` over a 7.4 mm drop; a support prism would hold 61 mm³");
-        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or print it with supports, on the user's word that they do: brief({ supports: true }). No axis it can stand on leaves less facing down. This is the geometry at the default 45° from the bed, not a verdict on the printer. If the user says what angle from the bed their printer prints without support, brief({ overhangFromBedDeg }) measures at that; it is their word, never an angle chosen to clear this flag");
+        assert_eq!(f.fix, "before changing the part, offer the user the choice of these with your pick, each one built and measured, not guessed: split it where it overhangs; or redraw it so nothing hangs there; or print it with supports, on the user's word that they do: `brief: { supports: true }`. No axis it can stand on leaves less facing down. This is the geometry at the default 45° from the bed, not a verdict on the printer. If the user says what angle from the bed their printer prints without support, `brief: { overhangFromBedDeg }` measures at that; it is their word, never an angle chosen to clear this flag");
         assert_eq!((check.overhang_deg, check.overhang_deg_from), (45.0, "the default, the slicers' usual"));
         let names: Vec<(&str, &str, bool)> = check.bodies.iter().map(|b| (b.body.as_str(), b.up.as_str(), b.declared)).collect();
         assert_eq!(names, [("lid", "-z", true), ("base", "+z", false)]);
@@ -1619,6 +1631,8 @@ mod tests {
                 measured_mm2: None,
                 measured: None,
                 mismatch: None,
+                between: None,
+                also_failing: None,
                 at: None,
                 surface_of: None,
                 opposite_surface_of: None,

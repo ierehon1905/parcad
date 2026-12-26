@@ -12,40 +12,33 @@ import { describeArgument } from "./selections";
  * fails for a reason of its own.
  */
 /**
- * What every build is judged against; it never refuses a save. All of it is
- * the user's word, never written to clear a flag.
- *
- * - `envelope` is `[x, y, z]` in mm, any way round; `budgetCm3` plastic.
- * - `printer`: theirs, "Bambu A1", or `{ name, bed: [x, y, z] }`.
- * - `jointGapMm`: room two pieces need on a test print; else 0.2.
- * - `overhangFromBedDeg`: the angle they print without support, else 45;
- *   `supports: true`: they use supports.
- * - `asymmetric`: why holes are unmirrored.
- * - `material`: a name, or `{ name, strainAtYieldPct | strainAtBreakPct,
- *   source }`; `fitsTestPrinted: true` settles press fits.
- * - `holeFits`, `holesPrintSmallerByMm`, `drawHolesLarger`: see `holeDiameter`.
- *
- * @example
- *     brief({ envelope: [95, 70, 16], budgetCm3: 12, holds: ["3 × 2€"] });
- *     return box(90, 60, 12).cut(box(80, 50, 10).at(0, 0, 2));
- *
- * @remarks
- * Every reply carries a `brief` key — with none declared it says the part's
- * size and volume are measured against nothing, which is the whole nudge;
- * a script with a `size` check is told that check holds the size instead.
- * A brief is a sentence in the place a reader meets first, never a door.
- *
- * The coin-holder session (docs/COIN_HOLDER_REVIEW.md, Appendix C §1) built
- * five designs against "pocket", a word in the first user turn that no reply
- * ever compared anything to: the first build was 97 × 56 × 20 mm and every
- * number in its report was green. Two of that session's six user turns were
- * corrections of a requirement the part did not carry. parcad already held a
- * part's units so a file could not be misread and held nothing about what
- * the part was for.
+ * @internal The older way to state a {@link Brief}: a call at the top of the
+ * script. Saved parts carry it, so it stays; a part states its brief once.
  */
 export function brief(declared: Brief): void {
+  if (runState.importing.length === 0) runState.briefCalled = true;
+  declareBrief(declared);
+}
+
+const BRIEF_FORM = "return { bodies: { part }, brief: { envelope: [95, 70, 16] } }";
+
+/**
+ * @internal State the brief a returned object carries beside its bodies, and take it off
+ * the object: an importer spreads the bodies of a part, never what it was for.
+ */
+export function takeReturnedBrief(returned: unknown): void {
+  if (!isObject(returned) || !("brief" in returned)) return;
+  if (runState.importing.length === 0 && runState.briefCalled) {
+    throw new Error(`the brief is stated twice, by a brief() call and beside the bodies; keep the one beside them, an object: ${BRIEF_FORM}`);
+  }
+  if (returned.brief === undefined) return;
+  declareBrief(returned.brief as Brief);
+  if (runState.importing.length > 0) Reflect.deleteProperty(returned, "brief");
+}
+
+function declareBrief(declared: Brief): void {
   if (!isObject(declared)) {
-    throw new Error(`brief() takes an object such as { envelope: [95, 70, 16] }; got ${describeArgument(declared)}`);
+    throw new Error(`brief is an object beside the bodies, ${BRIEF_FORM}; got ${describeArgument(declared)}`);
   }
   const named = unknownKeys(declared, BRIEF_KEYS, (key, value) => {
     const normal = key.replace(/[_\- ]/g, "").toLowerCase();
@@ -56,55 +49,55 @@ export function brief(declared: Brief): void {
     if (synonym === "overhangFromBedDeg") return "overhangFromBedDeg, measured from the bed,";
     return synonym === undefined ? undefined : spelled(synonym, value);
   });
-  if (named) throw new Error(`brief() ${named}. A brief's keys are ${list(BRIEF_KEYS)}.`);
+  if (named) throw new Error(`brief ${named}. A brief's keys are ${list(BRIEF_KEYS)}.`);
   const envelope = declared.envelope;
   if (envelope !== undefined) {
     if (!Array.isArray(envelope) || envelope.length !== 3 || !envelope.every((d) => typeof d === "number" && d > 0 && Number.isFinite(d))) {
-      throw new Error(`brief() envelope is [x, y, z] in mm, each above zero; got ${describeArgument(envelope)}`);
+      throw new Error(`brief.envelope is [x, y, z] in mm, each above zero; got ${describeArgument(envelope)}`);
     }
   }
   if (declared.budgetCm3 !== undefined && !(typeof declared.budgetCm3 === "number" && declared.budgetCm3 > 0 && Number.isFinite(declared.budgetCm3))) {
-    throw new Error(`brief() budgetCm3 is a volume in cm³, above zero; got ${describeArgument(declared.budgetCm3)}`);
+    throw new Error(`brief.budgetCm3 is a volume in cm³, above zero; got ${describeArgument(declared.budgetCm3)}`);
   }
   if (declared.holds !== undefined && !(Array.isArray(declared.holds) && declared.holds.every((h) => typeof h === "string"))) {
-    throw new Error(`brief() holds is a list of strings, what the part holds in your own words; got ${describeArgument(declared.holds)}`);
+    throw new Error(`brief.holds is a list of strings, what the part holds in your own words; got ${describeArgument(declared.holds)}`);
   }
   const angle = declared.overhangFromBedDeg;
   if (angle !== undefined && !(typeof angle === "number" && angle > 0 && angle < 90)) {
-    throw new Error(`brief() overhangFromBedDeg is ${OVERHANG_FROM_RULE}; got ${describeArgument(angle)}`);
+    throw new Error(`brief.overhangFromBedDeg is ${OVERHANG_FROM_RULE}; got ${describeArgument(angle)}`);
   }
   if (declared.supports !== undefined && typeof declared.supports !== "boolean") {
-    throw new Error(`brief() supports is true when the user prints with supports, their word; got ${describeArgument(declared.supports)}`);
+    throw new Error(`brief.supports is true when the user prints with supports, their word; got ${describeArgument(declared.supports)}`);
   }
   if (declared.asymmetric !== undefined && !(typeof declared.asymmetric === "string" && declared.asymmetric.trim() !== "")) {
-    throw new Error(`brief() asymmetric is the user's reason an unmirrored pair is meant, in words; got ${describeArgument(declared.asymmetric)}`);
+    throw new Error(`brief.asymmetric is the user's reason an unmirrored pair is meant, in words; got ${describeArgument(declared.asymmetric)}`);
   }
   if (declared.gesture !== undefined && typeof declared.gesture !== "string") {
-    throw new Error(`brief() gesture is a string; got ${describeArgument(declared.gesture)}`);
+    throw new Error(`brief.gesture is a string; got ${describeArgument(declared.gesture)}`);
   }
   checkPrinter(declared.printer);
   const jointGap = declared.jointGapMm;
   if (jointGap !== undefined && !(typeof jointGap === "number" && jointGap >= 0 && jointGap <= MOST_JOINT_GAP_MM)) {
-    throw new Error(`brief() jointGapMm is the room the user's test print showed two pieces need between them, in mm, 0 to ${MOST_JOINT_GAP_MM}; got ${describeArgument(jointGap)}`);
+    throw new Error(`brief.jointGapMm is the room the user's test print showed two pieces need between them, in mm, 0 to ${MOST_JOINT_GAP_MM}; got ${describeArgument(jointGap)}`);
   }
   checkMaterial(declared.material);
   const holes = declared.holesPrintSmallerByMm;
   if (holes !== undefined && !(typeof holes === "number" && holes > -1 && holes < 2)) {
-    throw new Error(`brief() holesPrintSmallerByMm is ${HOLES_RULE}; got ${describeArgument(holes)}`);
+    throw new Error(`brief.holesPrintSmallerByMm is ${HOLES_RULE}; got ${describeArgument(holes)}`);
   }
   if (declared.fitsTestPrinted !== undefined && typeof declared.fitsTestPrinted !== "boolean") {
-    throw new Error(`brief() fitsTestPrinted is true or false, the user's word; got ${describeArgument(declared.fitsTestPrinted)}`);
+    throw new Error(`brief.fitsTestPrinted is true or false, the user's word; got ${describeArgument(declared.fitsTestPrinted)}`);
   }
   checkHoleFits(declared.holeFits);
   if (declared.drawHolesLarger !== undefined && typeof declared.drawHolesLarger !== "boolean") {
-    throw new Error(`brief() drawHolesLarger is true or false: true draws the hole helpers' holes larger by holesPrintSmallerByMm; got ${describeArgument(declared.drawHolesLarger)}`);
+    throw new Error(`brief.drawHolesLarger is true or false: true draws the hole helpers' holes larger by holesPrintSmallerByMm; got ${describeArgument(declared.drawHolesLarger)}`);
   }
   if (declared.drawHolesLarger && holes === undefined) {
-    throw new Error("brief() drawHolesLarger: true draws the hole helpers' holes larger by holesPrintSmallerByMm, which this brief does not state; state it, the user's number, or leave drawHolesLarger out");
+    throw new Error("brief.drawHolesLarger: true draws the hole helpers' holes larger by holesPrintSmallerByMm, which this brief does not state; state it, the user's number, or leave drawHolesLarger out");
   }
   if (Object.keys(declared).length === 0) {
     throw new Error(
-      `brief() was given nothing to judge the part against; its keys are ${list(BRIEF_KEYS)}, and envelope is the one that catches "that's too big"`,
+      `brief says nothing to judge the part against; its keys are ${list(BRIEF_KEYS)}, and envelope is the one that catches "that's too big"`,
     );
   }
   // What the hole helpers and the joints read is spent in the script: the graph
@@ -134,7 +127,7 @@ function checkHoleFits(fits: unknown): void {
   if (fits === undefined) return;
   const example = `holeFits: { "M2 self-tap": { diameter: 1.75, because: "coupon, PLA, 2026-12-14" } }`;
   if (!isObject(fits) || Object.keys(fits).length === 0) {
-    throw new Error(`brief() ${example}: the diameter that worked on the user's printer for each kind of hole, by its name; got ${describeArgument(fits)}`);
+    throw new Error(`brief.${example}: the diameter that worked on the user's printer for each kind of hole, by its name; got ${describeArgument(fits)}`);
   }
   const seen = new Map<string, string>();
   for (const [key, entry] of Object.entries(fits)) {
@@ -142,30 +135,30 @@ function checkHoleFits(fits: unknown): void {
     try {
       hole = readHoleName(key);
     } catch (e) {
-      throw new Error(`brief() holeFits: ${messageOf(e)}`);
+      throw new Error(`brief.holeFits: ${messageOf(e)}`);
     }
     const twice = seen.get(hole.name);
-    if (twice !== undefined) throw new Error(`brief() holeFits names the ${hole.name} hole twice, as "${twice}" and "${key}"; keep one`);
+    if (twice !== undefined) throw new Error(`brief.holeFits names the ${hole.name} hole twice, as "${twice}" and "${key}"; keep one`);
     seen.set(hole.name, key);
     if (typeof entry === "number") {
       throw new Error(
-        `brief() holeFits["${key}"] is ${entry}, a number alone; give how it was found too, "${key}": { diameter: ${entry}, because: "coupon, 2026-12-14" }`,
+        `brief.holeFits["${key}"] is ${entry}, a number alone; give how it was found too, "${key}": { diameter: ${entry}, because: "coupon, 2026-12-14" }`,
       );
     }
-    if (!isObject(entry)) throw new Error(`brief() holeFits["${key}"] is { diameter, because }; got ${describeArgument(entry)}`);
+    if (!isObject(entry)) throw new Error(`brief.holeFits["${key}"] is { diameter, because }; got ${describeArgument(entry)}`);
     const named = unknownKeys(entry, ["diameter", "because"], (k, value) =>
       ["d", "dia", "size", "mm", "drawn"].includes(normalize(k)) ? spelled("diameter", value) : ["source", "why", "from", "note"].includes(normalize(k)) ? spelled("because", value) : undefined,
     );
-    if (named) throw new Error(`brief() holeFits["${key}"] ${named}; it is { diameter, because }`);
+    if (named) throw new Error(`brief.holeFits["${key}"] ${named}; it is { diameter, because }`);
     const d = entry.diameter;
     if (!(typeof d === "number" && d > 0 && Number.isFinite(d))) {
-      throw new Error(`brief() holeFits["${key}"].diameter is the diameter to draw in mm, above zero; got ${describeArgument(d)}`);
+      throw new Error(`brief.holeFits["${key}"].diameter is the diameter to draw in mm, above zero; got ${describeArgument(d)}`);
     }
     if (!(typeof entry.because === "string" && entry.because.trim())) {
-      throw new Error(`brief() holeFits["${key}"] needs because: how the user found ${d} works, "coupon, PLA, 2026-12-14"`);
+      throw new Error(`brief.holeFits["${key}"] needs because: how the user found ${d} works, "coupon, PLA, 2026-12-14"`);
     }
     const why = holeFitCannotWork(hole.thread, hole.kind, d);
-    if (why) throw new Error(`brief() holeFits["${key}"] is Ø${d}: ${why}`);
+    if (why) throw new Error(`brief.holeFits["${key}"] is Ø${d}: ${why}`);
   }
 }
 
@@ -203,31 +196,31 @@ const MOST_JOINT_GAP_MM = 1;
 
 function checkPrinter(printer: unknown): void {
   if (printer === undefined || (typeof printer === "string" && printer.trim())) return;
-  if (!isObject(printer)) throw new Error(`brief() printer is ${PRINTER_RULE}; got ${describeArgument(printer)}`);
+  if (!isObject(printer)) throw new Error(`brief.printer is ${PRINTER_RULE}; got ${describeArgument(printer)}`);
   const named = unknownKeys(printer, ["name", "bed"], (key, value) => (["size", "volume", "buildvolume", "area"].includes(normalize(key)) ? spelled("bed", value) : undefined));
-  if (named) throw new Error(`brief() printer ${named}. It is ${PRINTER_RULE}.`);
+  if (named) throw new Error(`brief.printer ${named}. It is ${PRINTER_RULE}.`);
   if (printer.name !== undefined && !(typeof printer.name === "string" && printer.name.trim())) {
-    throw new Error(`brief() printer's name is a string; got ${describeArgument(printer.name)}`);
+    throw new Error(`brief.printer's name is a string; got ${describeArgument(printer.name)}`);
   }
   const bed = printer.bed;
   if (!Array.isArray(bed) || bed.length !== 3 || !bed.every((side) => typeof side === "number" && side > 0 && Number.isFinite(side))) {
-    throw new Error(`brief() printer is ${PRINTER_RULE}, each side above zero; got bed ${describeArgument(bed)}`);
+    throw new Error(`brief.printer is ${PRINTER_RULE}, each side above zero; got bed ${describeArgument(bed)}`);
   }
 }
 
 function checkMaterial(material: unknown): void {
   if (material === undefined || typeof material === "string") return;
-  if (!isObject(material)) throw new Error(`brief() material is ${MATERIAL_RULE}; got ${describeArgument(material)}`);
+  if (!isObject(material)) throw new Error(`brief.material is ${MATERIAL_RULE}; got ${describeArgument(material)}`);
   const named = unknownKeys(material, ["name", "strainAtYieldPct", "strainAtBreakPct", "source"], () => undefined);
-  if (named) throw new Error(`brief() material ${named}. It is ${MATERIAL_RULE}.`);
+  if (named) throw new Error(`brief.material ${named}. It is ${MATERIAL_RULE}.`);
   if (typeof material.name !== "string" || !material.name.trim() || typeof material.source !== "string" || !material.source.trim()) {
-    throw new Error(`brief() material needs its name and the source of its number: ${MATERIAL_RULE}`);
+    throw new Error(`brief.material needs its name and the source of its number: ${MATERIAL_RULE}`);
   }
   const strains = [material.strainAtYieldPct, material.strainAtBreakPct].filter((v) => v !== undefined);
-  if (strains.length !== 1) throw new Error(`brief() material states one strain, at yield or at break: ${MATERIAL_RULE}`);
+  if (strains.length !== 1) throw new Error(`brief.material states one strain, at yield or at break: ${MATERIAL_RULE}`);
   const pct = strains[0];
   if (!(typeof pct === "number" && pct > 0 && pct < 2000)) {
-    throw new Error(`brief() material's strain is a percent above 0, as its datasheet prints it; got ${describeArgument(pct)}`);
+    throw new Error(`brief.material's strain is a percent above 0, as its datasheet prints it; got ${describeArgument(pct)}`);
   }
 }
 
@@ -285,7 +278,32 @@ export interface Process {
 
 const SHEET_KEYS = ["material"];
 
-/** What {@link brief} declares. Every key is optional; an empty brief is refused. */
+/**
+ * What the part is for, written as `brief: {...}` beside the bodies. Every
+ * build is judged against it, and it never refuses a save.
+ *
+ * - All of it is the user's word, never written to clear a flag.
+ * - Every key is optional; `envelope` catches a part that is too big.
+ *
+ * @example
+ *     const tray = box(90, 60, 12).cut(box(80, 50, 10).at(0, 0, 2));
+ *     return { bodies: { tray }, brief: { envelope: [95, 70, 16], budgetCm3: 12, holds: ["3 × 2€"] } };
+ *
+ * @remarks
+ * Every reply carries a `brief` key — with none stated it says the part's
+ * size and volume are measured against nothing, which is the whole nudge;
+ * a script with a `size` check is told that check holds the size instead.
+ * It sits beside `checks` and `mechanism`: what is said of the whole part is a
+ * key of what the part returns.
+ *
+ * The coin-holder session (docs/COIN_HOLDER_REVIEW.md, Appendix C §1) built
+ * five designs against "pocket", a word in the first user turn that no reply
+ * ever compared anything to: the first build was 97 × 56 × 20 mm and every
+ * number in its report was green. Two of that session's six user turns were
+ * corrections of a requirement the part did not carry. parcad already held a
+ * part's units so a file could not be misread and held nothing about what
+ * the part was for.
+ */
 export interface Brief {
   /** The box the part must fit inside, mm, in any of the six axis orientations. */
   envelope?: [number, number, number];
@@ -487,6 +505,7 @@ export function __parcadTakeNotes(): { values: { label: string; value: number | 
   // Called once before every run to discard what a run that threw left
   // behind; the brief is the other such leaving, and `build` consumes it.
   runState.declaredBrief = undefined;
+  runState.briefCalled = false;
   runState.jointGapMm = undefined;
   runState.cutsMarked = 0;
   runState.importing = [];

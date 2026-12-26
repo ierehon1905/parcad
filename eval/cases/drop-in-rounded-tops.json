@@ -1,0 +1,129 @@
+{
+  "name": "drop-in-rounded-tops",
+  "script": "eval/scripts/drop-in-rounded-tops.js",
+  "why": "A round ring, an oval and a pebble with a free outline, each with its top edge rounded, let into one plaque. Until 2026-12-25 the ring lost its whole volume when it was stepped in, the oval was refused as growing and the pebble as leaning, each by where it stood (docs/GOTCHAS.md, \"A round piece was stepped in with a spline\"). The ring's volume is its profile turned, 1783.823 mm3 by closed form; the others are recorded.",
+  "brep": {
+    "timeout_s": 120.0,
+    "size": [
+      160.0,
+      60.0,
+      8.0
+    ],
+    "volume_mm3": 76494.831,
+    "area_mm2": 31733.904,
+    "triangles": 18192,
+    "bodies": 4,
+    "voids": 0,
+    "stands_on_mm2": 9600.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 28,
+    "edges": 88,
+    "curves": 32,
+    "tangent_curves": 4,
+    "requires": [
+      "drop-in",
+      "section-curves"
+    ],
+    "joints": [
+      "`ring` drops into `plaque` against +z, 0.199 mm of room round it",
+      "`oval` drops into `plaque` against +z, 0.199 mm of room round it",
+      "`pebble` drops into `plaque` against +z, 0.199 mm of room round it"
+    ],
+    "named_bodies": {
+      "oval": {
+        "size": [
+          46.399,
+          35.596,
+          3.0
+        ],
+        "volume_mm3": 3885.318,
+        "faces": 4,
+        "edges": 10,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "pebble": {
+        "size": [
+          39.618,
+          40.601,
+          3.0
+        ],
+        "volume_mm3": 3735.516,
+        "faces": 4,
+        "edges": 10,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plaque": {
+        "size": [
+          160.0,
+          60.0,
+          8.0
+        ],
+        "volume_mm3": 67090.175,
+        "faces": 14,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "ring": {
+        "size": [
+          39.6,
+          39.6,
+          3.0
+        ],
+        "volume_mm3": 1783.823,
+        "faces": 6,
+        "edges": 20,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "oval/pebble": {
+        "verdict": "clear",
+        "clearance_mm": 8.116,
+        "interference_mm3": 0.0
+      },
+      "plaque/oval": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 1297.241,
+        "contact_patches": 1,
+        "gap_mm": 0.2
+      },
+      "plaque/pebble": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 1247.245,
+        "contact_patches": 1,
+        "gap_mm": 0.2
+      },
+      "plaque/ring": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 598.159,
+        "contact_patches": 1,
+        "gap_mm": 0.2
+      },
+      "ring/oval": {
+        "verdict": "clear",
+        "clearance_mm": 2.903,
+        "interference_mm3": 0.0
+      },
+      "ring/pebble": {
+        "verdict": "clear",
+        "clearance_mm": 57.192,
+        "interference_mm3": 0.0
+      }
+    }
+  }
+}

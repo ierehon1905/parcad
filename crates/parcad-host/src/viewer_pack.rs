@@ -30,7 +30,7 @@ pub(crate) const VIEWER_KERNEL_S: f64 = 60.0;
 pub(crate) enum MeshFormat {
     /// `mesh_walk.rs`'s for the mesh and the edges, with only what today's page reads beside them.
     Drawn,
-    /// The same mesh with the edges as JSON, which the pages of 0.0.74 to 0.0.77 read.
+    /// The same mesh with the edges as JSON, which the pages of 0.0.74 to 0.0.79 read.
     Walk,
     /// What the pages before 0.0.74 read. ChatGPT serves the page its directory
     /// last reviewed, and any client may keep a page for a day.
@@ -100,10 +100,14 @@ pub(crate) fn viewer_mesh(
     let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
     // Read before the build, so a save during it is newer than what is drawn and wakes the viewer's wait.
     let version = project.filter(|project| *project != "@session").map(crate::projects::digest).transpose()?;
+    let as_it_opens = variant.is_none();
     let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
     let built = source.build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate_to_play(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
+    if let (Some(project), Some(version), true) = (project, &version, as_it_opens) {
+        crate::parts_page::keep_picture(project, version, &evaluated);
+    }
     let whole = (evaluated.indices.len() / 3 <= format.most_triangles()).then(|| viewed(&doc, &evaluated, format)).transpose()?;
     let mut viewed = match whole {
         // Only today's page is sent a light one while the whole can be had: an older one would keep it for good.
@@ -379,7 +383,7 @@ pub(crate) const VIEWER_APART_META: &str = "parcad/apart";
 /// reaches the page and not the model, and a host that does not proxy the
 /// page's own tool calls (Claude's Code tab) still draws it.
 pub(crate) const VIEWER_DRAWN_META: &str = "parcad/drawn";
-/// The same for a page of 0.0.74 to 0.0.77.
+/// The same for a page of 0.0.74 to 0.0.79.
 pub(crate) const VIEWER_WALK_META: &str = "parcad/part";
 /// The same for a page that reads Draco; `{ error }` goes here for every page.
 pub(crate) const VIEWER_META: &str = "parcad/viewer";
@@ -442,6 +446,8 @@ struct DrawnSnapshot<'a> {
     named_bodies: Vec<DrawnBody<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mechanism: Option<&'a parcad_evaluation::checks::MechanismPath>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    movements: &'a [parcad_evaluation::checks::MechanismPath],
     #[serde(skip_serializing_if = "Option::is_none")]
     checks: Option<DrawnChecks<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -453,6 +459,8 @@ struct DrawnBody<'a> {
     name: &'a str,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reference: bool,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    group: &'a [String],
 }
 
 /// The judged motions, for a slider each and a mark where one fails.
@@ -498,8 +506,9 @@ impl<'a> DrawnHeader<'a> {
                 bounds_min: snapshot.bounds_min,
                 bounds_max: snapshot.bounds_max,
                 volume_mm3: snapshot.volume_mm3,
-                named_bodies: snapshot.named_bodies.iter().map(|body| DrawnBody { name: &body.name, reference: body.reference }).collect(),
+                named_bodies: snapshot.named_bodies.iter().map(|body| DrawnBody { name: &body.name, reference: body.reference, group: &body.group }).collect(),
                 mechanism: snapshot.mechanism.as_ref(),
+                movements: &snapshot.movements,
                 checks: checks.map(|checks| DrawnChecks { motions: &checks.motions, mechanism: &checks.mechanism }),
                 print_layout: snapshot.print_layout.as_ref(),
             },
@@ -509,7 +518,7 @@ impl<'a> DrawnHeader<'a> {
     }
 }
 
-/// The window's whole reply, for a page of 0.0.77 or before.
+/// The window's whole reply, for a page of 0.0.79 or before.
 #[derive(Serialize)]
 pub(crate) struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
     edges: &'a [E],
@@ -536,6 +545,57 @@ mod tests {
         assert_eq!((chatgpt, chatgpt.meta_key()), (MeshFormat::Draco, "parcad/viewer"));
         let claude = MeshFormat::inline_for(crate::stats::client_of(Some("claude-ai"), None));
         assert_eq!((claude, claude.meta_key()), (MeshFormat::Drawn, "parcad/drawn"));
+    }
+
+    /// The chat viewer draws a part before it is measured and says which
+    /// figures are still the mesh's, and waits a little for a part whose fail
+    /// marks read judged checks: the lever's `pushes` check opens at drive 1,
+    /// and its card marks it there. The print check, which no page reads, it never waits for.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn the_viewer_draws_first_unless_a_check_moves_a_body() {
+        crate::projects::tests::scoped(|_| {
+            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
+            let header = |script: &str| {
+                let viewed = viewer_mesh(Some(script), None, None, None, MeshFormat::Walk, PackedFor::ThePage).expect("the part should build");
+                let packed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, viewed["header"].as_str().unwrap()).unwrap();
+                serde_json::from_slice::<serde_json::Value>(&zstd::decode_all(packed.as_slice()).unwrap()).unwrap()
+            };
+            let drawn = header("return { a: box(10, 10, 10), b: box(10, 10, 10).at(20, 0, 0) };");
+            assert_eq!(drawn["measuring"][0]["field"], "volume_mm3", "{}", drawn["measuring"]);
+            let lever = header(include_str!("../../../eval/scripts/lever-push-opens.js"));
+            assert_eq!(lever["measuring"], serde_json::json!([{ "field": "print_check" }]));
+            let failing: Vec<&serde_json::Value> = lever["snapshot"]["checks"]["mechanism"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|report| report["verdict"] == "failed")
+                .map(|report| &report["at_drive"])
+                .collect();
+            assert_eq!(failing, [&serde_json::json!(1.0)], "{}", lever["snapshot"]["checks"]);
+        });
+    }
+
+    /// A part too heavy for the reply goes in it with fewer triangles, and
+    /// says that the page can ask for the whole; the build kept for everyone
+    /// else stays as fine as it was.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn the_viewer_is_sent_a_heavy_part_at_a_glance() {
+        crate::projects::tests::scoped(|_| {
+            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
+            let planter = include_str!("../../../examples/twisted-planter.js").rsplit_once("return").unwrap().0;
+            // Ribs of their own on each, so that no pot packs as another's copy.
+            let script = format!("{planter}\nconst pots = {{}};\nfor (let i = 0; i < 32; i++) pots[`pot${{i}}`] = loft(levels.map((z) => star(z * (1 + i / 50), i / 40))).at(130 * i, 0, 0);\nreturn pots;");
+            let viewed = |for_whom| viewer_mesh(Some(&script), None, None, None, MeshFormat::Drawn, for_whom).expect("the part should build");
+            let whole = viewed(PackedFor::ThePage);
+            assert!(json_byte_len(&whole) > VIEWER_INLINE_MAX_BYTES, "the case is too light: {}", json_byte_len(&whole));
+            let glance = viewed(PackedFor::TheReply);
+            assert!(json_byte_len(&glance) < VIEWER_INLINE_MAX_BYTES, "{}", json_byte_len(&glance));
+            assert_eq!(glance["finer"], true);
+            assert!(whole["finer"].is_null());
+            assert_eq!(viewed(PackedFor::ThePage)["mesh"], whole["mesh"], "a glance changed the kept mesh");
+        });
     }
 
     /// A bent sheet 12 mm across, printed lying: a flat to lay lines on, a slope, and between them an edge to soften.

@@ -32,7 +32,7 @@ impl PrintFinding {
             Some(cut) => format!("{cut}, and return each side as a body with a joint you draw between them"),
             None => "make it smaller, or cut it into bodies that fit".to_owned(),
         };
-        let ask = if bed.stated { "" } else { "; ask which printer it is for: brief({ printer }) judges it on that one, by name or as { bed: [x, y, z] }" };
+        let ask = if bed.stated { "" } else { "; ask which printer it is for: `brief: { printer }` judges it on that one, by name or as { bed: [x, y, z] }" };
         Some(Self {
             kind: "bed",
             what: format!("`{}` does not go on {whose}: {over}", piece.name),

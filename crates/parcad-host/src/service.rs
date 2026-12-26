@@ -31,10 +31,19 @@ pub use parcad_evaluation::{
 use parcad_evaluation::treatments;
 pub use parcad_occt::MeshFor;
 mod alone;
+pub mod arriving;
+mod builds;
+pub use builds::patience_of_a_window;
+mod card;
+pub use card::card;
+use card::{colours_of_faces, faces_of_triangles};
 mod thickness;
+mod viewed;
+pub use viewed::{evaluate_at_a_glance, evaluate_to_play};
+mod warm;
 pub use thickness::{wall_thickness, ThicknessReport, ThinKind, ThinSpot};
+use builds::{cached_checks, cached_print_check, keep_checks, keep_print_check, Built};
 use thickness::DEFAULT_THICKNESS_SAMPLES;
-use parcad_evaluation::{body_reports, measure_brep};
 
 /// The document of one named body on its own: the same graph with that
 /// body's node as the root. What `export_part` builds when asked for one
@@ -49,6 +58,9 @@ pub fn body_doc(doc: &Doc, body: &str) -> Result<Doc, String> {
         ));
     };
     let Some(found) = bodies.iter().find(|b| b.name == body) else {
+        if let Some(under) = doc.names().under(body) {
+            return Err(format!("{body:?} is a group, and this takes one body: one of {}, or leave `body` out", under.join(", ")));
+        }
         let names: Vec<_> = bodies.iter().filter(|b| !b.reference).map(|b| format!("{:?}", b.name)).collect();
         return Err(format!(
             "no body called {body:?}; the part's bodies are {}",
@@ -326,15 +338,7 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
         materials,
     } = *spec;
 
-    // The kernel's face number per triangle, from the runs the mesher recorded.
-    let mut triangle_faces = vec![parcad_core::render::NO_FACE; evaluated.indices.len() / 3];
-    for run in &evaluated.face_runs {
-        for t in run.start..run.start + run.count {
-            if let Some(slot) = triangle_faces.get_mut(t as usize) {
-                *slot = run.face;
-            }
-        }
-    }
+    let triangle_faces = faces_of_triangles(evaluated);
     let is_reference_body = |name: &String| evaluated.reference_bodies.contains(name);
     let reference_of_body: Vec<bool> = evaluated.body_names.iter().map(is_reference_body).collect();
     let surface = parcad_core::render::Surface {
@@ -357,15 +361,7 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
     let owner_of_face = parcad_occt::drawing::owner_of_face(&evaluated.faces, &names);
     // A reference body is drawn in its own blue by the renderer, materials
     // or not.
-    let face_colors: Vec<Option<[u8; 3]>> = if materials {
-        evaluated
-            .faces
-            .iter()
-            .map(|face| face.material.as_ref().and_then(|m| m.rgb()))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let face_colors = if materials { colours_of_faces(evaluated) } else { Vec::new() };
 
     views
         .iter()
@@ -700,7 +696,7 @@ pub fn probe(
         thickness: None,
         holes: false,
         motions: Vec::new(),
-        mechanism: None,
+        mechanism: Vec::new(),
         motions_within: None,
     };
     let answer = perceive(doc, &spec, budget)?;
@@ -1074,7 +1070,8 @@ pub fn evaluate_naming(doc: &Doc, budget: Option<Duration>, bodies: &[String], m
 /// from what was judged, not read back from the build cache, which other
 /// builds can push this one out of while a mechanism is swept.
 fn judged(doc: &Doc, built: &Built, budget: Option<Duration>) -> Result<Evaluated, String> {
-    let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
+    let measures = built.measures()?;
+    let mut evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     let pairs = pending_pairs(&built.success);
     let (checks, waiting) = match pairs {
         None => match judged_checks(doc, built, &evaluated.snapshot, budget, MotionTime::of_call(budget))? {
@@ -1104,8 +1101,13 @@ pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, 
 
 fn evaluate_first_for(doc: &Doc, budget: Option<Duration>, mesh_for: MeshFor) -> Result<Evaluated, String> {
     let built = build_exact(doc, budget, false, Needs::Drawing, mesh_for)?;
-    let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
+    let measures = built.measures()?;
+    let mut evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pending_pairs(&built.success));
+    // Where something is left to measure, measuring it gives a worker the part.
+    if built.from_disk && mesh_for == MeshFor::Showing && evaluated.measuring.is_empty() {
+        warm::a_worker_with(doc);
+    }
     Ok(evaluated)
 }
 
@@ -1119,66 +1121,6 @@ pub fn evaluate_shapes(doc: &Doc, budget: Duration) -> Result<Evaluated, String>
 /// mesh is an overview: the part is framed whole, as a view is.
 pub fn evaluate_to_view(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
     evaluate_first_for(doc, Some(budget), MeshFor::Overview)
-}
-
-/// [`evaluate_to_view`] on a mesh a chat's reply can carry, however heavy the
-/// part. Not kept with the builds: every other caller wants the finer one.
-pub fn evaluate_at_a_glance(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
-    let opts = parcad_occt::Options {
-        timeout: budget,
-        mesh_for: MeshFor::Glance,
-        drawing: true,
-        pairs: parcad_occt::Pairs::Held,
-        ..pair_options(doc)
-    };
-    let from = std::time::Instant::now();
-    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
-    parcad_evaluation::evaluated(doc, &success, from.elapsed().as_millis() as u64, false)
-}
-
-/// How long the chat viewer's part waits for its checks once it can be drawn:
-/// long enough for a hinge, and a 66-body part with 158 motion pairs, minutes of them, is on screen without.
-const CHECKS_WHILE_WAITING: Duration = Duration::from_secs(2);
-
-/// [`evaluate_to_view`] for the chat viewer, which also marks its sliders where
-/// a motion check fails: with the checks if they are judged by
-/// [`CHECKS_WHILE_WAITING`], and without them if they are not. What was measured
-/// of them stays with the build, so the next caller goes on from there.
-pub fn evaluate_to_play(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
-    let drawn = evaluate_to_view(doc, budget)?;
-    if drawn.snapshot.verdicts.checks.is_some() || !doc.checks.iter().any(|check| check.moves_a_body()) {
-        return Ok(drawn);
-    }
-    // A slider needs the axis, and one the script left to the kernel comes back with the swept checks.
-    if doc.checks.iter().any(|check| check.motion().is_some_and(|motion| motion.frame().is_some())) {
-        return evaluate_naming(doc, Some(budget), &[], MeshFor::Overview);
-    }
-    // The part is drawn: whatever stops its checks here is told by the call that asks for them.
-    Ok(checked_soon(doc, budget, CHECKS_WHILE_WAITING).ok().flatten().unwrap_or(drawn))
-}
-
-/// The part with its checks, if they are all judged `within` that; `None` when time runs out first.
-fn checked_soon(doc: &Doc, budget: Duration, within: Duration) -> Result<Option<Evaluated>, String> {
-    let from = std::time::Instant::now();
-    let left = || within.saturating_sub(from.elapsed());
-    let mut built = build_exact(doc, Some(budget), false, Needs::Drawing, MeshFor::Overview)?;
-    let opts = parcad_occt::Options { timeout: budget, mesh_for: MeshFor::Overview, ..pair_options(doc) };
-    if built.success.drawing {
-        built = finished(doc, built, parcad_occt::Pairs::Held, &opts)?;
-    }
-    if built.success.pairs_left > 0 {
-        built = more_pairs(doc, built, Some(left()), &opts)?;
-    }
-    if built.success.pairs_left > 0 || left().is_zero() {
-        return Ok(None);
-    }
-    let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
-    let time = MotionTime { timeout: budget, soft: left(), hard: left() };
-    if !matches!(judged_checks(doc, &built, &evaluated.snapshot, Some(budget), time)?, Some(ChecksNow::Judged(_))) {
-        return Ok(None);
-    }
-    evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, None);
-    Ok(Some(evaluated))
 }
 
 /// One more of what [`evaluate_first`] left to measure, and the snapshot as
@@ -1204,17 +1146,20 @@ const PAIRS_SLICE: Duration = Duration::from_secs(1);
 /// [`evaluate`] returns.
 pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     let t0 = std::time::Instant::now();
-    let mut built = build_exact(doc, None, false, Needs::Drawing, MeshFor::Showing)?;
+    let patience = builds::patience_of_a_window();
+    let opts = parcad_occt::Options { timeout: patience, ..pair_options(doc) };
+    let mut built = build_exact(doc, Some(patience), false, Needs::Drawing, MeshFor::Showing)?;
     let mut pairs = None;
     let stepped = built.success.drawing || built.success.pairs_left > 0;
     if built.success.drawing {
-        built = finished(doc, built, parcad_occt::Pairs::Held, &pair_options(doc))?;
+        built = finished(doc, built, parcad_occt::Pairs::Held, &opts)?;
         pairs = pending_pairs(&built.success);
     } else if built.success.pairs_left > 0 {
-        built = more_pairs(doc, built, Some(PAIRS_SLICE), &pair_options(doc))?;
+        built = more_pairs(doc, built, Some(PAIRS_SLICE), &opts)?;
         pairs = pending_pairs(&built.success);
     }
-    let mut snapshot = parcad_evaluation::snapshot(doc, &built.success, built.wall_ms, built.reused)?;
+    let measures = built.measures()?;
+    let mut snapshot = parcad_evaluation::snapshot_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     let mut waiting = None;
     if !stepped {
         if !doc.checks.is_empty() && cached_checks(&built.key).is_none() {
@@ -1229,7 +1174,7 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
                 waiting = Some(pending);
             }
         } else {
-            judged_print_check(doc, &built, &snapshot, None)?;
+            judged_print_check(doc, &built, &snapshot, Some(patience))?;
         }
     }
     let mut measuring = with_known_verdicts(doc, &built, &mut snapshot, pairs);
@@ -1366,10 +1311,10 @@ fn judged_checks(
         let spec = parcad_occt::Perceive { holes: true, ..Default::default() };
         Ok(perceive(doc, &spec, budget)?.holes)
     };
-    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanism: Option<&parcad_occt::protocol::MechanismSpec>| {
+    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanisms: &[parcad_occt::protocol::MechanismSpec]| {
         let spec = parcad_occt::Perceive {
             motions: specs.to_vec(),
-            mechanism: mechanism.cloned(),
+            mechanism: mechanisms.to_vec(),
             motions_within: Some(time.within()),
             ..Default::default()
         };
@@ -1524,6 +1469,8 @@ fn said(e: parcad_occt::OcctError) -> String {
 /// (`limits.rs`), and a kernel call outside one is a route that skipped
 /// admission. A local host waits, in order, for its own cap if it has one.
 fn kernel<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    #[cfg(test)]
+    tests::record_kernel_call();
     let tenant = tenant::current();
     if tenant.mode == Mode::Hosted {
         if !crate::limits::current().is_some_and(|call| call.builds()) {
@@ -1706,77 +1653,6 @@ pub(crate) fn pass_or_refuse(failures: Vec<String>, not_measured: Vec<String>, a
 
 // ------------------------------------------------------------- build cache
 
-/// One exact build of a graph, as the worker returned it.
-struct Build {
-    key: String,
-    success: std::sync::Arc<parcad_occt::Success>,
-    /// The print check, once a build has been judged: the sweep is the same
-    /// every time for one build, and in a browser tab each sweep is a pause.
-    print_check: Option<Option<parcad_evaluation::PrintCheck>>,
-    /// The script's own checks, once judged on this build.
-    checks: Option<parcad_evaluation::checks::ChecksReport>,
-    /// The STEP file, once something has asked for it.
-    step: Option<std::sync::Arc<Vec<u8>>>,
-    wall_ms: u64,
-}
-
-/// Recent builds, newest first. A model's turn is evaluate, then render or
-/// export or set_script, and the window then evaluates the same graph again:
-/// every one of those was a fresh worker, and on a figurine each was most of
-/// the 20 s budget. Keyed by the tenant and the whole serialised graph, so a
-/// hit is the same part of the same account and never a similar one; failures
-/// are not kept, because a timeout is a fact about the machine at the time.
-static BUILDS: std::sync::LazyLock<Builds> = std::sync::LazyLock::new(Default::default);
-
-type Builds = std::sync::Mutex<std::collections::VecDeque<Build>>;
-
-/// Builds kept: a handful of graphs, a few megabytes of mesh each.
-const BUILDS_KEPT: usize = 8;
-
-/// `work` on the cache the current tenant's builds are kept in: the process's,
-/// or the one a test took for its tenants (`tests::own_build_cache`).
-fn with_builds<T>(work: impl FnOnce(&mut std::collections::VecDeque<Build>) -> T) -> T {
-    #[cfg(test)]
-    if let Some(own) = tests::own_builds() {
-        return work(&mut own.lock().unwrap_or_else(|e| e.into_inner()));
-    }
-    work(&mut BUILDS.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-struct Built {
-    key: String,
-    success: std::sync::Arc<parcad_occt::Success>,
-    step: Option<std::sync::Arc<Vec<u8>>>,
-    wall_ms: u64,
-    reused: bool,
-}
-
-/// The print check kept with a build, if it has been judged.
-fn cached_print_check(key: &str) -> Option<Option<parcad_evaluation::PrintCheck>> {
-    with_builds(|builds| builds.iter().find(|b| b.key == key).and_then(|b| b.print_check.clone()))
-}
-
-fn keep_print_check(key: &str, print_check: &Option<parcad_evaluation::PrintCheck>) {
-    with_builds(|builds| {
-        if let Some(build) = builds.iter_mut().find(|b| b.key == key) {
-            build.print_check = Some(print_check.clone());
-        }
-    })
-}
-
-/// The script's checks as judged on a build, if they have been.
-fn cached_checks(key: &str) -> Option<parcad_evaluation::checks::ChecksReport> {
-    with_builds(|builds| builds.iter().find(|b| b.key == key).and_then(|b| b.checks.clone()))
-}
-
-fn keep_checks(key: &str, checks: &parcad_evaluation::checks::ChecksReport) {
-    with_builds(|builds| {
-        if let Some(build) = builds.iter_mut().find(|b| b.key == key) {
-            build.checks = Some(checks.clone());
-        }
-    })
-}
-
 /// How much of a build a caller reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Needs {
@@ -1799,23 +1675,7 @@ fn build_exact(
 ) -> Result<Built, String> {
     let graph = serde_json::to_string(doc).map_err(|e| format!("encoding the graph: {e}"))?;
     let key = crate::tenant::key(&graph);
-    let shown = parcad_occt::Options::default().deflection;
-    let fine_enough = |success: &parcad_occt::Success| mesh_for == MeshFor::Overview || success.deflection_mm <= shown;
-    let hit = with_builds(|builds| {
-        let i = builds
-            .iter()
-            .position(|b| b.key == key && (b.step.is_some() || !want_step) && fine_enough(&b.success))?;
-        let hit = builds.remove(i).expect("the index was just found");
-        let built = Built {
-            key: key.clone(),
-            success: hit.success.clone(),
-            step: hit.step.clone(),
-            wall_ms: hit.wall_ms,
-            reused: true,
-        };
-        builds.push_front(hit);
-        Some(built)
-    });
+    let hit = builds::found(&key, want_step, mesh_for);
     let mut opts = pair_options(doc);
     if let Some(budget) = budget {
         opts.timeout = budget;
@@ -1833,9 +1693,11 @@ fn build_exact(
         return Ok(built);
     }
 
+    let made_by = builds::made_by_now();
     let t0 = std::time::Instant::now();
     if needs == Needs::Drawing && !want_step {
         opts.drawing = true;
+        opts.on_drawn = arriving::on_drawn();
         opts.pairs = parcad_occt::Pairs::Held;
     } else {
         opts.pairs = parcad_occt::Pairs::Within(pairs_within.as_millis() as u64);
@@ -1855,26 +1717,7 @@ fn build_exact(
     })?;
     let wall_ms = crate::page::kernel_took().unwrap_or_else(|| t0.elapsed()).as_millis() as u64;
 
-    let success = std::sync::Arc::new(success);
-    with_builds(|builds| {
-        builds.retain(|b| b.key != key);
-        builds.push_front(Build {
-            key: key.clone(),
-            success: success.clone(),
-            print_check: None,
-            checks: None,
-            step: step.clone(),
-            wall_ms,
-        });
-        builds.truncate(BUILDS_KEPT);
-    });
-    Ok(Built {
-        key,
-        success,
-        step,
-        wall_ms,
-        reused: false,
-    })
+    Ok(builds::keep(key, made_by, success, step, wall_ms))
 }
 
 /// How much of a kernel budget an evaluate spends starting body pairs; the
@@ -1898,26 +1741,17 @@ fn more_pairs(doc: &Doc, built: Built, within: Option<Duration>, opts: &parcad_o
     let known = built.success.pairs_held();
     let fitted = kernel(|| parcad_occt::fit_pairs(doc, within, known, opts).map_err(said))?;
     let success = (*built.success).clone().with_pairs_fitted(fitted);
-    Ok(replaced(built, success))
+    Ok(built.with(success, true))
 }
 
 /// `built`, which a window drew first, measured as an evaluate measures it,
-/// with `pairs`: on the worker that drew it nothing is built or meshed again.
+/// with `pairs`: on the worker that drew it nothing is built or meshed again,
+/// and `omit_mesh` keeps the worker from re-sending the mesh buffers we hold.
 fn finished(doc: &Doc, built: Built, pairs: parcad_occt::Pairs, opts: &parcad_occt::Options) -> Result<Built, String> {
-    let opts = parcad_occt::Options { pairs, ..opts.clone() };
-    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
-    Ok(replaced(built, success))
-}
-
-/// `built` with `success` in place of what it held, kept so for the next caller.
-fn replaced(built: Built, success: parcad_occt::Success) -> Built {
-    let success = std::sync::Arc::new(success);
-    with_builds(|builds| {
-        if let Some(build) = builds.iter_mut().find(|b| b.key == built.key) {
-            build.success = success.clone();
-        }
-    });
-    Built { success, ..built }
+    let opts = parcad_occt::Options { pairs, omit_mesh: true, ..opts.clone() };
+    let mut success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
+    let reused_mesh = builds::take_mesh(&mut success, &built.success);
+    Ok(built.with(success, reused_mesh))
 }
 
 /// Resolve a fillet or chamfer's input edges without applying that treatment.
@@ -2002,12 +1836,13 @@ pub fn export_step_within(doc: &Doc, budget: Option<std::time::Duration>) -> Res
     if bytes.is_empty() {
         return Err("the step export produced no bytes; the kernel returned without writing a file".into());
     }
-    let (report, _) = measure_brep(doc, &built.success)?;
+    let measures = built.measures()?;
+    let report = measures.part_report(doc, &built.success)?;
 
     Ok(Export::named(
         "part.step",
         bytes,
-        ExportMeasured::of(&report, &built.success, body_reports(&built.success), None, built.reused),
+        ExportMeasured::of(&report, &built.success, measures.body_reports(&built.success), None, built.reused),
     ))
 }
 
@@ -2407,7 +2242,7 @@ pub fn open_in_default_app(path: &str) -> Result<(), String> {
     {
         // `start` is a cmd builtin; the empty string is the window title it
         // would otherwise take the quoted path for.
-        return std::process::Command::new("cmd")
+        return parcad_child::unseen("cmd")
             .args(["/C", "start", ""])
             .arg(file)
             .spawn()
@@ -3289,15 +3124,28 @@ pub(crate) mod tests {
     thread_local! {
         /// [`super::PAIRS_SHARE`] for the evaluates on this thread, when a test sets it.
         pub(super) static PAIRS_SHARE_HERE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+        static KERNEL_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(super) fn record_kernel_call() {
+        KERNEL_CALLS.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn reset_kernel_calls() {
+        KERNEL_CALLS.with(|c| c.set(0));
+    }
+
+    pub(crate) fn kernel_calls() -> usize {
+        KERNEL_CALLS.with(|c| c.get())
     }
 
     /// The build caches tests have taken for tenants of their own, by id.
     static OWN_BUILDS: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<tenant::TenantId, std::sync::Arc<Builds>>>,
+        std::sync::Mutex<std::collections::HashMap<tenant::TenantId, std::sync::Arc<builds::Builds>>>,
     > = std::sync::LazyLock::new(Default::default);
 
     /// The cache the current tenant's builds go to, when a test took one.
-    pub(super) fn own_builds() -> Option<std::sync::Arc<Builds>> {
+    pub(super) fn own_builds() -> Option<std::sync::Arc<builds::Builds>> {
         OWN_BUILDS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -3310,7 +3158,7 @@ pub(crate) mod tests {
     /// test running beside this one, so a test that asserts a build is reused
     /// asserts it in a cache of its own. The ids must be the test's alone.
     pub(crate) fn own_build_cache(tenants: &[&std::sync::Arc<tenant::Tenant>]) -> OwnBuilds {
-        let cache = std::sync::Arc::new(Builds::default());
+        let cache = std::sync::Arc::new(builds::Builds::default());
         let mut own = OWN_BUILDS.lock().unwrap_or_else(|e| e.into_inner());
         for tenant in tenants {
             assert!(
@@ -3554,6 +3402,8 @@ pub(crate) mod tests {
                 measured_mm2: None,
                 measured: None,
                 mismatch: None,
+                between: None,
+                also_failing: None,
                 at: None,
                 surface_of: None,
                 opposite_surface_of: None,
@@ -3683,6 +3533,10 @@ pub(crate) mod tests {
         assert_eq!(on_server.0.kernel, Duration::from_secs(60));
         assert_eq!(on_server.0.script, Duration::from_secs(30), "a server's script stops at 30 s, however much kernel it asks for");
         assert_eq!(on_server.1.kernel, parcad_occt::default_timeout().min(Duration::from_secs(60)));
+        let windows = |account| crate::tenant::scope(account, builds::patience_of_a_window);
+        let most = Duration::from_secs(60);
+        assert_eq!(windows(crate::tenant::tests::hosted_at("a", &tenants)), (3 * parcad_occt::default_timeout()).min(most));
+        assert_eq!(windows(crate::tenant::tests::local_at(&tenants)), 3 * parcad_occt::default_timeout());
 
         let local = crate::tenant::tests::local_at(&tenants);
         let asked = crate::tenant::scope(local.clone(), || budget(Some(600.0)));
@@ -3897,7 +3751,7 @@ pub(crate) mod tests {
             }));
             let judged = brep(&part).snapshot.verdicts.checks.expect("the script carries a check");
             assert_eq!((judged.verdict, judged.passed), ("passed", 1));
-            with_builds(|builds| builds[0].checks.as_mut().expect("kept with the build").passed = 7);
+            builds::with_builds(|builds| builds[0].checks.as_mut().expect("kept with the build").passed = 7);
             let again = brep(&part);
             assert!(again.snapshot.reused_build);
             assert_eq!(again.snapshot.verdicts.checks.expect("still judged").passed, 7, "read from the build");
@@ -4063,7 +3917,7 @@ pub(crate) mod tests {
             }));
             let _cache = own_build_cache(&[&tenant::current()]);
             let built = build_exact(&part, None, false, Needs::Everything, MeshFor::Showing).expect("the part should build");
-            with_builds(|builds| builds.clear());
+            builds::with_builds(|builds| builds.clear());
             let evaluated = judged(&part, &built, None).expect("the part should be judged");
             assert_eq!(evaluated.snapshot.verdicts.checks.as_ref().map(|c| c.verdict), Some("passed"));
             assert!(evaluated.snapshot.verdicts.print_check.is_some(), "the print check is judged too");

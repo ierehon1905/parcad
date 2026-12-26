@@ -478,7 +478,7 @@ listing each piece's size and place, and fails any piece that starts above its
 body's bed; a named body in several pieces is flagged, since naming is how a
 script says it means several.
 
-### A ceiling with a slot through it was reported as a bridge, under a verdict that said it prints *(fixed 2026-12-04)*
+### A ceiling with a slot through it was reported as a bridge that prints *(fixed 2026-12-04)*
 
 A printed stem for a knob's display stood on a base with a 15 × 18 mm pocket
 3 mm deep in its underside. The pocket's ceiling is cut through by the post's
@@ -1765,8 +1765,8 @@ printer can say. `press_fit` in the verdicts says this for a closed bore
 in a printed body past 1.65 % (the lowest strain any datasheet read
 allows): ask the user how much smaller their holes print and which
 filament it is, with the datasheet's strain and its URL, and write them as
-`brief({ holesPrintSmallerByMm, material: { name, strainAtYieldPct, source
-} })`; or offer a slit from the bore to the edge (no ring, nothing to
+`brief: { holesPrintSmallerByMm, material: { name, strainAtYieldPct, source
+} }`; or offer a slit from the bore to the edge (no ring, nothing to
 stretch), a looser bore, or a coupon of three bores. `fitsTestPrinted:
 true` is the user's word that a print settled it. Never invent the
 strain: the note quotes it as stated, with its source.
@@ -1777,7 +1777,7 @@ The hole helpers return numbers (`clearance("M3") / 2` is a radius the script
 goes on to use), so a hole's size is fixed the moment its helper runs. In a
 project of several files the brief cannot come first: part.js's imports run
 every module before part.js's first line, and a module sizes its holes at its
-top. So a `brief({ holeFits })` that would size a hole already asked for another
+top. So a `brief: { holeFits }` that would size a hole already asked for another
 way stops the script there (`HolesSizedEarly`), and `__parcadRunPart`, which
 every runner wraps its run and build in (`engine.ts`, `script.rs`,
 `tools/run.ts`), runs it again with that brief known from the first line. Only
@@ -2136,7 +2136,8 @@ if the cut were not there, then the cut through it" — the only reading with
 one meaning at every radius, and what every mainstream CAD builds. So
 `treat_before_cuts` in `backend.rs` builds the treatment on the solid before
 the chain of plain cuts under it and makes those cuts again through the
-result, exactly, and the reply's treatment lists them as `before_cuts`.
+result, exactly, and the reply's treatment lists them as `reordered_before_cuts`
+(renamed from `before_cuts` after Haiku read `before_cuts: [7]` backwards).
 Measured: every radius from 1 to 8 mm builds valid with the same 13 faces
 (7570.740 at 5, 7870.907 at 7, 8057.336 at 8, the harness's fillet-then-cut
 numbers to the micron), the chamfer the same, and the tray whose bottom
@@ -2613,7 +2614,7 @@ the skin inside the extent instead, from boxes that hold each Bezier patch,
 halved where one pokes out, in about a millisecond; the tight box is measured
 only for a loft the proof does not cover, which is one that bulges.
 
-### An edge that runs beside a B-spline face cost a boolean thousands of failed searches *(fixed 2026-11-15)*
+### An edge beside a B-spline face cost a boolean thousands of searches *(fixed 2026-11-15)*
 
 A keycap shaped like a car: a 55-section smooth loft, its recesses cut 0.6 mm
 deep by prisms that had each had a second loft, 0.6 mm inside the first, cut
@@ -3010,6 +3011,24 @@ B-spline within 0.00001 mm first.
 
 Still refused on some faces: a row of three or more arcs meeting in sharp cusps,
 and a `{ fit }` line. A `{ spline }` through the same points builds.
+
+### A round piece was stepped in with a spline
+
+`dropIn` refused about one rounded ring in three, "went from 2174.263 to 0.000
+mm³", and which one depended on where it stood: the corpus ring built on a Mac
+and was refused on Linux and Windows. The offset builder answers a one-edge
+outline in two halves, and `parcad_one_edge` joins them as one B-spline, so a
+circle stepped by the gap came back a spline and its wall an extruded surface.
+Against the torus of a rounded rim the boolean then lost the whole piece. A
+circle's inset is now the circle of the other radius (`ParcadInset::step_circle`).
+
+Two more refusals had the same wall behind them. An oval was refused as growing,
+because the volume integral misreads an extruded curve by up to 4 %: `swept` in
+`backend/ops/joints.rs` rules such a wall between its ends, as `extrude` does.
+And a free curve with a rounded top was told its walls do not run straight: that
+check cuts the piece by a column of its own outline, and where the two walls are
+one the kernel can lose the piece. A column 0.02 mm wider is asked before
+refusing. `eval/cases/drop-in-rounded-tops.json` holds one piece of each kind.
 
 ### Every outline with an inward corner was refused as an inset *(fixed 2026-11-09)*
 
@@ -3973,7 +3992,7 @@ frame's and never change when content grows inside them. The viewer measured
 428 px before its panel rendered and stayed there. `viewer.html` sets `h-auto`
 on both, so the client is told the height the page needs.
 
-## Claude's Code tab draws the chat viewer and forwarded none of its calls
+## Claude's Code tab drew the chat viewer and forwarded no calls
 
 **It forwards them now.** On 2026-12-24, Claude for macOS 19.56994.1, the page's
 own `view_part` call brought the 3.2 MB photo scene of a 66-body part into the
@@ -4035,8 +4054,8 @@ every outline, so a look widens the kernel's edges (`LineMaterial`) instead.
 The ground — grid and shadow catcher — lay at the part's lowest point as
 drawn. A mechanism can carry a body below that: a key holder's lever swung
 its hook 9.3 mm under the frame's bed, so the transparent shadow plane cut
-across the lever and the hook's shadow fell on nothing. The chat viewer now
-hands `Viewport.setTravel` every pose each body passes through
+across the lever and the hook's shadow fell on nothing. The window and the
+chat viewer hand `Viewport.setTravel` every pose each body passes through
 (`travelPoses` in `motion.ts`: every knot, turns stepped at most 2°), and the
 ground goes under the lowest vertex any pose reaches. It stays put while the
 mechanism plays, so at rest a part may stand above its shadow by that drop;

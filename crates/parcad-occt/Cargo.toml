@@ -26,6 +26,10 @@ name = "bench_graph"
 required-features = ["kernel"]
 
 [[example]]
+name = "side_by_side"
+required-features = ["kernel"]
+
+[[example]]
 name = "section_fuzz"
 required-features = ["kernel"]
 
@@ -83,6 +87,7 @@ required-features = ["kernel"]
 
 [dependencies]
 parcad-core = { path = "../parcad-core" }
+parcad-child = { path = "../parcad-child" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

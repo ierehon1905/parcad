@@ -807,33 +807,9 @@ fn json_of(value: &impl Serialize) -> Result<Reply, String> {
         .map_err(|e| format!("encoding the reply: {e}"))
 }
 
-/// An evaluation with its mesh as arrays rather than JSON numbers: a pleated
-/// shade's 3.5 million triangles are 190 MB of JSON text to write and parse.
-/// Four little-endian u32 lengths (JSON bytes, then positions, normals and
-/// indices in elements), the JSON with those three arrays empty, and the
-/// arrays, each starting on a multiple of four bytes.
-fn meshed(mut evaluated: service::Evaluated) -> Result<Reply, String> {
-    let positions = std::mem::take(&mut evaluated.positions);
-    let normals = std::mem::take(&mut evaluated.normals);
-    let indices = std::mem::take(&mut evaluated.indices);
-    let text = serde_json::to_vec(&evaluated).map_err(|e| format!("encoding the reply: {e}"))?;
-    let pad = (4 - text.len() % 4) % 4;
-    let mut out = Vec::with_capacity(
-        16 + text.len() + pad + 4 * (positions.len() + normals.len() + indices.len()),
-    );
-    for len in [text.len(), positions.len(), normals.len(), indices.len()] {
-        out.extend_from_slice(&(len as u32).to_le_bytes());
-    }
-    out.extend_from_slice(&text);
-    out.resize(out.len() + pad, b' ');
-    positions
-        .iter()
-        .chain(&normals)
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    indices
-        .iter()
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    Ok(Reply::Meshed(out))
+/// An evaluation with its mesh as arrays rather than JSON numbers (`meshed.rs`).
+fn meshed(evaluated: service::Evaluated) -> Result<Reply, String> {
+    crate::meshed::pack(evaluated).map(Reply::Meshed)
 }
 
 #[cfg(test)]
@@ -973,6 +949,11 @@ mod tests {
 
     /// Run a reply's kernel ticket with `answer`, then the call again.
     fn through_kernel(reply: Reply, respond: impl Fn(&Request) -> Response) -> Reply {
+        through_kernel_within(20_000, reply, respond)
+    }
+
+    /// [`through_kernel`], for a request sent with `budget_ms` of kernel time.
+    fn through_kernel_within(budget_ms: u64, reply: Reply, respond: impl Fn(&Request) -> Response) -> Reply {
         let Reply::Kernel {
             call,
             ticket,
@@ -982,17 +963,10 @@ mod tests {
         else {
             panic!("expected the call to pause for the kernel, got {reply:?}")
         };
-        assert_eq!(
-            timeout_ms, 20_000,
-            "the host's own budget travels with the request"
-        );
+        assert_eq!(timeout_ms, budget_ms, "the host's own budget travels with the request");
         let (request, _) = packet::unpack_request(&bytes).unwrap();
         let packed = packet::pack_response(respond(&request), &[]).unwrap();
-        answer(
-            ticket,
-            Outcome::Replied(&packed, Duration::from_millis(1234)),
-        )
-        .unwrap();
+        answer(ticket, Outcome::Replied(&packed, Duration::from_millis(1234))).unwrap();
         // The print check sweeps the build it just made: a second pause,
         // answered with a sweep that found nothing.
         let mut reply = retry(call);
@@ -1029,6 +1003,8 @@ mod tests {
     /// still to come, then the print check, from the build kept between them.
     #[test]
     fn the_window_draws_first_and_measures_after_in_a_tab_too() {
+        // A step of measuring gets three times a call's budget; compiled for a tab, whose own default is as long, once.
+        let patience_ms = 60_000;
         in_tab(|_| {
             let paused = call(Input::Route {
                 method: "POST".into(),
@@ -1056,13 +1032,13 @@ mod tests {
                     body: json!({"graph": graph(13)}),
                 })
             };
-            let finished = through_kernel(measure(), |request| {
+            let finished = through_kernel_within(patience_ms, measure(), |request| {
                 assert!(!request.drawing && request.perceive.is_none(), "the bodies finished: {request:?}");
                 cube(13.0)
             });
             let Reply::Json(finished) = finished else { panic!("{finished:?}") };
             assert_eq!(finished["measuring"], json!([{"field": "print_check"}]));
-            let measured = through_kernel(measure(), |request| {
+            let measured = through_kernel_within(patience_ms, measure(), |request| {
                 assert!(request.perceive.is_some(), "only the sweep: the build is kept: {request:?}");
                 no_thin_walls()
             });

@@ -9,18 +9,19 @@ import assert from "node:assert/strict";
 async function mountHoleFilletPoint() {
   return browser.execute(() => {
     const viewport = window.__viewport;
-    const line = viewport.edgeLines.find(
-      (candidate) => candidate.userData.edge?.treatment_node === 10,
-    );
-    if (!line) throw new Error("the bracket returned no generated mount-hole fillet edge");
+    const picked = viewport.bodies
+      .flatMap((body) => body.edges)
+      .find((candidate) => candidate.edge?.treatment_node === 10);
+    if (!picked) throw new Error("the bracket returned no generated mount-hole fillet edge");
 
-    const positions = line.geometry.getAttribute("position");
-    const midpoint = line.position.clone().set(
-      (positions.getX(0) + positions.getX(1)) / 2,
-      (positions.getY(0) + positions.getY(1)) / 2,
-      (positions.getZ(0) + positions.getZ(1)) / 2,
+    const pts = picked.edge.points;
+    const midpoint = viewport.camera.position.clone().set(
+      (pts[0][0] + pts[1][0]) / 2,
+      (pts[0][1] + pts[1][1]) / 2,
+      (pts[0][2] + pts[1][2]) / 2,
     );
-    line.localToWorld(midpoint);
+    picked.body.group.updateWorldMatrix(true, false);
+    midpoint.applyMatrix4(picked.body.group.matrixWorld);
     viewport.camera.updateMatrixWorld();
     midpoint.project(viewport.camera);
 
@@ -76,7 +77,7 @@ describe("bracket source-to-viewport links", () => {
     } catch {
       const hover = await browser.execute(() => {
         const viewport = window.__viewport;
-        return viewport.hoveredEdge?.userData.edge;
+        return viewport.hoveredEdge?.edge;
       });
       throw new Error(
         `hovering a generated fillet did not expose its source call (hovered: ${JSON.stringify(hover)})`,

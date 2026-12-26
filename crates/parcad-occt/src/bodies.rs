@@ -38,16 +38,66 @@ pub struct MeasuredBody {
     pub stands_on: Option<BedContact>,
 }
 
-/// Every named body of a reply, in the script's order. Empty for a one-solid
-/// part.
-pub fn measure_bodies(s: &Success) -> Vec<MeasuredBody> {
+/// One named body's welded mesh measurements, independent of exact B-rep mass.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BodyMeshStats {
+    /// Position of this body in [`Success::bodies`].
+    pub index: usize,
+    pub name: String,
+    pub kind: crate::protocol::BodyKind,
+    pub reference: bool,
+    pub faces: usize,
+    pub edges: usize,
+    pub bounds: Aabb,
+    pub mesh_mass: MassProperties,
+    pub mesh_area_centroid: parcad_core::graph::V3,
+    pub stats: MeshStats,
+    pub stands_on: Option<BedContact>,
+}
+
+impl BodyMeshStats {
+    /// Overlay the B-rep's exact figures from `span` onto these cached mesh
+    /// measurements without re-welding the triangles.
+    pub fn with_exact(&self, span: &BodySpan) -> MeasuredBody {
+        let (mass, mass_from_mesh) =
+            crate::protocol::mass_or(span.mass.as_ref(), self.mesh_mass.clone());
+        let area_centroid = match &span.mass {
+            Some(_) if !span.kind.is_solid() => mass.centroid,
+            _ => self.mesh_area_centroid,
+        };
+        MeasuredBody {
+            name: self.name.clone(),
+            kind: self.kind,
+            reference: self.reference,
+            faces: self.faces,
+            edges: self.edges,
+            bounds: self.bounds,
+            mass,
+            mass_from_mesh,
+            area_centroid,
+            stats: self.stats.clone(),
+            stands_on: self.stands_on.clone(),
+        }
+    }
+}
+
+/// Every named body's welded mesh measurements, in the script's order.
+/// Empty for a one-solid part.
+pub fn measure_body_stats(s: &Success) -> Vec<BodyMeshStats> {
     if s.bodies.is_empty() {
         return Vec::new();
     }
     let whole = unwelded(s);
-    s.bodies
-        .iter()
-        .filter_map(|span| measure_body(&whole, span))
+    let each: Vec<(usize, &BodySpan)> = s.bodies.iter().enumerate().collect();
+    parcad_core::par::map_with(&each, || (), |_, (index, span)| measure_body_mesh(&whole, *index, span)).into_iter().flatten().collect()
+}
+
+/// Every named body of a reply, in the script's order. Empty for a one-solid
+/// part.
+pub fn measure_bodies(s: &Success) -> Vec<MeasuredBody> {
+    measure_body_stats(s)
+        .into_iter()
+        .map(|stats| stats.with_exact(&s.bodies[stats.index]))
         .collect()
 }
 
@@ -71,24 +121,25 @@ fn body_mesh(whole: &Tessellation, span: &BodySpan) -> Tessellation {
     whole.restricted_to(span.triangle_start..end).welded()
 }
 
-fn measure_body(whole: &Tessellation, span: &BodySpan) -> Option<MeasuredBody> {
+fn measure_body_mesh(whole: &Tessellation, index: usize, span: &BodySpan) -> Option<BodyMeshStats> {
     let tess = body_mesh(whole, span);
     let bounds = Aabb::from_points(&tess.vertices)?;
-    let (mass, mass_from_mesh) =
-        crate::protocol::mass_or(span.mass.as_ref(), measure::mass_properties(&tess.vertices, &tess.triangles));
-    Some(MeasuredBody {
+    let mesh_mass = measure::mass_properties(&tess.vertices, &tess.triangles);
+    let mesh_area_centroid = if span.kind.is_solid() {
+        parcad_core::graph::V3::new(0.0, 0.0, 0.0)
+    } else {
+        measure::area_centroid(&tess.vertices, &tess.triangles)
+    };
+    Some(BodyMeshStats {
+        index,
         name: span.name.clone(),
         kind: span.kind,
         reference: span.reference,
         faces: span.faces,
         edges: span.edges,
         bounds,
-        area_centroid: match &span.mass {
-            Some(_) if !span.kind.is_solid() => mass.centroid,
-            _ => measure::area_centroid(&tess.vertices, &tess.triangles),
-        },
-        mass,
-        mass_from_mesh,
+        mesh_mass,
+        mesh_area_centroid,
         stats: tess.stats(),
         stands_on: tess.bed_contact(),
     })

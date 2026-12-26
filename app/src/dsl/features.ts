@@ -1,6 +1,6 @@
 import { isObject } from "../selectors";
 import { type Doc, type Requirement } from "./build";
-import { selectorHasSymbolicFrame } from "./frame-ref";
+import { frameRefHasAim, selectorHasSymbolicFrame } from "./frame-ref";
 import { isPair, type P2 } from "./section";
 import { runState } from "./state";
 
@@ -8,6 +8,9 @@ export type GraphNode = Record<string, unknown>;
 
 function sectionEntriesOf(node: GraphNode): unknown[] {
   const lists: unknown[] = [node.profile, node.curve];
+  if (Array.isArray(node.holes)) {
+    for (const hole of node.holes) lists.push(hole);
+  }
   if (Array.isArray(node.sections)) {
     for (const section of node.sections) lists.push((section as GraphNode)?.outline, (section as GraphNode)?.curve);
   }
@@ -70,7 +73,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   {
     feature: "printer-bed",
     after: "0.0.77",
-    what: "a printer given by its own size (brief({ printer: { bed: [300, 300, 280] } }))",
+    what: "a printer given by its own size (brief: { printer: { bed: [300, 300, 280] } })",
     uses: () => false,
     doc: (doc) => typeof doc.brief?.printer === "object",
   },
@@ -86,7 +89,14 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.14",
     what: "a mechanism: bodies that move together on one drive, and the moves and pushes checks over it",
     uses: () => false,
-    doc: (doc) => doc.mechanism !== undefined || (doc.checks ?? []).some((c) => c.moves !== undefined || c.pushes !== undefined),
+    doc: (doc) => doc.mechanism !== undefined || doc.movements !== undefined || (doc.checks ?? []).some((c) => c.moves !== undefined || c.pushes !== undefined),
+  },
+  {
+    feature: "named-movements",
+    after: "0.0.77",
+    what: "a mechanism of several named movements (mechanism: { \"left key\": {...}, ring: {...} })",
+    uses: () => false,
+    doc: (doc) => doc.movements !== undefined,
   },
   {
     feature: "shell-corners",
@@ -114,28 +124,28 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   {
     feature: "part-brief",
     after: "0.0.9",
-    what: "a brief carried in the part (brief({ envelope, budgetCm3, ... }))",
+    what: "a brief carried in the part (brief: { envelope, budgetCm3, ... })",
     uses: () => false,
     doc: (doc) => doc.brief !== undefined,
   },
   {
     feature: "overhang-angle",
     after: "0.0.37",
-    what: "the overhang angle a brief states (brief({ overhangFromBedDeg }))",
+    what: "the overhang angle a brief states (brief: { overhangFromBedDeg })",
     uses: () => false,
     doc: (doc) => doc.brief?.overhangFromBedDeg !== undefined,
   },
   {
     feature: "accepted-supports",
     after: "0.0.67",
-    what: "the user's word that they print with supports (brief({ supports }))",
+    what: "the user's word that they print with supports (brief: { supports })",
     uses: () => false,
     doc: (doc) => doc.brief?.supports !== undefined,
   },
   {
     feature: "stated-asymmetry",
     after: "0.0.48",
-    what: "the user's reason an unmirrored pair is meant (brief({ asymmetric }))",
+    what: "the user's reason an unmirrored pair is meant (brief: { asymmetric })",
     uses: () => false,
     doc: (doc) => doc.brief?.asymmetric !== undefined,
   },
@@ -177,7 +187,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
   },
   {
     feature: "split-seam",
-    after: "0.0.75",
+    after: "0.0.77",
     what: "a cut along a seam that locks (.splitAt(0, { up: \"x\", seam: \"puzzle\" }))",
     uses: (n) => n.op === "split_at" && n.seam !== undefined,
   },
@@ -223,6 +233,12 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.59",
     what: "bodies printed together as one object (printedTogether({ base, logo }))",
     uses: (n) => n.op === "bodies" && Array.isArray(n.bodies) && n.bodies.some((b) => (b as GraphNode)?.printed_together !== undefined),
+  },
+  {
+    feature: "body-groups",
+    after: "0.0.77",
+    what: "bodies in groups (return { display: { ring, glass } })",
+    uses: (n) => n.op === "bodies" && Array.isArray(n.bodies) && n.bodies.some((b) => (b as GraphNode)?.group !== undefined),
   },
   {
     feature: "body-process",
@@ -284,7 +300,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.62",
     what: "v2 selectors (facing, any, in frame, band, nearest, vector directions, face-to-edge traversal)",
     uses: (n) =>
-      usesSelectorV2(n.selector, false) ||
+      (n.op !== "select_body" && usesSelectorV2(n.selector, false)) ||
       usesSelectorV2(n.vertices, true) ||
       usesSelectorV2((n.open as GraphNode | undefined)?.selector, false),
   },
@@ -319,6 +335,46 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
           (c.slides as GraphNode | undefined)?.frame !== undefined,
       ),
   },
+  {
+    feature: "extrude-holes",
+    after: "0.0.77",
+    what: "2D extruded regions with holes (extrude({ outer, holes }, height))",
+    uses: (n) => n.op === "extrude" && Array.isArray(n.holes) && n.holes.length > 0,
+  },
+  {
+    feature: "composable-groups",
+    after: "0.0.77",
+    what: "composable multi-body groups (group({ ... }) transformed, placed, anchored, or mated as one unit)",
+    uses: (n) => n.op === "group" || n.op === "group_member",
+  },
+  {
+    feature: "frame-aim",
+    after: "0.0.77",
+    what: "kernel-resolved frame aiming (.toward(target, { up }) and .awayFrom(target, { up }))",
+    uses: (n) => frameRefHasAim(n),
+    doc: (doc) =>
+      (doc.checks ?? []).some(
+        (c) =>
+          frameRefHasAim((c.turns as GraphNode | undefined)?.frame) ||
+          frameRefHasAim((c.slides as GraphNode | undefined)?.frame),
+      ),
+  },
+  {
+    feature: "mate-options",
+    after: "0.0.77",
+    what: "mate standoff/twist/flush options (.mate(mine, target, { gap, turn, flush }))",
+    uses: (n) => {
+      if (n.op !== "place" || !isObject(n.anchor) || n.anchor.kind !== "mate_frame") return false;
+      const a = n.anchor as Record<string, unknown>;
+      return (typeof a.gap === "number" && a.gap !== 0) || (typeof a.turn === "number" && a.turn !== 0) || a.flush === true;
+    },
+  },
+  {
+    feature: "select-body",
+    after: "0.0.77",
+    what: "selector-based piece selection (.piece({ at, in, size, nearest }))",
+    uses: (n) => n.op === "select_body",
+  },
 ];
 
 const SURFACE_OPS = [
@@ -333,11 +389,13 @@ const SURFACE_OPS = [
   "offset_surface",
 ];
 
+/** @internal The graph with the brief its run declared, and the version it needs. */
 export function stamped(doc: Doc): Doc {
   // A brief belongs to the run that declared it, and `build` is the end of
   // that run: taking it here is what keeps one script's brief off the next.
   const brief = runState.declaredBrief;
   runState.declaredBrief = undefined;
+  runState.briefCalled = false;
   const withBrief = brief ? { ...doc, brief } : doc;
   const requires = GRAPH_FEATURES.filter((f) => withBrief.nodes.some(f.uses) || f.doc?.(withBrief)).map(({ feature, after, what }) => ({
     feature,

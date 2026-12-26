@@ -93,9 +93,9 @@ export function widerLanguage(term: string): string {
   const reached = ["not", "or"].some((word) => words.includes(word)) || term.includes("(") || term.includes(")");
   if (!reached) return "";
   return (
-    ". The compact form has no not, or or brackets: say it in the query form instead, " +
-    "which has dihedral, parallel, longerThan, on, between and not — " +
-    '{ dihedral: "convex", not: { parallel: "z" } }. check_selector parses one without building anything'
+    ". The compact form joins terms with `and` only; the query form says the rest: " +
+    '{ any: [{ at: { z: "max" } }, { at: { z: "min" } }] } for either, ' +
+    '{ dihedral: "convex", not: { parallel: "z" } } for all but. check_selector parses one without building anything'
   );
 }
 

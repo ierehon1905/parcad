@@ -672,6 +672,26 @@ fn token(args: impl Iterator<Item = String>) -> Result<()> {
     Ok(())
 }
 
+/// `parcad draw-examples DIR`: a picture of every part in a folder of examples, drawn once by the release that
+/// ships the folder to a hosted server, whose accounts have nowhere to keep one.
+fn draw_examples(mut args: impl Iterator<Item = String>) -> Result<()> {
+    const USAGE: &str = "usage: parcad draw-examples DIR   # DIR/.previews gets a picture of each part under DIR";
+    let dir = args.next().filter(|arg| !arg.starts_with('-')).map(PathBuf::from).context(USAGE)?;
+    let dir = dir.canonicalize().with_context(|| format!("no folder of examples at {}", dir.display()))?;
+    // The parts are read as projects, so one that imports another finds it.
+    std::env::set_var("PARCAD_PROJECTS_DIR", &dir);
+    let mut failed = 0;
+    parcad_host::parts_page::draw_examples(&dir, |part, drawn| match drawn {
+        Ok(()) => println!("{part}"),
+        Err(e) => {
+            failed += 1;
+            eprintln!("{part}: {e}");
+        }
+    })
+    .map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(failed == 0, "{failed} of the examples have no picture");
+    Ok(())
+}
 
 /// `parcad people DIR [--json]`: what becomes of the people who sign up to a
 /// hosted server, from the counts in its `--stats-dir DIR` (`people.rs`).
@@ -746,6 +766,7 @@ fn main() -> Result<()> {
         Some("token") => return token(args),
         Some("stats") => return stats::stats(args),
         Some("people") => return people(args),
+        Some("draw-examples") => return draw_examples(args),
         Some("mcp") => return stdio::run(args),
         Some("tools") => return call::tools(args),
         Some("call") => return call::call(args),

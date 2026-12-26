@@ -167,11 +167,11 @@ workspace, and the front page says so.
 | `PARCAD_REVOKED` | unset | account ids refused by token, pass and link alike, separated by spaces or commas; `--revoked` |
 | `PARCAD_SERVICE_ACCOUNTS` | unset | account ids left out of every count (yours, a test's, a reviewer's), separated by spaces or commas; `review-*` is every one that begins so; `--service-accounts` |
 | `PARCAD_STATS_DIR` | `/data/stats` | where the counts go, no account id in them; `off` keeps none. `docker exec parcad parcad stats /data/stats` reads the daily totals of calls, builds and failures, `parcad people /data/stats` how the people who sign up get on; `--stats-dir` |
-| `PARCAD_SEED_DIR` | `/opt/parcad/examples` | the parts every account is shipped, read-only; the CLI's own lookup is a macOS bundle's `../Resources/examples`, so the image names it |
+| `PARCAD_SEED_DIR` | `/opt/parcad/examples` | the parts every account is shipped, read-only, and their pictures in `.previews/` (`parcad draw-examples DIR` draws them); the CLI's own lookup is a macOS bundle's `../Resources/examples`, so the image names it |
 | `PARCAD_LIMIT_<NAME>` | the hosted defaults | one per-account limit, `--limit name=value`: `PARCAD_LIMIT_CALLS_PER_MINUTE=30`, `PARCAD_LIMIT_STORAGE_MB=off`. docs/HOSTING.md, "Limits", has every name |
 | `PARCAD_WORKER_MEMORY_MB` | unset (the container's limit less 1 GB, shared among the builds) | the memory each kernel worker may allocate, or `off`; `--worker-memory-mb` |
 | `PARCAD_OCCT_WORKER` | unset | the worker binary; unset, it is the one beside `parcad` |
-| `PARCAD_OCCT_TIMEOUT` | unset (20 s) | seconds a kernel request may run before the worker is stopped, when a call asks for no `timeout_s`; raise it when emulated |
+| `PARCAD_OCCT_TIMEOUT` | unset (20 s) | seconds a kernel request may run before the worker is stopped, when a call asks for no `timeout_s`; the window, which cannot ask, gets three times it to draw a part it opens and to measure it, outside a browser tab; raise it when emulated |
 
 The tokens file is `/etc/parcad/tokens`, the accounts live under
 `/data/tenants` and the link secret at `/data/link-secret`; all three are

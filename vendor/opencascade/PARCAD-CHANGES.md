@@ -493,7 +493,8 @@ made of arcs and splines.
   B-spline wall"). Three things the builder needed doing for it (a fourth,
   a curve meeting an edge at a re-entrant corner, is OCCT's own and patched:
   `vendor/occt-sys/patches/0008-…`): it returns nothing, at any distance, for an outline that is one
-  closed edge, so such an outline is split at its middle parameter before
+  closed edge, so such an outline (but a circle, whose inset is
+  written down as the circle of the other radius) is split at its middle parameter before
   the offset and the result joined back into one edge with
   `GeomConvert_CompCurveToBSplineCurve` (exact for the B-spline and rational
   arc pieces the offset makes), its last pole set onto its first so the edge
@@ -828,6 +829,8 @@ place, as a fillet was measured to under "Self-intersection, orientation, and
 a treatment that leaves its input alone" above; so two threads measuring
 against one body each work on a copy of their own, and what one boolean writes
 is never what another thread reads.
+`Shape::held_at` lists where each piece of a shape's topology is held, wherever
+it is placed: bodies with none in common are meshed each on its own thread.
 
 ## `Face::normals`, `FaceNormals`
 

@@ -427,5 +427,8 @@ part it did not write has no primitive to ask. What it takes:
 
 - `frame.toLocal(shape)`, the inverse of `shape.in(frame)` and Onshape's conjugation idiom: no part has
   needed it (Step 9).
+- A group of bodies with a frame of its own (`return { display: { ring, glass } }`, the whole of it placed once):
+  not built. A group is a name and a row in the tree, and its bodies are drawn in the part's coordinates; whether a
+  local system helps or only adds a second place to read a position from is not settled.
 - The 13-minute local model: not re-measured; the local setup needs the GPU and
   the owner's go-ahead.

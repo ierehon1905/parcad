@@ -12,14 +12,16 @@ import { computed, effect, signal, useSignal } from "@preact/signals";
 import { render } from "preact";
 import { useRef } from "preact/hooks";
 
+import { treeOf, type Grouped, type GroupNode, type TreeRow } from "../body-tree";
 import { holdTouches } from "../hold-touches";
-import { bodyPoses, drawnDrive, valueAt, type Mechanism, type Move } from "../motion";
+import type { Mechanism } from "../motion";
+import { Movements } from "../movements";
 import { Icon, type IconName } from "../ui/icons";
-import { Slider } from "../ui/components/Slider";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
 import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { ViewBar } from "../ui/components/ViewBar";
+import { MovementRows } from "../ui/movement-rows";
 import { TooltipLayer, tip } from "../ui/tooltip";
 import { PhotoDress, type DressOffer, type DressSignals } from "../ui/photo-dress";
 import { useDismiss } from "../ui/use-dismiss";
@@ -32,15 +34,12 @@ import { count } from "./tally";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
 
-export interface ShownBody {
-  name: string;
+export interface ShownBody extends Grouped {
   reference: boolean;
 }
 
 const bodies = signal<ShownBody[]>([]);
-const mechanisms = signal<Mechanism[]>([]);
-/** Each mechanism's drive, 0 to 1. */
-const drives = signal<number[]>([]);
+const movements = new Movements(() => count("motion_played"));
 const hidden = signal<ReadonlySet<string>>(new Set());
 /** The window's section, kept here: the viewer has no window state. */
 const section: SectionSignals = { axis: signal<"" | "x" | "y" | "z">(""), at: signal(0), keep: signal<"below" | "above">("below") };
@@ -69,14 +68,12 @@ const views = computed(() => {
   const offered: Record<View, boolean> = { model: true, print: layout.value !== undefined, photo: photographed.value };
   return (Object.keys(VIEWS) as View[]).filter((name) => offered[name]);
 });
-/** The mechanism sweeping on its own, if one is. */
-const playing = signal<number | undefined>(undefined);
 /** Counts the parts drawn, so that a save is photographed again. */
 const partDrawn = signal(0);
 /** Whether a part has arrived: a one-body part names no bodies and still gets its controls. */
 const partShown = signal(false);
 
-const displayMode = signal<McpUiDisplayMode>("inline");
+export const displayMode = signal<McpUiDisplayMode>("inline");
 /** Room to float the bodies over the part, as Fusion floats its browser; below it they go under the part. */
 const WIDE = matchMedia("(min-width: 40rem)");
 const wide = signal(WIDE.matches);
@@ -85,12 +82,9 @@ WIDE.addEventListener("change", () => (wide.value = WIDE.matches));
 const NARROW = matchMedia("(max-width: 26rem)");
 const narrow = signal(NARROW.matches);
 NARROW.addEventListener("change", () => (narrow.value = NARROW.matches));
-const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
+export const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
 /** A small card that can be expanded is for looking: the work is done where it expands to, so it shows two buttons and whatever tool is in use. */
 const small = computed(() => narrow.value && displayMode.value !== "fullscreen" && availableDisplayModes.value.includes("fullscreen"));
-
-/** One sweep across a mechanism's whole drive, in seconds. */
-const SWEEP_S = 2.2;
 
 /** Draw the controls: the ones that sit on the view, and the panel under it. */
 export function mountControls(
@@ -150,8 +144,7 @@ export function mountControls(
     if (view.value === "photo") return;
     // Showing or hiding a body stands every one as drawn again, just above.
     void hidden.value;
-    const poses = bodyPoses(mechanisms.value, drives.value);
-    for (const { moves } of mechanisms.value) for (const { body } of moves) viewport.setBodyPose(body, poses.get(body));
+    movements.pose(viewport);
   });
   const stage = onView.parentElement!;
   const onPart = (target: EventTarget | null) => target instanceof HTMLCanvasElement;
@@ -165,24 +158,31 @@ export function mountControls(
 /** A part to show: every body shown, every mechanism at its drawn pose; `again`, the same part after a save, keeps how it was being looked at. */
 export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout: PrintLayout | undefined, bounds: Bounds, again = false) {
   partBounds.value = bounds;
-  playing.value = undefined;
   layout.value = printLayout;
   bodies.value = partBodies;
-  mechanisms.value = partMechanisms;
+  movements.show(partMechanisms, again);
   if (again) {
     const names = new Set(partBodies.map((body) => body.name));
     hidden.value = new Set([...hidden.value].filter((name) => names.has(name)));
     if (!views.value.includes(view.value)) view.value = "model";
-    if (drives.value.length !== partMechanisms.length) drives.value = partMechanisms.map(drawnDrive);
   } else {
     section.axis.value = "";
     view.value = "model";
     hidden.value = new Set();
-    drives.value = partMechanisms.map(drawnDrive);
   }
   partShown.value = true;
   partDrawn.value += 1;
 }
+
+/** The part left for the list: what was over it goes with it, and the way back is all that is on the view until the next. */
+export function hidePart() {
+  movements.stop();
+  partShown.value = false;
+}
+
+/** To the list of parts. A part the assistant opened offers it only expanded: in a card in the chat, the chat is where one goes back to. */
+export const wayBack = signal<{ fromList: boolean; go: () => void } | undefined>(undefined);
+const listOffered = computed(() => wayBack.value && (wayBack.value.fromList || displayMode.value === "fullscreen"));
 
 let containerHeightFixed = false;
 let framed: Viewport | undefined;
@@ -224,7 +224,8 @@ function OnView({
   viewport: Viewport;
   onRequestDisplayMode?: (mode: McpUiDisplayMode) => void;
 }) {
-  if (!partShown.value) return null;
+  // Over the "building" screen too, which has no way out of its own.
+  if (!partShown.value) return listOffered.value ? <><div class="absolute top-2 left-2 z-10"><BackToList /></div><TooltipLayer /></> : null;
   const expanded = displayMode.value !== "inline";
   const target: McpUiDisplayMode | undefined = expanded
     ? availableDisplayModes.value.includes("inline")
@@ -242,7 +243,10 @@ function OnView({
           layout="h-full flex-1"
           shown={
             <>
-              {small.value ? <MoreMenu viewport={viewport} /> : <ViewSwitch viewport={viewport} />}
+              <div class="flex items-start gap-2">
+                <BackToList />
+                {small.value ? <MoreMenu viewport={viewport} /> : <ViewSwitch viewport={viewport} />}
+              </div>
               <PhotoTools />
               <FloatingBodies />
             </>
@@ -270,10 +274,19 @@ function OnView({
   );
 }
 
+function BackToList() {
+  if (!listOffered.value) return null;
+  return (
+    <Glass variant="hud" layout="pointer-events-auto p-1">
+      <IconButton icon="parts" label="My parts" onClick={() => wayBack.value?.go()} {...tip({ title: "My parts" })} />
+    </Glass>
+  );
+}
+
 function show(name: View, viewport: Viewport) {
   if (name === view.value) return;
   const stood = printing.value;
-  playing.value = undefined;
+  movements.stop();
   if (name !== "model") section.axis.value = "";
   if (name === "print") count("print_view");
   view.value = name;
@@ -394,10 +407,8 @@ function FloatingBodies() {
   return (
     <Glass variant="hud" layout="pointer-events-auto flex min-h-0 w-40 flex-col py-1.5 px-1">
       <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">Bodies</h3>
-      <div class="flex min-h-0 flex-col overflow-y-auto">
-        {bodies.value.map((body) => (
-          <BodyChip key={body.name} body={body} />
-        ))}
+      <div class="min-h-0 overflow-y-auto">
+        <BodyRows rows={treeOf(bodies.value)} layout="column" />
       </div>
     </Glass>
   );
@@ -464,10 +475,11 @@ function Panel() {
   // Bodies float over the part where there is room (`OnView`); here only in a narrow card.
   const many = bodies.value.length > 1 && !wide.value;
   // On the bed every printed piece shows, and nothing moves.
-  const moving = view.value === "model" ? mechanisms.value : [];
   // A small card shows the photo; what it is taken in is picked where the card expands to.
   const dressing = view.value === "photo" && !wide.value && !small.value ? dresses.value : undefined;
-  if (printing.value || (!many && moving.length === 0 && !dressing)) return null;
+  const moving = view.value === "model" && movements.all.value.length > 0;
+  if (printing.value || (!many && !moving && !dressing)) return null;
+  const rows = treeOf(bodies.value);
   return (
     <div class="flex flex-col gap-1 border-t border-line bg-panel px-2 py-1.5">
       {dressing && (
@@ -475,16 +487,42 @@ function Panel() {
           <PhotoDress dress={dress} offer={dressing} />
         </div>
       )}
-      {moving.map((mechanism, i) => (
-        <MotionRow key={i} mechanism={mechanism} index={i} />
-      ))}
-      {/* Last: a part of sixty bodies scrolls here, and what moves or dresses it stays in sight. */}
-      {many && (
-        <div class="flex flex-wrap gap-x-1">
-          {bodies.value.map((body) => (
-            <BodyChip key={body.name} body={body} />
-          ))}
+      {many && rows.length > MOST_CHIPS && <FoldedBodies rows={rows} />}
+      {many && rows.length <= MOST_CHIPS && (
+        // Its own scroll, where the page has a height to keep to: an unfolded group can hold any number of bodies.
+        <div class="overflow-y-auto group-data-[fill=true]/root:max-h-[30vh]">
+          <BodyRows rows={rows} layout="strip" />
         </div>
+      )}
+      {moving && <MovementRows movements={movements} />}
+    </div>
+  );
+}
+
+/** The most names shown under the part at once; past it they are behind their number, and the part keeps its room. */
+const MOST_CHIPS = 8;
+
+function FoldedBodies({ rows }: { rows: TreeRow<ShownBody>[] }) {
+  const open = useSignal(false);
+  const host = useRef<HTMLDivElement>(null);
+  useDismiss(host, (event) => {
+    if (!open.value) return;
+    event.stopPropagation();
+    open.value = false;
+  });
+  const all = bodies.value.length;
+  const shown = all - hidden.value.size;
+  return (
+    <div ref={host} class="relative">
+      <button type="button" aria-expanded={open.value} class={`${CHIP} ${CHIP_COLOURS.shown} h-8`} onClick={() => (open.value = !open.value)}>
+        <Icon name="eye" class="size-3.5 shrink-0" />
+        <span>{shown < all ? `${shown} of ${all} bodies` : `${all} bodies`}</span>
+        <Icon name="chevron" class="size-3.5 shrink-0 text-ink-dim" />
+      </button>
+      {open.value && (
+        <Glass variant="menu" layout="absolute inset-x-0 bottom-full mb-1.5 max-h-[50vh] overflow-auto p-1.5">
+          <BodyRows rows={rows} layout="strip" />
+        </Glass>
       )}
     </div>
   );
@@ -499,102 +537,85 @@ const CHIP_COLOURS = {
   hidden: "text-ink-dim line-through decoration-ink-dim/60",
 };
 
+/** Show these bodies, or hide them. */
+function setShown(names: string[], shown: boolean) {
+  const next = new Set(hidden.value);
+  for (const name of names) {
+    if (shown) next.delete(name);
+    else next.add(name);
+  }
+  if (!shown) count("body_hidden");
+  hidden.value = next;
+}
+
+/** Down the side of the part, or across the strip under it. */
+type Layout = "column" | "strip";
+
+const hasGroup = (rows: TreeRow<ShownBody>[]) => rows.some((row) => "group" in row);
+
+/** Groups under the part stand in columns: wrapped as bodies are, their chevrons read as a path of links. */
+function rowsLayout(rows: TreeRow<ShownBody>[], layout: Layout): string {
+  if (layout === "column") return "flex flex-col";
+  return hasGroup(rows) ? "grid grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]" : "flex flex-wrap gap-x-1";
+}
+
+function BodyRows({ rows, layout, nested = false }: { rows: TreeRow<ShownBody>[]; layout: Layout; nested?: boolean }) {
+  const beside = hasGroup(rows);
+  return (
+    <div class={`${rowsLayout(rows, layout)} ${nested ? "col-span-full pl-9" : ""}`}>
+      {rows.map((row) =>
+        "group" in row ? (
+          <GroupChip key={row.group.path} group={row.group} layout={layout} />
+        ) : (
+          <BodyChip key={row.body.name} body={row.body} place={beside ? "ml-5" : ""} />
+        ),
+      )}
+    </div>
+  );
+}
+
+/** A group's name, which shows or hides every body in it, and a chevron for the bodies themselves. */
+function GroupChip({ group, layout }: { group: GroupNode<ShownBody>; layout: Layout }) {
+  const open = useSignal(false);
+  const names = group.bodies.map((body) => body.name);
+  const shown = names.filter((name) => !hidden.value.has(name)).length;
+  const tone = !shown ? "hidden" : group.bodies.every((body) => body.reference) ? "reference" : "shown";
+  return (
+    <>
+      <div class="flex min-w-0 items-center">
+        <button
+          type="button"
+          aria-expanded={open.value}
+          aria-label={open.value ? `Fold ${group.name}` : `Unfold ${group.name}`}
+          class="flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-ink-dim hover:bg-panel-2 hover:text-ink"
+          onClick={() => (open.value = !open.value)}
+        >
+          <Icon name="chevron" class={`size-3.5 transition-transform ${open.value ? "" : "-rotate-90"}`} />
+        </button>
+        <button type="button" aria-pressed={shown > 0} class={`${CHIP} flex-1 ${CHIP_COLOURS[tone]}`} onClick={() => setShown(names, !shown)}>
+          <Icon name={shown ? "eye" : "hidden"} class="size-3.5 shrink-0" />
+          <span class="truncate font-medium">{group.name}</span>
+          <span class="shrink-0 font-mono tabular-nums text-ink-dim">{shown && shown < names.length ? `${shown}/${names.length}` : names.length}</span>
+        </button>
+      </div>
+      {open.value && <BodyRows rows={group.rows} layout={layout} nested />}
+    </>
+  );
+}
+
 /** A body's name, which shows or hides it. */
-function BodyChip({ body }: { body: ShownBody }) {
+function BodyChip({ body, place }: { body: ShownBody; place: string }) {
   const shown = !hidden.value.has(body.name);
   const tone = !shown ? "hidden" : body.reference ? "reference" : "shown";
   return (
     <button
       type="button"
       aria-pressed={shown}
-      class={`${CHIP} ${CHIP_COLOURS[tone]}`}
-      onClick={() => {
-        const next = new Set(hidden.value);
-        if (shown) count("body_hidden");
-        if (shown) next.add(body.name);
-        else next.delete(body.name);
-        hidden.value = next;
-      }}
+      class={`${CHIP} ${place} ${CHIP_COLOURS[tone]}`}
+      onClick={() => setShown([body.name], !shown)}
     >
       <Icon name={shown ? "eye" : "hidden"} class="size-3.5 shrink-0" />
       <span class="truncate">{body.name}</span>
     </button>
   );
-}
-
-function MotionRow({ mechanism, index }: { mechanism: Mechanism; index: number }) {
-  const [low, high] = mechanism.drive;
-  const drive = drives.value[index] ?? low;
-  const along = (d: number) => (d - low) / (high - low);
-  const { label } = mechanism;
-  // The slider reads in the first moving body's own unit: a lever's degrees, a drawer's mm.
-  const lead = mechanism.moves.find((move) => move.kind !== "rides") ?? mechanism.moves[0];
-  const value = format(lead, valueAt(lead, drive));
-  return (
-    <div class="flex items-center gap-2.5">
-      <Toggle
-        size="segment"
-        pressed={playing.value === index}
-        aria-label={playing.value === index ? `Stop ${label}` : `Move ${label}`}
-        onClick={() => play(index)}
-      >
-        <Icon name={playing.value === index ? "pause" : "play"} class="size-3.5" />
-      </Toggle>
-      {/* The value beside its name, where the eye goes after the label, not past the end of the track. */}
-      <span class="flex shrink-0 flex-col leading-tight">
-        <span class="max-w-20 truncate text-small text-ink-dim">{label}</span>
-        <span class="min-w-[6.5ch] font-mono text-small text-ink">{value}</span>
-      </span>
-      <Slider
-        at={along(drive)}
-        marks={mechanism.failsAt.map(along)}
-        label={label}
-        text={value}
-        onMove={(at) => {
-          playing.value = undefined;
-          setDrive(index, low + at * (high - low));
-        }}
-      />
-    </div>
-  );
-}
-
-function format(move: Move, value: number): string {
-  const text = move.kind === "turn" ? `${Math.round(value)}°` : `${value.toFixed(1)} mm`;
-  return text.replace("-", "−").replace(/^−(0(\.0)?)(°| mm)$/, "$1$3");
-}
-
-function setDrive(index: number, drive: number) {
-  const next = [...drives.value];
-  next[index] = drive;
-  drives.value = next;
-}
-
-/** Sweep a mechanism end to end and back until stopped, from wherever it is now. */
-function play(index: number) {
-  if (playing.value === index) {
-    playing.value = undefined;
-    return;
-  }
-  playing.value = index;
-  count("motion_played");
-  const [low, high] = mechanisms.value[index].drive;
-  let heading = drives.value[index] >= high ? -1 : 1;
-  let last = performance.now();
-  const step = (now: number) => {
-    if (playing.value !== index) return;
-    const seconds = (now - last) / 1000;
-    last = now;
-    let at = (drives.value[index] - low) / (high - low) + (heading * seconds) / SWEEP_S;
-    if (at >= 1) {
-      at = 1;
-      heading = -1;
-    } else if (at <= 0) {
-      at = 0;
-      heading = 1;
-    }
-    setDrive(index, low + at * (high - low));
-    requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
 }

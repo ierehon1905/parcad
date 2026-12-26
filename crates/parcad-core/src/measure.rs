@@ -216,10 +216,12 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         // and squaring that off keeps the box conservative on every side.
         Op::Extrude {
             profile,
+            holes,
             height,
             draft,
         } => {
-            let (section, inset, _) = Op::draft_inset(profile, *height, *draft)?;
+            let (section, inset, _, _) =
+                crate::extrude_holes::validate_extrude_holes(profile, holes, *height, *draft)?;
             let grow = (-inset).max(0.0);
             let (lo, hi) = section.bounds();
             let half = height.abs() / 2.0;
@@ -354,7 +356,7 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
 
         // Bodies are never fused, but they are framed and meshed together, and
         // the box round all of them is exact for that.
-        Op::Bodies { bodies } => {
+        Op::Bodies { bodies } | Op::Group { bodies } => {
             let mut it = bodies.iter();
             let first = it
                 .next()
@@ -365,6 +367,8 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
             }
             acc
         }
+
+        Op::GroupMember { group, .. } => get(*group)?,
 
         Op::Intersection { children, blend } => {
             let mut it = children.iter().copied();
@@ -460,7 +464,7 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         // it cannot enlarge this conservative bound.
         Op::Fillet { child, .. } | Op::Chamfer { child, .. } | Op::BridgeHoles { child, .. } | Op::TeardropHoles { child, .. } => get(*child)?,
         // A side of a split, its pins and a piece of a shape lie inside it, and a mark is cut into it.
-        Op::SplitAt { child, .. } | Op::Pin { child, .. } | Op::Mark { child, .. } | Op::StepIn { child, .. } | Op::PocketFor { child, .. } | Op::Piece { child, .. } | Op::DefineAnchor { child, .. } => {
+        Op::SplitAt { child, .. } | Op::Pin { child, .. } | Op::Mark { child, .. } | Op::StepIn { child, .. } | Op::PocketFor { child, .. } | Op::Piece { child, .. } | Op::SelectBody { child, .. } | Op::DefineAnchor { child, .. } => {
             get(*child)?
         }
         Op::Place {

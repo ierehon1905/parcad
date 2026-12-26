@@ -12,14 +12,18 @@
 
 import { App, type McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
 import { decompress } from "fzstd";
+import { h, render } from "preact";
 
 import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
 import type { EvaluationSnapshot, FaceSummary, MotionReport, Pending } from "../state";
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial } from "../viewport";
-import { frameResized, mountControls, setDisplayMode, showPart } from "./controls";
+import type { ProjectEntry, ProjectPart } from "../projects";
+import { OutOfFocus } from "../ui/components/OutOfFocus";
+import { frameResized, hidePart, mountControls, setDisplayMode, showPart, wayBack } from "./controls";
 import { heard, markOn, mountMarks } from "./marks";
 import { readLines, readMesh } from "./mesh";
+import { coverBottom, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
 import type { DressOffer } from "../ui/photo-dress";
 import { card, follow, PHOTO_FORMAT, whole, type Dress, type Following, type PackedPhoto, type Photographer } from "./photo";
 import { count, reportWith } from "./tally";
@@ -33,7 +37,7 @@ interface ViewedHeader {
   edges: Omit<EdgeCurve, "points">[];
   /** By kernel face number; `body` names the face's body in a part of several. */
   faces?: (FaceSummary & { material?: FaceMaterial })[];
-  snapshot: Pick<EvaluationSnapshot, "bounds_min" | "bounds_max" | "volume_mm3" | "named_bodies" | "mechanism" | "checks" | "print_layout">;
+  snapshot: Pick<EvaluationSnapshot, "bounds_min" | "bounds_max" | "volume_mm3" | "named_bodies" | "mechanism" | "movements" | "checks" | "print_layout">;
   /** The motions the script's checks declare, where they are not judged yet. */
   motions?: Pick<MotionReport, "body" | "turn" | "slide">[];
   /** What the snapshot does not say yet: a part drawn before it was measured has only its mesh's volume. */
@@ -44,10 +48,17 @@ const status = document.getElementById("status")!;
 const loading = document.getElementById("loading")!;
 const loadingText = document.getElementById("loading-text")!;
 const spinner = document.getElementById("spinner")!;
+const arriving = document.getElementById("arriving")!;
 // The window's own scene, so a part in a chat looks as it does in ParCAD.
 const viewport = new Viewport(document.getElementById("viewport")!, {}, true);
 // Handle for poking at the scene from the console, as the window has.
 (window as unknown as Record<string, unknown>).__viewport = viewport;
+/** Whether a hand has turned the part since it was drawn: one part looked at is one count, however long the look. */
+let turned = false;
+viewport.onTurned(() => {
+  if (!turned) count("turned");
+  turned = true;
+});
 /** What `view_part` builds from: the project opened, or a script when the reply carried one. */
 type Source = { project: string } | { script: string };
 /** The part as open_project's `_meta` and `view_part` both carry it, or why it did not build. */
@@ -90,6 +101,12 @@ function say(message: string, bad = false) {
   status.dataset.bad = String(bad);
 }
 
+/** Stand the part's picture in for it until it is drawn; none leaves the spinner and its words. */
+function pictured(url: string | undefined) {
+  loading.dataset.pictured = String(url !== undefined);
+  render(url === undefined ? null : h(OutOfFocus, { url }), arriving);
+}
+
 /** The overlay over the view: a stage while working, the reason when it failed. */
 function progress(message: string) {
   loading.hidden = false;
@@ -99,12 +116,15 @@ function progress(message: string) {
   say("");
 }
 
-function fail(message: string) {
+/** Say why there is no part to see. `again` is a redraw of one already drawn, which is no view that failed to open. */
+function fail(message: string, again = false) {
+  pictured(undefined);
   loading.hidden = false;
   spinner.hidden = true;
   loadingText.textContent = message;
   loadingText.dataset.bad = "true";
   say(message, true);
+  if (!again) count("not_drawn");
   tell(`did not draw ${partName()}: ${message}`);
 }
 
@@ -131,13 +151,14 @@ let markPicture: string | undefined;
 /** A host keeps only the latest context, so what was drawn and what is marked go together. */
 function sendContext() {
   if (!app.getHostCapabilities()?.updateModelContext) return;
-  const text = `ParCAD's viewer beside the open_project call ${drawnWords}${markWords ? ` ${markWords}` : ""}`;
+  const text = `${hasListing() ? "ParCAD's My parts page" : "ParCAD's viewer beside the open_project call"} ${drawnWords}${markWords ? ` ${markWords}` : ""}`;
   const picture = markPicture ? [{ type: "image" as const, data: markPicture.slice(markPicture.indexOf(",") + 1), mimeType: "image/png" }] : [];
   app.updateModelContext({ content: [{ type: "text", text }, ...picture] }).catch(() => {});
 }
 
 /** The overlay with no part behind it and nothing wrong with the part. */
 function note(message: string) {
+  pictured(undefined);
   loading.hidden = false;
   spinner.hidden = true;
   loadingText.textContent = message;
@@ -214,17 +235,18 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
     return "lost";
   }
   if (reply.error !== undefined) {
-    fail(reply.error);
+    fail(reply.error, again);
     return "refused";
   }
   if (reply.format !== MESH_FORMAT || !reply.header || !reply.mesh || !reply.lines) {
-    fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`);
+    fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`, again);
     return "refused";
   }
   if (!again) {
     progress("Unpacking the mesh…");
     // Decoding does not yield, so give the message a frame to paint first.
     await new Promise((resolve) => requestAnimationFrame(resolve));
+    if (key !== shown) return "lost";
   }
   const header = JSON.parse(new TextDecoder().decode(decompress(bytesOf(reply.header)))) as ViewedHeader;
   const snapshot = header.snapshot;
@@ -235,7 +257,11 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   const bounds = { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
   const lines = readLines(decompress(bytesOf(reply.lines)), mesh.grid);
   const motions = slidersOf(snapshot, header.motions);
-  const shownBodies = named.map((body) => ({ name: body.name, reference: body.reference === true }));
+  const shownBodies = named.map((body) => ({
+    name: body.name,
+    reference: body.reference === true,
+    group: body.group,
+  }));
   viewport.setGeometry(
     {
       ...mesh,
@@ -253,16 +279,19 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   // The finer mesh has the same faces under the same numbers: what was marked on the light one stands.
   if (why !== "finer" || drawnAs !== same) markOn(openedName(), header.faces, Math.hypot(...snapshot.bounds_max.map((hi, i) => hi - snapshot.bounds_min[i]!)));
   if (why !== "finer") count(again ? "redrawn_live" : "drawn");
+  if (!again) turned = false;
   if (!again && document.body.dataset.fill === "true") count("drawn_beside");
   const size = snapshot.bounds_max.map((hi, i) => (hi - snapshot.bounds_min[i]).toFixed(1)).join(" × ");
   const measured = !header.measuring?.some((pending) => pending.field === "volume_mm3");
   const volume = snapshot.volume_mm3 == null || !measured ? "" : ` · ${snapshot.volume_mm3.toFixed(1)} mm³`;
   loading.hidden = true;
+  pictured(undefined);
   const finer = reply.finer === true && drawnFrom !== undefined && app.getHostCapabilities()?.serverTools !== undefined;
   const light = reply.finer === undefined ? "" : finer ? " · adding detail…" : SIMPLIFIED;
-  say(`${size} mm${volume}${light}`);
+  const words = `${hasListing() && partTitle ? `${partTitle} · ` : ""}${size} mm${volume}`;
+  say(`${words}${light}`);
   tell(why === "saved" ? `redrew ${partName()} after it was saved again, as the user now sees it: ${size} mm${volume}.` : `drew ${partName()} for the user: ${size} mm${volume}.`);
-  if (finer) void sharpen(drawnFrom!, key, project, reply, `${size} mm${volume}`);
+  if (finer) void sharpen(drawnFrom!, key, project, reply, words);
   else if (project && reply.version) watch(project, reply.version);
   return "drawn";
 }
@@ -448,7 +477,7 @@ async function watch(project: string, version: string) {
     if (reply.changed) {
       const source = { project };
       const outcome = await show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, "saved").catch((e: unknown) => {
-        fail(e instanceof Error ? e.message : String(e));
+        fail(e instanceof Error ? e.message : String(e), true);
         return "refused" as const;
       });
       // Drawn, the part is watched by a wait of its own. A save that does not build is waited past: the next one may.
@@ -475,6 +504,67 @@ function isDisplayMode(value: unknown): value is McpUiDisplayMode {
 }
 const app = new App({ name: "ParCAD viewer", version: __PARCAD_VERSION__ }, { availableDisplayModes: SUPPORTED_DISPLAY_MODES });
 let modeRequestSeq = 0;
+
+/** The list as `my_parts` and `parts_page` carry it, by `parts_page.rs`. */
+const PARTS_META = "parcad/parts";
+interface Listed {
+  tree?: ProjectEntry[];
+}
+/** The title of the part opened from the list, for the line under it. */
+let partTitle: string | undefined;
+
+/** The list in place of the part: nothing is built, and no save is waited for, until one is opened. */
+function showParts() {
+  shown = undefined;
+  watching += 1;
+  letGo();
+  hidePart();
+  markOn("", undefined, 0);
+  document.body.dataset.page = "parts";
+  tell("shows the user the list of their saved parts; no part is open in it.");
+}
+
+async function readParts(): Promise<ProjectEntry[] | undefined> {
+  const answer = await aheadOfTheWait(() => app.callServerTool({ name: "parts_page", arguments: {} })).catch(() => undefined);
+  return answer?.isError ? undefined : (answer?.structuredContent as Listed | undefined)?.tree;
+}
+
+function openPart(part: ProjectPart) {
+  named = part.path;
+  partTitle = part.title;
+  pictured(pictureOf(part));
+  document.body.dataset.page = "part";
+  wayBack.value = {
+    fromList: true,
+    go: () => {
+      count("back_to_parts");
+      showParts();
+      // The part may have been saved meanwhile, and has its picture now.
+      void readParts().then((entries) => entries && showListing(entries));
+    },
+  };
+  const source = { project: part.path };
+  drawnFrom = source;
+  show(JSON.stringify(source), () => fetchPart(source, undefined), part.path).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
+}
+
+/** The list from a part the assistant opened: read first, so a chat that does not pass it on keeps the part. */
+async function listFromPart() {
+  const entries = await readParts();
+  if (!entries) return say("This chat did not pass the list of parts to the page.");
+  count("back_to_parts");
+  await openList(entries);
+}
+
+async function openList(entries: ProjectEntry[] | undefined) {
+  if (!entries) progress("Reading your parts…");
+  const tree = entries ?? (await readParts());
+  if (!tree) return note("This chat did not pass the list of parts to the page.");
+  loading.hidden = true;
+  showListing(tree);
+  showParts();
+  count("parts_listed");
+}
 /** Our tokens the chat's own colours stand in for, on the strips around the part; the part and its glass keep ours. */
 const HOST_COLOURS: [ours: string, theirs: string][] = [
   ["--color-bg", "--color-background-primary"],
@@ -483,6 +573,7 @@ const HOST_COLOURS: [ours: string, theirs: string][] = [
   ["--color-ink", "--color-text-primary"],
   ["--color-ink-dim", "--color-text-secondary"],
   ["--color-line", "--color-border-primary"],
+  ["--color-well", "--color-background-secondary"],
 ];
 /** Wear the chat's colours where the card meets the chat, so it reads as part of the page around it. */
 function wearHostColours() {
@@ -504,6 +595,18 @@ function syncDisplayMode(bumpSeq = true) {
   const current = isDisplayMode(ctx?.displayMode) ? ctx.displayMode : undefined;
   const available = ctx?.availableDisplayModes?.filter(isDisplayMode);
   setDisplayMode(current, available, heightFixed(ctx?.containerDimensions, available));
+  coverBottom(coveredBottom(ctx));
+}
+/** How far up from the bottom ChatGPT's own message field lies over the page. */
+function coveredBottom(context: object | undefined): number {
+  const rects = (context as Record<string, unknown> | undefined)?.["openai/occludingRects"];
+  if (!Array.isArray(rects)) return 0;
+  const tops = rects.flatMap((rect: { top?: unknown; y?: unknown }) => {
+    const top = Number(rect?.top ?? rect?.y);
+    // One over the upper half is the chat's title, which nothing of ours is under.
+    return top > innerHeight / 2 ? [innerHeight - top] : [];
+  });
+  return Math.max(0, ...tops);
 }
 let pageHeight = 0;
 // A host that says nothing of its frame and has nowhere to expand it to (Antigravity's pane beside the chat) has sized it itself.
@@ -518,7 +621,7 @@ addEventListener("resize", () => {
   syncDisplayMode(false);
   frameResized();
 });
-mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, document.getElementById("marks")!, (mode) => {
+function requestMode(mode: McpUiDisplayMode) {
   count(mode === "inline" ? "back_to_chat" : "expanded");
   const seq = ++modeRequestSeq;
   app
@@ -531,7 +634,20 @@ mountControls(viewport, document.getElementById("on-view")!, document.getElement
     .catch((err: unknown) => {
       console.warn("ParCAD viewer display-mode request failed:", err);
     });
-}, photograph);
+}
+mountParts(document.getElementById("parts")!, {
+  open: openPart,
+  pictures: async (paths) => {
+    const answer = await app.callServerTool({ name: "parts_page", arguments: { pictures: paths } });
+    return (answer.structuredContent as { pictures?: Record<string, string> } | undefined)?.pictures ?? {};
+  },
+  send: () =>
+    app.getHostCapabilities()?.message
+      ? async (text) => !(await app.sendMessage({ role: "user", content: [{ type: "text", text }] })).isError
+      : undefined,
+  resize: requestMode,
+});
+mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, document.getElementById("marks")!, requestMode, photograph);
 app.addEventListener("hostcontextchanged", (params) => {
   syncDisplayMode(params.displayMode !== undefined);
 });
@@ -545,9 +661,15 @@ app.addEventListener("toolresult", (result) => {
     fail(text && "text" in text ? text.text : "The part did not open.");
     return;
   }
-  const reply = (result.structuredContent ?? replyText(result.content)) as Opened | undefined;
+  const reply = (result.structuredContent ?? replyText(result.content)) as (Opened & { recent?: unknown }) | undefined;
+  const listed = result._meta?.[PARTS_META] as Listed | undefined;
+  if (listed || Array.isArray(reply?.recent)) {
+    void openList(listed?.tree);
+    return;
+  }
   named = typeof reply?.name === "string" ? reply.name : requested;
   apart = (result._meta?.["parcad/apart"] as { why?: string } | undefined)?.why;
+  if (app.getHostCapabilities()?.serverTools) wayBack.value = { fromList: false, go: () => void listFromPart() };
   // "parcad/viewer" is also where a page from before this format finds its mesh.
   const other = result._meta?.["parcad/viewer"] as Packed | undefined;
   const packed = (result._meta?.["parcad/drawn"] as Packed | undefined) ?? (other?.error !== undefined ? other : undefined);

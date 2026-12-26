@@ -17,13 +17,14 @@ default-members = [
     "crates/parcad-cli",
     "crates/parcad-eval",
     "crates/parcad-font",
+    "crates/parcad-child",
     "app/src-tauri",
 ]
 
 [workspace.package]
 # The release, read by crates/parcad-core/build.rs into envelope::HOST_VERSION.
 # No crate takes it: each stays at 0.0.0, or a bump compiles it from nothing.
-version = "0.0.77"
+version = "0.0.79"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 
