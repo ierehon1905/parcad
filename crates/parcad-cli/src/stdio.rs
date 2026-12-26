@@ -309,7 +309,7 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(&text).unwrap();
             assert_eq!(
                 json["version"],
-                env!("CARGO_PKG_VERSION"),
+                parcad_core::envelope::HOST_VERSION,
                 "packaging/{manifest} names another version; set it to the workspace's"
             );
         }
@@ -317,7 +317,7 @@ mod tests {
 
     /// The Windows installer names each bundled file after its source, not
     /// its target, so a rename there is silently dropped, and two sources
-    /// of one name in one folder fail the MSI build (docs/GOTCHAS.md).
+    /// of one name in one folder fail the MSI build (docs/DEV_GOTCHAS.md).
     #[test]
     fn bundled_resources_install_under_their_own_names() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/src-tauri/tauri.conf.json");

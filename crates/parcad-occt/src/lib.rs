@@ -19,6 +19,7 @@
 
 #[cfg(feature = "kernel")]
 pub mod backend;
+pub mod backstop;
 pub mod bodies;
 #[cfg(feature = "kernel")]
 pub mod finish;
@@ -36,20 +37,28 @@ pub mod protocol;
 #[cfg(feature = "kernel")]
 pub mod resident;
 #[cfg(feature = "kernel")]
+pub mod seam;
+#[cfg(feature = "kernel")]
 pub mod serve;
 #[cfg(feature = "kernel")]
 pub mod overhang;
+#[cfg(feature = "kernel")]
+mod dropped_in;
+#[cfg(feature = "kernel")]
+mod room;
 #[cfg(feature = "kernel")]
 mod skinned;
 #[cfg(feature = "kernel")]
 mod stepped;
 #[cfg(feature = "kernel")]
 mod teardrop;
+#[cfg(feature = "kernel")]
+mod threads;
 
-pub use bodies::{body_meshes, measure_bodies, MeasuredBody};
+pub use bodies::{body_meshes, measure_bodies, measure_body_stats, BodyMeshStats, MeasuredBody};
 pub use host::{
     check_fit, confine_workers, default_timeout, default_worker_memory, evaluate, fit_pairs, inspect_edge_target, on_a_worker_aside, perceive,
-    probe_step, with_kernel, Kernel, OcctError, Options, WorkerLimits,
+    probe_step, with_kernel, worker_file, Kernel, OcctError, OnDrawn, Options, WorkerFile, WorkerLimits,
 };
 pub use protocol::{
     AnchorMeasured, BodyFit, BodyKind, BodySpan, SurfaceMeasure, CurveProbe, EdgeCurve, ExactMass, Exactly, FaceProbe, FitReport, HoleMeasure, MeshFor, Pairs, PairsFitted, Perceive, Perceived,

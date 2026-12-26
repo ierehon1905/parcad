@@ -7,6 +7,8 @@
 //! the finished ones: what tells each from the part as it opens, whether what
 //! must be the same in every one is, and, for an edit, what it moved in each
 //! from the saved part. A variant not judged is named as that, never passed.
+//!
+//! docs/ARCHITECTURE.md, "A part in several variants".
 
 use crate::script::Script;
 #[cfg(test)]
@@ -91,7 +93,7 @@ impl Judged {
         let verdicts = &self.door.verdicts;
         if verdicts.checks_failing() || verdicts.print_failing() {
             "failed"
-        } else if verdicts.brief_failing() || verdicts.print_check.as_ref().is_some_and(|print| print.verdict != "passed") || verdicts.symmetry.is_some() {
+        } else if verdicts.brief_failing() || verdicts.print_check.as_ref().is_some_and(|print| print.verdict != "passed") || verdicts.symmetry.is_some() || verdicts.joints.as_ref().is_some_and(parcad_evaluation::JointsReport::flagged) {
             "flagged"
         } else {
             "passed"
@@ -972,12 +974,12 @@ fn rules_changed(before: &Ready, after: &Ready) -> Vec<&'static str> {
     let ((b, b_same, b_bodies), (a, a_same, a_bodies)) = (beside(before), beside(after));
     let differs = |key: &str| !alike(b.get(key).unwrap_or(&Value::Null), a.get(key).unwrap_or(&Value::Null));
     let mut rules = Vec::new();
-    for (key, said) in [("checks", "checks"), ("brief", "brief"), ("mechanism", "mechanism"), ("anchors", "anchors")] {
-        if differs(key) {
+    for (key, said) in [("checks", "checks"), ("brief", "brief"), ("mechanism", "mechanism"), ("movements", "mechanism"), ("anchors", "anchors")] {
+        if differs(key) && !rules.contains(&said) {
             rules.push(said);
         }
     }
-    const NAMED_ABOVE_OR_GEOMETRY: [&str; 8] = ["checks", "brief", "mechanism", "anchors", "nodes", "root", "units", "requires"];
+    const NAMED_ABOVE_OR_GEOMETRY: [&str; 9] = ["checks", "brief", "mechanism", "movements", "anchors", "nodes", "root", "units", "requires"];
     if b.keys().chain(a.keys()).any(|key| !NAMED_ABOVE_OR_GEOMETRY.contains(&key.as_str()) && differs(key)) {
         rules.push("what the script states beside its bodies");
     }

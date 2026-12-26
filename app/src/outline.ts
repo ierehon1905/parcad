@@ -150,7 +150,10 @@ export class OutlineRenderer {
 
     this.normalTarget = new THREE.WebGLRenderTarget(w, h);
     this.normalTarget.depthTexture = new THREE.DepthTexture(w, h);
-    this.normalTarget.depthTexture.type = THREE.UnsignedIntType;
+    // With a stencil, for the section's cut face: see `render`.
+    this.normalTarget.stencilBuffer = true;
+    this.normalTarget.depthTexture.format = THREE.DepthStencilFormat;
+    this.normalTarget.depthTexture.type = THREE.UnsignedInt248Type;
 
     // Multisampling on the composer's own target: routing through a render
     // target otherwise throws away the antialiasing the canvas would have had.
@@ -161,7 +164,7 @@ export class OutlineRenderer {
     // Half-float, and an OutputPass last: three tone-maps and sRGB-encodes
     // only what is drawn straight to the canvas, so without them the canvas
     // showed linear values — every colour darker and greyer than asked for
-    // (docs/GOTCHAS.md, "The viewport showed linear colour").
+    // (docs/DEV_GOTCHAS.md, "The viewport showed linear colour").
     const beauty = new THREE.WebGLRenderTarget(w, h, { samples: 4, stencilBuffer: true, type: THREE.HalfFloatType });
     this.composer = new EffectComposer(renderer, beauty);
     this.composer.addPass(new RenderPass(scene, camera));
@@ -170,7 +173,9 @@ export class OutlineRenderer {
     this.outlinePass.uniforms.tNormal.value = this.normalTarget.texture;
     this.outlinePass.uniforms.tDepth.value = this.normalTarget.depthTexture;
     this.composer.addPass(this.outlinePass);
-    this.composer.addPass(new OutputPass());
+    const output = new OutputPass();
+    output.material.fragmentShader = weighedByAlpha(output.material.fragmentShader);
+    this.composer.addPass(output);
 
     this.setSize(size.x, size.y);
   }
@@ -215,17 +220,21 @@ export class OutlineRenderer {
    * `outlined` is the subset that should get edges — the part, not the grid.
    * Everything else is hidden for the normal pass only, so it contributes
    * neither normals nor depth and therefore cannot be outlined.
+   *
+   * `cut` is the face a section is filled with. It goes into the depth in its
+   * own materials, which count the stencil that shapes it: left out, a hole
+   * behind it is outlined across it.
    */
-  render(outlined: THREE.Object3D[]) {
+  render(outlined: THREE.Object3D[], cut?: THREE.Object3D) {
     const hidden: THREE.Object3D[] = [];
     this.scene.traverse((o) => {
       if (o === this.scene || !o.visible) return;
       const isOutlined = outlined.some((root) => root === o || isDescendant(o, root));
-      const drawable = o as THREE.Mesh & THREE.Line & THREE.Points;
+      const drawable = o as THREE.Mesh & THREE.Line & THREE.Points & { isLineSegments2?: boolean };
       // Lines and points are annotation, never subjects. Left visible they
       // would write their own normals and depth into the buffer and the pass
       // would dutifully outline the outlines.
-      if (drawable.isLine || drawable.isPoints) {
+      if (drawable.isLine || drawable.isPoints || drawable.isLineSegments2) {
         hidden.push(o);
       } else if (!isOutlined && drawable.isMesh) {
         hidden.push(o);
@@ -243,16 +252,27 @@ export class OutlineRenderer {
     this.renderer.setRenderTarget(this.normalTarget);
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    this.renderer.setRenderTarget(null);
-
     this.scene.overrideMaterial = prevOverride;
-    this.scene.background = prevBackground;
     for (const o of hidden) o.visible = true;
+    if (cut) this.addToDepth(cut);
+    this.renderer.setRenderTarget(null);
+    this.scene.background = prevBackground;
 
     this.outlinePass.uniforms.cameraNear.value = this.camera.near;
     this.outlinePass.uniforms.cameraFar.value = this.camera.far;
 
     this.composer.render();
+  }
+
+  /** Draw one object of the scene over what the current target holds. */
+  private addToDepth(object: THREE.Object3D) {
+    const prevClear = this.renderer.autoClear;
+    this.renderer.autoClear = false;
+    const others = this.scene.children.filter((o) => o !== object && o.visible);
+    for (const o of others) o.visible = false;
+    this.renderer.render(this.scene, this.camera);
+    for (const o of others) o.visible = true;
+    this.renderer.autoClear = prevClear;
   }
 
   dispose() {
@@ -261,6 +281,16 @@ export class OutlineRenderer {
     this.composer.dispose();
   }
 }
+
+/**
+ * `OutputPass` encodes a colour as if nothing were behind the canvas. Where
+ * the scene draws no backdrop the page is, and it takes colours already
+ * weighed by their alpha: a faint grid line came out white without this.
+ */
+const weighedByAlpha = (shader: string) =>
+  shader
+    .replace("gl_FragColor = texture2D( tDiffuse, vUv );", "$& float seen = clamp(gl_FragColor.a, 0.0, 1.0); if (seen > 0.0) gl_FragColor.rgb /= seen;")
+    .replace(/}\s*$/, "gl_FragColor.rgb *= seen; }");
 
 function isDescendant(o: THREE.Object3D, root: THREE.Object3D): boolean {
   let p: THREE.Object3D | null = o.parent;

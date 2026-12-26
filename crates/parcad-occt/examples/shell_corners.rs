@@ -9,6 +9,9 @@
 //! built, whether the shelled one was accepted, its exact volume and the
 //! part's, the cavity's share, and the time the shell took. One graph per
 //! process, so a kernel abort costs one line, not the run.
+//!
+//! The tally: docs/GOTCHAS.md, "A sharp shell builds three corpus parts a round one
+//! cannot, and loses nine".
 
 use parcad_occt::backend::{self, BuildCache};
 use parcad_occt::protocol::{Request, Response};

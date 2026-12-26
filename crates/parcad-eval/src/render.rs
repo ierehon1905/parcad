@@ -58,7 +58,7 @@ pub fn check(doc: &Doc, renders: &[RenderExpect]) -> Vec<Mismatch> {
                 }
             }
         };
-        let opts = RenderOptions { size: want.size, depth_samples: want.size, section, ..Default::default() };
+        let opts = RenderOptions { size: want.size, section, ..Default::default() };
         let buf = match render::raster(&surface, bounds, view, &opts) {
             Ok(buf) => buf,
             Err(e) => {

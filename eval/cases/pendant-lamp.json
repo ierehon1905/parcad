@@ -1,0 +1,25 @@
+{
+  "name": "pendant-lamp",
+  "script": "examples/showpieces/pendant-lamp.js",
+  "why": "The seeded pendant lamp: sixty tapered holes on a golden-angle spiral through a dome and its lining. The lining stands 0.1 mm inside the dome. Drawn touching, the two shared one sphere face, their meshes welded along it, and the part read as one body and not watertight; two solids and a closed mesh hold the gap.",
+  "brep": {
+    "timeout_s": 120.0,
+    "requires": [
+      "section-curves"
+    ],
+    "volume_mm3": 103132.72,
+    "size": [
+      119.996,
+      119.989,
+      118.0
+    ],
+    "bodies": 2,
+    "voids": 0,
+    "watertight": true,
+    "tolerance": {
+      "size_mm": 0.02,
+      "volume_pct": 0.2,
+      "triangles_pct": 5.0
+    }
+  }
+}

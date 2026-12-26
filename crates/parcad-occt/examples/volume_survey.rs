@@ -7,7 +7,7 @@
 //! area its mesh encloses (what a reply reported before 2026-10-13), and the
 //! same two integrated over the exact surfaces with `BRepGProp`, timed. The
 //! integral is exact on analytic faces and has read spline walls up to 257 %
-//! wrong (docs/GOTCHAS.md), so this is how the line between the two was drawn.
+//! wrong (docs/DEV_GOTCHAS.md), so this is how the line between the two was drawn.
 
 use parcad_occt::backend::{self, BuildCache};
 use parcad_occt::protocol::{Request, Response};

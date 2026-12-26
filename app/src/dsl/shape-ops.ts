@@ -1,15 +1,19 @@
 import { isObject, list } from "../selectors";
 import { type Process } from "./brief";
 import { printTrickTags, type PrintAxis } from "./build";
+import { mateFrameEager, parseMateOptions, shape_piece } from "./frame-ergonomics";
 import { type KernelAnchorStatus, declareKernelAnchor, mateShapeSymbolic, placeShapeIn, readKernelAnchor, serializeSelectorValue } from "./frame-ref";
 import { ANCHOR_NAME, CARRYING_OPS, DROPPING_OPS, FACE_WORDS, Frame, MOVES_SURFACES, add3, anchorSides, anchorsInWorld, anchorsOwnTo, axisNamed, byNearness, column, dot3, faceFrame, hullReach, inverse3, isLocalFrame, isPoint, makeSymbolicFrame, moveHull, moveSite, mulMV, outlineOf, reflectionMatrix, rotationMatrix, sub3, symbolicRefOf, times3, type FaceDirection, type LocalAnchor, type M3, type Site } from "./frames";
+import { type Group } from "./group";
 import { type ImportedPart } from "./imports";
 import { requireSizes, split } from "./primitives";
+import { loosePins, markedOnTheCut, vector } from "./joints";
+import { markOf, pinsOf, seamOf } from "./seams";
 import { FaceSelection, assertChamferOptions, assertEdgeExpectation, assertFilletOptions, assertTreatmentSelector, assertVertexSelector, axisVector, chamferFields, describeArgument, faceSelectionData, fullHex, isChamferOptions, normalizeFaceSelector, sizeFirst, treatmentSource } from "./selections";
 import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
 import { cross3, orient, type V3, unit3 } from "./text-layout";
-import { type AxisDirection, type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type Material, type ShellOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
+import { type AxisDirection, type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type MateOptions, type Material, type ShellOptions, type SplitOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
 import { Shape } from "./shape";
 
 interface ShapeState {
@@ -120,7 +124,7 @@ function shape_rotate(self: Shape, axis: Vec3 | "x" | "y" | "z" | [number, numbe
     if (givenAll.length > 3 || !a || !Number.isFinite(degrees) || !pivotOk) {
       const given = givenAll.map(describeArgument).join(", ");
       const openscad =
-        typeof options === "number" || typeof axis === "number"
+        typeof options === "number" || typeof axis === "number" || (Array.isArray(axis) && degrees === undefined)
           ? " Three angles is the OpenSCAD form; here it is three calls: .rotate(\"x\", a).rotate(\"y\", b).rotate(\"z\", c)."
           : "";
       throw new Error(
@@ -394,31 +398,30 @@ function droppedAnchor(shape: Shape, name: string): string | undefined {
     );
   }
 
-function shape_mate(self: Shape, mine: Frame | Shape | ImportedPart, target: Frame | string, __args: unknown[]): Shape {
+function shape_mate(self: Shape, mine: Frame | Shape | Group | ImportedPart, target: Frame | string, options: MateOptions | undefined, __args: unknown[]): Shape {
     const given = __args;
     const readsAnchors = (part: unknown): part is { anchor(name: string): Frame } =>
       part instanceof Shape || (isObject(part) && typeof (part as { anchor?: unknown }).anchor === "function");
-    if (given.length === 2 && typeof target === "string" && readsAnchors(mine)) {
-      return self.mate(self.anchor(target), mine.anchor(target));
+    if ((given.length === 2 || given.length === 3) && typeof target === "string" && readsAnchors(mine)) {
+      return self.mate(self.anchor(target), mine.anchor(target), options);
     }
-    const wrong = given.find((f) => !(f instanceof Frame));
-    if (given.length !== 2 || wrong !== undefined || !(mine instanceof Frame) || !(target instanceof Frame)) {
+    const pair = [mine, target];
+    const wrong = pair.find((f) => !(f instanceof Frame));
+    if ((given.length !== 2 && given.length !== 3) || wrong !== undefined || !(mine instanceof Frame) || !(target instanceof Frame)) {
       const why =
-        given.length !== 2
-          ? `mate takes two frames, this shape's and the one it lands on, or another shape and the anchor name the two share`
+        given.length !== 2 && given.length !== 3
+          ? `mate takes two frames (plus optional { gap, turn, flush }), or another shape and the anchor name the two share`
           : typeof wrong === "string"
             ? `"${wrong}" is a name: mate(board, ${JSON.stringify(wrong)}) mates the anchors both shapes name that, and two frames go this shape's first, plug.anchor(${JSON.stringify(wrong)})`
             : isLocalFrame(wrong)
               ? `one is a frame read in another's coordinates, what toLocal returns; make it a frame again with deck.toWorld(local)`
               : `frames come from anchor(name), face() and frame()`;
       const call = `.mate(${given.map((v) => (v instanceof Frame ? "a frame" : describeArgument(v))).join(", ")})`;
-      throw new Error(`${why}: plug.mate(board, "usb"), plug.mate(plug.anchor("tip"), board.anchor("usb")) or lid.mate(lid.face("-z"), base.face("+z")). Got ${call}.`);
+      throw new Error(`${why}: plug.mate(board, "usb"), plug.mate(plug.anchor("tip"), board.anchor("usb"), { gap: 0.2 }) or lid.mate(lid.face("-z"), base.face("+z")). Got ${call}.`);
     }
-    if (symbolicRefOf(mine) || symbolicRefOf(target)) return mateShapeSymbolic(self, mine, target);
-    // The turn taking mine's x, y, z to the target's x, -y, -z: the target turned over about its x.
-    const R: M3 = [0, 1, 2].map((i) => [0, 1, 2].map((j) => target.x[i] * mine.x[j] - target.y[i] * mine.y[j] - target.z[i] * mine.z[j])) as M3;
-    const [dx, dy, dz] = sub3(target.origin, mulMV(R, mine.origin));
-    return orient(self, column(R, 0), column(R, 1), column(R, 2)).at(dx, dy, dz);
+    const opts = parseMateOptions(options, "mate");
+    if (symbolicRefOf(mine) || symbolicRefOf(target)) return mateShapeSymbolic(self, mine, target, opts);
+    return mateFrameEager(self, mine, target, opts);
   }
 
 /** The point of a shape's bounding box an anchor names, where the shape now stands. */
@@ -529,27 +532,26 @@ function shape_teardropHoles(self: Shape, options: { on?: string | string[]; fla
     return Shape.keepingAnchors(pointed, self);
   }
 
-function shape_splitAt(self: Shape, height: number, options: { up?: PrintAxis | [number, number, number] } = {}): [Shape, Shape] {
+function shape_splitAt(self: Shape, height: number, options: SplitOptions = {}): [Shape, Shape, ...Shape[]] {
     requireSizes(".splitAt", "splitAt takes the height of the plane in mm: .splitAt(3)", [height], "any");
+    const seam = seamOf(self.__s.printUp, options);
     const up = options.up === undefined ? self.__s.printUp : upOnThePrinter("splitAt's up", options.up);
     const asDrawn = up === undefined || (up[0] === 0 && up[1] === 0 && up[2] === 1);
+    const pins = pinsOf(up ?? [0, 0, 1], options);
+    const mark = markOf(options);
+    const cut = { level: height, ...(!asDrawn && { up: vector(up) }) };
     const side = (over: boolean): Shape => {
       const kept = new Shape(
-        ([child]) => ({
-          op: "split_at",
-          child,
-          level: height,
-          ...(over && { over }),
-          ...(!asDrawn && { up: { x: up[0], y: up[1], z: up[2] } }),
-        }),
+        ([child]) => ({ op: "split_at", child, ...cut, ...(over && { over }), ...(seam && { seam: seam() }), ...(pins && { pins: pins.fields() }) }),
         [self],
       );
-      kept.__s.printUp = self.__s.printUp;
-      kept.__s.steppedUp = self.__s.steppedUp;
-      kept.__s.steppedBy = self.__s.steppedBy;
-      return kept;
+      const marked = mark === undefined ? kept : markedOnTheCut(kept, mark, up ?? [0, 0, 1], over, seam && (self.__s.printUp ?? [0, 0, 1]));
+      marked.__s.printUp = self.__s.printUp;
+      marked.__s.steppedUp = self.__s.steppedUp;
+      marked.__s.steppedBy = self.__s.steppedBy;
+      return marked;
     };
-    return [side(false), side(true)];
+    return [side(false), side(true), ...loosePins(self, cut, pins)];
   }
 
 function shape_pieces(self: Shape, count: number): Shape[] {
@@ -682,4 +684,4 @@ function shape_cut(self: Shape, ...rest: (Shape | BoolOptions)[]): Shape {
     return cut;
   }
 
-export { cutting, type ShapeState, upOnThePrinter, shape_material, shape_translate, shape_rotate, shape_mirror, shape_scale, shape_face, shape_frame, shape_in, shape_anchor, shape_anchors, shape_mate, shape_shell, shape_bridgeHoles, shape_teardropHoles, shape_splitAt, shape_pieces, shape_thicken, shape_trim, shape_fillet, shape_chamfer, shape_filletVertices, shape_chamferVertices, shape_expect, shape_cut };
+export { cutting, type ShapeState, upOnThePrinter, shape_material, shape_translate, shape_rotate, shape_mirror, shape_scale, shape_face, shape_frame, shape_in, shape_anchor, shape_anchors, shape_mate, shape_shell, shape_bridgeHoles, shape_teardropHoles, shape_splitAt, shape_pieces, shape_piece, shape_thicken, shape_trim, shape_fillet, shape_chamfer, shape_filletVertices, shape_chamferVertices, shape_expect, shape_cut };

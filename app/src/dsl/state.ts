@@ -8,6 +8,8 @@ import { type SourceLocation } from "./types";
 interface RunState {
   activeTreatmentSource: SourceLocation | undefined;
   declaredBrief: Brief | undefined;
+  /** Whether this run stated its brief by the `brief()` call. */
+  briefCalled: boolean;
   notes: { label: string; value: number | string | number[] }[];
   notesChars: number;
   notesDropped: number;
@@ -30,6 +32,10 @@ interface RunState {
   sizings: Map<string, Sizing>;
   roundPrimitives: RoundPrimitive[];
   briefHoles: HoleCalibration | undefined;
+  /** How many cuts were numbered with `mark: true`. */
+  cutsMarked: number;
+  /** The outermost brief's, read as the graph is built. */
+  jointGapMm: number | undefined;
   seededHoles: HoleCalibration | undefined;
   tracingHoles: boolean;
   builtHoles: SizedHole[];
@@ -39,6 +45,7 @@ interface RunState {
 const runState: RunState = {
   activeTreatmentSource: undefined,
   declaredBrief: undefined,
+  briefCalled: false,
   notes: [],
   notesChars: 0,
   notesDropped: 0,
@@ -61,6 +68,8 @@ const runState: RunState = {
   sizings: new Map<string, Sizing>(),
   roundPrimitives: [],
   briefHoles: undefined,
+  cutsMarked: 0,
+  jointGapMm: undefined,
   seededHoles: undefined,
   tracingHoles: false,
   builtHoles: [],

@@ -1,20 +1,22 @@
 //! A hosted server's daily totals, and nothing that names anyone: calls by
-//! tool, builds and the seconds they took, failures by kind and by tool and
-//! cause, the kernel's refusals by the op refused, the builds stopped at the
-//! time limit by what they were on, and refusals by limit and by the tool or
-//! route refused. Integers under names from closed sets. No account id,
-//! address, part name or argument reaches this module, which is what the
-//! edge's privacy notice promises (`edge/src/pages.ts`).
+//! tool, builds and the seconds they took, failures by kind, by tool and
+//! cause, and by the mistake behind them, the kernel's refusals by the op
+//! refused, the builds stopped at the time limit by what they were on, and
+//! refusals by limit and by the tool or route refused. Integers under names
+//! from closed sets. No account id, address, part name or argument reaches
+//! this module, which is what the edge's privacy notice promises
+//! (`edge/src/pages.ts`).
 //!
-//! This is whether the server works, whoever calls it. Whether people get on
-//! with it is `people.rs`.
+//! Every account is counted but the ones the operator lists as their own, a
+//! test's or a reviewer's (`service_accounts.rs`). Whether people get on
+//! is `people.rs`.
 //!
 //! Each finished day is a line of `YYYY-MM.jsonl` in the stats folder. The
 //! day in progress is `today.json`, rewritten on every change, so a restart
 //! carries on with it. `parcad stats DIR` reads both.
 
 use crate::limits::{date_of, unix_now};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -28,17 +30,28 @@ pub struct Day {
     pub starts: u32,
     /// MCP calls by tool name; every `/api` request under `/api`.
     pub calls: BTreeMap<String, u64>,
+    /// Those `/api` requests by route, as the router spells it (`POST /api/export/3mf`): what a signed-in window was used for.
+    pub calls_by_route: BTreeMap<String, u64>,
+    /// Different accounts that called each MCP tool. A restart forgets who was counted, so its day can count one twice.
+    pub people_by_tool: BTreeMap<String, u64>,
     /// Calls answered with an error, by its kind (`mcp::error_data`).
     pub failed: BTreeMap<String, u64>,
     /// The same calls by tool, then by cause (`mcp::cause_of`): which tool a
     /// model calls wrong, and how.
     pub failed_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
+    /// The same calls where the caller had written something wrong, by the
+    /// mistake (`mistakes::of`): which form of the language a model gets wrong.
+    pub mistakes: BTreeMap<String, u64>,
+    /// Different accounts that made each mistake, counted as `people_by_tool` is.
+    pub people_by_mistake: BTreeMap<String, u64>,
     /// MCP calls the kernel refused, by the op of the node the refusal names
-    /// first as the graph spells it, or `no_node_<phase>` when it names none.
+    /// first as the graph spells it; the check behind meshing that refused it
+    /// before that op; `no_node_` and the check or phase when it names no node
+    /// (`stopped::refused_under`).
     pub refused_by_op: BTreeMap<String, u64>,
     /// MCP calls whose build reached the kernel's time limit, by what the
     /// kernel was on: the op of the node its stage names, as the graph spells
-    /// it, else a phase from the closed set in `mcp::stopped_at`.
+    /// it, else a phase from the closed set in `stopped::stopped_at`.
     pub timed_out_at: BTreeMap<String, u64>,
     /// Calls a limit refused, by the limit's name (`limits::Limited::name`).
     pub limited: BTreeMap<String, u64>,
@@ -55,6 +68,8 @@ pub struct Day {
     pub written_after_refusal: u64,
     /// Tool calls by how long each took to answer, admission included, in [`took`]'s bands.
     pub seconds_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
+    /// What people did in the chat viewer, by `chat_viewer::TALLIED`'s name, then by the chat it was in.
+    pub viewer: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
 impl Day {
@@ -103,6 +118,18 @@ impl<'a> Asked<'a> {
 
 const TODAY: &str = "today.json";
 
+/// The name a client gave when it connected, and its User-Agent.
+pub(crate) fn said_of_itself(context: &rmcp::service::RequestContext<rmcp::RoleServer>) -> (Option<String>, Option<String>) {
+    let named = context.peer.peer_info().map(|info| info.client_info.name.clone());
+    let agent = context
+        .extensions
+        .get::<http::request::Parts>()
+        .and_then(|parts| parts.headers.get(http::header::USER_AGENT))
+        .and_then(|agent| agent.to_str().ok())
+        .map(str::to_string);
+    (named, agent)
+}
+
 /// The AI client a call came through, from the name it gave when it
 /// connected and its User-Agent, as one of a closed set: nothing either
 /// says reaches the totals but this word.
@@ -111,7 +138,14 @@ pub fn client_of(name: Option<&str>, user_agent: Option<&str>) -> &'static str {
     let agent = user_agent.unwrap_or_default().to_ascii_lowercase();
     let says = |word: &str| name.contains(word) || agent.contains(word);
     // Most particular first: Claude Code's and Codex's names hold "claude" and "openai" too.
-    for (word, client) in [("claude-code", "claude_code"), ("codex", "codex"), ("cursor", "cursor"), ("openai", "chatgpt"), ("claude", "claude")] {
+    for (word, client) in [
+        ("claude-code", "claude_code"),
+        ("codex", "codex"),
+        ("cursor", "cursor"),
+        ("antigravity", "antigravity"),
+        ("openai", "chatgpt"),
+        ("claude", "claude"),
+    ] {
         if says(word) {
             return client;
         }
@@ -134,6 +168,9 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
     }
     let Some(stats) = &tenant.stats else { return };
     stats.call(asked, outcome);
+    if let Asked::Tool(tool) = asked {
+        stats.used_by(tool, &tenant.id, now);
+    }
     let Asked::Tool("save_project" | "edit_part" | "export_part") = asked else { return };
     match outcome {
         Outcome::Failed { cause, .. } if crate::mcp::shut_by_door(cause) => tenant.account.door_shut(),
@@ -156,12 +193,30 @@ pub fn took(tenant: &crate::tenant::Tenant, tool: &str, elapsed: std::time::Dura
     stats.change(unix_now(), |day| *day.seconds_by_tool.entry(tool.to_string()).or_default().entry(band.to_string()).or_default() += 1);
 }
 
+/// Count a mistake of `tenant`'s, a name from [`crate::mistakes::of`]'s closed
+/// set, when its server keeps totals.
+pub(crate) fn mistaken(tenant: &crate::tenant::Tenant, mistake: &'static str) {
+    if let Some(stats) = &tenant.stats {
+        stats.mistaken_by(mistake, &tenant.id, unix_now());
+    }
+}
+
 /// Count a refusal of the kernel's under `op`, a name from the graph's own
 /// closed set, when `tenant`'s server keeps totals.
 pub fn refused(tenant: &crate::tenant::Tenant, op: &str) {
     if let Some(stats) = &tenant.stats {
         stats.change(unix_now(), |day| *day.refused_by_op.entry(op.to_string()).or_default() += 1);
     }
+}
+
+/// Count what the chat viewer reported doing in `host`, when `tenant`'s server keeps totals.
+pub fn viewer_used(tenant: &crate::tenant::Tenant, host: &'static str, counts: &[(&'static str, u64)]) {
+    let Some(stats) = &tenant.stats else { return };
+    stats.change(unix_now(), |day| {
+        for (name, count) in counts {
+            *day.viewer.entry(name.to_string()).or_default().entry(host.to_string()).or_default() += count;
+        }
+    });
 }
 
 /// Count a refused build that carried the offer to tell the developer, when
@@ -173,7 +228,7 @@ pub fn stuck_offer(tenant: &crate::tenant::Tenant) {
 }
 
 /// Count a build stopped at the time limit under `at`, from
-/// `mcp::stopped_at`'s closed set, when `tenant`'s server keeps totals.
+/// `stopped::stopped_at`'s closed set, when `tenant`'s server keeps totals.
 pub fn timed_out(tenant: &crate::tenant::Tenant, at: &str) {
     if let Some(stats) = &tenant.stats {
         stats.change(unix_now(), |day| *day.timed_out_at.entry(at.to_string()).or_default() += 1);
@@ -185,6 +240,21 @@ pub fn timed_out(tenant: &crate::tenant::Tenant, at: &str) {
 pub struct Stats {
     dir: PathBuf,
     day: Mutex<Day>,
+    callers: Mutex<Callers>,
+}
+
+/// Who has called which tool and made which mistake today: held in memory alone, and dropped when the day ends.
+#[derive(Debug, Default)]
+struct Callers {
+    day: String,
+    seen: BTreeSet<(Did, String, String)>,
+}
+
+/// What an account is counted once a day for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Did {
+    CalledTool,
+    MadeMistake,
 }
 
 impl Stats {
@@ -195,6 +265,7 @@ impl Stats {
         let stats = Stats {
             dir: dir.to_path_buf(),
             day: Mutex::new(read_today(dir).unwrap_or_default()),
+            callers: Mutex::default(),
         };
         stats.change(unix_now(), |day| day.starts += 1);
         Ok(stats)
@@ -205,6 +276,9 @@ impl Stats {
         let tool = asked.counted();
         self.change(unix_now(), |day| {
             *day.calls.entry(tool.to_string()).or_default() += 1;
+            if let Asked::Route(route) = asked {
+                *day.calls_by_route.entry(route.to_string()).or_default() += 1;
+            }
             match outcome {
                 Outcome::Answered => {}
                 Outcome::Failed { kind, cause } => {
@@ -217,6 +291,37 @@ impl Stats {
                 }
             }
         });
+    }
+
+    /// `account` called `tool`: counted the first time that day.
+    fn used_by(&self, tool: &str, account: &crate::tenant::TenantId, now: u64) {
+        if self.first_today(Did::CalledTool, tool, account, now) {
+            self.change(now, |day| *day.people_by_tool.entry(tool.to_string()).or_default() += 1);
+        }
+    }
+
+    /// `account` made `mistake`: the call every time, the account the first time that day.
+    fn mistaken_by(&self, mistake: &str, account: &crate::tenant::TenantId, now: u64) {
+        let first = self.first_today(Did::MadeMistake, mistake, account, now);
+        self.change(now, |day| {
+            *day.mistakes.entry(mistake.to_string()).or_default() += 1;
+            if first {
+                *day.people_by_mistake.entry(mistake.to_string()).or_default() += 1;
+            }
+        });
+    }
+
+    /// Whether `account` had not done this yet on `now`'s day.
+    fn first_today(&self, did: Did, name: &str, account: &crate::tenant::TenantId, now: u64) -> bool {
+        let today = date_of(now);
+        let mut callers = self.callers.lock().unwrap_or_else(|e| e.into_inner());
+        if callers.day != today {
+            *callers = Callers {
+                day: today,
+                seen: BTreeSet::new(),
+            };
+        }
+        callers.seen.insert((did, name.to_string(), account.as_str().to_string()))
     }
 
     /// A build ran and was charged `ms`.
@@ -321,6 +426,7 @@ mod tests {
         let again = Stats {
             dir: dir.clone(),
             day: Mutex::new(read_today(&dir).unwrap()),
+            callers: Mutex::default(),
         };
         again.change(NOV_10 + 120, |day| day.starts += 1);
         again.change(NOV_11 + 5, |day| day.stuck_offers += 1);
@@ -334,6 +440,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A mistake counts every time it is made, and its account once a day.
+    #[test]
+    fn a_mistake_counts_each_call_and_each_account_once_a_day() {
+        let dir = fresh("mistakes");
+        let stats = Stats::open(&dir).unwrap();
+        let ann = crate::tenant::TenantId::new("u-annannanna").unwrap();
+        let bob = crate::tenant::TenantId::new("u-bobbobbobb").unwrap();
+        for account in [&ann, &ann, &ann, &bob] {
+            stats.mistaken_by("rotate", account, NOV_10);
+        }
+        stats.used_by("rotate", &ann, NOV_10);
+        stats.mistaken_by("rotate", &ann, NOV_11);
+
+        let days = read(&dir).unwrap();
+        let of_day = |day: &str| days.iter().find(|d| d.day == day).unwrap();
+        assert_eq!((of_day("2026-11-10").mistakes["rotate"], of_day("2026-11-10").people_by_mistake["rotate"]), (4, 2), "{days:?}");
+        assert_eq!((of_day("2026-11-11").mistakes["rotate"], of_day("2026-11-11").people_by_mistake["rotate"]), (1, 1), "{days:?}");
+        assert!(!format!("{days:?}").contains("u-ann"), "{days:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An account counts once a day for each tool, again the next day, and is never written.
+    #[test]
+    fn a_tool_counts_each_account_once_a_day() {
+        let dir = fresh("people");
+        let stats = Stats::open(&dir).unwrap();
+        let ann = crate::tenant::TenantId::new("u-annannanna").unwrap();
+        let bob = crate::tenant::TenantId::new("u-bobbobbobb").unwrap();
+        for account in [&ann, &ann, &bob] {
+            stats.used_by("photograph_part", account, NOV_10);
+        }
+        stats.used_by("export_part", &ann, NOV_10);
+        stats.used_by("photograph_part", &ann, NOV_11);
+        let days = read(&dir).unwrap();
+        let on = |day: &str| &days.iter().find(|kept| kept.day == day).unwrap().people_by_tool;
+        assert_eq!((on("2026-11-10")["photograph_part"], on("2026-11-10")["export_part"]), (2, 1));
+        assert_eq!(on("2026-11-11")["photograph_part"], 1);
+        for file in std::fs::read_dir(&dir).unwrap() {
+            let written = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!written.contains("u-"), "an account is in the totals: {written}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A client is named by a word from a closed set, never by what it said.
     #[test]
     fn a_client_is_one_word_of_a_closed_set() {
@@ -342,6 +492,7 @@ mod tests {
         assert_eq!(client_of(Some("claude-code"), Some("node")), "claude_code");
         assert_eq!(client_of(Some("codex-mcp-client"), Some("openai-codex/0.171")), "codex");
         assert_eq!(client_of(Some("Cursor"), None), "cursor");
+        assert_eq!(client_of(Some("antigravity-client"), None), "antigravity");
         assert_eq!(client_of(None, Some("Mozilla/5.0 (Macintosh) Safari/605.1.15")), "browser");
         assert_eq!(client_of(None, Some("node")), "node");
         assert_eq!(client_of(Some("my-agent leon@example.com"), Some("python-httpx/0.27")), "other");
@@ -411,6 +562,7 @@ mod tests {
         assert_eq!(day.limited_by_tool["read_docs"]["calls_per_minute"], 1);
         assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["builds_per_minute"], 1);
         assert_eq!(day.calls["/api"], 2, "every route is one /api among the calls");
+        assert_eq!(day.calls_by_route, BTreeMap::from([("GET /api/built/{*name}".to_string(), 2)]), "and by route, tools left out");
         assert_eq!(day.failed_by_tool["/api"]["api"], 1);
         assert_eq!((day.builds, day.build_ms, day.starts), (1, 1500, 1));
         let _ = std::fs::remove_dir_all(&dir);

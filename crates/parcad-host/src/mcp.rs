@@ -19,7 +19,8 @@
 //! Scripts arrive from a model and run in `script`'s sandbox, never in the
 //! webview. That is the precondition this server was blocked on.
 
-use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, script, service, session, stats, tenant, variants};
+use crate::close_up::{Picture, Shot};
+use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, saving, script, service, session, stats, stopped, tenant, variants};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{Implementation, ProtocolVersion, ServerCapabilities, ServerInfo},
@@ -116,16 +117,8 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
     schema
 }
 
-/// The in-chat viewer: an MCP Apps page a client renders beside `open_project`.
-const VIEWER_URI: &str = "ui://parcad/viewer";
-const VIEWER_MIME: &str = "text/html;profile=mcp-app";
-/// The largest mesh `view_part` sends through a chat client.
-const VIEWER_MAX_TRIANGLES: usize = 300_000;
-/// Maximum serialized byte size of `open_project`'s inline viewer payload
-/// plus structured reply before omitting `_meta["parcad/viewer"]` so the
-/// viewer fetches via `view_part` instead. Leaves headroom under hosts that
-/// cap stored `CallToolResult` records at 1 MiB (e.g. Antigravity).
-const VIEWER_INLINE_MAX_BYTES: usize = 768 * 1024;
+use crate::chat_viewer::{VIEWER_MIME, VIEWER_URI, VIEWER_URI_BEFORE};
+use crate::viewer_pack::*;
 
 /// The tool surface, with each title written once.
 ///
@@ -148,16 +141,9 @@ fn surface() -> ToolRouter<Parcad> {
         if let Some(output) = route.attr.output_schema.take() {
             route.attr.output_schema = Some(std::sync::Arc::new(without_prose(&without_number_formats(&output))));
         }
-        // `ui/resourceUri` is the key hosts read before the extension was final.
-        route.attr.meta = match name.as_ref() {
-            "open_project" => Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "resourceUri": VIEWER_URI },
-                "ui/resourceUri": VIEWER_URI,
-            })))),
-            "view_part" => Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "resourceUri": VIEWER_URI, "visibility": ["app"] },
-            })))),
-            _ => route.attr.meta.take(),
+        route.attr.meta = match crate::chat_viewer::tool_meta(name) {
+            Some(viewer) => Some(rmcp::model::MetaObject(meta(viewer))),
+            None => route.attr.meta.take(),
         };
     }
     router
@@ -202,9 +188,9 @@ fn without_number_formats(schema: &rmcp::model::JsonObject) -> rmcp::model::Json
 /// docs/WRITING_FOR_MODELS.md, rule 11.
 pub const TOOL_DESCRIPTION_LIMIT_CHARS: usize = 4_000;
 pub const INPUT_SCHEMA_BUDGET_CHARS: usize = 4_000;
-pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_300;
+pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_900;
 pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 57_000;
-pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 93_200;
+pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 95_000;
 
 /// An output schema less its descriptions and titles. No client shows an
 /// output schema to its model — Claude Code, Codex and opencode send the
@@ -271,6 +257,7 @@ fn reply_schema(tool: &str) -> std::sync::Arc<rmcp::model::JsonObject> {
         "export_part" => of::<Sourced<Exported>>(),
         "photograph_part" => of::<Sourced<Photographed>>(),
         "list_projects" => of::<ProjectList>(),
+        "my_parts" => of::<crate::parts_page::MyParts>(),
         "read_project" => of::<Project>(),
         "save_project" => of::<Saved>(),
         "get_session" | "restore_snapshot" => of::<session::Told>(),
@@ -289,14 +276,14 @@ pub type Transport = rmcp::transport::streamable_http_server::StreamableHttpServ
 /// The MCP endpoint as a tower service, before a host mounts it: on a socket
 /// by [`service`], or in a browser tab by `page.rs`. `public_host` is the host
 /// and port a hosted server is reached by (`PublicHost::authority`), which rmcp
-/// must be told or it answers every request there with 403 (docs/GOTCHAS.md,
+/// must be told or it answers every request there with 403 (docs/DEV_GOTCHAS.md,
 /// "rmcp's HTTP service answers only a loopback `Host`").
 ///
 /// The sessions are rmcp's and live in memory: a client on a protocol before
 /// 2026-07-28 is given one at `initialize`, which `LocalSessionManager` keeps
 /// with a handler of its own until the client hangs up or the process ends,
 /// and which `record` counts connected agents by; a client on 2026-07-28 gets
-/// none, and each request builds its own handler (docs/GOTCHAS.md). Neither
+/// none, and each request builds its own handler (docs/DEV_GOTCHAS.md). Neither
 /// keeps a document: a script carries its whole part, and the screen is
 /// `session.rs`'s, so two calls cannot disagree about what is on it.
 pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, window: Option<&'static str>) -> Transport {
@@ -305,7 +292,7 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, windo
     // reply is far easier to drive from a shell when something is wrong.
     config.json_response = true;
     // An empty `data:` priming event opens every SSE reply otherwise, and an
-    // MCP Python SDK before 1.25 fails parsing it (docs/GOTCHAS.md). The
+    // MCP Python SDK before 1.25 fails parsing it (docs/DEV_GOTCHAS.md). The
     // handshake reads the first setting, every later call the session's.
     config.sse_retry = None;
     let mut sessions = rmcp::transport::streamable_http_server::session::local::LocalSessionManager::default();
@@ -325,7 +312,7 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, windo
 /// running as silence and drops the session under it, its reply with it, and
 /// its own default is 300 s where `timeout_s` goes to 600: past the longest
 /// call, then, which builds for that long and may judge its checks for as long
-/// again (docs/GOTCHAS.md, "A call over five minutes was answered with nothing").
+/// again (docs/DEV_GOTCHAS.md, "A call over five minutes was answered with nothing").
 fn session_idle_limit(hosted: bool) -> Duration {
     let limits = if hosted { limits::Limits::hosted() } else { limits::Limits::local() };
     let longest_call = 2 * limits.kernel_timeout_max + Duration::from_secs(60);
@@ -402,6 +389,34 @@ pub struct ViewRequest {
     /// Seconds the kernel may take, as evaluate_part's.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
+    // The mesh format the page reads (`viewer_pack::MeshFormat`); one from before the field names none.
+    #[serde(default)]
+    pub format: Option<String>,
+    // The viewer's own counts of its use (`chat_viewer::Tally`); alone, nothing is built.
+    #[serde(default)]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
+    pub tally: Option<crate::chat_viewer::Tally>,
+    // The `version` the viewer drew: the call builds nothing and answers once the project is saved again (`part_watch`).
+    // Out of the schema: only the viewer sends it, and no model needs to read it.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub after: Option<String>,
+    // The viewer's marks and the side it saw them from: the reply is the renderer's picture of them (`marked_view`).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub marks: Option<crate::marked_view::Asked>,
+    // Parts on the page's screen that have no picture: the reply is pictures of them, and no mesh (`parts_page::draw`).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub draw: Option<Vec<String>>,
+    // How the viewer's own photo is dressed (`photo_scene`).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub photo: crate::photo::Dress,
+    // The next piece of a photo too long for one reply: nothing is built.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub piece: Option<crate::in_pieces::Asked>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -433,11 +448,10 @@ pub struct EvaluateRequest {
     /// `variant` names, with the saved part, body by body: "unchanged", or what moved.
     #[serde(default)]
     pub against: Option<String>,
-    /// Also draw the part from these viewpoints: `iso`, `front`, `back`,
-    /// `left`, `right`, `top`, `bottom`: absolute, `front` looking along +Y
-    /// whatever way the part is turned, as each view's `axes` says.
+    /// The pictures to draw.
     #[serde(default)]
-    pub views: Option<Vec<String>>,
+    #[schemars(schema_with = "crate::close_up::pictures_schema")]
+    pub views: Option<Vec<Picture>>,
     /// Colour each view by the tag that owns the surface, and name every
     /// tag's colour and share, `visible: false` for one hidden from there. A
     /// face takes the tag nearest the node that made it.
@@ -446,8 +460,9 @@ pub struct EvaluateRequest {
     /// Draw each face in its `.material()` colour.
     #[serde(default)]
     pub materials: Option<bool>,
-    /// Cut the part open on a plane, for the views only.
+    /// A cut through every view, for a caller from when a cut belonged to the call; the schema offers a view's own.
     #[serde(default)]
+    #[schemars(skip)]
     pub section: Option<SectionRequest>,
     /// Pixels per side, 128 to 1024; 512 by default.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
@@ -456,8 +471,8 @@ pub struct EvaluateRequest {
     /// build is kept, so asking again does not wait again.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
-    /// After a reply without it: list only these bodies, and only the pairs
-    /// with one of them: what `named_bodies_unlisted` and
+    /// After a reply without it: list only these bodies, a group's name for
+    /// all in it, and only the pairs with one of them: what `named_bodies_unlisted` and
     /// `between_bodies_unlisted` counted.
     #[serde(default)]
     pub bodies: Option<Vec<String>>,
@@ -468,12 +483,11 @@ pub struct EvaluateRequest {
 }
 
 /// Where to cut a part open for the picture.
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SectionRequest {
-    /// `x`, `y` or `z`, the axis the plane is square to. Look from a view
-    /// along it — `x` from `left` or `right`, `y` from `front` or `back`, `z`
-    /// from `top` or `bottom`, or `iso`; a view along the plane shows no cut.
+    /// `x`, `y` or `z`, the axis the plane is square to. Omit `from` to look
+    /// square onto the cut; a view along the plane shows no cut.
     pub axis: String,
     /// Where the plane sits on that axis, in mm. Omit to cut through the
     /// middle.
@@ -652,20 +666,20 @@ pub struct ExportRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhotographRequest {
-    /// A parcad DSL script. Give this or `project`.
-    #[serde(default)]
-    pub script: Option<String>,
-    /// The part as saved, as list_projects spells it, or "@session" for the
-    /// one on the user's screen.
+    /// The part to photograph, by the name save_project or list_projects
+    /// gave, or "@session" for the one on the user's screen.
     #[serde(default)]
     pub project: Option<String>,
+    /// A whole parcad DSL script, only for a part that is not saved.
+    #[serde(default)]
+    pub script: Option<String>,
     /// Changes to build it with, each { old, new }; nothing is written back.
     #[serde(default)]
     pub edits: Vec<service::Edit>,
     /// The variant to build, for a part that declares them.
     #[serde(default)]
     pub variant: Option<String>,
-    /// `studio` (default), `clay`, `dark` or `outdoor`.
+    /// `studio` (default), `window`, `clay`, `dark` or `outdoor`.
     #[serde(default)]
     pub scene: Option<String>,
     /// Every body in one material, over the script's `.material()`.
@@ -677,6 +691,9 @@ pub struct PhotographRequest {
     /// One body alone, by name.
     #[serde(default)]
     pub body: Option<String>,
+    /// Shows the 0.2 mm lines a printer leaves, on plastic bodies, along each one's way up; default false.
+    #[serde(default)]
+    pub layer_lines: bool,
     /// Degrees round from the part's front (−Y) towards +X; default 35.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub azimuth_deg: Option<f64>,
@@ -845,6 +862,9 @@ pub struct OnScreen {
     /// carries the viewer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shown_in_chat: bool,
+    /// Why a chat that draws parts was sent none with the reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_in_chat: Option<String>,
 }
 
 /// edit_part's arguments: which text, which changes, and then evaluate_part's
@@ -872,15 +892,17 @@ pub struct EditRequest {
     pub expect_sha256: Option<String>,
     /// Also draw the edited part, as evaluate_part's `views`.
     #[serde(default)]
-    pub views: Option<Vec<String>>,
+    #[schemars(schema_with = "crate::close_up::pictures_in_brief")]
+    pub views: Option<Vec<Picture>>,
     /// Colour each view by the tag that owns the surface, as evaluate_part's.
     #[serde(default)]
     pub regions: Option<bool>,
     /// Draw each face in its `.material()`, as evaluate_part's.
     #[serde(default)]
     pub materials: Option<bool>,
-    /// Cut the part open on a plane for the views, as evaluate_part's.
+    /// As evaluate_part's.
     #[serde(default)]
+    #[schemars(skip)]
     pub section: Option<SectionRequest>,
     /// Pixels per side, 128 to 1024, as evaluate_part's. Defaults to 512.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
@@ -1087,6 +1109,9 @@ pub struct Photographed {
     bodies: Vec<crate::photo::Dressed>,
     /// Seconds the renderer took, building excluded.
     seconds: f64,
+    /// Why the photo is not from the processor the user chose, GPU or CPU: tell the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fell_back: Option<String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -1230,6 +1255,10 @@ pub struct Saved {
     path: String,
     /// Whether the saved script builds in the exact kernel.
     built: bool,
+    /// Out of the schema, which is held to a budget; a model reads it in the reply, where it appears only when it applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    chat_view: Option<&'static str>,
     /// Why it does not, when it does not. The file is saved either way.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -1278,7 +1307,7 @@ impl Parcad {
     #[tool(
         name = "evaluate_part",
         annotations(title = "Build and measure a part", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Build a part from a parcad DSL script, or a saved `project` without sending it, and report what the kernel built. Before modelling, write the request's numbers as checks: [...] in the script (read_docs dsl `Check`): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, { feature: { tag: \"notch\", center: [0, 21, 0] } }; a hinge or drawer in motion: { turns: { body, about, at, degrees }, clearOf, atLeast }. The reply opens with the verdicts: those `checks` (read `checks.verdict` first), `brief` (what the part is for, judged on the build: write `brief({ envelope: [x, y, z] })` in the first build), and `print_check` — loose pieces, thin walls (`failed` under 0.3 mm, which export_part and save_project refuse without `allow_failing`), cuts into another feature, overhang; and `form` on a part with every outside edge sharp: finish it or tell the user. Then size, volume, area, faces, edges, `bodies` (free-standing pieces: one for a part), `voids`, `stands_on`, `tags`, `tag_extents`, and `anchors`: each frame `.anchor(name, frame)` names, `off_surface_mm` 0 on its body, `z_points` out of it.\n\nRead `tag_extents` before any picture: it is the only number that says whether a feature is where you meant it, since every other one is unchanged when a feature faces the wrong way. Compare each tag's `center` with the part's `centroid` and with the script; a tag in `unlocated_tags` owns no face of the finished part.\n\nA part in several solids returns named shapes, `return { base, lid }`: `named_bodies` measures each alone (`pieces` above 1 is a body its own booleans split) and `between_bodies` each pair on the exact solids — `clear` with `clearance_mm`, `touching` with `contact_mm2` and `gap_mm`, `interfering` with `depth_mm`. Read depth, contact and gap, not the verdict. Bodies are never fused; selectors and treatments work inside one body. `.reference()` marks a body that is not the part, such as the coins it holds: measured against every body, left out of size, volume, the print check and exports. A reply lists at most 6 bodies and 16 pairs, the deepest interference first; `named_bodies_unlisted` and `between_bodies_unlisted` count the rest, and `bodies: [names]` lists those. Checks, motion and mechanisms are written in the script (read_docs dsl `Check`, `TurnCheck`, `Mechanism`): `{ clear: [\"lid\", \"base\"], atLeast: 0.2 }` holds at one pose, `{ touching: [\"lid\", \"base\"], gapAtLeast: 0.2, gapAtMost: 0.5 }` a seated fit, `{ turns: { body, about, at, degrees }, clearOf: [\"base\"], atLeast: 0.3 }` over a whole travel. A failed check never stops this tool.\n\nPass `views` (`iso`, `front`, `top`, …) to see it too; `size` is still the number to quote. Pass `section: { axis, at_mm }` with a view to cut it open: flat orange is material the plane passed through, anything darker inside it is void, and `cut_fraction` 0 means the plane missed. To show the user the part, save_project and open_project it.\n\n`edits` with `project` builds it with lines changed and nothing saved, 'what if the wall were 1.2 mm' in one call; edit_part is the tool that saves. `timeout_s` gives a heavy part longer than 20 s.\n\nOne part made in several forms is one script, `partParams({ width: 80 }, { variants: { full: {}, small: { width: 50 } } })`, never a flag: `variant: \"all\"` builds and judges every one, a row each, and one left `pending` is not judged, so never passed. `against: \"saved\"` with `edits` says which variants the change left `unchanged`, measured on both builds.\n\nA surface (surfaceLoft, trim, patch, …) reports `kind: \"surface\"` and `surface` — area, `free_edges`, `boundary_loops` — instead of a volume; `.thicken(t)` makes it a solid. Curved outlines are never faked with short straight edges: a section entry `{ through }`, `{ radius }`, `{ spline }`, `{ fit, tolerance }` or `{ curve: (t) => [x, y], from, to, tolerance }`, and spurGearOutline for a gear (read_docs dsl `SectionEntry`); `deviation_mm` and `curve_bound_mm` measure what was built."
+        description = "Build a part from a parcad DSL script, or a saved `project` without sending it, and report what was built. Before modelling, write the request's numbers as checks (read_docs dsl `Check`): `return { bodies: { plate }, brief: { envelope: [90, 60, 10] }, checks: [{ size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true, axis: \"z\" } }, { feature: { tag: \"notch\", center: [0, 21, 0] } }] }`; a hinge or drawer moving: { turns: { body, about, at, degrees }, clearOf, atLeast }. The reply opens with the verdicts: those `checks` (read `checks.verdict` first), `brief` (what it is for, judged on the build), and `print_check` — loose pieces, thin walls (`failed` under 0.3 mm, which export_part and save_project refuse without `allow_failing`), cuts into another feature, overhang; and `form` on a part with every outside edge sharp: finish it or tell the user. Then size, volume, area, faces, edges, `bodies` (free-standing pieces: one for a part), `voids`, `stands_on`, `tags`, `tag_extents`, and `anchors`: each frame `.anchor(name, frame)` names, `off_surface_mm` 0 on its body, `z_points` out of it.\n\nRead `tag_extents` before any picture: it alone says whether a feature is where you meant it; no other number changes when one faces the wrong way. Compare each tag's `center` with the part's `centroid` and with the script; a tag in `unlocated_tags` owns no face of the finished part.\n\nA part in several solids returns named shapes, `bodies: { base, lid }`, or grouped, `{ base, display: { ring } }`: `named_bodies` measures each alone (`pieces` above 1 is a body its own booleans split) and `between_bodies` each pair on the exact solids — `clear` with `clearance_mm`, `touching` with `contact_mm2` and `gap_mm`, `interfering` with `depth_mm`. Read depth, contact and gap, not the verdict. Bodies are never fused; selectors and treatments work inside one body. `.reference()` marks a body that is not the part, such as the coins it holds: measured against every body, left out of size, volume, the print check and exports. A reply lists at most 6 bodies and 16 pairs, the deepest interference first; `named_bodies_unlisted` and `between_bodies_unlisted` count the rest, and `bodies: [names]` lists those. Checks and motion are written in the script (read_docs dsl `Check`, `TurnCheck`, `Mechanism`, `Movement`): `{ clear: [\"lid\", \"base\"], atLeast: 0.2 }` holds at one pose, `{ touching: [\"lid\", \"base\"], gapAtLeast: 0.2, gapAtMost: 0.5 }` a seated fit, `{ turns: { body, about, at, degrees }, clearOf: [\"base\"], atLeast: 0.3 }` over a whole travel. A failed check never stops this tool.\n\nPass `views` to see it: `\"iso\"`, `\"front\"`, … whole; `{ tag: \"port\" }` or `{ at: [x, y, z], across_mm: 20 }` close up, from its best side. Judge an edge or a hole close up and cut open, never on a whole view: `section: { axis: \"y\" }` in the entry cuts that picture, flat orange is material, darker is void, `cut_fraction` 0 is a miss. Quote `size`, not a picture. To show the user the part, save_project and open_project it.\n\n`edits` with `project` builds it with lines changed, unsaved: 'what if the wall were 1.2 mm'; edit_part is the tool that saves.\n\nA part in several forms is one script, `partParams({ width: 80 }, { variants: { full: {}, small: { width: 50 } } })`, never a flag: `variant: \"all\"` builds and judges every one, a row each; one left `pending` is not judged, never passed. `against: \"saved\"` with `edits` says which variants the change left `unchanged`, measured on both builds.\n\nA surface (surfaceLoft, trim, patch, …) reports `kind: \"surface\"` and `surface` — area, `free_edges`, `boundary_loops` — instead of a volume; `.thicken(t)` makes it a solid. Curved outlines are never faked with short straight edges: a section entry `{ through }`, `{ radius }`, `{ spline }`, `{ fit, tolerance }` or `{ curve: (t) => [x, y], from, to, tolerance }`, and spurGearOutline for a gear (read_docs dsl `SectionEntry`); `deviation_mm` and `curve_bound_mm` measure what was built."
     )]
     async fn evaluate_part(
         &self,
@@ -1341,6 +1370,9 @@ impl Parcad {
         look.markdown = !the_chat_draws_the_part();
         let focus = reply_budget::Focus::new(request.bodies, request.tags);
         let checked = focus.clone();
+        let edited_project = request.project.clone();
+        let draws = the_chat_draws_the_part();
+        let connection = connection();
         let (mut measured, pictures, written, changed, edits_applied, passed) = blocking(move || {
             let source = service::resolve_file(
                 None,
@@ -1362,7 +1394,8 @@ impl Parcad {
                 ));
             }
             let source = source.in_variant(request.variant.clone().filter(|variant| variant != "all"))?;
-            let declared = variants::declared(&source, service::budget(look.timeout_s).script)?;
+            let opens = source.build_variant(None, service::budget(look.timeout_s).script)?;
+            let declared = opens.variants;
             let within = variants::Within::of(look.timeout_s, declared.as_ref().map_or(1, |declared| declared.variants.len()));
             let (mut measured, pictures, door) = measure(&source, &look, &checked, is_screen || open_here)?;
             // Built and measured before anything is written, so a refusal
@@ -1387,6 +1420,9 @@ impl Parcad {
             } else {
                 let snapshot = crate::versions::snapshot(&request.project, crate::versions::By::Model)?;
                 let path = projects::write_file(&request.project, &source.file, source.edited())?;
+                if let Ok(opens) = service::parse_graph(opens.graph) {
+                    crate::parts_page::picture_saved(&request.project, &opens);
+                }
                 Some((path, snapshot))
             };
             let changed = if is_screen || open_here {
@@ -1410,6 +1446,12 @@ impl Parcad {
             if let Some(snapshot) = snapshot {
                 measured["snapshot"] = serde_json::json!(snapshot);
             }
+            if let Some(said) = chat_view(&edited_project, &connection, draws) {
+                // Beside the verdicts: at the foot of a long reply ChatGPT opened the part again all the same.
+                if let Some(reply) = measured.as_object_mut() {
+                    reply.shift_insert(1.min(reply.len()), "chat_view".to_string(), serde_json::json!(said));
+                }
+            }
         }
         if let Some(changed) = changed {
             let shown = on_screen(changed, request.wait_s, false).await;
@@ -1423,18 +1465,49 @@ impl Parcad {
     #[tool(
         name = "view_part",
         annotations(title = "Draw a part in the chat", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Only for parcad's in-chat 3D viewer, which calls it itself when an open_project reply reached it without the part: it returns that build's mesh as binary arrays, which are no use to read. To build, measure or look at a part, call evaluate_part."
+        description = "Only for parcad's in-chat 3D viewer, which calls it itself: it returns a mesh, no use to read. To build, measure or look at a part, call evaluate_part."
     )]
     async fn view_part(
         &self,
         Parameters(Args(request)): Parameters<Args<ViewRequest>>,
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
-        let viewed = blocking(move || viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s)).await?;
-        let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
-            "The part's mesh, for the viewer.",
-        )]);
-        result.structured_content = Some(viewed);
-        Ok(result)
+        if let Some(tally) = &request.tally {
+            stats::viewer_used(&tenant::current(), tally.host(), &tally.kept());
+            if request.script.is_none() && request.project.is_none() {
+                return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("Counted.")]));
+            }
+        }
+        if let (Some(drawn), Some(project)) = (&request.after, &request.project) {
+            // A browser tab's host has no clock to wait on: it answers at once, and the viewer asks again a little later.
+            let within = if crate::page::active() { std::time::Duration::ZERO } else { crate::part_watch::WAIT };
+            let now = crate::part_watch::changed(project, &connection(), drawn, within).await.map_err(invalid)?;
+            let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(if now.is_some() { "Changed." } else { "Unchanged." })]);
+            result.structured_content = Some(serde_json::json!({ "version": now.as_deref().unwrap_or(drawn), "changed": now.is_some() }));
+            return Ok(result);
+        }
+        if let Some(asked) = request.marks {
+            let project = request.project.ok_or_else(|| invalid("marks are drawn on a saved project; send `project`".to_string()))?;
+            let png = blocking(move || crate::marked_view::of_project(&project, request.variant, &asked)).await?;
+            let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
+            return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::image(data, "image/png")]));
+        }
+        if let Some(asked) = request.draw {
+            let drawing = blocking(move || Ok(serde_json::json!(crate::parts_page::draw(&asked)))).await?;
+            return Ok(crate::parts_page::for_the_page(drawing));
+        }
+        let photo = request.format.as_deref() == Some(crate::photo_scene::FORMAT);
+        let format = MeshFormat::asked(request.format.as_deref());
+        blocking(move || {
+            if let Some(asked) = &request.piece {
+                return crate::in_pieces::later(asked);
+            }
+            if photo {
+                return viewer_photo(request.script.as_deref(), request.project.as_deref(), request.variant, request.photo, request.timeout_s);
+            }
+            viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s, format, PackedFor::ThePage)
+        })
+        .await
+        .map(crate::parts_page::for_the_page)
     }
 
     /// List the selectable edges and the described faces of an evaluated part.
@@ -1516,7 +1589,7 @@ impl Parcad {
     #[tool(
         name = "measure_wall_thickness",
         annotations(title = "Find the thinnest wall", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Find the thinnest material anywhere in the part, and where it is. Use this before saying a part is ready to print, cast or mill, and any time you cut a pocket, a bore or a shell into something — it is the check that catches a wall you thinned without meaning to. Unlike probe_part it needs no guess about where to look: it reads every edge, searches every pair of faces for thin material between them, and measures from thousands of points over the whole surface, and reports the worst.\n\nThe thickness at a point is the diameter of the largest ball that fits inside the material touching the surface there — the wall thickness a moulder or a print check means. Through a slanted wall it is the distance across the wall, not along any line: a 2 mm slab tilted 30° reads 2.0 here and 2.31 straight down with probe_part. Use this for how thick a wall is, probe_part for how much material a particular line crosses.\n\nReports `thinnest` — the thickness in mm, the point, and `surface_of` and `opposite_surface_of`, the tags of the two faces the material lies between, which is what tells you *which* wall is thin. Pass `threshold_mm` (the process minimum, e.g. 1.2 for a print) and it also reports `below_threshold`, how many samples failed it, plus `thin_spots`: every thin sample grouped into the place it belongs to, with its `kind`, `samples` and `extent_mm`, so a pocket floor thin all over and one thin corner are different entries.\n\nRead `kind` first. `feather` is a sliver: real material that thins to a knife edge where two faces meet at a shallow angle, what a cut leaves when it grazes another feature. Its `thickness_mm` is 0 because the material really does run out to nothing along that edge — it is the thinnest material in the part, not a measuring artefact and not an `edge` reading — with `wedge_deg` the angle and `extent_mm` the stretch that sharp. It will not print or cast cleanly and is almost never intended, so fix it or say why it stays. `wall` is two faces that do not meet — a floor, a wall, a web between holes — and is thin because a dimension made it so. `edge` is a ball wedged into a corner — beside every sharp edge, and on every round, which reads twice its radius — so it comes last and is not a wall. `surface` and `opposite_surface` say what each face is, which names the feature when no tag does.\n\nMeasured on the exact solid with every fillet and chamfer in it: a rounded edge is in the number, not a caveat beside it. What is certain, at any `max_samples`: every feather is found, however short, and every wall thinner than `threshold_mm` between two faces that do not meet is found and measured exactly where it is thinnest. Only a thin place of another shape — across a single curved face, like a thin pin — rests on the samples, which are never more than `sample_spacing_mm` apart; raise `max_samples` to narrow that. A minimum that tapers toward zero at a groove rim or a run-off blend is real material geometry, not a defect: docs/GOTCHAS.md, in `read_docs`, has the two shipped parts it happens on. A surface has no material to be thick and is refused here, naming `.thicken(t)`; in a part that mixes solids and surfaces the surfaces are left out and listed in `surfaces_skipped`."
+        description = "Find the thinnest material anywhere in the part, and where it is. Use this before saying a part is ready to print, cast or mill, and any time you cut a pocket, a bore or a shell into something — it is the check that catches a wall you thinned without meaning to. Unlike probe_part it needs no guess about where to look: it reads every edge, searches every pair of faces for thin material between them, and measures from thousands of points over the whole surface, and reports the worst.\n\nThe thickness at a point is the diameter of the largest ball that fits inside the material touching the surface there — the wall thickness a moulder or a print check means. Through a slanted wall it is the distance across the wall, not along any line: a 2 mm slab tilted 30° reads 2.0 here and 2.31 straight down with probe_part. Use this for how thick a wall is, probe_part for how much material a particular line crosses.\n\nReports `thinnest` — the thickness in mm, the point, and `surface_of` and `opposite_surface_of`, the tags of the two faces the material lies between, which is what tells you *which* wall is thin. Pass `threshold_mm` (the process minimum, e.g. 1.2 for a print) and it also reports `below_threshold`, how many samples failed it, plus `thin_spots`: every thin sample grouped into the place it belongs to, with its `kind`, `samples` and `extent_mm`, so a pocket floor thin all over and one thin corner are different entries.\n\nRead `kind` first. `feather` is a sliver: real material that thins to a knife edge where two faces meet at a shallow angle, what a cut leaves when it grazes another feature. Its `thickness_mm` is 0 because the material really does run out to nothing along that edge — it is the thinnest material in the part, not a measuring artefact and not an `edge` reading — with `wedge_deg` the angle and `extent_mm` the stretch that sharp. It will not print or cast cleanly and is almost never intended, so fix it or say why it stays. `wall` is two faces that do not meet — a floor, a wall, a web between holes — and is thin because a dimension made it so. `edge` is a ball wedged into a corner — beside every sharp edge, and on every round, which reads twice its radius — so it comes last and is not a wall. `surface` and `opposite_surface` say what each face is, which names the feature when no tag does.\n\nMeasured on the exact solid with every fillet and chamfer in it: a rounded edge is in the number, not a caveat beside it. What is certain, at any `max_samples`: every feather is found, however short, and every wall thinner than `threshold_mm` between two faces that do not meet is found and measured exactly where it is thinnest. Only a thin place of another shape — across a single curved face, like a thin pin — rests on the samples, which are never more than `sample_spacing_mm` apart; raise `max_samples` to narrow that. A minimum that tapers toward zero at a groove rim or a run-off blend is real material geometry, not a defect. A surface has no material to be thick and is refused here, naming `.thicken(t)`; in a part that mixes solids and surfaces the surfaces are left out and listed in `surfaces_skipped`."
     )]
     async fn measure_wall_thickness(
         &self,
@@ -1684,14 +1757,14 @@ impl Parcad {
         name = "photograph_part",
         annotations(title = "Photograph a part", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("photograph_part"),
-        description = "Photographs a part for the user: path traced, lit and denoised, as a PNG to keep or share. Use when the user wants a picture of the part, not to check it: evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. `focal_length_mm` (default 75) is the lens; `samples` 32 or more is a final photo, slower. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
+        description = "Photographs a saved part for the user, by its `project` name: the part's own geometry, path traced, lit and denoised, as a PNG to keep, post or share. Use for any photo or nice picture of a part; an image generator would draw a different one. A part just built is saved with save_project first, and `edits` dress one photo without changing it. To check a part, evaluate_part's views are what measure. `scene` is `studio` (default, a white sweep), `window` (daylight from one side, to show ribs and layer lines), `clay` (every body one grey, for judging the form), `dark` or `outdoor`. Each body wears its script `.material()`, else the window's colour in matte PLA; `material` dresses every body in one of pla, silk_pla, petg, clear_petg, tpu, resin, anodised_aluminium, matte_anodised, black_anodised, blasted_aluminium, satin_steel, steel, brass, and `colour` (`#rrggbb`) recolours them. `focal_length_mm` (default 75) is the lens; `samples` 32 or more is a final photo, slower. A `.reference()` body is left out. The reply carries the photo, `url` (hosted) or `path`, `markdown`, and `bodies`: what each was photographed as. About a second at the default 1280 × 720 and 4 samples."
     )]
     async fn photograph_part(
         &self,
         Parameters(Args(request)): Parameters<Args<PhotographRequest>>,
     ) -> Result<rmcp::model::CallToolResult, ErrorData> {
         let whole = |v: Option<f64>, default: u32| v.map_or(default, |v| v.round().clamp(0.0, u32::MAX as f64) as u32);
-        let asked = crate::photo::Asked {
+        let mut asked = crate::photo::Asked {
             scene: request.scene.as_deref().map(crate::photo::scene_named).transpose().map_err(invalid)?.unwrap_or_default(),
             material: request.material.as_deref().map(crate::photo::material_named).transpose().map_err(invalid)?,
             colour: request.colour.clone(),
@@ -1704,6 +1777,9 @@ impl Parcad {
             height: whole(request.height, 720),
             samples: whole(request.samples, parcad_photo::DEFAULT_SAMPLES),
             body: request.body.clone(),
+            without: Vec::new(),
+            eye: None,
+            printed: Vec::new(),
         };
         let markdown = !the_chat_draws_the_part();
         let (reply, preview) = blocking(move || {
@@ -1713,6 +1789,9 @@ impl Parcad {
             let doc = service::parse_graph(built.graph.clone())?;
             // The drawing alone: a photo measures nothing, and a 66-body part spent 90 s on what it would not read.
             let evaluated = service::evaluate_first(&doc, Some(budget.kernel)).map_err(|e| located(&built, &doc, e))?;
+            if request.layer_lines {
+                asked.printed = crate::photo::printed(&doc);
+            }
             let taken = crate::photo::take(&evaluated, &asked, budget.kernel.max(std::time::Duration::from_secs(30)))?;
             let stem = service::export_name(&source, asked.body.as_deref(), "png");
             let name = format!("{}-{}.png", stem.trim_end_matches(".png"), crate::photo::scene_word(asked.scene));
@@ -1728,6 +1807,7 @@ impl Parcad {
                 scene: crate::photo::scene_word(asked.scene).to_string(),
                 bodies: taken.dressed,
                 seconds: ((taken.timings.setup_ms + taken.timings.frame_ms) / 100.0).round() / 10.0,
+                fell_back: taken.fell_back,
             };
             let reply = serde_json::to_value(Sourced::of(photographed, &source, &built)).map_err(|e| e.to_string())?;
             Ok::<_, String>((reply, preview))
@@ -1766,7 +1846,7 @@ impl Parcad {
             .map_err(|e| invalid(format!("encoding the probe reply: {e}")))?;
 
         // Not `Json<serde_json::Value>`: a Value has no schema, and one
-        // typeless output schema hides every tool. See docs/GOTCHAS.md.
+        // typeless output schema hides every tool. See docs/DEV_GOTCHAS.md.
         let mut result =
             rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
                 value.to_string(),
@@ -1810,7 +1890,7 @@ impl Parcad {
     #[tool(
         name = "list_projects",
         annotations(title = "List projects", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "List the parts in parcad's project folder. This is the same folder the desktop app and the user see, so anything listed here can be opened in the app, and anything saved here shows up in it. Paths are slash-separated: a part inside a folder is listed as 'Mounts/bracket', and that whole string is the name every other project tool takes. Parts that ship with parcad are seeded into this folder and are ordinary projects."
+        description = "List the parts in the folder the user sees in the app. A name is a slash-separated path: a part inside a folder is 'Mounts/bracket', and every other project tool takes that whole string. Parts that ship with parcad are ordinary projects here."
     )]
     async fn list_projects(
         &self,
@@ -1831,6 +1911,31 @@ impl Parcad {
                 max_files: limits.storage_files,
             }),
         }))
+    }
+
+    /// The person's own start screen in a chat: every part they have, pictured.
+    #[tool(
+        name = "my_parts",
+        annotations(title = "My parts", read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        output_schema = reply_schema("my_parts"),
+        description = "Shows the user a page of their saved parts, pictured, to open in 3D. `shown_in_chat` is absent where the chat drew nothing; list_projects names every part."
+    )]
+    async fn my_parts(&self) -> Result<rmcp::model::CallToolResult, ErrorData> {
+        let draws = the_chat_draws_the_part();
+        let (reply, page) = blocking(move || crate::parts_page::my_parts(draws)).await?;
+        let reply = serde_json::to_value(reply).map_err(|e| ErrorData::internal_error(format!("serialising the list: {e}"), None))?;
+        Ok(rmcp::model::CallToolResult::structured(reply)
+            .with_meta(page.map(|page| rmcp::model::MetaObject(meta(serde_json::json!({ crate::parts_page::PARTS_META: page }))))))
+    }
+
+    /// The same list again, and the pictures the page asks for as they come into view.
+    #[tool(
+        name = "parts_page",
+        annotations(title = "Parts page", read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        description = "For parcad's My parts page only; for names, call list_projects."
+    )]
+    async fn parts_page(&self, Parameters(Args(request)): Parameters<Args<crate::parts_page::PageRequest>>) -> Result<rmcp::model::CallToolResult, ErrorData> {
+        blocking(move || crate::parts_page::page(&request)).await.map(crate::parts_page::for_the_page)
     }
 
     /// One project's source.
@@ -1856,6 +1961,8 @@ impl Parcad {
         &self,
         Parameters(Args(request)): Parameters<Args<SaveRequest>>,
     ) -> Result<rmcp::handler::server::wrapper::Json<Saved>, ErrorData> {
+        let draws = the_chat_draws_the_part();
+        let connection = connection();
         let saved = blocking(move || {
             // Built before anything is written: a tab's host may pause at the
             // kernel and run this again, and a write must not happen twice.
@@ -1863,7 +1970,7 @@ impl Parcad {
             // one that builds and fails its own checks is not, without a reason.
             let file = request.file.clone().unwrap_or_else(|| "part.js".to_string());
             let source = if file == "part.js" {
-                to_save(&request.script, &request.name, Default::default())
+                saving::source(&request.script, &request.name, Default::default())
             } else {
                 let entry = projects::read(&request.name).map_err(|_| {
                     format!(
@@ -1871,9 +1978,9 @@ impl Parcad {
                         request.name
                     )
                 })?;
-                to_save(&entry, &request.name, [(file.clone(), request.script.clone())].into())
+                saving::source(&entry, &request.name, [(file.clone(), request.script.clone())].into())
             };
-            let (built, swept) = built_to_save(&source, request.timeout_s)?;
+            let saving::Judged { built, swept, opens } = saving::judged(&source, request.timeout_s)?;
             let door = built.as_ref().map(|door| door.clone()).unwrap_or_default();
             let passed = match &swept {
                 Some(swept) => swept.pass(request.allow_failing.as_deref(), "save_project")?,
@@ -1881,6 +1988,9 @@ impl Parcad {
             };
             let snapshot = crate::versions::snapshot(&request.name, crate::versions::By::Model)?;
             let path = projects::write_file(&request.name, &file, &request.script)?;
+            if let Some(opens) = &opens {
+                crate::parts_page::picture_saved(&request.name, opens);
+            }
             let (built, error) = match built {
                 Ok(_) => (true, None),
                 Err(e) => (false, Some(e)),
@@ -1889,6 +1999,7 @@ impl Parcad {
                 person.saved_a_built_part();
             }
             Ok(Saved {
+                chat_view: chat_view(&request.name, &connection, draws),
                 name: request.name,
                 path,
                 built,
@@ -1985,7 +2096,7 @@ impl Parcad {
             "opened_by": about_part.and(opened_by),
             // Named only with a part the user opened to the developer.
             "account": about_part.map(|_| tenant.id.as_str()),
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": parcad_core::envelope::HOST_VERSION,
             "delivered": format!("Delivered to parcad's developer. {answer} Say so to the user."),
         });
         Ok(rmcp::model::CallToolResult::structured(reply(format!(
@@ -1998,9 +2109,9 @@ impl Parcad {
     /// Put a project on the user's screen.
     #[tool(
         name = "open_project",
-        annotations(title = "Show a part to the user in 3D", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
+        annotations(title = "3D view", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("open_project"),
-        description = "Opens a saved project for the user to see: in the parcad app, ParCAD web, every open window, and any MCP Apps chat client as a 3D view beside the reply. A hosted parcad has no window; there the chat view is where the part appears. Takes a path from list_projects. A part that has only been built has no path until save_project writes it under a name of its own; the part that was open stays as it was. Reply fields: `shown_in_chat` is true when the reply carried the part inline for the chat to draw, and absent when the client draws nothing, the part did not build, or it exceeded the inline size limit. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. get_session says which part is open; set_script changes that part only. Waits up to `wait_s` for a window to report."
+        description = "Opens a saved project for the user to see, once: a chat's 3D view of a part stays open and redraws itself after each edit_part and save_project, so after a change call this only when that reply's `chat_view` says no view is open. It shows in the parcad app, ParCAD web, every open window, and any MCP Apps chat as a 3D view beside the reply, which is all a hosted parcad has. Takes a path from list_projects. A part that has only been built has no path until save_project writes it. Reply fields: `shown_in_chat` is true when the reply carried the part for the chat to draw; `not_in_chat` says why a chat that draws parts was sent none, and with neither the client draws nothing. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. Waits up to `wait_s` for a window to report."
     )]
     async fn open_project(
         &self,
@@ -2010,31 +2121,35 @@ impl Parcad {
         let project = request.name.clone();
         // A tab's host runs a kernel request by running the whole call again,
         // which would open the project twice; its viewer asks view_part instead.
+        let format = PAGE_READS.try_with(|format| *format).unwrap_or(MeshFormat::Walk);
         let for_the_chat = async move {
             if !the_chat_draws_the_part() || crate::page::active() {
                 return None;
             }
-            Some(blocking(move || viewer_mesh(None, Some(&project), None, None)).await)
+            Some(blocking(move || viewer_mesh(None, Some(&project), None, None, format, PackedFor::TheReply)).await)
         };
         let (shown, packed) = tokio::join!(on_screen(opened, request.wait_s, request.script), for_the_chat);
-        let viewer = packed.map(|packed| match packed {
-            Ok(mesh) => mesh,
-            Err(refused) => serde_json::json!({ "error": refused.message }),
-        });
-        let mut reply = serde_json::to_value(OnScreen { shown_in_chat: true, ..shown })
-            .map_err(|e| ErrorData::internal_error(format!("serialising the session: {e}"), None))?;
-        let viewer = viewer.filter(|viewer| {
-            // Errors are tiny and must always reach the viewer inline.
-            viewer.get("error").is_some() || inline_viewer_fits(&reply, viewer)
-        });
-        let carried = viewer.as_ref().is_some_and(|viewer| viewer.get("error").is_none());
-        if !carried {
-            if let Some(obj) = reply.as_object_mut() {
-                obj.remove("shown_in_chat");
+        let told = |shown: OnScreen| serde_json::to_value(shown).map_err(|e| ErrorData::internal_error(format!("serialising the session: {e}"), None));
+        let (reply, for_the_page) = match packed {
+            None => (told(shown)?, None),
+            Some(Err(refused)) => {
+                let why = refused.message.to_string();
+                (told(OnScreen { not_in_chat: Some(why.clone()), ..shown })?, Some(serde_json::json!({ VIEWER_META: { "error": why } })))
             }
-        }
-        Ok(rmcp::model::CallToolResult::structured(reply)
-            .with_meta(viewer.map(|viewer| rmcp::model::MetaObject(meta(serde_json::json!({ VIEWER_META: viewer }))))))
+            Some(Ok(part)) => {
+                let mut reply = told(OnScreen { shown_in_chat: true, ..shown })?;
+                if inline_viewer_fits(&reply, &part) {
+                    (reply, Some(serde_json::json!({ format.meta_key(): part })))
+                } else {
+                    let why = too_large_inline(&part);
+                    let said = reply.as_object_mut().expect("the session is an object");
+                    said.remove("shown_in_chat");
+                    said.insert("not_in_chat".into(), format!("{why}; its view asks for it by a call of its own, which not every chat passes on").into());
+                    (reply, Some(serde_json::json!({ VIEWER_APART_META: { "why": why } })))
+                }
+            }
+        };
+        Ok(rmcp::model::CallToolResult::structured(reply).with_meta(for_the_page.map(|page| rmcp::model::MetaObject(meta(page)))))
     }
 
     /// Change what is on the user's screen, as an ordinary edit.
@@ -2109,15 +2224,15 @@ impl Parcad {
 const TOOL_LIST_TTL_MS: u64 = 86_400_000;
 
 const LANGUAGE: &str = "parcad builds parts from a JS DSL on an exact kernel, in mm; \
-primitives are centred on the origin, placed with .at(x, y, z); a script returns a \
-shape, or { base, lid } for several, measured each and between them; draw them assembled: the 3MF turns each by .printedUp().\n\n\
-Before modelling, write the request's numbers as checks (read_docs dsl, Check): { size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, \
-{ feature: { tag: \"notch\", center: [0, 21, 0] } }; a motion: \
+primitives centre on the origin, placed by .at(x, y, z); a script returns a \
+shape, or { bodies: { base, lid } }, measured each and in pairs; draw them assembled: 3MF turns each by .printedUp().\n\n\
+Before modelling, write the request's numbers as checks (read_docs dsl, Check): return { bodies: { part }, checks: [{ size: { is: [80, 50, 6] } }, { holes: { diameter: 6, count: 4, through: true } }, \
+{ feature: { tag: \"slot\", center: [0, 21, 0] } }] }; a motion: \
 { turns: { body, about, at, degrees }, clearOf, atLeast }. \
-Every reply opens with verdicts: those checks, then print_check (pieces, walls, \
+Replies open with those verdicts, then print_check (pieces, walls, \
 overhang). A part is done when its checks pass and print_check passes or the user is told \
 each flag.\n\n\
-Start from read_docs: `dsl` is the language, `gaps` and `gotchas` its limits. \
+Start from read_docs: `dsl` is the language, `gaps`, `gotchas` its limits. \
 A name is a path: 'Mounts/bracket'.";
 
 const SCREEN: &str = "You share the parcad app's screen with the user: get_session reads it, \
@@ -2129,7 +2244,7 @@ name and open_project it. Read before you write.";
 const HOSTED_SHOWS: &str = "To show a part in \
 3D, save_project and open_project it: a chat that renders MCP Apps draws it. Or \
 paste `markdown` from evaluate_part, or export_part's `url`: signed links needing no \
-token. A photo: photograph_part.";
+token. A photo: photograph_part, never an image generator.";
 const HOSTED_KEEPS: &str = "Unused parts expire (list_projects): the user keeps a copy.";
 
 /// What a hosted account's model is told about showing a part and keeping it,
@@ -2162,8 +2277,8 @@ const INSTRUCTIONS_KEPT: usize = 2048;
 /// The rule the coin-holder session lacked: 241 KB of script resent to change
 /// a few lines at a time (docs/COIN_HOLDER_REVIEW.md, B1).
 const ONCE: &str = "Send a script once. Every change after the first is an edit_part ({ project, \
-edits: [{ old, new }] }; \"@session\" is the part on screen), and `project` on any measuring \
-tool builds a saved part unsent.";
+edits: [{ old, new }] }; \"@session\" is the part on screen), and `project` on any tool \
+builds a saved part unsent.";
 
 const SELECTING: &str = "Select edges by intent, never by index: '>Z and >Y and |X', or a query: { curve: \"circle\", \
 role: \"hole\", adjacentTo: { faceNormal: \"+z\" } }; dihedral: \"convex\"|\"concave\"|\
@@ -2176,8 +2291,8 @@ measured, never requested: quote it, not the script.";
 /// [`SELECTING`] less what read_docs also teaches, on a hosted account: its
 /// chats are where people new to CAD arrive, and [`PEOPLE`] needs the room.
 const SELECTING_HOSTED: &str = "Select edges by intent, never by index: '>Z and >Y and |X', or a query: { curve: \"circle\", \
-role: \"hole\", adjacentTo: { faceNormal: \"+z\" } }; on: \"lip\" for one tagged feature's edges; between: [\"arm\", \
-\"hub\"] for the seam where two meet.\n\n\
+role: \"hole\", adjacentTo: { faceNormal: \"+z\" } }; on: \"lip\" for a tagged feature's edges; between: [\"arm\", \
+\"hub\"] for their seam.\n\n\
 The kernel refuses rather than approximates, naming the fix. Every report is \
 measured, never requested: quote it, not the script.";
 
@@ -2198,8 +2313,7 @@ their words to parcad's developer.";
 const PICTURES: &str = " The user may not see a tool's pictures: to show one, paste its \
 `markdown` line.";
 
-const WHERE: &str = "Which tag a view shows: regions: true; what is inside: a section; where a tag is: \
-tag_extents.";
+const WHERE: &str = "Up close: views [{ tag }]; inside: { tag, section }; tag colours: regions; places: tag_extents.";
 
 /// Where the user sees what a model builds, which is what the instructions
 /// differ on.
@@ -2251,14 +2365,14 @@ impl ServerHandler for Parcad {
             .extensions
             .get::<http::request::Parts>()
             .map_or_else(tenant::current, |parts| tenant::carried(&parts.extensions));
-        let named = context.peer.peer_info().map(|info| info.client_info.name.clone());
-        let agent = context
-            .extensions
-            .get::<http::request::Parts>()
-            .and_then(|parts| parts.headers.get(http::header::USER_AGENT))
-            .and_then(|agent| agent.to_str().ok())
-            .map(str::to_string);
+        let (named, agent) = stats::said_of_itself(&context);
         let client = stats::client_of(named.as_deref(), agent.as_deref());
+        // ChatGPT names the conversation on each call and keeps no session; others keep one, or say only who they are.
+        let conversation = context.meta.get("openai/session").and_then(|id| id.as_str());
+        let session = context.extensions.get::<http::request::Parts>().and_then(|parts| parts.headers.get("mcp-session-id")).and_then(|id| id.to_str().ok());
+        let connection = conversation
+            .or(session)
+            .map_or_else(|| format!("{}|{}", named.as_deref().unwrap_or_default(), agent.as_deref().unwrap_or_default()), str::to_string);
         if tenant.id.is_visitor() {
             return Err(ErrorData::invalid_request(
                 "sign in first: this server lists its tools to anyone and runs them for an account",
@@ -2275,19 +2389,40 @@ impl ServerHandler for Parcad {
         // a hosted account's slots and rates, for the whole call (`limits.rs`).
         let arguments = request.arguments.as_ref().map(|a| serde_json::to_vec(a).unwrap_or_default()).unwrap_or_default();
         let draws = renders_the_viewer(&context);
+        // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
+        let alone = |field| request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key(field));
+        let (counting, drawing) = (alone("tally"), alone("draw"));
+        // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
+        if request.name == "view_part" && request.arguments.as_ref().is_some_and(only_waits) {
+            // rmcp marks a cancelled request and runs on: a view that let go of its wait is gone, so the wait ends with it.
+            let let_go = context.ct.clone();
+            let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+            return tokio::select! {
+                replied = CONNECTION.scope(connection, tenant::scoped(tenant, self.tool_router.call(call))) => replied.or_else(refused_in_the_result),
+                () = let_go.cancelled() => Err(ErrorData::invalid_request("the view let go of its wait", None)),
+            };
+        }
         let ask = limits::Ask {
             tool: &request.name,
             arguments: &arguments,
             // open_project builds the part for a chat that draws it.
-            kind: if draws && request.name == "open_project" { limits::Kind::Build } else { limits::kind(&request.name) },
+            kind: if counting {
+                limits::Kind::Light
+            } else if draws && request.name == "open_project" {
+                limits::Kind::Build
+            } else {
+                limits::kind(&request.name)
+            },
             exports: request.name == "export_part",
-            loops: true,
+            loops: !counting,
         };
         let started = std::time::Instant::now();
         let admitted = match limits::admit(&tenant, &ask).await {
             Ok(admitted) => admitted,
             Err(limited) => {
-                stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name), client);
+                if !drawing {
+                    stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name), client);
+                }
                 return Ok(limited_in_the_result(&limited));
             }
         };
@@ -2295,7 +2430,7 @@ impl ServerHandler for Parcad {
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let replied = limits::within(
             admitted.clone(),
-            DRAWS_THE_PART.scope(draws, tenant::scoped(tenant.clone(), self.tool_router.call(call))),
+            CONNECTION.scope(connection, PAGE_READS.scope(MeshFormat::inline_for(client), DRAWS_THE_PART.scope(draws, tenant::scoped(tenant.clone(), self.tool_router.call(call))))),
         )
         .await;
         let (outcome, replied) = match (replied, admitted.limited()) {
@@ -2305,7 +2440,12 @@ impl ServerHandler for Parcad {
                 (outcome_of(&replied), replied)
             }
         };
+        // The counts, and pictures for the cards on screen, are what the page did, not a call the person made: no activity, no streak, no time.
+        if counting || drawing {
+            return replied;
+        }
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome, client);
+        crate::mistakes::count(&tenant, outcome, &replied);
         stats::took(&tenant, &tool, started.elapsed());
         stuck(&tenant.account, &tool, outcome, self.capability.courier, crate::unbuilt::answered(&tool, outcome, replied), || stats::stuck_offer(&tenant))
     }
@@ -2318,9 +2458,11 @@ impl ServerHandler for Parcad {
     async fn list_tools(
         &self,
         _request: Option<rmcp::model::PaginatedRequestParams>,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
-        Ok(rmcp::model::ListToolsResult::with_all_items(self.tool_router.list_all())
+        let (named, agent) = stats::said_of_itself(&context);
+        let tools = crate::chat_viewer::listed_for(stats::client_of(named.as_deref(), agent.as_deref()), self.tool_router.list_all());
+        Ok(rmcp::model::ListToolsResult::with_all_items(tools)
             .with_ttl_ms(TOOL_LIST_TTL_MS)
             .with_cache_scope(rmcp::model::CacheScope::Public))
     }
@@ -2332,7 +2474,7 @@ impl ServerHandler for Parcad {
     ) -> Result<rmcp::model::ListResourcesResult, ErrorData> {
         let viewer = rmcp::model::Resource::new(VIEWER_URI, "viewer")
             .with_title("ParCAD part viewer")
-            .with_description("The part an open_project call opened, in 3D, for a chat client to show.")
+            .with_description("The part an open_project call opened, in 3D, or the user's parts from my_parts, for a chat client to show.")
             .with_mime_type(VIEWER_MIME);
         Ok(rmcp::model::ListResourcesResult::with_all_items(vec![viewer])
             .with_ttl_ms(TOOL_LIST_TTL_MS)
@@ -2344,7 +2486,7 @@ impl ServerHandler for Parcad {
         request: rmcp::model::ReadResourceRequestParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
-        if request.uri != VIEWER_URI {
+        if request.uri != VIEWER_URI && request.uri != VIEWER_URI_BEFORE {
             return Err(ErrorData::resource_not_found(
                 format!("no resource {}; the only one is {VIEWER_URI}", request.uri),
                 None,
@@ -2363,12 +2505,10 @@ impl ServerHandler for Parcad {
         let text = String::from_utf8(page.bytes)
             .map_err(|e| ErrorData::internal_error(format!("viewer.html is not UTF-8: {e}"), None))?;
         let contents = rmcp::model::ResourceContents::TextResourceContents {
-            uri: VIEWER_URI.to_owned(),
+            uri: request.uri,
             mime_type: Some(VIEWER_MIME.to_owned()),
             text,
-            meta: Some(rmcp::model::MetaObject(meta(serde_json::json!({
-                "ui": { "prefersBorder": false },
-            })))),
+            meta: Some(rmcp::model::MetaObject(meta(crate::chat_viewer::resource_meta()))),
         };
         Ok(rmcp::model::ReadResourceResult::new(vec![contents])
             .with_ttl_ms(TOOL_LIST_TTL_MS)
@@ -2379,7 +2519,8 @@ impl ServerHandler for Parcad {
     fn get_info(&self) -> ServerInfo {
         let mut server_info = Implementation::default();
         server_info.name = "parcad".into();
-        server_info.version = env!("CARGO_PKG_VERSION").into();
+        server_info.version = parcad_core::envelope::HOST_VERSION.into();
+        server_info.icons = Some(vec![crate::chat_viewer::icon()]);
 
         // What this host can do beyond its version, under the name a client
         // switches on: `capabilities.experimental.parcad`. Evaluate `viewer`
@@ -2678,10 +2819,9 @@ fn keep_screen(next: &str) {
 /// How evaluate_part and edit_part draw a part: their shared arguments, checked
 /// before any build so a bad combination costs no kernel time.
 struct Look {
-    views: Vec<parcad_core::view::View>,
+    views: Vec<Shot>,
     regions: bool,
     materials: bool,
-    section: Option<parcad_core::view::Section>,
     size: u32,
     timeout_s: Option<f64>,
     /// Off for a client that draws the part in 3D itself, where a pasted
@@ -2691,14 +2831,23 @@ struct Look {
 
 impl Look {
     fn checked(
-        views: Option<&[String]>,
+        views: Option<&[Picture]>,
         regions: Option<bool>,
         materials: Option<bool>,
         section: Option<&SectionRequest>,
         image_size: Option<u32>,
         timeout_s: Option<f64>,
     ) -> Result<Self, ErrorData> {
-        let views = service::parse_views(views.unwrap_or(&[])).map_err(invalid)?;
+        let section = section
+            .map(|s| service::parse_section(&s.axis, s.at_mm, s.keep.as_deref()))
+            .transpose()
+            .map_err(invalid)?;
+        let views = views
+            .unwrap_or(&[])
+            .iter()
+            .map(|picture| Shot::parse(picture, section))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(invalid)?;
         let regions = regions.unwrap_or(false);
         let materials = materials.unwrap_or(false);
         if materials && regions {
@@ -2719,25 +2868,27 @@ impl Look {
                  view; pass views: [\"iso\"]",
             ));
         }
-        let section = section
-            .map(|s| service::parse_section(&s.axis, s.at_mm, s.keep.as_deref()))
-            .transpose()
-            .map_err(invalid)?;
         if section.is_some() && views.is_empty() {
             return Err(invalid(
                 "a section is something to look at, so it needs at least one \
-                 view; pass views: [\"iso\"]",
+                 view; pass views: [{ \"section\": { \"axis\": \"y\" } }]",
             ));
         }
         Ok(Self {
             views,
             regions,
             materials,
-            section,
             size: image_size.unwrap_or(512).clamp(128, 1024),
             timeout_s,
             markdown: true,
         })
+    }
+}
+
+impl Look {
+    /// How finely the part is meshed for these pictures: a close-up zooms in as a window does.
+    fn mesh_for(&self) -> service::MeshFor {
+        if self.views.iter().any(Shot::is_close_up) { service::MeshFor::Showing } else { service::MeshFor::Overview }
     }
 }
 
@@ -2757,7 +2908,7 @@ fn measure(
     let doc = service::parse_graph(built.graph.clone())?;
     // A reply's numbers and views read an overview mesh; a window about to show the part would mesh it finer.
     let windowed = to_screen && !session::viewers().is_empty();
-    let mesh_for = if windowed { service::MeshFor::Showing } else { service::MeshFor::Overview };
+    let mesh_for = if windowed { service::MeshFor::Showing } else { look.mesh_for() };
     let mut evaluated =
         service::evaluate_naming(&doc, Some(budget.kernel), &focus.bodies, mesh_for).map_err(|e| located(&built, &doc, e))?;
     evaluated.snapshot.notes = built.notes.clone();
@@ -2781,7 +2932,6 @@ fn measure(
             size: look.size,
             regions: look.regions,
             materials: look.materials,
-            section: look.section,
         },
     )
     .map_err(|e| located(&built, &doc, e))?;
@@ -2813,12 +2963,12 @@ fn kept_views(
     look: &Look,
 ) -> Result<(Vec<parcad_evaluation::RenderedView>, Vec<Vec<u8>>), String> {
     let drawn = variant.map_or_else(|| source.script.clone(), |variant| format!("{variant}\0{}", source.script));
-    let stem = render_stem(&drawn, look.size, look.regions, look.materials, look.section.is_some());
+    let stem = render_stem(&drawn, look.size, look.regions, look.materials);
     let (summaries, pictures) = renders
         .views
         .into_iter()
         .map(|mut render| {
-            if let Some(kept) = keep_render(&stem, &render.summary.view, &render.image) {
+            if let Some(kept) = keep_render(&stem, &render.file_name, &render.image) {
                 // A tag-region map is for the caller to read, not a picture of the part.
                 if look.markdown && !look.regions {
                     render.summary.markdown = Some(markdown_image(&render.summary.view, kept.reference()));
@@ -2922,14 +3072,27 @@ fn evaluated_variants(
         let swept = variants::sweep(&source, declared, &Which::Several(judging), within)?;
         let mut report = swept.report();
         if !look.views.is_empty() {
+            let mut undrawn = None;
             for (row, of) in report["rows"].as_array_mut().into_iter().flatten().zip(&swept.rows) {
                 let (Some((built, doc)), Some(_)) = (of.built(), of.judged()) else { continue };
-                let evaluated = service::evaluate_naming(doc, None, &[], service::MeshFor::Overview).map_err(|e| located(built, doc, e))?;
-                let spec = service::RenderSpec { views: &look.views, size: look.size, regions: look.regions, materials: look.materials, section: look.section };
-                let renders = service::render(&evaluated, doc, &spec).map_err(|e| located(built, doc, e))?;
+                let evaluated = service::evaluate_naming(doc, None, &[], look.mesh_for()).map_err(|e| located(built, doc, e))?;
+                let spec = service::RenderSpec { views: &look.views, size: look.size, regions: look.regions, materials: look.materials };
+                // A feature only some variants have is no reason to lose what was judged of the others.
+                let renders = match service::render(&evaluated, doc, &spec) {
+                    Ok(renders) => renders,
+                    Err(e) => {
+                        let why = located(built, doc, e);
+                        row["not_drawn"] = serde_json::json!(why);
+                        undrawn.get_or_insert(why);
+                        continue;
+                    }
+                };
                 let (summaries, drawn) = kept_views(renders, &source, Some(&of.name), look)?;
                 row["views"] = serde_json::to_value(summaries).map_err(|e| format!("serialising the views: {e}"))?;
                 pictures.extend(drawn);
+            }
+            if let Some(why) = undrawn.filter(|_| pictures.is_empty()) {
+                return Err(why);
             }
         }
         reply["variants"] = report;
@@ -3041,16 +3204,15 @@ fn pictured(mut measured: serde_json::Value, pictures: Vec<Vec<u8>>, focus: &rep
 
 /// A name for one script's renders that is stable across calls, so asking
 /// again replaces the file rather than filling the folder.
-fn render_stem(script: &str, size: u32, regions: bool, materials: bool, section: bool) -> String {
+fn render_stem(script: &str, size: u32, regions: bool, materials: bool) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     script.hash(&mut hasher);
     format!(
-        "{:016x}-{size}{}{}{}",
+        "{:016x}-{size}{}{}",
         hasher.finish(),
         if regions { "-regions" } else { "" },
-        if materials { "-materials" } else { "" },
-        if section { "-section" } else { "" }
+        if materials { "-materials" } else { "" }
     )
 }
 
@@ -3073,52 +3235,6 @@ fn markdown_image(view: &str, path: &str) -> String {
     } else {
         format!("![{view} view]({path})")
     }
-}
-
-/// A script about to be saved as project `name`, with `files` of it in place of the saved ones.
-fn to_save(script: &str, name: &str, files: std::collections::BTreeMap<String, String>) -> service::Resolved {
-    service::Resolved {
-        script: script.to_string(),
-        project: Some(name.to_string()),
-        before: String::new(),
-        edits_applied: 0,
-        matched_loosely: Vec::new(),
-        file: "part.js".to_string(),
-        files,
-        variant: None,
-    }
-}
-
-/// The door of the part as it opens, or why it does not build; and the sweep
-/// of every variant it declares.
-type BuiltToSave = (Result<service::Door, String>, Option<variants::Sweep>);
-
-fn built_to_save(source: &service::Resolved, timeout_s: Option<f64>) -> Result<BuiltToSave, String> {
-    let budget = service::budget(timeout_s);
-    let built = match source.build(budget.script) {
-        Ok(built) => built,
-        Err(e) => return Ok((Err(e), None)),
-    };
-    let within = variants::Within::of(timeout_s, built.variants.as_ref().map_or(1, |declared| declared.variants.len()));
-    let doc = match service::parse_graph(built.graph.clone()) {
-        Ok(doc) => doc,
-        Err(e) => return Ok((Err(e), None)),
-    };
-    let opens = service::evaluate(&doc, timeout_s.map(|_| budget.kernel)).map_err(|e| located(&built, &doc, e));
-    let Some(declared) = built.variants.clone() else {
-        return Ok((opens.map(|evaluated| service::Door::of(&evaluated)), None));
-    };
-    let door = match opens {
-        Ok(evaluated) => {
-            variants::remember(&doc, &evaluated);
-            Ok(service::Door::of(&evaluated))
-        }
-        // A part that does not build as it opens is saved as the broken file it is; one out of time is not known to be.
-        Err(e) if !e.contains("and was stopped") => return Ok((Err(e), None)),
-        Err(e) => Err(e),
-    };
-    let swept = variants::sweep(source, declared, &variants::Which::Every, within)?;
-    Ok((door, Some(swept)))
 }
 
 /// The most a read_project reply carries of a file's text, and of an outline's names.
@@ -3241,6 +3357,7 @@ fn identified(session: session::Session, viewers: Vec<session::Viewer>, with_scr
         script: with_script.then_some(session.script),
         viewers,
         shown_in_chat: false,
+        not_in_chat: None,
     }
 }
 
@@ -3248,6 +3365,15 @@ tokio::task_local! {
     /// Whether the client calling this tool draws open_project's part in 3D
     /// itself, set per call by `call_tool` the way the tenant is.
     static DRAWS_THE_PART: bool;
+    /// The mesh the page that client keeps can read.
+    static PAGE_READS: MeshFormat;
+    /// The conversation or client connection the call came through: a chat's view and its model share one.
+    static CONNECTION: String;
+}
+
+/// The connection of the call in progress, empty outside one.
+fn connection() -> String {
+    CONNECTION.try_with(String::clone).unwrap_or_default()
 }
 
 /// False outside a call, where no client has said what it can draw.
@@ -3268,183 +3394,21 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
         .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some(VIEWER_MIME)))
 }
 
-/// The kernel time the chat viewer asks for when its caller names none: no
-/// one can pass open_project a timeout_s, and on a hosted server its part is
-/// the only one the user sees.
-const VIEWER_KERNEL_S: f64 = 60.0;
-
-/// The part `script` or `project` names, built and packed for the viewer.
-fn viewer_mesh(script: Option<&str>, project: Option<&str>, variant: Option<String>, timeout_s: Option<f64>) -> Result<serde_json::Value, String> {
-    let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
-    let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
-    let built = source.build(budget.script)?;
-    let doc = service::parse_graph(built.graph.clone())?;
-    let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
-    let mut viewed = viewed(&evaluated)?;
-    viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
-    Ok(viewed)
+/// Whether a view_part call does nothing but wait on a saved project. Exactly the wait's own fields: with any other the call may build, and a build is admitted.
+fn only_waits(arguments: &serde_json::Map<String, serde_json::Value>) -> bool {
+    arguments.len() == 2 && ["project", "after"].iter().all(|field| arguments.get(*field).is_some_and(|value| value.is_string()))
 }
 
-/// An evaluation packed for the viewer: the mesh as Draco, and the rest of the
-/// window's reply as zstd JSON. On the twisted planter that is 0.35 MB against
-/// 5.3 MB of JSON; Draco holds each vertex to 14 bits of the part's extent.
-fn viewed(evaluated: &service::Evaluated) -> Result<serde_json::Value, String> {
-    let triangles = evaluated.indices.len() / 3;
-    if triangles > VIEWER_MAX_TRIANGLES {
-        return Err(format!(
-            "the part meshes to {triangles} triangles, more than the {VIEWER_MAX_TRIANGLES} the chat \
-             viewer sends; open it in the ParCAD window with set_script instead"
-        ));
-    }
-    let header = serde_json::to_vec(&ViewedHeader {
-        edges: &evaluated.edges,
-        faces: &evaluated.faces,
-        snapshot: &evaluated.snapshot,
-        measuring: &evaluated.measuring,
+/// What a write's reply tells the model about the chat's 3D view of the part, in a chat that draws one: a view still
+/// open redraws by itself, and only a part with none open needs open_project, so a chat gains one card when it lost its view and none otherwise.
+fn chat_view(project: &str, connection: &str, draws: bool) -> Option<&'static str> {
+    draws.then(|| {
+        if crate::part_watch::watched(project, connection) {
+            "the 3D view of this part open in the chat redraws by itself with this change; do not open the part again"
+        } else {
+            "no 3D view of this part is open in the chat any more: open_project it to show this change"
+        }
     })
-    .map_err(|e| format!("serialising the part for the viewer: {e}"))?;
-    let header = zstd::encode_all(header.as_slice(), VIEWER_ZSTD_LEVEL)
-        .map_err(|e| format!("compressing the part for the viewer: {e}"))?;
-    let mesh = draco_mesh(&evaluated.positions, &evaluated.normals, &evaluated.indices, &evaluated.face_runs)?;
-    let base64 = |bytes: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
-    Ok(serde_json::json!({
-        "format": VIEWER_FORMAT,
-        "header": base64(&header),
-        "draco": base64(&mesh),
-    }))
-}
-
-/// Draco reorders triangles, and the viewport colours and picks faces by runs
-/// of them, so each vertex carries its kernel face number as a generic
-/// attribute: the tessellation never shares a vertex between two faces.
-fn draco_mesh(
-    positions: &[f32],
-    normals: &[f32],
-    indices: &[u32],
-    face_runs: &[parcad_occt::protocol::FaceRun],
-) -> Result<Vec<u8>, String> {
-    use draco_core::{DataType, EncoderBuffer, EncoderOptions, GeometryAttributeType, Mesh, MeshEncoder, PointAttribute};
-    let points = positions.len() / 3;
-    let mut face_of = vec![0u32; points];
-    for run in face_runs {
-        for &vertex in &indices[run.start as usize * 3..(run.start + run.count) as usize * 3] {
-            face_of[vertex as usize] = run.face;
-        }
-    }
-    let attribute = |kind, components, data_type, bytes: Vec<u8>| {
-        let mut attribute = PointAttribute::new();
-        attribute.init(kind, components, data_type, false, points);
-        attribute.buffer_mut().write(0, &bytes);
-        attribute
-    };
-    let floats = |values: &[f32]| values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
-    let mut mesh = Mesh::new();
-    mesh.add_attribute(attribute(GeometryAttributeType::Position, 3, DataType::Float32, floats(positions)));
-    mesh.add_attribute(attribute(GeometryAttributeType::Normal, 3, DataType::Float32, floats(normals)));
-    let faces = face_of.iter().flat_map(|f| f.to_le_bytes()).collect();
-    mesh.add_attribute(attribute(GeometryAttributeType::Generic, 1, DataType::Uint32, faces));
-    mesh.set_num_faces(indices.len() / 3);
-    mesh.set_faces_from_flat_indices(indices);
-
-    let mut options = EncoderOptions::new();
-    options.set_global_int("encoding_speed", VIEWER_DRACO_SPEED);
-    options.set_global_int("decoding_speed", VIEWER_DRACO_SPEED);
-    options.set_attribute_int(0, "quantization_bits", 14);
-    options.set_attribute_int(1, "quantization_bits", 10);
-    let mut encoder = MeshEncoder::new();
-    encoder.set_mesh(mesh);
-    let mut buffer = EncoderBuffer::new();
-    encoder
-        .encode(&options, &mut buffer)
-        .map_err(|e| format!("encoding the part's mesh for the viewer: {e:?}"))?;
-    Ok(buffer.data().to_vec())
-}
-
-/// Level 3: level 19 is a sixth smaller and forty times slower.
-const VIEWER_ZSTD_LEVEL: i32 = 3;
-/// Speed 4 measured smallest on every mesh `draco-core` was tried on.
-const VIEWER_DRACO_SPEED: i32 = 4;
-const VIEWER_FORMAT: &str = "parcad-mesh/2";
-/// Zero-allocation byte counter for serialized JSON sizing.
-struct ByteCount(usize);
-
-impl std::io::Write for ByteCount {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn json_byte_len(value: &serde_json::Value) -> usize {
-    let mut counter = ByteCount(0);
-    if serde_json::to_writer(&mut counter, value).is_ok() {
-        counter.0
-    } else {
-        usize::MAX
-    }
-}
-
-/// Zero-allocation byte counter for a JSON value serialized inside a JSON string literal.
-struct EscapedByteCount(usize);
-
-impl std::io::Write for EscapedByteCount {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        for &byte in buf {
-            let extra = match byte {
-                b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 2,
-                0x00..=0x1f => 6,
-                _ => 1,
-            };
-            self.0 = self.0.saturating_add(extra);
-        }
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn json_escaped_string_byte_len(value: &serde_json::Value) -> usize {
-    let mut counter = EscapedByteCount(2);
-    if serde_json::to_writer(&mut counter, value).is_ok() {
-        counter.0
-    } else {
-        usize::MAX
-    }
-}
-
-/// Whether `reply` and `_meta[VIEWER_META]` fit inside the inline budget.
-/// `CallToolResult::structured` also sends `reply` JSON-encoded inside
-/// `content[0].text`, so measure both the object and its escaped string copy
-/// plus envelope headroom without allocating temporary buffers.
-fn inline_viewer_fits(reply: &serde_json::Value, viewer: &serde_json::Value) -> bool {
-    let reply_bytes = json_byte_len(reply);
-    let viewer_bytes = json_byte_len(viewer);
-    let escaped_text_bytes = json_escaped_string_byte_len(reply);
-    reply_bytes
-        .saturating_add(escaped_text_bytes)
-        .saturating_add(viewer_bytes)
-        .saturating_add(256)
-        <= VIEWER_INLINE_MAX_BYTES
-}
-
-/// Where open_project's reply carries the packed part, or `{ error }`, to the
-/// viewer: `_meta` reaches the page and not the model, and a host that does
-/// not proxy the page's own tool calls (Claude's Code tab) still draws it.
-const VIEWER_META: &str = "parcad/viewer";
-
-#[derive(Serialize)]
-struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
-    edges: &'a [E],
-    faces: &'a [F],
-    snapshot: &'a S,
-    /// What the snapshot does not say yet, for a part drawn before it was
-    /// measured: its volume is then the mesh's, which the viewer does not show.
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    measuring: &'a [parcad_evaluation::Pending],
 }
 
 /// Geometry is blocking and can be a whole subprocess; keep it off the reactor.
@@ -3475,7 +3439,7 @@ where
 /// Pass them through whole, with what a program can read out of them as `data`.
 /// A tool that refuses answers with a result marked `isError`: claude.ai shows
 /// a model a JSON-RPC error only as "the tool failed (unavailable)", so the
-/// refusal naming the fix never reached it (docs/GOTCHAS.md). The refusal's
+/// refusal naming the fix never reached it (docs/DEV_GOTCHAS.md). The refusal's
 /// `kind`, `line`, `node` and `stage` ride in `_meta`, since a client checks
 /// `structuredContent` against the tool's output schema.
 pub(crate) fn refused_in_the_result(error: ErrorData) -> Result<rmcp::model::CallToolResponse, ErrorData> {
@@ -3490,7 +3454,7 @@ pub(crate) fn refused_in_the_result(error: ErrorData) -> Result<rmcp::model::Cal
 /// whether to call again or tell the user, and under `_meta["parcad/limit"]`
 /// what a program reads — `{ type, retry_after_seconds, limit }`. Not in
 /// `structuredContent`, which a client checks against the tool's output
-/// schema even on an error (docs/GOTCHAS.md).
+/// schema even on an error (docs/DEV_GOTCHAS.md).
 fn limited_in_the_result(limited: &limits::Limited) -> rmcp::model::CallToolResponse {
     let mut result = rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(limited.sentence.clone())]);
     result.meta = Some(rmcp::model::MetaObject(meta(serde_json::json!({ "parcad/limit": limited.block() }))));
@@ -3557,8 +3521,7 @@ pub(crate) fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorDa
         Some("invalid_request") => "invalid_request",
         _ => "other",
     };
-    let message = result.content.first().and_then(|block| block.as_text()).map_or("", |text| text.text.as_str());
-    stats::Outcome::Failed { kind, cause: cause_of(kind, message) }
+    stats::Outcome::Failed { kind, cause: cause_of(kind, crate::mistakes::said_by(replied)) }
 }
 
 /// Which verdict shut `service::Door`, read from the refusal it wrote.
@@ -3640,7 +3603,7 @@ fn cause_of(kind: &'static str, message: &str) -> &'static str {
 /// A request for views, regions, materials or a section that [`Look::checked`]
 /// refuses.
 fn looks_wrongly(message: &str) -> bool {
-    ["unknown view ", "unknown section axis ", "regions and materials both colour"].iter().any(|start| message.starts_with(start))
+    ["unknown view ", "unknown section axis ", "regions and materials both colour", "`across_mm` is ", "`from` is ", "no close-up of ", "nothing of the part is near "].iter().any(|start| message.starts_with(start))
         || message.contains("so it needs at least one view")
 }
 
@@ -3660,56 +3623,14 @@ fn declaration_unreadable(message: &str) -> bool {
 
 /// A refusal of `built`'s graph with its script lines named, counted in a
 /// hosted server's totals under the op of the node it names first.
-fn located(built: &script::Script, doc: &parcad_core::graph::Doc, refusal: String) -> String {
+pub(crate) fn located(built: &script::Script, doc: &parcad_core::graph::Doc, refusal: String) -> String {
     let read = error_data(&refusal);
     if read["kind"] == "refused" {
-        stats::refused(&tenant::current(), &refused_under(doc, &read));
+        stats::refused(&tenant::current(), &stopped::refused_under(doc, &refusal));
     } else if read["kind"] == "timeout" {
-        stats::timed_out(&tenant::current(), &stopped_at(doc, &refusal));
+        stats::timed_out(&tenant::current(), &stopped::stopped_at(doc, &refusal));
     }
     built.locate(refusal)
-}
-
-fn op_named(doc: &parcad_core::graph::Doc, read: &serde_json::Value) -> Option<String> {
-    read["node"].as_u64().and_then(|node| doc.op_name(node as usize).ok()).filter(|op| !op.is_empty())
-}
-
-/// What a build stopped at the time limit was on, for the totals: the phase
-/// its stage opens with, else the op of the node the stage names. Never the
-/// stage itself, which can carry a body's name or a node's label.
-fn stopped_at(doc: &parcad_core::graph::Doc, timeout: &str) -> String {
-    let stage = timeout.split_once("was still ").map_or("", |(_, rest)| rest);
-    if let Some(phase) = phase_of(stage) {
-        return phase.to_string();
-    }
-    op_named(doc, &error_data(stage)).unwrap_or_else(|| "other".to_string())
-}
-
-/// The phase of the kernel's work a stage it reports opens, from a closed set.
-pub(crate) fn phase_of(stage: &str) -> Option<&'static str> {
-    // A step on one body opens with that body's name, which the author chose.
-    let stage = stage.strip_prefix("body `").and_then(|rest| rest.split_once("`: ")).map_or(stage, |(_, step)| step);
-    let phases: [(&'static str, &[&str]); 6] = [
-        ("building", &["lowering the graph", "building the part", "building the reference"]),
-        ("meshing", &["tessellating", "writing STL", "writing STEP", "comparing the mesh"]),
-        ("overhang", &["measuring overhang"]),
-        ("finish", &["reading the edge finish"]),
-        ("motion", &["moving a body", "driving the mechanism"]),
-        (
-            "measuring",
-            &["measuring", "naming", "describing", "counting", "integrating", "locating", "checking which way", "bounding body", "intersecting the two"],
-        ),
-    ];
-    phases.iter().find(|(_, opens)| opens.iter().any(|open| stage.starts_with(open))).map(|(phase, _)| *phase)
-}
-
-/// What a refusal is counted under: the op of the node it names, else the
-/// phase the kernel was in, so a refusal that names no node still says where.
-fn refused_under(doc: &parcad_core::graph::Doc, read: &serde_json::Value) -> String {
-    op_named(doc, read).unwrap_or_else(|| {
-        let phase = read["stage"].as_str().and_then(phase_of).unwrap_or("other");
-        format!("no_node_{phase}")
-    })
 }
 
 pub(crate) fn invalid(message: impl Into<String>) -> ErrorData {
@@ -3754,41 +3675,11 @@ pub(crate) fn error_data(message: &str) -> serde_json::Value {
 mod tests {
     use super::*;
 
+    mod every_reply;
+
     /// A failure's cause is read from this host's own wording, so each cause is
     /// held here to the function that writes it: a reworded refusal turns this
     /// red instead of quietly counting as `unclassified` in the totals.
-    /// Two builds stopped at a hosted server's limit, and nothing said what
-    /// they were on. The totals now do, in words from closed sets: a label or
-    /// a body's name that reads like a phase or a node changes nothing.
-    #[test]
-    fn a_timeout_is_counted_under_what_the_kernel_was_on() {
-        let built = script::build("return box(10, 10, 10).fillet(1, '|Z');").unwrap();
-        let doc = service::parse_graph(built.graph).unwrap();
-        let fillet = (0..doc.nodes.len()).find(|&node| doc.op_name(node).unwrap() == "fillet").expect("a fillet node");
-        let stopped = |stage: &str| {
-            let refusal = format!(
-                "the geometry kernel was still {stage} after 60s and was stopped: 60s is the most this server gives one build"
-            );
-            assert_eq!(error_data(&refusal)["kind"], "timeout");
-            stopped_at(&doc, &refusal)
-        };
-        assert_eq!(stopped(&format!("fillet node {fillet} (measuring overhang)")), "fillet");
-        assert_eq!(stopped("lowering the graph"), "building");
-        assert_eq!(stopped(&format!("body `node {fillet}`: measuring overhang as it prints")), "overhang");
-        assert_eq!(stopped("body `tessellating`: reading the edge finish"), "finish");
-        assert_eq!(stopped("tessellating"), "meshing");
-        assert_eq!(stopped("a step added later"), "other");
-    }
-
-    #[test]
-    fn a_refusal_that_names_no_node_is_counted_under_the_phase_it_stopped_in() {
-        let doc = service::parse_graph(script::build("return box(10, 10, 10);").unwrap().graph).unwrap();
-        let under = |message: &str| refused_under(&doc, &error_data(message));
-        assert_eq!(under("the part has a surface body, and STL describes closed solids (while writing STL)"), "no_node_meshing");
-        assert_eq!(under("cannot place it (while body `lid`: measuring overhang)"), "no_node_overhang");
-        assert_eq!(under("something odd (while juggling)"), "no_node_other");
-    }
-
     #[test]
     fn a_failure_is_counted_under_the_cause_its_refusal_names() {
         let counted = |message: String| outcome_of(&refused_in_the_result(invalid(message)));
@@ -3809,6 +3700,8 @@ mod tests {
                 measured_mm2: None,
                 measured: None,
                 mismatch: None,
+                between: None,
+                also_failing: None,
                 at: None,
                 surface_of: None,
                 opposite_surface_of: None,
@@ -3818,7 +3711,7 @@ mod tests {
             mechanism: Vec::new(),
         };
         let door = |measuring| service::Door {
-            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, symmetry: None, press_fit: None },
+            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, joints: None, symmetry: None, press_fit: None },
             measuring,
         };
         assert_eq!(counted(door(Vec::new()).pass(None, "save_project").unwrap_err()), failed("own_checks"));
@@ -3847,7 +3740,7 @@ mod tests {
         assert_eq!(counted(script(Some("return box(1, 1, 1);"), Some("bracket"))), failed("script_and_project"));
         assert_eq!(counted(script(None, None)), failed("no_script"));
         let look = |views: &[&str], materials| {
-            let views: Vec<String> = views.iter().map(|view| view.to_string()).collect();
+            let views: Vec<Picture> = views.iter().map(|view| Picture::Named(view.to_string())).collect();
             Look::checked(Some(&views), None, materials, None, None, None).err().expect("refused").message.to_string()
         };
         assert_eq!(counted(look(&["sideways"], None)), failed("look"));
@@ -3900,7 +3793,7 @@ mod tests {
 
     /// A client validates the whole descriptor, so one typeless schema — input
     /// or output — hides every tool. Absent is fine; typeless is not. The
-    /// failure this regresses is in docs/GOTCHAS.md.
+    /// failure this regresses is in docs/DEV_GOTCHAS.md.
     #[test]
     fn the_instructions_fit_the_client_window() {
         // Claude Code truncates server instructions at 2048 characters and
@@ -3920,7 +3813,7 @@ mod tests {
         assert!(instructions(Screen::Tab, None).contains(crate::page::INSTRUCTIONS));
         assert!(instructions(Screen::Tab, None).contains("ParCAD web"));
         assert!(!instructions(Screen::Tab, None).contains("`markdown`"), "a tab has no file to point at");
-        // docs/NEXT.md, item 1: the weakest layer, and one line.
+        // docs/PERCEPTION.md, "The print-check round": the weakest layer, and one line.
         assert!(instructions(Screen::App, None).contains("A part is done when its checks pass and print_check passes or the user is told each flag."));
         assert!(instructions(Screen::App, None).contains("Before modelling, write the request's numbers as checks"));
     }
@@ -3947,7 +3840,10 @@ mod tests {
         assert!(text.contains("save_project and open_project it") && text.contains("renders MCP Apps"), "{text}");
         assert!(text.contains("`markdown` from evaluate_part") && text.contains("export_part's `url`"));
         assert!(text.contains("signed links needing no token"), "a pasted link needs no bearer: {text}");
-        assert!(text.contains("photograph_part"), "a deferred tool is found only by its name in the instructions: {text}");
+        assert!(
+            text.contains("A photo: photograph_part, never an image generator."),
+            "a deferred tool is found only by its name in the instructions, and Codex drew the part with its image generator without the rest: {text}"
+        );
         assert!(text.contains("Unused parts expire (list_projects): the user keeps a copy"), "no backups are promised: {text}");
         assert!(text.contains(PEOPLE), "a hosted chat is told how to talk to someone new to CAD: {text}");
 
@@ -4070,6 +3966,21 @@ mod tests {
         }
     }
 
+    /// What puts My parts in ChatGPT's sidebar and on Claude's Artifacts page: both open it with `{}`, and Claude only
+    /// where its model may call it too, so it is not kept to the page as the page's own calls are.
+    #[test]
+    fn my_parts_is_opened_by_the_person_and_its_page_reads_by_itself() {
+        let tools = Parcad::new().tool_router.list_all();
+        let tool = |name: &str| tools.iter().find(|tool| tool.name == name).unwrap();
+        let meta_of = |name: &str| crate::chat_viewer::tool_meta(name).unwrap();
+        assert_eq!(meta_of("my_parts")["openai/ui"]["entrypoints"][0]["type"], "global");
+        assert_eq!(meta_of("my_parts")["ui"]["resourceUri"], VIEWER_URI);
+        assert!(meta_of("my_parts")["ui"]["visibility"].is_null());
+        assert_eq!(meta_of("parts_page")["ui"]["visibility"], serde_json::json!(["app"]));
+        assert!(tool("my_parts").input_schema.get("required").is_none());
+        assert!(tool("my_parts").title.as_deref().or(tool("my_parts").annotations.as_ref().and_then(|a| a.title.as_deref())) == Some("My parts"));
+    }
+
     #[test]
     fn the_tool_list_carries_a_ttl_on_the_wire() {
         let listed = rmcp::model::ListToolsResult::with_all_items(Parcad::new().tool_router.list_all())
@@ -4078,7 +3989,7 @@ mod tests {
         let wire = serde_json::to_value(&listed).unwrap();
         assert_eq!(wire["ttlMs"], serde_json::json!(TOOL_LIST_TTL_MS));
         assert_eq!(wire["cacheScope"], serde_json::json!("public"));
-        assert_eq!(wire["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(wire["tools"].as_array().unwrap().len(), 24);
     }
 
     /// OpenCode logged "unknown format uint ignored" for every count on each
@@ -4357,6 +4268,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_call_that_can_do_nothing_but_wait_goes_unadmitted() {
+        let waits = |value: serde_json::Value| only_waits(value.as_object().unwrap());
+        assert!(waits(serde_json::json!({ "project": "board", "after": "abc" })));
+        assert!(!waits(serde_json::json!({ "after": null, "script": "return box(1, 1, 1);" })));
+        assert!(!waits(serde_json::json!({ "after": "abc", "script": "return box(1, 1, 1);" })));
+        assert!(!waits(serde_json::json!({ "after": null, "project": "board" })));
+        assert!(!waits(serde_json::json!({ "after": "abc", "project": "board", "script": "return box(1, 1, 1);" })));
+    }
+
     /// A client shows the viewer beside `open_project`, the call that shows a
     /// finished part — not beside every draft `evaluate_part` builds — and
     /// hides the tool that feeds it from the model. The page asks for the
@@ -4382,19 +4303,19 @@ mod tests {
         let small = serde_json::json!({
             "format": VIEWER_FORMAT,
             "header": "h",
-            "draco": "a".repeat(1024),
+            "mesh": "a".repeat(1024),
             "script_sha256": "0123456789ab",
         });
         assert!(inline_viewer_fits(&reply, &small));
 
-        // Exact boundary: calculate overhead with an empty `draco` string.
-        let base_viewer = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "" });
+        // Exact boundary: calculate overhead with an empty `mesh` string.
+        let base_viewer = serde_json::json!({ "format": VIEWER_FORMAT, "mesh": "" });
         let reply_bytes = json_byte_len(&reply);
         let escaped_bytes = json_byte_len(&serde_json::Value::String(serde_json::to_string(&reply).unwrap()));
         let base_bytes = json_byte_len(&base_viewer);
         let exact_pad = VIEWER_INLINE_MAX_BYTES - reply_bytes - escaped_bytes - base_bytes - 256;
-        let at_limit = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "a".repeat(exact_pad) });
-        let over_limit = serde_json::json!({ "format": VIEWER_FORMAT, "draco": "a".repeat(exact_pad + 1) });
+        let at_limit = serde_json::json!({ "format": VIEWER_FORMAT, "mesh": "a".repeat(exact_pad) });
+        let over_limit = serde_json::json!({ "format": VIEWER_FORMAT, "mesh": "a".repeat(exact_pad + 1) });
         assert!(inline_viewer_fits(&reply, &at_limit));
         assert!(!inline_viewer_fits(&reply, &over_limit));
 
@@ -4442,35 +4363,6 @@ mod tests {
             let source = source.unwrap_or_else(|| panic!("decoded vertex {at:?} is no input vertex"));
             assert_eq!(face, if source < 3 { 7 } else { 3 });
         }
-    }
-
-    /// The chat viewer draws a part before it is measured and says which
-    /// figures are still the mesh's, but measures first a part whose sliders
-    /// and fail marks read judged checks: the lever's `pushes` check opens at
-    /// drive 1, and its card marks it there.
-    #[test]
-    #[ignore = "needs the kernel worker"]
-    fn the_viewer_draws_first_unless_a_check_moves_a_body() {
-        crate::projects::tests::scoped(|_| {
-            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
-            let header = |script: &str| {
-                let viewed = viewer_mesh(Some(script), None, None, None).expect("the part should build");
-                let packed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, viewed["header"].as_str().unwrap()).unwrap();
-                serde_json::from_slice::<serde_json::Value>(&zstd::decode_all(packed.as_slice()).unwrap()).unwrap()
-            };
-            let drawn = header("return { a: box(10, 10, 10), b: box(10, 10, 10).at(20, 0, 0) };");
-            assert_eq!(drawn["measuring"][0]["field"], "volume_mm3", "{}", drawn["measuring"]);
-            let lever = header(include_str!("../../../eval/scripts/lever-push-opens.js"));
-            assert!(lever.get("measuring").is_none(), "{}", lever["measuring"]);
-            let failing: Vec<&serde_json::Value> = lever["snapshot"]["checks"]["mechanism"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|report| report["verdict"] == "failed")
-                .map(|report| &report["at_drive"])
-                .collect();
-            assert_eq!(failing, [&serde_json::json!(1.0)], "{}", lever["snapshot"]["checks"]);
-        });
     }
 
     #[test]
@@ -4533,17 +4425,27 @@ mod tests {
     #[test]
     fn an_unknown_argument_is_refused_by_name() {
         let refusal = serde_json::from_value::<Args<EvaluateRequest>>(serde_json::json!({
-            "script": "return box(1, 1, 1);", "views": ["iso"],
-            "section": { "axis": "x", "offset": -38 }
+            "script": "return box(1, 1, 1);", "views": [{ "from": "left", "section": { "axis": "x", "offset": -38 } }]
         }))
         .err()
         .expect("offset is not a field")
         .to_string();
         assert!(
-            refusal.starts_with("`section` has no field \"offset\" — write \"at_mm\" instead. at_mm: Where the plane sits on that axis, in mm."),
+            refusal.starts_with("`views[0].section` has no field \"offset\" — write \"at_mm\" instead. at_mm: Where the plane sits on that axis, in mm; omit for the middle."),
             "{refusal}"
         );
-        assert!(refusal.ends_with("`section` is { axis: string, at_mm?: number, keep?: string }."), "{refusal}");
+        assert!(refusal.ends_with("`views[0].section` is { axis: string, at_mm?: number, keep?: string }."), "{refusal}");
+        let refusal = serde_json::from_value::<Args<EvaluateRequest>>(serde_json::json!({
+            "script": "return box(1, 1, 1);", "views": ["iso", { "center": [1, 2, 3] }]
+        }))
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(refusal.starts_with("`views[1]` has no field \"center\" — write \"at\" instead."), "{refusal}");
+        // A cut for the whole call is no longer offered, and still drawn for a caller that learned it.
+        let asked = serde_json::json!({ "script": "return box(1, 1, 1);", "views": ["iso"], "section": { "axis": "x" } });
+        let Args(request) = serde_json::from_value::<Args<EvaluateRequest>>(asked).expect("read");
+        assert!(request.section.is_some());
         let refusal = serde_json::from_value::<Args<ThicknessRequest>>(serde_json::json!({
             "script": "return box(1, 1, 1);", "threshold": 1.2
         }))
@@ -4594,7 +4496,7 @@ mod tests {
             refuses_bogus::<SelectorRequest>(), refuses_bogus::<ExportRequest>(), refuses_bogus::<FitRequest>(),
             refuses_bogus::<StepProbeRequest>(), refuses_bogus::<DocsRequest>(), refuses_bogus::<ProjectRequest>(),
             refuses_bogus::<SetScriptRequest>(), refuses_bogus::<RestoreRequest>(), refuses_bogus::<OpenRequest>(),
-            refuses_bogus::<SaveRequest>(), refuses_bogus::<SectionRequest>(), refuses_bogus::<EditRequest>(),
+            refuses_bogus::<SaveRequest>(), refuses_bogus::<EditRequest>(),
             refuses_bogus::<FeedbackRequest>(), refuses_bogus::<PhotographRequest>(),
         ];
         assert!(refusals.iter().all(|r| *r), "{refusals:?}");
@@ -4604,10 +4506,10 @@ mod tests {
             .iter()
             .filter(|tool| serde_json::to_value(&tool.input_schema).unwrap()["properties"].as_object().is_some_and(|p| !p.is_empty()))
             .count();
-        // Twenty tools take arguments over nineteen request types (read_project
-        // and list_snapshots share one), plus the nested section.
+        // Twenty tools take arguments over nineteen request types: read_project
+        // and list_snapshots share one. A view's own fields are held in close_up.rs.
         assert_eq!(with_arguments, 20, "a tool was added; add its request type to this list");
-        assert_eq!(refusals.len(), 20);
+        assert_eq!(refusals.len(), 19);
     }
 
     /// The tool functions are async; the tests run them to completion here.
@@ -4933,6 +4835,48 @@ mod tests {
         })
     }
 
+    /// A part saved or edited and never opened has its picture, of the part as
+    /// it opens and as it now is; a loose script has no folder to keep one in.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_save_and_an_edit_leave_a_picture_of_the_part_as_it_now_is() {
+        projects::tests::scoped(|root| {
+            session::tests::scoped(|| {
+                let _cache = service::tests::own_build_cache(&[&tenant::current()]);
+                let save = |name: &str, script: &str| {
+                    let request = serde_json::json!({ "name": name, "script": script, "allow_failing": "a picture is drawn all the same" });
+                    run(Parcad::new().save_project(Parameters(serde_json::from_value(request).unwrap()))).expect("saved").0
+                };
+                let edit = |request: serde_json::Value| run(Parcad::new().edit_part(edit_request(request))).expect("edited");
+                let drawn = |name: &str| projects::pictured(name).unwrap().and_then(|drawn| drawn.source);
+                let current = |name: &str| Some(projects::digest(name).unwrap());
+                // Without the entries that say what it was drawn from, equal bytes are equal pixels.
+                let pixels = |name: &str| crate::png_text::with_text(&projects::preview(name).unwrap(), &[]).unwrap();
+
+                assert!(save("block", "return box(10, 20, 30);").built);
+                assert_eq!(drawn("block"), current("block"));
+                let first = pixels("block");
+                edit(serde_json::json!({ "project": "block", "edits": [{ "old": "30", "new": "4" }] }));
+                assert_eq!(drawn("block"), current("block"));
+                assert_ne!(pixels("block"), first);
+
+                // An edit measured in one variant is still drawn as the part opens.
+                let sizes = "const p = partParams({ width: 80 }, { variants: { usual: {}, narrow: { width: 20 } } });\nreturn box(p.width, 40, 10);";
+                save("sizes", sizes);
+                edit(serde_json::json!({ "project": "sizes", "variant": "narrow", "edits": [{ "old": "40, 10", "new": "40, 12" }] }));
+                save("usual", "return box(80, 40, 12);");
+                assert_eq!(drawn("sizes"), current("sizes"));
+                assert_eq!(pixels("sizes"), pixels("usual"));
+
+                assert!(!save("broken", "return box(").built);
+                assert_eq!(drawn("broken"), None);
+                std::fs::write(root.join("loose.js"), "return box(1, 1, 1);").unwrap();
+                assert!(save("loose", "return box(2, 2, 2);").built);
+                assert!(projects::preview("loose").is_err());
+            })
+        })
+    }
+
     /// The same graph under two accounts is two builds: `reused_build` never
     /// reports another account's.
     #[test]
@@ -5126,7 +5070,8 @@ mod tests {
                 assert_eq!(kept.len(), 1);
                 assert_eq!(std::fs::read_to_string(&kept[0].path).unwrap(), "return box(10, 20, 30);");
                 assert_eq!(measured["snapshot"], kept[0].path);
-                assert!(projects::preview_path("block").is_none(), "a window draws the thumbnail, not the tool");
+                let drawn = projects::pictured("block").unwrap().expect("a picture, though no window is open");
+                assert_eq!(drawn.source, projects::digest("block").ok(), "of the text as it now is");
             })
         })
     }
@@ -5286,6 +5231,25 @@ mod tests {
         assert!(rows[0].get("named_bodies").is_none(), "a row is short");
     }
 
+    /// A close-up of a feature one variant lacks is refused in that row, and in the whole reply only where none has it.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_variant_without_the_feature_is_the_only_one_not_drawn() {
+        let script = "const { lug } = partParams({ lug: 1 }, { variants: { full: {}, plain: { lug: 0 } } });\n\
+                      const plate = box(40, 40, 6);\nreturn lug ? plate.union(box(8, 8, 8).at(0, 0, 6).tag(\"lug\")) : plate;";
+        let evaluate = |tag: &str| {
+            let request = serde_json::json!({ "script": script, "variant": "all", "views": [{ "tag": tag }], "image_size": 128 });
+            run(Parcad::new().evaluate_part(Parameters(serde_json::from_value(request).unwrap())))
+        };
+        let reply = evaluate("lug").expect("one of them has it");
+        assert_eq!(reply.content.len(), 2, "the rows, and one picture");
+        let rows = &reply.structured_content.unwrap()["variants"]["rows"];
+        assert_eq!(rows[0]["views"][0]["close_up"]["of"], "lug");
+        assert!(rows[1]["not_drawn"].as_str().unwrap().contains("no close-up of tag \"lug\""), "{rows}");
+        assert!(rows[1].get("views").is_none());
+        assert!(evaluate("slot").err().expect("none has it").message.contains("no close-up of tag \"slot\""));
+    }
+
     /// An edit to the screen is an ordinary revision: every window is told,
     /// the text before it is kept, and the file is not touched.
     #[test]
@@ -5328,56 +5292,6 @@ mod tests {
                 assert_eq!(measured["on_screen"]["revision"], session::get().revision);
             })
         })
-    }
-
-    /// Every evaluate_part reply fits its budget, whatever the part: each
-    /// seeded example, each corpus part in named bodies — the pantry rack's
-    /// 31 bodies sent 88,214 characters before the budget — and 60 bodies
-    /// generated here, 1,770 pairs, which sent 285,175.
-    #[test]
-    #[ignore = "needs the kernel worker"]
-    fn every_reply_fits_its_budget_whatever_the_part() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-        let mut parts: Vec<(String, String)> = Vec::new();
-        for dir in ["examples", "examples/field-instrument", "examples/fusion360", "eval/scripts"] {
-            for entry in std::fs::read_dir(root.join(dir)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_none_or(|e| e != "js") {
-                    continue;
-                }
-                let script = std::fs::read_to_string(&path).unwrap();
-                if dir != "eval/scripts" || script.contains("return {") || script.contains(".reference()") {
-                    parts.push((path.display().to_string(), script));
-                }
-            }
-        }
-        let generated = "const bodies = {};\n\
-            for (let i = 0; i < 60; i++) {\n\
-              const cube = box(10, 10, 10).fillet(1, \">Z\").tag(`cube${i}`).at((i % 10) * 12, Math.floor(i / 10) * 12, 5);\n\
-              bodies[`cube${i}`] = i % 3 === 2 ? cube.reference() : cube;\n\
-            }\n\
-            return bodies;";
-        parts.push(("60 generated bodies".to_string(), generated.to_string()));
-        let mut built = Vec::new();
-        for (name, script) in &parts {
-            let request: Args<EvaluateRequest> = serde_json::from_value(serde_json::json!({ "script": script, "timeout_s": 120 })).unwrap();
-            // A refusal case, or a part that imports another, is not a reply.
-            let Ok(reply) = run(Parcad::new().evaluate_part(Parameters(request))) else { continue };
-            let text = &reply.content[0].as_text().expect("the measurements as text").text;
-            let chars = text.chars().count();
-            assert!(chars <= reply_budget::REPLY_BUDGET_CHARS, "{name} replied with {chars} characters");
-            built.push((name.as_str(), reply.structured_content.unwrap()));
-        }
-        assert!(built.len() > 40, "only {} parts built: is the worker the one these sources expect?", built.len());
-        for many in ["pantry-rack.js", "60 generated bodies"] {
-            let (_, reply) = built.iter().find(|(name, _)| name.ends_with(many)).unwrap_or_else(|| panic!("{many} did not build"));
-            let unlisted = &reply["between_bodies_unlisted"];
-            assert!(unlisted["unlisted"].as_u64().unwrap() > 400, "{many}: {unlisted}");
-            assert!(unlisted["ask"].as_str().unwrap().starts_with("evaluate_part with bodies: ["), "{many}: {unlisted}");
-        }
-        let (_, rack) = built.iter().find(|(name, _)| name.ends_with("pantry-rack.js")).unwrap();
-        let first = &rack["between_bodies"][0];
-        assert_eq!((first["a"].as_str(), first["b"].as_str(), first["verdict"].as_str()), (Some("shelf4"), Some("jar3e"), Some("interfering")), "the one jar drawn into a shelf leads the pairs");
     }
 
     /// `bodies` lists the bodies named and the pairs with them; a name the

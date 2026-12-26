@@ -1,0 +1,36 @@
+# The site's old address. It lived on GitHub Pages at <owner>.github.io/parcad/
+# until 2026-11; this keeps a page there that sends every old path to the same
+# one on parcad.dev. Run by hand, on main alone, when site/moved.html changes:
+# the environment refuses a tag.
+name: pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  moved:
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The landing page, the app and every other old path on Pages, 404.html included.
+      - name: Lay out the forwarding page
+        run: |
+          mkdir -p _moved/app
+          for page in index.html app/index.html 404.html; do cp site/moved.html "_moved/$page"; done
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _moved
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

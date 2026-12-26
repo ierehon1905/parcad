@@ -70,12 +70,16 @@ interface Pending {
   tries: number;
   email: string;
   back: string;
+  /** The site the sign-in was for, or "" where it has none to open. */
+  site: string;
+  /** The code has signed someone in; kept so that a second press is told so. */
+  used?: true;
 }
 
 /** Send a six-digit code for the sign-in waiting under `state`; `back` is its sign-in page. */
-export async function sendCode(env: Env, email: string, state: string, back: string): Promise<void> {
+export async function sendCode(env: Env, email: string, state: string, back: string, site: string): Promise<void> {
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
-  const pending: Pending = { hash: await sha256(code), tries: 0, email, back };
+  const pending: Pending = { hash: await sha256(code), tries: 0, email, back, site };
   await env.ACCOUNTS.put(`code:${state}`, JSON.stringify(pending), { expirationTtl: CODE_TTL_S });
   await env.ACCOUNTS.put(`sent-minute:${email}`, "1", { expirationTtl: 60 });
   const sent = Number((await env.ACCOUNTS.get(`sent-hour:${email}`)) ?? "0");
@@ -102,13 +106,15 @@ export async function pendingCode(env: Env, state: string): Promise<{ email: str
   return stored && { email: stored.email, back: stored.back };
 }
 
-/** Whether `code` is the one sent for `state`: `ok` uses it up, five wrong tries end it. */
-export async function checkCode(env: Env, state: string, code: string): Promise<"ok" | "wrong" | "gone"> {
+/** Whether `code` is the one sent for `state`: `ok` uses it up, five wrong tries end it, and `used` had signed them in before. */
+export async function checkCode(env: Env, state: string, code: string): Promise<"ok" | "wrong" | "gone" | { used: true; site: string }> {
   const key = `code:${state}`;
   const stored = await env.ACCOUNTS.get<Pending>(key, "json");
   if (!stored) return "gone";
-  if (stored.hash === (await sha256(code.trim()))) {
-    await env.ACCOUNTS.delete(key);
+  const right = stored.hash === (await sha256(code.trim()));
+  if (stored.used) return right ? { used: true, site: stored.site } : "gone";
+  if (right) {
+    await env.ACCOUNTS.put(key, JSON.stringify({ ...stored, used: true }), { expirationTtl: CODE_TTL_S });
     return "ok";
   }
   if (stored.tries + 1 >= CODE_TRIES) {

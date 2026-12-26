@@ -8,9 +8,11 @@ Hard invariants (always exit 1 on failure):
     packaging/mcpb/server.json.in carry valid JSON objects.
   - Every packaging/*-plugin directory is explicitly classified.
   - Manifests tied to the workspace release match [workspace.package].version
-    in Cargo.toml, and crates/parcad-cli/Cargo.toml keeps version.workspace = true.
+    in Cargo.toml, and no crate of ours takes that version for itself.
     (packaging/chatgpt-plugin/plugin.json is intentionally decoupled: OpenAI's
     portal requires a new version per listing change.)
+  - packaging/notes/<version>.md holds the release notes of the workspace's
+    version: release.yml publishes them as they are once the tag is pushed.
   - Manifest-referenced local paths (icons, logos, skills, mcpServers) exist.
   - Every plugin icon matches app/public/icon-512.png byte-for-byte, and plugins
     mirrored without symlink dereferencing keep a regular file (not a symlink).
@@ -42,6 +44,7 @@ WORKSPACE_VERSION_MANIFESTS = [
     "plugin/.codex-plugin/plugin.json",
     "claude-plugin/.claude-plugin/plugin.json",
     "antigravity-plugin/plugin.json",
+    "cursor-plugin/.cursor-plugin/plugin.json",
     "mcpb/manifest.json",
 ]
 
@@ -54,6 +57,8 @@ COMPANION_JSON_FILES = [
     "packaging/plugin/codex.mcp.json",
     "packaging/chatgpt-plugin/mcp.json",
     "packaging/antigravity-plugin/mcp_config.json",
+    "packaging/cursor-plugin/mcp.json",
+    ".cursor-plugin/marketplace.json",
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
 ]
@@ -65,11 +70,13 @@ TEMPLATE_JSON_FILES = [
 ICON_SOURCE = REPO / "app/public/icon-512.png"
 # (relative path under packaging/, must_be_regular_file)
 # tools/publish-claude-plugin.sh uses `rsync -a` without -L, so claude-plugin
-# cannot store a symlink.
+# cannot store a symlink; Cursor reads its logo off raw.githubusercontent.com,
+# which serves a symlink as text.
 PLUGIN_ICONS = [
     ("antigravity-plugin/assets/icon.png", False),
     ("chatgpt-plugin/assets/icon.png", False),
     ("claude-plugin/.claude-plugin/icon.png", True),
+    ("cursor-plugin/assets/icon.png", True),
 ]
 
 LOCAL_PLUGIN = "plugin"
@@ -77,6 +84,7 @@ HOSTED_PLUGINS = [
     "claude-plugin",
     "chatgpt-plugin",
     "antigravity-plugin",
+    "cursor-plugin",
 ]
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -158,37 +166,26 @@ def workspace_version(errors: list[str]) -> str | None:
     return None
 
 
-def check_cli_uses_workspace_version(errors: list[str]) -> None:
-    cli_toml = REPO / "crates/parcad-cli/Cargo.toml"
-    if not cli_toml.is_file():
-        errors.append("missing crates/parcad-cli/Cargo.toml")
-        return
-    try:
-        import tomllib  # Python 3.11+
+def check_crates_keep_one_version(errors: list[str]) -> None:
+    for manifest in [*sorted((REPO / "crates").glob("*/Cargo.toml")), REPO / "app/src-tauri/Cargo.toml"]:
+        where = manifest.relative_to(REPO)
+        text = read_utf8(manifest, errors, str(where))
+        if text is not None and not re.search(r'^version = "0\.0\.0"$', text, re.M):
+            errors.append(
+                f'{where} should have version = "0.0.0": with the release\'s version every bump compiles it '
+                "from nothing. The release is parcad_core::envelope::HOST_VERSION"
+            )
 
-        data = tomllib.loads(cli_toml.read_text(encoding="utf-8"))
-        version = data.get("package", {}).get("version")
-        if not (isinstance(version, dict) and version.get("workspace") is True):
-            errors.append("crates/parcad-cli/Cargo.toml should use version.workspace = true")
-        return
-    except ImportError:
-        pass
-    except (OSError, ValueError) as exc:
-        errors.append(f"could not parse crates/parcad-cli/Cargo.toml: {exc}")
-        return
 
-    text = read_utf8(cli_toml, errors, "crates/parcad-cli/Cargo.toml")
-    if text is None:
+def check_release_notes(version: str | None, errors: list[str]) -> None:
+    if version is None:
         return
-    in_pkg = False
-    for line in text.splitlines():
-        code = line.split("#", 1)[0].strip()
-        if code.startswith("[") and code.endswith("]"):
-            in_pkg = code[1:-1].strip() == "package"
-            continue
-        if in_pkg and re.match(r"^version\.workspace\s*=\s*true$", code):
-            return
-    errors.append("crates/parcad-cli/Cargo.toml should use version.workspace = true")
+    notes = PACKAGING / "notes" / f"{version}.md"
+    if not notes.is_file() or not notes.read_text(encoding="utf-8").strip():
+        errors.append(
+            f"{notes.relative_to(REPO)} is missing or empty: write what is new in {version}; "
+            "pushing the tag publishes it word for word"
+        )
 
 
 def sha256(path: pathlib.Path) -> str:
@@ -264,6 +261,9 @@ def check_manifests(expected: str | None, errors: list[str]) -> None:
     # Verify local path references inside plugin manifests.
     if (d := loaded.get("antigravity-plugin/plugin.json")):
         check_ref_exists(PACKAGING / "antigravity-plugin", d.get("logo"), "antigravity-plugin/plugin.json logo", errors)
+    if (d := loaded.get("cursor-plugin/.cursor-plugin/plugin.json")):
+        for field in ("logo", "skills", "mcpServers"):
+            check_ref_exists(PACKAGING / "cursor-plugin", d.get(field), f"cursor-plugin/.cursor-plugin/plugin.json {field}", errors)
     if (d := loaded.get("claude-plugin/.claude-plugin/plugin.json")):
         check_ref_exists(PACKAGING / "claude-plugin", d.get("icon"), "claude-plugin/.claude-plugin/plugin.json icon", errors)
     if (d := loaded.get("chatgpt-plugin/plugin.json")):
@@ -398,7 +398,8 @@ def main() -> int:
     warnings: list[str] = []
 
     expected = workspace_version(errors)
-    check_cli_uses_workspace_version(errors)
+    check_crates_keep_one_version(errors)
+    check_release_notes(expected, errors)
     check_plugin_dirs_classified(errors)
     check_manifests(expected, errors)
     check_icons(errors)

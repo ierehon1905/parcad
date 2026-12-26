@@ -93,8 +93,9 @@ async function tangentEdgeWeight() {
     }
     const asCreases = frame();
     tangent.forEach((line, i) => (line.material.opacity = dressed[i]));
-    const tangentEdges = viewport.edgeLines.filter((line) => line.userData.edge.tangent).length;
-    return { edges: viewport.edgeLines.length, tangent: tangentEdges, dressed: change(without, asDressed), asCreases: change(without, asCreases) };
+    const allEdges = viewport.bodies.flatMap((body) => body.edges);
+    const tangentEdges = allEdges.filter((picked) => picked.edge.tangent).length;
+    return { edges: allEdges.length, tangent: tangentEdges, dressed: change(without, asDressed), asCreases: change(without, asCreases) };
   });
 }
 

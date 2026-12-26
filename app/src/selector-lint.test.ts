@@ -5,13 +5,12 @@
  */
 
 import { expect, test } from "bun:test";
-import { javascript } from "@codemirror/lang-javascript";
-import { EditorState } from "@codemirror/state";
 
+import { parsedState } from "./parsed-state";
 import { selectorDiagnostics } from "./selector-lint";
 
 function diagnose(doc: string) {
-  return selectorDiagnostics(EditorState.create({ doc, extensions: [javascript()] }));
+  return selectorDiagnostics(parsedState(doc));
 }
 
 /** Render the underlined range the way the cases below write it. */

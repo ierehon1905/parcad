@@ -3054,7 +3054,7 @@ inline bool Shape_is_analytic(const TopoDS_Shape &shape) {
 // the traversal the mesher numbers faces by: every solid of a compound, and a
 // shell's or a loose face's too, so position in the list is the face number a
 // triangle carries. Why this exists rather than a flag on the full writer, with
-// the measurements: docs/GOTCHAS.md, "Two writers for measured geometry".
+// the measurements: PARCAD-CHANGES.md of this crate.
 inline rust::String Shape_faces_json(const TopoDS_Shape &shape) {
   using namespace parcad_geometry_json;
   IndexedMapOfShape faces;

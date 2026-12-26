@@ -39,7 +39,7 @@ names the sitemap; parcad.dev's root is this page, so crawlers find both.
 
 ## Deploying
 
-`.github/workflows/web.yml` publishes this page at <https://parcad.dev/> and
+`.github/workflows/web.yml`, called by a release or dispatched by hand, publishes this page at <https://parcad.dev/> and
 ParCAD web at <https://parcad.dev/app/>, together, as one Cloudflare Worker of
 static files: `layout.sh` lays them out in `dist/`, and `wrangler.toml` deploys
 that and routes `parcad.dev/*` to it. To check a layout by hand:
@@ -70,6 +70,7 @@ number is one it measured.
 |---|---|
 | `public/renders/<example>.webp`, the gallery | `pictures/shoot.ts`: the meshes `export_part` wrote, one STL per body, drawn in headless Chrome. `pictures/parts.ts` holds the colours and where each body sits; the jar's cap is raised 26 mm to show the thread |
 | `renders/hole-coupon.webp` | the same, from `eval/scripts/hole-coupon.js` |
+| `public/media/vase-loop.mp4` | cut from the film, rendered in Blender from the meshes ParCAD built. `evaluate_part` on the first vase: 8661.638 mm² facing down under 45° from the bed; on the redrawn one: 0, `passed`. The red is drawn in Blender by the same 45° rule |
 | `public/media/chatgpt-knob.mp4` | one live take of ParCAD in ChatGPT, its waits cut |
 | `media/split-for-print.mp4` | drawn from the meshes of the stem before and after the split; every bubble is quoted from one session |
 | `media/latch.mp4` | a recorded Claude session, its waits cut |

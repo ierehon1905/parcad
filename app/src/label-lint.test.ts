@@ -4,13 +4,12 @@
  */
 
 import { expect, test } from "bun:test";
-import { javascript } from "@codemirror/lang-javascript";
-import { EditorState } from "@codemirror/state";
 
+import { parsedState } from "./parsed-state";
 import { labelDiagnostics } from "./label-lint";
 
 function diagnose(doc: string) {
-  return labelDiagnostics(EditorState.create({ doc, extensions: [javascript()] }));
+  return labelDiagnostics(parsedState(doc));
 }
 
 test("underlines the word written as a label, with the build's own refusal", () => {

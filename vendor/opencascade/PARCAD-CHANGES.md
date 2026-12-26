@@ -455,7 +455,12 @@ made of arcs and splines.
   with parameters in millimetres it fitted nothing but the first sliver of
   the range and fell back to interpolation while reporting done, and driven
   correctly it still reports done on the interpolation fallback.
-- `Wire::inset(distance, tolerance)` — a closed planar outline stepped inward
+- `Face::hole_wires()` — the wire round each hole of a face, over
+  `TopExp_Explorer`, every wire but `BRepTools::OuterWire`'s: a piece let into
+  a pocket steps its holes outward as it steps its outline in.
+- `Wire::inset(distance, tolerance)` — a closed planar outline stepped inward,
+  or outward by a distance below zero, where the corners that turn the other
+  way are the ones the rule below allows for,
   with `BRepOffsetAPI_MakeOffset` on the face the wire bounds,
   `GeomAbs_Intersection` joins so a polygon keeps its edge count,
   `Perform(-distance)`. Measured, not trusted: an `InsetOutcome` is `Built`
@@ -488,7 +493,8 @@ made of arcs and splines.
   B-spline wall"). Three things the builder needed doing for it (a fourth,
   a curve meeting an edge at a re-entrant corner, is OCCT's own and patched:
   `vendor/occt-sys/patches/0008-…`): it returns nothing, at any distance, for an outline that is one
-  closed edge, so such an outline is split at its middle parameter before
+  closed edge, so such an outline (but a circle, whose inset is
+  written down as the circle of the other radius) is split at its middle parameter before
   the offset and the result joined back into one edge with
   `GeomConvert_CompCurveToBSplineCurve` (exact for the B-spline and rational
   arc pieces the offset makes), its last pole set onto its first so the edge
@@ -512,7 +518,7 @@ made of arcs and splines.
 - Correction to `Edge::fit` above: the closed seam is G1, not C1.
   `AppParCurves_TangencyPoint` imposes the tangent's direction and the least
   squares solves each end's magnitude freely, so the two ends meet at
-  different speeds, and a magnitude near zero cusps (docs/GOTCHAS.md,
+  different speeds, and a magnitude near zero cusps (docs/DEV_GOTCHAS.md,
   "`Edge::fit`'s closed seam is only G1, and can loop").
 - `skin::Skinner` (`include/skin.hxx`, its own bridge) — a solid sewn from
   B-spline surfaces the caller computed: `set_surface` builds a non-rational,
@@ -546,7 +552,7 @@ made of arcs and splines.
   (`BRepMesh_IncrementalMesh_ctor_full`, the sys crate's full constructor, with
   `isInParallel` set); the defaults for the other arguments are unchanged.
   Faces are meshed independently after their edges, so the triangulation is
-  the serial one (docs/GOTCHAS.md, "One large B-spline face meshes far slower").
+  the serial one (docs/DEV_GOTCHAS.md, "One large B-spline face meshes far slower").
 - `Shape::face_grid(per_side)` — points on every face, over the sys crate's
   `Shape_face_grid`: what a surface-to-surface distance is sampled at.
 - `NearestBoundary::evaluate`, `edge_wedges`, `close_pairs` and
@@ -738,7 +744,7 @@ edge must come from `face.edges()`, since the polygon is looked up by the
 edge's location relative to the face's. `None` when the face is not meshed or
 its mesh holds no polygon for the edge. For a seam it is whichever of the two
 polygons the edge's orientation returns; both run through the same points.
-ParCAD draws its edge lines through these nodes: see docs/GOTCHAS.md, "An edge
+ParCAD draws its edge lines through these nodes: see docs/DEV_GOTCHAS.md, "An edge
 drawn from its own samples dashes on a curved face".
 
 ## `Shape::shell_points`
@@ -823,6 +829,8 @@ place, as a fillet was measured to under "Self-intersection, orientation, and
 a treatment that leaves its input alone" above; so two threads measuring
 against one body each work on a copy of their own, and what one boolean writes
 is never what another thread reads.
+`Shape::held_at` lists where each piece of a shape's topology is held, wherever
+it is placed: bodies with none in common are meshed each on its own thread.
 
 ## `Face::normals`, `FaceNormals`
 
@@ -835,6 +843,17 @@ normal from one `BRepGProp_Face`: the same projection and the same normal,
 to the bit, for every point (the grid is built once and nothing else a point
 computes is left for the next). Used for an edge's two faces wherever parcad
 lists a shape's edges with their faces.
+
+## `Edge::written_out`
+
+`parcad_edge_written_out` returns an edge between the same vertices with a
+`Geom_OffsetCurve` written as the B-spline it is within a tolerance
+(`GeomConvert_ApproxCurve`, held to its `MaxError`); any other curve is kept.
+C2, so two pieces of one curve still meet with one curvature: at C1 the wall they
+make showed an edge at four of the joins.
+An edge out of `Wire::inset` needs it before it is wired to edges made afresh:
+on a plane other than the offset builder's own, ProjLib puts an offset curve
+0.0068 mm off, and its neighbours cross.
 
 ## `Edge::curve_info`, `Face::surface_info`, `Shape::edge_face_map` (`inspect.rs` / `inspect.hxx`)
 

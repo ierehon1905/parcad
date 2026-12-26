@@ -23,8 +23,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
+import type { Dress, PackedPhoto } from "./photo-tracer";
 import type { Said } from "./assistant-log";
 import type { FontTable } from "./dsl";
+import { asArrays, evaluatedFrom, evaluatedIn, unpackEach } from "./meshed";
+import type { Eye } from "./viewport-helpers";
+import type { ProjectList } from "./project-list";
 import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
 
 /**
@@ -74,9 +78,9 @@ const NOT_ANSWERING =
   "It hosts this page and its geometry kernel; start it with:\n" +
   "  cd app && bun run tauri dev";
 
-const sending = (method: string, body: unknown): RequestInit => ({
+const sending = (method: string, body: unknown, accept?: string): RequestInit => ({
   method,
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...(accept && { accept }) },
   body: JSON.stringify(body),
 });
 
@@ -138,58 +142,6 @@ function save(blob: Blob, filename: string) {
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
-}
-
-/** One part, as much as the host can say without evaluating it. */
-export interface ProjectPart {
-  kind: "part";
-  /** The leaf, for a label. */
-  name: string;
-  /** Slash-separated from the project root. This is the id everything takes. */
-  path: string;
-  /** The manifest's title, or the file stem made readable. Never empty. */
-  title: string;
-  /** False for a loose `.js`, which cannot carry a title or a thumbnail. */
-  bundle: boolean;
-  /** The script's digest: what a thumbnail must have been drawn from to be current. */
-  source: string;
-  /** The `preview.png` there is to ask for, and what it was drawn from; null when there is none. */
-  thumbnail: Drawn | null;
-  tags: string[];
-  /** Bodies the window hides when it opens the part, kept in its folder; absent when none are. */
-  hidden?: string[];
-  /** Seconds since the epoch, from the file itself. */
-  modified: number | null;
-  /** One of the parts a hosted server gives every account: saving it makes a copy of the account's own. */
-  shipped?: boolean;
-  /** In an account on a hosted server, the day (`YYYY-MM-DD`) this part is deleted unless it is opened, built or saved first. */
-  expires?: string;
-}
-
-/** Both null for a picture from before thumbnails carried them. */
-export interface Drawn {
-  source: string | null;
-  look: number | null;
-}
-
-export interface ProjectFolder {
-  kind: "folder";
-  name: string;
-  path: string;
-  children: ProjectEntry[];
-}
-
-export type ProjectEntry = ProjectFolder | ProjectPart;
-
-export interface ProjectList {
-  /** Every part, flattened — the same paths MCP lists. */
-  projects: string[];
-  /** The same parts with their folders, which is what the picker draws. */
-  tree: ProjectEntry[];
-  /** The folder on disk, so the UI can tell the user where their parts are. */
-  directory: string;
-  /** The part to open on a first visit, when this transport has an opinion. */
-  preferred?: string;
 }
 
 export async function listProjects(): Promise<ProjectList> {
@@ -361,20 +313,20 @@ export function editor(): Promise<Editor | null> {
  * Write a thumbnail of the script whose digest is `source`, without touching
  * the script. Refused when `part.js` has changed since.
  */
-export async function saveProjectPreview(name: string, preview: string, source: string, look: number): Promise<void> {
+export async function saveProjectPreview(name: string, preview: string, source: string, look: number, framed: number[]): Promise<void> {
   if (inTauri) {
-    await invoke("save_project_preview", { name, preview, source, look });
+    await invoke("save_project_preview", { name, preview, source, look, framed });
     return;
   }
-  await put(`preview/${route(name)}`, { preview, source, look });
+  await put(`preview/${route(name)}`, { preview, source, look, framed });
 }
 
 /** A saved part built by the host, its script run in the host's sandbox rather than this page. */
 export async function buildProject<T>(name: string): Promise<T> {
   if (inTab) return (await (await page()).host.buildProject(name)) as T;
-  if (inTauri) return invoke<T>("build_project", { name });
-  const response = await request(`built/${route(name)}`, { method: "GET" }, "could not build");
-  return (await response.json()) as T;
+  if (inTauri) return evaluatedIn<T>(await invoke<ArrayBuffer>("build_project", { name }));
+  const response = await request(`built/${route(name)}`, { method: "GET", headers: { accept: asArrays } }, "could not build");
+  return evaluatedFrom<T>(response);
 }
 
 /**
@@ -547,7 +499,7 @@ export const accountDoor: AccountDoor | null = accountServer
  * storage or in an account on a server, where there is no path to give an
  * editor — so `openProjectSource`
  * is not a thing that fails there, it is a thing that does not exist, and the
- * button for it is not drawn. See CLAUDE.md, "A control that cannot do
+ * button for it is not drawn. See app/CLAUDE.md, "A control that cannot do
  * anything is deleted, not dimmed".
  */
 export const partsAreFiles = !inPage;
@@ -814,7 +766,10 @@ export function watchFirstRebuild(listener: (evaluated: unknown) => void): () =>
  * The part, as soon as it is meshed: what the snapshot does not say yet is
  * named in `measuring`, for {@link measure} to fill in while it is on screen.
  */
-export async function evaluate<T>(graph: unknown, showing?: { part?: string; source: string }): Promise<T> {
+export async function evaluate<T>(
+  graph: unknown,
+  showing?: { part?: string; source: string; first?: boolean; arriving?: string },
+): Promise<T> {
   if (inTab) {
     const host = await page();
     const shipped = showing && (await host.prebuilt.take(showing.part, showing.source));
@@ -829,9 +784,25 @@ export async function evaluate<T>(graph: unknown, showing?: { part?: string; sou
     if (already) return (await already) as T;
     return (await host.host.evaluate(graph, true)) as T;
   }
-  return inTauri
-    ? invoke<T>("evaluate", { graph, measureLater: true })
-    : post<T>("evaluate", { graph, measure_later: true });
+  if (inTauri) {
+    return evaluatedIn<T>(await invoke<ArrayBuffer>("evaluate", { graph, measureLater: true, firstDraw: showing?.first, arriving: showing?.arriving }));
+  }
+  const body = sending("POST", { graph, measure_later: true, first_draw: showing?.first, arriving: showing?.arriving }, asArrays);
+  const response = await request("evaluate", body, "the host refused the request");
+  return evaluatedFrom<T>(response);
+}
+
+/**
+ * The bodies drawn so far of an evaluation still under way, past the first
+ * `seen`: `name` is what it was sent as `arriving`. Waits a second for one, and
+ * answers with none where the kernel is in this page and nothing runs beside it.
+ */
+export async function arriving<T>(name: string, seen: number): Promise<T[]> {
+  if (inTab) return [];
+  const drawn = inTauri
+    ? await invoke<ArrayBuffer>("arriving", { name, seen })
+    : await (await request(`arriving/${name}/${seen}`, { method: "GET" }, "no bodies")).arrayBuffer();
+  return unpackEach(drawn) as T[];
 }
 
 /** The next of what an evaluation left in `measuring`, and the snapshot as far as it goes. */
@@ -877,21 +848,104 @@ export async function inspectEdgeTarget<T>(graph: unknown, node: number): Promis
  * from the project folder. It has to: this window knows which part is open and
  * not where that folder lives.
  */
-/**
- * Whether this host takes photos. Only a host with the renderer beside it
- * does — the hosted server — so a tab and the desktop window say no, and a
- * local host answers `available: false`.
- */
-export async function photosOffered(): Promise<boolean> {
-  if (inTauri || inTab) return false;
+/** What a host offers of photos: `offered` in crates/parcad-host/src/photo.rs. */
+export interface PhotoOffer {
+  available: boolean;
+  /** The photo follows the window's camera; only a host on the person's own machine. */
+  live: boolean;
+  /** The host sends the scene, and this page traces it: absent from one before it could. */
+  in_page?: boolean;
+  scenes: string[];
+  materials: string[];
+  /** The materials that show the lines a printer leaves. */
+  printed_in_lines: string[];
+  processors: Processor[];
+  trace_on: Processor;
+}
+
+export type Processor = "gpu" | "cpu";
+
+export async function photosOffered(): Promise<PhotoOffer | undefined> {
   try {
-    return (await get<{ available?: unknown }>("photo")).available === true;
+    const offer = inTauri ? await invoke<PhotoOffer>("photo_offered") : await get<PhotoOffer>("photo");
+    return offer.available === true || (offer.in_page && !inTauri) ? offer : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-/** A studio photo of the part on screen, from where the camera looks, as a download. */
+/** The part on its stage, for this page to trace: `photo_scene.rs`. */
+export const photoScene = (graph: unknown, dress: Dress): Promise<PackedPhoto> => post<PackedPhoto>("photo/scene", { graph, ...dress });
+
+export const tracePhotosOn = (on: Processor): Promise<PhotoOffer> =>
+  inTauri ? invoke<PhotoOffer>("trace_photos_on", { on }) : put<PhotoOffer>("photo/trace-on", { trace_on: on });
+
+export interface PhotoStage {
+  /** This window's own renderer, whatever another one is looking at. */
+  window: string;
+  trace_on: Processor;
+  scene: string;
+  /** Every body in this, over what the script gives each. */
+  material?: string;
+  /** Bodies left out. */
+  without: string[];
+  /** The lines a printer leaves, on the bodies it makes. */
+  layer_lines: boolean;
+}
+
+export interface Staged {
+  stage: number;
+  on: Processor;
+  card: string;
+  fell_back?: string;
+}
+
+/** Puts the part in front of the live photo's camera. */
+export const stagePhoto = (graph: unknown, how: PhotoStage): Promise<Staged> =>
+  inTauri ? invoke<Staged>("stage_photo", { asked: { graph, ...how } }) : post<Staged>("photo/live", { graph, ...how });
+
+export interface PhotoLook {
+  window: string;
+  stage: number;
+  eye: Eye;
+  width: number;
+  height: number;
+  moving: boolean;
+}
+
+export interface PhotoFrame {
+  samples: number;
+  settled: boolean;
+  /** Absent where the last one still stands. */
+  image?: ImageData;
+}
+
+const LOOK_HEADER_WORDS = 4;
+
+export async function lookAtPhoto(look: PhotoLook): Promise<PhotoFrame> {
+  const bytes = inTauri
+    ? await invoke<ArrayBuffer>("look_at_photo", { at: look })
+    : await (await request("photo/live", sending("PUT", look), "the photo stopped")).arrayBuffer();
+  const [samples, settled, width, height] = new Uint32Array(bytes, 0, LOOK_HEADER_WORDS);
+  const rgba = new Uint8ClampedArray(bytes, LOOK_HEADER_WORDS * 4);
+  return { samples, settled: settled === 1, image: rgba.length > 0 ? new ImageData(rgba, width, height) : undefined };
+}
+
+/** Frees the graphics card; a host that has gone has freed it already. */
+export const letGoOfPhoto = (window: string): void =>
+  void (inTauri ? invoke("let_go_of_photo", { window }) : send("photo/live", sending("DELETE", { window }))).catch(() => undefined);
+
+/** Keeps a finished photo: beside the part on the desktop, a download in a browser. */
+export async function keepPhoto(png: Blob, project: string | undefined, name: string): Promise<string> {
+  if (inTauri && project) {
+    return invoke<string>("keep_photo", new Uint8Array(await png.arrayBuffer()), { headers: { project: encodeURIComponent(project) } });
+  }
+  const filename = `${name}.png`;
+  save(png, filename);
+  return filename;
+}
+
+/** A studio photo of the part on screen, from where the camera looks, as a download: for a host with no live one. */
 export async function photograph(graph: unknown, view: { azimuthDeg: number; elevationDeg: number }, name: string): Promise<string> {
   const filename = `${name}.png`;
   save(await download("photo", { graph, azimuth_deg: view.azimuthDeg, elevation_deg: view.elevationDeg }), filename);

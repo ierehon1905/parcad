@@ -4,54 +4,9 @@
 //! that can be answered as a number is answered as a number.
 
 use crate::graph::{loft_extent, Doc, NodeId, Op, SweepSpine, ThreadEnd, ThreadForm, V3};
+use crate::printers::Bed;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-
-/// An axis-aligned bounding box in document space.
-/// A printer bed the report checks a part against, in mm. The names are the
-/// ones a slicer shows, the sizes the makers publish; the Bambu Lab line,
-/// because that is what the parts here are printed on.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Bed {
-    pub name: &'static str,
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-}
-
-impl Bed {
-    /// The machines this bed is on, as their makers name them, run together.
-    fn machines(&self) -> &'static [&'static str] {
-        match self.name {
-            "Bambu A1 mini" => &["a1mini"],
-            "Bambu H2D" => &["h2d"],
-            _ => &["a1", "p1", "p2", "x1"],
-        }
-    }
-}
-
-/// The bed of the printer `given` names, however it writes it: "Bambu Lab
-/// P1S", "a1 mini with AMS". The longest machine name wins, so an A1 mini is
-/// never read as an A1, nor an A1 as a mini.
-pub fn bed_of(given: &str) -> Option<&'static Bed> {
-    let words: Vec<String> = given.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).map(str::to_string).collect();
-    let machine: String = words.into_iter().filter(|w| !matches!(w.as_str(), "bambu" | "bambulab" | "lab" | "my" | "the")).collect();
-    BEDS.iter()
-        .filter_map(|bed| Some((bed.machines().iter().filter(|m| machine.starts_with(**m)).map(|m| m.len()).max()?, bed)))
-        .max_by_key(|(length, _)| *length)
-        .map(|(_, bed)| bed)
-}
-
-/// The bed a part is stood on when nobody said which: the size most have.
-pub fn usual_bed() -> &'static Bed {
-    &BEDS[1]
-}
-
-pub static BEDS: [Bed; 3] = [
-    Bed { name: "Bambu A1 mini", x: 180.0, y: 180.0, z: 180.0 },
-    Bed { name: "Bambu A1 / P1 / X1 (256 mm)", x: 256.0, y: 256.0, z: 256.0 },
-    Bed { name: "Bambu H2D", x: 350.0, y: 320.0, z: 325.0 },
-];
 
 /// Whether a part of this size prints on a bed as it lies — turned a quarter
 /// turn on the bed if that is what fits, never tipped. A part that is too
@@ -59,7 +14,7 @@ pub static BEDS: [Bed; 3] = [
 /// a split is a millimetre or a hundred away.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BedFit {
-    pub bed: &'static str,
+    pub bed: String,
     pub fits: bool,
     /// How the part lies when it fits: `"as drawn"` or `"turned 90°"`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,16 +25,16 @@ pub struct BedFit {
 }
 
 pub fn fits_beds(size: V3) -> Vec<BedFit> {
-    BEDS.iter().map(|bed| fits_bed(size, bed)).collect()
+    crate::printers::usual_beds().iter().map(|bed| fits_bed(size, bed)).collect()
 }
 
-pub fn fits_bed(size: V3, bed: &'static Bed) -> BedFit {
+pub fn fits_bed(size: V3, bed: &Bed) -> BedFit {
     let tall = size.z <= bed.z + 1e-9;
     let as_drawn = size.x <= bed.x + 1e-9 && size.y <= bed.y + 1e-9;
     let turned = size.x <= bed.y + 1e-9 && size.y <= bed.x + 1e-9;
     if tall && (as_drawn || turned) {
         let lying = if as_drawn { "as drawn" } else { "turned 90°" };
-        return BedFit { bed: bed.name, fits: true, lying: Some(lying), over_by: None };
+        return BedFit { bed: bed.name.clone(), fits: true, lying: Some(lying), over_by: None };
     }
     let (long, wide) = (size.x.max(size.y), size.x.min(size.y));
     let over = if !tall {
@@ -89,7 +44,7 @@ pub fn fits_bed(size: V3, bed: &'static Bed) -> BedFit {
     } else {
         format!("{wide:.1} mm wide against {:.0}", bed.x.min(bed.y))
     };
-    BedFit { bed: bed.name, fits: false, lying: None, over_by: Some(over) }
+    BedFit { bed: bed.name.clone(), fits: false, lying: None, over_by: Some(over) }
 }
 
 /// One line for a report: which beds take it flat, and the nearest miss.
@@ -261,10 +216,12 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         // and squaring that off keeps the box conservative on every side.
         Op::Extrude {
             profile,
+            holes,
             height,
             draft,
         } => {
-            let (section, inset, _) = Op::draft_inset(profile, *height, *draft)?;
+            let (section, inset, _, _) =
+                crate::extrude_holes::validate_extrude_holes(profile, holes, *height, *draft)?;
             let grow = (-inset).max(0.0);
             let (lo, hi) = section.bounds();
             let half = height.abs() / 2.0;
@@ -399,7 +356,7 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
 
         // Bodies are never fused, but they are framed and meshed together, and
         // the box round all of them is exact for that.
-        Op::Bodies { bodies } => {
+        Op::Bodies { bodies } | Op::Group { bodies } => {
             let mut it = bodies.iter();
             let first = it
                 .next()
@@ -410,6 +367,8 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
             }
             acc
         }
+
+        Op::GroupMember { group, .. } => get(*group)?,
 
         Op::Intersection { children, blend } => {
             let mut it = children.iter().copied();
@@ -504,8 +463,8 @@ fn bounds_of(doc: &Doc, id: NodeId, out: &[Option<Aabb>]) -> Result<Aabb> {
         // An edge treatment replaces material inside the existing boundary, so
         // it cannot enlarge this conservative bound.
         Op::Fillet { child, .. } | Op::Chamfer { child, .. } | Op::BridgeHoles { child, .. } | Op::TeardropHoles { child, .. } => get(*child)?,
-        // A side of a split and a piece of a shape lie inside it.
-        Op::SplitAt { child, .. } | Op::Piece { child, .. } | Op::DefineAnchor { child, .. } => {
+        // A side of a split, its pins and a piece of a shape lie inside it, and a mark is cut into it.
+        Op::SplitAt { child, .. } | Op::Pin { child, .. } | Op::Mark { child, .. } | Op::StepIn { child, .. } | Op::PocketFor { child, .. } | Op::Piece { child, .. } | Op::SelectBody { child, .. } | Op::DefineAnchor { child, .. } => {
             get(*child)?
         }
         Op::Place {
@@ -640,22 +599,6 @@ fn vertex(vertices: &[[f32; 3]], i: usize) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_printer_is_known_however_it_is_written() {
-        let bed = |given: &str| bed_of(given).map(|bed| bed.x);
-        for given in ["Bambu A1", "a1", "Bambu Lab P1S", "bambulab X1C", "Bambu A1 / P1 / X1 (256 mm)", "P2S", "A1 Combo"] {
-            assert_eq!(bed(given), Some(256.0), "{given}");
-        }
-        for given in ["Bambu A1 mini", "A1mini", "bambu lab a1-mini with AMS"] {
-            assert_eq!(bed(given), Some(180.0), "{given}");
-        }
-        assert_eq!(bed("H2D"), Some(350.0));
-        for given in ["Prusa MK4", "Sidewinder X1", "Bambu", ""] {
-            assert_eq!(bed(given), None, "{given}");
-        }
-        assert_eq!(fits_bed(V3::new(340.0, 330.0, 10.0), &BEDS[2]).over_by.as_deref(), Some("330.0 mm wide against 320"));
-    }
 
     #[test]
     fn a_half_holder_prints_on_a_256_bed_and_the_whole_only_on_the_h2d() {

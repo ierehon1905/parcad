@@ -122,6 +122,8 @@ function delegate() {
   let current: HTMLElement | undefined;
   /** When the last tip was hidden, so a hop to a neighbour skips the wait. */
   let last = 0;
+  /** Where the pointer was pressed: a press that moves the layout puts another control under it, which nobody pointed at. */
+  let pressed: { x: number; y: number } | undefined;
 
   const hide = () => {
     window.clearTimeout(timer);
@@ -135,30 +137,43 @@ function delegate() {
   const over = (event: PointerEvent) => {
     const target = (event.target as Element | null)?.closest?.(SELECTOR) as HTMLElement | null;
     if (!target || target === current) return;
+    if (pressed && event.clientX === pressed.x && event.clientY === pressed.y) return;
+    pressed = undefined;
     hide();
     current = target;
-    timer = window.setTimeout(
-      () => {
-        if (current !== target || !target.isConnected) return;
-        const box = target.getBoundingClientRect();
-        shown.value = {
-          title: target.dataset.tipTitle,
-          code: target.dataset.tipCode,
-          key: target.dataset.tipKey,
-          text: target.dataset.tip,
-          at: { top: box.top, left: box.left, bottom: box.bottom, width: box.width },
-        };
-        last = performance.now();
-      },
-      performance.now() - last < CHAIN_MS ? 0 : DELAY_MS,
-    );
+    timer = window.setTimeout(() => show(target), performance.now() - last < CHAIN_MS ? 0 : DELAY_MS);
+  };
+
+  const show = (target: HTMLElement) => {
+    if (current !== target || !target.isConnected) return;
+    const box = target.getBoundingClientRect();
+    shown.value = {
+      title: target.dataset.tipTitle,
+      code: target.dataset.tipCode,
+      key: target.dataset.tipKey,
+      text: target.dataset.tip,
+      at: { top: box.top, left: box.left, bottom: box.bottom, width: box.width },
+    };
+    last = performance.now();
   };
 
   const out = (event: PointerEvent) => {
+    // A finger leaves as it lifts: what it asked stays up until the next touch.
+    if (event.pointerType === "touch" && current?.ariaDisabled === "true") return;
     // Only when the pointer has left the tipped element entirely; moving
     // between an icon and the label beside it stays inside it.
     const to = (event.relatedTarget as Element | null)?.closest?.(SELECTOR);
     if (to !== current) hide();
+  };
+
+  const down = (event: PointerEvent) => {
+    pressed = { x: event.clientX, y: event.clientY };
+    hide();
+    // Pressing what cannot be pressed asks why.
+    const off = (event.target as Element | null)?.closest?.<HTMLElement>("[data-tip][aria-disabled=true]");
+    if (!off) return;
+    current = off;
+    show(off);
   };
 
   const escape = (event: KeyboardEvent) => {
@@ -169,7 +184,7 @@ function delegate() {
   document.addEventListener("pointerout", out);
   // A tooltip that outlives the thing it describes is a lie about the screen.
   // Clicking, scrolling and leaving the window all end it.
-  document.addEventListener("pointerdown", hide, true);
+  document.addEventListener("pointerdown", down, true);
   document.addEventListener("scroll", hide, true);
   document.addEventListener("keydown", escape);
   window.addEventListener("blur", hide);
@@ -178,7 +193,7 @@ function delegate() {
     hide();
     document.removeEventListener("pointerover", over);
     document.removeEventListener("pointerout", out);
-    document.removeEventListener("pointerdown", hide, true);
+    document.removeEventListener("pointerdown", down, true);
     document.removeEventListener("scroll", hide, true);
     document.removeEventListener("keydown", escape);
     window.removeEventListener("blur", hide);

@@ -1,6 +1,6 @@
 use super::*;
 
-/// `GRAPH_FEATURES` in dsl.ts and `envelope::FEATURES` are one list kept
+/// `GRAPH_FEATURES` in features.ts and `envelope::FEATURES` are one list kept
 /// in two languages: every id the DSL can stamp is one this host reads,
 /// and every id the host reads is one the DSL stamps when it is used.
 #[test]
@@ -59,6 +59,10 @@ fn every_graph_feature_is_stamped_and_read() {
             "brief({ envelope: [95, 70, 16], budgetCm3: 12 });\nreturn box(10, 10, 10);".to_owned(),
         ),
         (
+            "printer-bed",
+            "brief({ printer: { name: \"Voron 2.4\", bed: [300, 300, 280] } });\nreturn box(10, 10, 10);".to_owned(),
+        ),
+        (
             "query-not",
             "return box(10, 10, 10).fillet(1, { dihedral: \"convex\", not: { parallel: \"z\" } });".to_owned(),
         ),
@@ -75,6 +79,13 @@ fn every_graph_feature_is_stamped_and_read() {
             "mechanism",
             "return { base: box(40, 40, 5), lever: box(30, 6, 4).at(15, 0, 10), slider: box(6, 6, 6).at(34, 0, 3), \
              mechanism: { lever: { turns: { about: \"y\", at: [0, 0, 10], degrees: [0, -18] } }, slider: { slides: { along: \"x\", mm: [0, 5] } } }, \
+             checks: [{ moves: \"all\", atLeast: 0.3 }] };"
+                .to_owned(),
+        ),
+        (
+            "named-movements",
+            "return { base: box(40, 40, 5), left: box(6, 6, 6).at(-10, 0, 8), right: box(6, 6, 6).at(10, 0, 8), \
+             mechanism: { \"left key\": { left: { slides: { along: \"-z\", mm: [0, 2] } } }, right: { right: { slides: { along: \"-z\", mm: [0, 2] } } } }, \
              checks: [{ moves: \"all\", atLeast: 0.3 }] };"
                 .to_owned(),
         ),
@@ -131,6 +142,31 @@ fn every_graph_feature_is_stamped_and_read() {
         (
             "frame-ref",
             "const p = box(40, 30, 10).cut(box(20, 14, 6).at(0, 0, 4).tag(\"pocket\")); return p.union(cylinder(3, 5).in(p.faces({ on: \"pocket\", facing: \"+z\" }).frame(), \"bottom\"));".to_owned(),
+        ),
+        ("split-seam", "const [left, right] = box(60, 20, 6).splitAt(0, { up: \"x\", seam: \"puzzle\" }); return { left, right };".to_owned()),
+        ("loose-pins", "const [lower, upper, pin] = box(40, 40, 60).splitAt(0, { pins: 1 }); return { lower, upper, pin };".to_owned()),
+        ("cut-marks", "const [lower, upper] = box(40, 40, 60).splitAt(0, { mark: true }); return { lower, upper };".to_owned()),
+        ("body-groups", "return { base: box(20, 20, 4), display: { ring: box(8, 8, 4).at(20, 0, 0) } };".to_owned()),
+        ("drop-in", "return dropIn({ body: box(40, 40, 10), coat: box(10, 10, 4).at(0, 0, 3) });".to_owned()),
+        (
+            "extrude-holes",
+            "return extrude({ outer: [[-20, -15], [20, -15], [20, 15], [-20, 15]], holes: [[[-5, -5], [5, -5], [5, 5], [-5, 5]]] }, 4);".to_owned(),
+        ),
+        (
+            "composable-groups",
+            "return group({ pcb: box(40, 25, 1.6), usb: box(9, 7.5, 3.2).at(16, 0, 2.4) }).at(0, 0, 5);".to_owned(),
+        ),
+        (
+            "frame-aim",
+            "const a = box(10, 10, 10).cut(cylinder(2, 12)); const b = box(10, 10, 10).at(30, 0, 10); return a.union(cylinder(2, 30).in(a.faces({ facing: \"+z\" }).frame().toward(b.face(\"+z\")), \"bottom\"));".to_owned(),
+        ),
+        (
+            "mate-options",
+            "const base = box(40, 30, 10).cut(cylinder(2, 12)); const cap = box(20, 20, 4); return { base, cap: cap.mate(cap.face(\"+z\"), base.faces({ facing: \"+z\" }).frame(), { flush: true, gap: 0.5, turn: 90 }) };".to_owned(),
+        ),
+        (
+            "select-body",
+            "const [under] = union(box(6, 6, 20).at(-12, 0, 10), box(6, 6, 20).at(12, 0, 10), box(30, 6, 4).at(0, 0, 22)).splitAt(20); return under.piece({ at: \"+x\" });".to_owned(),
         ),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
@@ -275,9 +311,17 @@ fn a_script_asks_for_more_work_in_its_own_source() {
         panic!("past the default budget");
     };
     assert!(error.contains("1x the default"), "{error}");
+}
+
+#[test]
+fn a_raised_budget_covers_the_work_past_the_default() {
+    let heavy = "for (let i = 0; i < 400000000; i++) {}\nreturn box(1, 1, 1);";
     let used = build(&format!("scriptBudget(2);\n{heavy}")).expect("a raised budget covers it").work_steps;
     assert!(used > WORK_STEPS && used <= 2 * WORK_STEPS, "{used}");
+}
 
+#[test]
+fn a_budget_past_the_most_is_refused() {
     let refused = build_graph("scriptBudget(11);\nreturn box(1, 1, 1);").expect_err("past the most");
     assert!(refused.contains("from 1 to 10") && refused.contains("at line 1"), "{refused}");
     let meter = Meter::new(BACKSTOP, MAX_BACKSTOP, None, BTreeMap::new());
@@ -455,7 +499,7 @@ fn checks_written_as_a_label_is_refused_with_the_fix() {
         .err()
         .expect("the label drops the checks");
     assert!(error.starts_with("`checks:` at line 2 is a JavaScript label"), "{error}");
-    assert!(error.contains("return { part, checks: [...] }"), "{error}");
+    assert!(error.contains("return { bodies: { part }, checks: [...] }"), "{error}");
 
     let kept = build(
         "// checks: [1] in a comment, \"checks:\" in a string\nconst s = \"checks: [1]\";\nreturn {\n  part: box(10, 10, 10),\n  checks: [\n    { size: { is: [10, 10, 10] } },\n  ],\n};",

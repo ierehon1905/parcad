@@ -1,7 +1,7 @@
 # ParCAD in a container
 
 `parcad serve --hosted` and its OpenCASCADE worker on Linux x86_64, from a
-published release's `parcad-cli-x86_64-unknown-linux-gnu.tar.gz`: one server
+published release's `parcad-server-x86_64-unknown-linux-gnu.tar.gz`: one server
 for many accounts, each behind a bearer token, with its parts in a folder of
 its own. The image downloads the archive itself and checks it against that
 release's `SHA256SUMS.txt`; nothing from this checkout goes in but the
@@ -11,8 +11,9 @@ how the image is run.
 ## Build
 
 The published image is `ghcr.io/ierehon1905/parcad:<version>`, built by
-`release.yml` from a tag's Linux archive as soon as that build passes, before
-the release is published; `latest` follows when it is. To build the same thing
+`hosted.yml` with a server archive of its own and named by `release.yml` once its
+tests pass, before the release is published; `hosted` moves with it, for a server that follows the
+releases (`../hetzner/parcad-upgrade`), and `latest` once the release is out. To build the same thing
 from a published release here:
 
 ```bash
@@ -29,11 +30,13 @@ hands the Dockerfile an unpacked archive as a second build context:
 
 ```bash
 docker build --platform linux/amd64 --build-arg PARCAD_SOURCE=local --build-arg PARCAD_VERSION=0.0.14 \
-  --build-context archive=/path/to/parcad-cli-x86_64-unknown-linux-gnu -t parcad:0.0.14 packaging/docker
+  --build-context archive=/path/to/parcad-server-x86_64-unknown-linux-gnu -t parcad:0.0.14 packaging/docker
 ```
 
-The directory is laid out as `release.yml` stages it: `parcad`,
-`parcad-occt-worker`, `examples/`, `licenses/`. Only `x86_64` is published
+The directory is laid out as `hosted.yml` stages it: `parcad`,
+`parcad-occt-worker`, `parcad-photo`, `ospray/`, `examples/`, `licenses/`. It is
+the headless archive without what traces a photo on a graphics card, which a
+server has none of. Only `x86_64` is published
 for Linux; on Apple Silicon the image runs emulated, correct but about seven
 times slower in the kernel (the bracket: ~1 s against 146 ms native).
 
@@ -100,7 +103,7 @@ of the container, so a published port reaches it directly; publish it on
 `127.0.0.1` and put the TLS front (docs/HOSTING.md, Cloudflare Tunnel) in
 front of that. `PARCAD_PUBLIC_HOST` is the name clients use through that
 front: rmcp answers a `Host` header only from the names it was given, so
-without it every request through the proxy is a 403 (docs/GOTCHAS.md). Every
+without it every request through the proxy is a 403 (docs/DEV_GOTCHAS.md). Every
 `url` a reply carries starts with `https://` and that name; a container tried
 over plain HTTP says so as `http://127.0.0.1:4242`.
 
@@ -125,7 +128,8 @@ the container either. `smoke.sh <base url> <token>` beside this file is the
 shell's way in: the health block, the MCP handshake, a build of the bracket,
 an export, and its signed url fetched back with no bearer, each step with its
 status and time — the check `release.yml` runs on every image and the one to
-run against a box; `--hold N` adds a build that takes N seconds, which is how
+run against a box. `--build-only --version V` is the short form the box checks an
+upgrade with; `--hold N` adds a build that takes N seconds, which is how
 a proxy's response timeout is measured.
 
 ## Data
@@ -163,12 +167,13 @@ workspace, and the front page says so.
 | `PARCAD_WINDOW` | unset | The page where an account's user opens and edits their parts, signed in to this server: ParCAD web, `https://parcad.dev/app`. A model is told it, so it can say where the user sees what it built; `--window` |
 | `PARCAD_LIST_WITHOUT_SIGN_IN` | unset | `1` answers `initialize`, `tools/list` and the other listings of `/mcp` with no bearer, behind an edge; every tool call still signs in. Off, because a client that signs in only when `initialize` is refused never does (docs/HOSTING.md, "Listing before sign-in"); `--list-without-sign-in` |
 | `PARCAD_REVOKED` | unset | account ids refused by token, pass and link alike, separated by spaces or commas; `--revoked` |
+| `PARCAD_SERVICE_ACCOUNTS` | unset | account ids left out of every count (yours, a test's, a reviewer's), separated by spaces or commas; `review-*` is every one that begins so; `--service-accounts` |
 | `PARCAD_STATS_DIR` | `/data/stats` | where the counts go, no account id in them; `off` keeps none. `docker exec parcad parcad stats /data/stats` reads the daily totals of calls, builds and failures, `parcad people /data/stats` how the people who sign up get on; `--stats-dir` |
-| `PARCAD_SEED_DIR` | `/opt/parcad/examples` | the parts every account is shipped, read-only; the CLI's own lookup is a macOS bundle's `../Resources/examples`, so the image names it |
+| `PARCAD_SEED_DIR` | `/opt/parcad/examples` | the parts every account is shipped, read-only, and their pictures in `.previews/` (`parcad draw-examples DIR` draws them); the CLI's own lookup is a macOS bundle's `../Resources/examples`, so the image names it |
 | `PARCAD_LIMIT_<NAME>` | the hosted defaults | one per-account limit, `--limit name=value`: `PARCAD_LIMIT_CALLS_PER_MINUTE=30`, `PARCAD_LIMIT_STORAGE_MB=off`. docs/HOSTING.md, "Limits", has every name |
 | `PARCAD_WORKER_MEMORY_MB` | unset (the container's limit less 1 GB, shared among the builds) | the memory each kernel worker may allocate, or `off`; `--worker-memory-mb` |
 | `PARCAD_OCCT_WORKER` | unset | the worker binary; unset, it is the one beside `parcad` |
-| `PARCAD_OCCT_TIMEOUT` | unset (20 s) | seconds a kernel request may run before the worker is stopped, when a call asks for no `timeout_s`; raise it when emulated |
+| `PARCAD_OCCT_TIMEOUT` | unset (20 s) | seconds a kernel request may run before the worker is stopped, when a call asks for no `timeout_s`; the window, which cannot ask, gets three times it to draw a part it opens and to measure it, outside a browser tab; raise it when emulated |
 
 The tokens file is `/etc/parcad/tokens`, the accounts live under
 `/data/tenants` and the link secret at `/data/link-secret`; all three are

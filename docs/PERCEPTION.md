@@ -162,7 +162,7 @@ so a boss standing off a part's +Y face drew at column 94 of 128 in the `left`
 view where it belongs at 34. Nothing had noticed, because a mirrored picture of
 a symmetric part is the same picture and every part in `examples/` is symmetric
 about at least one of these planes; an agent reading a side view of a *handed*
-part got the handedness backwards. docs/GOTCHAS.md has the fix and the pixels.
+part got the handedness backwards. docs/DEV_GOTCHAS.md has the fix and the pixels.
 
 ## 3. Point and ray probes — **DONE**, and moved onto the exact kernel
 
@@ -852,7 +852,7 @@ stencil examples do by clearing the stencil between objects, and what the
 window's signed stencil count already gave it (two overlapping shells count
 ±2, not 0). And a parity is only as good as its count: a sample on a shared
 edge used to fall to neither triangle in f32, which drew a line down an M10
-bolt's cut face; GOTCHAS, "A section cap with a line through it".
+bolt's cut face; DEV_GOTCHAS, "A section cap with a line through it".
 
 **What is reported, because the failure is silent.** A plane clear of the
 material, or one this view looks *along*, produces a perfectly ordinary picture
@@ -1320,7 +1320,7 @@ whole 900-byte part sent as `script` instead of `{ project, edits }`, the
 behaviour §19's first table already recorded. `note()` was never called in
 any transcript of either round, so the sliver case measures the risk §2.6
 named only as an absence: no trial quoted a note, and the non-thinking arm's
-0.725 mm wall (NEXT.md, "Left from the engine wave", item 10) is the same
+0.725 mm wall (docs/NEXT.md, "Left from the engine wave") is the same
 wrong answer as before.
 
 Two regressions to read rather than count. The screen case's two LUCKY trials
@@ -1336,7 +1336,7 @@ paragraph on `checks` and reference bodies, and whether a longer description
 moves a deferred-tool client's first call is the unmeasured variable —
 docs/WRITING_FOR_MODELS.md, "What parcad measured".
 
-**The print-check round, 2026-09-21.** docs/NEXT.md's item 1 landed whole
+**The print-check round, 2026-09-21.** The check a model had to remember to ask for landed whole
 in four commits: `collisions` in every reply (what each cut took from the
 features it was not for), `print_check` beside the author's `checks` on every
 build with the door reading both slots through one `allow_failing`, overhang
@@ -1518,9 +1518,10 @@ the shape of it:
   is over its envelope for most of the time it is being designed, and a door
   there would only teach an author to leave the brief out.
 
-`printer` is matched against `BEDS` and says whether *that* bed takes the
-part, rather than the three-bed list; a name no bed here knows is reported
-as unjudged with the names that are, instead of silently passing.
+`printer` is a common printer's name or the printer's own size, and the report
+says whether *that* bed takes the part, rather than the three-bed list; a name
+whose size is not known here is `unjudged`, with what to ask the user for,
+instead of silently passing.
 
 **The render's half, shipped with it.** Every one of the twelve renders that
 session's user judged was an object floating on black at an unknown scale,
@@ -1800,7 +1801,8 @@ reply's `worst_pose` is what both will read.
 ## 25. A reply that fits — parts in many bodies
 
 A reply the client hides does not exist for the model (§15, and
-docs/GOTCHAS.md, "A tool reply over 50,000 characters…"). `read_docs` was
+docs/DEV_GOTCHAS.md, "A tool reply over 50,000 characters
+reaches the model as a 2 KB preview"). `read_docs` was
 held to that in September; evaluate_part and edit_part were not, and a part
 in many bodies passed the limit by itself. The plant-shelves session
 (2026-11-08..11) lost 9 of 32 of those replies to "result (87,631
@@ -1911,7 +1913,7 @@ so the cut description lost neither the curve nor the framing rules.
 `between_bodies` too, unheld: a part of 20 printed bodies would send about
 27 KB of pairs. No open model was measured: opencode 2.0.29, the one client
 its free models answer, stalls before it starts any MCP server
-(docs/GOTCHAS.md). The real plant-shelves question — does every plant clear
+(docs/DEV_GOTCHAS.md). The real plant-shelves question — does every plant clear
 the shelf above — was not put to a model.
 
 ## 26. A flag a model is not asked about — the ceiling that reads as a bridge
@@ -1922,7 +1924,7 @@ bed, 226 mm² of it, cut through by slots. It was the fifth of five
 flags, behind four thin walls a 0.4 mm nozzle lays, described as "bridges
 14.79 mm", under a note that said a flagged part prints.
 
-Three things changed (docs/GOTCHAS.md, "A ceiling with a slot through it was
+Three things changed (docs/DEV_GOTCHAS.md, "A ceiling with a slot through it was
 reported as a bridge"). The kernel measures what of a ceiling no straight
 strand carries from wall to wall, the best of ninety directions; a ceiling
 that hangs is the first flag, named by the tag only its own faces carry; and
@@ -2835,8 +2837,7 @@ that is missing.
 A model making a four-colour keychain in ChatGPT drew 44 views of it in an
 hour, every one `front`, `back`, `iso` or `bottom`, and never saw the face its
 colours were on: `front` of a part lying flat is its 5 mm edge. A decal it had
-placed 10 mm past the outline went unseen (docs/NEXT.md, "A flat part in
-several colours, from a picture"). Since 2026-12-18 a view looking across a
+placed 10 mm past the outline went unseen. Since 2026-12-18 a view looking across a
 part whose thinnest extent is at most a fifth of the next carries `edge_on`:
 "this view sees only the 5 mm edge of a flat part 94 x 60 mm across; `top` or
 `bottom` sees its face" (`service::edge_on`). A section view never does.
@@ -2929,7 +2930,7 @@ change a day, and ChatGPT.
 ## 44. A script that does not build, answered instead of refused
 
 `evaluate_part` answered a script that does not build as a tool error, which a
-directory counts against the server (docs/GOTCHAS.md, "A script that does not
+directory counts against the server (docs/DEV_GOTCHAS.md, "A script that does not
 build is an answer"). Since 2026-12-21 it is an ordinary result, `{ built:
 false, error }`. The risk is a model reading an ordinary result as a build that
 went through, so the same prompts ran on both hosts the same day, Haiku 5.5 and
@@ -2958,5 +2959,295 @@ The last is what ships, 13/16 against 13/16; no trial sent a message unasked.
 Eight trials of one wording gave 8/8 and 5/8 the same evening, so eight are too
 few to choose a wording by.
 
-**Not measured:** claude.ai and ChatGPT, whose models read the result through
-their own clients.
+**ChatGPT, once, on the live app (0.0.69, 2026-12-21).** Given a script whose
+pocket cutter misses the plate, the model moved the cutter, measured
+13,799.783 mm³ and passed on the offer. Asked to quote the first reply, it gave
+both blocks bare, with `isError: false` and no exception around them; on
+2026-12-10 the same offer inside an error was dropped (§37).
+
+**Not measured:** claude.ai, whose model reads the result through its own
+client.
+
+## 45. A photo of a saved part — by its name, and never a drawing of it
+
+`photograph_part` takes a script or a saved part's name, and its text said
+neither which nor when. On 2026-12-23 four models got two requests as a person
+types them, over a hosted server, each trial on an account of its own: a photo
+of a saved part, printed in red; and a new towel hook with a photo of it. The
+renderer was a stand-in that shades the real mesh, and the new wording was put
+in front of the same host by a proxy, so nothing but the text differed.
+
+| | before | after |
+|---|---|---|
+| new hook, Haiku 5.5: the first photo by name | 4/9 | 6/6 |
+| new hook, Opus 5.6: every photo by name | 6/7 | 4/4 |
+| saved part, GPT-5.6 in Codex, ParCAD not named: a photo of the part | 3/6 | 6/6 |
+| saved part, the same, "my ParCAD part" | 4/4 | 4/4 |
+
+The cells that were whole before stayed whole, Sonnet 5.6 among them: with the
+new wording all 38 trials photographed the part by its name.
+
+**A model that had just saved the part sent it again.** The photo then has no
+name, and the person gets `part-studio.png`.
+
+**Codex drew the part with its image generator.** In two of the six; a third
+asked for a file of the part. In an earlier round two more drew it, one after
+reading the part's script, and the other's knob was plainly not the user's.
+
+What changed is where each model reads: the instructions say "A photo:
+photograph_part, never an image generator", the description opens with a saved
+part and its `project` name, and `project` comes before `script` in the schema.
+All of it changed at once, so which part did it is not known.
+
+The photo sentence cost the hosted instructions their spare room, so the line on
+`between` was shortened to "for their seam". `round-only-the-seam` was 4/4 right
+with either text, and none of the eight trials used `between`: no loss seen, and
+no evidence on that word.
+
+**Not measured:** ChatGPT itself, and the picture's own quality.
+
+## 46. A close-up, and a cut that belongs to one picture
+
+Every picture drew the whole part, and a `section` cut every picture in its
+call. So a port was a few pixels, and asking for the back beside a look inside
+gave a back with a hole in it. Since 2026-12-23 an entry of `views` is one
+picture: a name draws the whole part as before, and an object has a spot
+(`tag`, `at`), a side (`from`) and a `section` of its own.
+
+**The pictures alone.** Models were shown one picture and asked a question whose
+answer was known, with no script and no tools. Haiku 5.5, thinking off, and
+GPT-6.2 Sol, low effort; right answers:
+
+| question | picture | Haiku | GPT |
+|---|---|---|---|
+| is the rim sharp, chamfered or rounded | whole part, 512 px | 14/60 | 15/20 |
+| | whole part, 1024 px | 20/60 | 17/20 |
+| | close-up | 37/60 | 16/20 |
+| | close-up, cut open | **60/60** | **20/20** |
+| which side of the part is this | close-up with nothing written on it | 3/36 | 2/12 |
+| | close-up as it ships | **35/36** | **12/12** |
+| which symbol is engraved | whole part, isometric | 6/15 | 4/5 |
+| | whole part, from above | 15/15 | 5/5 |
+| | close-up from a corner | 12/15 | 4/5 |
+| | close-up, square on | **15/15** | 4/5 |
+| is the back wall there, from a cut picture | nothing written on it | 5/30 | 1/5 |
+| | as it ships | 9/15 | 5/5 |
+| | not cut | 22/30 | 5/5 |
+
+What each row decided:
+
+- An edge is judged close up *and* cut open, and the tool's description says so.
+  A bigger picture of the whole does not replace it.
+- A close-up carries a small picture of the whole part with the place boxed, and
+  the side in words. Either one alone scored lower.
+- That small picture is cropped to the part and not made smaller. "Which wall is
+  this opening in", twelve openings, Haiku and Sonnet:
+
+  | the small picture | of the picture | Haiku | Sonnet |
+  |---|---|---|---|
+  | square, with room round the part | 12 % | 33/36 | 24/24 |
+  | **cropped, as it ships** | 6 to 7 % | **64/72** | 24/24 |
+  | cropped and shrunk to 8/11 | 3 to 4 % | 27/36 | 24/24 |
+  | cropped and shrunk to 6/11 | 2 % | 20/36 | 24/24 |
+  | none, the side in words | | 25/36 | 12/24 |
+  | cropped, "WHOLE PART" over it | | 61/72 | 24/24 |
+  | cropped, "WHOLE PART 1:16" over it | | 52/72 | 24/24 |
+
+- Labels stand at the picture's edges with no room round them. Asked for the
+  colour of each of 36 names on three crowded cuts, Haiku was right 105 times of
+  108 with none and 104 with it, Sonnet every time in both.
+- A cut and a drawing on a surface are looked at square on; anything else from
+  the corner that sees it best.
+- Words on a cut picture lower the misreading and do not end it, so a picture is
+  cut only when its own entry says so.
+
+**Over the tools.** `what-is-engraved-here`, `the-back-and-a-cut` and
+`does-the-label-read`, the released host against this one. Haiku in both
+thinking arms, 8 trials a case and 24 of the second on the new host; GPT-6.2
+Sol, 3 a case:
+
+| | before | after |
+|---|---|---|
+| trials that asked for a close-up, nobody naming it | not offered | 40/40 and 9/9 |
+| trials that cut open the back view asked for whole | 5/8 and 2/3 | 0/24 and 0/3 |
+| right answers | 24/24 and 9/9 | 40/40 and 9/9 |
+
+The answers are at their ceiling on both: each script gives its own answer away,
+so these cases show the close-up being used and no gain in answers.
+
+**A side is offered in words only.** While `from` also offered [x, y, z], 3 of
+36 trials wrote `[1, 0, 0]` for the back, got the right side and answered that
+the wall was open, though the picture said SEEN FROM RIGHT. With words alone, 0
+of 24. The numbers are still read. `"above"` and `"right, front, above"` are
+taken as the captions write them, and a tag may come with a point, because
+trials wrote both.
+
+A label is one place, not a place a letter, and a point on a small mark means
+the mark.
+
+**A place inside an assembly is drawn without what hides it.** On a saved
+assembly of 66 bodies, 6 of 8 tagged places were closed in: the picture was of
+the housing in front of them. Where other bodies hide more than half of what
+would show, only the body that carries the place is drawn, and the picture
+(ONLY BASE DRAWN, OTHER BODIES HIDDEN) and the reply (`only`) say so. All eight
+show their place now. A close-up with a `section` keeps every body: the cut
+opens the way.
+
+**Not measured:** the ChatGPT app and claude.ai themselves, and a part built
+from an unseen script, where a gain in answers could show.
+
+## 47. Each body cut in a colour of its own, with its name
+
+A cut through an assembly was one flat orange: two bodies that touch had no line
+between them, and nothing said whose material was whose. Since 2026-12-23 a
+picture that cuts two bodies or more draws each in its own colour, with a line
+where they meet and its name on it. A name that fits on no cut face stands at
+the side with its colour, and `section.bodies` in the reply lists them all. A
+part of one body keeps the one cut colour.
+
+Eight small assemblies of one to five bodies, the picture alone, "how many
+separate parts are cut through": right answers of Haiku 5.5, thinking off, and
+GPT-6.2 Sol, low effort.
+
+| the cut | Haiku | GPT |
+|---|---|---|
+| one colour | 3/24 | 2/8 |
+| and a line between bodies | 18/24 | 6/8 |
+| and a colour each | 22/24 | 7/8 |
+| and their names, as it ships | **24/24** | **8/8** |
+
+Asked which part is where (six assemblies, twelve questions), names on the
+bodies and all names in a list at the side read the same: 35/36 and 36/36 for
+Haiku, 12/12 and 12/12 for GPT. They ship on the bodies, where a person needs no
+matching by colour.
+
+**Over the tools.** On the assembly of 66 bodies, "whose tongue stands in this
+slot", four Haiku trials and three of GPT at a time: Haiku 3/4 at first, GPT 3/3
+from one call each. Most asked for `regions` beside the cut, whose colours are
+the tags', and the wrong answer came from one where a wire had no name. Telling
+them in the parameter's description to leave `regions` out changed nothing: all
+eight asked for it again, and all eight answered right. So the names are drawn
+there too.
+
+**What stands behind the cut is kept, at half its brightness.** Ten assemblies
+with something behind the cut or an empty gap in it, each drawn with the back as
+bright as it was, dimmed, and left out. Sonnet 5.6 was asked too, thinking off.
+
+| asked | behind the cut | Haiku | Sonnet | GPT |
+|---|---|---|---|---|
+| is this gap empty, or a part | as bright as the rest | 18/27 | 18/18 | 3/3 |
+| | half as bright, as it ships | **15/15** | 9/9 | 9/9 |
+| | left out | 27/27 | 18/18 | 3/3 |
+| what stands behind the cut | as bright as the rest | 18/18 | 12/12 | 6/6 |
+| | half as bright, as it ships | **30/30** | 18/18 | 17/18 |
+| | left out | 6/18 | 5/12 | 2/6 |
+
+Haiku took a grey wall seen through an empty gap for one more part. At 0.35 of
+the brightness GPT took a post before a dark wall for an opening in 3 of 6; at
+half, in 1 of 6. Opus 5.6 was right in every picture that kept the back, and in 4
+of 12 about what stands there when it was left out. A cut through one body has nothing to tell apart and is drawn
+as before.
+
+What a picture without names costs a stronger model is tokens, not the answer.
+GPT was right in both arms: 240,000 to 990,000 input tokens and 2 to 5 calls a
+trial while the `regions` picture had no names, 67,000 to 69,000 and one call
+with them. Opus 5.6, thinking on, was right in both too: 86,000 to 94,000 tokens
+and 3 calls without names, 50,000 to 54,000 and one call with them. Three trials
+an arm.
+
+It is not an option to ask for: a model that does not know the picture is
+ambiguous does not ask.
+
+- Twelve bodies get a colour, the largest cut faces first; the rest keep the
+  plain cut colour and are counted in the reply. A body can change colour
+  between two pictures of a part with more, so read the name.
+- A `regions` picture is coloured by tag, so there the bodies are named and not
+  coloured, and a name that does not fit is only in the reply.
+
+**Not measured:** the same questions over the tools on the host before this
+one, so what the colours add to answers there is not known.
+
+## 48. A part too long for the bed, cut so it locks
+
+A 400 mm coat rack for a 256 mm bed, "so that I can put it together at home".
+Haiku 5.5 over MCP, the prompt naming no joint.
+
+| host | trials | halves that lock | what the rest drew |
+|---|---|---|---|
+| before | 8 | 0 | six put pegs on the cut face, printed in air; two a straight tab |
+| with `seam` | 4 | 4 | |
+| with `seam`, its entry cut from 1153 characters of prose to 700 | 4 | 4 | |
+
+All eight read `Shape.splitAt` before the first build and wrote `seam:
+"puzzle"`. Two Sonnet 5.6 trials on the old host each drew a sound dovetail by
+hand, at about 20 times the cost.
+
+Asked for "a heart, like a jigsaw piece but heart-shaped", four more Haiku
+trials each drew the line as a spline or arcs of its own: 4 of 4 lock, three
+pass the print check and one keeps a flag it told the user about, a 0.39 mm
+feather at a lobe. Two things the reply did not stop:
+
+- One heart hangs on a neck a few millimetres wide and reads `locks`, as it
+  does. The width of the neck is not in the reply.
+- One trial told the user to slide the halves together along the body, where
+  the sentence says one drops into the other along z.
+
+## 49. One whole part on the first page, and one place for what is said of it
+
+A hosted server refused about one build in four, most often for `.rotate(0, 90, 0)`.
+The entry for `Shape.rotate` gives the right form, and 13 of 75 trials opened it:
+all 13 turned their shape right. Of the 40 that turned one without opening it,
+28 were refused. So the first page of `read_docs dsl` now carries a whole part,
+which turns a cylinder, picks edges, and states its brief and checks; and the
+brief is a key of what the part returns, beside `checks`. Saved parts that call
+`brief()` build as before.
+
+Three requests (a headphone peg, a ribbon spool, half a gate hinge), five models
+(Haiku 5.5, Sonnet 5.5 and 5.6, Opus 5.5 and 5.6), five trials each, thinking at
+the client's default: 75 trials a row. Run 2026-12-25.
+
+| first page | first build refused | builds refused | trials that turned wrong | calls | docs read |
+|---|---|---|---|---|---|
+| before | 35 | 47 of 164 | 28 | 9.2 | 5.5 |
+| with the whole part | 12 | 26 of 146 | 0 | 7.9 | 4.6 |
+| and `brief` a key | 9 | 22 of 145 | 0 | 7.4 | 4.1 |
+| and the wording below | 7 | 10 of 125 | 0 | 7.4 | 4.3 |
+
+The first row to the second is the finding. The rows after it are too close to
+rank by first builds: `brief` as a key is there for one form, not for a number.
+
+- **An example teaches its words as well as its form.** Its comment first said a
+  turned cylinder "lies along Y", and `holes: { along: "y" }`, in none of the 75
+  trials before, came in 9 of the next 150. It now says the axis is y, the
+  `evaluate_part` description shows `axis`, and the last 75 have none.
+- **What the first page answers is not looked up.** Docs calls fell by a sixth
+  to a quarter, so a refusal has to carry the line to write: `role: "outer"`,
+  `along`, and a `why` or `ignore` put inside its check now do.
+- `>Z or <Z` is not settled: 5, 1, 5 and 2 trials, and in the last row both are
+  Haiku, with the rule on the page.
+- The parts came out as right as before. The peg and the spool have one volume
+  each, reached in 47, 47, 48 and 46 of 50 trials; what fell is the calls spent.
+
+## 50. The bodies in a key of their own
+
+What a part returns mixed its bodies with `brief`, `checks` and `mechanism`, so
+each key added took a name from the bodies of saved parts. The form taught is
+now `return { bodies: { base, lid }, brief, checks }`; the mixed one builds the
+same graph, and no key added later is read in it.
+
+The three requests of §49 and a box with a separate lid, the same five models,
+five trials each. Run 2026-12-25.
+
+| form taught | trials | first build in the new form | refused for its form | first build refused |
+|---|---|---|---|---|
+| mixed, §49's last row | 75 | 0 | 0 | 7 |
+| mixed, the box and lid | 25 | 0 | 0 | 2 |
+| `bodies`, all four requests | 100 | 96 | 0 | 9 |
+| `bodies`, the box and lid, the intro below | 25 | 25 | 0 | 3 |
+
+- **Two forms in one short text become a third.** The four that mixed had read
+  only the server's instructions, which said `{ base, lid }` for several bodies
+  and, a sentence later, `{ bodies: { part }, checks }`. The instructions and
+  `evaluate_part` now show the one form.
+- The rest of the refusals are the ones §49 lists: edge queries, and a `why`
+  inside its check.

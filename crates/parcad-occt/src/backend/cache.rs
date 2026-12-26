@@ -20,6 +20,9 @@ pub struct BuildCache {
     pub(in crate::backend) document: Option<u64>,
     /// How many documents back an entry may have been used last.
     pub(in crate::backend) keep: u64,
+    /// What was refused while the request was built ahead, for the node that
+    /// asks for it in turn: `ahead.rs`. Empty once a request is answered.
+    pub(crate) refused: HashMap<CacheKey, anyhow::Error>,
     /// What measuring the built bodies found, under the same keys.
     pub(crate) measures: crate::serve::MeasureCache,
 }
@@ -56,7 +59,7 @@ pub(in crate::backend) const ROOMY_UNDER_KB: u64 = 256 * 1024;
 
 impl Default for BuildCache {
     fn default() -> Self {
-        BuildCache { entries: HashMap::new(), generation: 0, document: None, keep: DOCUMENTS_KEPT_WHEN_LARGE, measures: Default::default() }
+        BuildCache { entries: HashMap::new(), generation: 0, document: None, keep: DOCUMENTS_KEPT_WHEN_LARGE, refused: HashMap::new(), measures: Default::default() }
     }
 }
 
@@ -125,6 +128,7 @@ pub fn with_reuse<T>(cache: &mut BuildCache, doc: &Doc, build: impl FnOnce() -> 
         .with(|slot| slot.borrow_mut().take())
         .expect("the cache installed above is still there")
         .cache;
+    cache.refused.clear();
     out
 }
 

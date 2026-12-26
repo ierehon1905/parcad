@@ -31,6 +31,12 @@ type SymbolicDirectionRef =
 
 type OverTargetAst = [number, number, number] | FrameRefAst;
 
+type FrameAimAst = {
+  target: OverTargetAst;
+  away?: boolean;
+  up?: SymbolicDirectionRef;
+};
+
 type FrameRefAst =
   | {
       kind: "world";
@@ -64,13 +70,14 @@ type FrameRefAst =
       flip?: boolean;
       over?: OverTargetAst;
       facing?: SymbolicDirectionRef;
+      aim?: FrameAimAst;
       reach?: { axis: FrameLine; coordinate: FrameLine; value: number };
     };
 
 type PlacementAnchorAst =
   | { kind: "origin" }
   | { kind: "box_sides"; x: SideAlign; y: SideAlign; z: SideAlign }
-  | { kind: "mate_frame"; frame: FrameRefAst };
+  | { kind: "mate_frame"; frame: FrameRefAst; gap?: number; turn?: number; flush?: boolean };
 
 const SYMBOLIC_FRAME_KINDS = new Set([
   "world",
@@ -88,7 +95,7 @@ function isFrameRefAst(value: unknown): value is FrameRefAst {
 function hasFaceProvenance(ref: FrameRefAst): boolean {
   if (ref.kind === "of_face") return true;
   if (ref.kind === "transform") {
-    if (ref.tilt !== undefined || ref.facing !== undefined) return false;
+    if (ref.tilt !== undefined || ref.facing !== undefined || ref.aim !== undefined) return false;
     return hasFaceProvenance(ref.base);
   }
   return false;
@@ -98,7 +105,7 @@ function symbolicRefusal(what: string): Error {
   return new Error(
     `${what} reads coordinates synchronously in JS, and this frame comes from a shape whose exact geometry is resolved in the kernel ` +
       `(a post-boolean face, kernel anchor, or placed shape's frame). Pass the frame directly to .in(), .mate(), .anchor(), .at(), ` +
-      `.edge(), .tilt(), .turn(), .flip(), .over(), .facing(), .reach(), or a selector's in: frame instead.`,
+      `.edge(), .tilt(), .turn(), .flip(), .over(), .facing(), .toward(), .awayFrom(), .reach(), or a selector's in: frame instead.`,
   );
 }
 
@@ -132,6 +139,13 @@ function anchorStringToAst(anchor: unknown): PlacementAnchorAst {
     y: sideToAlign(sides[1]),
     z: sideToAlign(sides[2]),
   };
+}
+
+function serializeDirectionRef(dir: SymbolicDirectionRef, visit: VisitShape): unknown {
+  if (isObject(dir)) {
+    return { frame: serializeFrameRef(dir.frame, visit), axis: dir.axis };
+  }
+  return Array.isArray(dir) ? [...dir] : dir;
 }
 
 function serializeFrameRef(ref: FrameRefAst, visit: VisitShape): Record<string, unknown> {
@@ -176,11 +190,15 @@ function serializeFrameRef(ref: FrameRefAst, visit: VisitShape): Record<string, 
         out.over = Array.isArray(ref.over) ? [...ref.over] : serializeFrameRef(ref.over, visit);
       }
       if (ref.facing !== undefined) {
-        out.facing = isObject(ref.facing)
-          ? { frame: serializeFrameRef(ref.facing.frame, visit), axis: ref.facing.axis }
-          : Array.isArray(ref.facing)
-            ? [...ref.facing]
-            : ref.facing;
+        out.facing = serializeDirectionRef(ref.facing, visit);
+      }
+      if (ref.aim !== undefined) {
+        const aimOut: Record<string, unknown> = {
+          target: Array.isArray(ref.aim.target) ? [...ref.aim.target] : serializeFrameRef(ref.aim.target, visit),
+        };
+        if (ref.aim.away) aimOut.away = true;
+        if (ref.aim.up !== undefined) aimOut.up = serializeDirectionRef(ref.aim.up, visit);
+        out.aim = aimOut;
       }
       if (ref.reach !== undefined) out.reach = { ...ref.reach };
       return out;
@@ -191,7 +209,11 @@ function serializeFrameRef(ref: FrameRefAst, visit: VisitShape): Record<string, 
 function serializePlacementAnchor(anchor: PlacementAnchorAst, visit: VisitShape): Record<string, unknown> {
   if (anchor.kind === "origin") return { kind: "origin" };
   if (anchor.kind === "box_sides") return { kind: "box_sides", x: anchor.x, y: anchor.y, z: anchor.z };
-  return { kind: "mate_frame", frame: serializeFrameRef(anchor.frame, visit) };
+  const out: Record<string, unknown> = { kind: "mate_frame", frame: serializeFrameRef(anchor.frame, visit) };
+  if (anchor.gap !== undefined && anchor.gap !== 0) out.gap = anchor.gap;
+  if (anchor.turn !== undefined && anchor.turn !== 0) out.turn = anchor.turn;
+  if (anchor.flush) out.flush = true;
+  return out;
 }
 
 /** Recursively serialize any symbolic Frame or FrameRefAst inside a selector value. */
@@ -218,6 +240,7 @@ function serializeSelectorValue(value: unknown, visit: VisitShape): unknown {
 function selectorHasSymbolicFrame(value: unknown): boolean {
   if (!isObject(value)) return false;
   if (isObject(value.in) && typeof value.in.kind === "string") return true;
+  if (isObject(value.at) && isObject(value.at.frame) && typeof value.at.frame.kind === "string") return true;
   if (isObject(value.facing) && isObject(value.facing.frame) && typeof value.facing.frame.kind === "string") return true;
   if (isObject(value.parallel) && isObject(value.parallel.frame) && typeof value.parallel.frame.kind === "string") return true;
   if (isObject(value.not) && selectorHasSymbolicFrame(value.not)) return true;
@@ -225,6 +248,14 @@ function selectorHasSymbolicFrame(value: unknown): boolean {
   if (isObject(value.faces) && selectorHasSymbolicFrame(value.faces)) return true;
   if (isObject(value.edges) && selectorHasSymbolicFrame(value.edges)) return true;
   return false;
+}
+
+/** Detect whether any serialized JSON value contains a `FrameRef::Transform` with `aim`. */
+function frameRefHasAim(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(frameRefHasAim);
+  if (!isObject(value)) return false;
+  if (value.kind === "transform" && value.aim !== undefined) return true;
+  return Object.values(value).some(frameRefHasAim);
 }
 
 function localAnchorToWorldFrame(a: LocalAnchor): Record<string, unknown> | undefined {
@@ -292,17 +323,29 @@ function placeShapeIn(self: Shape, frame: Frame, anchor?: string): Shape {
   return placed;
 }
 
-/** Emit `Op::Place` with `MateFrame` for `shape.mate(mine, target)` when either frame is symbolic. */
-function mateShapeSymbolic(self: Shape, mine: Frame, target: Frame): Shape {
+/** Emit `Op::Place` with `MateFrame` for `shape.mate(mine, target, options?)` when either frame is symbolic. */
+function mateShapeSymbolic(
+  self: Shape,
+  mine: Frame,
+  target: Frame,
+  opts?: { gap: number; turn: number; flush: boolean },
+): Shape {
   const targetAst = frameToAst(target);
   const mineAst = frameToAst(mine);
   const { child, kernelAnchors } = prepareForPlace(self);
+  const anchorAst: PlacementAnchorAst = {
+    kind: "mate_frame",
+    frame: mineAst,
+    ...(opts?.gap ? { gap: opts.gap } : {}),
+    ...(opts?.turn ? { turn: opts.turn } : {}),
+    ...(opts?.flush ? { flush: true } : {}),
+  };
   const placed = new Shape(
     ([childId], visit) => ({
       op: "place",
       child: childId,
       target: serializeFrameRef(targetAst, visit),
-      anchor: serializePlacementAnchor({ kind: "mate_frame", frame: mineAst }, visit),
+      anchor: serializePlacementAnchor(anchorAst, visit),
     }),
     [child],
   );
@@ -404,6 +447,7 @@ function numberKernelAnchors(copy: Shape, index: number): Shape {
 }
 
 export {
+  type FrameAimAst,
   type FrameRefAst,
   type KernelAnchorStatus,
   type OverTargetAst,
@@ -413,6 +457,7 @@ export {
   type VisitShape,
   anchorStringToAst,
   declareKernelAnchor,
+  frameRefHasAim,
   frameToAst,
   hasFaceProvenance,
   isFrameRefAst,
@@ -420,6 +465,7 @@ export {
   mergeKernelAnchors,
   numberKernelAnchors,
   placeShapeIn,
+  prepareForPlace,
   readKernelAnchor,
   selectorHasSymbolicFrame,
   serializeFrameRef,

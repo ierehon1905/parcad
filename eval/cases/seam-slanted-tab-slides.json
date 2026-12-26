@@ -1,0 +1,66 @@
+{
+  "name": "seam-slanted-tab-slides",
+  "script": "eval/scripts/seam-slanted-tab-slides.js",
+  "why": "A drawn seam that looks locked and is not. Pulled along x its slanted sides catch; pulled along those sides, 22.6° off x, nothing does, and the way out is under 2° wide, so a check of the pull along x alone, or of every 10°, passes it. The seam's own directions are tried for this.",
+  "brep": {
+    "size": [
+      200.0,
+      40.0,
+      6.0
+    ],
+    "volume_mm3": 47920.8,
+    "area_mm2": 19643.2,
+    "triangles": 56,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 7986.8,
+    "stands_on_patches": 2,
+    "watertight": true,
+    "faces": 20,
+    "edges": 96,
+    "curves": 48,
+    "tangent_curves": 0,
+    "requires": [
+      "split-at",
+      "split-seam"
+    ],
+    "joints": [
+      "`left` and `right` do not lock: `right` slides off along [0.923, 0.385, 0], and nothing on the seam catches it"
+    ],
+    "named_bodies": {
+      "left": {
+        "size": [
+          111.8,
+          40.0,
+          6.0
+        ],
+        "volume_mm3": 24784.8,
+        "faces": 10,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "right": {
+        "size": [
+          100.0,
+          40.0,
+          6.0
+        ],
+        "volume_mm3": 23136.0,
+        "faces": 10,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "left/right": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    }
+  }
+}

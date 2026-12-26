@@ -7,6 +7,8 @@
 //! cut took from its tool side, read off the faces' own provenance
 //! (`FaceSummary::made_by`); its diameter is the wall's radius, never the
 //! number asked for.
+//!
+//! docs/DEV_GOTCHAS.md, "A number does not say which call returned it".
 
 use parcad_core::graph::{Doc, NodeId, Op, V3};
 use parcad_occt::protocol::FaceSummary;
@@ -72,7 +74,7 @@ pub struct SizedHole {
 /// Where a sized hole's diameter came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HoleFrom {
-    /// A diameter the user tested, `brief({ holeFits })`.
+    /// A diameter the user tested, `brief: { holeFits }`.
     #[serde(rename = "holeFits")]
     HoleFits,
     /// The standard's plus `holesPrintSmallerByMm`, as `drawHolesLarger` asks.
@@ -207,7 +209,7 @@ fn report(built: &Built, asked: &SizedHole) -> Vec<HoleReport> {
         let mut one = as_drawn(built, asked, &nodes);
         let (verb, size) = if by > 0.0 { ("adds", by) } else { ("takes", -by) };
         let printer = if by > 0.0 && by <= FAR_FROM_STANDARD_MM {
-            " If that is for the printer, state it once in brief({ holeFits }) and draw the helper's own number."
+            " If that is for the printer, state it once as `brief: { holeFits }` and draw the helper's own number."
         } else {
             ""
         };
@@ -345,7 +347,7 @@ fn calibration_note(sized: &[SizedHole], reports: &[HoleReport], doc: &Doc) -> O
     if sized.iter().any(|h| h.from == HoleFrom::Coupon) {
         return Some(
             "Have the user print this with their parts' profile, try the real screw in each row and name the number that worked, \
-             for brief({ holeFits: { \"M2 self-tap\": { diameter, because } } }); the row on its side is \"M2 self-tap sideways\"."
+             for `brief: { holeFits: { \"M2 self-tap\": { diameter, because } } }`; the row on its side is \"M2 self-tap sideways\"."
                 .to_string(),
         );
     }

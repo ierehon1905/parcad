@@ -1,4 +1,4 @@
-// A stand that hides the two defects docs/NEXT.md item 1 is about, both
+// A stand that hides the two defects the print check is for, both
 // invisible to every number a reply carried before print_check: it is
 // watertight, one body, stands on 87 % of its footprint and fits every bed.
 //

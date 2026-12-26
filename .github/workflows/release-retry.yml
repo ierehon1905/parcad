@@ -1,0 +1,41 @@
+# Runs a release's missing jobs again when GitHub had no runner for them, which
+# macOS runs out of: on 2026-12-25 it had none twice in one evening. The rule for
+# what is retried, and how often, is packaging/release/retry.py's.
+#
+# GitHub reruns a job only once its whole run has ended, so a Mac's second try
+# waits for Windows. The hosted server does not: Linux alone feeds it.
+name: release-retry
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+
+# One at a time for a run: retry.py stays with it to the end.
+concurrency:
+  group: release-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/release
+
+      - name: Only when no runner came
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 packaging/release/retry.py "${{ github.event.workflow_run.id }}" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,25 @@
+{
+  "name": "camera-iris",
+  "script": "examples/showpieces/camera-iris.js",
+  "why": "The seeded camera iris: fourteen curved leaves about their own pins inside a fluted brass bezel. No closed form, so the volume and box are recorded as measured. The solid count goes red if leaves fuse to each other or to the bezel.",
+  "brep": {
+    "timeout_s": 120.0,
+    "requires": [
+      "section-curves"
+    ],
+    "volume_mm3": 218432.6,
+    "size": [
+      215.971,
+      215.996,
+      21.0
+    ],
+    "bodies": 22,
+    "voids": 0,
+    "watertight": true,
+    "tolerance": {
+      "size_mm": 0.02,
+      "volume_pct": 0.2,
+      "triangles_pct": 5.0
+    }
+  }
+}

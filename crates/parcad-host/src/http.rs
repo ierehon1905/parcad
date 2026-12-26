@@ -45,7 +45,7 @@ use axum::{
     http::{header, StatusCode, Uri},
     middleware::Next,
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -66,38 +66,6 @@ pub fn port() -> u16 {
 /// Where a local host listens: this machine only.
 pub fn loopback(port: u16) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
-}
-
-#[derive(Deserialize)]
-struct EvaluateRequest {
-    graph: serde_json::Value,
-    /// Reply once the part is meshed, leaving the rest to `/api/measure`.
-    #[serde(default)]
-    measure_later: bool,
-}
-
-/// A photo of the part the window shows, and how to take it.
-#[derive(Deserialize)]
-struct PhotoRequest {
-    graph: serde_json::Value,
-    #[serde(default)]
-    scene: Option<String>,
-    #[serde(default)]
-    material: Option<String>,
-    #[serde(default)]
-    colour: Option<String>,
-    #[serde(default)]
-    azimuth_deg: Option<f32>,
-    #[serde(default)]
-    elevation_deg: Option<f32>,
-    #[serde(default)]
-    focal_length_mm: Option<f32>,
-    #[serde(default)]
-    width: Option<u32>,
-    #[serde(default)]
-    height: Option<u32>,
-    #[serde(default)]
-    samples: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -155,9 +123,10 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
         std::future::ready(health(cap))
     };
     let Some(accounts) = accounts else {
-        return Router::new()
-            .route("/api/health", get(health))
-            .merge(api())
+        let here = Router::new().route("/api/health", get(health)).merge(api());
+        #[cfg(feature = "gpu-photo")]
+        let here = here.merge(photo::live::routes());
+        return here
             // The same application again, for a model rather than a person. It
             // reaches `service` through the same functions, and the scripts it
             // sends run in `script`'s sandbox rather than the webview.
@@ -304,6 +273,7 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/session/events", get(session_events))
         .route("/api/session/shown", post(session_shown))
         .route("/api/evaluate", post(evaluate))
+        .route("/api/arriving/{name}/{seen}", get(arriving))
         .route("/api/measure", post(measure))
         .route("/api/measure-aside", post(measure_aside))
         .route("/api/beside-each-other", post(beside_each_other))
@@ -314,8 +284,7 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/export/stl", post(export_stl))
         .route("/api/export/3mf", post(export_3mf))
         .route("/api/export/step", post(export_step))
-        // A path-traced photo, where the host has the renderer; GET says whether it has.
-        .route("/api/photo", get(photo_offered).post(photo))
+        .merge(photo::routes())
         // What export_part and a reply's `markdown` wrote, back as a download:
         // the only way a file in a hosted account's folder reaches its client.
         .route("/api/exports/{*name}", get(export_file))
@@ -344,13 +313,14 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
 /// 429 with `Retry-After` when waiting would let it in, 413 for a body or a
 /// script too large, 507 for a full account. A geometry route is a build; a
 /// signed link's download is a file read, which a chat client showing
-/// pictures makes many of, and is not counted. Only a build asked again is a
+/// pictures makes many of, and is not counted; nor is a body arriving early,
+/// part of the answer to an evaluation already admitted. Only a build asked again is a
 /// loop: the rest is what a window reads and reports, on a timer and from
 /// every window of the account alike.
 async fn admitted(request: Request, next: Next) -> Response {
     let tenant = tenant::current();
     let route = request.uri().path().to_string();
-    if tenant.mode != tenant::Mode::Hosted || route.starts_with("/api/exports/") {
+    if tenant.mode != tenant::Mode::Hosted || ["/api/exports/", "/api/arriving/"].iter().any(|free| route.starts_with(free)) {
         return next.run(request).await;
     }
     let builds = ["/api/evaluate", "/api/measure", "/api/beside-each-other", "/api/built/", "/api/inspect-edge-target", "/api/export/", "/api/photo"]
@@ -539,7 +509,7 @@ fn described(challenge: &str, message: &str) -> header::HeaderValue {
 fn health(capability: service::Capability) -> Json<serde_json::Value> {
     let mut body = json!({
         "app": "parcad",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": parcad_core::envelope::HOST_VERSION,
         // The frontend reads this to confirm it is talking to a real host
         // before it decides it has a backend at all.
         "transport": "http",
@@ -600,6 +570,10 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
     Sse::new(events).keep_alive(KeepAlive::default())
 }
 
+mod evaluated;
+mod photo;
+use evaluated::{arriving, build_project, evaluate, EvaluateRequest};
+
 /// Geometry work is blocking and slow — the OCCT path is a whole subprocess.
 ///
 /// Running it on the async runtime's threads would let one fillet stall every
@@ -618,19 +592,6 @@ where
     }
 }
 
-async fn evaluate(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
-    let doc = service::parse_graph(request.graph).map_err(Failed)?;
-    let evaluated = blocking(move || {
-        if request.measure_later {
-            service::evaluate_first(&doc, None)
-        } else {
-            service::evaluate(&doc, None)
-        }
-    })
-    .await?;
-    Ok(Json(evaluated).into_response())
-}
-
 async fn measure(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let measured = blocking(move || service::measure_next(&doc)).await?;
@@ -646,11 +607,6 @@ async fn measure_aside(Json(request): Json<EvaluateRequest>) -> Result<Response,
 async fn beside_each_other(Json(variants): Json<Vec<crate::variants::InWindow>>) -> Result<Response, Failed> {
     let found = blocking(move || crate::variants::beside_each_other(variants)).await?;
     Ok(Json(found).into_response())
-}
-
-async fn build_project(Path(name): Path<String>) -> Result<Response, Failed> {
-    let evaluated = blocking(move || routes::build_project(&name)).await?;
-    Ok(Json(evaluated).into_response())
 }
 
 async fn read_font(Path(name): Path<String>, Json(request): Json<routes::FontRequest>) -> Result<Response, Failed> {
@@ -680,37 +636,6 @@ async fn export_step(Json(request): Json<StepRequest>) -> Result<Response, Faile
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let export = blocking(move || counted(service::export_step(&doc)?)).await?;
     Ok(download(export.filename, export.content_type, export.bytes))
-}
-
-async fn photo_offered() -> Json<serde_json::Value> {
-    Json(crate::photo::offered())
-}
-
-async fn photo(Json(request): Json<PhotoRequest>) -> Result<Response, Failed> {
-    let doc = service::parse_graph(request.graph).map_err(Failed)?;
-    let view = parcad_photo::View::default();
-    let asked = crate::photo::Asked {
-        scene: request.scene.as_deref().map(crate::photo::scene_named).transpose().map_err(Failed)?.unwrap_or_default(),
-        material: request.material.as_deref().map(crate::photo::material_named).transpose().map_err(Failed)?,
-        colour: request.colour,
-        view: parcad_photo::View {
-            azimuth_deg: request.azimuth_deg.unwrap_or(view.azimuth_deg),
-            elevation_deg: request.elevation_deg.unwrap_or(view.elevation_deg),
-            focal_length_mm: request.focal_length_mm.unwrap_or(view.focal_length_mm),
-        },
-        width: request.width.unwrap_or(1280),
-        height: request.height.unwrap_or(720),
-        samples: request.samples.unwrap_or(parcad_photo::DEFAULT_SAMPLES),
-        body: None,
-    };
-    let png = blocking(move || {
-        let evaluated = service::evaluate_first(&doc, None)?;
-        let taken = crate::photo::take(&evaluated, &asked, std::time::Duration::from_secs(60))?;
-        crate::limits::exported("photo.png", taken.png.len())?;
-        Ok::<_, String>(taken.png)
-    })
-    .await?;
-    Ok(([(header::CONTENT_TYPE, "image/png")], png).into_response())
 }
 
 /// An export handed back whole, counted as one of the account's exports.
@@ -914,7 +839,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(server_builds))),
             shipped: None,
             stats: None,
-            people: None,
+            ..tenant::Policy::hosted()
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         (dir, acme, bolt, on_a_spare_port(Some(accounts)))
@@ -1394,7 +1319,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
-            people: None,
+            ..tenant::Policy::hosted()
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1407,15 +1332,19 @@ mod tests {
         assert!(misnamed.body.contains("gizmo_depth"), "the argument was refused by name: {}", misnamed.body);
         let missing = call_tool(port, &acme, "evaluate_part", serde_json::json!({ "project": "gizmo-shelf" }));
         assert!(missing.body.contains("no project at"), "the part was looked for: {}", missing.body);
+        for (token, angle) in [(&acme, 1), (&acme, 2), (&bolt, 3)] {
+            call_tool(port, token, "evaluate_part", serde_json::json!({ "script": format!("const gizmo = box(1, 1, 1);\nreturn gizmo.rotate([{angle}, 0, 0]);") }));
+        }
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
         assert_eq!(day.calls["read_docs"], 3, "{day:?}");
-        assert_eq!(day.calls["evaluate_part"], 3, "{day:?}");
+        assert_eq!(day.calls["evaluate_part"], 6, "{day:?}");
         assert_eq!(day.limited["same_call"], 1, "{day:?}");
         assert_eq!(day.limited_by_tool["read_docs"]["same_call"], 1, "{day:?}");
-        assert_eq!(day.failed["script"], 1, "{day:?}");
+        assert_eq!(day.failed["script"], 4, "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
-        assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (1, 1, 1), "{day:?}");
+        assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (4, 1, 1), "{day:?}");
+        assert_eq!(serde_json::json!([day.mistakes, day.people_by_mistake]), serde_json::json!([{ "arguments": 1, "other": 1, "rotate": 3 }, { "arguments": 1, "other": 1, "rotate": 2 }]));
         assert_eq!(day.starts, 1, "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
         for name in ["acme", "bolt", "gizmo", "shelf", &acme, &bolt] {
@@ -1438,29 +1367,29 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
-            people: None,
+            ..tenant::Policy::hosted()
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
         let build = |token: &str, script: &str| call_tool(port, token, "evaluate_part", serde_json::json!({ "script": script }));
         for size in [10, 11] {
-            let built = build(&acme, &format!("return box({size}, 20, 30).tag('gizmo');"));
-            assert!(built.body.contains("print_check"), "the part was built: {}", built.body);
+            assert!(build(&acme, &format!("return box({size}, 20, 30).tag('gizmo');")).body.contains("print_check"), "box {size} was not built");
         }
         let exported = call_tool(port, &acme, "export_part", serde_json::json!({ "script": "return box(10, 20, 30);", "format": "3mf", "filename": "gizmo.3mf" }));
         assert!(exported.body.contains("/gizmo.3mf?t=acme"), "the file was written: {}", exported.body);
         let no_radius = build(&bolt, "return box(10, 10, 10).tag('gizmo').fillet(-1, '|Z');");
         assert!(no_radius.body.contains("which is not a radius"), "the kernel refused the fillet: {}", no_radius.body);
+        let touching = build(&bolt, "return { gizmo: cylinder(10, 30).cut(cylinder(9, 40).at(1, 0, 0)) };").body;
+        assert!(touching.contains("meets itself along a line at node ") && touching.contains(" (line 1, untagged)"), "the cut is named: {touching}");
         let no_rim = build(&bolt, "return box(10, 10, 10).edges({ curve: 'circle' }).expect({ count: 4 }).fillet(1);");
         assert!(no_rim.body.contains("matched no edges"), "the selector matched nothing: {}", no_rim.body);
         assert!(!no_rim.body.contains("EdgeQuery"), "the selector is quoted as the script wrote it: {}", no_rim.body);
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
-        assert_eq!((day.calls["evaluate_part"], day.calls["export_part"]), (4, 1), "{day:?}");
-        assert_eq!(day.failed["refused"], 2, "{day:?}");
-        assert_eq!(day.refused_by_op["fillet"], 2, "{day:?}");
+        assert_eq!((day.calls["evaluate_part"], day.calls["export_part"]), (5, 1), "{day:?}");
+        assert_eq!((day.failed["refused"], day.refused_by_op["fillet"], day.refused_by_op["mesh_touching_difference"]), (3, 2, 1), "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
-        assert_eq!((causes["refused"], causes["selector"]), (1, 1), "{day:?}");
+        assert_eq!((causes["refused"], causes["selector"]), (2, 1), "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
         for name in ["acme", "bolt", "gizmo", &acme, &bolt] {
             assert!(!written.contains(name), "{name:?} is in the totals: {written}");
@@ -1538,7 +1467,7 @@ mod tests {
             server: Arc::new(crate::limits::Gate::new(Some(4))),
             shipped: None,
             stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
-            people: None,
+            ..tenant::Policy::hosted()
         };
         let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
         let port = on_a_spare_port(Some(accounts));
@@ -1556,6 +1485,7 @@ mod tests {
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
         assert_eq!(day.calls["/api"], 38, "{day:?}");
+        assert_eq!((day.calls_by_route["GET /api/projects"], day.calls_by_route["GET /api/built/{*name}"]), (12, 11), "{day:?}");
         assert_eq!(day.limited["same_call"], 1, "{day:?}");
         assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["same_call"], 1, "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
@@ -1884,9 +1814,9 @@ mod tests {
     /// The viewer takes the part from open_project's reply, because Claude's
     /// Code tab renders it and forwards none of its own tool calls. A part
     /// that does not build carries the reason instead, and the model is not
-    /// told the chat drew it; a client that draws nothing gets neither.
+    /// told the chat drew it but why it did not; a client that draws nothing gets neither.
     #[test]
-    fn open_project_carries_the_reason_a_part_did_not_build_to_the_viewer_alone() {
+    fn open_project_carries_the_reason_a_part_did_not_build_to_the_viewer_and_the_model() {
         let (dir, acme, _, port) = two_accounts();
         let project = dir.join("tenants/acme/bracket.parcad");
         std::fs::create_dir_all(&project).unwrap();
@@ -1897,11 +1827,12 @@ mod tests {
         assert!(drawn["structuredContent"].get("shown_in_chat").is_none(), "nothing was drawn: {drawn}");
         let error = drawn["_meta"]["parcad/viewer"]["error"].as_str().unwrap_or_else(|| panic!("{drawn}"));
         assert!(error.contains("gizmo-arm-left"), "{error}");
-        assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("gizmo-arm-left"), "the model reads the session, not the viewer's half");
+        assert_eq!(drawn["structuredContent"]["not_in_chat"], error, "{drawn}");
 
         let not_drawn = open_project_for(port, &acme, "bracket", serde_json::json!({}));
         assert_eq!(not_drawn["structuredContent"]["name"], "bracket", "{not_drawn}");
         assert!(not_drawn["structuredContent"].get("shown_in_chat").is_none(), "{not_drawn}");
+        assert!(not_drawn["structuredContent"].get("not_in_chat").is_none(), "{not_drawn}");
         assert!(not_drawn.get("_meta").is_none(), "a client that draws nothing is sent no part: {not_drawn}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1918,11 +1849,11 @@ mod tests {
 
         let drawn = open_project_for(port, &acme, "bracket", draws_mcp_apps());
         assert_eq!(drawn["structuredContent"]["shown_in_chat"], true, "{drawn}");
-        let viewer = &drawn["_meta"]["parcad/viewer"];
-        assert_eq!(viewer["format"], "parcad-mesh/2", "{drawn}");
-        assert!(viewer["draco"].as_str().is_some_and(|draco| !draco.is_empty()), "{drawn}");
+        let viewer = &drawn["_meta"]["parcad/drawn"];
+        assert!(viewer["format"] == "parcad-mesh/4" && viewer["mesh"].as_str().is_some_and(|mesh| !mesh.is_empty()), "{drawn}");
         assert_eq!(viewer["script_sha256"], drawn["structuredContent"]["script_sha256"]);
-        assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("draco"), "the mesh stays out of what the model reads");
+        assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("parcad-mesh"), "the mesh stays out of what the model reads");
+        assert!(drawn["_meta"].get("parcad/viewer").is_none(), "an older page finds nothing it cannot read, and asks view_part: {drawn}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

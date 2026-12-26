@@ -14,6 +14,7 @@ import { useRef } from "preact/hooks";
 import { accountDoor, type AgentLink as Link, type McpStatus } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
+import { count } from "../usage";
 import { Button } from "./components/Button";
 import { Copyable } from "./components/Copyable";
 import { Glass } from "./components/Glass";
@@ -152,7 +153,14 @@ function Panel() {
 function Offer() {
   return (
     <div class="flex flex-col gap-2">
-      <Button variant="primary" layout="self-start" onClick={() => void engine.openToAgents()}>
+      <Button
+        variant="primary"
+        layout="self-start"
+        onClick={() => {
+          count("agent_link_opened");
+          void engine.openToAgents();
+        }}
+      >
         Create my link
       </Button>
       <p class="m-0 text-tiny leading-[1.5]">

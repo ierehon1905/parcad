@@ -1,7 +1,7 @@
 {
   "name": "fillet-rails-are-tangent-edges",
   "script": "eval/scripts/fillet-rails-are-tangent-edges.js",
-  "why": "What the window draws on a rounded corner. A fillet around the top of a squircle slab meets the top and the wall tangent, with a step in curvature of 1/r, so its 16 rails are edges and tangent_curves counts them; the 8 joins between its pieces step by round-off (4.5e-6 per mm against the fillet's own 0.33) and are not. curves is those 16 and the bottom rim's 8. The rule used to compare curvature to 1e-6, inside the blend builder's noise, and drew the joins as stubs across the blend: docs/GOTCHAS.md, \"A smooth blend drew half of its boundaries\".",
+  "why": "What the window draws on a rounded corner. A fillet around the top of a squircle slab meets the top and the wall tangent, with a step in curvature of 1/r, so its 16 rails are edges and tangent_curves counts them; the 8 joins between its pieces step by round-off (4.5e-6 per mm against the fillet's own 0.33) and are not. curves is those 16 and the bottom rim's 8. The rule used to compare curvature to 1e-6, inside the blend builder's noise, and drew the joins as stubs across the blend: docs/DEV_GOTCHAS.md, \"A smooth blend drew half of its boundaries\".",
   "brep": {
     "size": [
       60.0,

@@ -1,0 +1,178 @@
+{
+  "name": "group-tilted-and-mated",
+  "script": "eval/scripts/group-tilted-and-mated.js",
+  "why": "Composable multi-body groups: board (pcb 36x20x2 = 1440 mm^3 + usb 8x8x4 = 256 mm^3) placed by combined bounds onto a 15 deg tilted frame at z=10 (lowest corner at 10 - 10*sin(15 deg) = 7.4118 mm, clearing tray top z=4 by 3.412 mm), and sensor (carrier 10x14x2 = 280 mm^3 + chip 4x4x2 = 32 mm^3) mated via group anchor onto tray's rear wall at x=36 (tray volume 80*50*4 + 4*50*16 = 19200 mm^3). Total volume: 19200 + 1440 + 256 + 280 + 32 = 21208 mm^3.",
+  "brep": {
+    "size": [
+      80.0,
+      50.0,
+      20.0
+    ],
+    "volume_mm3": 21208.0,
+    "area_mm2": 13128.0,
+    "triangles": 68,
+    "bodies": 5,
+    "voids": 0,
+    "stands_on_mm2": 4000.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 32,
+    "edges": 132,
+    "curves": 66,
+    "tangent_curves": 0,
+    "requires": [
+      "part-checks",
+      "anchors",
+      "body-groups",
+      "body-process",
+      "frame-ref",
+      "composable-groups"
+    ],
+    "anchors": [
+      {
+        "name": "port",
+        "body": "tray",
+        "origin": [
+          36.0,
+          0.0,
+          12.0
+        ],
+        "z": [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        "off_surface_mm": 0.0,
+        "z_points": "out of the body"
+      }
+    ],
+    "named_bodies": {
+      "carrier": {
+        "size": [
+          10.0,
+          14.0,
+          2.0
+        ],
+        "volume_mm3": 280.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "chip": {
+        "size": [
+          4.0,
+          4.0,
+          2.0
+        ],
+        "volume_mm3": 32.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "pcb": {
+        "size": [
+          36.0,
+          19.836,
+          7.108
+        ],
+        "volume_mm3": 1440.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "tray": {
+        "size": [
+          80.0,
+          50.0,
+          20.0
+        ],
+        "volume_mm3": 19200.0,
+        "faces": 8,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "usb": {
+        "size": [
+          8.0,
+          8.763,
+          5.934
+        ],
+        "volume_mm3": 256.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "carrier/chip": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 16.0,
+        "contact_patches": 1
+      },
+      "pcb/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 20.0,
+        "interference_mm3": 0.0
+      },
+      "pcb/chip": {
+        "verdict": "clear",
+        "clearance_mm": 20.0,
+        "interference_mm3": 0.0
+      },
+      "pcb/usb": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 64.0,
+        "contact_patches": 1
+      },
+      "tray/carrier": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 28.0,
+        "contact_patches": 1
+      },
+      "tray/chip": {
+        "verdict": "clear",
+        "clearance_mm": 5.0,
+        "interference_mm3": 0.0
+      },
+      "tray/pcb": {
+        "verdict": "clear",
+        "clearance_mm": 3.412,
+        "interference_mm3": 0.0
+      },
+      "tray/usb": {
+        "verdict": "clear",
+        "clearance_mm": 6.897,
+        "interference_mm3": 0.0
+      },
+      "usb/carrier": {
+        "verdict": "clear",
+        "clearance_mm": 20.0,
+        "interference_mm3": 0.0
+      },
+      "usb/chip": {
+        "verdict": "clear",
+        "clearance_mm": 20.007,
+        "interference_mm3": 0.0
+      }
+    },
+    "checks": {
+      "passed": 4
+    }
+  }
+}

@@ -94,7 +94,7 @@ pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std:
         triangles,
         resolution_mm: s.deflection_mm,
     }
-    .weld(1e-3);
+    .welded();
 
     let stats = tess.stats();
     let Some(bounds) = parcad_core::measure::Aabb::from_points(&tess.vertices) else {
@@ -195,6 +195,7 @@ pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std:
             .map(crate::case::HoleExpect::from)
             .collect(),
         unmirrored: parcad_evaluation::SymmetryReport::of(&s.unmirrored, None).map(|report| report.unmirrored.into_iter().map(|pair| pair.what).collect()).unwrap_or_default(),
+        joints: parcad_evaluation::JointsReport::of(doc, &s.joints, &s.dropped_in, &parcad_evaluation::body_reports(&s).1).map(|report| report.joints.into_iter().map(|joint| joint.what).collect()).unwrap_or_default(),
         overhang: s
             .overhang
             .iter()
@@ -377,8 +378,8 @@ fn judge_checks(doc: &Doc, s: &parcad_occt::Success, timeout: std::time::Duratio
         let opts = parcad_occt::Options { timeout, ..Default::default() };
         Ok(parcad_occt::perceive(doc, &spec, &opts).map_err(|e| e.to_string())?.holes)
     };
-    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanism: Option<&parcad_occt::protocol::MechanismSpec>| {
-        let spec = parcad_occt::Perceive { motions: specs.to_vec(), mechanism: mechanism.cloned(), ..Default::default() };
+    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanisms: &[parcad_occt::protocol::MechanismSpec]| {
+        let spec = parcad_occt::Perceive { motions: specs.to_vec(), mechanism: mechanisms.to_vec(), ..Default::default() };
         let opts = parcad_occt::Options { timeout, ..Default::default() };
         let moved = parcad_occt::perceive(doc, &spec, &opts).map_err(|e| e.to_string())?;
         Ok(parcad_evaluation::checks::Moved::Measured { motions: moved.motions, mechanism: moved.mechanism })
@@ -438,7 +439,7 @@ pub fn perceive(
         }),
         holes: false,
         motions: Vec::new(),
-        mechanism: None,
+        mechanism: Vec::new(),
         motions_within: None,
     };
     let opts = parcad_occt::Options { timeout, ..Default::default() };
@@ -477,6 +478,7 @@ pub fn brep_available() -> std::result::Result<(), String> {
         anchors: Vec::new(),
         checks: Vec::new(),
         mechanism: None,
+        movements: Vec::new(),
     };
 
     match parcad_occt::evaluate(&doc, &parcad_occt::Options::default()) {

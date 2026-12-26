@@ -1,6 +1,6 @@
 //! A pin pressed into a printed hole, told once nothing fails: how far the
 //! bore is stretched, against what, and what the user has to say. Silent for
-//! most parts. docs/NEXT.md, "A press fit that cracks its hole".
+//! most parts. docs/notes/press-fit.md.
 
 use parcad_core::brief::Brief;
 use serde::Serialize;
@@ -130,7 +130,7 @@ fn note(ring: &PressRing, brief: Option<&Brief>) -> Option<String> {
     }
     if !ask.is_empty() {
         out += &format!(
-            " Ask the user {}, then state it in brief({{ holesPrintSmallerByMm, material: {{ name, strainAtYieldPct, source }} }}).",
+            " Ask the user {}, then state it as `brief: {{ holesPrintSmallerByMm, material: {{ name, strainAtYieldPct, source }} }}`.",
             ask.join(" and ")
         );
     }

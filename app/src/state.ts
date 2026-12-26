@@ -22,7 +22,7 @@
  * hold it, select it or say it is stale. It may not derive one.
  */
 
-import { computed, signal } from "@preact/signals";
+import { batch, computed, signal } from "@preact/signals";
 import type { EditorView } from "codemirror";
 import type * as dsl from "./dsl";
 import type { AgentLink, KernelLoad, McpStatus } from "./backend";
@@ -92,6 +92,8 @@ export interface MechanismReport {
   check: string;
   verdict: "passed" | "failed" | "uncertified";
   kind: "moves" | "pushes";
+  /** The named movement it was measured over; absent for a mechanism of one drive. */
+  movement?: string;
   a?: string;
   b?: string;
   least_clearance_mm?: number;
@@ -105,6 +107,23 @@ export interface MechanismReport {
   measurements: number;
 }
 
+/** Bodies that move together on one drive, every joint resolved. */
+export interface MechanismPath {
+  /** What the script calls it, when the part names several. */
+  name?: string;
+  drive: [number, number];
+  joints: {
+    body: string;
+    parent?: string;
+    kind: "turn" | "slide" | "rides";
+    /** A unit axis or direction; absent for a body that rides. */
+    axis?: [number, number, number];
+    at?: [number, number, number];
+    /** `[drive, value]`, degrees or mm, straight between. */
+    knots?: [number, number][];
+  }[];
+}
+
 export interface EvaluationSnapshot {
   /** How the part stands on the printer's bed; absent for one with nothing to print. */
   print_layout?: PrintLayout;
@@ -112,13 +131,13 @@ export interface EvaluationSnapshot {
   checks?: {
     verdict: "passed" | "failed";
     passed: number;
-    failed?: { check: string; mismatch?: string; measured_mm?: number; measured_mm3?: number; why?: string }[];
+    failed?: { check: string; mismatch?: string; measured_mm?: number; measured_mm3?: number; between?: [string, string]; also_failing?: string; why?: string }[];
     /** Every `turns` and `slides` check, swept: what a viewer needs to show the motion. */
     motions?: MotionReport[];
     /** Every `moves` and `pushes` check, swept over the whole mechanism: where it is worst. */
     mechanism?: MechanismReport[];
   };
-  /** What the part is for, judged on every build; the verdict is `meets`,
+  /** What the part is for, judged on every build; the verdict is `meets`, `unjudged`,
    *  `over: ...`, or the one line that says there is no brief to judge it by. */
   brief?: {
     verdict: string;
@@ -136,6 +155,8 @@ export interface EvaluationSnapshot {
     stated?: string;
     unmirrored: { what: string; body?: string; holes: boolean; alike: number; diameters_mm: number[]; at: [number, number, number][]; faces?: number[] }[];
   };
+  /** Whether halves cut along a seam lock, pins line up a cut and pieces go into their pockets, measured by the kernel. */
+  joints?: { verdict: string; joints: { by: "seam" | "pins" | "pocket"; bodies: [string, string]; locks: boolean; goes_together: boolean; what: string; fix?: string }[] };
   /** Whether the part prints, judged on every build: `failed` where nothing
    *  prints (under `floor_mm`), `flagged` for what may not print as drawn. */
   print_check?: {
@@ -203,19 +224,9 @@ export interface EvaluationSnapshot {
   /** Closed surfaces inside another: a shell's cavity. */
   voids: number;
   /** The part's mechanism, resolved: what a viewer plays, checked or not. */
-  mechanism?: {
-    drive: [number, number];
-    joints: {
-      body: string;
-      parent?: string;
-      kind: "turn" | "slide" | "rides";
-      /** A unit axis or direction; absent for a body that rides. */
-      axis?: [number, number, number];
-      at?: [number, number, number];
-      /** `[drive, value]`, degrees or mm, straight between. */
-      knots?: [number, number][];
-    }[];
-  };
+  mechanism?: MechanismPath;
+  /** The same for a part that names its movements, one each; then `mechanism` is absent. */
+  movements?: MechanismPath[];
   /** Each named body of a part that returns several, measured alone.
    *  Absent for a one-solid part. */
   named_bodies?: {
@@ -223,6 +234,8 @@ export interface EvaluationSnapshot {
     kind: "solid" | "surface";
     /** A `.reference()` body: drawn and measured against the part, not part of it. */
     reference?: boolean;
+    /** The groups the script returned it in, outermost first; what a `printedTogether` prints as is one. */
+    group?: string[];
     volume_mm3?: number;
     faces: number;
     watertight?: boolean;
@@ -456,8 +469,28 @@ export const isDirty = computed(
 
 // ------------------------------------------------------------ the evaluation
 
+/**
+ * Which part the geometry currently on screen belongs to.
+ *
+ * A failed build deliberately leaves the last good part rendered, so a broken
+ * keystroke does not blank the viewport. That is only defensible while the
+ * geometry is still *this* part's: if the first build after opening another one
+ * fails, everything on screen — the solid, its volume, its watertightness —
+ * describes a part the titlebar is no longer naming.
+ */
+export const drawnPath = signal<string | undefined>(undefined);
 /** The last measurements, kept so a save can describe the part it saved. */
 export const snapshot = signal<EvaluationSnapshot | undefined>(undefined);
+/** The open part's own measurements: none while the part before it is still what is on screen. */
+export const ownSnapshot = computed(() => (drawnPath.value === openPath.value ? snapshot.value : undefined));
+
+/** A part's file was renamed, or put in the trash: if it is the open one, what is drawn is still it. */
+export function partMoved(from: string, to: string | undefined) {
+  batch(() => {
+    if (drawnPath.peek() === from) drawnPath.value = to;
+    if (openPath.peek() === from) openPath.value = to;
+  });
+}
 /** The last graph that evaluated cleanly, kept for export. */
 export const lastGraph = signal<dsl.Doc | null>(null);
 /**
@@ -545,7 +578,7 @@ export const hoveredFaceSummary = computed(() =>
  *
  * Kept beside the viewport's own copy rather than read back out of it: the
  * viewport owns triangles, and this is the measurement of what those triangles
- * are. See the island rule in CLAUDE.md.
+ * are. See the island rule in app/CLAUDE.md.
  */
 export const lastFaces = signal<FaceSummary[] | undefined>(undefined);
 
@@ -564,9 +597,11 @@ export const targetPreview = signal<
 // There is no kernel to choose and no mesh depth to set: the window evaluates
 // with the exact kernel, whose mesh is a deflection bound and not a grid. A
 // kernel toggle and a detail slider both lived here once and are gone rather
-// than dimmed — see CLAUDE.md, "A control that cannot do anything is deleted".
-/** Whether the pieces stand on the printer's bed, or the part is as it is used. */
-export const printView = signal(false);
+// than dimmed — see app/CLAUDE.md, "A control that cannot do anything is deleted".
+/** The part as it is used, its pieces on the printer's bed, or a photo of it. */
+export const view = signal<"model" | "print" | "photo">("model");
+export const printView = computed(() => view.value === "print");
+export const photoView = computed(() => view.value === "photo");
 
 export const sectionAxis = signal<"" | "x" | "y" | "z">("");
 export const sectionAt = signal(0);
@@ -740,6 +775,9 @@ export const measuring = signal<readonly Pending[]>([]);
 
 /** Bodies the person hid from the view, by name, in the part on screen. */
 export const hiddenBodies = signal<ReadonlySet<string>>(new Set());
+
+/** The tree's unfolded groups, each by its part and its path in it, so a part come back to is as it was left. */
+export const unfoldedGroups = signal<ReadonlySet<string>>(new Set());
 
 /** Bodies drawn solid while every other one is faint: whatever the pointer is on in the tree or the problems. */
 export const focusedBodies = signal<readonly string[]>([]);

@@ -16,6 +16,7 @@
 //! sandbox MCP runs scripts in, so `bun tools/run.ts` is not a prerequisite.
 
 mod call;
+mod stats;
 mod stdio;
 mod ui;
 
@@ -141,7 +142,7 @@ fn parse_args() -> Result<Args> {
                 ))
             }
             "--version" => {
-                println!("parcad {}", env!("CARGO_PKG_VERSION"));
+                println!("parcad {}", parcad_core::envelope::HOST_VERSION);
                 std::process::exit(0);
             }
             "-h" | "--help" => {
@@ -280,6 +281,8 @@ const SERVE_USAGE: &str = "usage: parcad serve [--port N] [--bind ADDR]\n\
                      a pass it signs opens the account it names, with no token here\n\
   --edge-origin NAME the host the edge forwards to, which its passes are addressed to\n\
   --revoked FILE     account ids to refuse however they arrive, one a line; ends their links too\n\
+  --service-accounts FILE  account ids that are nobody's use of the server (yours, a test's, a\n\
+                     reviewer's), one a line, or their beginning and *: left out of every count\n\
   --window URL       the page where an account's user opens and edits their parts, signed in\n\
                      (ParCAD web, https://parcad.dev/app): a model is told it, so it can say where\n\
   --list-without-sign-in  with --edge-key: answer initialize, tools/list and the other listings of\n\
@@ -315,6 +318,8 @@ struct HostedFlags {
     edge: Option<(parcad_host::edge::Edge, PathBuf)>,
     /// Accounts refused however they arrive.
     revoked: Vec<parcad_host::tenant::TenantId>,
+    /// Accounts left out of every count.
+    service: parcad_host::service_accounts::ServiceAccounts,
     /// Whether `/mcp` lists its tools to a request with no bearer.
     list_without_sign_in: bool,
     /// The page where an account's user opens their parts, which a model is told.
@@ -339,6 +344,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
     let mut edge_key = None;
     let mut edge_origin = None;
     let mut revoked_file = None;
+    let mut service_file = None;
     let mut list_without_sign_in = false;
     let mut window = None;
     let mut stats = None;
@@ -370,6 +376,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                 edge_origin = Some(parcad_host::tenant::PublicHost::parse(&value("a host name")?).map_err(anyhow::Error::msg)?)
             }
             "--revoked" => revoked_file = Some(PathBuf::from(value("a file")?)),
+            "--service-accounts" => service_file = Some(PathBuf::from(value("a file")?)),
             "--list-without-sign-in" => list_without_sign_in = true,
             "--window" => {
                 let url = value("a URL")?;
@@ -403,9 +410,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
         if tokens.is_some() || tenants.is_some() || public_host.is_some() || link_secret.is_some() || link_lifetime.is_some() {
             anyhow::bail!("--tokens, --tenants-dir, --public-host, --link-secret and --link-lifetime are read only with --hosted");
         }
-        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() {
+        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || service_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() {
             anyhow::bail!(
-                "--edge-key, --edge-origin, --revoked, --list-without-sign-in, --window and --stats-dir are read only with --hosted"
+                "--edge-key, --edge-origin, --revoked, --service-accounts, --list-without-sign-in, --window and --stats-dir are read only with --hosted"
             );
         }
         if !limit_flags.is_empty() {
@@ -430,6 +437,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
         }
     };
     let revoked = revoked_file.as_deref().map(read_revoked).transpose()?.unwrap_or_default();
+    let service = service_file.as_deref().map(read_service_accounts).transpose()?.unwrap_or_default();
     if list_without_sign_in && edge_key.is_none() {
         anyhow::bail!(
             "--list-without-sign-in needs --edge-key: without an edge there is no sign-in for a client to start, \
@@ -461,6 +469,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                     ),
                 },
                 revoked,
+                service,
                 list_without_sign_in,
                 window,
                 tokens,
@@ -499,6 +508,12 @@ fn read_revoked(path: &std::path::Path) -> Result<Vec<parcad_host::tenant::Tenan
         .collect()
 }
 
+/// The accounts `--service-accounts` names (`ServiceAccounts::parse`).
+fn read_service_accounts(path: &std::path::Path) -> Result<parcad_host::service_accounts::ServiceAccounts> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading the service accounts {}", path.display()))?;
+    parcad_host::service_accounts::ServiceAccounts::parse(&text).map_err(|e| anyhow::anyhow!("{}:{e}", path.display()))
+}
+
 /// Where the link secret lives unless `--link-secret` says: the tokens file's
 /// whole name plus `.secret`, so `tokens.txt` gets `tokens.txt.secret`.
 fn secret_beside(tokens: &std::path::Path) -> PathBuf {
@@ -535,6 +550,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
             None => None,
         },
         people: people.clone(),
+        service: flags.service.clone(),
     };
     let mut accounts = parcad_host::tenant::Accounts::read(&flags.tokens, &flags.tenants, links)
         .map_err(anyhow::Error::msg)?
@@ -559,7 +575,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     std::fs::create_dir_all(&flags.tenants)
         .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
     if let Some(people) = &people {
-        people.enrol_existing(&flags.tenants).map_err(anyhow::Error::msg)?;
+        people.enrol_existing(&flags.tenants, &flags.service).map_err(anyhow::Error::msg)?;
     }
     parcad_occt::confine_workers(parcad_occt::WorkerLimits {
         memory_bytes: flags.worker_memory,
@@ -567,7 +583,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     });
     eprintln!(
         "parcad: {} tokens from {}; accounts under {}; {} builds at once, {} per account; each worker {}; \
-         shipped parts from {}; links signed with {}; daily totals {}",
+         shipped parts from {}; links signed with {}; daily totals {}; service accounts, not counted: {}",
         accounts.tokens(),
         flags.tokens.display(),
         flags.tenants.display(),
@@ -576,7 +592,8 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         flags.worker_memory.map_or("uncapped".to_string(), |bytes| format!("capped at {} MB", bytes >> 20)),
         accounts.policy().shipped.as_ref().map_or("nowhere".to_string(), |dir| dir.display().to_string()),
         flags.link_secret.display(),
-        flags.stats.as_ref().map_or("not kept".to_string(), |dir| format!("in {}", dir.display()))
+        flags.stats.as_ref().map_or("not kept".to_string(), |dir| format!("in {}", dir.display())),
+        flags.service
     );
     parcad_host::tenant::require();
     listen(options.address, Some(accounts))
@@ -655,107 +672,24 @@ fn token(args: impl Iterator<Item = String>) -> Result<()> {
     Ok(())
 }
 
-/// `parcad stats DIR [--days N]`: the daily totals a hosted server keeps
-/// with `--stats-dir DIR`, a line a day, then the calls, failures and
-/// refusals summed, the last two also by the tool or route they were of.
-fn stats(args: impl Iterator<Item = String>) -> Result<()> {
-    const USAGE: &str = "usage: parcad stats DIR [--days N]   # DIR is the server's --stats-dir";
-    let mut args = args;
-    let mut dir = None;
-    let mut days = 30usize;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--days" => days = args.next().context("--days needs a count")?.parse().context("--days must be a count of days")?,
-            "-h" | "--help" => {
-                eprintln!("{USAGE}");
-                return Ok(());
-            }
-            other if other.starts_with('-') => anyhow::bail!("unknown argument {other:?}\n{USAGE}"),
-            other => dir = Some(PathBuf::from(other)),
+/// `parcad draw-examples DIR`: a picture of every part in a folder of examples, drawn once by the release that
+/// ships the folder to a hosted server, whose accounts have nowhere to keep one.
+fn draw_examples(mut args: impl Iterator<Item = String>) -> Result<()> {
+    const USAGE: &str = "usage: parcad draw-examples DIR   # DIR/.previews gets a picture of each part under DIR";
+    let dir = args.next().filter(|arg| !arg.starts_with('-')).map(PathBuf::from).context(USAGE)?;
+    let dir = dir.canonicalize().with_context(|| format!("no folder of examples at {}", dir.display()))?;
+    // The parts are read as projects, so one that imports another finds it.
+    std::env::set_var("PARCAD_PROJECTS_DIR", &dir);
+    let mut failed = 0;
+    parcad_host::parts_page::draw_examples(&dir, |part, drawn| match drawn {
+        Ok(()) => println!("{part}"),
+        Err(e) => {
+            failed += 1;
+            eprintln!("{part}: {e}");
         }
-    }
-    let dir = dir.context(USAGE)?;
-    let all = parcad_host::stats::read(&dir).map_err(anyhow::Error::msg)?;
-    let shown = &all[all.len().saturating_sub(days)..];
-    if shown.is_empty() {
-        println!("no totals in {} yet: the server writes them once it has served a call", dir.display());
-        return Ok(());
-    }
-    println!(
-        "{:<10} {:>6} {:>6} {:>8} {:>6} {:>7} {:>6}",
-        "day", "calls", "builds", "build s", "failed", "limited", "starts"
-    );
-    let mut tools = std::collections::BTreeMap::<String, u64>::new();
-    let mut failures = std::collections::BTreeMap::<String, u64>::new();
-    let mut refused = std::collections::BTreeMap::<String, u64>::new();
-    let mut timed_out = std::collections::BTreeMap::<String, u64>::new();
-    let mut limits = std::collections::BTreeMap::<String, u64>::new();
-    let mut causes = std::collections::BTreeMap::<String, std::collections::BTreeMap<String, u64>>::new();
-    let mut limited = causes.clone();
-    let mut times = causes.clone();
-    let mut stuck_offers = 0u64;
-    let mut written_after_refusal = 0u64;
-    for day in shown {
-        stuck_offers += day.stuck_offers;
-        written_after_refusal += day.written_after_refusal;
-        let sum = |map: &std::collections::BTreeMap<String, u64>| map.values().sum::<u64>();
-        println!(
-            "{:<10} {:>6} {:>6} {:>8.0} {:>6} {:>7} {:>6}",
-            day.day,
-            sum(&day.calls),
-            day.builds,
-            day.build_ms as f64 / 1000.0,
-            sum(&day.failed),
-            sum(&day.limited),
-            day.starts
-        );
-        for (into, from) in [(&mut tools, &day.calls), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited)] {
-            for (name, count) in from {
-                *into.entry(name.clone()).or_default() += count;
-            }
-        }
-        for (into, from) in [(&mut causes, &day.failed_by_tool), (&mut limited, &day.limited_by_tool), (&mut times, &day.seconds_by_tool)] {
-            for (tool, by_name) in from {
-                for (name, count) in by_name {
-                    *into.entry(tool.clone()).or_default().entry(name.clone()).or_default() += count;
-                }
-            }
-        }
-    }
-    let ranked = |map: std::collections::BTreeMap<String, u64>| {
-        let mut ranked: Vec<_> = map.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let list: Vec<String> = ranked.iter().map(|(name, count)| format!("{name} {count}")).collect();
-        if list.is_empty() { "none".to_string() } else { list.join(", ") }
-    };
-    // Under a total, the tools and routes it was of, the most first.
-    let by_tool = |map: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>| {
-        let mut by_tool: Vec<_> = map.into_iter().map(|(tool, by_name)| (by_name.values().sum::<u64>(), tool, by_name)).collect();
-        by_tool.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        for (_, tool, by_name) in by_tool {
-            println!("  {tool}: {}", ranked(by_name));
-        }
-    };
-    let feedback = tools.get("send_feedback").copied().unwrap_or(0);
-    println!("\noffers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
-    println!("door:     {written_after_refusal} saves, edits or exports went through after a failing verdict refused one");
-    println!("\ncalls:    {}", ranked(tools));
-    println!("failed:   {}", ranked(failures));
-    by_tool(causes);
-    println!("refused:  {}", ranked(refused));
-    println!("timeout:  {}", ranked(timed_out));
-    println!("limited:  {}", ranked(limits));
-    by_tool(limited);
-    if !times.is_empty() {
-        println!("\ntime to answer, by tool:");
-        let bands = ["under_1s", "1_to_5s", "5_to_20s", "20_to_60s", "over_60s"];
-        let mut tools: Vec<_> = times.into_iter().map(|(tool, by)| (by.values().sum::<u64>(), tool, by)).collect();
-        tools.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        for (_, tool, by) in tools {
-            let line: Vec<String> = bands.iter().filter_map(|band| by.get(*band).map(|n| format!("{band} {n}"))).collect();
-            println!("  {tool}: {}", line.join(", "));
-        }
-    }
+    })
+    .map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(failed == 0, "{failed} of the examples have no picture");
     Ok(())
 }
 
@@ -830,8 +764,9 @@ fn main() -> Result<()> {
     match args.next().as_deref() {
         Some("serve") => return serve(args),
         Some("token") => return token(args),
-        Some("stats") => return stats(args),
+        Some("stats") => return stats::stats(args),
         Some("people") => return people(args),
+        Some("draw-examples") => return draw_examples(args),
         Some("mcp") => return stdio::run(args),
         Some("tools") => return call::tools(args),
         Some("call") => return call::call(args),
@@ -965,7 +900,7 @@ fn run_brep(args: &Args, doc: &Doc) -> Result<()> {
         triangles,
         resolution_mm: s.deflection_mm,
     }
-    .weld(1e-3);
+    .welded();
     let stats = tess.stats();
     let bounds = parcad_core::measure::Aabb::from_points(&tess.vertices)
         .context("the kernel returned a mesh with no vertices")?;
@@ -1308,6 +1243,10 @@ mod tests {
         let flags = serve.hosted.expect("hosted");
         assert_eq!(flags.edge.expect("an edge").0.origin().to_string(), "https://origin.example.test");
         assert_eq!(flags.revoked.iter().map(|id| id.as_str()).collect::<Vec<_>>(), ["u-k3x9q2mf7a", "acme"]);
+        assert_eq!(flags.service.to_string(), "none", "every account counts unless the operator says otherwise");
+        std::fs::write(dir.join("service"), "acme\nreview-*\n").unwrap();
+        let service = with(&["--service-accounts", dir.join("service").to_str().unwrap()]).unwrap();
+        assert_eq!(service.hosted.expect("hosted").service.to_string(), "acme, review-*");
         assert!(!flags.list_without_sign_in, "a visitor is refused unless the operator says otherwise");
         let listing = with(&["--edge-key", key, "--edge-origin", "origin.example.test", "--list-without-sign-in"]).unwrap();
         assert!(listing.hosted.expect("hosted").list_without_sign_in);
@@ -1329,6 +1268,8 @@ mod tests {
         assert!(stats_alone.contains("--stats-dir are read only with --hosted"), "{stats_alone}");
         std::fs::write(dir.join("bad"), "Not An Id\n").unwrap();
         let bad = with(&["--revoked", dir.join("bad").to_str().unwrap()]).err().expect("refused").to_string();
+        assert!(bad.contains(":1:") && bad.contains("not a tenant id"), "{bad}");
+        let bad = with(&["--service-accounts", dir.join("bad").to_str().unwrap()]).err().expect("refused").to_string();
         assert!(bad.contains(":1:") && bad.contains("not a tenant id"), "{bad}");
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,6 +1,5 @@
 /** The few pages a person sees while signing in. Every client-given string is escaped. */
 
-import { HEARD } from "./counts";
 
 export const escape = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -24,7 +23,7 @@ function page(title: string, body: string, wide = false): string {
 :root{--bg:#000;--panel:#0a0b0d;--field:#16181c;--line:rgb(255 255 255/.1);--line-strong:rgb(255 255 255/.18);--ink:#eef1f5;--dim:#9aa2af;--accent:#6ea8fe;--bad:#ff6b6b;
 --sans:"Geist",ui-sans-serif,system-ui,sans-serif;--mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;padding:16px}
+body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;padding:16px}
 main{width:100%;max-width:380px;background:var(--panel);border:1px solid var(--line);padding:28px}
 main.wide{max-width:640px}
 h2{font-size:15px;font-weight:500;margin:24px 0 6px}
@@ -51,6 +50,22 @@ input{font:15px var(--sans);border:1px solid var(--line-strong);background:var(-
 input:focus,button:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
 .or{display:flex;align-items:center;gap:10px;color:var(--dim);font:11.5px var(--mono);letter-spacing:.05em;text-transform:uppercase;margin:22px 0 12px}
 .or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+.asks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 12px}
+button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:column;text-align:left;text-transform:none;letter-spacing:0;font:14px/1.45 var(--sans);background:var(--field)}
+button.ask:hover{border-color:var(--accent);background:var(--field)}
+.ask img{width:100%;height:auto;display:block;margin-bottom:10px}
+.ask span{padding:0 14px}
+@media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{flex-direction:row;align-items:center;padding:0}.ask img{width:96px;margin:0}}
+.step{display:flex;align-items:center;gap:10px;font-size:16px;margin:20px 0 12px}
+.step b{display:grid;place-items:center;width:26px;height:26px;background:var(--accent);color:#000;font:13px var(--mono)}
+.ask .said{margin-top:auto;padding:10px 14px 0;font:12.5px var(--mono);color:var(--dim)}
+.ask img+span{margin-bottom:12px}
+.ask[aria-pressed=true]{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
+.ask[aria-pressed=true] .said{color:var(--accent)}
+button.back{height:48px;margin:0;font-size:13px}
+@media(max-width:560px){.ask img+span{margin:8px 0;flex:1}.ask .said{margin:0;padding:0 14px 0 0}}
+select{min-width:0;font:13px var(--sans);height:32px;color:var(--dim);background:var(--field);border:1px solid var(--line);padding:0 8px}
+@media(max-width:560px){select{font-size:16px;max-width:55%}}
 .bad{color:var(--bad)}
 .small{font-size:13px;margin:18px 0 0}
 a{color:var(--accent);text-underline-offset:3px}
@@ -123,12 +138,31 @@ export function enterCode(state: string, email: string, back: string | undefined
     `<h1>Check your email</h1>
 <p>We sent a six-digit code to ${escape(email)}. It works for 10 minutes.</p>
 ${error ? `<p class="bad">${escape(error)}</p>` : ""}
-<form method="get" action="/callback/email">
+<form method="get" action="/callback/email" id="code-form">
 <input type="hidden" name="state" value="${escape(state)}">
 <label for="code">Code</label>
 <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code">
 <button class="primary" type="submit">Sign in</button></form>
-${startOver(back, "Use another address")}`,
+${startOver(back, "Use another address")}
+<script>
+// A second press would replace the answer to the first, which carries the sign-in.
+let sent = false;
+document.getElementById("code-form").addEventListener("submit", (event) => {
+  if (sent) event.preventDefault();
+  sent = true;
+});
+addEventListener("pageshow", () => { sent = false; });
+</script>`,
+  );
+}
+
+/** For a code sent a second time, by Back or a reload: the first one went through. */
+export function signedInAlready(site: string): string {
+  return page(
+    "You're signed in",
+    `<h1>You're signed in</h1>
+<p>This code has done its job. ${site ? "You can close this page." : "Go back to your app."}</p>
+${site ? `<form method="get" action="${escape(site)}"><button class="primary" type="submit">Open ${escape(new URL(site).host)}</button></form>` : ""}`,
   );
 }
 
@@ -158,18 +192,104 @@ ${startOver(back, "Sign in with another address")}`,
   );
 }
 
-/** One question for a new account on its way back to its app: where it heard of ParCAD. Every button is one press. */
-export function heard(token: string): string {
-  const options = Object.entries(HEARD)
-    .map(([answer, label]) => `<button type="submit" name="a" value="${answer}">${escape(label)}</button>`)
-    .join("\n");
+/** First requests a new account can take back to its app: a part ParCAD has built, and the words for one like it. The copied request names ParCAD, or the app may answer with a tool of its own. */
+export const FIRST_REQUESTS = [
+  { picture: "twisted-planter", part: "a twisted planter for a small succulent, about 80 mm tall, with a saucer" },
+  { picture: "screw-top-jar", part: "a little jar with a screw-on lid for my spare screws, 40 mm across" },
+  { picture: "knurled-knob", part: "a new volume knob for my amp, 30 mm wide, the shaft is 6 mm with one flat side" },
+];
+
+/** The AI app a sign-in was for: what people call it, and where a copied request goes. */
+interface App {
+  name: string;
+  paste: string;
+  /** An address that opens a new chat with what follows it typed in, for an app that has one. */
+  typed?: string;
+}
+
+/** Null for ParCAD web, where nobody has a chat. */
+export function appOf(clientId: string): App | null {
+  if (clientId.startsWith("https://parcad.dev/")) return null;
+  if (clientId.startsWith("https://claude.ai/")) {
+    // Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content.
+    return clientId.includes("claude-code")
+      ? { name: "Claude Code", paste: "Paste it in Claude Code" }
+      : { name: "Claude", paste: "Paste it in a new Claude chat" };
+  }
+  if (clientId.startsWith("https://chatgpt.com/")) {
+    return clientId.includes("codex")
+      ? { name: "Codex", paste: "Paste it in Codex" }
+      : { name: "ChatGPT", paste: "Paste it in a new ChatGPT chat", typed: "https://chatgpt.com/?q=" };
+  }
+  return { name: "your app", paste: "Paste it in your app" };
+}
+
+/** A new account's one stop on the way back to its app: something to ask for first. Going back is what finishes the connection. */
+export function welcome(token: string, app: App): string {
+  return app.typed ? opensAChat(token, app.name, app.typed) : copiesARequest(token, app);
+}
+
+const wayBack = (token: string) => `<form method="post" action="/welcome"><input type="hidden" name="t" value="${escape(token)}">`;
+
+const asked = (part: string) => escape(`With ParCAD, make ${part}`);
+
+const picturedPart = ({ picture, part }: (typeof FIRST_REQUESTS)[number]) =>
+  `<img src="/first/${picture}.webp" alt="" width="200" height="200"><span>${escape(part[0].toUpperCase() + part.slice(1))}</span>`;
+
+function opensAChat(token: string, name: string, chat: string): string {
+  const requests = FIRST_REQUESTS.map(
+    (first) => `<button class="ask" type="submit" name="a" value="${first.picture}" data-ask="${asked(first.part)}">${picturedPart(first)}</button>`,
+  ).join("\n");
   return page(
-    "One question",
-    `<h1>Where did you hear about ParCAD?</h1>
-<p>One tap and you are back in your app. We count the answers; yours is not kept with your account.</p>
-<form method="post" action="/heard"><input type="hidden" name="t" value="${escape(token)}">
-${options}
-<button class="quiet" type="submit" name="a" value="skipped">Skip</button></form>`,
+    "You're in",
+    `<h1>You're in. What should we make first?</h1>
+${wayBack(token)}
+<p>Tap one. It opens in a new ${escape(name)} chat, ready to send.</p>
+<div class="asks">${requests}</div>
+<button class="quiet" type="submit">I have my own idea</button></form>
+<script>
+const chat = ${JSON.stringify(chat)};
+for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", () => {
+  window.open(chat + encodeURIComponent(ask.dataset.ask), "_blank", "noopener");
+});
+</script>`,
+    true,
+  );
+}
+
+function copiesARequest(token: string, app: App): string {
+  const requests = FIRST_REQUESTS.map(
+    (first) => `<button class="ask" type="button" aria-pressed="false" data-first="${first.picture}" data-ask="${asked(first.part)}">${picturedPart(first)}<span class="said" aria-live="polite">Copy</span></button>`,
+  ).join("\n");
+  return page(
+    "You're in",
+    `<h1>You're in. Make your first part</h1>
+${wayBack(token)}<input type="hidden" name="a" value="">
+<h2 class="step"><b>1</b>Tap one to copy it</h2>
+<div class="asks">${requests}</div>
+<h2 class="step"><b>2</b>${escape(app.paste)}</h2>
+<button class="primary back" type="submit">Back to ${escape(app.name)}</button></form>
+<script>
+const copy = (text) => {
+  const held = document.body.appendChild(document.createElement("textarea"));
+  held.value = text;
+  held.select();
+  const copied = document.execCommand("copy");
+  held.remove();
+  return copied;
+};
+const asks = [...document.querySelectorAll(".ask")];
+for (const ask of asks) ask.addEventListener("click", () => {
+  const copied = copy(ask.dataset.ask);
+  for (const other of asks) {
+    const taken = copied && other === ask;
+    other.setAttribute("aria-pressed", String(taken));
+    other.querySelector(".said").textContent = taken ? "Copied" : "Copy";
+  }
+  document.querySelector("[name=a]").value = copied ? ask.dataset.first : "";
+});
+</script>`,
+    true,
   );
 }
 
@@ -182,7 +302,7 @@ const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
 const EFFECTIVE = "10 November 2026";
-const PRIVACY_EFFECTIVE = "20 December 2026";
+const PRIVACY_EFFECTIVE = "26 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -199,7 +319,7 @@ export function privacy(assistant: AssistantProviders = "none"): string {
   return page(
     "Privacy · ParCAD",
     `<h1>Privacy</h1>
-<p>Effective ${PRIVACY_EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev is run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
+<p>Effective ${PRIVACY_EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev and the site parcad.dev are run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
 <h2>What we keep</h2>
 <ul>
 <li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted.</li>
@@ -215,6 +335,7 @@ ${
 <li><strong>Statistics</strong>: we count totals of how the service is used, by day or by week, such as tool calls, builds and their failures, calls a limit refused, how many people sign up, come back and get a file, what stops the others, which AI client accounts used (such as ChatGPT or Claude), how new accounts signed in, and the answers to the optional question "Where did you hear about ParCAD?"${
   assistant !== "none" ? ", and of the built-in assistant's requests: how many accounts made one, how many ended in a saved part, how many accounts used up their week's allowance, how many requests were refused and why, and what the model use cost by provider" : ""
 }. Each total is a number for a day or a week under a name from a fixed list. None holds an IP address, email address, account id, anything you wrote or any per-person record, none is combined with data that could identify you, and none reads anything from your device. Totals are added and dropped as the service changes, always within these limits; anything beyond them is a change to this notice (see Changes).</li>
+<li><strong>Visits to parcad.dev</strong>: the landing page and ParCAD web count, by the day, which pages are opened, what kind of place a visit came from (such as a search engine or an AI chat), whether the screen is a phone's and whether you are signed in, and which steps are taken, such as pressing Add to Claude, building a part or exporting a file. Each is a total under a name from a fixed list, deleted after two years. For this we set no cookie, store nothing in your browser and give your visit no id, and we keep no IP address, no account, no part and nothing you typed. A browser that sends Do Not Track or Global Privacy Control is not counted.</li>
 </ul>
 <p>Your parts hold whatever you or your AI client put in them, so keep other people's personal data and your own secrets out of them. We look inside a part only to run the service, to deal with abuse or a legal demand, or when you ask us to.</p>
 <h2>Why</h2>

@@ -12,9 +12,9 @@ type Variant = "hud" | "target" | "menu" | "tip";
 
 const SURFACE: Record<Variant, string> = {
   /** A chip resting on the viewport: measurements, tools, the report. */
-  hud: "rounded-lg border border-line bg-glass/86 backdrop-blur-lg",
+  hud: "rounded-lg border border-white/10 bg-glass/65 backdrop-blur-xl backdrop-saturate-150 [--color-ink-dim:var(--color-ink-on-glass)]",
   /** The same, marked as the thing the cursor is pointing at. */
-  target: "rounded-lg border border-gold-edge bg-glass/86 backdrop-blur-lg",
+  target: "rounded-lg border border-gold-edge bg-glass/65 backdrop-blur-xl backdrop-saturate-150 [--color-ink-dim:var(--color-ink-on-glass)]",
   /** A panel of choices, floating clear of everything. */
   menu:
     "rounded-xl border border-line bg-glass/95 backdrop-blur-lg " +

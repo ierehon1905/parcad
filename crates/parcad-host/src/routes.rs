@@ -29,6 +29,9 @@ pub struct PreviewRequest {
     pub source: String,
     /// The window's look number; see `projects::Drawn`.
     pub look: u32,
+    /// The box it was framed on; see `projects::Drawn`.
+    #[serde(default)]
+    pub framed: Option<[f64; 6]>,
 }
 
 #[derive(Deserialize)]
@@ -138,7 +141,7 @@ pub fn delete_project(name: &str) -> Result<Value, String> {
 /// `part.js` to do that would touch the user's source — and its mtime, which
 /// the picker reports — for a picture.
 pub fn save_project_preview(name: &str, request: &PreviewRequest) -> Result<Value, String> {
-    projects::write_preview_data_url(name, &request.preview, &request.source, request.look)?;
+    projects::write_preview_data_url(name, &request.preview, &request.source, request.look, request.framed)?;
     Ok(json!({ "name": name }))
 }
 
@@ -150,6 +153,19 @@ pub fn build_project(name: &str) -> Result<service::Evaluated, String> {
     let built = script::build_in(&projects::read(name)?, Some(name))?;
     let doc = service::parse_graph(built.graph.clone())?;
     service::evaluate_in_background(&doc).map_err(|e| built.locate(e))
+}
+
+/// The part on screen and how its photo is dressed, for the page to trace.
+#[derive(Deserialize)]
+pub struct PhotoRequest {
+    graph: Value,
+    #[serde(flatten)]
+    dress: crate::photo::Dress,
+}
+
+pub fn photo_scene(request: PhotoRequest) -> Result<Value, String> {
+    let doc = service::parse_graph(request.graph)?;
+    Ok(json!(crate::photo_scene::of(&doc, request.dress, service::budget(None).kernel)?))
 }
 
 /// A font file a part names, read into the glyph table its `text()` lays out:

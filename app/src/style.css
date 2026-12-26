@@ -32,6 +32,8 @@
   --color-line: #222428;
   --color-ink: #eef1f5;
   --color-ink-dim: #9aa2af;
+  /* The dim ink on frosted glass: the light sky shows through it, and #9aa2af fell to 2.3:1 there. */
+  --color-ink-on-glass: #d3d8df;
   --color-accent: #6ea8fe;
   --color-accent-deep: #23406e;
   --color-accent-edge: #3a5f9e;
@@ -41,6 +43,8 @@
      editor's matching underline. It is never used for anything else, because
      its whole job is that it means one thing. */
   --color-gold: #f5b942;
+  /* What a person marks on the part for the assistant: pins and drawn areas in the chat viewer. */
+  --color-mark: #3b82f6;
   --color-gold-edge: #8f6d2a;
   /* A `.reference()` body — the thing a part holds, not the part: the chat
      viewer's chip for one. The kernel paints the body itself the same colour,
@@ -105,6 +109,17 @@
     }
     to {
       transform: translateX(300%);
+    }
+  }
+
+  /* A band of focus travelling across a blurred picture: the mask slides over it. */
+  --animate-focus-sweep: focus-sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  @keyframes focus-sweep {
+    from {
+      mask-position: 100% 0;
+    }
+    to {
+      mask-position: 0% 0;
     }
   }
 }

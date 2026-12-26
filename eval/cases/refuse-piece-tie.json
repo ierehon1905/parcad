@@ -1,0 +1,14 @@
+{
+  "name": "refuse-piece-tie",
+  "script": "eval/scripts/refuse-piece-tie.js",
+  "why": "Op::SelectBody (.piece()) must refuse clearly when two split pieces tie ambiguously along the queried direction.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "tied ambiguously",
+        "2 of 2"
+      ]
+    }
+  }
+}

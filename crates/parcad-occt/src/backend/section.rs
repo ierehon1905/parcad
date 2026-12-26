@@ -313,7 +313,8 @@ pub(in crate::backend) enum InsetRefusal {
 /// to build; where the kernel is wrong, it says so and where.
 pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, place: &impl Fn([f64; 2]) -> DVec3) -> Result<Wire> {
     use opencascade::curve::InsetOutcome;
-    breadcrumb(&format!("stepping the {what} inward by {distance} mm"));
+    let (way, by) = if distance < 0.0 { ("outward", -distance) } else { ("inward", distance) };
+    breadcrumb(&format!("stepping the {what} {way} by {by} mm"));
     let in_section = |p: DVec3| -> String {
         let [x, y] = in_section_plane(&[p], place)[0];
         format!("({x:.2}, {y:.2})")
@@ -322,11 +323,11 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
         let (wire, report) = match outline.inset(d, SLIP_TOLERANCE_MM).map_err(InsetRefusal::Defect)? {
             InsetOutcome::Built(wire, report) => (wire, report),
             InsetOutcome::NothingLeft => {
-                return Err(InsetRefusal::TooNarrow(format!("nothing is left {d} mm inside the outline")));
+                return Err(InsetRefusal::TooNarrow(format!("nothing is left {} mm {} the outline", d.abs(), if distance < 0.0 { "outside" } else { "inside" })));
             }
             InsetOutcome::Split { loops } => {
                 return Err(InsetRefusal::TooNarrow(format!(
-                    "stepping inward by {d} mm splits the outline into {loops} loops"
+                    "stepping {way} by {} mm splits the outline into {loops} loops", d.abs()
                 )));
             }
             InsetOutcome::NotBuilt => return Err(InsetRefusal::NotBuilt),
@@ -345,22 +346,24 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
         ));
         if report.short_mm > SLIP_TOLERANCE_MM {
             return Err(InsetRefusal::TooNarrow(format!(
-                "the inset comes within {:.3} mm of the outline at {}, where the wall was to be {d} mm",
-                d - report.short_mm,
-                in_section(report.short_at)
+                "the inset comes within {:.3} mm of the outline at {}, where the wall was to be {} mm",
+                d.abs() - report.short_mm,
+                in_section(report.short_at),
+                d.abs()
             )));
         }
         if report.excess_mm > SLIP_TOLERANCE_MM {
             return Err(InsetRefusal::Defect(format!(
-                "the kernel's inset lies {:.3} mm from the outline at {}, {:.3} mm beyond the {d} mm asked, and the outline has no inward corner there to explain it",
-                d + report.excess_mm,
+                "the kernel's inset lies {:.3} mm from the outline at {}, {:.3} mm beyond the {} mm asked, and the outline has no inward corner there to explain it",
+                d.abs() + report.excess_mm,
                 in_section(report.excess_at),
-                report.excess_mm
+                report.excess_mm,
+                d.abs()
             )));
         }
-        if report.area_mm2 >= report.outline_area_mm2 {
+        if (report.area_mm2 >= report.outline_area_mm2) != (distance < 0.0) {
             return Err(InsetRefusal::Defect(format!(
-                "the kernel's inset grew the outline from {:.2} to {:.2} mm² instead of shrinking it",
+                "the kernel took the outline from {:.2} to {:.2} mm², the wrong way for a step {way}",
                 report.outline_area_mm2, report.area_mm2
             )));
         }
@@ -385,7 +388,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
                 }
             }
         }
-        (lo > 0.0).then_some(lo)
+        (lo != 0.0).then_some(lo.abs())
     };
     match attempt(distance) {
         Ok(wire) => {
@@ -411,7 +414,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
                 None => "no smaller inset built either".to_string(),
             };
             bail!(
-                "the {what} cannot be stepped inward by {distance} mm: {reason}; {most}. A wall thicker than the narrowest lobe or valley of the outline is half that lobe's width, so widen the outline there or thin the wall"
+                "the {what} cannot be stepped {way} by {by} mm: {reason}; {most}. A wall thicker than the narrowest lobe or valley of the outline is half that lobe's width, so widen the outline there or thin the wall"
             )
         }
         Err(InsetRefusal::NotBuilt) => {
@@ -421,16 +424,72 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
                 None => "nor at any smaller distance".to_string(),
             };
             bail!(
-                "the {what} cannot be stepped inward by {distance} mm: the kernel's offset builder could not step this outline inward, {smaller}. This is a limit of the kernel on this outline rather than of the outline's width; simplifying the outline where its pieces meet (one curve in place of two that join tangent) is the one change known to help"
+                "the {what} cannot be stepped {way} by {by} mm: the kernel's offset builder could not step this outline {way}, {smaller}. This is a limit of the kernel on this outline rather than of the outline's width; simplifying the outline where its pieces meet (one curve in place of two that join tangent) is the one change known to help"
             )
         }
         Err(InsetRefusal::Defect(reason)) => {
             breadcrumb(&format!("inset of {distance} mm refused: {reason}"));
             bail!(
-                "the {what} cannot be stepped inward by {distance} mm: {reason}. This is the kernel's inset being wrong rather than the outline being too narrow, so no smaller distance is offered; simplifying the outline near that point (one curve in place of two that join tangent) is the one change known to help"
+                "the {what} cannot be stepped {way} by {by} mm: {reason}. This is the kernel's inset being wrong rather than the outline being too narrow, so no smaller distance is offered; simplifying the outline near that point (one curve in place of two that join tangent) is the one change known to help"
             )
         }
     }
+}
+
+/// The outline under a seam's line, stepped back from it by the gap.
+pub(in crate::backend) fn stepped_seam_wire(stepped: &parcad_core::seam::SteppedBack, place: impl Fn([f64; 2]) -> DVec3) -> Result<Wire> {
+    let close = near_seam_wire(stepped, &place).and_then(|wire| {
+        checked_face(&stepped.near, &wire, &Vec::new(), "seam")?;
+        Ok(wire)
+    });
+    close.or_else(|why| {
+        breadcrumb(&format!("the seam's gap close round the line: {why:#}; stepping the whole outline"));
+        let (wire, fitted) = section_wire_fitted(&stepped.whole, &place, "seam")?;
+        checked_face(&stepped.whole, &wire, &fitted, "seam")?;
+        Ok(wire)
+    })
+}
+
+/// The line's own part of the inset made close round it, closed round the
+/// whole part with straight walls.
+fn near_seam_wire(stepped: &parcad_core::seam::SteppedBack, place: &impl Fn([f64; 2]) -> DVec3) -> Result<Wire> {
+    const WRITTEN_OUT_MM: f64 = 1e-5;
+    let near = section_wire(&stepped.near, place, "seam")?;
+    let mut edges: Vec<(Edge, [bool; 2], [[f64; 2]; 2])> = near
+        .edges()
+        .map(|edge| {
+            let ends = in_section_plane(&[edge.start_point(), edge.end_point()], place);
+            let ends = [ends[0], ends[1]];
+            (edge, ends.map(|p| stepped.walls.hold(p)), ends)
+        })
+        .collect();
+    let is_wall = |on_wall: [bool; 2]| on_wall == [true, true];
+    let after_the_walls = (0..edges.len()).find(|&i| !is_wall(edges[i].1) && is_wall(edges[(i + edges.len() - 1) % edges.len()].1));
+    edges.rotate_left(after_the_walls.unwrap_or(0));
+    edges.retain(|(_, on_wall, _)| !is_wall(*on_wall));
+    // Left is a straight run in from one wall, the line, and a straight run out to the other.
+    let run = |edge: Option<&(Edge, [bool; 2], [[f64; 2]; 2])>| match edge {
+        Some((_, [true, false], [wall, free])) | Some((_, [false, true], [free, wall])) => Some((*wall, *free)),
+        _ => None,
+    };
+    let (true, Some((wall, start)), Some((_, end))) = (edges.len() > 2, run(edges.first()), run(edges.last())) else {
+        bail!("the seam's line, stepped back by its gap, does not run from one side of the part to the other");
+    };
+    let mut far = stepped.far;
+    if (wall[1] > 0.0) == (far[0][1] > 0.0) {
+        far.reverse();
+    }
+    let line = 1..edges.len() - 1;
+    // The line's edges go first: each keeps the vertex it shares with the next, and the straight walls take theirs.
+    let mut closed = edges[line]
+        .iter()
+        .map(|(edge, ..)| edge.written_out(WRITTEN_OUT_MM))
+        .collect::<Result<Vec<Edge>, String>>()
+        .map_err(|e| anyhow::anyhow!(e))?;
+    closed.push(Edge::segment(place(end), place(far[0])));
+    closed.extend(far.windows(2).map(|w| Edge::segment(place(w[0]), place(w[1]))));
+    closed.push(Edge::segment(place(far[3]), place(start)));
+    Ok(Wire::from_edges(&closed))
 }
 
 /// The planar face a section wire bounds, checked by `BRepCheck` unless the
@@ -555,7 +614,7 @@ pub(in crate::backend) fn facet_sag_between(ruled: &Shape, smooth: &Shape) -> f6
 /// only its own point, so the points are asked in runs side by side, each
 /// thread with a lookup of its own.
 pub(in crate::backend) fn boundary_distances(points: &[DVec3], to: &Shape) -> Vec<Option<f64>> {
-    // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+    // A finished shape is only read here, and OCCT reads one from many threads: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
     struct Read<'a>(&'a Shape);
     unsafe impl Sync for Read<'_> {}
     impl Read<'_> {

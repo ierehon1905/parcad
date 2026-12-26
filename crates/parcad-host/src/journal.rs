@@ -7,6 +7,8 @@
 //!
 //! What stood on screen unsaved is kept in the same folder and was never the
 //! part, so it is listed as itself and no change is measured from it.
+//!
+//! What a model does with it, measured: docs/PERCEPTION.md §43.
 
 use crate::projects::{self, SOURCE};
 use crate::versions::{self, By};

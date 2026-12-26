@@ -203,7 +203,8 @@ impl ChamferFace {
 
 /// A chamfer whose two legs differ: the node's `distance` lies on `face`,
 /// and exactly one of `other` and `angle` says how far the bevel reaches on
-/// the face across the edge.
+/// the face across the edge. docs/GOTCHAS.md, "A chamfer with unequal legs
+/// is measured".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChamferLegs {
@@ -727,6 +728,38 @@ mod tests {
     }
 
     #[test]
+    fn a_group_is_a_place_whose_name_nothing_else_has() {
+        let doc = two_bodies(2);
+        fn grouped(doc: &Doc, first: &[&str], second: &[&str]) -> Doc {
+            let mut doc = doc.clone();
+            let Op::Bodies { bodies } = &mut doc.nodes[2].op else { unreachable!() };
+            for (body, group) in bodies.iter_mut().zip([first, second]) {
+                body.group = group.iter().map(|g| g.to_string()).collect();
+            }
+            doc
+        }
+        let name = doc.bodies().unwrap()[1].name.clone();
+        let err = |doc: &Doc| doc.topo_order().unwrap_err().to_string();
+
+        let nested = grouped(&doc, &["face"], &["face", "dial"]);
+        nested.topo_order().unwrap();
+        let names = nested.names();
+        assert_eq!(names.under("face").unwrap().len(), 2);
+        assert_eq!(names.under("dial").unwrap(), [name.as_str()]);
+
+        let bodies_name = grouped(&doc, &[&name], &[]);
+        assert!(err(&bodies_name).contains("names a body and a group"), "{}", err(&bodies_name));
+        let twice = grouped(&doc, &["near", "screws"], &["far", "screws"]);
+        assert!(err(&twice).contains("two groups are both named \"screws\""), "{}", err(&twice));
+        let mut one_object = grouped(&doc, &["near"], &["far"]);
+        let Op::Bodies { bodies } = &mut one_object.nodes[2].op else { unreachable!() };
+        bodies.iter_mut().for_each(|body| body.printed_together = Some("tag".into()));
+        assert!(err(&one_object).contains("from two different groups"), "{}", err(&one_object));
+        let nameless = grouped(&doc, &[" "], &[]);
+        assert!(err(&nameless).contains("a group with an empty name"), "{}", err(&nameless));
+    }
+
+    #[test]
     fn vertex_target_preserves_the_authored_corner_intent() {
         let op: Op = serde_json::from_str(
             r#"{"op":"fillet","child":0,"radius":2,"vertices":">X and >Y and >Z","expect":{"count":1}}"#,
@@ -850,6 +883,10 @@ pub enum Op {
         /// `[x, y]` corners and curve entries, anticlockwise, first corner not
         /// repeated.
         profile: Vec<SectionEntry>,
+        /// Optional closed cutout profiles lying strictly inside `profile` and
+        /// disjoint from each other; empty for a single-boundary extrusion.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holes: Vec<Vec<SectionEntry>>,
         /// Full thickness along Z.
         height: f64,
         /// Draft angle in degrees: the walls lean in by this much going up, so
@@ -1058,6 +1095,13 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         open: Option<FaceTarget>,
     },
+    // --- Manufacturing-process / DFM passes ---
+    // Architectural boundary (Core v2 Phase 4B): `BridgeHoles` and `TeardropHoles`
+    // are kept in the IR for backward compatibility and lowered in `parcad-occt`'s
+    // dedicated `backend/dfm.rs` module. New manufacturing-process passes belong in
+    // `backend/dfm` or compose over face/hole selectors + standard booleans rather
+    // than adding new core B-rep `Op` variants.
+
     /// Step the material over every hole that opens up out of a flat ceiling
     /// facing down as printed, so each layer over it bridges: one layer up, a
     /// slot the hole's width run the way the ceiling's strands lie; a second,
@@ -1102,12 +1146,62 @@ pub enum Op {
         /// Which way is up on the printer; +z when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         up: Option<V3>,
+        /// The line to cut along in place of the plane, so the sides lock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seam: Option<crate::seam::Seam>,
+        /// Holes in the cut face for loose pins, each an [`Op::Pin`] of the
+        /// same cut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pins: Option<crate::pins::Pins>,
+    },
+    /// One loose pin of a cut: `child`, `level`, `up` and `pins` are the
+    /// cut's own, and `index` counts along the cut face.
+    Pin {
+        child: NodeId,
+        level: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
+        pins: crate::pins::Pins,
+        index: usize,
+    },
+    /// `mark`, drawn flat about the origin and reading along x, cut `deep`
+    /// into the flat of the child furthest out along `out`, where there is room.
+    Mark {
+        child: NodeId,
+        mark: NodeId,
+        out: V3,
+        /// As far this way as there is room; the roomiest place when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<V3>,
+        deep: f64,
+    },
+    /// The child with every wall that runs along `up` moved in by `gap`, and
+    /// its top and bottom left as they are: a piece that drops into the
+    /// [`Op::PocketFor`] the child itself.
+    StepIn {
+        child: NodeId,
+        gap: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
+    },
+    /// The room the child drops into along `up`: its outline, straight from
+    /// its bottom to its top, so an edge rounded on the piece never closes it in.
+    PocketFor {
+        child: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        up: Option<V3>,
     },
     /// One solid of a child in `of` pieces, counted along x, then y, then z.
     Piece {
         child: NodeId,
         index: usize,
         of: usize,
+    },
+    /// One solid of a multi-piece child selected by geometric intent (`at`,
+    /// `in`, `size`, `nearest`) rather than raw index order.
+    SelectBody {
+        child: NodeId,
+        selector: crate::select_body::BodySelector,
     },
 
     /// Round the B-rep edges matched by `selector`.
@@ -1271,6 +1365,18 @@ pub enum Op {
     Bodies {
         bodies: Vec<NamedBody>,
     },
+
+    /// Composable multi-body sub-assembly that may be rigidly transformed,
+    /// placed, anchored, and mated as one unit while keeping its members unfused.
+    Group {
+        bodies: Vec<NamedBody>,
+    },
+
+    /// Extract one named solid out of a composable group (or rigid transform of one).
+    GroupMember {
+        group: NodeId,
+        name: String,
+    },
 }
 
 /// One [`Op::SurfaceLoft`] curve, lying flat at `z`.
@@ -1389,7 +1495,7 @@ pub struct NamedBody {
     pub printed_up: Option<V3>,
     /// How the body is made when it is not printed: cut from a sheet.
     /// `print_check` holds it to that process instead of to a printer's.
-    /// Written by `.made()`.
+    /// Written by `.made()`. What is not built yet: docs/SHEET_GOODS.md.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<Process>,
     /// What the body is when it is bought rather than made, in the author's
@@ -1402,6 +1508,11 @@ pub struct NamedBody {
     /// places. Absent is an object of its own. Written by `printedTogether()`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printed_together: Option<String>,
+    /// The groups the script returned it in, outermost first: `display` for
+    /// `return { display: { ring } }`. A reader's: a row to fold, a name a
+    /// check may use for every body in it. Nothing built or printed reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group: Vec<String>,
 }
 
 impl NamedBody {
@@ -3037,8 +3148,13 @@ pub struct Doc {
     /// prints, and `moves` and `pushes` checks are judged over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanism: Option<crate::mechanism::Mechanism>,
+    /// The same for a part that moves in several ways, each by its name and
+    /// on a drive of its own; never beside `mechanism`. Read both through
+    /// [`Doc::linkages`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub movements: Vec<crate::mechanism::Mechanism>,
     /// What the part is for, written by the author at the top of the script
-    /// (`brief({ envelope, budgetCm3, ... })`) and reported against on every
+    /// (`brief: { envelope, budgetCm3, ... }`) and reported against on every
     /// build; see [`crate::brief`]. Data, not a body, and never a door: a
     /// part is over its envelope for most of the time it is designed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3188,13 +3304,15 @@ impl Doc {
                     }
                     // A cutter or frame reference leaves no solid of its own, so it cannot colour one.
                     let operands = match &node.op {
+                        Op::GroupMember { group, name } => crate::group::find_group_member_child(self, *group, name).into_iter().collect(),
                         Op::Difference { base, .. }
                         | Op::Place { child: base, .. }
                         | Op::DefineAnchor { child: base, .. }
                         | Op::Fillet { child: base, .. }
                         | Op::Chamfer { child: base, .. }
                         | Op::Shell { child: base, .. }
-                        | Op::Patch { child: base, .. } => vec![*base],
+                        | Op::Patch { child: base, .. }
+                        | Op::SelectBody { child: base, .. } => vec![*base],
                         _ => self.children_of(id).unwrap_or_default(),
                     };
                     stack.extend(operands.into_iter().rev());
@@ -3202,6 +3320,17 @@ impl Doc {
                 None
             })
             .collect()
+    }
+
+    /// The names a check may use: every body, and every group of them.
+    pub fn names(&self) -> crate::checks::Names<'_> {
+        crate::checks::Names::of(self.bodies().unwrap_or_default())
+    }
+
+    /// Every movement the part declares, resolved: the one its unnamed
+    /// mechanism is, or each named one, in the script's order.
+    pub fn linkages(&self) -> Result<Vec<crate::mechanism::Linkage>, String> {
+        self.mechanism.iter().chain(&self.movements).map(crate::mechanism::Mechanism::resolve).collect()
     }
 
     /// The names of the reference bodies, in the script's order; empty for a
@@ -3232,7 +3361,7 @@ impl Doc {
         let node = self.node(id)?;
         let mut op = serde_json::to_value(&node.op)?;
         if let Value::Object(fields) = &mut op {
-            for field in ["child", "base"] {
+            for field in ["child", "base", "group"] {
                 if let Some(v) = fields.get_mut(field) {
                     *v = Value::String("#".into());
                 }
@@ -3291,7 +3420,8 @@ impl Doc {
             | Op::SurfaceRevolve { .. }
             | Op::SurfaceLoft { .. }
             | Op::SurfaceSweep { .. } => vec![],
-            Op::Bodies { bodies } => bodies.iter().map(|b| b.child).collect(),
+            Op::Bodies { bodies } | Op::Group { bodies } => bodies.iter().map(|b| b.child).collect(),
+            Op::GroupMember { group, .. } => vec![*group],
             Op::Stitch { children, .. } => children.clone(),
             Op::Trim { child, tool, .. } => std::iter::once(*child).chain(*tool).collect(),
             Op::Patch { child, selector, .. } => {
@@ -3348,7 +3478,16 @@ impl Doc {
             | Op::BridgeHoles { child, .. }
             | Op::TeardropHoles { child, .. }
             | Op::SplitAt { child, .. }
+            | Op::Pin { child, .. }
+            | Op::StepIn { child, .. }
+            | Op::PocketFor { child, .. }
             | Op::Piece { child, .. } => vec![*child],
+            Op::SelectBody { child, selector } => {
+                let mut v = vec![*child];
+                selector.referenced_nodes(&mut v);
+                v
+            }
+            Op::Mark { child, mark, .. } => vec![*child, *mark],
         })
     }
 
@@ -3361,7 +3500,8 @@ impl Doc {
             | Op::Fillet { child, .. }
             | Op::Chamfer { child, .. }
             | Op::Shell { child, .. }
-            | Op::Patch { child, .. } => vec![*child],
+            | Op::Patch { child, .. }
+            | Op::SelectBody { child, .. } => vec![*child],
             _ => self.children_of(id)?,
         })
     }
@@ -3373,12 +3513,15 @@ impl Doc {
         let order = self.topo_order().ok()?;
         let entries = order.iter().flat_map(|&id| -> Vec<&SectionEntry> {
             match &self.nodes[id].op {
-                Op::Extrude { profile, .. } | Op::Revolve { profile } | Op::Sweep { profile, .. } => profile.iter().collect(),
+                Op::Extrude { profile, holes, .. } => profile.iter().chain(holes.iter().flatten()).collect(),
+                Op::Revolve { profile } | Op::Sweep { profile, .. } => profile.iter().collect(),
                 Op::Loft { sections, .. } => sections.iter().flat_map(|s| s.outline.iter()).collect(),
                 Op::SurfaceExtrude { curve, .. } | Op::SurfaceRevolve { curve, .. } | Op::SurfaceSweep { curve, .. } => {
                     curve.iter().collect()
                 }
                 Op::SurfaceLoft { sections, .. } => sections.iter().flat_map(|s| s.curve.iter()).collect(),
+                Op::SplitAt { seam: Some(seam), .. } => seam.line.iter().collect(),
+                Op::SplitAt { pins: Some(pins), .. } | Op::Pin { pins, .. } => pins.outline.iter().flatten().collect(),
                 _ => Vec::new(),
             }
         });

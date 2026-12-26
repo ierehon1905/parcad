@@ -95,7 +95,9 @@ const saucer = dish
   .smooth(easeRadius);
 
 return {
-  planter: planter.at(0, 0, saucerFloor + bumpHeight),
-  saucer,
+  bodies: {
+    planter: planter.at(0, 0, saucerFloor + bumpHeight),
+    saucer,
+  },
   checks: [{ touching: ["planter", "saucer"], why: "the pot stands on the saucer's bumps" }],
 };

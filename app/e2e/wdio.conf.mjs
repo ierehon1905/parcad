@@ -2,7 +2,8 @@ import { fileURLToPath } from "node:url";
 
 // `parcad` is the headless CLI binary; the Tauri package produces
 // `parcad-app`, which is the process this suite must exercise.
-const appBinaryPath = fileURLToPath(new URL("../../target/debug/parcad-app", import.meta.url));
+// PARCAD_E2E_APP names another build of it.
+const appBinaryPath = process.env.PARCAD_E2E_APP ?? fileURLToPath(new URL("../../target/debug/parcad-app", import.meta.url));
 
 // A port of this suite's own, inherited by the spawned app. Without it the
 // app under test races whatever parcad the developer already has open for
@@ -17,7 +18,7 @@ process.env.PARCAD_HTTP_PORT ??= "4457";
  */
 export const config = {
   runner: "local",
-  specs: ["./draws-the-part.e2e.mjs", "./bracket.e2e.mjs", "./part-menu.e2e.mjs", "./session.e2e.mjs"],
+  specs: ["./draws-the-part.e2e.mjs", "./bracket.e2e.mjs", "./part-menu.e2e.mjs", "./session.e2e.mjs", "./photo.e2e.mjs"],
   maxInstances: 1,
   capabilities: [{
     browserName: "tauri",

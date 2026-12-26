@@ -15,6 +15,10 @@
 
 pub mod arguments;
 pub mod assets;
+mod chat_viewer;
+pub mod close_up;
+#[cfg(not(target_os = "emscripten"))]
+pub mod disk_cache;
 pub mod docs;
 pub(crate) mod dsl_sources {
     include!(concat!(env!("OUT_DIR"), "/dsl_sources.rs"));
@@ -31,20 +35,35 @@ pub mod limits;
 #[cfg(not(target_os = "emscripten"))]
 pub mod http;
 pub mod mcp;
+mod in_pieces;
+pub mod meshed;
+mod mesh_walk;
+mod mistakes;
 pub mod page;
+pub mod parts_page;
 pub mod people;
+#[cfg(feature = "gpu-photo")]
+pub mod live_photo;
 pub mod photo;
+mod photo_scene;
 mod png_text;
 pub mod projects;
 pub mod reply_budget;
 pub mod routes;
+mod saving;
 pub mod script;
 pub mod service;
+pub mod service_accounts;
 pub mod session;
 pub mod signing;
 pub mod stats;
+mod stopped;
 pub mod storage;
 pub mod tenant;
 mod unbuilt;
 pub mod variants;
 pub mod versions;
+mod marked_view;
+mod part_watch;
+mod viewer_pack;
+mod verdict_reply;

@@ -4,7 +4,7 @@
 //!
 //! Two builds of a body are compared face by face and edge by edge, not by
 //! their totals: four holes turned on their circle leave the size, the volume,
-//! the centroid and every count as they were. docs/GOTCHAS.md, "Two bodies
+//! the centroid and every count as they were. docs/DEV_GOTCHAS.md, "Two bodies
 //! with one volume, one size and one centroid".
 
 use crate::{round_mm, round_point, Evaluated};

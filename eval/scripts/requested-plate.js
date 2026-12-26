@@ -1,5 +1,5 @@
 // The head-to-head's plate and notch briefs in one part, their numbers
-// written as the part's own checks (docs/NEXT.md, "Requirements first"):
+// written as the part's own checks (docs/PERCEPTION.md §23):
 // 80 × 50 × 6, four Ø6 through holes 10 mm in from each edge, a 10 × 8
 // notch on an 80 mm edge, and a Ø4 hole 3 mm deep. The last two checks are
 // the bench's misreads written as checks, and fail on what the part has.

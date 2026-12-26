@@ -10,17 +10,34 @@
 
 mod updates;
 
-use parcad_host::{http, mcp, projects, routes, service, session, variants};
-use service::Evaluated;
+use parcad_host::{http, live_photo, mcp, meshed, photo, projects, routes, service, session, variants};
 
-#[tauri::command]
-fn evaluate(graph: serde_json::Value, measure_later: Option<bool>) -> Result<Evaluated, String> {
+#[tauri::command(async)]
+async fn evaluate(
+    graph: serde_json::Value,
+    measure_later: Option<bool>,
+    first_draw: Option<bool>,
+    arriving: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
     let doc = service::parse_graph(graph)?;
-    if measure_later == Some(true) {
-        service::evaluate_first(&doc, None)
-    } else {
-        service::evaluate(&doc, None)
-    }
+    tokio::task::spawn_blocking(move || {
+        let evaluated = if measure_later == Some(true) {
+            let budget = (first_draw == Some(true)).then(service::patience_of_a_window);
+            service::arriving::watched(arriving, || service::evaluate_first(&doc, budget))?
+        } else {
+            service::evaluate(&doc, None)?
+        };
+        meshed::pack(evaluated)
+    })
+    .await
+    .map_err(|e| format!("the evaluation task did not finish: {e}"))?
+    .map(tauri::ipc::Response::new)
+}
+
+/// The bodies drawn so far of an evaluation still under way, after the first `seen`.
+#[tauri::command(async)]
+async fn arriving(name: String, seen: usize) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(service::arriving::next(&name, seen).await.concat())
 }
 
 /// Off the main thread: the part is on screen while this runs.
@@ -43,8 +60,11 @@ fn beside_each_other(variants: Vec<variants::InWindow>) -> Result<variants::Besi
 /// Off the main thread: a thumbnail is built in the background, and must not
 /// hold up the window while it is.
 #[tauri::command(async)]
-fn build_project(name: String) -> Result<Evaluated, String> {
-    routes::build_project(&name)
+async fn build_project(name: String) -> Result<tauri::ipc::Response, String> {
+    tokio::task::spawn_blocking(move || meshed::pack(routes::build_project(&name)?))
+        .await
+        .map_err(|e| format!("the build task did not finish: {e}"))?
+        .map(tauri::ipc::Response::new)
 }
 
 /// A font beside a part, read into the glyph table its `text()` lays out. Off
@@ -105,6 +125,46 @@ fn write_and_reveal(
     let written = service::write_export(export, &path.to_string_lossy())?;
     let _ = service::reveal(&written);
     Ok(written)
+}
+
+#[tauri::command(async)]
+fn photo_offered() -> serde_json::Value {
+    photo::offered()
+}
+
+#[tauri::command(async)]
+fn trace_photos_on(on: photo::Processor) -> Result<serde_json::Value, String> {
+    photo::choose_processor(on)?;
+    Ok(photo::offered())
+}
+
+#[tauri::command(async)]
+fn stage_photo(asked: live_photo::Staging) -> Result<live_photo::Staged, String> {
+    live_photo::stage(asked)
+}
+
+/// Raw bytes: a frame is megabytes, many times a second.
+#[tauri::command(async)]
+fn look_at_photo(at: live_photo::LookAt) -> Result<tauri::ipc::Response, String> {
+    live_photo::look(at).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command(async)]
+fn let_go_of_photo(window: String) {
+    live_photo::let_go(&window);
+}
+
+/// The picture on screen, kept beside the part it is of.
+#[tauri::command(async)]
+fn keep_photo(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("a photo is sent as its bytes".into());
+    };
+    let project = request.headers().get("project").ok_or("which part is the photo of?")?;
+    let project = percent_encoding::percent_decode(project.as_bytes()).decode_utf8().map_err(|e| e.to_string())?;
+    let kept = photo::keep(&project, png)?.to_string_lossy().into_owned();
+    let _ = service::reveal(&kept);
+    Ok(kept)
 }
 
 /// The project folder, shared with the browser host and with MCP.
@@ -211,8 +271,8 @@ fn editor() -> Option<service::Editor> {
 /// The thumbnail alone. See the HTTP adapter's `save_project_preview` for why
 /// this does not go through `save_project`.
 #[tauri::command]
-fn save_project_preview(name: String, preview: String, source: String, look: u32) -> Result<(), String> {
-    projects::write_preview_data_url(&name, &preview, &source, look)
+fn save_project_preview(name: String, preview: String, source: String, look: u32, framed: Option<[f64; 6]>) -> Result<(), String> {
+    projects::write_preview_data_url(&name, &preview, &source, look, framed)
 }
 
 /// A part's thumbnail as a data URL, asked for one card at a time.
@@ -300,7 +360,7 @@ async fn serve_http<R: tauri::Runtime>(assets: std::sync::Arc<TauriAssets<R>>) {
 /// port, the window comes up, paints nothing, and says nothing, while the HTTP
 /// host below still serves the UI by reading `app/dist` off disk. "Browser
 /// works, webview dead" reads as a broken webview and is nothing of the kind;
-/// the fix is a build flag, so name it. See docs/GOTCHAS.md.
+/// the fix is a build flag, so name it. See docs/DEV_GOTCHAS.md.
 fn warn_if_the_window_awaits_a_dev_server<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
 
@@ -421,6 +481,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             evaluate,
+            arriving,
             measure,
             measure_aside,
             beside_each_other,
@@ -428,6 +489,12 @@ pub fn run() {
             export_stl,
             export_3mf,
             export_step,
+            photo_offered,
+            trace_photos_on,
+            stage_photo,
+            look_at_photo,
+            let_go_of_photo,
+            keep_photo,
             list_projects,
             read_project,
             save_project,

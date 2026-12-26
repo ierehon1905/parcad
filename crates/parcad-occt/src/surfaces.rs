@@ -74,7 +74,7 @@ const SAMPLES_PER_FACE: usize = 6;
 /// An offset folds where the distance times the curvature toward it reaches
 /// one, and is refused before that: past this the offset skin moves at under
 /// an eighth of the surface's speed, and the mesher leaves holes in it
-/// (docs/GOTCHAS.md, "A thickened fold meshed open").
+/// (docs/DEV_GOTCHAS.md, "A thickened fold meshed open").
 const FOLD_LIMIT: f64 = 0.88;
 
 /// Points per continuous stretch of a surface, each way, that the search for
@@ -657,13 +657,13 @@ pub(super) fn stitch(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, children
         }
         let closed = facing_outward(closed, &|| format!("node {id} ({label})'s stitched solid"))?;
         // Span by span: the whole-face integral misreads B-spline walls
-        // (docs/GOTCHAS.md, "The volume integral misreads a thickened pleat").
+        // (docs/DEV_GOTCHAS.md, "The volume integral misreads a thickened pleat").
         let (volume, _) = closed.volume_by_spans(STITCH_VOLUME_EPS).map_err(kernel(id, label))?;
         if !(volume > 0.0) {
             bail!("node {id} ({label}): the stitched shell closes but encloses {volume:.3} mm³; its faces do not bound one region. Check that no surface passes through another");
         }
         breadcrumb(&format!("stitch node {id} closed into a solid of {volume:.3} mm³"));
-        return Ok(BuiltShape { shape: closed, lineage, features, collisions: Vec::new(), frame: KernelAnchor::at(offset), anchors: KernelAnchors::default() }.named(node.tag.as_deref()));
+        return Ok(BuiltShape { shape: closed, lineage, features, collisions: Vec::new(), frame: KernelAnchor::at(offset), anchors: KernelAnchors::default(), group: None }.named(node.tag.as_deref()));
     }
     if solid {
         bail!(
@@ -676,7 +676,7 @@ pub(super) fn stitch(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, children
             free_edge_listing(&sewn, 6)
         );
     }
-    Ok(BuiltShape { shape: sewn, lineage, features, collisions: Vec::new(), frame: KernelAnchor::at(offset), anchors: KernelAnchors::default() }.named(node.tag.as_deref()))
+    Ok(BuiltShape { shape: sewn, lineage, features, collisions: Vec::new(), frame: KernelAnchor::at(offset), anchors: KernelAnchors::default(), group: None }.named(node.tag.as_deref()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -741,7 +741,7 @@ pub(super) fn trim(
     }
     let lineage = through_history(doc, vec![base.lineage], &base.shape, &history, &split);
     if keep == TrimKeep::Both {
-        return Ok(BuiltShape { shape: split, lineage, features: base.features, collisions: base.collisions, frame: base.frame, anchors: base.anchors }.named(node.tag.as_deref()));
+        return Ok(BuiltShape { shape: split, lineage, features: base.features, collisions: base.collisions, frame: base.frame, anchors: base.anchors, group: None }.named(node.tag.as_deref()));
     }
     let inside = split.face_inside_points().map_err(kernel(id, label))?;
     let mut kept: Vec<Face> = Vec::new();
@@ -811,7 +811,7 @@ pub(super) fn trim(
     let pieces: Shape = Compound::from_shapes(kept.into_iter().map(Shape::from)).into();
     let (shape, sew_history, _) = pieces.sewn(1e-7).map_err(kernel(id, label))?;
     let lineage = through_history(doc, vec![lineage], &pieces, &sew_history, &shape);
-    Ok(BuiltShape { shape, lineage, features: base.features, collisions: base.collisions, frame: base.frame, anchors: base.anchors }.named(node.tag.as_deref()))
+    Ok(BuiltShape { shape, lineage, features: base.features, collisions: base.collisions, frame: base.frame, anchors: base.anchors, group: None }.named(node.tag.as_deref()))
 }
 
 /// Where an offset of `distance` along the normal folds: the first sample at
@@ -848,7 +848,7 @@ fn refuse_fold(id: NodeId, label: &str, doing: &str, amount: f64, side: &str, fo
 fn walls_at(solid: &Shape, lateral: &HashSet<usize>, samples: &[FaceSample], along: f64, against: f64) -> Vec<Option<(f64, DVec3)>> {
     // The part's own tessellation, made now rather than at the end: the search
     // seeds from triangles instead of an extrema grid per point, and every
-    // face a later operation leaves alone keeps it (docs/GOTCHAS.md).
+    // face a later operation leaves alone keeps it (docs/DEV_GOTCHAS.md).
     drop(opencascade::mesh::Mesher::new(solid));
     let mut nearest = solid.nearest_boundary();
     let half = (along + against) / 2.0;
@@ -961,7 +961,7 @@ pub(super) fn thicken(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, child: 
     }
     breadcrumb(&format!("thicken node {id}: {read} of {} samples measure {lo:.5} to {hi:.5} mm, {thickness} asked", samples.len()));
     record(Measured { thickened_mm: Some([lo, hi]), ..Measured::default() });
-    Ok(BuiltShape { shape: solid, lineage, features: base.features, collisions: base.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default() }.named(node.tag.as_deref()))
+    Ok(BuiltShape { shape: solid, lineage, features: base.features, collisions: base.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default(), group: None }.named(node.tag.as_deref()))
 }
 
 pub(super) fn offset_surface(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, child: NodeId, distance: f64) -> Result<BuiltShape> {
@@ -1012,7 +1012,7 @@ pub(super) fn offset_surface(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, 
     }
     record(Measured { offset_mm: Some([lo, hi]), ..Measured::default() });
     let lineage = through_history(doc, vec![base.lineage], &base.shape, &history, &moved);
-    Ok(BuiltShape { shape: moved, lineage, features: base.features, collisions: base.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default() }.named(node.tag.as_deref()))
+    Ok(BuiltShape { shape: moved, lineage, features: base.features, collisions: base.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default(), group: None }.named(node.tag.as_deref()))
 }
 
 #[cfg(test)]

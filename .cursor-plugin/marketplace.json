@@ -1,0 +1,17 @@
+{
+  "name": "parcad",
+  "owner": {
+    "name": "Leon Minasian",
+    "email": "contact@parcad.dev"
+  },
+  "metadata": {
+    "description": "ParCAD: open source CAD that an agent can drive."
+  },
+  "plugins": [
+    {
+      "name": "parcad",
+      "source": "packaging/cursor-plugin",
+      "description": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL."
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "0.0.73, first attempt": [
+    {"name": "bundle windows", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "bundle-linux ubuntu", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "bundle macos", "conclusion": "cancelled", "steps": [], "annotations": ["The job was not acquired by Runner of type hosted even after multiple attempts", "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."]},
+    {"name": "image", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "draft", "conclusion": "skipped", "steps": [], "annotations": []}
+  ],
+  "0.0.73, third attempt": [
+    {"name": "bundle macos", "conclusion": "cancelled", "steps": ["success"], "annotations": ["The run was canceled by @ierehon1905.", "Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cac", "The operation was canceled.", "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."]},
+    {"name": "bundle-linux ubuntu", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "image", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "bundle windows", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "draft", "conclusion": "cancelled", "steps": [], "annotations": []}
+  ],
+  "0.0.76": [
+    {"name": "bundle windows", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "bundle-linux ubuntu", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "bundle macos", "conclusion": "cancelled", "steps": [], "annotations": ["The job was not acquired by Runner of type hosted even after multiple attempts", "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."]},
+    {"name": "image", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "draft", "conclusion": "skipped", "steps": [], "annotations": []}
+  ],
+  "0.0.78, first trial": [
+    {"name": "bundle macos", "conclusion": "cancelled", "steps": [], "annotations": ["The job was not acquired by Runner of type hosted even after multiple attempts", "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."]},
+    {"name": "bundle-linux ubuntu", "conclusion": "failure", "steps": ["success"], "annotations": ["Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cac", "Process completed with exit code 1."]},
+    {"name": "bundle windows", "conclusion": "failure", "steps": ["success"], "annotations": ["Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cac", "Process completed with exit code 1."]},
+    {"name": "image", "conclusion": "skipped", "steps": [], "annotations": []},
+    {"name": "draft", "conclusion": "skipped", "steps": [], "annotations": []}
+  ],
+  "0.0.61": [
+    {"name": "bundle windows", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "bundle-linux ubuntu", "conclusion": "failure", "steps": ["success"], "annotations": ["Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cac", "Process completed with exit code 2."]},
+    {"name": "bundle macos", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "image", "conclusion": "skipped", "steps": [], "annotations": []},
+    {"name": "draft", "conclusion": "skipped", "steps": [], "annotations": []}
+  ],
+  "0.0.77": [
+    {"name": "bundle-linux ubuntu", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "bundle windows", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "bundle macos", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "image", "conclusion": "success", "steps": ["success"], "annotations": []},
+    {"name": "draft", "conclusion": "success", "steps": ["success"], "annotations": []}
+  ]
+}

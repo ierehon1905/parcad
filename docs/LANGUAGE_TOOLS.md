@@ -59,7 +59,7 @@ discover any of those. Two sting in particular. `loft` and `sweep` are the ops
 CLAUDE.md holds up as the trap — shipped, measured exact, and moving nothing
 closer to building; an op no example uses is invisible on the agent surface,
 which is one concrete reason why. And `clearance` / `counterbore` /
-`METRIC_FASTENERS` are the fastener table CLAUDE.md says must *never* be a
+`METRIC_FASTENERS` are the fastener table app/CLAUDE.md says must *never* be a
 literal in a part: the rule existed while the agent surface never mentioned the
 table it points at.
 
@@ -96,7 +96,7 @@ with real signatures, parameter names and JSDoc, grouped and prefaced by the
 file's own module comment. It is served as `read_docs`, whose `dsl` topic is that
 index and whose other topics `include_str!` the prose documents, so moving or
 deleting one breaks the build rather than the reader. A topic longer than one
-reply a client will show — docs/GOTCHAS.md, "A tool reply over 50,000
+reply a client will show — docs/DEV_GOTCHAS.md, "A tool reply over 50,000
 characters" — is served as its contents and then one `section` at a time, cut at
 its own headings; `every_reply_fits_in_what_a_client_shows` and
 `the_sections_add_up_to_the_whole_document` hold both halves of that.

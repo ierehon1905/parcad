@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { FEATURES, GUIDES, HUE, SITE, asset, type Guide } from "../content";
+import { countCopy } from "../counts";
 import { MediaFrame } from "./clip";
 import { FeatureRows } from "./features";
 import { Button, Divider, Label, Rail, Rails, SectionHead, Square, cn } from "./frame";
@@ -135,11 +136,13 @@ export function GuidePage({ guide: g }: { guide: Guide }) {
 
 function useCopy(text: string) {
   const [copied, setCopied] = useState(false);
-  const copy = () =>
+  const copy = () => {
+    countCopy(text);
     navigator.clipboard?.writeText(text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
     });
+  };
   return { copied, copy };
 }
 

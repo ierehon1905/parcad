@@ -78,6 +78,12 @@ dropping it.
   at such a pass-through and rebuilds every face of a cut edge. A fillet
   ending exactly on a hole's rim built with two wires touching at no
   vertex. Header inside the patch; not yet offered upstream.
+- `0008-offset-a-curve-past-a-re-entrant-corner.patch` —
+  `BRepOffsetAPI_MakeOffset` with intersection joins failed on any closed
+  outline where a B-spline met its neighbour at a re-entrant corner. The
+  fallback bisector now turns to the re-entrant side, and a curve's parallel
+  is continued along its end tangent far enough to reach the crossing. Header
+  inside the patch; not yet offered upstream.
 - `0009-skip-an-edge-proven-clear-of-a-face.patch` — a boolean's edge/face
   pass (`BOPAlgo_PaveFiller::PerformEF`) asks `IntTools_Apart.hxx` for a
   proof that the edge clears the face before intersecting them, and skips
@@ -118,3 +124,29 @@ dropping it.
   running close beside its own, where `BRepMesh_FaceChecker` lets the crossing
   pass for its angle. Two circles that touch from inside meshed open. Header
   inside the patch, with the measurements; not yet offered upstream.
+- `0016-tell-a-seam-vertex-from-itself-a-turn-away.patch` —
+  `BOPAlgo_WireSplitter` takes a vertex whose edges end more than half a turn
+  apart on a closed surface as one met in two places, where it knew one only by
+  a seam edge ending there. A hole across the seam that touches the face's
+  outer boundary had that boundary closed as a wire of its own. Header inside
+  the patch, with the measurements; not yet offered upstream.
+- `0017-look-up-solved-sections-in-a-map.patch` — `BRepBlend_AppFuncRoot` keeps
+  the sections it solves in a `std::map`, where it bisected a linked list. The
+  same surface; a sweep that asks for 150,000 of them took 30 s and takes one.
+  Header inside the patch; not yet offered upstream.
+- `0018-fit-a-blend-short-of-the-fold-it-stopped-on.patch` —
+  `ChFi3d_Builder::CompleteData` fits a sweep again, short of the end, where its
+  walk ran past the part and stopped on a fold of the extrapolated face and the
+  fit missed its tolerance. Whether that fit was refused depended on where the
+  solid stood. Header inside the patch, with the measurements; not yet offered
+  upstream.
+- `0019-turn-a-fillet-s-seam-away-from-its-corner.patch` —
+  `ChFi3d_ComputeCurves` finds a corner curve that ends a whole turn out again
+  on the same cylinder with its seam turned away. A fillet's cylinder starts on
+  its seam, so the curve's first point was read on either side of it by a
+  rounding error. Header inside the patch; not yet offered upstream.
+- `0020-keep-build-state-per-thread.patch` — the file-level state that
+  `TopOpeBRepBuild`, `FEmTool`, `BRepLib::Plane()` and `BOPAlgo`'s message texts
+  still shared between threads is each thread's own, or made once. Two fillets
+  on two threads at once read each other's. Header inside the patch, with how
+  the variables were found; not yet offered upstream.

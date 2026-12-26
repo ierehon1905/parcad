@@ -1,6 +1,6 @@
 /**
  * The button the dialogs and forms are built from. Shape and colour stay in
- * separate strings — CLAUDE.md, "A variant cannot be the base plus a colour".
+ * separate strings — app/CLAUDE.md, "A variant cannot be the base plus a different colour".
  */
 
 import type { JSX } from "preact";

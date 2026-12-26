@@ -5,7 +5,7 @@
 //! `isError` is kept for a call that did not do its job — a bad argument, a
 //! limit, a timeout, a kernel that crashed or built a shape it had to throw
 //! away — and for every tool that writes, since nothing was written.
-//! docs/GOTCHAS.md, "A script that does not build is an answer", says what
+//! docs/DEV_GOTCHAS.md, "A script that does not build is an answer", says what
 //! each client does with the two.
 
 use crate::stats::Outcome;
@@ -42,7 +42,7 @@ pub(crate) fn answered(
 
 /// Open a refused build's reply with a line for the user, in a block of its
 /// own. The structured answer goes: Claude Code shows a model that alone when
-/// there is one, and the text holds the same (docs/GOTCHAS.md).
+/// there is one, and the text holds the same (docs/DEV_GOTCHAS.md).
 pub(crate) fn open_with(result: &mut CallToolResult, line: String) {
     result.structured_content = None;
     result.content.insert(0, ContentBlock::text(line));
@@ -63,7 +63,7 @@ fn stopped_by_the_clock(error: &str) -> bool {
 }
 
 /// Whether the kernel built a solid and then refused its own work: every
-/// refusal at the meshing stage is one of the backstops in `serve.rs`.
+/// refusal at the meshing stage is the mesher failing or one of `parcad_occt::backstop`.
 fn thrown_away_by_the_mesher(refused: &CallToolResult) -> bool {
     let stage = refused
         .meta
@@ -71,7 +71,7 @@ fn thrown_away_by_the_mesher(refused: &CallToolResult) -> bool {
         .and_then(|meta| meta.0.get("parcad/refusal"))
         .and_then(|refusal| refusal.get("stage"))
         .and_then(|stage| stage.as_str());
-    stage.and_then(crate::mcp::phase_of) == Some("meshing")
+    stage.and_then(crate::stopped::phase_of) == Some("meshing")
 }
 
 #[cfg(test)]
@@ -101,6 +101,26 @@ mod tests {
             assert_eq!(result.content[0].as_text().unwrap().text, answer.to_string(), "a client that shows only the text shows the same");
             assert!(result.meta.expect("what a program reads").0.contains_key("parcad/refusal"), "{refusal}");
             assert!(matches!(outcome, Outcome::Failed { .. }), "{refusal}");
+        }
+    }
+
+    /// The kernel's own sentences, each naming the operation it blames as the worker sends them.
+    #[test]
+    fn every_backstop_behind_meshing_stays_an_error() {
+        use parcad_occt::backstop::{self, Backstop};
+        let refusals = [
+            backstop::open("", 4, 96),
+            backstop::broken("", "face 18: BRepCheck_UnorientableShape", 42),
+            backstop::touching("", &[[[10.0, 0.0, -15.0], [10.0, 0.0, 15.0]]]),
+            backstop::cracked("", 20.0, 25.0),
+            backstop::inside_out("", 1, 1, -1000.0, false),
+            backstop::faces_missing("", 6, 5),
+            backstop::volume_off("", 4188.8, 727.7, 25.1, 0.01),
+        ];
+        assert_eq!(refusals.len(), Backstop::ALL.len());
+        for refusal in refusals {
+            let refusal = format!("{} (while tessellating)", backstop::made_at(&refusal, 3, "bore"));
+            assert_eq!(told("evaluate_part", &refusal).0.is_error, Some(true), "{refusal}");
         }
     }
 

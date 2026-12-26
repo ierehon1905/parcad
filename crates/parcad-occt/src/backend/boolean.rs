@@ -31,6 +31,20 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
             };
             built.features = features;
             built.lineage.makers = makers;
+            if let Some(ref mut members) = built.group {
+                for (_, member) in members.iter_mut() {
+                    let Some((mf, mm)) = member
+                        .features
+                        .renumbered(&mut renumbering)
+                        .zip(member.lineage.makers.renumbered(&mut renumbering))
+                    else {
+                        breadcrumb(&format!("node {id}: a group member chain in its cached build leaves the subtree, so it is built again"));
+                        return None;
+                    };
+                    member.features = mf;
+                    member.lineage.makers = mm;
+                }
+            }
         }
         record(entry.measured);
         touch(&mut reuse.cache, &key);
@@ -42,6 +56,10 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
     if let Some(built) = hit {
         breadcrumb(&format!("node {id} reused from the last build"));
         return Ok(built);
+    }
+    super::ahead::still_wanted()?;
+    if let Some(refusal) = REUSE.with(|slot| slot.borrow_mut().as_mut().and_then(|reuse| reuse.cache.refused.remove(&key))) {
+        return Err(refusal);
     }
     REUSE.with(|slot| {
         if let Some(reuse) = slot.borrow_mut().as_mut() {
@@ -94,6 +112,7 @@ pub(in crate::backend) fn boxes_apart(a: Option<(DVec3, DVec3)>, b: Option<(DVec
 /// tight box of a spline surface is an optimisation over it — 5 s of a 14 s
 /// build went there — so the enclosing box answers when it can and the tight
 /// one is computed only for a pair it leaves open, once.
+/// docs/DEV_GOTCHAS.md, "`BRepBndLib::Add` does not enclose the shape".
 pub(in crate::backend) struct Reach {
     pub(in crate::backend) shape: Shape,
     pub(in crate::backend) enclosing: Option<(DVec3, DVec3)>,
@@ -268,7 +287,7 @@ pub(in crate::backend) fn require_inputs_kept(
             .zip(&states[from..to])
             .filter(|(_, state)| **state == PointState::Outside)
             .map(|(p, _)| *p)
-            // Its ray can lie inside the B-spline face a point is on; docs/GOTCHAS.md, "A point on a B-spline wall".
+            // Its ray can lie inside the B-spline face a point is on; docs/DEV_GOTCHAS.md, "A point on a B-spline wall".
             .filter(|p| result.distance_to_point(*p).is_none_or(|(gap, _)| gap > KEPT_TOLERANCE_MM))
             .collect();
         from = to;
@@ -326,7 +345,7 @@ pub(in crate::backend) fn nodes_phrase(doc: &Doc, ids: &[NodeId]) -> String {
 
 /// Whether a tool with no face on the result lies clear of `material`: their
 /// skins are apart and neither holds a shell of the other, which the distance
-/// alone does not say; see docs/GOTCHAS.md, "A shape inside another is zero
+/// alone does not say; see docs/DEV_GOTCHAS.md, "A shape inside another is zero
 /// apart only where the holder is a bare solid".
 pub(in crate::backend) fn clear_of_material(tool: &Shape, material: &Shape) -> bool {
     // A shell with no vertex is not shown to be outside, and a refusal rests on what is shown.
@@ -516,6 +535,7 @@ pub(in crate::backend) fn cut_node(
         collisions: cut.collisions,
         frame,
         anchors,
+        group: None,
     })
 }
 

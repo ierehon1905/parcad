@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { zstdCompressSync, constants } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import preact from "@preact/preset-vite";
 import tailwindcss from "@tailwindcss/vite";
@@ -12,54 +9,67 @@ import pkg from "./package.json" with { type: "json" };
 // is inlined. Built after the app into the same dist/, which is what the host
 // already serves and embeds.
 export default defineConfig({
-  plugins: [preact(), tailwindcss(), viteSingleFile(), packScripts()],
+  plugins: [preact(), tailwindcss(), viteSingleFile(), withoutPaymentWords(), readableByTheDirectory()],
   define: { __PARCAD_VERSION__: JSON.stringify(pkg.version) },
+  // Names stay as written, lines stay short and an invisible character is an escape: Claude's directory refuses a page it cannot read.
+  esbuild: { charset: "ascii", minifyIdentifiers: false, minifySyntax: true, minifyWhitespace: true, lineLimit: 160 },
   build: {
     target: "es2022",
+    cssMinify: false,
     outDir: "dist",
     emptyOutDir: false,
     rollupOptions: { input: "viewer.html" },
   },
 });
 
-/** Three's Draco decoder built to plain JavaScript: the iframe's policy may refuse WebAssembly. */
-const DRACO_DECODER = resolve(__dirname, "node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.js");
-const FZSTD = resolve(__dirname, "node_modules/fzstd/umd/index.js");
+/** Claude's directory refuses a page over 2048 KB, and all of a server's pages together over 2 MB: this is the only one. */
+const PAGE_LIMIT_BYTES = 1_950_000;
 
 /**
- * Replace the page's scripts with their zstd, and a loader that unpacks them:
- * the Draco decoder as a classic script, which defines `DracoDecoderModule`,
- * then the page itself as a module. 1.5 MB of script arrives as about 0.4 MB.
- * Inserting a script with text is inline script to a content policy, which
- * every MCP Apps host allows; evaluating a string is not, and is not done.
+ * Zod names every format it can check, cards and bank accounts among them, in
+ * the messages it loads whether or not a page checks one. A page that takes no
+ * payment has no use for the words, and Claude's directory reads them as a form.
  */
-function packScripts(): Plugin {
+const PAYMENT_FORMATS = /^\s*(?:credit_card|iban): ".*",\n/gm;
+
+/** Tailwind tells Safari from the rest by its pay button; a Safari that draws the part has the other half of the test. */
+const SAFARI_BY_ITS_PAY_BUTTON = /\(not \(+-webkit-appearance:\s*-apple-pay-button\)+\s*or\s*/g;
+
+function withoutPaymentWords(): Plugin {
   return {
-    name: "parcad-pack-viewer-scripts",
+    name: "parcad-without-payment-words",
+    enforce: "post",
+    transform(code, id) {
+      if (!id.endsWith("/zod/v4/locales/en.js")) return;
+      return { code: code.replace(PAYMENT_FORMATS, ""), map: null };
+    },
+    generateBundle(_options, bundle) {
+      const page = bundle["viewer.html"];
+      if (page?.type === "asset") page.source = String(page.source).replace(SAFARI_BY_ITS_PAY_BUTTON, "");
+    },
+  };
+}
+
+/** What Claude's directory refuses a page for, held at build time (docs/ARCHITECTURE.md, "The part inside a chat"). */
+function readableByTheDirectory(): Plugin {
+  return {
+    name: "parcad-readable-viewer",
     enforce: "post",
     generateBundle(_options, bundle) {
       const page = bundle["viewer.html"];
       if (!page || page.type !== "asset") this.error("the viewer build produced no viewer.html");
-      const html = String(page.source);
-      const module = /<script type="module"[^>]*>([\s\S]*?)<\/script>/.exec(html);
-      if (!module) this.error("viewer.html carries no module script to pack; has vite-plugin-singlefile changed?");
-      const pack = (text: string) =>
-        zstdCompressSync(Buffer.from(text), { params: { [constants.ZSTD_c_compressionLevel]: 19 } }).toString("base64");
-      const loader = `${readFileSync(FZSTD, "utf8")};
-(() => {
-  const unpack = (b) => new TextDecoder().decode(fzstd.decompress(Uint8Array.from(atob(b), (c) => c.charCodeAt(0))));
-  const add = (text, type) => {
-    const script = document.createElement("script");
-    if (type) script.type = type;
-    script.textContent = text;
-    document.body.appendChild(script);
-  };
-  add(unpack("${pack(readFileSync(DRACO_DECODER, "utf8"))}"));
-  add(unpack("${pack(module[1])}"), "module");
-})();`;
-      // At the end of the body, where the elements the page looks up already exist.
-      const tag = `<script>${loader.replaceAll("</script", "<\\/script")}</script>`;
-      page.source = html.replace(module[0], "").replace("</body>", () => `${tag}</body>`);
+      const source = String(page.source);
+      const bytes = Buffer.byteLength(source);
+      if (bytes > PAGE_LIMIT_BYTES) {
+        this.error(
+          `viewer.html is ${bytes} bytes, over ${PAGE_LIMIT_BYTES}: Claude's directory refuses a page near 2 MB. ` +
+            "Drop an import the viewer does not need",
+        );
+      }
+      const payment = /.{0,40}(?:credit.?card|\biban\b|\bpayment|\bpay\b|\bcheckout\b|\bcvv\b).{0,40}/i.exec(source);
+      if (payment) this.error(`viewer.html says "${payment[0]}": Claude's directory reads that as a payment form. Leave the words out`);
+      const packed = /[A-Za-z0-9+/=]{1000,}/.exec(source);
+      if (packed) this.error(`viewer.html carries ${packed[0].length} characters of packed data ("${packed[0].slice(0, 40)}…"): Claude's directory refuses what it cannot read`);
     },
   };
 }

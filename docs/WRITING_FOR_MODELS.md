@@ -50,8 +50,9 @@ follow. The sources marked *checked* were opened and their numbers confirmed on
   cap (`MAX_MCP_OUTPUT_TOKENS`), and a result over it saved to a file. A tool may
   raise its own cap with `_meta["anthropic/maxResultSizeChars"]`, up to 500,000
   characters. A tool description is cut at 4,096 characters, 16,384 for a tool
-  loaded by tool search. What parcad measured in practice is in docs/GOTCHAS.md,
-  "A tool reply over 50,000 characters…". Read in the clients' source on
+  loaded by tool search. What parcad measured in practice is in docs/DEV_GOTCHAS.md,
+  "A tool reply over 50,000 characters reaches the model as a 2 KB preview".
+  Read in the clients' source on
   2026-11-12: Codex sends a model a tool's name, description and input schema,
   keeps 10,000 bytes of a result by default, and reads `structuredContent` in
   place of the text when there is one (`codex-rs/tools/src/mcp_tool.rs`,
@@ -251,7 +252,7 @@ evidence for parcad.
   before repeating it. docs/PERCEPTION.md §32.
 
 - **An outline beats a file, and a file beats a script.** A 56-body
-  assembly in one 143K script (2026-12-14, docs/NEXT.md, "A large assembly")
+  assembly in one 143K script (2026-12-14, docs/notes/large-assembly.md)
   was hidden by the client in every trial, and Haiku 5.5 got 0 of 3 right,
   reading it by making edits throw. Split into 13 files with `read_project`
   serving an outline of each module's signatures and then one file or a range
@@ -355,7 +356,7 @@ In `crates/parcad-host/src/reply_budget.rs` and `mcp.rs`:
 
 - `any_part_fits_the_budget`: rule 1 for evaluate_part and edit_part on a
   synthetic worst case of 200 bodies; with the kernel,
-  `every_reply_fits_its_budget_whatever_the_part` on every seed, every corpus
+  `mcp::tests::every_reply` on every seed, every corpus
   part in named bodies and 60 generated bodies. probe_part, list_entities and
   measure_wall_thickness trim to the same budget through `reply_budget::fits`.
 - `the_tool_list_fits_what_a_model_reads`: rule 11, on the list a client is
@@ -375,7 +376,7 @@ In `field/`: the `hid` column and two recorded fixtures of hidden replies.
   measured into their wording, and export_part's and save_project's output
   schemas carry the whole verdict tree (11,558 and 8,096 characters of types).
 - No open model has been measured: opencode 2.0.29 stalls before it starts
-  any MCP server (docs/GOTCHAS.md), and its free models refuse any other
+  any MCP server (docs/DEV_GOTCHAS.md), and its free models refuse any other
   client.
 - No `query` parameter yet: the Context7 result suggests `read_docs(query)`
   ranked on the server would beat names and sections.

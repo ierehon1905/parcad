@@ -440,12 +440,11 @@ const DRAWINGS = {
   kernel: <Cube />,
   // A cut, drawn past the silhouette on both sides so it reads as a plane
   // through the part rather than as one of its faces.
+  // Solid: an icon on glass is read against whatever is behind it, and a translucent one goes with it.
   section: (
     <>
-      <g opacity=".55">
-        <Cube />
-      </g>
-      <Feature d="M1.2 10.4 12 16.6 22.8 10.4 12 4.2Z" at=".8" />
+      <Cube />
+      <Feature d="M1.2 10.4 12 16.6 22.8 10.4 12 4.2Z" />
     </>
   ),
   // A tessellated cube: the mesh, not the solid.
@@ -510,7 +509,15 @@ const DRAWINGS = {
     </>
   ),
   chevron: <Line d="M6.6 9.3 12 14.7l5.4-5.4" />,
+  // Two corners pulled apart: the view made larger, beside the chat or over it.
+  expand: <Line d="M14.4 4.2h5.4v5.4M19.8 4.2l-6 6M9.6 19.8H4.2v-5.4M4.2 19.8l6-6" />,
+  // The same corners pushed back in: the view returned to the chat.
+  collapse: <Line d="M19.8 9.6h-5.4V4.2M14.4 9.6l5.4-5.4M4.2 14.4h5.4v5.4M9.6 14.4l-5.4 5.4" />,
+  // Every part there is, as Fusion draws the way to its files.
+  parts: <path d="M3.6 3.6h4.4v4.4h-4.4ZM9.8 3.6h4.4v4.4h-4.4ZM16 3.6h4.4v4.4h-4.4ZM3.6 9.8h4.4v4.4h-4.4ZM9.8 9.8h4.4v4.4h-4.4ZM16 9.8h4.4v4.4h-4.4ZM3.6 16h4.4v4.4h-4.4ZM9.8 16h4.4v4.4h-4.4ZM16 16h4.4v4.4h-4.4Z" fill="currentColor" />,
   plus: <Line d="M12 4.8v14.4M4.8 12h14.4" />,
+  more: <path d="M4 12a1.8 1.8 0 1 0 3.6 0A1.8 1.8 0 1 0 4 12ZM10.2 12a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0-3.6 0ZM16.4 12a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0-3.6 0Z" fill="currentColor" />,
+  close: <Line d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4" />,
   // A body shown, and one put out of sight.
   eye: (
     <>

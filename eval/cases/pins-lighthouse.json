@@ -1,0 +1,170 @@
+{
+  "name": "pins-lighthouse",
+  "script": "eval/scripts/pins-lighthouse.js",
+  "why": "Two loose pins across a flat cut of a tapered round part: the kernel sizes and places them, both sides get the holes, pointed at the end, and the same number, and each pin is a body with 0.2 mm all round.",
+  "brep": {
+    "size": [
+      51.995,
+      51.998,
+      167.0
+    ],
+    "volume_mm3": 159093.072,
+    "area_mm2": 27288.028,
+    "triangles": 12066,
+    "bodies": 3,
+    "voids": 0,
+    "stands_on_mm2": 2123.178,
+    "stands_on_patches": 1,
+    "watertight": false,
+    "faces": 114,
+    "edges": 483,
+    "curves": 230,
+    "tangent_curves": 0,
+    "requires": [
+      "split-at",
+      "loose-pins",
+      "cut-marks",
+      "print-orientation",
+      "section-curves",
+      "bspline-knots"
+    ],
+    "joints": [
+      "`pinA`, `pinB` keep `lower` and `upper` in line, 0.2 mm of room round them, and nothing holds them together along z"
+    ],
+    "named_bodies": {
+      "lower": {
+        "size": [
+          51.995,
+          51.998,
+          75.0
+        ],
+        "volume_mm3": 98159.979,
+        "faces": 45,
+        "edges": 184,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "pinA": {
+        "size": [
+          8.0,
+          8.0,
+          32.0
+        ],
+        "volume_mm3": 1696.619,
+        "faces": 10,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "pinB": {
+        "size": [
+          8.0,
+          8.0,
+          32.0
+        ],
+        "volume_mm3": 1696.619,
+        "faces": 10,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "upper": {
+        "size": [
+          37.995,
+          37.998,
+          92.0
+        ],
+        "volume_mm3": 57539.856,
+        "faces": 49,
+        "edges": 203,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "lower/pinA": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "lower/pinB": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "lower/upper": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 828.771,
+        "contact_patches": 1,
+        "gap_mm": 0.071
+      },
+      "pinA/pinB": {
+        "verdict": "clear",
+        "clearance_mm": 12.582,
+        "interference_mm3": 0.0
+      },
+      "upper/pinA": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      },
+      "upper/pinB": {
+        "verdict": "clear",
+        "clearance_mm": 0.2,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "lower": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 2123.178,
+        "faces": 0,
+        "bridges": 0
+      },
+      "pinA": {
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 106.039,
+        "faces": 0,
+        "bridges": 0
+      },
+      "pinB": {
+        "up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 106.039,
+        "faces": 0,
+        "bridges": 0
+      },
+      "upper": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 411.858,
+        "bed_mm2": 841.903,
+        "faces": 2,
+        "bridges": 1
+      }
+    }
+  }
+}

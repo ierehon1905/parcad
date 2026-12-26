@@ -3,7 +3,7 @@
  * caret. Text and editor state only — no component imports this to render.
  */
 
-import { flashInsert } from "./editor-marks";
+import { byHand, flashInsert } from "./editor-marks";
 import * as S from "./state";
 
 
@@ -32,6 +32,7 @@ export function insertSnippet(snippet: string) {
 
   editor.dispatch({
     changes: { from: range.from, to: range.to, insert: text },
+    annotations: byHand.of(true),
     selection: selected
       ? { anchor: range.from + start, head: range.from + end }
       : { anchor: range.from + text.length },

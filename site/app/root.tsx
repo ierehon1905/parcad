@@ -1,5 +1,6 @@
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, isRouteErrorResponse } from "react-router";
 import type { Route } from "./+types/root";
+import { useCounts } from "./counts";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./app.css";
@@ -35,6 +36,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function Root() {
+  useCounts();
   return <Outlet />;
 }
 

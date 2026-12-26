@@ -37,16 +37,27 @@ export const hiddenBodiesField = StateField.define<Hidden>({
 
 const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Where the script names a body: its declaration, or failing that its key in the returned object. */
+/** Where the script names a body: its declaration, or failing that its key in the returned object or a group in it. */
 export function bodyNameAt(source: string, name: string): number | undefined {
-  for (const pattern of [
-    `\\b(?:const|let|var)\\s+${escaped(name)}\\b`,
-    `\\breturn\\s*\\{[^}]*\\b${escaped(name)}\\b`,
-  ]) {
-    const match = new RegExp(pattern).exec(source);
-    if (match) return match.index + match[0].length - name.length;
+  const declared = new RegExp(`\\b(?:const|let|var)\\s+${escaped(name)}\\b`).exec(source);
+  if (declared) return declared.index + declared[0].length - name.length;
+  const key = new RegExp(`(?<=[{,\\s])${escaped(name)}(?=\\s*[:,}])|(?<=["'])${escaped(name)}(?=["']\\s*:)`);
+  for (const returned of source.matchAll(/\breturn\s*(?=\{)/g)) {
+    const from = returned.index + returned[0].length;
+    const at = key.exec(source.slice(from, closing(source, from)));
+    if (at) return from + at.index;
   }
   return undefined;
+}
+
+/** Past the brace that closes the one at `from`; a brace in a string counts, and costs a mark rather than a wrong edit. */
+function closing(source: string, from: number): number {
+  let depth = 0;
+  for (let at = from; at < source.length; at++) {
+    if (source[at] === "{") depth++;
+    if (source[at] === "}" && --depth === 0) return at + 1;
+  }
+  return source.length;
 }
 
 function marksFor(state: EditorState, names: readonly string[], show: (name: string) => void): DecorationSet {

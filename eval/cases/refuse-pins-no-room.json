@@ -1,0 +1,14 @@
+{
+  "name": "refuse-pins-no-room",
+  "script": "eval/scripts/refuse-pins-no-room.js",
+  "why": "No room for the pins asked for: the refusal names the size that fits.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "no room for 2 pins 8 mm across",
+        "pins: { count: 2, across: 4, deep: 8 }"
+      ]
+    }
+  }
+}

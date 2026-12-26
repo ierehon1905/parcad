@@ -4,14 +4,15 @@ import { type Process } from "./brief";
 import { type GraphAnchor, type PrintAxis } from "./build";
 import { mergeKernelAnchors, numberKernelAnchors } from "./frame-ref";
 import { Frame, WORLD_SITE, anchorsInWorld, mergedAnchors, moveHull, type FaceDirection, type HullPart, type LocalFace } from "./frames";
+import { type Group } from "./group";
 import { type ImportedPart } from "./imports";
 import { intersect, requireSizes, union } from "./primitives";
 import { EdgeSelection, FaceSelection, VertexSelection, assertEdgeSelector, assertVertexSelector, describeArgument, normalizeFaceSelector, treatmentSource } from "./selections";
 import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
 import { type V3, unit3 } from "./text-layout";
-import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FaceSelector, type FilletOptions, type Material, type ShellOptions, type SourceLocation, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
-import { cutting, type ShapeState, upOnThePrinter, shape_material, shape_translate, shape_rotate, shape_mirror, shape_scale, shape_face, shape_frame, shape_in, shape_anchor, shape_anchors, shape_mate, shape_shell, shape_bridgeHoles, shape_teardropHoles, shape_splitAt, shape_pieces, shape_thicken, shape_trim, shape_fillet, shape_chamfer, shape_filletVertices, shape_chamferVertices, shape_expect, shape_cut } from "./shape-ops";
+import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FaceSelector, type FilletOptions, type MateOptions, type Material, type PieceQuery, type ShellOptions, type SourceLocation, type SplitOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
+import { cutting, type ShapeState, upOnThePrinter, shape_material, shape_translate, shape_rotate, shape_mirror, shape_scale, shape_face, shape_frame, shape_in, shape_anchor, shape_anchors, shape_mate, shape_shell, shape_bridgeHoles, shape_teardropHoles, shape_splitAt, shape_pieces, shape_piece, shape_thicken, shape_trim, shape_fillet, shape_chamfer, shape_filletVertices, shape_chamferVertices, shape_expect, shape_cut } from "./shape-ops";
 
 /**
  * A solid, or a step on the way to one. Every method returns a new shape, so a
@@ -118,7 +119,7 @@ export class Shape {
    * @example
    *     const plate = box(60, 40, 3).at(0, 0, 1.5).tag("plate");
    *     const stack = cylinder(12, 20).at(0, 0, 13.5).reference();
-   *     return { plate, stack, checks: [{ clear: ["plate", "stack"], atLeast: 0.2 }] };
+   *     return { bodies: { plate, stack }, checks: [{ clear: ["plate", "stack"], atLeast: 0.2 }] };
    *
    * @remarks
    * A method on the shape rather than a `reference: [...]` list on the
@@ -485,21 +486,21 @@ export class Shape {
   }
 
   /**
-   * This shape moved so its frame `mine` lands on `target`, facing it: the
-   * origins meet, the z axes point at each other, and the x axes agree.
+   * This shape moved so its frame `mine` lands on `target`, facing it by
+   * default (origins meet, z axes oppose, x axes agree).
    *
-   * - Frames come from `anchor(name)`, `face()` or `frame()`; `mine` is
-   *   read off this shape where it stands now.
-   * - `plug.mate(board, "usb")` mates the anchors both name "usb": one name
-   *   on both sides is their interface.
-   * - Nothing is left free: `mine.turn(90)` for another quarter turn,
-   *   `target.at(0, 0, 0.2)` for a gap.
+   * - `plug.mate(board, "usb")` mates the anchors both name `"usb"`.
+   * - Options `{ gap, turn, flush }`: `gap` separates along `target.z` (mm),
+   *   `turn` twists around `target.z` (degrees), and `flush: true` aligns
+   *   coplanar (`mine.z -> +target.z`, e.g. button top flush with panel top).
    *
    * @example
-   *     // a lid seated on a box: its underside onto the box's top
+   *     // a lid seated 0.5 mm above a box, and a button flush with the lid top
    *     const base = box(40, 30, 20).in(frame(), "bottom");
-   *     const lid = box(40, 30, 3).at(100, 0, 0);
-   *     return { base, lid: lid.mate(lid.face("-z"), base.face("+z")) };
+   *     const lid0 = box(40, 30, 3).at(100, 0, 0);
+   *     const lid = lid0.mate(lid0.face("-z"), base.face("+z"), { gap: 0.5 });
+   *     const btn0 = cylinder(4, 5);
+   *     return { base, lid, btn: btn0.mate(btn0.face("+z"), lid.face("+z"), { flush: true }) };
    *
    * @remarks
    * BOSL2's attach turns the child's anchor to point at the parent's the
@@ -509,12 +510,12 @@ export class Shape {
    * out of the part. The named form is SolidWorks' mate references, which
    * pair by name. The moved shape keeps its anchors.
    */
-  mate(mine: Frame, target: Frame): Shape;
+  mate(mine: Frame, target: Frame, options?: MateOptions): Shape;
 
-  mate(target: Shape | ImportedPart, name: string): Shape;
+  mate(target: Shape | Group | ImportedPart, name: string, options?: MateOptions): Shape;
 
-  mate(mine: Frame | Shape | ImportedPart, target: Frame | string): Shape {
-    return shape_mate(this, mine, target, Array.from(arguments as ArrayLike<unknown>));
+  mate(mine: Frame | Shape | Group | ImportedPart, target: Frame | string, options?: MateOptions): Shape {
+    return shape_mate(this, mine, target, options, Array.from(arguments as ArrayLike<unknown>));
   }
 
   /**
@@ -645,41 +646,81 @@ export class Shape {
   }
 
   /**
-   * Split the shape at a plane square to the way it prints, to print it as
-   * several bodies: returns what lies under the plane and what lies over it.
+   * Split the shape in two to print it as separate bodies: what lies under a
+   * plane, and over it. With `seam` the cut is a curve and the halves lock.
    *
-   * - `height` is where the plane is, along +z as drawn or along `up`: the
-   *   height `print_check` gives for a ceiling it flags.
-   * - Return each side as a body of its own; each then prints on its own bed.
-   * - A side that comes out in several pieces is several bodies:
-   *   `under.pieces(4)`. Returned whole it is flagged as a body in pieces.
-   * - The cut faces have to be joined again: screws, pins or glue are yours to add.
-   * - Refused when the plane misses the shape.
+   * - `height` is along +z or `up`: the one `print_check` gives.
+   * - `seam` needs a sideways cut, `up: "x"` or `"y"`. `"puzzle"` and
+   *   `"dovetail"` size themselves.
+   * - Or draw it: an open line of `[out, across]`, `out` along `up`, `across`
+   *   from the middle of the face. It locks when wider past its neck.
+   * - `pins: 2` lines up a flat cut for glue: loose pins, returned last.
+   * - `mark: true` numbers both sides where it is hidden.
+   * - The reply's `joints` says if they hold. Plain: add screws or glue.
+   * - Return every side and pin as a body.
    *
    * @example
-   *     // a stool printed as its seat and the four legs under it
-   *     const leg = (x, y) => cylinder(4, 30).at(x, y, 15);
-   *     const stool = union(cylinder(30, 6).at(0, 0, 33), leg(15, 15), leg(-15, 15), leg(15, -15), leg(-15, -15));
-   *     const [under, over] = stool.splitAt(30);
-   *     const [legA, legB, legC, legD] = under.pieces(4);
-   *     return { seat: over, legA, legB, legC, legD };
+   *     // a 300 mm rail for a 256 mm bed: two halves that lock
+   *     const rail = box(300, 40, 6).at(0, 0, 3);
+   *     const [left, right] = rail.splitAt(0, { up: "x", seam: "puzzle" });
+   *     return { left, right };
+   *
+   * @example
+   *     // a tower too tall to print: flat halves on two loose pins, numbered
+   *     const tower = cylinder(30, 340).at(0, 0, 170);
+   *     const [lower, upper, pinA, pinB] = tower.splitAt(170, { pins: 2, mark: true });
+   *     return { lower, upper, pinA, pinB };
+   *
+   * @example
+   *     // the user's own seam: one smooth wave with a round head
+   *     const rail = box(300, 40, 6).at(0, 0, 3);
+   *     const wave = [[2, -26], { spline: [[1, -20], [-1, -13], [0, -6], [6, -6], [12, -7], [15, 0], [12, 7], [6, 6], [0, 6], [-1, 13], [1, 20]] }, [2, 26]];
+   *     const [left, right] = rail.splitAt(0, { up: "x", seam: wave });
+   *     return { left, right };
    *
    * @remarks
-   * Each side is the shape's intersection with a slab the kernel sizes from
+   * Refused when the plane misses the shape. A side in several pieces is
+   * `under.pieces(4)`. The kernel finds room for the pins and sizes them;
+   * state `{ count, across, deep }` to choose.
+   * Each side is the shape's intersection with a region the kernel sizes from
    * the built solid, so no box has to be drawn around the part. `up` is read
    * when `splitAt` is called: a `.printedUp()` given to a piece afterwards
-   * turns that piece on the printer and leaves the cut where it was.
+   * turns that piece on the printer and leaves the cut where it was. A
+   * seam's walls run along `.printedUp()` as given before the cut, +z
+   * otherwise. Past its ends the line goes straight on across the part. A
+   * face over about 80 mm gets several knobs, and each post of a frame its
+   * own. How strong the neck is is not measured.
    */
-  splitAt(height: number, options: { up?: PrintAxis | [number, number, number] } = {}): [Shape, Shape] {
+  splitAt(height: number, options: SplitOptions = {}): [Shape, Shape, ...Shape[]] {
     return shape_splitAt(this, height, options);
   }
 
   /**
-   * The separate pieces of a shape that is in several, each a shape of its
-   * own: what one side of `.splitAt()` is when the cut parts it.
+   * Select ONE solid from a multi-piece shape (such as one side of `.splitAt()`)
+   * by geometric intent instead of raw index order.
+   *
+   * - `at`: piece furthest along a direction (`"+x"`, `"-z"`, `[x, y, z]`, or `{ frame, axis }`).
+   * - `in`: coordinate `Frame` scoping cardinal `at` and `nearest` (for tilted splits).
+   * - `size`: `"largest"` or `"smallest"` by exact volume.
+   * - `nearest`: piece whose centroid is closest to `[x, y, z]`.
+   * - Combine keys to break ties; refuses ambiguous ties or single-solid inputs.
+   *
+   * @example
+   *     // two posts left when a bridge is taken off: pick each by direction
+   *     const gate = union(box(6, 6, 20).at(-12, 0, 10), box(6, 6, 20).at(12, 0, 10), box(30, 6, 4).at(0, 0, 22));
+   *     const [under, over] = gate.splitAt(20);
+   *     return { lintel: over, left: under.piece({ at: "-x" }), right: under.piece({ at: "+x" }) };
+   */
+  piece(query: PieceQuery): Shape {
+    return shape_piece(this, query);
+  }
+
+  /**
+   * All separate pieces of a shape that is in several, ordered along x, then y,
+   * then z. Prefer {@link Shape.piece} with `{ at }`, `{ size }`, or
+   * `{ nearest }` to select by geometric intent instead of positional index.
    *
    * - `count` is how many pieces there are; `print_check` and the refusal say.
-   * - They come in order along x, then y, then z, by each piece's centre.
    * - Refused when the shape is in another number of pieces, naming it.
    *
    * @example

@@ -68,12 +68,13 @@ redeclaration, which is why these set in place.
 
 ```js
 const PLY18 = sheet(18, { stock: "poplar plywood B/BB", size: [2500, 1220], kerf: 4 });
-brief({ process: PLY18 });                      // every made body is cut from PLY18 unless told otherwise
 
 const back = box(945, 18, 158).at(487.5, -27, 1231);                        // made: PLY18, from the brief
 const led = box(754, 12, 7).at(440, -250, 1228.5).bought("LED profile 12×7, 24 V strip");
 const wall = box(1300, 100, 2700).at(650, 50, 1350).reference();
 const clip = box(20, 10, 8).at(900, -60, 1240).made(fdm());                  // a printed part in the same assembly
+
+return { bodies: { back, led, wall, clip }, brief: { process: PLY18 } };           // every made body is cut from PLY18 unless told otherwise
 ```
 
 | kind | declared by | manufacturing checks | in fit and interference checks | emits |
@@ -84,7 +85,7 @@ const clip = box(20, 10, 8).at(900, -60, 1240).made(fdm());                  // 
 | undeclared | nothing | integrity only, plus one suggestion line | yes | nothing |
 
 - **Printing stays exactly as it is for a part that says it prints.**
-  `brief({ printer })` and `.printedUp()` declare `fdm()`. The undeclared row,
+  `brief: { printer }` and `.printedUp()` declare `fdm()`. The undeclared row,
   integrity and the suggestion line are process-architecture.md's; this note
   does not change them.
 - **The suggestion is measured.** It counts the bodies that measure as flat
@@ -257,9 +258,7 @@ would produce. Nothing in it was typed in by hand:
    `parcad --probe-step`, and the sheet was drawn from its output in the v9
    drawing style. It passes the layout check.
 
-The prototype and the script are kept outside the repository, in
-`~/Library/Application Support/Claude/side-session-notes/local_3440926e-4788-429e-bee4-aa8337e07859/sheet-goods/`,
-with a README that reproduces the sheet. The numbers below are the record:
+The prototype and the script are kept outside the repository. The numbers below are the record:
 
 - **Panels:** all 27 pieces measure as one flat panel of 18.000 mm.
 - **Overlaps:** none of the 666 pairs interferes.

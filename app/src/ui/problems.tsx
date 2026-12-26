@@ -61,7 +61,7 @@ export function problemsOf(snapshot: Snapshot): Problem[] {
  * mark, so the tab is never clean beside a mark that is not.
  */
 export function problemCount(): { n: number; tone: Problem["tone"] } | undefined {
-  const snapshot = S.snapshot.value;
+  const snapshot = S.ownSnapshot.value;
   const own = snapshot ? problemsOf(snapshot) : [];
   const others = otherVariants();
   const failing = others.reduce((n, { known }) => n + (known === undefined ? 0 : "error" in known ? 1 : refusals(known.snapshot).length), 0);
@@ -125,7 +125,7 @@ function refusals(snapshot: Snapshot): Problem[] {
 const overBrief = (snapshot: Snapshot): Problem[] => failures(snapshot).filter(({ key }) => key === "envelope" || key === "budget");
 
 export function Problems() {
-  const snapshot = S.snapshot.value;
+  const snapshot = S.ownSnapshot.value;
   if (!snapshot) {
     return <p class="m-0 px-4 py-4 text-ink-dim">Nothing is built yet.</p>;
   }
@@ -305,7 +305,7 @@ function failures(snapshot: Snapshot): Problem[] {
   const dead = snapshot.unused_nodes ?? 0;
 
   snapshot.checks?.failed?.forEach((f) =>
-    bad(`check/${f.check}`, [], (
+    bad(`check/${f.check}`, f.between ?? [], (
       <>
         Check fails: <Code>{f.check}</Code>
         {f.measured_mm !== undefined && (
@@ -318,6 +318,13 @@ function failures(snapshot: Snapshot): Problem[] {
             , measured <Strong>{fmt(f.measured_mm3)}</Strong> mm³
           </>
         )}
+        {f.between && (
+          <>
+            {" "}
+            between {f.between[0]} and {f.between[1]}
+          </>
+        )}
+        {f.also_failing && <>, and {f.also_failing}</>}
       </>
     )),
   );
@@ -394,9 +401,43 @@ function failures(snapshot: Snapshot): Problem[] {
   return out;
 }
 
-/** What may not print as drawn, then what stands unmirrored with no word that it is meant. */
+/** What may not print as drawn, then joints that do not hold, then what stands unmirrored with no word that it is meant. */
 function findings(snapshot: Snapshot): Problem[] {
-  return [...printFindings(snapshot), ...unmirrored(snapshot)];
+  return [...printFindings(snapshot), ...loose(snapshot), ...unmirrored(snapshot)];
+}
+
+type Joint = NonNullable<Snapshot["joints"]>["joints"][number];
+
+/** What is wrong with a joint between two bodies, after their names. */
+function looseWords(joint: Joint): string {
+  switch (joint.by) {
+    case "seam":
+      return joint.goes_together ? "do not lock along their seam" : "cannot be put together: something on the seam is in the way";
+    case "pins":
+      return joint.goes_together ? "have holes for pins the script does not return" : "cannot be put together: a pin runs into its hole";
+    case "pocket":
+      return "cannot be put together: something is in the way of the piece that drops in";
+  }
+}
+
+/** Two bodies whose joint does not hold or go together. */
+function loose(snapshot: Snapshot): Problem[] {
+  return (snapshot.joints?.joints ?? [])
+    .filter((joint) => !joint.locks)
+    .map((joint) => ({
+      key: `joint/${joint.bodies.join("/")}`,
+      tone: "note",
+      bodies: joint.bodies,
+      faces: [],
+      text: (
+        <>
+          <Strong>
+            {joint.bodies[0]} and {joint.bodies[1]}
+          </Strong>{" "}
+          {looseWords(joint)}
+        </>
+      ),
+    }));
 }
 
 /** Alike round faces left without a mirror partner; none once the script's brief says they are meant. */

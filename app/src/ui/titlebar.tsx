@@ -23,6 +23,8 @@ import { useEffect, useRef } from "preact/hooks";
 import { accountDoor, editor as findEditor, mcpThroughRelay, onTheWeb, partsAreFiles, photosOffered, type Editor, type McpStatus } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
+import { tracedHere } from "../photo-here";
+import { count } from "../usage";
 import { Account } from "./account";
 import { AgentLink } from "./agent-link";
 import { Glass } from "./components/Glass";
@@ -192,12 +194,12 @@ const PHOTO = {
 
 function Export() {
   const open = useSignal(false);
-  const photos = useSignal(false);
+  const stills = useSignal(false);
   const host = useRef<HTMLDivElement>(null);
 
   useDismiss(host, () => (open.value = false));
   useEffect(() => {
-    void photosOffered().then((offered) => (photos.value = offered));
+    void photosOffered().then((offer) => (stills.value = offer?.available === true && !offer.live));
   }, []);
 
   return (
@@ -236,7 +238,8 @@ function Export() {
               }}
             />
           ))}
-          {photos.value && (
+          {/* A photo on the view is kept from there, with the camera it is taken from. */}
+          {stills.value && !tracedHere.value && (
             <ExportEntry
               icon="photo"
               label={PHOTO.label}
@@ -336,6 +339,7 @@ function WebLinks() {
         href={`${REPO}#install-it`}
         target="_blank"
         rel="noopener"
+        onClick={() => count("to_download")}
         {...tip({ title: "Get the app", text: "The same ParCAD on your machine: parts as files, and an agent needs no link." })}
       >
         Get the app
@@ -352,6 +356,11 @@ function WebLinks() {
       >
         Licenses
       </a>
+      {accountDoor && (
+        <a class={`${LINK} max-xl:hidden`} href={`https://${accountDoor.host}/privacy`} target="_blank" rel="noopener">
+          Privacy
+        </a>
+      )}
       <span class="w-px h-[18px] bg-line" />
     </nav>
   );

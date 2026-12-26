@@ -1,4 +1,7 @@
+import { type PrintAxis } from "./build";
 import { type Frame } from "./frames";
+import { type SectionEntry } from "./section";
+import { type ReadySeamName } from "./seams";
 import { type FaceSelection } from "./selections";
 import { Shape } from "./shape";
 import { runState } from "./state";
@@ -80,6 +83,79 @@ export interface FaceQuery {
 
 /** A query over B-rep faces, resolved anew on every build. */
 export type FaceSelector = FaceQuery;
+
+/** Options for `Frame.toward` and `Frame.awayFrom`: lock roll around the aim axis. */
+export interface AimOptions {
+  /**
+   * Reference "up" direction for the frame's `+y` half-plane (`"+z"`, `"top"`,
+   * `[x, y, z]`, or `{ frame, axis }`). Defaults to world `+Z`, matching `face()`.
+   * Refused when parallel to the aim axis or zero.
+   */
+  up?: DirectionRef | { frame: Frame; axis: AxisDirection };
+}
+
+/** Options for `Shape.mate` and `Group.mate`: standoff gap, axial twist, and flush coplanar alignment. */
+export interface MateOptions {
+  /** Separation along `target.z` in mm (positive moves away from `target`). Defaults to 0. */
+  gap?: number;
+  /** Twist around `target.z` in degrees (anticlockwise seen from `+target.z`). Defaults to 0. */
+  turn?: number;
+  /**
+   * When `false` (default), faces oppose (`mine.z -> -target.z`, face-to-face).
+   * When `true`, faces align in the same direction (`mine.z -> +target.z`, e.g. button top flush with panel top).
+   */
+  flush?: boolean;
+}
+
+/**
+ * Geometric selector for `Shape.piece(query)`: picks ONE solid from a
+ * multi-piece shape (such as one side of `splitAt()` or a trimmed solid)
+ * without relying on raw index order.
+ */
+export interface PieceQuery {
+  /** Pick the piece furthest along this direction (`"+x"`, `"-z"`, `"top"`, `[x, y, z]`, or `{ frame, axis }`). */
+  at?: DirectionRef | { frame: Frame; axis: AxisDirection };
+  /** Coordinate frame scoping cardinal `at` directions and `nearest` coordinates. */
+  in?: Frame;
+  /** Pick the piece with the `"largest"` or `"smallest"` volume. */
+  size?: "largest" | "smallest";
+  /** Pick the piece whose centroid is nearest to `[x, y, z]` mm (local to `in` when given). */
+  nearest?: [number, number, number];
+}
+
+/** Options for `Shape.splitAt`: which way the cut goes, and the seam it follows. */
+export interface SplitOptions {
+  /** The direction `height` is measured along and the cut is square to; the way the shape prints unless given. */
+  up?: PrintAxis | [number, number, number];
+  /**
+   * The curve the cut follows so the halves lock: `"puzzle"`, `"dovetail"`, or
+   * an open line of `[out, across]` entries.
+   */
+  seam?: ReadySeamName | SectionEntry[];
+  /** Room left between the halves all along the seam, mm; the brief's `jointGapMm` unless given, else 0.2. */
+  gap?: number;
+  /** Loose pins across a flat cut, returned after the two sides: how many, or their sizes too. */
+  pins?: number | PinOptions;
+  /**
+   * The same number cut into both sides where it does not show: `true` counts
+   * 1, 2, 3 over the part's cuts, or give your own word. On a hidden cut face,
+   * or by a seam on the side that lies on the bed.
+   */
+  mark?: true | string;
+}
+
+/** Loose pins that keep the two sides of a flat cut in line. Each prints lying down, so its layers run along it. */
+export interface PinOptions {
+  count: number;
+  /** Width across the flats, mm; what the cut face has room for unless given, at most 12. */
+  across?: number;
+  /** How far each goes into each side, mm; up to twice `across` unless given. */
+  deep?: number;
+  /** Your own outline about [0, 0] in place of the ready eight-sided one, its y up as the pin prints. */
+  outline?: SectionEntry[];
+  /** Room left all round, mm; the brief's `jointGapMm` unless given, else 0.2. */
+  gap?: number;
+}
 
 /** Options for `Shape.shell`: faces to open and how inside corners meet. */
 export interface ShellOptions {

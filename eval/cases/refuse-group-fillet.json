@@ -1,0 +1,15 @@
+{
+  "name": "refuse-group-fillet",
+  "script": "eval/scripts/refuse-group-fillet.js",
+  "why": "Calling a single-solid operation like .fillet() on a multi-body group must refuse clearly, naming the group's bodies and explaining how to pick a body.",
+  "brep": {
+    "refuses": {
+      "kind": "error",
+      "message_contains": [
+        "pcb, usb",
+        "filleted",
+        ".body(\"pcb\")"
+      ]
+    }
+  }
+}

@@ -4,18 +4,43 @@
  */
 
 import * as THREE from "three";
-import { boxCorners, gradientTexture, isTranslation, niceStep, spanBox } from "./viewport-helpers";
+import { boxCorners, bufferGeometry, type Eye, gradientTexture, isTranslation, niceStep, reachOf, spanBox, whenTurned } from "./viewport-helpers";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
-import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
-import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { AxisTriad } from "./axes";
 import { beginDrag } from "./drag";
 import { verticesFromEdges, type VertexPoint } from "./entities";
+import { disposeFaceHighlight, faceHighlight } from "./face-highlight";
 import { OutlineRenderer } from "./outline";
+import { accentHex, goldHex, noteHex } from "./scene-tokens";
+import {
+  buildPickEdges,
+  buildPickVertices,
+  edgeLines,
+  edgesByBody,
+  pickEntities,
+  targetVertexMarkers,
+  type PickEdge,
+  type PickVertex,
+  type WideEdges,
+} from "./viewport-entities";
+import {
+  backdrop,
+  DEBUG,
+  disposeTree,
+  dressFaces,
+  releaseMaterial,
+  SEE_THROUGH_OFFSET,
+  solidMaterial,
+  TONE_MAPPINGS,
+  wornAlone,
+  wornBy,
+} from "./viewport-materials";
+import { PickedMarks } from "./viewport-picked";
+import type { SeenFrom } from "./viewer/mark-view";
 
 export interface Geometry {
   positions: Float32Array;
@@ -85,7 +110,7 @@ export interface SceneLook {
   /**
    * The kernel's edges and the silhouette; `width` in CSS px draws them as screen-space lines.
    * `tangent` is the share of a crease's weight a tangent edge gets, 0 to 1: its opacity as a
-   * hairline, its width as a wide line, which cannot be translucent (docs/GOTCHAS.md).
+   * hairline, its width as a wide line, which cannot be translucent (docs/DEV_GOTCHAS.md).
    */
   edges: { color: string; opacity: number; width?: number; tangent: number };
   /** The ground grid's centre lines and the rest; no grid when absent. */
@@ -142,6 +167,21 @@ export interface FacePick {
   triangles: number;
 }
 
+type Point3 = [number, number, number];
+
+/** A point on the drawn part under the pointer. */
+export interface SurfaceHit {
+  point: Point3;
+  /** Outward, unit length. */
+  normal: Point3;
+  /** The kernel's face number. */
+  face?: number;
+  /** The body it is on: the frame `point` and `normal` are in. */
+  body: string;
+  /** Millimetres a screen pixel spans there, at the view's depth of the point. */
+  mmPerPixel: number;
+}
+
 /** A logical B-rep edge returned by the exact backend. */
 export interface EdgeCurve {
   /** Ephemeral identifier for this evaluated model, for inspection only. */
@@ -175,6 +215,8 @@ export interface EdgeCallbacks {
   onPoint?: (face: number | undefined, command: boolean) => void;
   /** A ⌘-click on a face; true when it was taken, which keeps it from selecting an edge. */
   onCommandClick?: (face: number | undefined) => boolean;
+  /** A click that did not orbit, with the face under it (none off the part) and whether Shift was held. */
+  onFaceClick?: (face: number | undefined, adding: boolean) => void;
   onHover?: (edge: EdgeCurve | undefined) => void;
   onSelect?: (edge: EdgeCurve | undefined) => void;
   onVertexHover?: (vertex: VertexPoint | undefined) => void;
@@ -196,63 +238,8 @@ export interface SectionPlane {
 /** The cut face, in the raster's own colour. See `CUT_FACE` in render.rs. */
 const CUT_FACE = 0xc99454;
 
-/**
- * `--color-gold` from the stylesheet rather than a second copy of it.
- *
- * Gold means the same thing in the scene as it does in the DOM — *this is the
- * one you are pointing at* — and the editor's treatment mark and the target
- * preview already read it from the theme. Every other colour in this file is
- * the scene's own shading palette and is deliberately not a token: nothing in
- * the DOM wears them.
- *
- * Read lazily, because a custom property does not resolve until the CSS is in.
- */
-let goldCache: string | undefined;
-function gold(): string {
-  if (goldCache === undefined) {
-    goldCache = getComputedStyle(document.documentElement).getPropertyValue("--color-gold").trim();
-    if (!/^#[0-9a-f]{6}$/i.test(goldCache)) {
-      throw new Error(
-        `--color-gold read as ${goldCache || "nothing"}. The viewport takes it from ` +
-          `the @theme block in app/src/style.css; a renamed or removed token lands here.`,
-      );
-    }
-  }
-  return goldCache;
-}
-
-const goldHex = () => Number.parseInt(gold().slice(1), 16);
-
-/**
- * `--color-accent`, read the way `gold` is. What a line of the script made is
- * drawn in it: gold vanishes on a part's own warm colours, the accent does not.
- */
-const accentHex = () => tokenHex("--color-accent");
-
 /** What every patch drawn over the part's own faces shares. */
 type PatchLook = Pick<THREE.MaterialParameters, "polygonOffset" | "polygonOffsetFactor" | "polygonOffsetUnits" | "side" | "clippingPlanes" | "depthWrite">;
-
-/** `--color-note`: what the print check flags, the colour its row wears in Problems. */
-const noteHex = () => tokenHex("--color-note");
-
-/** A token's colour for a material: `#rrggbb`. */
-export const tokenColor = (token: string) => `#${tokenHex(token).toString(16).padStart(6, "0")}`;
-
-const tokenCache = new Map<string, number>();
-function tokenHex(token: string): number {
-  let hex = tokenCache.get(token);
-  if (hex === undefined) {
-    const read = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-    if (!/^#[0-9a-f]{6}$/i.test(read)) {
-      throw new Error(`${token} read as ${read || "nothing"}; the viewport takes it from @theme in app/src/style.css.`);
-    }
-    hex = Number.parseInt(read.slice(1), 16);
-    tokenCache.set(token, hex);
-  }
-  return hex;
-}
-
-
 
 /** The highlight's two colours: neither survives alone against both a bright background and dark material. */
 const INK = 0x0b0e13;
@@ -266,9 +253,6 @@ const CORE_PX = 1.4;
  *  driver, so it drew one hairline pixel however wide it asked to be. */
 const TARGET_PX = 2.6;
 
-/** Diagnostic modes, via `?debug=` in the URL: `normals`, `flat`, `noedge`. */
-const DEBUG = new URLSearchParams(location.search).get("debug") ?? "";
-
 /**
  * The deepest the depth range may be, as far / near. Wider lets the camera get
  * closer; narrower keeps more depth-buffer precision. At 2000 a 24-bit buffer
@@ -280,7 +264,7 @@ const DEPTH_RANGE = 2000;
 const CUT_VEIL_OPACITY = 0.45;
 const CUT_WALL_OPACITY = 0.55;
 
-/** How far the pointer may travel between down and up and still be a click. */
+/** How far the pointer may stray between down and up and still be a click. */
 const DRAG_SLOP_PX = 4;
 
 /** How long a change keeps the loop drawing after it: past a hover's settle, a slider's last move, a resize. */
@@ -289,6 +273,7 @@ const AWAKE_MS = 300;
 export class Viewport {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private readonly sky: THREE.Color | THREE.Texture;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
   private readonly partGroup = new THREE.Group();
@@ -305,20 +290,20 @@ export class Viewport {
   /** Whether any of the canvas is on screen: a chat scrolled past a viewer pays nothing for it. */
   private onScreen = true;
   private readonly observers: { disconnect(): void }[] = [];
-  private readonly edgeRaycaster = new THREE.Raycaster();
-  private readonly edgeLines: THREE.LineSegments[] = [];
+  private readonly raycaster = new THREE.Raycaster();
   /** What draws the edges: each body's creases and tangents, one set each. */
   private readonly hairlines: THREE.LineSegments[] = [];
-  private readonly vertexRaycaster = new THREE.Raycaster();
-  private readonly vertexMarkers: THREE.Points[] = [];
+  /** Whether any loaded body carries pickable edges. */
+  private hasEdges = false;
   /** Gold source-selected entities, separate from the pickable final topology. */
   private targetPreview?: THREE.Group;
   /** Their fat lines, which carry a screen-space width a resize invalidates. */
   private targetLines: Line2[] = [];
   /** A look's edges drawn wide, a set of screen-space lines per body and weight, sized like the target's. */
   private wideEdges: WideEdges[] = [];
-  private hoveredEdge?: THREE.LineSegments;
-  private selectedEdge?: THREE.LineSegments;
+  private hoveredEdge?: PickEdge<DrawnBody>;
+  private selectedEdge?: PickEdge<DrawnBody>;
+  private readonly marks = new PickedMarks();
   /**
    * The hover highlight: white core, ink ring, white glow, as `cornerSprite`
    * draws for corners. `THREE.Line` cannot do it — `linewidth` is ignored by
@@ -338,10 +323,10 @@ export class Viewport {
   private flaggedFaces: THREE.Mesh[] = [];
   /** The face under the pointer, edges or not; see `onPoint`. */
   private pointedFace?: number;
-  private hoveredVertex?: THREE.Points;
-  private selectedVertex?: THREE.Points;
-  /** Where the pointer went down, to tell a click apart from an orbit drag. */
-  private pointerDownAt?: { x: number; y: number };
+  private hoveredVertex?: PickVertex<DrawnBody>;
+  private selectedVertex?: PickVertex<DrawnBody>;
+  /** Whether the pointer strayed since it went down, to tell a click apart from an orbit drag. */
+  private dragged = false;
   /** The section plane, or none. At most one — see `setSection`. */
   private readonly clipPlanes: THREE.Plane[] = [];
   /** Stencil helpers and the cap quad. Kept out of `partGroup` on purpose. */
@@ -363,10 +348,13 @@ export class Viewport {
   private focus: readonly string[] = [];
   /** A camera move under way, from `look`: interpolated by the render loop. */
   private flight?: Flight;
+  /** Whether a hand has turned the view since `frameAll`. */
+  steered = false;
   /** Where the near plane cuts into the part: see `buildNearCut`. */
   private nearCut?: { world: THREE.Group; screen: THREE.Group };
   /** Set by the ResizeObserver; applied by the frame that then draws. */
   private pendingResize = false;
+  private picking = true;
 
   /**
    * Where the camera looks from, as a photo takes it: degrees round from the
@@ -380,6 +368,34 @@ export class Viewport {
     };
   }
 
+  /** Exactly where the camera stands, for a photo to be taken from there. */
+  eye(): Eye {
+    const direction = this.camera.getWorldDirection(new THREE.Vector3());
+    return { position: this.camera.position.toArray(), direction: direction.toArray(), fovy_deg: this.camera.fov };
+  }
+
+  /** Calls `moved` whenever the camera does, until the returned stop. */
+  onCamera(moved: () => void): () => void {
+    this.controls.addEventListener("change", moved);
+    return () => this.controls.removeEventListener("change", moved);
+  }
+
+  /** Calls `turned` whenever a hand turns, slides or zooms the part, and never for a flight or a fit. */
+  onTurned(turned: () => void) {
+    whenTurned(this.controls, turned);
+  }
+
+  /** Whether the pointer picks edges, corners and faces. */
+  setPicking(on: boolean) {
+    this.picking = on;
+    if (on) return;
+    this.setHoveredEdge();
+    this.setHoveredVertex();
+    this.setHoveredFace(undefined);
+    this.setSelectedEdge(undefined);
+    this.setSelectedVertex(undefined);
+  }
+
   constructor(
     private readonly container: HTMLElement,
     private readonly edgeCallbacks: EdgeCallbacks = {},
@@ -389,7 +405,7 @@ export class Viewport {
   ) {
     // `stencil` defaults to false since three r163, and the cap's stencil test
     // does not fail safe without a buffer: it passes over the whole viewport.
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = sceneLook.lights.some((light) => light.kind === "sun");
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -402,10 +418,11 @@ export class Viewport {
     container.appendChild(this.renderer.domElement);
     this.axes = new AxisTriad(container);
 
-    this.scene.background =
+    this.sky =
       typeof sceneLook.sky === "string"
         ? new THREE.Color(backdrop(sceneLook.sky, sceneLook))
         : gradientTexture([backdrop(sceneLook.sky[0], sceneLook), backdrop(sceneLook.sky[1], sceneLook)]);
+    this.scene.background = this.sky;
 
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100000);
     // Z is up, as everywhere else in this project.
@@ -416,7 +433,10 @@ export class Viewport {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     // A hand on the part outranks a preset on its way.
-    this.controls.addEventListener("start", () => (this.flight = undefined));
+    this.controls.addEventListener("start", () => {
+      this.flight = undefined;
+      this.steered = true;
+    });
     this.controls.addEventListener("change", this.wake);
     for (const type of ["pointerdown", "pointermove", "pointerup", "pointerleave", "wheel"]) {
       this.renderer.domElement.addEventListener(type, this.wake, { passive: true });
@@ -434,24 +454,32 @@ export class Viewport {
     });
     // An orbit drag also ends in a `click`, wherever the pointer stopped, so
     // without the distance test orbiting to see the selection is what clears it.
+    // Tested all along the way: a loop drawn on the part ends where it began.
     this.renderer.domElement.addEventListener("pointerdown", (event) => {
-      this.pointerDownAt = { x: event.clientX, y: event.clientY };
+      this.dragged = false;
+      const move = ({ clientX, clientY }: PointerEvent) => {
+        if (Math.hypot(clientX - event.clientX, clientY - event.clientY) > DRAG_SLOP_PX) this.dragged = true;
+      };
       // An orbit that leaves the canvas would otherwise select its way across
       // whatever panel it crosses.
       const release = beginDrag();
-      const end = () => {
+      const end = (last: PointerEvent) => {
+        move(last);
         release();
+        window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", end);
         window.removeEventListener("pointercancel", end);
       };
+      window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", end);
       window.addEventListener("pointercancel", end);
     });
     this.renderer.domElement.addEventListener("click", (event) => {
-      const down = this.pointerDownAt;
-      this.pointerDownAt = undefined;
-      if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_SLOP_PX) return;
+      if (this.dragged || !this.picking) return;
+      // A tap moves no pointer first: pick at the click itself, or it lands on whatever was last hovered.
+      this.pickEntity(event);
       if ((event.metaKey || event.ctrlKey) && this.edgeCallbacks.onCommandClick?.(this.pointedFace)) return;
+      this.edgeCallbacks.onFaceClick?.(this.pointedFace, event.shiftKey);
       this.setSelectedVertex(this.hoveredVertex);
       this.setSelectedEdge(this.hoveredVertex ? undefined : this.hoveredEdge);
     });
@@ -523,8 +551,9 @@ export class Viewport {
       this.wake();
     });
     ro.observe(container);
-    const seen = new IntersectionObserver(([entry]) => {
-      this.onScreen = entry.isIntersecting;
+    // The last entry is how it stands: a frame laid out as it loads reports "not seen" and "seen" in one call.
+    const seen = new IntersectionObserver((entries) => {
+      this.onScreen = entries[entries.length - 1].isIntersecting;
       this.wake();
     });
     seen.observe(container);
@@ -605,7 +634,7 @@ export class Viewport {
       this.renderer.render(this.scene, this.camera);
     } else {
       // Only the part gets edges; the grid is scenery, not geometry.
-      this.outline.render([this.partGroup]);
+      this.outline.render([this.partGroup], this.sectionGroup);
     }
     if (moving || this.flight || performance.now() < this.awakeUntil) this.schedule();
   };
@@ -666,7 +695,7 @@ export class Viewport {
     if (DEBUG === "noedge" || DEBUG === "normals") {
       this.renderer.render(this.scene, this.camera);
     } else {
-      this.outline.render([this.partGroup]);
+      this.outline.render([this.partGroup], this.sectionGroup);
     }
   }
 
@@ -677,71 +706,128 @@ export class Viewport {
     document.removeEventListener("visibilitychange", this.wake);
     this.renderer.domElement.removeEventListener("pointermove", this.pickEntity);
     this.renderer.domElement.removeEventListener("mousemove", this.pickEntity);
+    this.marks.dispose();
     this.outline.dispose();
     this.renderer.dispose();
   }
 
-  /** Find the visible B-rep entity beneath the pointer. */
-  private pickEntity = (event: PointerEvent | MouseEvent) => {
-    // A finger has no hover: its moves are an orbit, and would leave an edge lit.
-    if (this.edgeLines.length === 0 || ("pointerType" in event && event.pointerType === "touch")) return;
-
+  /** What lies under a spot on screen: the visible surface and, when asked, the corner and edge within reach. Changes nothing. */
+  private pick(clientX: number, clientY: number, entities = true) {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const pointer = new THREE.Vector2(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    this.edgeRaycaster.setFromCamera(pointer, this.camera);
+    const pointer = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(pointer, this.camera);
     // Nothing nearer than the near plane is drawn, so nothing there is picked.
-    this.edgeRaycaster.near = this.camera.near;
-    this.vertexRaycaster.near = this.camera.near;
+    this.raycaster.near = this.camera.near;
+    const surface = this.visibleSurface(this.raycaster);
+    if (!entities) return { surface };
 
     // The hit radius is in screen pixels, not world units, so it means the same
     // on a large part and a small one.
     const distance = this.camera.position.distanceTo(this.controls.target);
-    const visibleHeight = 2 * Math.tan((this.camera.fov * Math.PI) / 360) * distance;
-    this.edgeRaycaster.params.Line!.threshold = (visibleHeight / rect.height) * 12;
-    this.vertexRaycaster.params.Points!.threshold = (visibleHeight / rect.height) * 9;
+    const pixel = (2 * Math.tan((this.camera.fov * Math.PI) / 360) * distance) / rect.height;
 
-    this.vertexRaycaster.setFromCamera(pointer, this.camera);
-
-    // Only what is visible is pickable: the lists cover the far side too, and
-    // the marks are drawn without a depth test, so nothing else enforces it.
-    const surface = this.visibleSurface(this.edgeRaycaster);
-    const near = (surface?.distance ?? Infinity) + (visibleHeight / rect.height) * 12;
-    const visible = <T extends THREE.Intersection>(hit?: T) =>
-      hit && hit.distance <= near ? hit : undefined;
-
-    // A raycaster tests layers, not `visible`: a hidden body's edges are still in the lists.
-    const surfaceFace = surface?.faceIndex === undefined || surface.faceIndex === null ? undefined : this.faceAt(surface.faceIndex)?.face;
-    const command = event.metaKey || event.ctrlKey;
-    this.pointedFace = surfaceFace;
-    this.edgeCallbacks.onPoint?.(surfaceFace, command);
-    if (command) {
-      this.setHoveredVertex();
-      this.setHoveredEdge();
-      this.setHoveredFace(undefined);
-      return;
-    }
-
-    const vertexHit = visible(this.vertexRaycaster.intersectObjects(this.vertexMarkers.filter(shown), false)[0]);
-    const edgeHit = visible(this.edgeRaycaster.intersectObjects(this.edgeLines.filter(shown), false)[0]);
-    const vertex = vertexHit?.object as THREE.Points | undefined;
-    this.setHoveredVertex(vertex);
-    const edge = vertex ? undefined : (edgeHit?.object as THREE.LineSegments | undefined);
-    this.setHoveredEdge(edge);
-
+    // Only what is visible is pickable: the bodies' lists cover the far side too,
+    // and the marks are drawn without a depth test, so nothing else enforces it.
     // Corners beat edges beat faces: the smaller the entity, the more specific
     // the thing you meant by pointing at it.
-    if (vertex || edge || this.bodies.length === 0 || this.faceRuns.length === 0) {
-      this.setHoveredFace(undefined);
-      return;
-    }
-    const triangle = surface?.faceIndex;
-    this.setHoveredFace(
-      triangle === undefined || triangle === null ? undefined : this.faceAt(triangle),
-    );
+    const near = (surface?.distance ?? Infinity) + pixel * 12;
+    const { vertex, edge } = pickEntities(this.raycaster.ray, this.bodies, {
+      cameraNear: this.camera.near,
+      maxDistance: near,
+      edgeThreshold: pixel * 12,
+      vertexThreshold: pixel * 9,
+    });
+    return { surface, vertex, edge };
+  }
+
+  /** Find the visible B-rep entity beneath the pointer. */
+  private pickEntity = (event: PointerEvent | MouseEvent) => {
+    if (!this.picking) return;
+    // A finger has no hover: its moves are an orbit, and would leave an edge lit.
+    if (!this.hasEdges || ("pointerType" in event && event.pointerType === "touch")) return;
+    const command = event.metaKey || event.ctrlKey;
+    const { surface, vertex, edge } = this.pick(event.clientX, event.clientY, !command);
+    const triangle = surface?.faceIndex ?? undefined;
+    this.pointedFace = triangle === undefined ? undefined : this.faceAt(triangle)?.face;
+    this.edgeCallbacks.onPoint?.(this.pointedFace, command);
+    this.setHoveredVertex(vertex);
+    this.setHoveredEdge(edge);
+    const faceWanted = !command && !vertex && !edge && this.bodies.length > 0 && this.faceRuns.length > 0;
+    this.setHoveredFace(faceWanted && triangle !== undefined ? this.faceAt(triangle) : undefined);
   };
+
+  /**
+   * What a click at a spot on screen means: the surface there, in its body's own
+   * frame (the kernel's, whatever pose a motion has it in), and the corner or
+   * edge within reach of the pointer.
+   */
+  entityAt(clientX: number, clientY: number): (SurfaceHit & { corner?: VertexPoint; edge?: EdgeCurve }) | undefined {
+    const { surface, vertex, edge } = this.pick(clientX, clientY);
+    const hit = this.surfaceHit(surface);
+    return hit && { ...hit, corner: vertex?.vertex, edge: edge?.edge };
+  }
+
+  /** The bodies shown and where the camera stands to them now, for a drawing to be cut out of the surface it was made on. */
+  seenFrom(): SeenFrom {
+    const { left, top, width, height } = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateMatrixWorld();
+    const view = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    return {
+      bodies: this.bodies
+        .filter((drawn) => drawn.group.visible)
+        .map(({ name, start, count, group, mesh }) => {
+          group.updateWorldMatrix(true, false);
+          return {
+            body: name,
+            positions: mesh.geometry.getAttribute("position").array,
+            index: mesh.geometry.getIndex()!.array,
+            start,
+            count,
+            toClip: new THREE.Matrix4().multiplyMatrices(view, group.matrixWorld).elements,
+            toScene: group.matrixWorld.toArray(),
+          };
+        }),
+      left,
+      top,
+      width,
+      height,
+      mmPerPixelPerDepth: (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / height,
+      cuts: this.clipPlanes.map(({ normal, constant }) => [normal.x, normal.y, normal.z, constant] as const),
+      faceOf: (triangle) => this.faceAt(triangle)?.face,
+    };
+  }
+
+  private surfaceHit(surface?: THREE.Intersection): SurfaceHit | undefined {
+    const drawn = this.bodies.find((body) => body.mesh === surface?.object);
+    if (!surface?.face || !drawn) return undefined;
+    const face = surface.faceIndex === undefined || surface.faceIndex === null ? undefined : this.faceAt(surface.faceIndex)?.face;
+    const point = drawn.group.worldToLocal(surface.point.clone());
+    return { point: point.toArray() as Point3, normal: surface.face.normal.toArray() as Point3, face, body: drawn.name, mmPerPixel: this.mmPerPixel(surface.point) };
+  }
+
+  /** Millimetres a screen pixel spans at a point of the scene. */
+  private mmPerPixel(world: THREE.Vector3): number {
+    const depth = world.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new THREE.Vector3()));
+    return (2 * Math.tan((this.camera.fov * Math.PI) / 360) * depth) / this.renderer.domElement.clientHeight;
+  }
+
+  /**
+   * Hang a page's own drawing on a body, in the body's own frame: it moves with
+   * the body's pose, a section cuts it, and nothing picks it. Gives back what
+   * takes it down again.
+   */
+  overlay(body: string | undefined, drawing: THREE.Object3D): () => void {
+    const group = this.bodies.find((drawn) => drawn.name === body)?.group;
+    if (!group) return () => {};
+    drawing.traverse((object) => void (object.raycast = () => {}));
+    group.add(drawing);
+    this.applyClipping();
+    this.wake();
+    return () => {
+      group.remove(drawing);
+      this.wake();
+    };
+  }
 
   /**
    * A raycaster ignores clipping planes, so skip hits a section has cut away.
@@ -783,7 +869,7 @@ export class Viewport {
   private showFaceHighlight(face?: FacePick) {
     if (this.faceHighlight) {
       this.faceHighlight.parent?.remove(this.faceHighlight);
-      this.faceHighlight.geometry.dispose();
+      disposeFaceHighlight(this.faceHighlight);
       this.faceHighlight = undefined;
     }
     const body = face && this.bodyOf(face.run.start);
@@ -793,96 +879,44 @@ export class Viewport {
     const index = source.getIndex();
     if (!index) return;
 
-    const patch = new THREE.BufferGeometry();
-    patch.setAttribute("position", source.getAttribute("position"));
-    patch.setIndex(
-      new THREE.Uint32BufferAttribute(
-        Array.from(index.array).slice(face.run.start * 3, (face.run.start + face.run.count) * 3),
-        1,
-      ),
-    );
-
-    const mesh = new THREE.Mesh(
-      patch,
-      new THREE.MeshBasicMaterial({
-        color: HALO,
-        transparent: true,
-        opacity: 0.22,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        // Coplanar with the face it covers, so it z-fights without this.
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-        side: THREE.DoubleSide,
-        clippingPlanes: this.clipPlanes.length > 0 ? this.clipPlanes : null,
-      }),
-    );
-    mesh.renderOrder = 3;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.raycast = () => {};
-
-    // `EdgesGeometry` drops near-coplanar edges, which is what leaves the
-    // patch boundary — except onto a *tangent* neighbour, where there is no
-    // angle to find and the tint alone has to carry the highlight.
-    const outline = new THREE.LineSegments(
-      new THREE.EdgesGeometry(patch, 25),
-      new THREE.LineBasicMaterial({
-        color: HALO,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        clippingPlanes: this.clipPlanes.length > 0 ? this.clipPlanes : null,
-      }),
-    );
-    outline.renderOrder = 4;
-    outline.raycast = () => {};
-    mesh.add(outline);
-
-    this.faceHighlight = mesh;
-    body.mesh.add(mesh);
+    this.faceHighlight = faceHighlight(source, index, face.run, HALO, this.clipPlanes.length > 0 ? this.clipPlanes : null);
+    body.mesh.add(this.faceHighlight);
   }
 
-  private setHoveredEdge(next?: THREE.LineSegments) {
+  private setHoveredEdge(next?: PickEdge<DrawnBody>) {
     if (next === this.hoveredEdge) return;
-    const previous = this.hoveredEdge;
     this.hoveredEdge = next;
-    this.paintEdge(previous);
-    this.paintEdge(next);
     this.showEdgeHighlight(next);
     this.wake();
-    this.edgeCallbacks.onHover?.(next?.userData.edge as EdgeCurve | undefined);
+    this.edgeCallbacks.onHover?.(next?.edge);
   }
 
-  private setSelectedEdge(next?: THREE.LineSegments) {
+  private setSelectedEdge(next?: PickEdge<DrawnBody>) {
     if (next === this.selectedEdge) return;
-    const previous = this.selectedEdge;
     this.selectedEdge = next;
-    this.paintEdge(previous);
-    this.paintEdge(next);
+    this.marks.pinEdge(next);
+    this.syncClipPlanes(this.marks.edgeMaterial);
     this.wake();
-    this.edgeCallbacks.onSelect?.(next?.userData.edge as EdgeCurve | undefined);
-  }
-
-  /** Gold over the body's set when pinned. Hover is drawn by the highlight instead, so the edge keeps looking like an edge. */
-  private paintEdge(line?: THREE.LineSegments) {
-    if (!line) return;
-    (line.material as THREE.LineBasicMaterial).visible = line === this.selectedEdge;
+    this.edgeCallbacks.onSelect?.(next?.edge);
   }
 
   /** Lay the three layers over the hovered edge. Rebuilt per hover, not kept per edge. */
-  private showEdgeHighlight(line?: THREE.LineSegments) {
-    const edge = line?.userData.edge as EdgeCurve | undefined;
-    if (!edge || edge.points.length < 2) {
+  private showEdgeHighlight(pick?: PickEdge<DrawnBody>) {
+    const edge = pick?.edge;
+    if (!pick || !edge || edge.points.length < 2) {
       for (const target of [this.hoverGlow, this.hoverRing, this.hoverCore]) {
         target.visible = false;
       }
       return;
     }
     // The highlight lives on the scene, so a posed body's edge is posed here.
-    line!.updateWorldMatrix(true, false);
-    const flat = edge.points.flatMap((p) => scratch.fromArray(p).applyMatrix4(line!.matrixWorld).toArray());
+    pick.body.group.updateWorldMatrix(true, false);
+    const matrixWorld = pick.body.group.matrixWorld;
+    const flat: number[] = [];
+    for (const p of edge.points) {
+      scratch.fromArray(p).applyMatrix4(matrixWorld);
+      flat.push(scratch.x, scratch.y, scratch.z);
+    }
     for (const target of [this.hoverGlow, this.hoverRing, this.hoverCore]) {
       const geometry = new LineGeometry();
       geometry.setPositions(flat);
@@ -893,40 +927,20 @@ export class Viewport {
     }
   }
 
-  private setHoveredVertex(next?: THREE.Points) {
+  private setHoveredVertex(next?: PickVertex<DrawnBody>) {
     if (next === this.hoveredVertex) return;
-    const previous = this.hoveredVertex;
     this.hoveredVertex = next;
-    this.paintVertex(previous);
-    this.paintVertex(next);
+    this.marks.showCorners(this.hoveredVertex, this.selectedVertex);
     this.wake();
-    this.edgeCallbacks.onVertexHover?.(next?.userData.vertex as VertexPoint | undefined);
+    this.edgeCallbacks.onVertexHover?.(next?.vertex);
   }
 
-  private setSelectedVertex(next?: THREE.Points) {
+  private setSelectedVertex(next?: PickVertex<DrawnBody>) {
     if (next === this.selectedVertex) return;
-    const previous = this.selectedVertex;
     this.selectedVertex = next;
-    this.paintVertex(previous);
-    this.paintVertex(next);
+    this.marks.showCorners(this.hoveredVertex, this.selectedVertex);
     this.wake();
-    this.edgeCallbacks.onVertexSelect?.(next?.userData.vertex as VertexPoint | undefined);
-  }
-
-  /**
-   * A corner is drawn only while it is pointed at. `material.visible` rather
-   * than `object.visible`: the raycaster still sees the object, so a corner you
-   * cannot see is still a corner you can hover.
-   */
-  private paintVertex(marker?: THREE.Points) {
-    if (!marker) return;
-    const shown = marker === this.hoveredVertex || marker === this.selectedVertex;
-    marker.material =
-      marker === this.selectedVertex
-        ? vertexMaterial("selected")
-        : shown
-          ? vertexMaterial("hover")
-          : vertexMaterial("hidden");
+    this.edgeCallbacks.onVertexSelect?.(next?.vertex);
   }
 
   /** The face under the pointer now, for a ⌘ pressed without moving it. */
@@ -1026,46 +1040,63 @@ export class Viewport {
     return patches;
   }
 
+  /**
+   * Add one body of a part still being built, where the part in the box
+   * `whole` will have it, over the part's picture or the scene's own backdrop.
+   * `setGeometry` takes these down. Nothing on them can be picked.
+   */
+  arrive(body: Geometry, whole: Bounds) {
+    const g = bufferGeometry(body);
+    const mesh = new THREE.Mesh(g, wornAlone(dressFaces(g, body, this.sceneLook, this.scene.environment), this.sceneLook));
+    mesh.castShadow = true;
+    const { group, hairlines, wide } = edgeLines(body.edges ?? [], this.sceneLook.edges);
+    for (const { line, width } of wide) this.fitFatLine(line.material, width);
+    this.hairlines.push(...hairlines);
+    this.wideEdges.push(...wide);
+    this.partGroup.add(group.add(mesh));
+    this.outline.setCreases(false);
+    this.partBounds = whole;
+    this.layGround();
+    this.setBackdrop(this.scene.background !== null);
+    this.fitPosedBox(this.drawnBox());
+    this.wake();
+  }
+
+  /** Draw the scene's own backdrop, or nothing behind the part, for the picture under the canvas to show: that has a grid and a shadow of its own. */
+  setBackdrop(on: boolean) {
+    this.scene.background = on ? this.sky : null;
+    for (const floor of [this.grid, this.ground]) if (floor) floor.visible = on;
+    this.wake();
+  }
+
   /** Replace the displayed part. */
   setGeometry(geo: Geometry, bounds: Bounds) {
     this.clearPart();
 
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(geo.positions, 3));
-    g.setAttribute("normal", new THREE.BufferAttribute(geo.normals, 3));
-    // Expanded triangles carry per-corner normals, so there is nothing to index.
-    if (geo.indices.length > 0) {
-      g.setIndex(new THREE.BufferAttribute(geo.indices, 1));
-    }
-    g.computeBoundingSphere();
+    const g = bufferGeometry(geo);
     const material =
       DEBUG === "normals" ? new THREE.MeshNormalMaterial() : dressFaces(g, geo, this.sceneLook, this.scene.environment);
     const triangles = (geo.indices.length || geo.positions.length / 3) / 3;
     const spans = geo.bodies?.length ? geo.bodies : [{ name: "", start: 0, count: triangles }];
     this.partBounds = bounds;
 
+    const allEdges = geo.edges ?? [];
+    const edgesOf = edgesByBody(allEdges);
+
     for (const span of spans) {
       // One body's triangles: the part's own buffers, drawn over its span.
       // Sharing the index keeps a hit's `faceIndex` the part's triangle number.
       const own = spans.length === 1 ? g : new THREE.BufferGeometry();
+      const color = "color" in span ? span.color : undefined;
       if (own !== g) {
         own.setAttribute("position", g.getAttribute("position"));
         own.setAttribute("normal", g.getAttribute("normal"));
         own.setIndex(g.getIndex());
-        const from = span.start * 3;
-        const to = from + span.count * 3;
-        for (const group of g.groups) {
-          if (group.start < to && group.start + group.count > from) own.addGroup(group.start, group.count, group.materialIndex);
-        }
-        own.setDrawRange(from, to - from);
+        own.setDrawRange(span.start * 3, span.count * 3);
         own.boundingBox = spanBox(geo, span);
         own.boundingSphere = own.boundingBox.getBoundingSphere(new THREE.Sphere());
       }
-      // A body's own colour is its default slot; what a face wears itself stays.
-      const dressed =
-        !("color" in span && span.color) || DEBUG === "normals" ? material
-        : Array.isArray(material) ? [solidMaterial(this.sceneLook, span.color), ...material.slice(1)]
-        : solidMaterial(this.sceneLook, span.color);
+      const dressed = own === g ? wornAlone(material, this.sceneLook, color) : wornBy(own, g, material, this.sceneLook, color);
       const mesh = new THREE.Mesh(own, dressed);
       mesh.castShadow = true;
       // Cast onto the ground, never onto itself: a hard shadow of a fin across
@@ -1080,36 +1111,39 @@ export class Viewport {
       // Not `EdgesGeometry`: these are the kernel's own curves, sampled. A closed
       // smooth solid — a sphere, a torus — has none a person would count, and
       // draws as the silhouette alone.
-      const edges = (geo.edges ?? []).filter((edge) => spans.length === 1 || edge.body === span.name);
+      const edges = spans.length === 1 ? allEdges : (edgesOf.get(span.name) ?? []);
       const renderedEdges = edgeLines(edges, this.sceneLook.edges);
       group.add(renderedEdges.group);
-      this.edgeLines.push(...renderedEdges.lines);
       this.hairlines.push(...renderedEdges.hairlines);
       for (const wide of renderedEdges.wide) {
         this.fitFatLine(wide.line.material, wide.width);
         this.wideEdges.push(wide);
       }
-      const renderedVertices = vertexMarkers(verticesFromEdges(edges));
-      group.add(renderedVertices.group);
-      this.vertexMarkers.push(...renderedVertices.markers);
 
-      this.partGroup.add(group);
-      this.bodies.push({
+      const body: DrawnBody = {
         name: span.name,
         start: span.start,
         count: span.count,
         group,
         mesh,
         box: own.boundingBox ?? spanBox(geo, span),
-      });
+        edges: [],
+        edgeBox: new THREE.Box3(),
+        vertices: [],
+        vertexBox: new THREE.Box3(),
+      };
+      const pickedEdges = buildPickEdges(edges, body);
+      body.edges = pickedEdges.edges;
+      body.edgeBox = pickedEdges.edgeBox;
+      const pickedVertices = buildPickVertices(verticesFromEdges(edges), body);
+      body.vertices = pickedVertices.vertices;
+      body.vertexBox = pickedVertices.vertexBox;
+      if (body.edges.length > 0) this.hasEdges = true;
+
+      this.partGroup.add(group);
+      this.bodies.push(body);
     }
-    if (spans.length > 1) {
-      // Each body wears its own copies, so one can be drawn faint and the rest not.
-      const shared = new Set(Array.isArray(material) ? material : [material]);
-      const own = (m: THREE.Material) => (shared.has(m) ? m.clone() : m);
-      for (const { mesh } of this.bodies) mesh.material = Array.isArray(mesh.material) ? mesh.material.map(own) : own(mesh.material);
-      releaseMaterial(material);
-    }
+    if (spans.length > 1) releaseMaterial(material);
     this.faceRuns = geo.faceRuns ?? [];
     if (this.xray || this.focus.length) this.dressFaint();
     // Stop guessing at creases once told where they are. The silhouette half of
@@ -1234,6 +1268,12 @@ export class Viewport {
   }
 
   /** Draw every face faint and let the edges show through, or go back to solid. */
+  /** Stop a drag turning the view, while the caller uses it for something else. */
+  holdOrbit = (held: boolean) => void (this.controls.enabled = !held);
+
+  /** Two fingers zoom and slide the view; `on`, they zoom and turn it, for a caller that takes one finger for itself. */
+  turnWithTwoFingers = (on: boolean) => void (this.controls.touches.TWO = on ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN);
+
   setXray(on: boolean) {
     if (on === this.xray) return;
     this.xray = on;
@@ -1269,6 +1309,9 @@ export class Viewport {
    * on the way cancels the flight.
    */
   look(from: readonly [number, number, number], fly = true) {
+    // Fitted to the pane as it is now, even before the ResizeObserver has said it changed: the old shape crops the part.
+    const drawn = this.renderer.getSize(new THREE.Vector2());
+    if (this.pendingResize || drawn.x !== this.container.clientWidth || drawn.y !== this.container.clientHeight) this.resize();
     const box = this.posedBox(true);
     if (this.stage) box.union(this.stage.inView);
     if (box.isEmpty()) return;
@@ -1370,8 +1413,7 @@ export class Viewport {
   }
 
   /** The depth range and the sun, around the part as it now stands. */
-  private fitPosedBox() {
-    const box = this.posedBox();
+  private fitPosedBox(box = this.posedBox()) {
     if (box.isEmpty()) return;
     this.partCorners = boxCorners(box);
     this.depthPoints = [...this.partCorners, ...this.groundCorners];
@@ -1487,20 +1529,20 @@ export class Viewport {
       m.stencilZPass = THREE.KeepStencilOp;
       return m;
     };
-    // Every body is dressed in the same material, so one set of walls serves all.
-    const own = this.bodies[0].mesh.material;
     const wallOf = (m: THREE.Material) => {
       const wall = insideOnly(m.clone(), CUT_WALL_OPACITY);
       wall.side = THREE.BackSide;
       return wall;
     };
-    const wallMaterial = Array.isArray(own) ? own.map(wallOf) : wallOf(own);
     for (const body of this.bodies) {
+      const bodyMat = body.mesh.material;
+      const wallMaterial = Array.isArray(bodyMat) ? bodyMat.map(wallOf) : wallOf(bodyMat);
       const walls = new THREE.Mesh(body.mesh.geometry, wallMaterial);
       walls.renderOrder = order.walls;
       this.follow(walls, body);
       world.add(walls);
     }
+    const own = this.bodies[0].mesh.material;
 
     const screen = new THREE.Group();
     const quad = new THREE.PlaneGeometry(1, 1);
@@ -1551,22 +1593,26 @@ export class Viewport {
 
   /** Hand the current plane to everything the part is drawn with. */
   private applyClipping() {
-    const planes = this.clipPlanes.length > 0 ? this.clipPlanes : null;
     this.partGroup.traverse((object) => {
       const drawable = object as THREE.Mesh | THREE.LineSegments;
-      const material = drawable.material;
-      if (!material) return;
-      for (const m of Array.isArray(material) ? material : [material]) {
-        const before = m.clippingPlanes?.length ?? 0;
-        m.clippingPlanes = planes;
-        // Shadow the half that is left, not the half that went.
-        m.clipShadows = true;
-        // The plane count is compiled *into* the shader, so without this an
-        // existing program keeps its clip-free version and the section quietly
-        // does not cut.
-        if (before !== (planes?.length ?? 0)) m.needsUpdate = true;
-      }
+      this.syncClipPlanes(drawable.material);
     });
+    this.syncClipPlanes(this.marks.edgeMaterial);
+  }
+
+  private syncClipPlanes(material: THREE.Material | THREE.Material[] | undefined) {
+    if (!material) return;
+    const planes = this.clipPlanes.length > 0 ? this.clipPlanes : null;
+    for (const m of Array.isArray(material) ? material : [material]) {
+      const before = m.clippingPlanes?.length ?? 0;
+      m.clippingPlanes = planes;
+      // Shadow the half that is left, not the half that went.
+      m.clipShadows = true;
+      // The plane count is compiled *into* the shader, so without this an
+      // existing program keeps its clip-free version and the section quietly
+      // does not cut.
+      if (before !== (planes?.length ?? 0)) m.needsUpdate = true;
+    }
   }
 
   /**
@@ -1701,7 +1747,10 @@ export class Viewport {
       disposeTree(this.sectionGroup);
       this.sectionGroup = undefined;
     }
+    // Before `partGroup` is swept: these are kept for the next part.
+    this.marks.putAway();
     this.bodies = [];
+    this.hasEdges = false;
     this.travelBox = undefined;
     this.flight = undefined;
     this.buildNearCut();
@@ -1709,10 +1758,8 @@ export class Viewport {
     this.selectedEdge = undefined;
     this.hoveredVertex = undefined;
     this.selectedVertex = undefined;
-    this.edgeLines.length = 0;
     this.hairlines.length = 0;
     this.wideEdges.length = 0;
-    this.vertexMarkers.length = 0;
     this.faceRuns = [];
     this.hoveredFace = undefined;
     this.faceHighlight = undefined;
@@ -1831,6 +1878,7 @@ export class Viewport {
 
   /** Frame the part, filling the view. */
   frameAll(bounds: Bounds) {
+    this.steered = false;
     const box = new THREE.Box3(
       new THREE.Vector3(bounds.min.x, bounds.min.y, bounds.min.z),
       new THREE.Vector3(bounds.max.x, bounds.max.y, bounds.max.z),
@@ -1882,6 +1930,11 @@ interface DrawnBody {
   group: THREE.Group;
   mesh: THREE.Mesh;
   box: THREE.Box3;
+  /** Lightweight local-space picking records (never added to the scene graph). */
+  edges: PickEdge<DrawnBody>[];
+  edgeBox: THREE.Box3;
+  vertices: PickVertex<DrawnBody>[];
+  vertexBox: THREE.Box3;
   /** What it wears, while `setBodyColor` has it in something else. */
   dressed?: THREE.Material | THREE.Material[];
 }
@@ -1938,363 +1991,4 @@ function bodyPoints(body: DrawnBody): Float32Array {
 }
 
 
-/** The box `points` fill once `matrix` has moved them. */
-function reachOf(points: Float32Array, matrix: THREE.Matrix4): THREE.Box3 {
-  const m = matrix.elements;
-  const lo = [Infinity, Infinity, Infinity];
-  const hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < points.length; i += 3) {
-    const x = points[i];
-    const y = points[i + 1];
-    const z = points[i + 2];
-    // Column-major, as three keeps it.
-    for (let axis = 0; axis < 3; axis++) {
-      const v = m[axis] * x + m[axis + 4] * y + m[axis + 8] * z + m[axis + 12];
-      if (v < lo[axis]) lo[axis] = v;
-      if (v > hi[axis]) hi[axis] = v;
-    }
-  }
-  return new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi));
-}
-
-/** Whether an object and everything above it is drawn. */
-function shown(object: THREE.Object3D): boolean {
-  for (let o: THREE.Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
-  return true;
-}
-
-/**
- * Turn logical edges into a body's drawn sets — creases and tangents, one draw
- * each — and a line per edge that is not drawn but picked, and drawn gold once
- * pinned. A draw per edge was 4222 calls a frame on a 66-body part. A look that
- * gives edges a width draws its sets as screen-space lines: a GL line is one
- * device pixel, half a CSS pixel on a phone.
- */
-function edgeLines(
-  edges: EdgeCurve[],
-  look: SceneLook["edges"],
-): { group: THREE.Group; lines: THREE.LineSegments[]; hairlines: THREE.LineSegments[]; wide: WideEdges[] } {
-  const group = new THREE.Group();
-  const lines: THREE.LineSegments[] = [];
-  const creases: number[] = [];
-  const tangents: number[] = [];
-  for (const edge of edges) {
-    const pts: number[] = [];
-    for (let i = 0; i + 1 < edge.points.length; i++) {
-      pts.push(...edge.points[i], ...edge.points[i + 1]);
-    }
-    const drawnWith = edge.tangent ? tangents : creases;
-    for (const value of pts) drawnWith.push(value);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-    const line = new THREE.LineSegments(
-      geometry,
-      // Not drawn until pinned (`paintEdge`), and still raycast: a raycaster does not read `material.visible`.
-      new THREE.LineBasicMaterial({ color: goldHex(), visible: false }),
-    );
-    line.userData.edge = edge;
-    line.castShadow = false;
-    line.receiveShadow = false;
-    line.renderOrder = 2;
-    group.add(line);
-    lines.push(line);
-  }
-  const hairlines: THREE.LineSegments[] = [];
-  const wide: WideEdges[] = [];
-  for (const [positions, tangent] of [
-    [creases, false],
-    [tangents, true],
-  ] as const) {
-    if (positions.length === 0) continue;
-    if (look.width === undefined) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-      const line = new THREE.LineSegments(
-        geometry,
-        new THREE.LineBasicMaterial({ color: look.color, transparent: true, opacity: hairlineOpacity(tangent, look) }),
-      );
-      line.userData.tangent = tangent;
-      hairlines.push(line);
-      group.add(finishEdgeSet(line));
-      continue;
-    }
-    const geometry = new LineSegmentsGeometry();
-    geometry.setPositions(positions);
-    const line = new LineSegments2(
-      geometry,
-      new LineMaterial({ color: look.color, transparent: look.opacity < 1, opacity: look.opacity }),
-    );
-    group.add(finishEdgeSet(line));
-    wide.push({ line, width: tangent ? look.width * look.tangent : look.width });
-  }
-  return { group, lines, hairlines, wide };
-}
-
-/** A drawn set of edges is scenery to the pointer: each edge's own line is what is picked. */
-function finishEdgeSet<T extends THREE.Object3D>(line: T): T {
-  line.raycast = () => {};
-  line.castShadow = false;
-  line.renderOrder = 1;
-  return line;
-}
-
-/** One weight of a body's wide edges, and its width in CSS px. */
-interface WideEdges {
-  line: LineSegments2;
-  width: number;
-}
-
-/** A hairline is one device pixel whatever it is, so a tangent edge is drawn fainter, not thinner. */
-function hairlineOpacity(tangent: boolean, look: SceneLook["edges"]): number {
-  return tangent ? look.opacity * look.tangent : look.opacity;
-}
-
-/** The corner sprite: white disc, ink ring, white glow — a shape a plain `PointsMaterial` cannot be. */
-function cornerSprite(fill: string, ring: string): THREE.Texture {
-  const size = 64;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d")!;
-  const centre = size / 2;
-
-  // The glow first, and wider than the ring, or it is a smudge under the mark.
-  ctx.shadowColor = "rgba(255,255,255,0.95)";
-  ctx.shadowBlur = 9;
-  ctx.fillStyle = "rgba(255,255,255,0.9)";
-  ctx.beginPath();
-  ctx.arc(centre, centre, 19, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.shadowBlur = 0;
-
-  ctx.beginPath();
-  ctx.arc(centre, centre, 14, 0, Math.PI * 2);
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = ring;
-  ctx.stroke();
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-/** One material per state, shared by every corner. Lazy, so importing needs no DOM. */
-const VERTEX_MATERIALS: Partial<Record<"hidden" | "hover" | "selected", THREE.PointsMaterial>> = {};
-
-function vertexMaterial(state: "hidden" | "hover" | "selected"): THREE.PointsMaterial {
-  const existing = VERTEX_MATERIALS[state];
-  if (existing) return existing;
-
-  const made =
-    state === "hidden"
-      ? // Not drawn, but still raycast — see `paintVertex`.
-        new THREE.PointsMaterial({ visible: false })
-      : new THREE.PointsMaterial({
-          map: cornerSprite(state === "selected" ? gold() : "#ffffff", "#0b0e13"),
-          size: state === "selected" ? 15 : 13,
-          sizeAttenuation: false,
-          transparent: true,
-          depthWrite: false,
-          depthTest: false,
-        });
-  made.userData.shared = true;
-  VERTEX_MATERIALS[state] = made;
-  return made;
-}
-
-/** Turn exact edge endpoints into pickable corners, drawn only when pointed at. */
-function vertexMarkers(vertices: VertexPoint[]): { group: THREE.Group; markers: THREE.Points[] } {
-  const group = new THREE.Group();
-  const markers: THREE.Points[] = [];
-  for (const vertex of vertices) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertex.point, 3));
-    const marker = new THREE.Points(geometry, vertexMaterial("hidden"));
-    marker.userData.vertex = vertex;
-    marker.castShadow = false;
-    marker.receiveShadow = false;
-    marker.renderOrder = 7;
-    group.add(marker);
-    markers.push(marker);
-  }
-  return { group, markers };
-}
-
-/** Gold exact corner targets, intentionally visible through their replacement patch. */
-function targetVertexMarkers(vertices: TargetVertex[]): THREE.Group {
-  const group = new THREE.Group();
-  for (const vertex of vertices) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertex.point, 3));
-    const marker = new THREE.Points(
-      geometry,
-      new THREE.PointsMaterial({
-        color: goldHex(),
-        size: 12,
-        sizeAttenuation: false,
-        depthTest: false,
-        transparent: true,
-        opacity: 1,
-      }),
-    );
-    marker.renderOrder = 3;
-    group.add(marker);
-  }
-  return group;
-}
-
-const shared = {
-  flatShading: DEBUG === "flat",
-  // Pushed back a hair so the edge lines lying on it win the depth test.
-  polygonOffset: true,
-  polygonOffsetFactor: 1,
-  polygonOffsetUnits: 1,
-};
-
-/** A see-through face sits a hair in front instead, so in an opaque face's plane its tint shows every frame, not every other. */
-const SEE_THROUGH_OFFSET = { polygonOffsetFactor: -1, polygonOffsetUnits: -1 };
-
-function solidMaterial(look: SceneLook, color = look.part): THREE.Material {
-  const surface = look.surface;
-  return surface.kind === "phong"
-    ? new THREE.MeshPhongMaterial({ color, shininess: surface.shininess, specular: surface.specular, ...shared })
-    : new THREE.MeshStandardMaterial({ color, roughness: surface.roughness, metalness: surface.metalness, ...shared });
-}
-
-const TONE_MAPPINGS: Record<SceneLook["toneMapping"], THREE.ToneMapping> = {
-  neutral: THREE.NeutralToneMapping,
-  none: THREE.NoToneMapping,
-};
-
-/**
- * The colour to fill the backdrop with so it shows as `hex` after the look's
- * tone mapping, which the backdrop goes through with everything else. Khronos
- * PBR Neutral's toe pulls a dark grey nearly to black and its shoulder dims a
- * light one; this is its inverse, exact for a grey.
- */
-function backdrop(hex: string, look: SceneLook): string {
-  if (look.toneMapping === "none") return hex;
-  const start = 0.76;
-  const knee = 1 - start;
-  const shown = new THREE.Color(hex);
-  const unrolled = [shown.r, shown.g, shown.b].map((y) => (y < start ? y : (knee * knee) / (1 - Math.min(y, 0.999)) - knee + start));
-  const low = Math.min(...unrolled);
-  const offset = low < 0.04 ? 0.4 * Math.sqrt(low) - low : 0.04;
-  const [r, g, b] = unrolled.map((u) => (u + offset) / look.exposure);
-  return `#${new THREE.Color().setRGB(r, g, b).getHexString()}`;
-}
-
-/**
- * An authored look. It carries the environment itself because three ignores a
- * material's `envMapIntensity` under `scene.environment`, and a metal lit at the
- * scene's 0.62 has almost nothing to reflect: steel drew black.
- */
-function authoredMaterial(look: FaceMaterial, environment: THREE.Texture | null): THREE.MeshPhysicalMaterial {
-  const seeThrough = look.opacity < 1;
-  return new THREE.MeshPhysicalMaterial({
-    color: look.color,
-    roughness: look.roughness,
-    metalness: look.metalness,
-    envMap: environment,
-    envMapIntensity: 0.62 + 0.9 * look.metalness,
-    clearcoat: look.clearcoat,
-    clearcoatRoughness: 0.08,
-    emissive: look.emissive ?? 0x000000,
-    opacity: look.opacity,
-    transparent: seeThrough,
-    // A see-through body must not hide what is behind it from the depth test.
-    depthWrite: !seeThrough,
-    ...shared,
-    ...(seeThrough ? SEE_THROUGH_OFFSET : {}),
-  });
-}
-
-/**
- * One material for a plain part; for a part with authored materials, a group
- * per face run, and triangles no run covers left on the default so a gap in
- * the runs can never make surface disappear.
- */
-function dressFaces(
-  g: THREE.BufferGeometry,
-  geo: Geometry,
-  look: SceneLook,
-  environment: THREE.Texture | null,
-): THREE.Material | THREE.Material[] {
-  const looks = geo.faceMaterials ?? [];
-  const runs = [...(geo.faceRuns ?? [])].sort((a, b) => a.start - b.start);
-  if (!looks.some(Boolean) || runs.length === 0 || geo.indices.length === 0) return solidMaterial(look);
-
-  const materials: THREE.Material[] = [solidMaterial(look)];
-  const slotOf = new Map<string, number>();
-  const slot = (look?: FaceMaterial) => {
-    if (!look) return 0;
-    const key = JSON.stringify(look);
-    let index = slotOf.get(key);
-    if (index === undefined) {
-      index = materials.push(authoredMaterial(look, environment)) - 1;
-      slotOf.set(key, index);
-    }
-    return index;
-  };
-  const triangles = geo.indices.length / 3;
-  // three draws a group a call: neighbouring faces in one look are one group, or a 1860-face part is 1860 calls a pass.
-  const add = (start: number, count: number, materialIndex: number) => {
-    const last = g.groups[g.groups.length - 1];
-    if (last && last.materialIndex === materialIndex && last.start + last.count === start) last.count += count;
-    else g.addGroup(start, count, materialIndex);
-  };
-  let covered = 0;
-  for (const run of runs) {
-    if (run.start > covered) add(covered * 3, (run.start - covered) * 3, 0);
-    add(run.start * 3, run.count * 3, slot(looks[run.face]));
-    covered = Math.max(covered, run.start + run.count);
-  }
-  if (covered < triangles) add(covered * 3, (triangles - covered) * 3, 0);
-  return materials;
-}
-
-/** Free a material unless it is shared — the corner materials outlive any one part. */
-function releaseMaterial(material: THREE.Material | THREE.Material[] | undefined) {
-  if (!material) return;
-  if (Array.isArray(material)) {
-    material.forEach(releaseMaterial);
-    return;
-  }
-  if (material.userData.shared) return;
-  material.dispose();
-}
-
-/** Drop everything under an object. Not geometry: the stencil helpers share the part's buffers. */
-function disposeTree(root: THREE.Object3D) {
-  root.traverse((object) => {
-    const drawable = object as THREE.Mesh | THREE.LineSegments;
-    releaseMaterial(drawable.material);
-  });
-}
-
 const scratch = new THREE.Vector3();
-
-
-
-
-
-/** Bump when the thumbnail's camera or scene changes, and every card redraws. */
-export const THUMBNAIL_LOOK = 2;
-
-let still: Viewport | undefined;
-
-/**
- * The part as its picker card shows it: this viewport's scene, framed from the
- * default angle, drawn off screen. One viewport serves every card, so a folder
- * of a thousand parts is a thousand frames and still one WebGL context.
- */
-export function drawThumbnail(geo: Geometry, bounds: Bounds): string {
-  still ??= new Viewport(document.createElement("div"), {}, false);
-  still.setGeometry(geo, bounds);
-  still.frameAll(bounds);
-  const png = still.snapshot();
-  still.clearPart();
-  return png;
-}

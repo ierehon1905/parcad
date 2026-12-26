@@ -4,7 +4,7 @@ reach:   read_docs
 verdict: EXAMPLES\s*[=:][^\n]*(?:flange[^\n]*motor-mount|motor-mount[^\n]*flange)
 quote:   motor-mount
 why: |
-  Searching the documents (docs/NEXT.md, bench item 10). Haiku 5.5 called
+  Searching the documents. Haiku 5.5 called
   read_docs with `query` eight times in two trials of the competitor bench,
   when the tool took only `topic`, `section` and `detail`, and each call was
   refused. The answer here lives in one gotcha, "A blended union of

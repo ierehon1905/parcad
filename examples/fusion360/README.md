@@ -110,7 +110,7 @@ UnTriangle's export properly. What that recreation taught, in order of worth:
 - **The loft op was never the blocker there — the pairing was.** OCCT's
   compatibility pass silently re-origined the section wires and rebuilt the
   twisted loft as a straight prism. Vertex pairing is now literal, so a
-  rotated outline authors a twist; docs/GOTCHAS.md has the story.
+  rotated outline authors a twist; docs/DEV_GOTCHAS.md has the story.
 
 This README used to end on "every remaining target fails on the *section or
 path*". The richer section type landed — arcs, rounds, splines, Béziers,

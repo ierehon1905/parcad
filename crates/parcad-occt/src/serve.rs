@@ -4,116 +4,27 @@
 //! (`bin/worker.rs`); ParCAD web calls [`run`] from a Web
 //! Worker and hands the reply straight back. Both answer from this code.
 
+mod glance;
+
 use parcad_core::graph::Material;
 use crate::backend::{self, BuildCache};
+use crate::backstop::{self, Backstop};
 use crate::motion;
 use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
-    breadcrumb, deflection_refused, edge_curve, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
+    breadcrumb, deflection_refused, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
     FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request, Response,
-    Success, SurfaceMeasure,
-    TargetPreview, Timings, Topology, WallRange,
+    Success, SurfaceMeasure, TargetPreview, Timings, Topology, WallRange,
 };
 use opencascade::primitives::Shape;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// The part's edges as polylines to draw: [`backend::logical_edges`], the
-/// same edges selection counts. A seam, a split between faces of one surface
-/// and a sphere's degenerate pole are bookkeeping, not features of the part —
-/// drawing a seam puts a crack down every bore — and a curve only such a line
-/// cut is drawn whole. An edge no face borders belongs to no surface drawn
-/// here; one face makes it a free edge.
-///
-/// Each line runs through the nodes the shape's mesh put on its edge, so it
-/// lies on the triangles beside it; where no face's mesh carries the edge it
-/// is the exact curve's samples. Keys, length and centre come from those
-/// samples either way, and each edge is returned with its key, which
-/// numbers it, and the keys of the kernel edges it is drawn from, which
-/// say whose treatment made it. See docs/GOTCHAS.md, "An edge drawn from
-/// its own samples dashes on a curved face".
-fn edge_curves(shape: &opencascade::primitives::Shape, logical: &[backend::LogicalEdge]) -> anyhow::Result<Vec<(KeyedEdge, Vec<EdgeKey>)>> {
-    use std::collections::{HashMap, HashSet};
-
-    let samples = |edge: &opencascade::primitives::Edge| -> Vec<[f32; 3]> {
-        edge.approximation_segments().map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect()
-    };
-    let mut faces_bordering: HashMap<Vec<[i64; 3]>, usize> = HashMap::new();
-    let mut meshed: HashMap<Vec<[i64; 3]>, Vec<glam::DVec3>> = HashMap::new();
-    for face in shape.faces() {
-        let mut seen_here = HashSet::new();
-        for edge in face.edges() {
-            let key = edge_key(&samples(&edge));
-            if !meshed.contains_key(&key) {
-                if let Some(nodes) = edge.polygon_on(&face).map_err(|e| anyhow::anyhow!(e))? {
-                    meshed.insert(key.clone(), nodes);
-                }
-            }
-            if seen_here.insert(key.clone()) {
-                *faces_bordering.entry(key).or_default() += 1;
-            }
-        }
-    }
-
-    let mut edges = Vec::new();
-    for logical in logical {
-        let runs: Vec<Vec<[f32; 3]>> = logical.pieces.iter().map(samples).collect();
-        let keys: Vec<Vec<[i64; 3]>> = runs.iter().map(|run| edge_key(run)).collect();
-        let faces: Vec<usize> = keys.iter().map(|key| faces_bordering.get(key).copied().unwrap_or(0)).collect();
-        if faces.contains(&0) {
-            continue;
-        }
-        let exact: Vec<[f32; 3]> = match &logical.points {
-            Some(joined) => joined.iter().map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect(),
-            None => runs.into_iter().next().unwrap_or_default(),
-        };
-        let drawn = keys
-            .iter()
-            .map(|key| meshed.get(key).cloned())
-            .collect::<Option<Vec<_>>>()
-            .and_then(backend::joined_end_to_end)
-            .filter(|nodes| nodes.len() >= 2);
-        let order = edge_key(&exact);
-        let Some(mut curve) = edge_curve(exact) else {
-            continue;
-        };
-        if curve.length_mm <= 1e-6 {
-            continue;
-        }
-        if let Some(nodes) = drawn {
-            curve.points = nodes.iter().map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect();
-        }
-        curve.free = faces.iter().all(|&count| count == 1);
-        curve.tangent = logical.tangent;
-        edges.push(((order, curve), keys));
-    }
-    Ok(edges)
-}
-
-/// A curve as [`edge_key`] writes it.
-type EdgeKey = Vec<[i64; 3]>;
-
-/// An edge and the [`edge_key`] of its exact curve's samples.
-type KeyedEdge = (EdgeKey, EdgeCurve);
-
-/// Same stable key used to deduplicate an edge, independent of its curve
-/// direction. The visible ID is intentionally stable within one result only.
-fn edge_key(points: &[[f32; 3]]) -> Vec<[i64; 3]> {
-    let forward: Vec<[i64; 3]> = points
-        .iter()
-        .map(|p| {
-            [
-                (p[0] as f64 * 1000.0).round() as i64,
-                (p[1] as f64 * 1000.0).round() as i64,
-                (p[2] as f64 * 1000.0).round() as i64,
-            ]
-        })
-        .collect();
-    let backward: Vec<[i64; 3]> = forward.iter().rev().copied().collect();
-    forward.min(backward)
-}
+mod ahead;
+mod edges;
+use edges::{edge_curves, EdgeKey, KeyedEdge};
 
 /// Read a foreign STEP export and reply with its measured geometry.
 ///
@@ -220,7 +131,7 @@ impl Fineness {
         match self.mesh_for {
             MeshFor::Showing => self.shown,
             MeshFor::Overview if shape.is_analytic() => self.shown,
-            MeshFor::Overview => self.mesh_for.deflection(self.shown, perceive::rough_diagonal(shape)),
+            MeshFor::Overview | MeshFor::Glance => self.mesh_for.deflection(self.shown, perceive::rough_diagonal(shape)),
         }
     }
 }
@@ -294,16 +205,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
 
     breadcrumb("lowering the graph");
     let t0 = Instant::now();
-    let (part, measured) =
-        backend::measuring_fits(|| backend::with_reuse(cache, &doc, || backend::build_part(&doc)));
-    let part = match part {
-        Ok(part) => part,
-        Err(e) => {
-            return Response::Error {
-                stage: "lowering the graph".into(),
-                message: format!("{e:#}"),
-            }
-        }
+    let (part, measured) = match ahead::build(&doc, cache, &request, fineness) {
+        Ok(built) => built,
+        Err(refusal) => return refusal,
     };
     let shape = &part.shape;
     let build_ms = t0.elapsed().as_millis() as u64;
@@ -350,10 +254,10 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             cache.measures.lend(body, key);
         }
         let answer = perceive::perceive(&bodies, spec).and_then(|mut answer| {
-            if !spec.motions.is_empty() || spec.mechanism.is_some() {
+            if !spec.motions.is_empty() || !spec.mechanism.is_empty() {
                 breadcrumb("moving the bodies through their ranges");
                 let within = spec.motions_within.map(|within| motion::Within::of(arrived, within));
-                match cache.measures.motions(&part, &backend::resolve_motion_specs(&doc, &spec.motions)?, spec.mechanism.as_ref(), within)? {
+                match cache.measures.motions(&part, &backend::resolve_motion_specs(&doc, &spec.motions)?, &spec.mechanism, within)? {
                     (motion::Folded::Measured(motions, mechanism), _) => (answer.motions, answer.mechanism) = (motions, mechanism),
                     (motion::Folded::Waiting { swept, of }, finished) => {
                         answer.motions_left = Some(MotionsLeft { swept, of, stalled: !finished });
@@ -395,7 +299,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     for ((body, material), key) in every_body.iter().zip(materials).zip(&part.keys) {
         let who = body.name.map(|name| format!("body `{name}`: ")).unwrap_or_default();
         let reference = body.name.is_some_and(|name| references.contains(&name));
-        match cache.measures.measure(body, key, &who, !request.drawing, fineness) {
+        match cache.measures.measure_or_glance(body, key, &who, !request.drawing, fineness) {
             Ok(measured) => {
                 let mut measured = measured.named(body, &part.treatment_owners);
                 for face in &mut measured.faces {
@@ -449,9 +353,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                     }
                     unmirrored.extend(pairs);
                 }
-                whole.append(body.name, reference, measured)
+                whole.append(body.name, reference, measured, request.omit_mesh)
             }
-            Err(refusal) => return refusal,
+            Err(refusal) => return named_by_node(refusal, &doc, body, fineness, cache),
         }
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
@@ -497,6 +401,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         Ok(pairs) => pairs,
         Err(refusal) => return refusal,
     };
+
+    let joints = if request.drawing { Vec::new() } else { cache.measures.joints.measured(&part, &doc) };
+    let dropped_in = if request.drawing { Vec::new() } else { cache.measures.dropped_in.measured(&part, &doc) };
 
     let t2 = Instant::now();
     let mut step_path = None;
@@ -550,6 +457,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         mut edges,
         topology,
         numbered_faces: _,
+        numbered_triangles: _,
         bodies,
         kinds,
         surfaces,
@@ -596,6 +504,8 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         treatment_edges: part.treatment_edges.values().cloned().collect(),
         uneven_finish,
         unmirrored,
+        joints,
+        dropped_in,
         anchors,
         anchors_unmeasured: if request.drawing { 0 } else { anchors_unmeasured },
         edge_finish,
@@ -768,6 +678,54 @@ fn mesh_boundary_length(stats_mesh: &parcad_core::mesh::Tessellation) -> f64 {
         .sum()
 }
 
+/// How many times finer a mesh that does not close is made, one try after another.
+const FINER_WHEN_OPEN: [f64; 2] = [2.0, 5.0];
+
+/// Which mesh backstop refuses `shape` at `deflection`, matching [`draw`], without touching a cached shape's mesh.
+fn mesh_defect(shape: &Shape, deflection: f64) -> Option<Backstop> {
+    let copy = matches!(backend::kind_of(shape), Ok(backend::Kind::Solid)).then(|| shape.bare_copy().ok()).flatten()?;
+    let mut last = triangulated(&copy, deflection).ok()?.1.open_and_touching();
+    if last.0 == 0 && last.1.is_empty() { return None; }
+    if shape.check_validity(false).is_err() { return Some(Backstop::Broken); }
+    for finer in FINER_WHEN_OPEN.map(|times| deflection / times) {
+        copy.clear_mesh();
+        last = triangulated(&copy, finer).ok()?.1.open_and_touching();
+        if last.0 == 0 && last.1.is_empty() { return None; }
+    }
+    Some(if last.0 == 0 { Backstop::Touching } else { Backstop::Open })
+}
+
+/// A refused body, its refusal naming the operation whose result first fails the same way.
+fn named_by_node(refusal: Response, doc: &parcad_core::graph::Doc, body: &perceive::Body, fineness: Fineness, cache: &mut BuildCache) -> Response {
+    let Response::Error { stage, message } = refusal else { return refusal };
+    let backstop = Backstop::named_in(&message);
+    let deflection = matches!(backstop, Some(Backstop::Open | Backstop::Touching)).then(|| fineness.for_shape(body.shape));
+    let invalid = |shape: &Shape| shape.check_validity(false).is_err();
+    let defective = |shape: &Shape| deflection.is_some_and(|d| mesh_defect(shape, d) == backstop);
+    let fails: &dyn Fn(&Shape) -> bool = match backstop {
+        Some(Backstop::Broken) => &invalid,
+        Some(Backstop::Open | Backstop::Touching) => &defective,
+        _ => return Response::Error { stage, message },
+    };
+    breadcrumb("finding the operation that made it");
+    let named = body.name.and_then(|name| doc.bodies()?.iter().find(|named| named.name == name)).map(|named| named.child);
+    let node = backend::with_reuse(cache, doc, || backend::node_that_broke(doc, named.unwrap_or(doc.root), fails));
+    let message = node.map_or(message.clone(), |(node, label)| backstop::made_at(&message, node, &label));
+    Response::Error { stage, message }
+}
+
+/// The shape's triangles, as the mesher left them and welded.
+fn triangulated(shape: &Shape, deflection: f64) -> Result<(opencascade::mesh::Mesh, parcad_core::mesh::Tessellation), String> {
+    let mesh = shape.mesh_with(&opencascade::mesh::MeshSettings { deflection, ..Default::default() })?;
+    let welded = parcad_core::mesh::Tessellation {
+        vertices: mesh.vertices.iter().map(|v| [v.x as f32, v.y as f32, v.z as f32]).collect(),
+        triangles: mesh.indices.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
+        resolution_mm: deflection,
+    }
+    .welded();
+    Ok((mesh, welded))
+}
+
 /// Mesh a shape and refuse it if the mesh is not the solid. `who` names the
 /// body in a refusal and is empty for a one-solid part, whose refusals read
 /// exactly as they always have.
@@ -807,11 +765,38 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
     };
 
     breadcrumb(&format!("tessellating at {deflection} mm"));
-    let settings = opencascade::mesh::MeshSettings { deflection, ..Default::default() };
-    let mesh = match shape.mesh_with(&settings) {
-        Ok(mesh) => mesh,
-        Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e}") }),
-    };
+    let failed = |e: String| Response::Error { stage: "tessellating".into(), message: format!("{who}{e}") };
+    let (mut mesh, mut welded) = triangulated(shape, deflection).map_err(failed)?;
+    let (mut stats, mut inward) = welded.stats_and_inward_shells();
+    let mut deflection = deflection;
+    // The solid may be sound and its mesh not: docs/DEV_GOTCHAS.md, "A mesh refused on a sound solid".
+    if kind == BodyKind::Solid && !stats.watertight {
+        if let Err(report) = shape.check_validity(false) {
+            let fault = report.lines().next().unwrap_or("the solid");
+            return Err(failed(backstop::broken("", fault, stats.non_manifold_edges)));
+        }
+        let mut last = welded.open_and_touching();
+        for finer in FINER_WHEN_OPEN.map(|times| deflection / times) {
+            breadcrumb(&format!("tessellating from nothing at {finer} mm (the mesh did not close)"));
+            shape.clear_mesh();
+            let (again, again_welded) = triangulated(shape, finer).map_err(failed)?;
+            last = again_welded.open_and_touching();
+            if last.0 == 0 && last.1.is_empty() {
+                let (again_stats, again_inward) = again_welded.stats_and_inward_shells();
+                (mesh, welded, stats, inward, deflection) = (again, again_welded, again_stats, again_inward, finer);
+                break;
+            }
+        }
+        if !stats.watertight {
+            return Err(Response::Error {
+                stage: "tessellating".into(),
+                message: match last {
+                    (0, touching) if !touching.is_empty() => backstop::touching(who, &touching),
+                    _ => backstop::open(who, stats.non_manifold_edges, stats.triangles * 3),
+                },
+            });
+        }
+    }
     let logical = match backend::logical_edges(shape) {
         Ok(logical) => Rc::new(logical),
         Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e:#}") }),
@@ -820,28 +805,10 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
         Ok(edges) => edges.into_iter().unzip(),
         Err(e) => return Err(Response::Error { stage: "tessellating".into(), message: format!("{who}{e:#}") }),
     };
-    // The backstop, behind whatever the construction sites caught. A shape whose
+    // The backstops, behind whatever the construction sites caught. A shape whose
     // triangles do not close is not a solid, whatever `IsDone()` said, and this
     // check does not depend on understanding why OCCT produced one — which
     // matters, because that list is only as complete as the bugs already met.
-    //
-    // Weld first, for the reason `Tessellation::weld` documents.
-    let stats = parcad_core::mesh::Tessellation {
-        vertices: mesh
-            .vertices
-            .iter()
-            .map(|v| [v.x as f32, v.y as f32, v.z as f32])
-            .collect(),
-        triangles: mesh
-            .indices
-            .chunks_exact(3)
-            .map(|c| [c[0], c[1], c[2]])
-            .collect(),
-        resolution_mm: deflection,
-    }
-    .weld(1e-3);
-    let welded = stats;
-    let (stats, inward) = welded.stats_and_inward_shells();
     let surface = if kind == BodyKind::Surface {
         let census = match shape.census() {
             Ok(census) => census,
@@ -855,12 +822,7 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
         if (open - exact).abs() > 0.01 * exact + 0.05 {
             return Err(Response::Error {
                 stage: "tessellating".into(),
-                message: format!(
-                    "{who}the kernel built a surface whose free edges run {exact:.3} mm, but its mesh \
-                     is open along {open:.3} mm, so the preview and every measurement would show \
-                     cracks the surface does not have. Refused rather than shown; please report \
-                     the script"
-                ),
+                message: backstop::cracked(who, exact, open),
             });
         }
         Some(SurfaceMeasure {
@@ -875,26 +837,6 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
     } else {
         None
     };
-    if kind == BodyKind::Solid && !stats.watertight {
-        return Err(Response::Error {
-            stage: "tessellating".into(),
-            message: format!(
-                "{who}the kernel built a shape whose surface does not close: {} of its \
-                 {} mesh edges border one face instead of two. OpenCASCADE reported \
-                 every operation done, so the defect is in the geometry it returned, \
-                 not in the request. A solid that will not close cannot be printed, \
-                 exported or measured, so it is refused here rather than handed on. \
-                 The one cause this backstop has caught — a blend ending against a \
-                 face its boss is exactly tangent to — is fixed by a vendored kernel \
-                 patch. The other known cause is two operands sharing a curved surface, \
-                 a rotated or mirrored copy landing on the original: overlap them by \
-                 0.01 mm instead of letting them coincide. Otherwise something new \
-                 produced this; please report the script: see docs/GOTCHAS.md",
-                stats.non_manifold_edges,
-                stats.triangles * 3,
-            ),
-        });
-    }
 
     // The third backstop: a closed surface facing the wrong way, whatever
     // operation turned it. OpenCASCADE's validity check passes such a solid,
@@ -902,35 +844,14 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
     if let Some(shell) = inward.first().filter(|_| kind == BodyKind::Solid) {
         return Err(Response::Error {
             stage: "tessellating".into(),
-            message: format!(
-                "{who}the kernel built a solid that is inside out: {} of its {} closed surface(s) \
-                 face the wrong way, the first enclosing {:.1} mm³ where a {} encloses a {} volume. \
-                 OpenCASCADE's validity check passes such a solid, but a point outside it reads as \
-                 material and its volume, preview and export describe everything but the part, so it \
-                 is refused. No operation is known to leave a solid this way unchecked; please report \
-                 the script",
-                inward.len(),
-                stats.bodies + stats.voids,
-                shell.volume_mm3,
-                if shell.depth % 2 == 0 { "body" } else { "cavity" },
-                if shell.depth % 2 == 0 { "positive" } else { "negative" },
-            ),
+            message: backstop::inside_out(who, inward.len(), stats.bodies + stats.voids, shell.volume_mm3, shell.depth % 2 == 1),
         });
     }
 
     if mesh.faces.len() < topology.faces {
         return Err(Response::Error {
             stage: "tessellating".into(),
-            message: format!(
-                "{who}the kernel built a solid with {} faces, but the mesher could triangulate \
-                 only {} of them, so the preview, the STL and every measurement would be \
-                 missing a surface; refused rather than shown. Seen when two operands \
-                 share a curved surface — a torus or sphere unioned with a rotated or \
-                 mirrored copy of itself. Overlap them by 0.01 mm instead of letting them \
-                 coincide, or leave out the copy that adds nothing",
-                topology.faces,
-                mesh.faces.len(),
-            ),
+            message: backstop::faces_missing(who, topology.faces, mesh.faces.len()),
         });
     }
 
@@ -964,7 +885,7 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
         if kind == BodyKind::Solid { shape.volume_properties() } else { (mesh_volume, glam::DVec3::ZERO) };
     let allowed = 2.0 * mesh_area * deflection + 1e-6 * solid_volume.abs();
     // The integral misreads B-spline walls, by +257 % on a closed form
-    // (docs/GOTCHAS.md, "The volume integral misreads a thickened pleat"), so
+    // (docs/DEV_GOTCHAS.md, "The volume integral misreads a thickened pleat"), so
     // before refusing, ask whether every face's mesh covers the face; if it
     // does, the mesh's volume is the one reported.
     let integral_off = kind == BodyKind::Solid && (mesh_volume - solid_volume).abs() > allowed;
@@ -985,26 +906,13 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
     if disagrees {
         return Err(Response::Error {
             stage: "tessellating".into(),
-            message: format!(
-                "{who}the kernel built a solid of {solid_volume:.1} mm³ but its mesh encloses \
-                 {mesh_volume:.1} mm³ — more than {allowed:.1} mm³ apart, the most a \
-                 {deflection} mm tessellation can differ. The mesh is closed, \
-                 so it is a surface missing from the preview, the STL and every \
-                 measurement, and it is refused rather than shown. Seen when two operands \
-                 share a curved surface — a sphere unioned with a rotated or mirrored copy \
-                 of itself, pieces of one radius meeting along it. Overlap them instead of \
-                 letting them coincide: move or grow one by 0.01 mm, or leave out the copy \
-                 that adds nothing. Also seen on a wall swept from a wavy spline of many \
-                 poles, where it is the solid's volume integral that is wrong, not the mesh \
-                 (docs/GOTCHAS.md, \"The volume integral misreads a wavy B-spline wall\"): \
-                 smooth the curve, or fit it at a looser tolerance"
-            ),
+            message: backstop::volume_off(who, solid_volume, mesh_volume, allowed, deflection),
         });
     }
 
     // The B-rep's own figures wherever its integrals hold, and nothing — so the
     // host reports the mesh's and says so — on a face they have misread. See
-    // docs/GOTCHAS.md, "A part's volume is the B-rep's, except on derived surfaces".
+    // docs/DEV_GOTCHAS.md, "A part's volume is the B-rep's, except on derived surfaces".
     breadcrumb("integrating the area");
     measured.mass = (!integral_off && !shape.has_derived_surfaces()).then(|| {
         let (area, area_centre) = shape.surface_properties();
@@ -1060,6 +968,9 @@ pub struct MeasureCache {
     /// Each body as a motion sweep reads it, meshed afresh on a copy: under
     /// the body's name and build key, for the shape it was copied from.
     drawn: HashMap<(String, String), KeptDrawn>,
+    /// Each pair of bodies cut along a seam, under the seam and both keys.
+    joints: crate::seam::Kept,
+    dropped_in: crate::dropped_in::Kept,
     generation: u64,
     #[cfg(test)]
     measured: Vec<Option<String>>,
@@ -1262,7 +1173,7 @@ impl MeasureCache {
         Ok(outline)
     }
 
-    /// Every motion check in `specs` and every check of `mechanism`
+    /// Every motion check in `specs` and every check of each of `mechanisms`
     /// measured, each folded from its pairs: a pair swept before on these
     /// very shapes is read back, and the rest are swept, side by side, within
     /// `within`, and kept. Then whether this request finished any pair.
@@ -1270,10 +1181,10 @@ impl MeasureCache {
         &mut self,
         part: &backend::BuiltPart,
         specs: &[MotionSpec],
-        mechanism: Option<&MechanismSpec>,
+        mechanisms: &[MechanismSpec],
         within: Option<motion::Within>,
     ) -> anyhow::Result<(motion::Folded, bool)> {
-        let pairs = motion::pairs(part, specs, mechanism);
+        let pairs = motion::pairs(part, specs, mechanisms);
         let contexts: Vec<String> = pairs.iter().map(motion::Pair::context).collect();
         let body = |name: &str| part.bodies.iter().zip(&part.keys).find(|(body, _)| body.name == name).map(|(body, key)| (&body.shape, key));
         let held: Vec<Option<((String, String, String), [&Shape; 2])>> = pairs
@@ -1334,7 +1245,7 @@ impl MeasureCache {
                 }
             }
         }
-        Ok((motion::fold(specs, mechanism, &pairs, swept)?, finished))
+        Ok((motion::fold(specs, mechanisms, &pairs, swept)?, finished))
     }
 
     /// One document older: what the last `keep` have not asked for is gone.
@@ -1343,6 +1254,8 @@ impl MeasureCache {
         let generation = self.generation;
         self.bodies.retain(|_, kept| generation - kept.used <= keep);
         self.pairs.retain(|_, kept| generation - kept.used <= keep);
+        self.joints.turn(keep);
+        self.dropped_in.turn(keep);
         self.sweeps.retain(|_, kept| generation - kept.used <= keep);
         self.took.retain(|_, (_, used)| generation - *used <= keep);
         self.drawn.retain(|_, kept| generation - kept.used <= keep);
@@ -1370,6 +1283,10 @@ struct Assembled {
     /// description does not parse (`perceive::describe_faces`) and would let
     /// that body's faces collide with the next.
     numbered_faces: usize,
+    /// Triangles counted across every body so far, even when `omit_mesh` leaves
+    /// `indices` empty, so each `BodySpan`'s `triangle_start` matches the mesh
+    /// the host already holds.
+    numbered_triangles: usize,
     bodies: Vec<BodySpan>,
     /// The part's own bodies' kinds, which decide the part's.
     kinds: Vec<BodyKind>,
@@ -1380,8 +1297,12 @@ struct Assembled {
     deflection_mm: f64,
 }
 
+fn as_floats(of: &[glam::DVec3]) -> impl Iterator<Item = f32> + '_ {
+    of.iter().flat_map(|v| [v.x as f32, v.y as f32, v.z as f32])
+}
+
 impl Assembled {
-    fn append(&mut self, body: Option<&str>, reference: bool, measured: Measured) {
+    fn append(&mut self, body: Option<&str>, reference: bool, measured: Measured, omit_mesh: bool) {
         let Measured {
             mesh,
             deflection_mm,
@@ -1401,27 +1322,26 @@ impl Assembled {
         }
         self.surfaces.extend(surface);
         self.deflection_mm = self.deflection_mm.max(deflection_mm);
-        let vertex_offset = (self.positions.len() / 3) as u32;
         let face_offset = self.numbered_faces as u32;
-        let triangle_offset = (self.indices.len() / 3) as u32;
+        let triangle_offset = self.numbered_triangles as u32;
+        let triangle_count = mesh.indices.len() / 3;
 
-        self.positions.extend(
-            mesh.vertices
-                .iter()
-                .flat_map(|v| [v.x as f32, v.y as f32, v.z as f32]),
-        );
-        self.normals.extend(
-            mesh.normals
-                .iter()
-                .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32]),
-        );
-        self.indices
-            .extend(mesh.indices.iter().map(|i| *i as u32 + vertex_offset));
-        self.face_runs.extend(mesh.faces.iter().map(|run| FaceRun {
-            face: run.face as u32 + face_offset,
-            start: run.start as u32 + triangle_offset,
-            count: run.count as u32,
-        }));
+        if !omit_mesh {
+            let vertex_offset = (self.positions.len() / 3) as u32;
+            self.positions.extend(as_floats(&mesh.vertices));
+            self.normals.extend(as_floats(&mesh.normals));
+            self.indices
+                .extend(mesh.indices.iter().map(|i| *i as u32 + vertex_offset));
+            self.face_runs.extend(mesh.faces.iter().map(|run| FaceRun {
+                face: run.face as u32 + face_offset,
+                start: run.start as u32 + triangle_offset,
+                count: run.count as u32,
+            }));
+            for (_, edge) in &mut edges {
+                edge.body = body.map(str::to_owned);
+            }
+            self.edges.extend(edges);
+        }
         for face in &mut faces {
             for adjacent in &mut face.adjacent {
                 *adjacent += face_offset;
@@ -1429,10 +1349,6 @@ impl Assembled {
             face.body = body.map(str::to_owned);
         }
         self.faces.extend(faces);
-        for (_, edge) in &mut edges {
-            edge.body = body.map(str::to_owned);
-        }
-        self.edges.extend(edges);
         if let Some(name) = body {
             self.bodies.push(BodySpan {
                 name: name.to_owned(),
@@ -1441,10 +1357,11 @@ impl Assembled {
                 faces: topology.faces,
                 edges: topology.edges,
                 triangle_start: triangle_offset as usize,
-                triangle_count: mesh.indices.len() / 3,
+                triangle_count,
                 mass,
             });
         }
+        self.numbered_triangles += triangle_count;
         self.numbered_faces += topology.faces;
         if !reference {
             self.topology.faces += topology.faces;
@@ -1728,7 +1645,7 @@ mod tests {
         reply
     }
 
-    fn drawn(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
+    pub(super) fn drawn(doc: &serde_json::Value, cache: &mut BuildCache) -> serde_json::Value {
         let request: Request = serde_json::from_value(serde_json::json!({
             "doc": doc, "deflection": 0.01, "step_path": null, "stl_path": null, "drawing": true,
         }))
@@ -1842,7 +1759,7 @@ mod tests {
 
     /// An edit keeps the faces it does not touch, and the mesh on them: the
     /// part edited closes, and reads as a fresh worker reads it, whatever the
-    /// overhang check cut the part before it into. See docs/GOTCHAS.md, "A
+    /// overhang check cut the part before it into. See docs/DEV_GOTCHAS.md, "A
     /// kept face met a neighbour meshed finer".
     #[test]
     fn an_edited_jar_is_meshed_as_a_fresh_worker_meshes_it() {
@@ -2176,7 +2093,7 @@ mod tests {
         let bodies = [("base", false, 8), ("object", true, 6), ("object2", true, 6), ("lid", false, 7)];
         let mut whole = Assembled::default();
         for (name, reference, count) in bodies {
-            whole.append(Some(name), reference, measured(count));
+            whole.append(Some(name), reference, measured(count), false);
         }
         assert_eq!(whole.topology.faces, 15, "the part's own faces leave references out");
         assert_eq!(whole.faces.len(), 27, "every body's faces are described");
@@ -2301,7 +2218,7 @@ mod tests {
     /// The figures a reply reports are the B-rep's wherever its integrals
     /// hold — a sphere's to its closed form, where the mesh reads a chord
     /// short — and the mesh's on an offset face, where they have read a
-    /// thickened pleat 257 % wrong (docs/GOTCHAS.md).
+    /// thickened pleat 257 % wrong (docs/DEV_GOTCHAS.md).
     #[test]
     fn a_reply_reports_the_b_rep_s_volume_except_on_a_derived_surface() {
         let sphere = served(serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"sphere","r":10}]}));
@@ -2319,7 +2236,7 @@ mod tests {
     }
 
     /// A line through points of its own dips under the finer mesh between
-    /// them and draws dashed (docs/GOTCHAS.md, "An edge drawn from its own
+    /// them and draws dashed (docs/DEV_GOTCHAS.md, "An edge drawn from its own
     /// samples dashes on a curved face"), so every drawn point is a vertex
     /// of the mesh, while the length is still the exact curve's.
     #[test]
@@ -2340,7 +2257,7 @@ mod tests {
     }
 
     /// A blend's boundaries were drawn or hidden by the blend builder's noise:
-    /// docs/GOTCHAS.md, "A smooth blend drew half of its boundaries".
+    /// docs/DEV_GOTCHAS.md, "A smooth blend drew half of its boundaries".
     #[test]
     fn a_blend_s_boundaries_are_drawn_by_how_its_faces_meet() {
         let slab = |treatment: Option<serde_json::Value>| {
@@ -2498,8 +2415,11 @@ mod tests {
             uncached: false,
             pairs: Default::default(),
             drawing: false,
+            omit_mesh: false,
             exactly: None,
             fit_pairs: None,
+            one_at_a_time: false,
+            drawn_to: None,
         }
     }
 
@@ -2771,5 +2691,51 @@ mod tests {
         let fit = the_pair(&doc)["press_fit"].clone();
         assert!(near(&fit["bore_radius_mm"], 2.4) && near(&fit["pin_radius_mm"], 2.5), "{fit}");
         assert_eq!((&fit["seats"], &fit["from_mm"]), (&serde_json::json!(2), &serde_json::json!([-10.0, 0.0, -3.0])), "{fit}");
+    }
+
+    #[test]
+    fn omit_mesh_returns_finished_metadata_without_resending_mesh_buffers() {
+        let doc: Doc = serde_json::from_value(serde_json::json!({
+            "units": "mm",
+            "root": 2,
+            "nodes": [
+                { "op": "cuboid", "size": { "x": 10, "y": 10, "z": 5 }, "tag": "base" },
+                { "op": "cylinder", "r": 2, "h": 8, "tag": "pin" },
+                { "op": "bodies", "bodies": [
+                    { "name": "base", "child": 0 },
+                    { "name": "pin", "child": 1 }
+                ] }
+            ]
+        }))
+        .unwrap();
+        let mut cache = BuildCache::default();
+        let full = match run(request(&doc, None), &mut cache) {
+            Response::Ok(s) => *s,
+            other => panic!("expected Ok, got {other:?}"),
+        };
+        let omitted = match run(Request { omit_mesh: true, ..request(&doc, None) }, &mut cache) {
+            Response::Ok(s) => *s,
+            other => panic!("expected Ok, got {other:?}"),
+        };
+        assert!(!full.positions.is_empty() && !full.indices.is_empty() && !full.edges.is_empty());
+        assert!(omitted.positions.is_empty());
+        assert!(omitted.normals.is_empty());
+        assert!(omitted.indices.is_empty());
+        assert!(omitted.face_runs.is_empty());
+        assert!(omitted.edges.is_empty());
+        assert_eq!(omitted.topology.faces, full.topology.faces);
+        assert_eq!(omitted.topology.edges, full.topology.edges);
+        assert_eq!(omitted.mass, full.mass);
+        assert_eq!(omitted.faces.len(), full.faces.len());
+        assert_eq!(omitted.bodies.len(), full.bodies.len());
+        for (a, b) in omitted.bodies.iter().zip(&full.bodies) {
+            assert_eq!(
+                (&a.name, a.triangle_start, a.triangle_count, a.mass),
+                (&b.name, b.triangle_start, b.triangle_count, b.mass)
+            );
+        }
+        assert_eq!(omitted.overhang, full.overhang);
+        assert_eq!(omitted.between.len(), full.between.len());
+        assert_eq!(omitted.tag_extents.len(), full.tag_extents.len());
     }
 }

@@ -21,6 +21,7 @@ import * as backend from "./backend";
 import type { AssistantState } from "./backend";
 import * as engine from "./engine";
 import * as S from "./state";
+import { count } from "./usage";
 
 /** The host's assistant as it last described itself: null where the host has none, undefined until it has answered. */
 export const state = signal<AssistantState | null | undefined>(undefined);
@@ -144,6 +145,7 @@ function begin(prompt: string) {
 /** Ask for a part in words. The part on screen is saved first: the window moves to what the assistant builds. */
 export async function ask(prompt: string) {
   if (working.peek() !== undefined) return;
+  count("assistant_asked");
   begin(prompt);
   await send(prompt);
 }

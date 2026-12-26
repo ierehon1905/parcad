@@ -3,7 +3,6 @@
 // of the lid through the base's knuckles with a 0.4 mm gap, and a bead on
 // the lid's latch that rides over the base's groove wall as it shuts. The
 // lid folds about +x through (0, AY, AZ); negative angles close it.
-brief({ envelope: [110, 110, 25], printer: "generic FDM" });
 const W = 107;
 const D = 47;
 const AY = -28;
@@ -31,6 +30,7 @@ return {
   lid,
   object,
   object2,
+  brief: { envelope: [110, 110, 25], printer: "generic FDM" },
   checks: [
     { clear: ["base", "object"], atLeast: 0.9 },
     { clear: ["lid", "object2"], atLeast: 0.9 },

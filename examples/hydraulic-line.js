@@ -9,7 +9,7 @@
 // one: a rectangular section wider than the cord, with its bottom corners
 // radiused. It was a round-bottomed torus cut until sections could hold a
 // rounded corner, because a torus is a circle in section and nothing else
-// was — see docs/DSL_GAPS.md, "arcs in a section". The coaxial seams a cut
+// was — see docs/DSL_GAPS.md, "arcs and splines in a section". The coaxial seams a cut
 // like this leaves in a cylinder wall once segfaulted `UnifySameDomain`;
 // `eval/cases/torus-gland.json` holds that fix.
 

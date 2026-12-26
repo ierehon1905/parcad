@@ -1,6 +1,6 @@
 # Examples
 
-Thirty parts and two templates, each a `.js` script that returns a shape — or, for five
+Thirty-six parts and two templates, each a `.js` script that returns a shape — or, for five
 of them, named shapes. Most are measured in
 `eval/cases/`, so an example that stops building fails a case rather than
 surprising someone.
@@ -23,7 +23,7 @@ cargo run -p parcad-eval -- --case flange                # against recorded valu
 | `bracket.js` | the whole language: blended union, a hole pattern, three kinds of selector |
 | `enclosure.js` | `shell()` and `offset()`, and opening a face by cutting one away |
 | `edge-fillets.js` | directional edge selectors on their own |
-| `lidded-box.js` | a part in two bodies: `return { base, lid, checks }`, measured per body and between them, with one `clear` check stating how the two must sit |
+| `lidded-box.js` | a part in two bodies: `return { bodies: { base, lid }, checks }`, measured per body and between them, with one `clear` check stating how the two must sit |
 
 ## Parts
 
@@ -54,6 +54,20 @@ cargo run -p parcad-eval -- --case flange                # against recorded valu
 | `twisted-planter.js` | twisted star planter and drip saucer, two prints | the part ParCAD web opens first: a ruled loft twisted through nine star sections and hollowed along the same twist to a measured 2 mm wall, and a saucer of domed bumps in rings of 1, 6, 12 and 18, each eased into the floor with `smooth()`, a blend measured to leave the floor with no crease and no step in curvature |
 | `v-block.js` | 50 mm toolroom V-block | a 90° vee cut by a rotated cube, so the angle cannot drift |
 | `wash-bottle.js` | wash bottle with a curved spout | curves in section and path: a rounded base corner, a spline shoulder and an arc bead in one revolve section, a second section for the cavity, and a spout that is `pipe({ spline })` bored along the same spline |
+
+## `showpieces/` — parts to look at
+
+| file | part | why it is here |
+|---|---|---|
+| `showpieces/twisted-vase.js` | vase with seven twisted lobes, 190 mm | one smooth fitted surface through 45 curved sections, a measured 2 mm wall and a closed floor; it passes the print check as drawn |
+| `showpieces/ship-screw.js` | seven-bladed ship's screw, 200 mm across | every blade one smooth loft through 31 foils taken from a table of chord and thickness |
+| `showpieces/folding-fan.js` | brisé fan of 25 pierced sticks on one rivet | one stick placed 25 times, each its own body and colour, 0.12 mm of air between neighbours |
+| `showpieces/camera-iris.js` | iris of fourteen curved leaves in a brass bezel | leaves placed about their own pins: `CLOSED` swings all of them |
+| `showpieces/pendant-lamp.js` | pierced dome with a gold lining | holes placed by the golden angle through two nested shells |
+| `showpieces/lighthouse-lens.js` | the first-order Fresnel lens of Block Island Southeast Light, 1:10 | every prism traced from a measured drawing in the public domain, cited in the script |
+
+Display models, apart from the vase: the print check says what each would need.
+`showcase/` beside this folder has three more, which take minutes to measure and so are not seeded.
 
 ## `templates/` — parts other parts import
 

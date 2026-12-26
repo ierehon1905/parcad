@@ -44,8 +44,8 @@ const COUPON_MOST_TRIALS = 15;
  * - A second row lies on its side, axis along the bed, since such holes
  *   print another size; `sideways: false` leaves it out.
  * - The user prints it with their parts' profile, tries the real screw and
- *   says which number worked: state it in `brief({ holeFits: { "M2
- *   self-tap": { diameter, because } } })`, the side row's as "M2 self-tap
+ *   says which number worked: state it in the part's `brief: { holeFits: {
+ *   "M2 self-tap": { diameter, because } } }`, the side row's as "M2 self-tap
  *   sideways". Never pick one for them.
  *
  * @example return holeCoupon({ fits: ["M2 self-tap", "M3 free"] });
