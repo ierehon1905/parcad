@@ -477,6 +477,12 @@ and another fault: no patch misses its boundary here.
   point, as at a fillet ring's seam.
 - **A square waist.** A loft 24 → 10 → 24 mm square over 28, 0.6 to 1 mm: contacts
   at the fold, tolerances of 0.015 to 0.022 mm. Not looked into.
+- **Chamfers under a flared cap.** `chamfer(r, { dihedral: "convex" })` on a 14 × 8
+  post flared to 17.5 × 10 over 1.5 mm runs past 100 s at 0.4 and 1 mm, in the
+  self-intersection check, with patches 0021 and 0022 and without. The upright
+  edges alone chamfer, and so does a cap with a plain step. Rounding the uprights
+  by 0.7 and then the rest by 0.35 sticks there too. Look first at whether the
+  corner patch misses its boundary, as the one-radius rounds did.
 
 ### A fillet that uses its face up exactly (2026-12-16, refused)
 
