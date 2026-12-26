@@ -2349,6 +2349,56 @@ checked; a build out of time names the operation it was in and quotes none.
 
 Held by `eval/cases/fillet-wherever-it-stands.json`.
 
+### A rounded corner beside a sharp ledge came out as anything *(fixed 2026-12-26)*
+
+A square post under a wider, flared cap, every convex edge rounded by 1 mm:
+sound on a Mac, refused on x86_64 Linux after up to a minute, "its surface runs
+into itself (a vertex meets a vertex; 105 such places)". It read as a false alarm
+of the check. It was not one, and Linux was not at fault: the same Mac refused
+the same post at nine of 30 radii between 0.05 and 1.5 mm. 105 is 15 × 14 / 2,
+fifteen vertices that one tolerance had grown over.
+
+The ledge where the cap starts is concave, so it stays sharp, and it runs into
+the post's rounded corner. `ChFi3d_Builder::PerformMoreThreeCorner` fills that
+corner with a `GeomPlate` surface, and asked it for two things it cannot give:
+
+| | what was asked | what came out |
+|---|---|---|
+| a point twice | two boundaries that run into one another tangentially share an end; the 2D intersector finds that meeting or misses it on the last bits, and a missed one constrains the plate twice at one point | a singular system: the patch up to 5.6 mm off its own boundary, a vertex tolerance of 16.5 mm |
+| two planes at once | tangent to the post's round, at a point where the next boundary lies on the face across the sharp edge | at every radius, on every platform: the patch a tenth of the radius off, creased by up to 86° in waves, a vertex tolerance a fifth of the radius |
+
+`vendor/occt-sys/patches/0021` makes two boundaries meet where their ends
+coincide. `0022` holds the patch in position only against a round that ends
+beside a sharp edge, so the ledge's crease goes on round the corner. The widest
+tolerance falls from 0.22 mm to 0.001 at 1 mm.
+
+**The volume says it without the kernel.** Where every edge is straight or a
+circle and each corner stands clear of the next, rounds of radius r take off
+A·r² − B·r³: A is the sum of length × (tan(θ/2) − θ/2) over the edges, θ the turn
+between the two faces, and B is one number, since a corner at 2 mm is the corner
+at 1 mm twice as large. B read back from the measured volumes, 0.4 to 1.5 mm:
+
+| | before | 0021 alone | both |
+|---|---|---|---|
+| turned rectangular post, flared cap | 1.06 to 1.27, five radii of ten refused | 1.28 down to 1.14 | 1.252 to 1.257 |
+| triangular leg, tapered foot | 2.14 down to 1.28, three refused, one invalid | 2.06 down to 1.23 | 2.021 to 2.052 |
+
+So the radii that had built were wrong too, by up to 2 mm³ in 2,300, and no check
+said so. Sweep the radius and look at B before believing one that builds.
+
+**Where the minute went.** Nearly all of it was the self-intersection check
+running on the collapsed patch, whose faces lie over everything near them: 24.7 s
+of a 28.4 s refusal at 1.15 mm, and at 1.45 mm 5.4 s of the first check and 19.1 s
+in one of the five tries for a largest radius. The other tries take 0.2 to 1.2 s
+each. A sound build of the post takes a second, and a true refusal
+(`refuse-rounds-under-a-short-flare`) three. If a slow one turns up again, refuse
+before the check where a vertex tolerance is wider than the radius; cutting the
+tries saves less.
+
+Held by `eval/cases/rounds-under-a-flared-cap.json`,
+`eval/cases/rounds-over-a-tapered-foot.json` and
+`eval/cases/refuse-rounds-under-a-short-flare.json`.
+
 ### A point classification next to a B-spline edge costs milliseconds *(fixed 2026-09-27)*
 
 `BRepClass3d_SolidClassifier::Perform` asks whether its test ray passes through

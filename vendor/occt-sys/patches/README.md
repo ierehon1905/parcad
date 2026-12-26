@@ -150,3 +150,12 @@ dropping it.
   still shared between threads is each thread's own, or made once. Two fillets
   on two threads at once read each other's. Header inside the patch, with how
   the variables were found; not yet offered upstream.
+- `0021-let-two-plate-boundaries-meet-at-their-ends.patch` —
+  `GeomPlate_BuildPlateSurface::Intersect` takes two boundary curves whose ends
+  coincide as meeting there. The intersector found or missed ends that join
+  tangentially on rounding, and a missed one left the plate's system singular.
+  Header inside the patch, with the measurements; not yet offered upstream.
+- `0022-carry-a-crease-round-a-corner-patch.patch` —
+  `ChFi3d_Builder::PerformMoreThreeCorner` no longer holds its plate tangent to a
+  fillet that ends beside a sharp edge, where no surface could be. Header inside
+  the patch, with the measurements; not yet offered upstream.
