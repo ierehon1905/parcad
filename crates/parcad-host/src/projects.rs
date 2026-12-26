@@ -895,6 +895,11 @@ pub fn write_shipped_preview(shipped: &Path, path: &str, png: &[u8], source: &st
     Ok(file)
 }
 
+/// What a shipped part's picture was drawn from, or `None` when the folder holds none.
+pub fn shipped_pictured(shipped: &Path, path: &str) -> Option<Drawn> {
+    drawn(&shipped_preview(shipped, path))
+}
+
 fn shipped_preview(shipped: &Path, path: &str) -> PathBuf {
     path.split('/').fold(shipped.join(SHIPPED_PREVIEWS), |at, segment| at.join(segment)).with_extension("png")
 }

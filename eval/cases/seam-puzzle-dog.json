@@ -1,7 +1,7 @@
 {
   "name": "seam-puzzle-dog",
   "script": "eval/scripts/seam-puzzle-dog.js",
-  "why": "A puzzle seam across a curved outline, at the place where the gap was refused (docs/GOTCHAS.md, \"A seam's gap is stepped near its line\"). Both halves are measured, and that they lock.",
+  "why": "A puzzle seam across a curved outline, at the place where the gap was refused (docs/DEV_GOTCHAS.md, \"A seam's gap is stepped near its line\"). Both halves are measured, and that they lock.",
   "brep": {
     "size": [
       193.438,

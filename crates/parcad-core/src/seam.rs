@@ -173,7 +173,7 @@ pub struct SeamRegion {
 /// The side under a line, stepped back from it by the gap, two ways: the
 /// kernel's inset fails on some lines in an outline as large as the part, and
 /// on others in one drawn close round the line. Both are measured, so either
-/// is the answer. docs/GOTCHAS.md, "A seam's gap is stepped near its line".
+/// is the answer. docs/DEV_GOTCHAS.md, "A seam's gap is stepped near its line".
 #[derive(Debug, Clone)]
 pub struct SteppedBack {
     /// The whole side under the line, stepped back.

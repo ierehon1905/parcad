@@ -56,7 +56,7 @@ impossible, check the layer that would implement it, not the layer above.
   A helical groove cut through the cylinder it wraps was recorded here as
   opening past two turns. That was parcad's seam-pcurve pass damaging the
   cylinder's side, not the boolean, and a guard added on main for another part
-  had already fixed it when the helix landed (docs/GOTCHAS.md, "A helix cut
+  had already fixed it when the helix landed (docs/DEV_GOTCHAS.md, "A helix cut
   through its own cylinder"); `helical-groove` holds it to a closed form.
 - **a screw thread** — `threadedRod(size, length, { clearance, chamfer, hand, pitch })`
   and `threadedHole(size, depth, { through, clearance, chamfer, hand, pitch })`, lowered
@@ -305,7 +305,7 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   from, and how many lie on their side. It follows a helper's number to the
   cylinder it ends in, so two kinds of one size keep their names, and a
   number the script added to, or passed as a radius, is said to be
-  (`holes-of-one-size`; docs/GOTCHAS.md, "A number does not say which call
+  (`holes-of-one-size`; docs/DEV_GOTCHAS.md, "A number does not say which call
   returned it"). `holes_note` asks for the calibration when a hole that may
   be printed is at the standard's size, in one short sentence, and never for
   a body that is bought or cut from a sheet. The graph is the one the script
@@ -357,7 +357,7 @@ and after, in each of its configurations):
   time is `pending` by name. Saving, editing and exporting refuse while any
   variant fails or is pending. `against: "saved"` with `edits` says which of all
   the variants a change left alone, and which rules it changed, matching every face and edge within 0.001 mm
-  (docs/GOTCHAS.md, "Two bodies with one volume, one size and one centroid").
+  (docs/DEV_GOTCHAS.md, "Two bodies with one volume, one size and one centroid").
   A `sameInEvery` check holds a body to one shape across the variants that
   state it, and `inPlace` to one place. The window has a switch beside the
   part's name, with a mark per variant.
@@ -387,7 +387,7 @@ become four named variants; every graph byte for byte what the flags gave):
   and what differs between two forms is as spread out as it was.
 - **Two of the four fail checks of their own, and no reply had named one.** The
   form the part opens as is one of them. Its reply, over the budget, said
-  `failed` and listed no check under it (docs/GOTCHAS.md, "Halving every list
+  `failed` and listed no check under it (docs/DEV_GOTCHAS.md, "Halving every list
   for the longest one emptied the verdicts").
 - **Cold, four forms cost what four forms cost; after that an edit does not.**
   987 s for all four from nothing, over two calls, against 234 s for one, nearly
@@ -733,7 +733,8 @@ recorded here:
   could not see it: the thick-solid builder returns the grown body inside out.
   The lowering now closes the grown body into a solid and turns it outward
   (`facing_outward`, docs/VALIDITY_CHECKS.md); `eval/cases/offset-filleted-cutter` holds
-  the pocket against its closed form. GOTCHAS, "`offset_surface` lies".
+  the pocket against its closed form. docs/DEV_GOTCHAS.md,
+  "`offset_surface` lies".
 - **A cut that removed nothing was silent — FIXED.** Four VESA 100 holes fell
   outside a Ø120 hub and vanished; the face count said so one evaluation later.
   A subtract that makes no edge and takes no face now refuses, naming both

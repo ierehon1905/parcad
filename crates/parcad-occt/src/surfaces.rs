@@ -74,7 +74,7 @@ const SAMPLES_PER_FACE: usize = 6;
 /// An offset folds where the distance times the curvature toward it reaches
 /// one, and is refused before that: past this the offset skin moves at under
 /// an eighth of the surface's speed, and the mesher leaves holes in it
-/// (docs/GOTCHAS.md, "A thickened fold meshed open").
+/// (docs/DEV_GOTCHAS.md, "A thickened fold meshed open").
 const FOLD_LIMIT: f64 = 0.88;
 
 /// Points per continuous stretch of a surface, each way, that the search for
@@ -657,7 +657,7 @@ pub(super) fn stitch(doc: &Doc, node: &Node, id: NodeId, offset: DVec3, children
         }
         let closed = facing_outward(closed, &|| format!("node {id} ({label})'s stitched solid"))?;
         // Span by span: the whole-face integral misreads B-spline walls
-        // (docs/GOTCHAS.md, "The volume integral misreads a thickened pleat").
+        // (docs/DEV_GOTCHAS.md, "The volume integral misreads a thickened pleat").
         let (volume, _) = closed.volume_by_spans(STITCH_VOLUME_EPS).map_err(kernel(id, label))?;
         if !(volume > 0.0) {
             bail!("node {id} ({label}): the stitched shell closes but encloses {volume:.3} mm³; its faces do not bound one region. Check that no surface passes through another");
@@ -848,7 +848,7 @@ fn refuse_fold(id: NodeId, label: &str, doing: &str, amount: f64, side: &str, fo
 fn walls_at(solid: &Shape, lateral: &HashSet<usize>, samples: &[FaceSample], along: f64, against: f64) -> Vec<Option<(f64, DVec3)>> {
     // The part's own tessellation, made now rather than at the end: the search
     // seeds from triangles instead of an extrema grid per point, and every
-    // face a later operation leaves alone keeps it (docs/GOTCHAS.md).
+    // face a later operation leaves alone keeps it (docs/DEV_GOTCHAS.md).
     drop(opencascade::mesh::Mesher::new(solid));
     let mut nearest = solid.nearest_boundary();
     let half = (along + against) / 2.0;

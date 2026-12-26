@@ -1,0 +1,28 @@
+# The box's own upgrade, on machines that are thrown away: a published version to
+# a later one by the timer, four broken versions refused and undone, a switch cut
+# short, and a step back by hand (packaging/hetzner/test-upgrade.sh).
+name: kit
+
+on:
+  push:
+    paths: ['packaging/hetzner/**', 'packaging/docker/**', '.github/workflows/kit.yml']
+  pull_request:
+    paths: ['packaging/hetzner/**', 'packaging/docker/**', '.github/workflows/kit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [follow, broken, silent, by-hand, faulty-box]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging
+      - run: sudo packaging/hetzner/test-upgrade.sh 0.0.76 0.0.77 ${{ matrix.part }}

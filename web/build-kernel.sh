@@ -85,7 +85,7 @@ build_occt() {
 
   # rustc copies every static OpenCASCADE library into opencascade-sys's rlib
   # when it compiles that crate, and nothing tells cargo the .a files changed:
-  # without this, a rebuilt OCCT links the previous one. See docs/GOTCHAS.md.
+  # without this, a rebuilt OCCT links the previous one. See docs/DEV_GOTCHAS.md.
   CARGO_TARGET_DIR="$work/cargo" cargo clean --release --target wasm32-unknown-emscripten -p opencascade-sys
 }
 

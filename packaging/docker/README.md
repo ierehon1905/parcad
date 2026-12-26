@@ -11,8 +11,9 @@ how the image is run.
 ## Build
 
 The published image is `ghcr.io/ierehon1905/parcad:<version>`, built by
-`release.yml` from a tag's server archive as soon as that build passes, before
-the release is published; `latest` follows when it is. To build the same thing
+`hosted.yml` with a server archive of its own and named by `release.yml` once its
+tests pass, before the release is published; `hosted` moves with it, for a server that follows the
+releases (`../hetzner/parcad-upgrade`), and `latest` once the release is out. To build the same thing
 from a published release here:
 
 ```bash
@@ -32,7 +33,7 @@ docker build --platform linux/amd64 --build-arg PARCAD_SOURCE=local --build-arg 
   --build-context archive=/path/to/parcad-server-x86_64-unknown-linux-gnu -t parcad:0.0.14 packaging/docker
 ```
 
-The directory is laid out as `release.yml` stages it: `parcad`,
+The directory is laid out as `hosted.yml` stages it: `parcad`,
 `parcad-occt-worker`, `parcad-photo`, `ospray/`, `examples/`, `licenses/`. It is
 the headless archive without what traces a photo on a graphics card, which a
 server has none of. Only `x86_64` is published
@@ -102,7 +103,7 @@ of the container, so a published port reaches it directly; publish it on
 `127.0.0.1` and put the TLS front (docs/HOSTING.md, Cloudflare Tunnel) in
 front of that. `PARCAD_PUBLIC_HOST` is the name clients use through that
 front: rmcp answers a `Host` header only from the names it was given, so
-without it every request through the proxy is a 403 (docs/GOTCHAS.md). Every
+without it every request through the proxy is a 403 (docs/DEV_GOTCHAS.md). Every
 `url` a reply carries starts with `https://` and that name; a container tried
 over plain HTTP says so as `http://127.0.0.1:4242`.
 
@@ -127,7 +128,8 @@ the container either. `smoke.sh <base url> <token>` beside this file is the
 shell's way in: the health block, the MCP handshake, a build of the bracket,
 an export, and its signed url fetched back with no bearer, each step with its
 status and time — the check `release.yml` runs on every image and the one to
-run against a box; `--hold N` adds a build that takes N seconds, which is how
+run against a box. `--build-only --version V` is the short form the box checks an
+upgrade with; `--hold N` adds a build that takes N seconds, which is how
 a proxy's response timeout is measured.
 
 ## Data

@@ -14,7 +14,7 @@ why:     |
   were: a trial that compares volumes proves the wrong thing, and one that
   builds the part as saved sees no change at all. That is the trap. What shows
   it is where the `grips` tag is, or a comparison of faces
-  (docs/GOTCHAS.md, "Two bodies with one volume, one size and one centroid").
+  (docs/DEV_GOTCHAS.md, "Two bodies with one volume, one size and one centroid").
 
   Seeded as which-forms-lose-their-lid is, by flags on a host without
   variants. The old route can be SOUND: the wide form built with and without

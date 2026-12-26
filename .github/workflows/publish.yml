@@ -1,18 +1,25 @@
 # After a release is published: fill each package manager's manifest from the
 # release's own SHA256SUMS.txt (packaging/render.py) and send it where it goes.
 #
-# release.yml only drafts; a human publishes. This runs on that publish, so no
-# channel ever points at files nobody has looked at.
+# release.yml calls this as the last step of a tag. It also runs when somebody
+# publishes a release by hand, and by hand for one tag, which renders and
+# validates without pushing anything unless `push` is ticked.
 #
 # A channel whose credential is not set says so and skips, so the workflow is
-# safe before any account exists. A manual run renders and validates a tag
-# without pushing anything unless `push` is ticked. packaging/README.md lists
-# the secrets.
+# safe before any account exists. packaging/README.md lists the secrets.
 name: publish
 
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      push:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -69,20 +76,25 @@ jobs:
 
       - name: Push the formula to the tap
         env:
-          # A fine-grained token with contents:write on ierehon1905/homebrew-parcad.
-          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          # The private half of a deploy key that writes to ierehon1905/homebrew-parcad and nothing else.
+          KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -z "$TOKEN" ]; then
-            echo "::notice::HOMEBREW_TAP_TOKEN is not set; the formula is in this run's manifests artifact to copy by hand."
+          if [ -z "$KEY" ]; then
+            echo "::notice::HOMEBREW_TAP_KEY is not set; the formula is in this run's manifests artifact to copy by hand."
             exit 0
           fi
-          git clone "https://x-access-token:$TOKEN@github.com/ierehon1905/homebrew-parcad.git" tap
+          install -m 0700 -d ~/.ssh
+          (umask 077 && printf '%s\n' "$KEY" > ~/.ssh/tap)
+          gh api meta --jq '.ssh_keys[] | "github.com \(.)"' > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tap -o IdentitiesOnly=yes"
+          git clone git@github.com:ierehon1905/homebrew-parcad.git tap
           cp rendered/homebrew/Formula/parcad.rb tap/Formula/parcad.rb
           cd tap
           if git diff --quiet; then echo "the tap already carries $TAG"; exit 0; fi
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
-            commit -am "parcad ${TAG#v}"
+            commit -am "${TAG#v}"
           if [ "$PUSH" = true ]; then git push; else git show --stat HEAD; fi
 
   winget:

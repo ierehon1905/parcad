@@ -1,3 +1,6 @@
+//! Threads, held to the closed form of each end: docs/GOTCHAS.md, "Threads: how an end
+//! is finished".
+
 use super::*;
 
 /// How far a built thread's volume may read from its closed form, relative.
@@ -7,7 +10,7 @@ pub(in crate::backend) const THREAD_VOLUME_TOLERANCE: f64 = 2e-5;
 
 /// An ISO basic-profile thread from `from` to `to`, centred on the Z axis.
 ///
-/// The construction and why it is this one are in docs/GOTCHAS.md, "Threads":
+/// The construction and why it is this one are in docs/DEV_GOTCHAS.md, "Threads":
 /// the tooth is swept along a helix of one edge per turn, the core cylinder
 /// spans exactly the swept height, and the ends are squared by cutting two
 /// boxes. A core shorter than the sweep, or a common with a cylinder in place

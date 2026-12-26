@@ -170,6 +170,7 @@ pub struct PairsFitted {
 /// bounded instead, [`BodyFit::clearance_at_least_mm`]: clear by at least
 /// the gap between boxes that hold each face, with neither body holding the
 /// other. A pair that could touch or interfere is always measured.
+/// docs/DEV_GOTCHAS.md, "Only the nearest body pairs are measured exactly".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Exactly {
     /// How many of the nearest clear pairs are measured, in each group a
@@ -1790,7 +1791,7 @@ impl BodyFit {
 }
 
 /// One face's triangles, as a span of the index buffer. `start`/`count` are in
-/// triangles. See docs/GOTCHAS.md for why `face` is not the run's own position.
+/// triangles. `face` is not the run's own position.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct FaceRun {
     /// Position in the shape's face traversal. Ephemeral, like `edge@N`.

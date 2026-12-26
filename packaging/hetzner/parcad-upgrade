@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Move this box to another version of the hosted parcad, and back if it does not work.
+#
+#     parcad-upgrade 0.0.79      # this version, older ones too
+#     parcad-upgrade --follow    # from now on, take each release by itself
+#     parcad-upgrade --hold      # stop taking them
+#     parcad-upgrade             # one look for a newer release: what the timer runs
+#
+# A version is kept once /api/health names it and one part has been built
+# through a real tool call and measured as recorded (parcad-smoke). Otherwise
+# the version before it is put back, and the refused image is not tried again.
+# Going back returns the program; the accounts' data is on its volume and stays
+# as it is.
+#
+# `--follow` watches the image tag `hosted`, which release.yml moves once an
+# image has passed its smoke test. Root, on a box install.sh made.
+set -euo pipefail
+
+home=/srv/parcad
+state=$home/upgrades
+unit=/etc/systemd/system/parcad-upgrade
+token_file=/etc/parcad/check-token
+local_url=http://127.0.0.1:4242
+start_within_s=60
+images_kept=5
+
+# <N> is syslog's level, read by journald; the timer's unit keeps only notices and worse.
+tell() { if [ -n "${INVOCATION_ID:-}" ]; then echo "<$1>$2" >&2; else echo "parcad-upgrade: $2" >&2; fi; }
+say() { tell 5 "$*"; }
+die() { tell 3 "$*"; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "run as root"
+[ -f "$home/.env" ] || die "no $home/.env: this box was not made by packaging/hetzner/install.sh"
+cd "$home"
+
+setting() { sed -n "s/^$1=//p" "$home/.env" | tail -1; }
+repository=$(setting PARCAD_REPOSITORY)
+repository=${repository:-ghcr.io/ierehon1905/parcad}
+
+label_version() { docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1"; }
+image_id() { docker image inspect --format '{{.Id}}' "$1"; }
+is_newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+
+# Written beside and renamed, so a cut in power leaves one whole file.
+set_version() {
+    cp -p "$home/.env" "$home/.env.next"
+    sed -i "s/^PARCAD_VERSION=.*/PARCAD_VERSION=$1/" "$home/.env.next"
+    grep -qx "PARCAD_VERSION=$1" "$home/.env.next" || die "$home/.env has no PARCAD_VERSION line to change"
+    mv "$home/.env.next" "$home/.env"
+}
+
+# The host reads its tokens file at start, so a token made here opens it after the next switch.
+need_token() {
+    [ -s "$token_file" ] && return
+    say "making the account 'smoke' a token for the check"
+    [ -d /etc/parcad ] || install -d -m 0700 /etc/parcad
+    (umask 077 && docker run --rm -v "$home/tokens:/work/tokens" --entrypoint parcad "$repository:$(setting PARCAD_VERSION)" \
+        token new smoke --tokens /work/tokens 2>/dev/null > "$token_file.next")
+    [ -s "$token_file.next" ] || die "no token was made; try: parcad-token smoke"
+    mv "$token_file.next" "$token_file"
+}
+
+start() {
+    local output
+    output=$(docker compose up -d --quiet-pull 2>&1) || { say "docker compose: $(tail -1 <<<"$output")"; return 1; }
+}
+
+works() {
+    local version=$1 deadline=$((SECONDS + start_within_s))
+    until [ "$(curl -fsS -m 3 "$local_url/api/health" 2>/dev/null | jq -r .version 2>/dev/null)" = "$version" ]; do
+        [ $SECONDS -lt $deadline ] || { say "/api/health did not name $version within ${start_within_s} s"; return 1; }
+        sleep 1
+    done
+    # Twice, for one slow start; a version that is wrong is wrong both times.
+    check "$version" || { sleep 2; check "$version"; }
+}
+
+check() {
+    if parcad-smoke "$local_url" "@$token_file" --build-only --version "$1" --within 30 > "$state/check.txt" 2>&1; then return 0; fi
+    say "$1 failed the check: $(grep -m1 FAIL "$state/check.txt" || tail -1 "$state/check.txt")"
+    return 1
+}
+
+refused() { grep -qs "^$1 " "$state/refused"; }
+
+run_version() {
+    docker tag "$2" "$repository:$1"
+    set_version "$1"
+    start
+}
+
+# `unfinished` holds the switch until it is settled, so one cut short by a
+# reboot, at whatever step, is settled the same way at the next look.
+switch() {
+    local version=$1 image=$2 before=$3 before_image=$4
+    say "$before -> $version"
+    printf '%s %s %s %s\n' "$version" "$image" "$before" "$before_image" > "$state/unfinished.next"
+    mv "$state/unfinished.next" "$state/unfinished"
+    settle
+}
+
+settle() {
+    local version image before before_image
+    read -r version image before before_image < "$state/unfinished"
+    if ! refused "$image"; then
+        if run_version "$version" "$image" && works "$version"; then
+            rm "$state/unfinished"
+            say "$version is up and builds a part"
+            forget_old_images
+            return
+        fi
+        # One file, written over each time: what the host logged is kept until the next failure and no longer.
+        (umask 077 && docker logs --tail 200 parcad > "$state/refused.log" 2>&1) || true
+        echo "$image $version" >> "$state/refused"
+    fi
+    local back=0
+    run_version "$before" "$before_image" && works "$before" && back=1
+    rm "$state/unfinished"
+    [ "$version" = "$before" ] || docker rmi "$repository:$version" >/dev/null 2>&1 || true
+    if [ "$back" = 0 ]; then
+        # The box is at fault, so the image is not marked, and every later look would only restart it.
+        sed -i "\\|^$image |d" "$state/refused"
+        ! systemctl -q is-active parcad-upgrade.timer || hold
+        die "neither $version nor $before passes the check: look at the box or its network before the version, then parcad-upgrade --follow"
+    fi
+    die "$version was refused and $before is back; $state/refused.log has the last of its log"
+}
+
+forget_old_images() {
+    local running
+    running=$(setting PARCAD_VERSION)
+    docker images "$repository" --format '{{.Tag}}' | grep -E '^[0-9]+(\.[0-9]+)+$' | sort -Vr | tail -n "+$((images_kept + 1))" \
+        | while read -r old; do [ "$old" = "$running" ] || docker rmi "$repository:$old" >/dev/null 2>&1 || true; done
+}
+
+take() {
+    local reference=$1 before before_image version image
+    [ -z "$(setting PARCAD_IMAGE)" ] || die "$home/.env sets PARCAD_IMAGE, which decides the image; take that line out first"
+    if ! docker pull -q "$reference" >/dev/null 2>"$state/pull.txt"; then
+        # No release has moved `hosted` yet. Only that: a wrong platform ends in "not found" too.
+        [ "$by_hand" = 1 ] || ! grep -qF -e 'manifest unknown' -e ": $reference: not found" "$state/pull.txt" || return 0
+        die "could not pull $reference: $(tail -1 "$state/pull.txt")"
+    fi
+    version=$(label_version "$reference")
+    image=$(image_id "$reference")
+    [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "$reference has no version in its labels: '$version'"
+    before=$(setting PARCAD_VERSION)
+    if [ "$by_hand" = 0 ]; then
+        is_newer "$version" "$before" || return 0
+        ! refused "$image" || return 0
+    elif refused "$image"; then
+        sed -i "\\|^$image |d" "$state/refused"
+    fi
+    before_image=$(docker inspect --format '{{.Image}}' parcad 2>/dev/null) || before_image=$(image_id "$repository:$before")
+    [ "$image" != "$before_image" ] || { say "$version is what runs already"; return 0; }
+    need_token
+    # What follows the releases would undo a step back within seconds.
+    if [ "$by_hand" = 1 ] && is_newer "$before" "$version" && systemctl -q is-active parcad-upgrade.timer; then
+        hold
+    fi
+    switch "$version" "$image" "$before" "$before_image"
+}
+
+follow() {
+    need_token
+    cat > "$unit.service" <<'UNIT'
+[Unit]
+Description=Look for a newer hosted parcad
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/parcad-upgrade
+TimeoutStartSec=15min
+# Each look would otherwise write three lines to the journal.
+LogLevelMax=notice
+UNIT
+    cat > "$unit.timer" <<'UNIT'
+[Unit]
+Description=Look for a newer hosted parcad every ten seconds
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable -q --now parcad-upgrade.timer
+    systemctl start --no-block parcad-upgrade.service
+    say "following $repository:hosted; journalctl -u parcad-upgrade says what it did"
+}
+
+hold() {
+    systemctl disable -q --now parcad-upgrade.timer 2>/dev/null || true
+    say "not following releases any more; parcad-upgrade --follow starts again"
+}
+
+install -d -m 0755 "$state"
+exec 9> "$state/lock"
+case "${1:-}" in
+    '') flock -n 9 || exit 0 ;;
+    *) flock -w 600 9 || die "another upgrade has been running for ten minutes" ;;
+esac
+[ ! -s "$state/unfinished" ] || { say "an upgrade was cut short; settling it now"; settle; }
+case "${1:-}" in
+    '') by_hand=0; take "$repository:hosted" ;;
+    --follow) follow ;;
+    --hold) hold ;;
+    -*) die "usage: parcad-upgrade [<version> | --follow | --hold]" ;;
+    *) by_hand=1; take "$repository:${1#v}" ;;
+esac

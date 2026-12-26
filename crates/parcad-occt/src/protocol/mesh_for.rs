@@ -14,7 +14,7 @@ pub enum MeshFor {
     /// Seen whole at a known size, or only measured: a reply's numbers and
     /// views, the chat viewer, a STEP export's figures. [`MeshFor::deflection`]
     /// for a body with a free-form face, the shown deflection for one of
-    /// planes, cylinders, cones, spheres and tori. docs/GOTCHAS.md, "A part
+    /// planes, cylinders, cones, spheres and tori. docs/DEV_GOTCHAS.md, "A part
     /// seen whole is meshed to its size".
     Overview,
     /// Drawn in place of an overview too heavy for a chat's reply: every body

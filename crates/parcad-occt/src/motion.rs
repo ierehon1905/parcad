@@ -60,6 +60,8 @@
 //! a worker keeps it under the two bodies' build keys (`serve::MeasureCache`)
 //! and sweeps the rest side by side, and the check is folded from them in the
 //! order it names its bodies.
+//!
+//! docs/ARCHITECTURE.md, "One worker serves many requests".
 
 use crate::backend::surfaces::{kind_of, Kind};
 use crate::backend::{self, BuiltPart};
@@ -443,7 +445,7 @@ pub fn sweep(
         }
     }
     let settings = opencascade::mesh::MeshSettings { deflection: SHOWN_DEFLECTION_MM, ..Default::default() };
-    // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+    // A finished shape is only read here, and OCCT reads one from many threads: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
     struct Read<'a>(&'a BuiltPart);
     unsafe impl Sync for Read<'_> {}
     impl Read<'_> {

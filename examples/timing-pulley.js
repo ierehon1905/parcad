@@ -5,7 +5,7 @@
 // circle, which is the right depth and pitch but not the right flank shape.
 // Printed, it runs; as a mould tool, it does not. A section can hold arcs now,
 // so an arc-and-line groove extruded along the pulley axis is authorable
-// (docs/DSL_GAPS.md, "arcs in a section"); what is missing is the numbers.
+// (docs/DSL_GAPS.md, "arcs and splines in a section"); what is missing is the numbers.
 // The GT2 flank is published as a proprietary drawing, not as radii this file
 // can cite, and inventing a "close enough" tooth would be exactly the
 // approximation this project refuses to make silently — so it is called out

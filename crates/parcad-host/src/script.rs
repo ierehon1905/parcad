@@ -59,7 +59,7 @@ const STEPS_PER_POLL: u64 = 10_000;
 
 /// The work every script may do without asking, in interpreter steps (calls
 /// plus loop iterations). A script only builds a graph, so a hand-written part
-/// uses a sliver of this; see docs/GOTCHAS.md, "A script's budget is counted".
+/// uses a sliver of this; see docs/DEV_GOTCHAS.md, "A script's budget is counted".
 pub const WORK_STEPS: u64 = 600_000_000;
 
 /// The most a script may raise its budget to, as a multiple of [`WORK_STEPS`].
@@ -532,7 +532,7 @@ fn run(source: &str, variant: Option<&str>, meter: &Arc<Meter>) -> Result<(Scrip
     let runtime = Runtime::new().map_err(|e| format!("could not start the script sandbox: {e}"))?;
     runtime.set_memory_limit(MEMORY_LIMIT_BYTES);
     // Under Emscripten the engine's own call stack runs out before QuickJS's
-    // measured one; this limit trips first (docs/GOTCHAS.md).
+    // measured one; this limit trips first (docs/DEV_GOTCHAS.md).
     #[cfg(target_os = "emscripten")]
     runtime.set_max_stack_size(256 * 1024);
 

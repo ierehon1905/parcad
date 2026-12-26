@@ -414,7 +414,7 @@ async fn serve_http<R: tauri::Runtime>(assets: std::sync::Arc<TauriAssets<R>>) {
 /// port, the window comes up, paints nothing, and says nothing, while the HTTP
 /// host below still serves the UI by reading `app/dist` off disk. "Browser
 /// works, webview dead" reads as a broken webview and is nothing of the kind;
-/// the fix is a build flag, so name it. See docs/GOTCHAS.md.
+/// the fix is a build flag, so name it. See docs/DEV_GOTCHAS.md.
 fn warn_if_the_window_awaits_a_dev_server<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
 

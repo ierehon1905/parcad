@@ -1,6 +1,8 @@
 //! Loose pins that keep the two sides of a flat cut in line. The script says
 //! how many and how large; where they stand is found on the solid the kernel
 //! cuts (`parcad-occt`'s `room.rs`), so all of it agrees by being asked once.
+//!
+//! docs/ARCHITECTURE.md, "Pins, numbers and pieces that drop in".
 
 use nalgebra::{Matrix3, Rotation3, Unit, Vector3};
 use serde::{Deserialize, Serialize};

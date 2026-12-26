@@ -8,7 +8,7 @@ include("$ENV{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake
 
 # The same -O2 inside the Debug configuration as native, and for the same
 # reason: Release defines No_Exception, which turns every Standard_Failure the
-# fillet boundary catches into undefined behaviour. See docs/GOTCHAS.md.
+# fillet boundary catches into undefined behaviour. See docs/DEV_GOTCHAS.md.
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/occt-toolchain.cmake")
 
 # Native Wasm exceptions, which Rust's wasm32-unknown-emscripten target also

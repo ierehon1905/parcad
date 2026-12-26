@@ -833,7 +833,7 @@ pub fn rough_diagonal(shape: &Shape) -> Option<f64> {
 /// hundredth of the diagonal apart, so a coarser mesh places them as well;
 /// and on a copy what is sampled, and the mesh every search seeds from, do
 /// not depend on what an earlier request meshed the shape at.
-/// docs/GOTCHAS.md, "A part seen whole is meshed to its size".
+/// docs/DEV_GOTCHAS.md, "A part seen whole is meshed to its size".
 fn swept_copy(body: &Body) -> Option<(Shape, f64)> {
     if body.surface || body.shape.is_analytic() {
         return None;
@@ -1104,7 +1104,7 @@ struct Finished<'a, 'b> {
     sags: &'a [f64],
 }
 
-// A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+// A finished shape is only read here, and OCCT reads one from many threads: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
 unsafe impl Sync for Finished<'_, '_> {}
 
 /// Face pairs below which their walls are measured on the calling thread.

@@ -7,7 +7,7 @@ description = "parcad desktop application"
 
 [lib]
 name = "parcad_app_lib"
-# rlib only: staticlib and cdylib are mobile-only and each cost a full LTO link (docs/GOTCHAS.md).
+# rlib only: staticlib and cdylib are mobile-only and each cost a full LTO link (docs/DEV_GOTCHAS.md).
 crate-type = ["rlib"]
 
 [features]

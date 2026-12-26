@@ -78,6 +78,12 @@ dropping it.
   at such a pass-through and rebuilds every face of a cut edge. A fillet
   ending exactly on a hole's rim built with two wires touching at no
   vertex. Header inside the patch; not yet offered upstream.
+- `0008-offset-a-curve-past-a-re-entrant-corner.patch` —
+  `BRepOffsetAPI_MakeOffset` with intersection joins failed on any closed
+  outline where a B-spline met its neighbour at a re-entrant corner. The
+  fallback bisector now turns to the re-entrant side, and a curve's parallel
+  is continued along its end tangent far enough to reach the crossing. Header
+  inside the patch; not yet offered upstream.
 - `0009-skip-an-edge-proven-clear-of-a-face.patch` — a boolean's edge/face
   pass (`BOPAlgo_PaveFiller::PerformEF`) asks `IntTools_Apart.hxx` for a
   proof that the edge clears the face before intersecting them, and skips

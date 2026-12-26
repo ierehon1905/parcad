@@ -8,7 +8,7 @@
 # it belongs in a nightly job, not on every push.
 #
 # This runs on Linux. The worker, the corpus and the bundles on macOS, Linux and
-# Windows are release.yml's, which a manual dispatch runs as a build test.
+# Windows are release.yml's, which builds them all for each push to main.
 name: check
 
 on:

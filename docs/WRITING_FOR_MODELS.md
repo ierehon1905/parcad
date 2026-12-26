@@ -50,8 +50,9 @@ follow. The sources marked *checked* were opened and their numbers confirmed on
   cap (`MAX_MCP_OUTPUT_TOKENS`), and a result over it saved to a file. A tool may
   raise its own cap with `_meta["anthropic/maxResultSizeChars"]`, up to 500,000
   characters. A tool description is cut at 4,096 characters, 16,384 for a tool
-  loaded by tool search. What parcad measured in practice is in docs/GOTCHAS.md,
-  "A tool reply over 50,000 characters…". Read in the clients' source on
+  loaded by tool search. What parcad measured in practice is in docs/DEV_GOTCHAS.md,
+  "A tool reply over 50,000 characters reaches the model as a 2 KB preview".
+  Read in the clients' source on
   2026-11-12: Codex sends a model a tool's name, description and input schema,
   keeps 10,000 bytes of a result by default, and reads `structuredContent` in
   place of the text when there is one (`codex-rs/tools/src/mcp_tool.rs`,
@@ -375,7 +376,7 @@ In `field/`: the `hid` column and two recorded fixtures of hidden replies.
   measured into their wording, and export_part's and save_project's output
   schemas carry the whole verdict tree (11,558 and 8,096 characters of types).
 - No open model has been measured: opencode 2.0.29 stalls before it starts
-  any MCP server (docs/GOTCHAS.md), and its free models refuse any other
+  any MCP server (docs/DEV_GOTCHAS.md), and its free models refuse any other
   client.
 - No `query` parameter yet: the Context7 result suggests `read_docs(query)`
   ranked on the server would beat names and sections.

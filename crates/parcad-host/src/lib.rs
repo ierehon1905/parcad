@@ -38,6 +38,7 @@ pub mod mcp;
 mod in_pieces;
 pub mod meshed;
 mod mesh_walk;
+mod mistakes;
 pub mod page;
 pub mod parts_page;
 pub mod people;

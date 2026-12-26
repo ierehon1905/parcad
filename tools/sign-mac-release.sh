@@ -2,10 +2,11 @@
 # Sign, notarise and staple the Mac app and CLI of a draft release, on this Mac,
 # and put them back on the draft in place of CI's ad-hoc ones.
 #
-#     tools/sign-mac-release.sh v0.0.12              # between the tag's draft and publishing it
+#     tools/sign-mac-release.sh v0.0.12              # while the release is a draft
 #     tools/sign-mac-release.sh --dry-run v0.0.11    # everything but the upload; any release
 #
-# CI never holds the Developer ID: release.yml drafts with an ad-hoc app, and this
+# release.yml no longer stops at its draft: packaging/README.md, "A signed Mac build".
+# CI never holds the Developer ID: the draft has an ad-hoc app, and this
 # replaces the zip, the CLI archive and their lines in SHA256SUMS.txt, before
 # publish.yml renders Homebrew from those checksums. The updater archive and
 # latest.json are replaced too when the updater key is here: TAURI_SIGNING_PRIVATE_KEY,
@@ -23,7 +24,7 @@ updater="ParCAD-$triple.app.tar.gz"
 cli="parcad-cli-$triple"
 
 draft=$(gh release view "$tag" --json isDraft -q .isDraft) \
-  || { echo "no release $tag; push the tag and wait for release.yml's draft" >&2; exit 1; }
+  || { echo "no release $tag; release.yml publishes without a wait: packaging/README.md, \"A signed Mac build\"" >&2; exit 1; }
 if [ "$draft" != true ] && [ "$dry" = 0 ]; then
   echo "$tag is published: Homebrew and winget already carry its checksums. Sign the next draft, or --dry-run" >&2
   exit 1

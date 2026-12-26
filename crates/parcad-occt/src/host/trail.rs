@@ -2,17 +2,17 @@
 //! it dies or is stopped.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
 
 pub(super) struct Trail {
     latest: String,
-    /// What each thread building side by side is on, and since when.
-    threads: BTreeMap<usize, (String, Instant)>,
+    /// What each thread is on, and its place in the order said: two can share a clock tick.
+    threads: BTreeMap<usize, (String, u64)>,
+    said: u64,
 }
 
 impl Trail {
     pub(super) fn new() -> Self {
-        Self { latest: "starting up".into(), threads: BTreeMap::new() }
+        Self { latest: "starting up".into(), threads: BTreeMap::new(), said: 0 }
     }
 
     pub(super) fn stage(&mut self, stage: &str) {
@@ -26,7 +26,8 @@ impl Trail {
         if stage.is_empty() {
             self.threads.remove(&number);
         } else {
-            self.threads.insert(number, (stage.to_owned(), Instant::now()));
+            self.said += 1;
+            self.threads.insert(number, (stage.to_owned(), self.said));
         }
     }
 
@@ -38,7 +39,7 @@ impl Trail {
 
     /// The operation to name: of several at once, the one longest at it.
     pub(super) fn last(&self) -> String {
-        self.threads.values().min_by_key(|(_, since)| *since).map_or(&self.latest, |(stage, _)| stage).clone()
+        self.threads.values().min_by_key(|(_, said)| *said).map_or(&self.latest, |(stage, _)| stage).clone()
     }
 }
 

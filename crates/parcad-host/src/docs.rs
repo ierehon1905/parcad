@@ -116,7 +116,7 @@ pub struct Reference {
 }
 
 /// Claude Code saves a tool result longer than this many characters to a file
-/// and shows the model a 2 KB preview of it; see docs/GOTCHAS.md.
+/// and shows the model a 2 KB preview of it; see docs/DEV_GOTCHAS.md.
 pub const CLIENT_RESULT_LIMIT_CHARS: usize = 50_000;
 
 /// What one section's text may take once escaped into JSON: far under the

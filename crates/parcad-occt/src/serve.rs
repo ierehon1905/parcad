@@ -769,7 +769,7 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
     let (mut mesh, mut welded) = triangulated(shape, deflection).map_err(failed)?;
     let (mut stats, mut inward) = welded.stats_and_inward_shells();
     let mut deflection = deflection;
-    // The solid may be sound and its mesh not: docs/GOTCHAS.md, "A mesh refused on a sound solid".
+    // The solid may be sound and its mesh not: docs/DEV_GOTCHAS.md, "A mesh refused on a sound solid".
     if kind == BodyKind::Solid && !stats.watertight {
         if let Err(report) = shape.check_validity(false) {
             let fault = report.lines().next().unwrap_or("the solid");
@@ -885,7 +885,7 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
         if kind == BodyKind::Solid { shape.volume_properties() } else { (mesh_volume, glam::DVec3::ZERO) };
     let allowed = 2.0 * mesh_area * deflection + 1e-6 * solid_volume.abs();
     // The integral misreads B-spline walls, by +257 % on a closed form
-    // (docs/GOTCHAS.md, "The volume integral misreads a thickened pleat"), so
+    // (docs/DEV_GOTCHAS.md, "The volume integral misreads a thickened pleat"), so
     // before refusing, ask whether every face's mesh covers the face; if it
     // does, the mesh's volume is the one reported.
     let integral_off = kind == BodyKind::Solid && (mesh_volume - solid_volume).abs() > allowed;
@@ -912,7 +912,7 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
 
     // The B-rep's own figures wherever its integrals hold, and nothing — so the
     // host reports the mesh's and says so — on a face they have misread. See
-    // docs/GOTCHAS.md, "A part's volume is the B-rep's, except on derived surfaces".
+    // docs/DEV_GOTCHAS.md, "A part's volume is the B-rep's, except on derived surfaces".
     breadcrumb("integrating the area");
     measured.mass = (!integral_off && !shape.has_derived_surfaces()).then(|| {
         let (area, area_centre) = shape.surface_properties();
@@ -1759,7 +1759,7 @@ mod tests {
 
     /// An edit keeps the faces it does not touch, and the mesh on them: the
     /// part edited closes, and reads as a fresh worker reads it, whatever the
-    /// overhang check cut the part before it into. See docs/GOTCHAS.md, "A
+    /// overhang check cut the part before it into. See docs/DEV_GOTCHAS.md, "A
     /// kept face met a neighbour meshed finer".
     #[test]
     fn an_edited_jar_is_meshed_as_a_fresh_worker_meshes_it() {
@@ -2218,7 +2218,7 @@ mod tests {
     /// The figures a reply reports are the B-rep's wherever its integrals
     /// hold — a sphere's to its closed form, where the mesh reads a chord
     /// short — and the mesh's on an offset face, where they have read a
-    /// thickened pleat 257 % wrong (docs/GOTCHAS.md).
+    /// thickened pleat 257 % wrong (docs/DEV_GOTCHAS.md).
     #[test]
     fn a_reply_reports_the_b_rep_s_volume_except_on_a_derived_surface() {
         let sphere = served(serde_json::json!({"units":"mm","root":0,"nodes":[{"op":"sphere","r":10}]}));
@@ -2236,7 +2236,7 @@ mod tests {
     }
 
     /// A line through points of its own dips under the finer mesh between
-    /// them and draws dashed (docs/GOTCHAS.md, "An edge drawn from its own
+    /// them and draws dashed (docs/DEV_GOTCHAS.md, "An edge drawn from its own
     /// samples dashes on a curved face"), so every drawn point is a vertex
     /// of the mesh, while the length is still the exact curve's.
     #[test]
@@ -2257,7 +2257,7 @@ mod tests {
     }
 
     /// A blend's boundaries were drawn or hidden by the blend builder's noise:
-    /// docs/GOTCHAS.md, "A smooth blend drew half of its boundaries".
+    /// docs/DEV_GOTCHAS.md, "A smooth blend drew half of its boundaries".
     #[test]
     fn a_blend_s_boundaries_are_drawn_by_how_its_faces_meet() {
         let slab = |treatment: Option<serde_json::Value>| {

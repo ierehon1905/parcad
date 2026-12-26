@@ -1,6 +1,6 @@
 # What one coin-holder session says to build next
 
-A review of Claude Code session `0a039327-b978-439a-ad6f-f5b8287c3109`
+A review of one Claude Code session
 (2026-09-18, 21:14–22:08): a user and a model designing a 3D-printable pocket
 euro coin holder over the parcad MCP. Six user turns, five designs from
 scratch, 78 tool calls, 33 `evaluate_part`, 241 KB of script sent, 191 KB of
@@ -961,7 +961,7 @@ The model corrected `plane → axis` and called again:
 middle of the part, and reasoned about coin fit from the resulting picture. The
 round trip is the small half; a measurement silently taken somewhere other than
 where it was asked for is the half that matters, and it is exactly the failure
-class docs/GOTCHAS.md exists for.
+class docs/DEV_GOTCHAS.md exists for.
 
 ### (b) Root cause
 
@@ -2047,7 +2047,7 @@ message above by making the retry cheap.
   trip on belongs in the error, not only in the reference."*
 - **docs/DSL_GAPS.md §7**: the reserved-word entry gains a second, dated instance
   with the cost attached (one retry, one wasted `read_docs`, 3.2 KB).
-- **docs/GOTCHAS.md**: an unknown MCP argument is silently dropped — `section`
+- **docs/DEV_GOTCHAS.md**: an unknown MCP argument is silently dropped — `section`
   with `offset` cuts through the middle and says so only in the reply's resolved
   `section`. Until L4 lands that is a gotcha; after it, delete the entry.
 - **docs/PERCEPTION.md**: worth a column — **script bytes sent per field case**,
@@ -2062,8 +2062,8 @@ message above by making the retry cheap.
 
 What ParCAD should build so a conversation between a user and a model designing
 a part converges in fewer turns, wastes less work, and ends with a printed
-object. Every proposal is anchored in a moment of session
-`0a039327-b978-439a-ad6f-f5b8287c3109` (2026-09-18, 21:14-22:08).
+object. Every proposal is anchored in a moment of that
+session (2026-09-18, 21:14-22:08).
 
 Nothing here re-proposes NEXT.md's queue. Where a proposal upgrades a queued
 item -- section 1's `print_check` on the export route, section 2's "a render is

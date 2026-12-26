@@ -10,6 +10,8 @@
 //!
 //! Best effort throughout: a write that fails is dropped, and a file that does
 //! not read back whole is a miss.
+//!
+//! docs/ARCHITECTURE.md, "One worker serves many requests".
 
 mod entry;
 mod key;

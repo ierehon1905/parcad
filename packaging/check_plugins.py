@@ -11,6 +11,8 @@ Hard invariants (always exit 1 on failure):
     in Cargo.toml, and no crate of ours takes that version for itself.
     (packaging/chatgpt-plugin/plugin.json is intentionally decoupled: OpenAI's
     portal requires a new version per listing change.)
+  - packaging/notes/<version>.md holds the release notes of the workspace's
+    version: release.yml publishes them as they are once the tag is pushed.
   - Manifest-referenced local paths (icons, logos, skills, mcpServers) exist.
   - Every plugin icon matches app/public/icon-512.png byte-for-byte, and plugins
     mirrored without symlink dereferencing keep a regular file (not a symlink).
@@ -173,6 +175,17 @@ def check_crates_keep_one_version(errors: list[str]) -> None:
                 f'{where} should have version = "0.0.0": with the release\'s version every bump compiles it '
                 "from nothing. The release is parcad_core::envelope::HOST_VERSION"
             )
+
+
+def check_release_notes(version: str | None, errors: list[str]) -> None:
+    if version is None:
+        return
+    notes = PACKAGING / "notes" / f"{version}.md"
+    if not notes.is_file() or not notes.read_text(encoding="utf-8").strip():
+        errors.append(
+            f"{notes.relative_to(REPO)} is missing or empty: write what is new in {version}; "
+            "pushing the tag publishes it word for word"
+        )
 
 
 def sha256(path: pathlib.Path) -> str:
@@ -386,6 +399,7 @@ def main() -> int:
 
     expected = workspace_version(errors)
     check_crates_keep_one_version(errors)
+    check_release_notes(expected, errors)
     check_plugin_dirs_classified(errors)
     check_manifests(expected, errors)
     check_icons(errors)

@@ -1,7 +1,7 @@
 {
   "name": "drop-in-rounded-tops",
   "script": "eval/scripts/drop-in-rounded-tops.js",
-  "why": "A round ring, an oval and a pebble with a free outline, each with its top edge rounded, let into one plaque. Until 2026-12-25 the ring lost its whole volume when it was stepped in, the oval was refused as growing and the pebble as leaning, each by where it stood (docs/GOTCHAS.md, \"A round piece was stepped in with a spline\"). The ring's volume is its profile turned, 1783.823 mm3 by closed form; the others are recorded.",
+  "why": "A round ring, an oval and a pebble with a free outline, each with its top edge rounded, let into one plaque. Until 2026-12-25 the ring lost its whole volume when it was stepped in, the oval was refused as growing and the pebble as leaning, each by where it stood (docs/DEV_GOTCHAS.md, \"A round piece was stepped in with a spline\"). The ring's volume is its profile turned, 1783.823 mm3 by closed form; the others are recorded.",
   "brep": {
     "timeout_s": 120.0,
     "size": [

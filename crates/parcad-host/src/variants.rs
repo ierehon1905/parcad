@@ -7,6 +7,8 @@
 //! the finished ones: what tells each from the part as it opens, whether what
 //! must be the same in every one is, and, for an edit, what it moved in each
 //! from the saved part. A variant not judged is named as that, never passed.
+//!
+//! docs/ARCHITECTURE.md, "A part in several variants".
 
 use crate::script::Script;
 #[cfg(test)]

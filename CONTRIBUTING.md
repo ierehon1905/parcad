@@ -6,9 +6,10 @@ which is the most useful report this project gets:
 [docs/DSL_GAPS.md](docs/DSL_GAPS.md) was written from exactly that.
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), then
-[docs/GOTCHAS.md](docs/GOTCHAS.md). Most of what looks like a bug here has
-already been diagnosed once. [CLAUDE.md](CLAUDE.md) is the same material at
-length, addressed to a coding agent.
+[docs/DEV_GOTCHAS.md](docs/DEV_GOTCHAS.md). Most of what looks like a bug here has
+already been diagnosed once; the traps of modelling a part are in
+[docs/GOTCHAS.md](docs/GOTCHAS.md). [CLAUDE.md](CLAUDE.md) holds the same rules for a
+coding agent.
 
 ## Setting up
 
@@ -22,7 +23,8 @@ export TZ=UTC                                      # commits are recorded in UTC
 ```
 
 Development is on macOS. CI's `check` job runs `--fast` on Linux; the release
-workflow (dispatch it with `gh workflow run release.yml --ref <branch>`) builds the
+workflow, on every push to `main` or by hand on a branch
+(`gh workflow run release.yml --ref <branch>`, which publishes nothing), builds the
 worker, measures the corpus and bundles the app on macOS, Linux x86_64 and
 Windows x86_64. Mesh-derived numbers — bed contact on a curve, triangle counts —
 can move between compilers; a case gives those a `tolerance` of its own and says

@@ -164,7 +164,7 @@ export class OutlineRenderer {
     // Half-float, and an OutputPass last: three tone-maps and sRGB-encodes
     // only what is drawn straight to the canvas, so without them the canvas
     // showed linear values — every colour darker and greyer than asked for
-    // (docs/GOTCHAS.md, "The viewport showed linear colour").
+    // (docs/DEV_GOTCHAS.md, "The viewport showed linear colour").
     const beauty = new THREE.WebGLRenderTarget(w, h, { samples: 4, stencilBuffer: true, type: THREE.HalfFloatType });
     this.composer = new EffectComposer(renderer, beauty);
     this.composer.addPass(new RenderPass(scene, camera));

@@ -7,6 +7,14 @@
 #
 #     packaging/docker/smoke.sh https://cad.example.com "$TOKEN"
 #     packaging/docker/smoke.sh http://127.0.0.1:4242 "$TOKEN" --hold 110
+#     packaging/docker/smoke.sh http://127.0.0.1:4242 @/etc/parcad/check-token --build-only --version 0.0.79 --within 30
+#
+# A token written @FILE is read from FILE, which keeps it out of the process list.
+#
+# --build-only stops after the bracket: the health block, the handshake and one
+# real build. --version V also wants the health block to name V. --within N is
+# the most seconds one request may take. packaging/hetzner/parcad-upgrade runs
+# it so on the box, as parcad-smoke, to decide whether a version stays.
 #
 # --hold N adds one build whose script spins for N seconds before returning,
 # which is how a proxy's response timeout is measured: Cloudflare answers 524
@@ -15,14 +23,20 @@
 # and jq.
 set -euo pipefail
 
-usage() { echo "usage: smoke.sh <base url> <token> [--hold SECONDS]" >&2; exit 2; }
+usage() { echo "usage: smoke.sh <base url> <token | @file> [--hold SECONDS] [--build-only] [--version V] [--within SECONDS]" >&2; exit 2; }
 base=${1:-}; token=${2:-}
 [ -n "$base" ] && [ -n "$token" ] || usage
 shift 2
 hold=0
+build_only=0
+version=""
+within=600
 while [ $# -gt 0 ]; do
     case "$1" in
         --hold) hold=${2:?--hold needs a count of seconds}; shift 2 ;;
+        --build-only) build_only=1; shift ;;
+        --version) version=${2:?--version needs a version, without the v}; shift 2 ;;
+        --within) within=${2:?--within needs a count of seconds}; shift 2 ;;
         *) usage ;;
     esac
 done
@@ -32,6 +46,9 @@ for tool in curl jq; do command -v "$tool" >/dev/null || { echo "smoke.sh needs 
 PROTOCOL=2026-07-28
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+case "$token" in @*) token=$(cat "${token#@}") ;; esac
+# curl reads it from here for the same reason; mktemp's folder is its owner's alone.
+printf 'Authorization: Bearer %s\n' "$token" > "$work/auth"
 session=""
 reply=""
 status=""
@@ -52,7 +69,7 @@ fail() { say "  FAIL: $*"; failed=1; }
 mcp() {
     local method=$1 params=$2 notify=${3:-}
     local body headers=("-H" "Content-Type: application/json" "-H" "Accept: application/json, text/event-stream"
-                        "-H" "Authorization: Bearer $token" "-H" "MCP-Protocol-Version: $PROTOCOL" "-H" "Mcp-Method: $method")
+                        "-H" "@$work/auth" "-H" "MCP-Protocol-Version: $PROTOCOL" "-H" "Mcp-Method: $method")
     local name
     name=$(jq -r '.name // empty' <<<"$params")
     [ -n "$name" ] && headers+=("-H" "Mcp-Name: $name")
@@ -68,7 +85,7 @@ mcp() {
     fi
     local started
     started=$(now)
-    status=$(curl -sS -o "$work/body" -D "$work/head" -w '%{http_code}' --max-time 600 "${headers[@]}" --data-binary "$body" "$base/mcp")
+    status=$(curl -sS -o "$work/body" -D "$work/head" -w '%{http_code}' --max-time "$within" "${headers[@]}" --data-binary "$body" "$base/mcp")
     took=$(awk -v a="$started" -v b="$(now)" 'BEGIN { printf "%.2f", b - a }')
     local seen
     seen=$(awk 'tolower($1) == "mcp-session-id:" { print $2 }' "$work/head" | tr -d '\r')
@@ -87,9 +104,10 @@ result() { jq -c 'if .error then {error: .error.message} else (.result.structure
 say "== $base, $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 say "-- GET /api/health (no bearer)"
-status=$(curl -sS -o "$work/health" -w '%{http_code}' "$base/api/health")
+status=$(curl -sS -o "$work/health" -w '%{http_code}' --max-time "$within" "$base/api/health")
 say "  $status $(jq -c . "$work/health" 2>/dev/null || cat "$work/health")"
 [ "$status" = 200 ] || fail "health is not 200"
+[ -z "$version" ] || [ "$(jq -r .version "$work/health")" = "$version" ] || fail "health does not name $version"
 jq -e '.hosted == true and (.features | index("signed-links"))' "$work/health" >/dev/null || fail "health does not say hosted with signed-links"
 if jq -e 'has("photo") and has("viewer")' "$work/health" >/dev/null; then
   jq -e '.photo == true and .viewer == true' "$work/health" >/dev/null || fail "health does not report photo=true and viewer=true"
@@ -126,6 +144,10 @@ built=$(result <<<"$reply")
 say "  $status in ${took}s: $(jq -c '{error, backend, faces, volume_mm3, watertight, kernel_ms, print_check: .print_check.verdict}' <<<"$built")"
 [ "$status" = 200 ] || fail "evaluate_part is not 200"
 jq -e '.faces == 22 and ((.volume_mm3 - 55072.58) | fabs) < 30' <<<"$built" >/dev/null || fail "the bracket did not measure as recorded"
+
+if [ "$build_only" = 1 ]; then
+    if [ "$failed" = 0 ]; then say "== passed, build only"; exit 0; else say "== FAILED"; exit 1; fi
+fi
 
 say "-- POST /mcp tools/call photograph_part (small, one sample)"
 mcp tools/call "$(jq -cn --arg s "$bracket" '{name: "photograph_part", arguments: {script: $s, width: 320, height: 180, samples: 1}}')"

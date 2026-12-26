@@ -166,7 +166,7 @@ impl Tessellation {
     }
 
     /// [`Self::weld`] at a micron, or finer where a micron merges points of one surface that are only close:
-    /// docs/GOTCHAS.md, "A mesh refused on a sound solid".
+    /// docs/DEV_GOTCHAS.md, "A mesh refused on a sound solid".
     pub fn welded(&self) -> Tessellation {
         const WELD_MM: f64 = 1e-3;
         // The mesher's two copies of a corner on an edge are the same floats, or a last bit apart.

@@ -15,7 +15,7 @@ fn main() {
         "-sINITIAL_MEMORY=32MB",
         "-sALLOW_MEMORY_GROWTH=1",
         "-sMAXIMUM_MEMORY=4GB",
-        // QuickJS measures its own stack against this; see docs/GOTCHAS.md.
+        // QuickJS measures its own stack against this; see docs/DEV_GOTCHAS.md.
         "-sSTACK_SIZE=16MB",
         "-sEXPORTED_FUNCTIONS=_main,_host_alloc,_host_free,_host_start,_host_link,_host_viewer,_host_call,_host_retry,_host_poll,_host_forget,_host_answer,_host_events",
         "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32,FS",

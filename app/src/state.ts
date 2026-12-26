@@ -581,7 +581,7 @@ export const hoveredFaceSummary = computed(() =>
  *
  * Kept beside the viewport's own copy rather than read back out of it: the
  * viewport owns triangles, and this is the measurement of what those triangles
- * are. See the island rule in CLAUDE.md.
+ * are. See the island rule in app/CLAUDE.md.
  */
 export const lastFaces = signal<FaceSummary[] | undefined>(undefined);
 
@@ -600,7 +600,7 @@ export const targetPreview = signal<
 // There is no kernel to choose and no mesh depth to set: the window evaluates
 // with the exact kernel, whose mesh is a deflection bound and not a grid. A
 // kernel toggle and a detail slider both lived here once and are gone rather
-// than dimmed — see CLAUDE.md, "A control that cannot do anything is deleted".
+// than dimmed — see app/CLAUDE.md, "A control that cannot do anything is deleted".
 /** The part as it is used, its pieces on the printer's bed, or a photo of it. */
 export const view = signal<"model" | "print" | "photo">("model");
 export const printView = computed(() => view.value === "print");

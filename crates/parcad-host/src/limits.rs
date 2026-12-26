@@ -16,7 +16,7 @@
 //! sends the sentence as an `isError` result with the block under
 //! `_meta["parcad/limit"]`, not in `structuredContent`, which a client on the
 //! MCP TypeScript SDK 1.x checks against the tool's output schema even on an
-//! error (docs/GOTCHAS.md); `/api` answers 429, 413 or 507 with both.
+//! error (docs/DEV_GOTCHAS.md); `/api` answers 429, 413 or 507 with both.
 
 mod tools;
 pub use tools::{kind, BUILD_TOOLS, LIGHT_TOOLS};

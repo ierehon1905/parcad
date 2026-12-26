@@ -385,7 +385,7 @@ pub struct Expect {
     pub timeout_s: Option<f64>,
 
     /// What the case's mesh is for: `overview` meshes it as a reply, its
-    /// views and the chat viewer do (docs/GOTCHAS.md, "A part seen whole is
+    /// views and the chat viewer do (docs/DEV_GOTCHAS.md, "A part seen whole is
     /// meshed to its size"); absent, as a window draws it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_for: Option<parcad_occt::MeshFor>,

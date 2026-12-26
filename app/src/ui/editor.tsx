@@ -210,7 +210,7 @@ export function Editor() {
     // has it, WKWebView does not — and calling it here threw before the editor
     // had mounted, which took the whole render down and left the window with
     // no viewport at all. A timer is the fallback, and it has to be one:
-    // docs/GOTCHAS.md, "The webview is not the browser you tested in".
+    // docs/DEV_GOTCHAS.md, "The webview is not the browser you tested in".
     const warm = idle(() => languageService.prewarm());
 
     return () => {

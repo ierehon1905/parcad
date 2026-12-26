@@ -215,7 +215,7 @@ impl Tenant {
             std::env::var_os("PARCAD_PROJECTS_DIR").map_or_else(
                 // The platform's application-data folder rather than Documents:
                 // macOS guards Documents per app, so an editor the user never
-                // granted it could not open a part there. docs/GOTCHAS.md,
+                // granted it could not open a part there. docs/DEV_GOTCHAS.md,
                 // "Parts are not in Documents".
                 || dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("parcad"),
                 PathBuf::from,

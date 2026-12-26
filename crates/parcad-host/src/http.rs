@@ -1332,15 +1332,19 @@ mod tests {
         assert!(misnamed.body.contains("gizmo_depth"), "the argument was refused by name: {}", misnamed.body);
         let missing = call_tool(port, &acme, "evaluate_part", serde_json::json!({ "project": "gizmo-shelf" }));
         assert!(missing.body.contains("no project at"), "the part was looked for: {}", missing.body);
+        for (token, angle) in [(&acme, 1), (&acme, 2), (&bolt, 3)] {
+            call_tool(port, token, "evaluate_part", serde_json::json!({ "script": format!("const gizmo = box(1, 1, 1);\nreturn gizmo.rotate([{angle}, 0, 0]);") }));
+        }
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
         assert_eq!(day.calls["read_docs"], 3, "{day:?}");
-        assert_eq!(day.calls["evaluate_part"], 3, "{day:?}");
+        assert_eq!(day.calls["evaluate_part"], 6, "{day:?}");
         assert_eq!(day.limited["same_call"], 1, "{day:?}");
         assert_eq!(day.limited_by_tool["read_docs"]["same_call"], 1, "{day:?}");
-        assert_eq!(day.failed["script"], 1, "{day:?}");
+        assert_eq!(day.failed["script"], 4, "{day:?}");
         let causes = &day.failed_by_tool["evaluate_part"];
-        assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (1, 1, 1), "{day:?}");
+        assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (4, 1, 1), "{day:?}");
+        assert_eq!(serde_json::json!([day.mistakes, day.people_by_mistake]), serde_json::json!([{ "arguments": 1, "other": 1, "rotate": 3 }, { "arguments": 1, "other": 1, "rotate": 2 }]));
         assert_eq!(day.starts, 1, "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
         for name in ["acme", "bolt", "gizmo", "shelf", &acme, &bolt] {
