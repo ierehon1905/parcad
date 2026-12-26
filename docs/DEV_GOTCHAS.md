@@ -2386,6 +2386,20 @@ at 1 mm twice as large. B read back from the measured volumes, 0.4 to 1.5 mm:
 So the radii that had built were wrong too, by up to 2 mm³ in 2,300, and no check
 said so. Sweep the radius and look at B before believing one that builds.
 
+**Chamfers failed at every size, by two more ways into the same patch.** Two
+chamfers that meet at an angle are two planes at once with no ledge needed, so
+`0022` releases them as well. And the ledge was cut where the furthest strip ends,
+1.000316 mm out, beside a chamfer that ends at 1.000000: a boundary 0.00045 mm long
+lay between, and the patch missed it by a hundred times its length. `0023` cuts
+the ledge where the chamfer beside it ends. Two posts, a foot and a pocket at four
+sizes each: none of the 16 built before, all do.
+
+**How large a chamfer fits is known without the kernel**, so a refusal can be
+checked. The two ends of the flare's slanted edge must stay apart: its length has
+to exceed d·cot(α/2), α its angle with the cap's edge. Four posts build at 0.99 of
+that size and are refused at 1.01. Before, the refusal said "No distance built on
+these edges", after 20 s.
+
 **Where the minute went.** Nearly all of it was the self-intersection check
 running on the collapsed patch, whose faces lie over everything near them: 24.7 s
 of a 28.4 s refusal at 1.15 mm, and at 1.45 mm 5.4 s of the first check and 19.1 s
@@ -2396,8 +2410,10 @@ before the check where a vertex tolerance is wider than the radius; cutting the
 tries saves less.
 
 Held by `eval/cases/rounds-under-a-flared-cap.json`,
-`eval/cases/rounds-over-a-tapered-foot.json` and
-`eval/cases/refuse-rounds-under-a-short-flare.json`.
+`eval/cases/rounds-over-a-tapered-foot.json`,
+`eval/cases/chamfers-beside-a-sharp-ledge.json`,
+`eval/cases/refuse-rounds-under-a-short-flare.json` and
+`eval/cases/refuse-chamfers-past-their-room.json`.
 
 ### A point classification next to a B-spline edge costs milliseconds *(fixed 2026-09-27)*
 

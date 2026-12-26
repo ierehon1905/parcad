@@ -157,5 +157,11 @@ dropping it.
   Header inside the patch, with the measurements; not yet offered upstream.
 - `0022-carry-a-crease-round-a-corner-patch.patch` —
   `ChFi3d_Builder::PerformMoreThreeCorner` no longer holds its plate tangent to a
-  fillet that ends beside a sharp edge, where no surface could be. Header inside
-  the patch, with the measurements; not yet offered upstream.
+  fillet that ends beside a sharp edge, or to chamfers that meet at an angle,
+  where no surface could be. Header inside the patch, with the measurements; not
+  yet offered upstream.
+- `0023-cut-a-sharp-edge-where-its-chamfer-ends.patch` — the same function cuts a
+  sharp edge at the point where the chamfer beside it ends, when the two are
+  closer than a twentieth of the corner. It left a boundary 0.0004 mm long
+  between them, which the plate could not follow. Header inside the patch, with
+  the measurements; not yet offered upstream.

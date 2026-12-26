@@ -1,0 +1,91 @@
+{
+  "name": "chamfers-beside-a-sharp-ledge",
+  "script": "eval/scripts/chamfers-beside-a-sharp-ledge.js",
+  "why": "Chamfers that end where a sharp ledge arrives: under a wider cap, over a wider foot, and in a pocket of the cap's shape. The corner patch was held tangent to two chamfers at an angle, and the ledge was cut 0.0003 mm past the chamfer beside it, a boundary the patch could not follow (vendored patches 0022 and 0023). Before, none of these came back at any of four sizes: refused, or past 20 s in the self-intersection check. The volumes are held to a law and not to the kernel alone: the sharp solid less A·d² - B·d³, A in closed form as half the sum of length × sin(θ) over the chamfered edges, θ the angle between the faces (108.357 for the capped post, 102.052 for the leg, 80.857 for the pocket, which gains), and B one number per shape whatever the size: 5.97 and 5.98 for the post, 5.84 and 5.86 for the leg. 1.05 mm on the post is 0.99 of the room there is; refuse-chamfers-past-their-room is the other side of it. docs/DEV_GOTCHAS.md, \"A rounded corner beside a sharp ledge came out as anything\".",
+  "tolerance": {
+    "size_mm": 0.01,
+    "volume_pct": 0.005,
+    "triangles_pct": 5.0
+  },
+  "brep": {
+    "size": [
+      81.75,
+      48.044,
+      24.0
+    ],
+    "volume_mm3": 19710.619,
+    "area_mm2": 8865.222,
+    "bodies": 5,
+    "voids": 0,
+    "watertight": true,
+    "faces": 241,
+    "edges": 996,
+    "named_bodies": {
+      "cappedNearItsRoom": {
+        "size": [
+          17.5,
+          10.0,
+          20.0
+        ],
+        "volume_mm3": 2456.46,
+        "faces": 54,
+        "edges": 216,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "cappedSmall": {
+        "size": [
+          17.5,
+          10.0,
+          20.0
+        ],
+        "volume_mm3": 2552.045,
+        "faces": 54,
+        "edges": 216,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "legSmall": {
+        "size": [
+          19.78,
+          19.379,
+          20.0
+        ],
+        "volume_mm3": 2403.119,
+        "faces": 41,
+        "edges": 174,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "legWide": {
+        "size": [
+          19.39,
+          18.996,
+          20.0
+        ],
+        "volume_mm3": 2349.511,
+        "faces": 41,
+        "edges": 174,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "pocketFloorAndWalls": {
+        "size": [
+          26.0,
+          20.0,
+          24.0
+        ],
+        "volume_mm3": 9949.485,
+        "faces": 51,
+        "edges": 216,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    }
+  }
+}
