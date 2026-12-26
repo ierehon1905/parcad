@@ -34,8 +34,7 @@ def plain(text: str) -> str:
 
 def git_files() -> list[str]:
     listed = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
+        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True,
     )
     return [f for f in listed.stdout.splitlines() if not f.startswith(OPENCASCADE)]
 
