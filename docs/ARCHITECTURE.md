@@ -1555,6 +1555,13 @@ Claude opens only a tool its model may call as well, so it carries no
 `visibility`: a model asked for the list calls it and gets a count and the last
 few names, and the listing itself goes to the page in `_meta["parcad/parts"]`.
 
+ChatGPT and Codex list the tool with an icon of its own (`menu-icon.svg`), a dark
+line drawing marked `openai/iconStyle: monochrome` as OpenAI's own example does:
+without one the sidebar shows the app's logo, greyed and inverted, among line
+icons. Claude would take that icon before our mark and draws no SVG, so it is not
+listed there. The entry's name is the tool's title, one for everybody: ChatGPT
+has no way to translate it.
+
 The page is the viewer's (`viewer.html`): `main.ts` shows the list or the part,
 `viewer/parts-page.tsx` draws the list, and `viewer/parts-list.ts` decides what
 is on it and in what order, tested without a page. A listing is
