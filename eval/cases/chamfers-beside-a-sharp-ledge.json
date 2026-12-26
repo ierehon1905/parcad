@@ -8,6 +8,7 @@
     "triangles_pct": 5.0
   },
   "brep": {
+    "timeout_s": 40.0,
     "size": [
       81.75,
       48.044,
