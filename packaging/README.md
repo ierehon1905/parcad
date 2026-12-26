@@ -131,6 +131,10 @@ there `release.yml` runs by itself:
 | `channels` | `release` | `publish.yml`: Homebrew, winget, the MCP Registry, the image's `latest` |
 | `site` | `web` and `server` | deploys parcad.dev, unless that would undo a commit deployed there by hand since: it names the commit, and the rest of the release goes on |
 
+`hosted.yml` also runs the tests of the host, those that need the kernel included,
+and of the relay and the edge. Nothing else does before the server takes a version:
+the check before a push is `--fast`.
+
 No desktop build stands between a tag and the hosted server. A version the
 server refuses is published nowhere: fix it and release the next one.
 

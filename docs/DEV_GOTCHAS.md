@@ -372,6 +372,15 @@ A statement starting `declare(…)` in a `.ts` file is read as an ambient
 declaration and erased, with no warning. Do not start a statement with a
 TypeScript modifier's name.
 
+### Bun 1.5 and a socket the server closed
+
+Under Bun 1.5.0 the relay's test of a newer tab taking the link ran for about 11 s,
+against milliseconds under 1.3.13, on the same Linux runner and the same
+`wrangler dev` (2026-12-26). It waits for the older tab's socket to report the
+close the relay sent. Past the 5 s a test may take, Bun kills `wrangler` with it,
+and the two tests after it fail too. `hosted.yml` pins 1.3.13 for the relay and the
+edge; before moving to a newer Bun, run `(cd relay && bun test test)` under it.
+
 ### The MSI names a bundled file after its source, not its target *(fixed 2026-09-27)*
 
 Tauri 2.11's WiX template writes each resource as `<File Source="…"/>` with no
