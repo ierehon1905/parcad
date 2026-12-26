@@ -3,7 +3,7 @@
 //! as zstd JSON, and whether it fits inline in open_project's reply. Served
 //! through `mcp.rs`'s `open_project` and `view_part`.
 
-use crate::{in_pieces, mcp::located, mesh_walk, service};
+use crate::{in_pieces, mcp::located, mesh_walk, photo_scene, service};
 use parcad_core::graph::Doc;
 use parcad_evaluation::checks::{declared_motions, DeclaredMotion};
 use parcad_evaluation::{round_dir, round_mm, round_point};
@@ -136,14 +136,8 @@ fn at_a_glance(doc: &Doc, mut evaluated: service::Evaluated, budget: std::time::
     Ok(packed)
 }
 
-/// How `view_part` writes a photo's scene: `parcad_photo::wire`, which the page
-/// unpacks for the graphics card of whoever looks.
-pub(crate) const PHOTO_FORMAT: &str = "parcad-photo/2";
-const PHOTO_ZSTD_LEVEL: i32 = 6;
-
-/// The part `project` names on a photo's stage, for the viewer to trace. What a
-/// photo looks like is decided here, as for every other photo. Taken of the part
-/// at a glance where the whole one's scene is more pieces than a page is sent.
+/// The part `project` names on a photo's stage, for the chat's page to trace:
+/// `photo_scene.rs`, in as many pieces as the chat needs it in.
 pub(crate) fn viewer_photo(
     script: Option<&str>,
     project: Option<&str>,
@@ -155,53 +149,14 @@ pub(crate) fn viewer_photo(
     let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
     let built = source.build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let asked = dress.on(&doc)?;
-    let of = |evaluated: &service::Evaluated| {
-        let (photo, _) = crate::photo::set_up(evaluated, &asked)?;
-        photo_reply(&parcad_photo::world::World::of(&photo)?)
-    };
-    let whole = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
-    if whole.indices.len() / 3 <= VIEWER_MAX_TRIANGLES {
-        if let Ok(reply) = sent_in_pieces(of(&whole)?) {
-            return Ok(reply);
-        }
-    }
-    let light = service::evaluate_at_a_glance(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
-    sent_in_pieces(of(&light)?).map_err(|bytes| {
-        let mb = |bytes: usize| bytes as f64 / 1e6;
-        format!("the photo comes to {:.1} MB, over the {:.1} MB sent to a chat; hide some bodies and take it again", mb(bytes), mb(PHOTO_MAX_BYTES))
-    })
-}
-
-/// The longest scene a page is sent, over all its pieces.
-const PHOTO_MAX_BYTES: usize = in_pieces::PIECE_BYTES * in_pieces::MOST_PIECES;
-
-/// `reply` with the first piece of its scene, and in `rest` how to ask for the others; or how long the scene is, where that is too long.
-fn sent_in_pieces(mut reply: serde_json::Value) -> Result<serde_json::Value, usize> {
-    let serde_json::Value::String(scene) = reply["scene"].take() else { unreachable!("photo_reply writes the scene as text") };
-    if scene.len() > PHOTO_MAX_BYTES {
-        return Err(scene.len());
-    }
-    let (piece, rest) = in_pieces::first(scene);
-    reply["scene"] = piece.into();
+    let mut photo = photo_scene::of(&doc, dress, budget.kernel).map_err(|e| located(&built, &doc, e))?;
+    let (piece, rest) = in_pieces::first(photo.scene);
+    photo.scene = piece;
+    let mut reply = serde_json::json!(photo);
     if let Some(rest) = rest {
         reply["rest"] = serde_json::json!(rest);
     }
     Ok(reply)
-}
-
-fn photo_reply(world: &parcad_photo::world::World) -> Result<serde_json::Value, String> {
-    let (layout, bytes) = world.written();
-    let packed = zstd::encode_all(bytes.as_slice(), PHOTO_ZSTD_LEVEL).map_err(|e| format!("compressing the photo's scene: {e}"))?;
-    let base64 = |bytes: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
-    Ok(serde_json::json!({
-        "format": PHOTO_FORMAT,
-        "still": base64(&world.parts().0),
-        "sky_turns": world.sky.turns,
-        "layout": layout,
-        "scene": base64(&packed),
-        "offers": crate::photo::dresses(),
-    }))
 }
 
 /// An evaluation packed for the viewer: its mesh in `format`, and what else
@@ -596,62 +551,5 @@ mod tests {
             assert!(whole["finer"].is_null());
             assert_eq!(viewed(PackedFor::ThePage)["mesh"], whole["mesh"], "a glance changed the kept mesh");
         });
-    }
-
-    /// A bent sheet 12 mm across, printed lying: a flat to lay lines on, a slope, and between them an edge to soften.
-    fn bent_sheet() -> parcad_photo::Body {
-        let along = [([0.0, 5.0], [0.0, 1.0]), ([7.0, 5.0], [0.0, 1.0]), ([7.0, 5.0], [0.6, 0.8]), ([12.0, 1.25], [0.6, 0.8])];
-        let mut body = parcad_photo::Body {
-            name: "sheet".into(),
-            layers: Some(parcad_photo::Layers { up: [0.0, 0.0, 1.0], bed_mm: 0.0, height_mm: 0.2 }),
-            ..Default::default()
-        };
-        for y in [0.0f32, 5.0] {
-            for ([x, z], [nx, nz]) in along {
-                body.positions.extend([x, y, z]);
-                body.normals.extend([nx, 0.0, nz]);
-            }
-        }
-        body.indices = vec![0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6];
-        body
-    }
-
-    /// What `app/src/viewer/photo.test.ts` unpacks into the same buffers.
-    #[test]
-    fn agrees_with_the_shared_photo() {
-        use parcad_photo::world::World;
-        let (scene, view) = (parcad_photo::Scene::Studio, parcad_photo::View::default());
-        let photo = parcad_photo::Photo { scene, view, eye: None, width: 64, height: 32, samples: 1, bodies: vec![bent_sheet()] };
-        let mut world = World::of(&photo).unwrap();
-        // Enough of the two long buffers to hold the format to; what they say is the photo's own business.
-        world.sky.texels.truncate(6);
-        world.tables.drain(4..world.distances_from - 3);
-        world.distances_from = 7;
-        world.tables.truncate(40);
-        let mut packed = photo_reply(&world).unwrap();
-        packed["offers"] = serde_json::Value::Null;
-        let of = |t: &[[f32; 4]; 3]| t.iter().flatten().copied().collect::<Vec<f32>>();
-        let shared = serde_json::json!({
-            "packed": packed,
-            "triangles": world.triangles.iter().map(of).collect::<Vec<_>>(),
-            "normals": world.normals.iter().map(|n| n.to_vec()).collect::<Vec<_>>(),
-            "materials": world.materials.iter().flatten().flatten().collect::<Vec<_>>(),
-            "quads": world.quads.iter().flatten().flatten().collect::<Vec<_>>(),
-            "sky": world.sky.texels,
-            "tables": world.tables.iter().flatten().collect::<Vec<_>>(),
-        });
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval/viewer-photo.json");
-        if std::env::var_os("PARCAD_RECORD").is_some() {
-            std::fs::write(path, format!("{shared}\n")).unwrap();
-        }
-        let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        // Both through text, which may keep a number to its last digit but one.
-        let shared: serde_json::Value = serde_json::from_str(&shared.to_string()).unwrap();
-        for part in ["layout", "scene"] {
-            assert_eq!(
-                recorded["packed"][part], shared["packed"][part],
-                "the photo is written another way: change app/src/viewer/photo.ts and PHOTO_FORMAT with it, then record with PARCAD_RECORD=1"
-            );
-        }
     }
 }

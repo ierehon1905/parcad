@@ -1486,15 +1486,33 @@ two seconds, since that part's 158 swept pairs took longer than the minute the
 viewer has, and drawing it takes seven.
 
 **A photo's scene goes as corners, not triangles** (`parcad-photo/2`,
-`crates/parcad-photo/src/wire.rs`, read by `unpack` in `viewer/photo.ts`). The
+`crates/parcad-photo/src/wire.rs`, read by `unpack` in `photo-tracer.ts`). The
 buffers the shader binds say each corner some six times and each box of the tree
 twice, so they are written as one list of corners, pointers back to it, and how
 many triangles each node holds; the page works the rest out. The same part went
 from 21.6 MB to 3.2, the planter from 9.4 to 1.8. `eval/viewer-photo.json` holds
-the two sides to each other. A scene over 3 MiB goes in pieces
-(`in_pieces.rs`, `whole` in `viewer/photo.ts`), since Claude's app holds back a
-reply over 4: the 1.3 million triangles above are 13.7 MB in five. Past five
-pieces the photo is taken of the part at a glance.
+the two sides to each other. A scene over 3 MiB goes to a chat in pieces
+(`in_pieces.rs`, `viewer/pieces.ts`), since Claude's app holds back a
+reply over 4. A part over 400 000 triangles is photographed at a glance
+(`photo_scene.rs`): the 1.3 million above would be 13.7 MB in five pieces.
+
+**A chat may drop a panel's page at any moment.** Claude's app throws the page
+away when the person looks at another chat and loads a new one when they are
+back; an answer on its way is lost with it, and a page loaded out of sight can be
+told it is hidden and never that it is back. So a piece that does not come in
+30 s is asked for again and the others are kept; the page looks again each second
+whether it is seen (`viewer/sight.ts`); and it remembers in `sessionStorage` that
+the part was in Photo (`viewer/left-as.ts`), where the chat gives its pages
+storage.
+
+**ParCAD web traces the same photo with the same code.** `photo-tracer.ts` runs
+the shader for the chat's page and for the window (`photo-here.ts`), and
+`photo_scene.rs` sets the scene for both: by `view_part` in a chat, by
+`POST /api/photo/scene` for a window, which the host in a tab answers too. A
+host whose own renderer follows the camera is asked first (`offered().live`), so
+the desktop is as it was. A hosted server only sets the scene, counted as a build, and keeps the last
+three; the tracing is the visitor's. Without WebGPU a
+signed-in window keeps the still photo in Export.
 
 **Draco still goes to pages from before 0.0.74.** ChatGPT serves the page its
 directory last reviewed, and any client may keep a page for a day. `view_part`

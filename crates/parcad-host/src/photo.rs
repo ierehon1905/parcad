@@ -91,8 +91,8 @@ impl Request {
     }
 }
 
-/// How the chat viewer's photo is dressed. The page adds the camera and does the tracing.
-#[derive(Deserialize, Default)]
+/// How a photo a page traces is dressed (`photo_scene.rs`).
+#[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Dress {
     scene: Option<String>,
@@ -208,6 +208,8 @@ pub fn offered() -> serde_json::Value {
         "live": cfg!(feature = "gpu-photo") && available && !hosted(),
         "processors": Processor::here().collect::<Vec<_>>(),
         "trace_on": processor(),
+        // The page may trace one itself, on the card of whoever looks: `photo_scene.rs`, by `photo/scene`.
+        "in_page": true,
         "scenes": if available { vec!["studio", "window", "clay", "dark", "outdoor"] } else { vec![] },
         "materials": if available { Material::ALL.iter().map(|m| material_name(*m)).collect::<Vec<_>>() } else { vec![] },
         "printed_in_lines": Material::ALL.iter().filter(|m| m.printed_in_lines()).map(|m| material_name(*m)).collect::<Vec<_>>(),

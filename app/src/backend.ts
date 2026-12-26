@@ -23,6 +23,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
+import type { Dress, PackedPhoto } from "./photo-tracer";
 import type { Said } from "./assistant-log";
 import type { FontTable } from "./dsl";
 import { asArrays, evaluatedFrom, evaluatedIn, unpackEach } from "./meshed";
@@ -838,6 +839,8 @@ export interface PhotoOffer {
   available: boolean;
   /** The photo follows the window's camera; only a host on the person's own machine. */
   live: boolean;
+  /** The host sends the scene, and this page traces it: absent from one before it could. */
+  in_page?: boolean;
   scenes: string[];
   materials: string[];
   /** The materials that show the lines a printer leaves. */
@@ -849,14 +852,16 @@ export interface PhotoOffer {
 export type Processor = "gpu" | "cpu";
 
 export async function photosOffered(): Promise<PhotoOffer | undefined> {
-  if (inTab) return undefined;
   try {
     const offer = inTauri ? await invoke<PhotoOffer>("photo_offered") : await get<PhotoOffer>("photo");
-    return offer.available === true ? offer : undefined;
+    return offer.available === true || (offer.in_page && !inTauri) ? offer : undefined;
   } catch {
     return undefined;
   }
 }
+
+/** The part on its stage, for this page to trace: `photo_scene.rs`. */
+export const photoScene = (graph: unknown, dress: Dress): Promise<PackedPhoto> => post<PackedPhoto>("photo/scene", { graph, ...dress });
 
 export const tracePhotosOn = (on: Processor): Promise<PhotoOffer> =>
   inTauri ? invoke<PhotoOffer>("trace_photos_on", { on }) : put<PhotoOffer>("photo/trace-on", { trace_on: on });

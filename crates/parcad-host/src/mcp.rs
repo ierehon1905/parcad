@@ -405,7 +405,7 @@ pub struct ViewRequest {
     #[serde(default)]
     #[schemars(skip)]
     pub marks: Option<crate::marked_view::Asked>,
-    // How the viewer's own photo is dressed (`viewer_pack::PHOTO_FORMAT`).
+    // How the viewer's own photo is dressed (`photo_scene`).
     #[serde(default)]
     #[schemars(skip)]
     pub photo: crate::photo::Dress,
@@ -1483,7 +1483,7 @@ impl Parcad {
             let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
             return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::image(data, "image/png")]));
         }
-        let photo = request.format.as_deref() == Some(PHOTO_FORMAT);
+        let photo = request.format.as_deref() == Some(crate::photo_scene::FORMAT);
         let format = MeshFormat::asked(request.format.as_deref());
         let viewed = blocking(move || {
             if let Some(asked) = &request.piece {

@@ -23,6 +23,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { accountDoor, editor as findEditor, mcpThroughRelay, onTheWeb, partsAreFiles, photosOffered, type Editor, type McpStatus } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
+import { tracedHere } from "../photo-here";
 import { count } from "../usage";
 import { Account } from "./account";
 import { AgentLink } from "./agent-link";
@@ -193,13 +194,12 @@ const PHOTO = {
 
 function Export() {
   const open = useSignal(false);
-  const photos = useSignal(false);
+  const stills = useSignal(false);
   const host = useRef<HTMLDivElement>(null);
 
   useDismiss(host, () => (open.value = false));
   useEffect(() => {
-    // A host with the live photo has it on the view, with the camera it is taken from.
-    void photosOffered().then((offer) => (photos.value = offer !== undefined && !offer.live));
+    void photosOffered().then((offer) => (stills.value = offer?.available === true && !offer.live));
   }, []);
 
   return (
@@ -238,7 +238,8 @@ function Export() {
               }}
             />
           ))}
-          {photos.value && (
+          {/* A photo on the view is kept from there, with the camera it is taken from. */}
+          {stills.value && !tracedHere.value && (
             <ExportEntry
               icon="photo"
               label={PHOTO.label}

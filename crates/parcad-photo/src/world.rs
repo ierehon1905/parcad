@@ -1,6 +1,6 @@
 //! A [`Photo`] as the buffers `trace.wgsl` reads: the part on its stage, before any camera or graphics card.
 //! The desktop's renderer uploads them and the chat viewer's page does the same through WebGPU
-//! (`app/src/viewer/photo.ts`), so what a photo looks like is worked out here for both.
+//! (`app/src/photo-tracer.ts`), so what a photo looks like is worked out here for both.
 
 use crate::bvh::{self, Node};
 use crate::scene::{self, Bounds, Light};

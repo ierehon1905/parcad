@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import shared from "../../../eval/viewer-photo.json";
-import { type PackedPhoto, unpack, whole } from "./photo";
+import shared from "../../eval/viewer-photo.json";
+import { type PackedPhoto, unpack } from "./photo-tracer";
 
 const { buffers } = unpack(shared.packed as unknown as PackedPhoto);
 const floats = buffers.map((bytes) => new Float32Array(bytes.slice().buffer));
@@ -55,19 +55,4 @@ test("the lights and materials come through whole, the sky and the distances to 
     expect(is.length).toBe(was.length);
     for (const [i, value] of was.entries()) expect(Math.abs(is[i]! - value)).toBeLessThanOrEqual(Math.abs(value) / 4096);
   }
-});
-
-test("a photo sent in pieces is the photo sent in one", async () => {
-  const sent = shared.packed as unknown as PackedPhoto;
-  const [third, scene] = [Math.ceil(sent.scene.length / 3), sent.scene];
-  const asked: number[] = [];
-  const first = { ...sent, scene: scene.slice(0, third), rest: { of: "abc", pieces: 3 } };
-  const joined = await whole(first, async (of, at) => {
-    expect(of).toBe("abc");
-    asked.push(at);
-    return scene.slice(at * third, (at + 1) * third);
-  });
-  expect(asked).toEqual([1, 2]);
-  expect(joined.scene).toBe(scene);
-  expect(await whole(sent, () => Promise.reject(new Error("nothing more to ask for")))).toBe(sent);
 });

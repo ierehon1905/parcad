@@ -1,4 +1,4 @@
-//! A [`World`] written small for a page to trace, uncompressed: `unpack` in `app/src/viewer/photo.ts` reads it.
+//! A [`World`] written small for a page to trace, uncompressed: `unpack` in `app/src/photo-tracer.ts` reads it.
 //!
 //! A triangle on its own costs 116 bytes and says again what its neighbours say, so each corner is written
 //! once and pointed back to, and the tree is written as how many triangles each node holds: its boxes are the
@@ -17,7 +17,7 @@ const NORMAL_STEPS: f32 = 2047.0;
 const KEPT_BITS: u32 = 11;
 
 /// What a page needs to read [`World::written`], beside its bytes.
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct Layout {
     pub nodes: usize,
     pub triangles: usize,

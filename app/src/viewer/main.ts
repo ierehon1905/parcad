@@ -25,7 +25,9 @@ import { heard, markOn, mountMarks } from "./marks";
 import { readLines, readMesh } from "./mesh";
 import { coverBottom, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
 import type { DressOffer } from "../ui/photo-dress";
-import { card, follow, PHOTO_FORMAT, whole, type Dress, type Following, type PackedPhoto, type Photographer } from "./photo";
+import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhoto, type Photographer } from "../photo-tracer";
+import { Refused, whole } from "./pieces";
+import { ofThisPage } from "./sight";
 import { count, reportWith } from "./tally";
 
 /** The mesh this page reads, by `viewer_pack.rs`'s name for it. */
@@ -273,7 +275,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   );
   viewport.setTravel(travelPoses(motions));
   if (!again) viewport.look(VIEWS.threeQuarter, false);
-  showPart(shownBodies, motions, snapshot.print_layout, bounds, again);
+  showPart(openedName(), shownBodies, motions, snapshot.print_layout, bounds, again);
   const same = drawnAs;
   drawnAs = reply.version ?? reply.script_sha256;
   // The finer mesh has the same faces under the same numbers: what was marked on the light one stands.
@@ -319,67 +321,43 @@ let watching = 0;
 /** Whether this chat has ever passed a wait on and brought its answer back. */
 let waitAnswered = false;
 
-/**
- * Whether the page is where a person can see it: a side pane slid shut or a
- * chat tab in the background leaves the page alive but out of sight, and a
- * view out of sight must not be the one a change is left to.
- */
-const sight = new EventTarget();
-let onScreen = true;
-let inView = true;
-function lookAgain() {
-  // The frame's own width too: a page loaded with none is told of no crossing once it is given some.
-  const now = onScreen && innerWidth > 0 && document.visibilityState === "visible";
-  if (now === inView) return;
-  inView = now;
-  sight.dispatchEvent(new Event("change"));
-}
-const crossing = new IntersectionObserver((entries) => {
-  onScreen = entries.at(-1)?.isIntersecting ?? false;
-  lookAgain();
-});
-/** A page hidden as it loads can be told it is off the screen and never that it is back, so each change asks anew. */
-function askAnew() {
-  crossing.unobserve(document.body);
-  crossing.observe(document.body);
-  lookAgain();
-}
-crossing.observe(document.body);
-addEventListener("resize", askAnew);
-document.addEventListener("visibilitychange", askAnew);
-
-/** Settles once the page is in sight, at once if it is. */
-function inSight(): Promise<void> {
-  if (inView) return Promise.resolve();
-  return new Promise((resolve) => {
-    const back = () => {
-      if (!inView) return;
-      sight.removeEventListener("change", back);
-      resolve();
-    };
-    sight.addEventListener("change", back);
-  });
-}
+const sight = ofThisPage();
 
 /** The scenes this page has, newest last: one photographed again after a look at the model is not fetched again. */
 const photos = new Map<string, Promise<PackedPhoto>>();
 const PHOTOS_KEPT = 3;
 
-function photoOf(source: Source, dress: Dress): Promise<PackedPhoto> {
+/** A piece is made already and only has to be brought: one not here by then was lost. */
+const PIECE_WAIT_MS = 30_000;
+
+function photoOf(source: Source, dress: Dress, says: (share: number) => void): Promise<PackedPhoto> {
   const key = `${drawnAs}|${JSON.stringify(dress)}`;
   const kept = photos.get(key);
   if (kept) return kept;
-  const send = async (what: Record<string, unknown>) => {
-    const result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: PHOTO_FORMAT, ...what } }, { timeout: BUILD_WAIT_MS });
+  const send = async (what: Record<string, unknown>, timeout: number) => {
+    const result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: PHOTO_FORMAT, ...what } }, { timeout });
     const text = result.content.find((block) => block.type === "text");
-    if (result.isError) throw new Error(text && "text" in text ? text.text : "the server gave no reason.");
-    return result.structuredContent;
+    if (!result.isError) return result.structuredContent;
+    const said = text && "text" in text ? text.text : "the server gave no reason.";
+    throw result._meta?.["parcad/refusal"] || result._meta?.["parcad/limit"] ? new Refused(said) : new Error(said);
   };
-  const asked = aheadOfTheWait(async () => {
-    const photo = (await send({ photo: dress })) as PackedPhoto | undefined;
-    if (photo?.format !== PHOTO_FORMAT) throw new Error("This ParCAD takes no photo in a chat; update it.");
-    return whole(photo, async (of, at) => ((await send({ piece: { of, at } })) as { piece: string }).piece);
-  });
+  const asked = aheadOfTheWait(() =>
+    whole({
+      async first() {
+        const photo = (await send({ photo: dress }, BUILD_WAIT_MS)) as PackedPhoto | undefined;
+        if (photo?.format !== PHOTO_FORMAT) throw new Refused("this ParCAD takes no photo in a chat; update it.");
+        return photo;
+      },
+      async piece(of, at) {
+        const sent = (await send({ piece: { of, at } }, PIECE_WAIT_MS)) as { piece?: string } | undefined;
+        if (sent?.piece === undefined) throw new Error("the chat brought an empty answer.");
+        return sent.piece;
+      },
+      inSight: () => sight.inSight(),
+      pause,
+      says,
+    }),
+  );
   photos.set(key, asked);
   asked.catch(() => photos.delete(key));
   if (photos.size > PHOTOS_KEPT) photos.delete(photos.keys().next().value!);
@@ -396,21 +374,26 @@ function photograph(canvas: HTMLCanvasElement, says: (what: string | undefined) 
       const gpu = await card();
       if (!gpu) throw new Error("this page has no graphics card to draw on.");
       if (!drawnFrom) throw new Error("there is no part yet.");
-      const photo = await photoOf(drawnFrom, dress);
+      const photo = await photoOf(drawnFrom, dress, (share) => {
+        if (mine === asked && share < 1) says(`Loading the photo… ${Math.round(100 * share)}%`);
+      });
       if (mine !== asked) return;
       offers(photo.offers);
       // The photo before stays on screen until this one's first picture.
       if (following) following.wear(photo);
       else {
-        following = follow(gpu, photo, viewport, canvas, inSight, (why) => {
-          following = undefined;
-          says(`No photo: ${why}`);
+        following = follow(gpu, photo, viewport, canvas, {
+          inSight: () => sight.inSight(),
+          failed(why) {
+            following = undefined;
+            says(`No photo: ${why}`);
+          },
         });
       }
       says(undefined);
       (window as unknown as Record<string, unknown>).__photo = following;
     } catch (err) {
-      if (mine === asked) says(`No photo: ${err instanceof Error ? err.message : String(err)}`);
+      if (mine === asked) says(`No photo: ${err instanceof Error ? err.message : String(err)} Choose Photo again to go on.`);
     }
   }
   return {
@@ -452,13 +435,13 @@ async function watch(project: string, version: string) {
     return pause(Math.min(WAIT_RETRY_MS * 2 ** (failed - 1), WAIT_RETRY_MOST_MS));
   };
   while (run === watching && (waitAnswered || failed < WAIT_GIVE_UP) && app.getHostCapabilities()?.serverTools) {
-    await inSight();
+    await sight.inSight();
     await ahead;
     if (run !== watching) return;
     const leave = new AbortController();
     letGo = () => leave.abort();
     const gone = () => {
-      if (!inView) leave.abort();
+      if (!sight.seen) leave.abort();
     };
     sight.addEventListener("change", gone);
     const asked = Date.now();

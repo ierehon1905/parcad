@@ -44,6 +44,7 @@ pub mod people;
 #[cfg(feature = "gpu-photo")]
 pub mod live_photo;
 pub mod photo;
+mod photo_scene;
 mod png_text;
 pub mod projects;
 pub mod reply_budget;

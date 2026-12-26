@@ -4,7 +4,11 @@
 
 use crate::Body;
 use glam::Vec3;
-use std::collections::HashMap;
+use std::collections::hash_map::{DefaultHasher, HashMap};
+use std::hash::BuildHasherDefault;
+
+/// Gone through in the same order every time: a photo asked for again is the same to the byte, so a page keeps the pieces it has.
+pub(crate) type Ordered<K, V> = HashMap<K, V, BuildHasherDefault<DefaultHasher>>;
 
 /// How far from the edge the rounding starts: about the half of an extruded line that has nothing beside it.
 pub const ROUND_MM: f32 = 0.3;
@@ -180,7 +184,7 @@ fn strips(triangles: &[[Corner; 3]]) -> Strips {
     };
     let names: Vec<[u32; 3]> = triangles.iter().map(|t| t.map(|c| weld(c.at))).collect();
     let facing: Vec<Vec3> = triangles.iter().map(|[a, b, c]| (b.at - a.at).cross(c.at - a.at).normalize_or_zero()).collect();
-    let mut edges: HashMap<(u32, u32), Vec<(usize, usize)>> = HashMap::new();
+    let mut edges: Ordered<(u32, u32), Vec<(usize, usize)>> = Ordered::default();
     for (t, names) in names.iter().enumerate() {
         for k in 0..3 {
             let (a, b) = (names[k], names[(k + 1) % 3]);
@@ -270,6 +274,12 @@ mod tests {
                 assert!(n.dot(way) > 0.99, "{p} {n}");
             }
         }
+    }
+
+    #[test]
+    fn the_same_body_is_cut_the_same_way_every_time() {
+        let cut = || (0..8).map(|i| rounded(&cube(4.0 + i as f32)).0).map(|b| (b.positions, b.normals, b.indices)).collect::<Vec<_>>();
+        assert!(cut() == cut());
     }
 
     #[test]

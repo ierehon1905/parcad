@@ -127,6 +127,7 @@ drawing every change, `evaluate_part` on a small part answers in 20–40 ms and
 **A visitor can** open any of the seed parts, edit them with the real editor
 and op palette, see every change built by the exact kernel with the report,
 section view, edge and face inspection, and the gold treatment-target preview;
+look at it as a photo, traced on their own graphics card where the browser has WebGPU;
 read refusals that name the fix; save parts, make new ones and folders, rename
 and delete them, with snapshots, in that browser's storage; export STEP, 3MF and
 STL as downloads; and give an AI client a link, after which it has the app's

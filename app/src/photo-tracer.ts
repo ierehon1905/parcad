@@ -11,10 +11,10 @@
 
 import { decompress } from "fzstd";
 
-import traceSource from "../../../crates/parcad-photo/src/trace.wgsl?raw";
-import type { DressOffer } from "../ui/photo-dress";
-import type { Viewport } from "../viewport";
-import type { Eye } from "../viewport-helpers";
+import traceSource from "../../crates/parcad-photo/src/trace.wgsl?raw";
+import type { DressOffer } from "./ui/photo-dress";
+import type { Viewport } from "./viewport";
+import type { Eye } from "./viewport-helpers";
 import cleanSource from "./photo-clean.wgsl?raw";
 import shownSource from "./photo-shown.wgsl?raw";
 
@@ -37,7 +37,7 @@ export interface PackedPhoto {
   sky_turns: boolean;
   layout: Layout;
   scene: string;
-  /** Where `scene` is only the first piece of it: what the others are asked for by (crates/parcad-host/src/in_pieces.rs). */
+  /** Where `scene` is only the first piece of it: what the others are asked for by (crates/parcad-host/src/in_pieces.rs, viewer/pieces.ts). */
   rest?: { of: string; pieces: number };
   offers: DressOffer;
 }
@@ -55,15 +55,6 @@ export interface Photographer {
   /** Photographs the part so; the last asked for is the one that stays. */
   take(dress: Dress): void;
   stop(): void;
-}
-
-/** `photo` with its whole scene, the pieces after the first fetched one after another: a chat relays a page's calls so. */
-export async function whole(photo: PackedPhoto, piece: (of: string, at: number) => Promise<string>): Promise<PackedPhoto> {
-  if (!photo.rest) return photo;
-  const { of, pieces } = photo.rest;
-  const scene = [photo.scene];
-  for (let at = 1; at < pieces; at++) scene.push(await piece(of, at));
-  return { ...photo, scene: scene.join(""), rest: undefined };
 }
 
 /** `Params` in trace.wgsl, by where each field starts, in floats. */
@@ -389,11 +380,7 @@ class Tracer {
         canvas.height = this.height;
       }
       this.card.queue.writeBuffer(this.size, 0, new Uint32Array([this.width, this.height, 0, 0]));
-      const showing = work.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }] });
-      showing.setPipeline(this.show);
-      showing.setBindGroup(0, film.show);
-      showing.draw(3);
-      showing.end();
+      this.present(work);
     }
     this.card.queue.submit([work.finish()]);
     await this.card.queue.onSubmittedWorkDone();
@@ -402,6 +389,21 @@ class Tracer {
     if (shown) this.msShown = Math.max(0, took - this.msEach * samples);
     else this.msEach = took / samples;
     if (!this.msEach) this.msEach = took / samples;
+  }
+
+  private present(work: GPUCommandEncoder) {
+    const showing = work.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }] });
+    showing.setPipeline(this.show);
+    showing.setBindGroup(0, this.film!.show);
+    showing.draw(3);
+    showing.end();
+  }
+
+  /** What is on screen, drawn once more for the canvas to read: a frame already shown is gone from it. */
+  shownAgain() {
+    const work = this.card.createCommandEncoder();
+    this.present(work);
+    this.card.queue.submit([work.finish()]);
   }
 
   end() {
@@ -415,18 +417,30 @@ export interface Following {
   /** Goes on with another scene, from where the camera is. */
   wear(packed: PackedPhoto): void;
   stop(): void;
+  /** The picture on screen, to keep. */
+  png(): Promise<Blob | null>;
   /** What there is so far, for a look from the console. */
   now(): { samples: number; width: number; height: number; ms: number; msSample: number; msShown: number };
 }
 
-/** Draws the photo into `canvas` as the camera goes round, until stopped. `failed` hears why it could not go on. */
-export function follow(gpu: GPUDevice, packed: PackedPhoto, viewport: Viewport, canvas: HTMLCanvasElement, inSight: () => Promise<void>, failed: (why: string) => void): Following {
+/** What a photo asks of the page it is on. */
+export interface PhotoPage {
+  /** Settles when somebody can see the page: nothing is traced for nobody. */
+  inSight(): Promise<void>;
+  /** Why it could not go on. */
+  failed(why: string): void;
+  /** Whether a longer wait would change nothing. */
+  settled?(yes: boolean): void;
+}
+
+/** Draws the photo into `canvas` as the camera goes round, until stopped. */
+export function follow(gpu: GPUDevice, packed: PackedPhoto, viewport: Viewport, canvas: HTMLCanvasElement, page: PhotoPage): Following {
   let over = false;
   /** The first reason is the one that says something: what follows it only says that something came before. */
   const giveUp = (why: string) => {
     if (over) return;
     letGo();
-    failed(why);
+    page.failed(why);
   };
   let movedAt = -Infinity;
   let wake: (() => void) | undefined;
@@ -447,13 +461,14 @@ export function follow(gpu: GPUDevice, packed: PackedPhoto, viewport: Viewport, 
     // Before the first frame says how fast this card is, a turning part starts small.
     let scale = 0.5;
     while (!over) {
-      await inSight();
+      await page.inSight();
       if (over) return;
       const eye = viewport.eye();
       const moving = performance.now() - movedAt < RESTED_MS;
       const full = fullSize(canvas, tracer.mostPixels);
       const changed = !last || !same(last.eye, eye) || last.moving !== moving || last.width !== full.width || last.height !== full.height;
       if (changed) {
+        page.settled?.(false);
         if (tracer.msEach > 0) scale = Math.min(1, Math.max(LEAST_SCALE, Math.sqrt(SUBMIT_MS / ((tracer.msEach * TURNING_SAMPLES + tracer.msShown) * full.width * full.height))));
         const part = moving ? scale : 1;
         tracer.look(eye, Math.max(1, Math.round(full.width * part)), Math.max(1, Math.round(full.height * part)));
@@ -461,6 +476,7 @@ export function follow(gpu: GPUDevice, packed: PackedPhoto, viewport: Viewport, 
         restedFrom = performance.now();
       }
       if (tracer.samples >= MOST_SAMPLES) {
+        if (!settledMs) page.settled?.(true);
         settledMs ||= performance.now() - restedFrom;
         await new Promise<void>((done) => (wake = done));
         continue;
@@ -511,6 +527,10 @@ export function follow(gpu: GPUDevice, packed: PackedPhoto, viewport: Viewport, 
       stir();
     },
     stop: letGo,
+    png() {
+      tracer.shownAgain();
+      return new Promise((done) => canvas.toBlob(done, "image/png"));
+    },
     now: () => ({ samples: tracer.samples, width: tracer.width, height: tracer.height, ms: settledMs || performance.now() - restedFrom, msSample: tracer.msEach * tracer.width * tracer.height, msShown: tracer.msShown * tracer.width * tracer.height }),
   };
 }

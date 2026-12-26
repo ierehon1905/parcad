@@ -8,7 +8,7 @@
  * (`motion.ts`); nothing here draws an approximation of the part.
  */
 
-import { computed, effect, signal, useSignal } from "@preact/signals";
+import { batch, computed, effect, signal, useSignal } from "@preact/signals";
 import { render } from "preact";
 import { useRef } from "preact/hooks";
 
@@ -28,7 +28,8 @@ import { useDismiss } from "../ui/use-dismiss";
 import { ViewToolsPanel, cutAcross, type SectionSignals } from "../ui/view-tools-panel";
 import { standAsDrawn, standOnBed, type PrintLayout } from "../print-view";
 import type { Bounds, Viewport } from "../viewport";
-import { card, type Dress, type Photographer } from "./photo";
+import { card, type Photographer } from "../photo-tracer";
+import { leftAs, noLonger, photographing } from "./left-as";
 import { clearMarks, drawing, heard, markable, markCount, pencil, takePencil } from "./marks";
 import { count } from "./tally";
 
@@ -113,17 +114,14 @@ export function mountControls(
     );
     const undress = effect(() => {
       void partDrawn.value;
-      const asked: Dress = {
-        scene: dress.scene.value,
-        material: dress.material.value || undefined,
-        layer_lines: dress.layerLines.value,
-        without: [...hidden.value],
-      };
-      photographer.take(asked);
+      const look = { scene: dress.scene.value, material: dress.material.value || undefined, layer_lines: dress.layerLines.value };
+      photographing(shownAs, look);
+      photographer.take({ ...look, without: [...hidden.value] });
     });
     return () => {
       undress();
       photographer.stop();
+      noLonger();
       photoSays.value = undefined;
       viewport.setPicking(true);
     };
@@ -155,8 +153,13 @@ export function mountControls(
   render(<Marks />, marksLine);
 }
 
+/** The name of the part on screen. */
+let shownAs = "";
+
 /** A part to show: every body shown, every mechanism at its drawn pose; `again`, the same part after a save, keeps how it was being looked at. */
-export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout: PrintLayout | undefined, bounds: Bounds, again = false) {
+export function showPart(name: string, partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout: PrintLayout | undefined, bounds: Bounds, again = false) {
+  const left = again ? undefined : leftAs(name);
+  shownAs = name;
   partBounds.value = bounds;
   layout.value = printLayout;
   bodies.value = partBodies;
@@ -172,6 +175,19 @@ export function showPart(partBodies: ShownBody[], partMechanisms: Mechanism[], p
   }
   partShown.value = true;
   partDrawn.value += 1;
+  if (left) void backToPhoto(left);
+}
+
+/** A part left in Photo is a photo again, unless the person has gone on to something else since. */
+async function backToPhoto(left: NonNullable<ReturnType<typeof leftAs>>) {
+  const part = shownAs;
+  if (!(await card()) || shownAs !== part || view.peek() !== "model") return;
+  batch(() => {
+    dress.scene.value = left.scene;
+    dress.material.value = left.material ?? "";
+    dress.layerLines.value = left.layer_lines;
+    view.value = "photo";
+  });
 }
 
 /** The part left for the list: what was over it goes with it, and the way back is all that is on the view until the next. */
@@ -284,6 +300,8 @@ function BackToList() {
 }
 
 function show(name: View, viewport: Viewport) {
+  // Pressed again where there is none, Photo is taken again.
+  if (name === "photo" && name === view.value && photoSays.value) partDrawn.value += 1;
   if (name === view.value) return;
   const stood = printing.value;
   movements.stop();

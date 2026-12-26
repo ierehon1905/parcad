@@ -9,6 +9,7 @@
 import { useEffect } from "preact/hooks";
 
 import { photosOffered } from "../backend";
+import { lookForCard, tracedHere } from "../photo-here";
 import * as photo from "../photo-view";
 import * as S from "../state";
 import { Glass } from "./components/Glass";
@@ -17,11 +18,14 @@ import { tip } from "./tooltip";
 
 export function PrintSwitch() {
   useEffect(() => {
-    void photosOffered().then((offer) => (photo.offer.value = offer));
+    void photosOffered().then((offer) => {
+      photo.offer.value = offer;
+      lookForCard();
+    });
   }, []);
 
   const printed = S.snapshot.value?.print_layout !== undefined;
-  const photographed = S.snapshot.value !== undefined && photo.offer.value?.live;
+  const photographed = S.snapshot.value !== undefined && (photo.offer.value?.live || tracedHere.value);
   if (!printed && !photographed) return null;
   const show = (view: typeof S.view.value) => {
     if (view === S.view.peek()) return;
