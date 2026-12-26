@@ -1,8 +1,6 @@
 /**
  * The open part as a tree: its bodies, and under each the features its script
- * tagged. The sidebar's first tab, because a person spends nearly all their
- * time inside one part and the list of every other one is for the moment of
- * leaving it.
+ * tagged. The sidebar's second tab, one step in from the list of every part.
  *
  * Read from what the last build produced: the bodies the kernel measured, in
  * the groups the script returned them in, and the tags the graph carries.

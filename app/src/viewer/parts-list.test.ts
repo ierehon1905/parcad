@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { FIRST_REQUESTS as ON_SIGN_IN } from "../../../edge/src/pages";
 import type { ProjectEntry, ProjectPart } from "../project-list";
 import { FIRST_REQUESTS } from "./first-requests";
-import { coverOf, EXAMPLES, found, frontPage, hasParts, listingOf, openedFolder, outOf } from "./parts-list";
+import { coverOf, EXAMPLES, listingOf, openedFolder } from "../listing";
+import { found, frontPage, hasParts } from "./parts-list";
 
 const part = (path: string, modified: number, shipped = false): ProjectPart => ({
   kind: "part",
@@ -45,7 +46,8 @@ test("a folder's cover shows pictured parts before newer ones without a picture,
 test("a folder shared with the examples shows each side its own parts", () => {
   const listing = listingOf(TREE);
   expect(paths(openedFolder(listing, "templates")!.children)).toEqual(["templates/mine"]);
-  expect(paths(openedFolder(listing, EXAMPLES)!.children)).toEqual(["showpieces", "templates", "flange", "twisted-planter"]);
+  expect(paths(openedFolder(listing, EXAMPLES)!.children)).toEqual([`${EXAMPLES}/showpieces`, `${EXAMPLES}/templates`, "flange", "twisted-planter"]);
+  expect(paths(openedFolder(listing, `${EXAMPLES}/templates`)!.children)).toEqual(["templates/standoff"]);
 });
 
 test("a few parts and no folder are one list, newest first", () => {
@@ -63,13 +65,6 @@ test("a newcomer sees examples laid out, then the rest of them", () => {
 
 test("the requests are the ones the sign-in offers", () => {
   expect(FIRST_REQUESTS.map(({ example, part }) => ({ picture: example, part }))).toEqual(ON_SIGN_IN as never);
-});
-
-test("back leads to the folder one is in, and from the top to the front page", () => {
-  const listing = listingOf(TREE);
-  expect(outOf(listing, "Klim/lamp")).toBe("Klim");
-  expect(outOf(listing, "Klim")).toBeUndefined();
-  expect(outOf(listing, EXAMPLES)).toBeUndefined();
 });
 
 test("a search finds one's own parts before the examples, by title, path and folder", () => {

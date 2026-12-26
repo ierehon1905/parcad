@@ -1554,15 +1554,19 @@ a model may call it when asked for the list: the reply is a count and the last
 few names, and the listing itself goes to the page in `_meta["parcad/parts"]`.
 
 The page is the viewer's (`viewer.html`): `main.ts` shows the list or the part,
-`viewer/parts-page.tsx` draws the list, and `viewer/parts-list.ts` decides what is
-on it and in what order, tested without a page. A listing is `projects::tree`,
-as the window's picker reads it, and `projects.ts` searches both. Recent comes
-first, then folders and parts as the picker orders them. The parts ParCAD ships
-are one folder, Examples, after the person's own; a person with no parts yet gets
-the sign-in's three requests, ready to send, and a few examples laid out. The way
-back from a part is over the view in the place of a home button, and finds the
-list as it was left. A part the assistant opened has it only expanded: in a card
-in the chat, the chat is where one goes back to.
+`viewer/parts-page.tsx` draws the list, and `viewer/parts-list.ts` decides what
+is on it and in what order, tested without a page. A listing is
+`projects::tree`, as the window's picker reads it, and `projects.ts` searches
+both. `listing.ts` is what the two lists share: folders one goes into and back
+out of, and the parts ParCAD ships as one folder, Examples, after the person's
+own folders. A folder shows up to four of its parts' pictures on a tray
+(`FolderCover`). An example folder's path starts with `:examples/`, since a copy
+of an example is saved under the example's own path. Recent comes first, then
+folders and parts; a person with no parts yet gets the sign-in's three requests,
+ready to send, and a few examples laid out. The way back from a part is over the
+view in the place of a home button, and finds the list as it was left. A part
+the assistant opened has it only expanded: in a card in the chat, the chat is
+where one goes back to.
 
 The page reads what it needs through `parts_page`, kept to pages by
 `visibility: ["app"]`: the listing again on the way back, and pictures twelve at a
