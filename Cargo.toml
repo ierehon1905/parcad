@@ -24,7 +24,7 @@ default-members = [
 [workspace.package]
 # The release, read by crates/parcad-core/build.rs into envelope::HOST_VERSION.
 # No crate takes it: each stays at 0.0.0, or a bump compiles it from nothing.
-version = "0.0.80"
+version = "0.0.81"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 
