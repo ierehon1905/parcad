@@ -12,15 +12,17 @@ import { render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
+import { EXAMPLES, expiresSoon, listingOf, openedFolder, outOf } from "../listing";
 import { day, flatten, leafOf, parentOf, when, type ProjectEntry, type ProjectFolder, type ProjectPart } from "../projects";
 import { Chip } from "../ui/components/Chip";
 import { Field } from "../ui/components/Field";
+import { FolderCover } from "../ui/components/FolderCover";
 import { IconButton } from "../ui/components/IconButton";
 import { WayBack } from "../ui/components/WayBack";
 import { Icon } from "../ui/icons";
 import { availableDisplayModes, displayMode } from "./controls";
 import { asked, FIRST_REQUESTS } from "./first-requests";
-import { coverOf, EXAMPLES, found, frontPage, hasParts, listingOf, openedFolder, outOf } from "./parts-list";
+import { found, frontPage, hasParts } from "./parts-list";
 import { count } from "./tally";
 
 /** What the page needs of the chat around it. */
@@ -41,10 +43,6 @@ const folder = signal<string | undefined>(undefined);
 /** Pixels the chat's own message field covers at the bottom of the page. */
 const covered = signal(0);
 let chat: Chat;
-
-/** A part said to expire no sooner than this many days ahead keeps it to itself. */
-const EXPIRES_SOON_DAYS = 7;
-const DAY_MS = 86_400_000;
 
 export function mountParts(root: HTMLElement, around: Chat) {
   chat = around;
@@ -155,44 +153,27 @@ function Tiles({ entries, mixed = false, empty, onFolder }: { entries: ProjectEn
 }
 
 const TILE = "flex min-w-0 cursor-pointer flex-col gap-1 rounded-md p-1.5 text-left hover:bg-panel-2";
-/** Pictures on a folder: as many as stay readable at a tile's size. */
-const ON_COVER = 4;
 const FRAME = "flex aspect-4/3 w-full items-center justify-center overflow-hidden rounded-sm";
 
 function FolderTile({ folder, onOpen }: { folder: ProjectFolder; onOpen: () => void }) {
   const parts = flatten(folder.children).length;
   return (
     <button type="button" class={TILE} onClick={onOpen}>
-      <Cover folder={folder} />
+      <FolderCover folder={folder} size="tile" picture={(part) => <Picture key={part.path} part={part} small />} />
       <Words icon name={folder.name} under={`${parts} part${parts === 1 ? "" : "s"}`} />
     </button>
   );
 }
 
-/** What is inside, on a tray: the parts' own pictures, and the tray's edge so one picture is not taken for a part. */
-function Cover({ folder }: { folder: ProjectFolder }) {
-  const parts = coverOf(folder, ON_COVER);
-  if (!parts.length) return <span class={`${FRAME} border border-line`} />;
-  return (
-    // The sides are wider than the top by what makes four 4:3 pictures fill a 4:3 tray with even gaps.
-    <span class={`grid aspect-4/3 w-full content-center gap-1 overflow-hidden rounded-md border border-line bg-panel-2 px-[9px] py-1.5 ${parts.length > 1 ? "grid-cols-2" : ""}`}>
-      {parts.map((part) => (
-        <Picture key={part.path} part={part} small />
-      ))}
-    </span>
-  );
-}
-
 function PartTile({ part, mixed }: { part: ProjectPart; mixed: boolean }) {
   const where = mixed && !part.shipped ? parentOf(part.path) : "";
-  const soon = part.expires && Date.parse(part.expires) - Date.now() < EXPIRES_SOON_DAYS * DAY_MS;
   return (
     <button type="button" class={TILE} onClick={() => pick(part)}>
       <Picture part={part} />
       <Words
         name={part.title}
         under={
-          soon ? (
+          expiresSoon(part) ? (
             <Chip variant="note">until {day(part.expires!)}</Chip>
           ) : part.shipped ? undefined : (
             [where, when(part.modified)].filter(Boolean).join(" · ")

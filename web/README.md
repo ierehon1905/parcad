@@ -171,9 +171,10 @@ there and come back when the visitor signs out.
   (docs/HOSTING.md, "Limits"). The window therefore builds what the visitor
   opens or edits and draws no thumbnail it would have to build for
   (`backend.buildsAreCounted`).
-- **The list says what the server will do.** Its foot names the account, an
-  example the server gives every account is marked, and a part of the
-  account's own carries the day it is deleted unless used.
+- **The list says what the server will do.** Its foot names the account, the
+  examples the server gives every account are a folder of their own, and a
+  part of the account's own carries the day it is deleted unless used, in the
+  week before it.
 - **The visitor's parts come along.** The page that returns from a sign-in
   copies the browser's own parts into the account (`backend.broughtParts`):
   what the visitor made or changed, each once, under the names they had or

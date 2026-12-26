@@ -1,10 +1,11 @@
 /**
- * Every part: a folder tree, the parts as a list, and the four things you do to
- * a project that are not editing it. The sidebar's second tab (`sidebar.tsx`).
+ * Every part, as one list of folders and parts: a press goes into a folder,
+ * the line above the list goes back out. The sidebar's first tab
+ * (`sidebar.tsx`), and the same way through as the chat's My parts
+ * (`viewer/parts-page.tsx`), over the same rules (`listing.ts`).
  *
  * In the sidebar rather than a window over the editor (docs/notes/ui-audit-
- * birman.md, "Окно «Parts»"): a popup covers the work it is about. Second to
- * the open part's tree, because leaving a part is the rarer thing to do.
+ * birman.md, "Окно «Parts»"): a popup covers the work it is about.
  *
  * It replaced a `<select>`, which could say a part's name and nothing else. The
  * project folder is shared with the user's filesystem and with agents over MCP,
@@ -22,27 +23,15 @@
  *   shown verbatim, because they name the fix.
  */
 
-import { Fragment } from "preact";
-import { useSignal, type Signal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { signal, useSignal } from "@preact/signals";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 
 import * as assistant from "../assistant";
 import * as backend from "../backend";
 import * as engine from "../engine";
-import {
-  day,
-  flatten,
-  folderPaths,
-  freePath,
-  join,
-  leafOf,
-  parentOf,
-  search,
-  within,
-  when,
-  type ProjectEntry,
-  type ProjectPart,
-} from "../projects";
+import { EXAMPLES, expiresSoon, openedFolder, outOf, searchAll, topOf, windowListingOf, writableFolder } from "../listing";
+import { day, flatten, freePath, join, leafOf, parentOf, when, type ProjectEntry, type ProjectFolder, type ProjectPart } from "../projects";
 import * as S from "../state";
 import { pictureKey } from "../thumbnails";
 import { count } from "../usage";
@@ -50,6 +39,8 @@ import { Button } from "./components/Button";
 import { Chip } from "./components/Chip";
 import { type Ask, Dialogs, type Failed, type Tell, useDialogs } from "./components/Dialog";
 import { Field } from "./components/Field";
+import { FolderCover } from "./components/FolderCover";
+import { WayBack } from "./components/WayBack";
 import { newFolder, newPart } from "./project-actions";
 import { Icon } from "./icons";
 import { tip } from "./tooltip";
@@ -78,28 +69,44 @@ function keepThumbnail(path: string, entry: { key: string; url: string | null })
   }
 }
 
+/** The folder the list is in, kept while the open part's tab is showing; undefined at the top. */
+const folder = signal<string | undefined>(undefined);
+/** How far down each folder was scrolled, so the way back finds it as it was left. */
+const scrolledTo = new Map<string | undefined, number>();
 
 export function ProjectBrowser() {
-  /** The folder whose parts the list shows; "" is everything. */
-  const folder = useSignal("");
   const query = useSignal("");
   const menu = useSignal<{ part: ProjectPart; x: number; y: number } | undefined>(undefined);
   const searchBox = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
 
   const { ask, tell, failed, asking, telling } = useDialogs();
 
+  const projects = S.projects.value;
+  const listing = windowListingOf(projects?.tree ?? []);
+  // A folder deleted in Finder or by an agent leaves the list at the top.
+  const opened = folder.value === undefined ? undefined : openedFolder(listing, folder.value);
+  const searching = query.value.trim() !== "";
+  const shown = searching ? searchAll(listing, query.value) : opened ? opened.children : topOf(listing);
+
   const refresh = async () => {
-    const projects = await engine.reloadProjects();
-    // A folder that was deleted (by the user in Finder, or by an agent) must
-    // not leave the list pinned to something that no longer exists.
-    if (folder.value && !folderPaths(projects.tree).includes(folder.value)) folder.value = "";
+    await engine.reloadProjects();
   };
 
-  // Choosing a part is leaving this list for the part: the tree is what comes next.
+  const go = (path: string | undefined, from: "above" | "below") => {
+    if (from === "above") scrolledTo.delete(path);
+    folder.value = path;
+    query.value = "";
+    // The row or the way back that was pressed is gone, and the keys with it.
+    list.current?.focus({ preventScroll: true });
+  };
+
+  // Choosing a part is leaving this list for the part: its tree is what comes next.
   const choose = async (path: string, made = false) => {
     try {
       await engine.openProject(path);
       if (!made) count("part_opened");
+      folder.value = outOf(windowListingOf(S.projects.peek()?.tree ?? []), path);
       engine.leavePartsList();
     } catch (e) {
       await failed(e);
@@ -123,10 +130,14 @@ export function ProjectBrowser() {
     searchBox.current?.focus();
   }, [S.browserAsked.value]);
 
-  const projects = S.projects.value;
-  const matched = projects ? search(projects.tree, query.value) : [];
-  const shown = flatten(folder.value ? within(matched, folder.value) : matched);
-  const total = projects ? flatten(projects.tree).length : 0;
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = searching ? 0 : (scrolledTo.get(opened?.path) ?? 0);
+  }, [opened?.path, searching]);
+
+  const press = (entry: ProjectEntry) => (entry.kind === "folder" ? go(entry.path, "above") : void choose(entry.path));
+  const above = opened && outOf(listing, opened.path);
+  const target = writableFolder(opened?.path);
+  const amongExamples = !searching && opened?.path.startsWith(EXAMPLES) === true;
 
   // Mounted only while its tab is showing: every row fetches its own thumbnail.
   return (
@@ -140,21 +151,21 @@ export function ProjectBrowser() {
           onInput={(e) => (query.value = e.currentTarget.value)}
           onKeyDown={(e) => {
             // Enter opens the only thing left, which is what a search box is for.
-            if (e.key === "Enter" && shown.length) void choose(shown[0].path);
+            if (e.key === "Enter" && searching && shown[0]) press(shown[0]);
           }}
         />
         <div class="flex gap-2">
           <Button
             variant="primary"
             layout="flex-1 flex items-center justify-center gap-1.5"
-            onClick={() => void newPart(folder.value, ask, failed, refresh, (path) => choose(path, true))}
+            onClick={() => void newPart(target, ask, failed, refresh, (path) => choose(path, true))}
           >
             <Icon name="plus" class="size-4 shrink-0" />
             <span>New part</span>
           </Button>
           <Button
             layout="flex-1 flex items-center justify-center gap-1.5"
-            onClick={() => void newFolder(folder.value, ask, failed, refresh)}
+            onClick={() => void newFolder(target, ask, failed, refresh)}
           >
             <Icon name="folder" class="size-4 shrink-0" />
             <span>New folder</span>
@@ -162,33 +173,41 @@ export function ProjectBrowser() {
         </div>
       </header>
 
-      <nav class="flex-none max-h-[40%] overflow-auto px-2 py-2 border-b border-line">
-        <FolderButton
-          path=""
-          name="All parts"
-          count={flatten(matched).length}
-          depth={0}
-          current={folder}
-          onDrop={move}
-        />
-        <Branch entries={matched} depth={1} current={folder} onDrop={move} />
-      </nav>
+      {opened && !searching && (
+        <DropInto folder={above ?? ""} move={move} layout="flex-none px-3.5 pt-1.5 pb-1">
+          <WayBack to={above === undefined ? "All parts" : above === EXAMPLES ? "Examples" : leafOf(above)} onClick={() => go(above, "below")} />
+          <h2 class="m-0 truncate text-base font-medium text-ink">{opened.name}</h2>
+          {amongExamples && <p class="m-0 text-tiny text-ink-dim">Saving one makes a copy of your own.</p>}
+        </DropInto>
+      )}
 
-      <div class="flex-1 min-h-0 overflow-auto px-2 py-2">
-        {shown.map((part) => (
-          <Card
-            key={part.path}
-            part={part}
-            showFolder={!folder.value}
-            onOpen={() => void choose(part.path)}
-            onMenu={(x, y) => (menu.value = { part, x, y })}
-          />
-        ))}
-        {!shown.length && (
-          <p class="mx-1 my-6 text-ink-dim">
-            {query.value
-              ? `Nothing matches “${query.value}”.`
-              : projects?.parts.length
+      <div
+        ref={list}
+        tabIndex={-1}
+        class="flex-1 min-h-0 overflow-auto px-2 py-2 outline-none"
+        onScroll={(e) => {
+          if (!searching) scrolledTo.set(opened?.path, e.currentTarget.scrollTop);
+        }}
+      >
+        {shown.map((entry) =>
+          entry.kind === "folder" ? (
+            <FolderRow key={entry.path} folder={entry} mixed={searching} onOpen={() => press(entry)} move={move} />
+          ) : (
+            <Card
+              key={entry.path}
+              part={entry}
+              mixed={searching}
+              saysExample={!amongExamples}
+              onOpen={() => press(entry)}
+              onMenu={(x, y) => (menu.value = { part: entry, x, y })}
+            />
+          ),
+        )}
+        {!shown.length && projects && (
+          <p class="mx-1.5 my-4 text-ink-dim">
+            {searching
+              ? `Nothing matches “${query.value.trim()}”.`
+              : opened
                 ? "This folder has no parts. New part puts one here."
                 : "Nothing here yet."}
           </p>
@@ -196,12 +215,6 @@ export function ProjectBrowser() {
       </div>
 
       <footer class="flex flex-col gap-0.5 px-3 py-2 border-t border-line text-ink-dim text-tiny">
-        {/* Only while a search or a folder narrows the list: otherwise "All parts" already says it. */}
-        {shown.length !== total && (
-          <span>
-            {shown.length} of {total} shown
-          </span>
-        )}
         <span
           class="overflow-hidden text-ellipsis whitespace-nowrap font-mono"
           {...tip({
@@ -235,73 +248,15 @@ export function ProjectBrowser() {
   );
 }
 
-function Branch({
-  entries,
-  depth,
-  current,
-  onDrop,
-}: {
-  entries: ProjectEntry[];
-  depth: number;
-  current: Signal<string>;
-  onDrop: (from: string, to: string) => Promise<void>;
-}) {
-  return (
-    <>
-      {entries.map((entry) =>
-        entry.kind !== "folder" ? null : (
-          <Fragment key={entry.path}>
-            <FolderButton
-              path={entry.path}
-              name={entry.name}
-              count={flatten(entry.children).length}
-              depth={depth}
-              current={current}
-              onDrop={onDrop}
-            />
-            <Branch entries={entry.children} depth={depth + 1} current={current} onDrop={onDrop} />
-          </Fragment>
-        ),
-      )}
-    </>
-  );
-}
+type Move = (from: string, to: string) => Promise<void>;
 
-function FolderButton({
-  path,
-  name,
-  count,
-  depth,
-  current,
-  onDrop,
-}: {
-  path: string;
-  name: string;
-  count: number;
-  depth: number;
-  current: Signal<string>;
-  onDrop: (from: string, to: string) => Promise<void>;
-}) {
+/** A place a dragged part can be let go to move it into a folder, the one gesture people try before looking for a menu. */
+function DropInto({ folder, move, layout, children }: { folder: string; move: Move; layout: string; children: ComponentChildren }) {
   const over = useSignal(false);
-  const selected = current.value === path;
+  if (folder.startsWith(EXAMPLES)) return <div class={layout}>{children}</div>;
   return (
-    <button
-      type="button"
-      // The visible label is two spans of which one is a bare number, so say the
-      // whole thing once for anything reading the page rather than looking at it.
-      aria-label={`${name}, ${count} part${count === 1 ? "" : "s"}`}
-      class={[
-        "flex w-full items-center justify-between gap-2 mb-0.5 rounded-md px-2 py-[5px]",
-        "text-left border hover:bg-panel-2",
-        over.value ? "border-accent text-accent" : "border-transparent",
-        selected ? "bg-panel-2 text-ink" : "text-ink-dim",
-      ].join(" ")}
-      // Indent by depth. A padding utility per level would be a scale invented
-      // to avoid writing the arithmetic that is the actual rule.
-      style={{ paddingLeft: `${8 + depth * 14}px` }}
-      onClick={() => (current.value = path)}
-      // Dropping a part on a folder moves it, which is the one gesture people
-      // try before looking for a menu.
+    <div
+      class={`rounded-md outline-1 -outline-offset-1 ${over.value ? "outline-accent" : "outline-transparent"} ${layout}`}
       onDragOver={(e) => {
         e.preventDefault();
         over.value = true;
@@ -311,32 +266,61 @@ function FolderButton({
         e.preventDefault();
         over.value = false;
         const from = e.dataTransfer?.getData("text/parcad-part");
-        if (from && parentOf(from) !== path) void onDrop(from, join(path, leafOf(from)));
+        if (from && parentOf(from) !== folder) void move(from, join(folder, leafOf(from)));
       }}
     >
-      <span class="overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>
-      <span class="font-mono text-[11px] opacity-60">{count}</span>
-    </button>
+      {children}
+    </div>
   );
 }
 
+function FolderRow({ folder, mixed, onOpen, move }: { folder: ProjectFolder; mixed: boolean; onOpen: () => void; move: Move }) {
+  const parts = flatten(folder.children);
+  const held = `${parts.length} part${parts.length === 1 ? "" : "s"}`;
+  const holdsOpenPart = parts.some((part) => part.path === S.openPath.value);
+  const where = mixed ? parentOf(folder.path).replace(EXAMPLES, "Examples") : "";
+  return (
+    <DropInto folder={folder.path} move={move} layout="mb-1">
+      <button
+        type="button"
+        aria-label={`Open the folder ${folder.name}, ${held}`}
+        class={`flex w-full items-center gap-2.5 rounded-md border border-transparent p-1.5 text-left cursor-pointer hover:bg-panel-2 ${holdsOpenPart ? "bg-panel-2" : ""}`}
+        onClick={onOpen}
+      >
+        <FolderCover folder={folder} size="row" picture={(part) => <Thumbnail key={part.path} part={part} small />} />
+        <span class="flex min-w-0 flex-1 flex-col">
+          <span class="flex min-w-0 items-center gap-1">
+            <Icon name="folder" class="size-4 shrink-0 text-ink-dim" />
+            <span class="truncate">{folder.name}</span>
+          </span>
+          <span class="truncate text-tiny leading-5 text-ink-dim">{[where, held].filter(Boolean).join(" · ")}</span>
+        </span>
+        <Icon name="chevron" class="size-4 shrink-0 -rotate-90 text-ink-dim" />
+      </button>
+    </DropInto>
+  );
+}
 
-// ---------------------------------------------------------------- the grid
-
+/** One part. `mixed` rows come from several folders, and say which; `saysExample` is off where the whole list is examples. */
 function Card({
   part,
-  showFolder,
+  mixed,
+  saysExample,
   onOpen,
   onMenu,
 }: {
   part: ProjectPart;
-  showFolder: boolean;
+  mixed: boolean;
+  saysExample: boolean;
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
 }) {
   const open = S.openPath.value === part.path;
-  // The folder is worth showing only when the list is mixing folders.
-  const where = showFolder && parentOf(part.path) ? `${parentOf(part.path)} · ` : "";
+  const where = mixed && !part.shipped ? parentOf(part.path) : "";
+  const soon = expiresSoon(part);
+  // A row that names its folder has no room for both days, and the one to act on is the last.
+  const changed = where && soon ? "" : when(part.modified);
+  const about = part.shipped ? "" : [where, changed].filter(Boolean).join(" · ");
 
   return (
     <article
@@ -357,57 +341,45 @@ function Card({
         onClick={onOpen}
       >
         <Thumbnail part={part} />
-        <span class="flex min-w-0 flex-col">
-          <span class="overflow-hidden text-ellipsis whitespace-nowrap">{part.title}</span>
-          <span class="overflow-hidden text-ellipsis whitespace-nowrap text-ink-dim text-tiny">
-            {where}
-            {when(part.modified)}
-            {!part.bundle && (
-              <>
-                {" "}
-                <Chip
-                  variant="note"
-                  {...tip({
-                    title: "A loose script",
-                    text: "A .js file rather than a .parcad folder, so it has no title, description or thumbnail of its own. Convert it from the ··· menu.",
-                  })}
-                >
-                  .js
-                </Chip>
-              </>
+        <span class="flex min-w-0 flex-1 flex-col">
+          <span class="truncate">{part.title}</span>
+          {/* One line high and wrapping: a label with no room left goes whole rather than being cut through. */}
+          <span class="flex h-5 empty:hidden flex-wrap items-center gap-x-1.5 gap-y-1 overflow-hidden text-ink-dim text-tiny leading-[18px]">
+            {about && <span class="max-w-full truncate">{about}</span>}
+            {soon && (
+              <Chip
+                variant="note"
+                {...tip({
+                  title: `Kept until ${day(part.expires!)}`,
+                  text: "The server deletes a part of your account that nothing has opened, built or saved for a while. Using the part moves the day on. Export what you want to keep.",
+                })}
+              >
+                until {day(part.expires!)}
+              </Chip>
             )}
-            {part.shipped && (
-              <>
-                {" "}
-                <Chip
-                  {...tip({
-                    title: "An example",
-                    text: "One of the parts every account starts with. Saving it makes a copy of your own, and the example stays as it is.",
-                  })}
-                >
-                  example
-                </Chip>
-              </>
+            {!part.bundle && !part.shipped && (
+              <Chip
+                variant="note"
+                {...tip({
+                  title: "A loose script",
+                  text: "A .js file rather than a .parcad folder, so it has no title, description or thumbnail of its own. Convert it from the ··· menu.",
+                })}
+              >
+                .js
+              </Chip>
             )}
-            {part.expires && (
-              <>
-                {" "}
-                <Chip
-                  variant="note"
-                  {...tip({
-                    title: `Kept until ${day(part.expires)}`,
-                    text: "The server deletes a part of your account that nothing has opened, built or saved for a while. Using the part moves the day on. Export what you want to keep.",
-                  })}
-                >
-                  until {day(part.expires)}
-                </Chip>
-              </>
+            {part.shipped && saysExample && (
+              <Chip
+                {...tip({
+                  title: "An example",
+                  text: "One of the parts every account starts with. Saving it makes a copy of your own, and the example stays as it is.",
+                })}
+              >
+                example
+              </Chip>
             )}
             {part.tags.map((tag) => (
-              <Fragment key={tag}>
-                {" "}
-                <Chip>{tag}</Chip>
-              </Fragment>
+              <Chip key={tag}>{tag}</Chip>
             ))}
           </span>
         </span>
@@ -436,7 +408,7 @@ function Card({
  * in the listing would make a folder of a thousand parts megabytes of JSON to
  * draw a dozen tiles. A stale picture stays up until its redraw lands.
  */
-function Thumbnail({ part }: { part: ProjectPart }) {
+function Thumbnail({ part, small = false }: { part: ProjectPart; small?: boolean }) {
   const key = pictureKey(part);
   const cached = thumbnails.get(part.path);
   const url = useSignal<string | null | undefined>(cached && cached.key === key ? cached.url : undefined);
@@ -466,11 +438,14 @@ function Thumbnail({ part }: { part: ProjectPart }) {
   }, [part.path, key]);
 
   return (
-    <span ref={box} class="flex flex-none w-14 h-[42px] items-center justify-center overflow-hidden rounded-sm bg-well">
+    <span
+      ref={box}
+      class={`flex items-center justify-center overflow-hidden bg-well ${small ? "aspect-4/3 w-full rounded-xs" : "h-[42px] w-14 flex-none rounded-sm"}`}
+    >
       {url.value ? (
         <img src={url.value} alt="" class="w-full h-full object-cover" />
       ) : (
-        <span class="text-ink-dim text-small uppercase tracking-[0.06em] opacity-45">
+        <span class={`text-ink-dim uppercase opacity-45 ${small ? "text-tiny" : "text-small tracking-[0.06em]"}`}>
           {part.title.slice(0, 2)}
         </span>
       )}
