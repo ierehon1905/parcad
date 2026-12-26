@@ -11,7 +11,6 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime
 
 import deployed
 import geometry
@@ -73,12 +72,19 @@ class Plan(unittest.TestCase):
         self.assertEqual(plan.built([self.artifact(1)], "abc", lambda run: ".github/workflows/ci.yml"), "")
 
     def test_a_run_of_main_is_waited_for_only_while_it_will_test_the_commit(self):
-        now = datetime.fromisoformat("2026-12-26T10:03:00Z")
-        run = {"path": plan.HOSTED, "head_sha": "abc", "event": "push", "status": "in_progress", "created_at": "2026-12-26T10:00:00Z"}
-        self.assertEqual(plan.underway([run], "abc", now), run)
-        # Pushed with the tag, it finds the tag and tests nothing; queued, it may begin at any time.
-        for other in ({"created_at": "2026-12-26T10:02:58Z"}, {"status": "queued"}, {"status": "completed"}, {"head_sha": "def"}, {"path": "ci.yml"}):
-            self.assertIsNone(plan.underway([run | other], "abc", now), other)
+        run = {"id": 1, "path": plan.HOSTED, "head_sha": "abc", "event": "push", "status": "in_progress"}
+        looked = lambda at: lambda run: [{"steps": []}, {"steps": [{"name": plan.LOOKS_FOR_A_TAG, "completed_at": at}]}]
+        early, late = looked("2026-12-26T10:00:12Z"), looked("2026-12-26T10:03:09Z")
+        tagged = "2026-12-26T10:03:00Z"
+        self.assertEqual(plan.underway([run], "abc", tagged, early), run)
+        # Pushed with the tag, it finds the tag and tests nothing.
+        self.assertIsNone(plan.underway([run], "abc", tagged, late))
+        self.assertIsNone(plan.underway([run], "abc", tagged, looked(None)))
+        for other in ({"status": "queued"}, {"status": "completed"}, {"head_sha": "def"}, {"path": "ci.yml"}):
+            self.assertIsNone(plan.underway([run | other], "abc", tagged, early), other)
+
+    def test_the_step_it_reads_is_there(self):
+        self.assertIn(f"- name: {plan.LOOKS_FOR_A_TAG}\n", (plan.ROOT / plan.HOSTED).read_text())
 
 
 class Geometry(unittest.TestCase):

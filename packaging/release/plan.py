@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from datetime import datetime, timezone
+from datetime import datetime
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ARTIFACTS = {
@@ -39,9 +39,8 @@ ARTIFACTS = {
 }
 HOSTED = ".github/workflows/hosted.yml"
 BUILT_BY = {".github/workflows/release.yml", ".github/workflows/web.yml", HOSTED}
-# main's run looks for a tag on its commit as it starts, and leaves the testing to
-# the tag's if it finds one: one older than this looked before the tag was there.
-LOOKED_BY_S = 45
+# Where main's run looks for a tag on its commit; finding one, it leaves the testing to the tag's.
+LOOKS_FOR_A_TAG = "Whether main's commit carries a release's tag"
 
 
 def gh(path: str) -> dict:
@@ -97,12 +96,14 @@ def built(artifacts: list[dict], sha: str, path_of_run) -> str:
     return ""
 
 
-def underway(runs: list[dict], sha: str, now: datetime) -> dict | None:
-    """main's run of hosted.yml on this commit, if it is at work and will test it."""
+def underway(runs: list[dict], sha: str, tagged_at: str, jobs_of) -> dict | None:
+    """main's run of hosted.yml on this commit, if it is at work and looked for a tag before there was one."""
     for run in runs:
-        age = (now - datetime.fromisoformat(run["created_at"])).total_seconds()
         ours = run["path"] == HOSTED and run["head_sha"] == sha and run["event"] == "push"
-        if ours and run["status"] == "in_progress" and age > LOOKED_BY_S:
+        if not ours or run["status"] != "in_progress":
+            continue
+        looked = [step["completed_at"] for job in jobs_of(run["id"]) for step in job["steps"] if step["name"] == LOOKS_FOR_A_TAG]
+        if any(at and datetime.fromisoformat(at) < datetime.fromisoformat(tagged_at) for at in looked):
             return run
     return None
 
@@ -132,9 +133,10 @@ def main() -> int:
         return built(found, args.sha, lambda run: gh(f"repos/{args.repo}/actions/runs/{run}")["path"])
 
     if outputs["stage"] in ("release", "rehearsal"):
-        started = datetime.now(timezone.utc)
+        tagged_at = gh(f"repos/{args.repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}")["created_at"]
+        jobs_of = lambda run: gh(f"repos/{args.repo}/actions/runs/{run}/jobs?per_page=50")["jobs"]
         of_main = f"repos/{args.repo}/actions/runs?branch=main&head_sha={args.sha}&per_page=50"
-        while underway(gh(of_main)["workflow_runs"], args.sha, started) and not look(ARTIFACTS["server"]):
+        while underway(gh(of_main)["workflow_runs"], args.sha, tagged_at, jobs_of) and not look(ARTIFACTS["server"]):
             time.sleep(5)
     for platform, name in ARTIFACTS.items():
         outputs[platform] = look(name)
