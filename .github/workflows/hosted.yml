@@ -30,10 +30,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to main takes over from an older one: only the newest is worth having ready.
+# Pushes to main take turns, the newest replacing the one that waits: one that cut a running
+# build short would, on a busy day, let none finish and leave nothing kept. A tag waits for nothing.
 concurrency:
   group: hosted-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 defaults:
   run:
