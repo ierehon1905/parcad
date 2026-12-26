@@ -1577,12 +1577,15 @@ asks for a new one, and one with no picture shows its initials.
 Pictures are the ones the window's picker keeps (`preview.png`, keyed to the
 script). A hosted account's parts were often never opened in a window and had
 none, so the server draws one itself (`parcad_core::render::card`, in the window's
-colours and from its angle) when a part is opened in a chat, from the build that
-opening made: `parts_page::keep_picture`. No build is made for a picture. It is
-kept under a look number of the server's own, so a window that opens the part
-draws its own over it, and the server leaves a window's alone. The examples of a
-hosted server belong to no account and have nowhere to keep one: the release draws
-them once (`parcad draw-examples`) into `.previews/` beside the parts.
+colours and from its angle) when a chat saves, edits or opens a part, from the
+build that call made: `parts_page::picture_saved` and `picture_opened`. A save and
+an edit draw the part as it opens, whichever variant was measured, from the build
+still kept of it. No build is made for a picture, so a part saved before 0.0.82
+and not opened since keeps its initials until it is. The picture is kept under a
+look number of the server's own, so a window that opens the part draws its own
+over it, and the server leaves a window's alone. The examples of a hosted server
+belong to no account and have nowhere to keep one: the release draws them once
+(`parcad draw-examples`) into `.previews/` beside the parts.
 
 ChatGPT serves a page as its directory last reviewed it, by address, so a page
 that reads a new kind of reply needs a new address: `VIEWER_URI` is numbered, and

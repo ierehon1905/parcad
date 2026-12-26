@@ -88,9 +88,9 @@ pub fn page(request: &PageRequest) -> Result<serde_json::Value, String> {
 const LOOK: u32 = 1001;
 const FIRST_LOOK: u32 = 1001;
 
-/// Keep a picture of a part just built where the one its cards show is missing or of an older script.
+/// Keep the picture `draw` makes of a part just built where the one its cards show is missing or of an older script.
 /// Best effort: a card without one shows the part's initials.
-pub fn keep_picture(project: &str, version: &str, evaluated: &crate::service::Evaluated) {
+fn keep_picture(project: &str, version: &str, draw: impl FnOnce() -> Option<Vec<u8>>) {
     let current = |drawn: &projects::Drawn| {
         let latest = drawn.look.is_none_or(|look| look < FIRST_LOOK || look == LOOK);
         latest && drawn.source.as_deref() == Some(version)
@@ -99,9 +99,21 @@ pub fn keep_picture(project: &str, version: &str, evaluated: &crate::service::Ev
     if kept.as_ref().is_some_and(current) {
         return;
     }
-    if let Ok(png) = crate::service::card(evaluated, PICTURE_WIDTH as u32) {
+    if let Some(png) = draw() {
         let _ = projects::write_preview(project, &png, version, LOOK, None);
     }
+}
+
+/// [`keep_picture`] of a part opened in a chat, at `version`.
+pub fn picture_opened(project: &str, version: &str, evaluated: &crate::service::Evaluated) {
+    keep_picture(project, version, || crate::service::card(evaluated, PICTURE_WIDTH as u32).ok());
+}
+
+/// [`keep_picture`] of a part just saved, from the build its save was judged on. `opens` is the graph of the part as it
+/// opens, which is what a card shows.
+pub fn picture_saved(project: &str, opens: &parcad_core::graph::Doc) {
+    let Ok(version) = projects::digest(project) else { return };
+    keep_picture(project, &version, || crate::service::card_of_kept(opens, PICTURE_WIDTH as u32));
 }
 
 /// The kernel time an example's shape may take: the slowest took 41 s alone on GitHub's machine, over 60 beside three others.

@@ -20,7 +20,7 @@
 //! webview. That is the precondition this server was blocked on.
 
 use crate::close_up::{Picture, Shot};
-use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, script, service, session, stats, stopped, tenant, variants};
+use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, saving, script, service, session, stats, stopped, tenant, variants};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{Implementation, ProtocolVersion, ServerCapabilities, ServerInfo},
@@ -1390,7 +1390,8 @@ impl Parcad {
                 ));
             }
             let source = source.in_variant(request.variant.clone().filter(|variant| variant != "all"))?;
-            let declared = variants::declared(&source, service::budget(look.timeout_s).script)?;
+            let opens = source.build_variant(None, service::budget(look.timeout_s).script)?;
+            let declared = opens.variants;
             let within = variants::Within::of(look.timeout_s, declared.as_ref().map_or(1, |declared| declared.variants.len()));
             let (mut measured, pictures, door) = measure(&source, &look, &checked, is_screen || open_here)?;
             // Built and measured before anything is written, so a refusal
@@ -1415,6 +1416,9 @@ impl Parcad {
             } else {
                 let snapshot = crate::versions::snapshot(&request.project, crate::versions::By::Model)?;
                 let path = projects::write_file(&request.project, &source.file, source.edited())?;
+                if let Ok(opens) = service::parse_graph(opens.graph) {
+                    crate::parts_page::picture_saved(&request.project, &opens);
+                }
                 Some((path, snapshot))
             };
             let changed = if is_screen || open_here {
@@ -1965,7 +1969,7 @@ impl Parcad {
             // one that builds and fails its own checks is not, without a reason.
             let file = request.file.clone().unwrap_or_else(|| "part.js".to_string());
             let source = if file == "part.js" {
-                to_save(&request.script, &request.name, Default::default())
+                saving::source(&request.script, &request.name, Default::default())
             } else {
                 let entry = projects::read(&request.name).map_err(|_| {
                     format!(
@@ -1973,9 +1977,9 @@ impl Parcad {
                         request.name
                     )
                 })?;
-                to_save(&entry, &request.name, [(file.clone(), request.script.clone())].into())
+                saving::source(&entry, &request.name, [(file.clone(), request.script.clone())].into())
             };
-            let (built, swept) = built_to_save(&source, request.timeout_s)?;
+            let saving::Judged { built, swept, opens } = saving::judged(&source, request.timeout_s)?;
             let door = built.as_ref().map(|door| door.clone()).unwrap_or_default();
             let passed = match &swept {
                 Some(swept) => swept.pass(request.allow_failing.as_deref(), "save_project")?,
@@ -1983,6 +1987,9 @@ impl Parcad {
             };
             let snapshot = crate::versions::snapshot(&request.name, crate::versions::By::Model)?;
             let path = projects::write_file(&request.name, &file, &request.script)?;
+            if let Some(opens) = &opens {
+                crate::parts_page::picture_saved(&request.name, opens);
+            }
             let (built, error) = match built {
                 Ok(_) => (true, None),
                 Err(e) => (false, Some(e)),
@@ -3228,52 +3235,6 @@ fn markdown_image(view: &str, path: &str) -> String {
     } else {
         format!("![{view} view]({path})")
     }
-}
-
-/// A script about to be saved as project `name`, with `files` of it in place of the saved ones.
-fn to_save(script: &str, name: &str, files: std::collections::BTreeMap<String, String>) -> service::Resolved {
-    service::Resolved {
-        script: script.to_string(),
-        project: Some(name.to_string()),
-        before: String::new(),
-        edits_applied: 0,
-        matched_loosely: Vec::new(),
-        file: "part.js".to_string(),
-        files,
-        variant: None,
-    }
-}
-
-/// The door of the part as it opens, or why it does not build; and the sweep
-/// of every variant it declares.
-type BuiltToSave = (Result<service::Door, String>, Option<variants::Sweep>);
-
-fn built_to_save(source: &service::Resolved, timeout_s: Option<f64>) -> Result<BuiltToSave, String> {
-    let budget = service::budget(timeout_s);
-    let built = match source.build(budget.script) {
-        Ok(built) => built,
-        Err(e) => return Ok((Err(e), None)),
-    };
-    let within = variants::Within::of(timeout_s, built.variants.as_ref().map_or(1, |declared| declared.variants.len()));
-    let doc = match service::parse_graph(built.graph.clone()) {
-        Ok(doc) => doc,
-        Err(e) => return Ok((Err(e), None)),
-    };
-    let opens = service::evaluate(&doc, timeout_s.map(|_| budget.kernel)).map_err(|e| located(&built, &doc, e));
-    let Some(declared) = built.variants.clone() else {
-        return Ok((opens.map(|evaluated| service::Door::of(&evaluated)), None));
-    };
-    let door = match opens {
-        Ok(evaluated) => {
-            variants::remember(&doc, &evaluated);
-            Ok(service::Door::of(&evaluated))
-        }
-        // A part that does not build as it opens is saved as the broken file it is; one out of time is not known to be.
-        Err(e) if !e.contains("and was stopped") => return Ok((Err(e), None)),
-        Err(e) => Err(e),
-    };
-    let swept = variants::sweep(source, declared, &variants::Which::Every, within)?;
-    Ok((door, Some(swept)))
 }
 
 /// The most a read_project reply carries of a file's text, and of an outline's names.
@@ -4872,6 +4833,48 @@ mod tests {
         })
     }
 
+    /// A part saved or edited and never opened has its picture, of the part as
+    /// it opens and as it now is; a loose script has no folder to keep one in.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_save_and_an_edit_leave_a_picture_of_the_part_as_it_now_is() {
+        projects::tests::scoped(|root| {
+            session::tests::scoped(|| {
+                let _cache = service::tests::own_build_cache(&[&tenant::current()]);
+                let save = |name: &str, script: &str| {
+                    let request = serde_json::json!({ "name": name, "script": script, "allow_failing": "a picture is drawn all the same" });
+                    run(Parcad::new().save_project(Parameters(serde_json::from_value(request).unwrap()))).expect("saved").0
+                };
+                let edit = |request: serde_json::Value| run(Parcad::new().edit_part(edit_request(request))).expect("edited");
+                let drawn = |name: &str| projects::pictured(name).unwrap().and_then(|drawn| drawn.source);
+                let current = |name: &str| Some(projects::digest(name).unwrap());
+                // Without the entries that say what it was drawn from, equal bytes are equal pixels.
+                let pixels = |name: &str| crate::png_text::with_text(&projects::preview(name).unwrap(), &[]).unwrap();
+
+                assert!(save("block", "return box(10, 20, 30);").built);
+                assert_eq!(drawn("block"), current("block"));
+                let first = pixels("block");
+                edit(serde_json::json!({ "project": "block", "edits": [{ "old": "30", "new": "4" }] }));
+                assert_eq!(drawn("block"), current("block"));
+                assert_ne!(pixels("block"), first);
+
+                // An edit measured in one variant is still drawn as the part opens.
+                let sizes = "const p = partParams({ width: 80 }, { variants: { usual: {}, narrow: { width: 20 } } });\nreturn box(p.width, 40, 10);";
+                save("sizes", sizes);
+                edit(serde_json::json!({ "project": "sizes", "variant": "narrow", "edits": [{ "old": "40, 10", "new": "40, 12" }] }));
+                save("usual", "return box(80, 40, 12);");
+                assert_eq!(drawn("sizes"), current("sizes"));
+                assert_eq!(pixels("sizes"), pixels("usual"));
+
+                assert!(!save("broken", "return box(").built);
+                assert_eq!(drawn("broken"), None);
+                std::fs::write(root.join("loose.js"), "return box(1, 1, 1);").unwrap();
+                assert!(save("loose", "return box(2, 2, 2);").built);
+                assert!(projects::preview("loose").is_err());
+            })
+        })
+    }
+
     /// The same graph under two accounts is two builds: `reused_build` never
     /// reports another account's.
     #[test]
@@ -5065,7 +5068,8 @@ mod tests {
                 assert_eq!(kept.len(), 1);
                 assert_eq!(std::fs::read_to_string(&kept[0].path).unwrap(), "return box(10, 20, 30);");
                 assert_eq!(measured["snapshot"], kept[0].path);
-                assert!(projects::preview_path("block").is_none(), "a window draws the thumbnail, not the tool");
+                let drawn = projects::pictured("block").unwrap().expect("a picture, though no window is open");
+                assert_eq!(drawn.source, projects::digest("block").ok(), "of the text as it now is");
             })
         })
     }
