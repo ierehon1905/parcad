@@ -106,6 +106,15 @@ class Geometry(unittest.TestCase):
         for path in ("crates/parcad-host/src/mcp.rs", "app/src/ui/editor.tsx", "docs/GOTCHAS.md", "packaging/notes/0.0.79.md", "README.md"):
             self.assertFalse(geometry.counts(path), path)
 
+    def test_the_browsers_kernel_counts_how_it_is_built_and_not_how_the_servers_is(self):
+        for path in ("web/build-kernel.sh", "web/occt-emscripten.cmake", "crates/parcad-wasm/src/kernel.rs", ".github/workflows/web.yml", "crates/parcad-core/src/graph.rs"):
+            self.assertTrue(geometry.counts(path, geometry.BROWSER), path)
+        for path in ("web/README.md", "crates/parcad-wasm-host/src/main.rs", ".github/workflows/hosted.yml", "site/llms.ts"):
+            self.assertFalse(geometry.counts(path, geometry.BROWSER), path)
+        for how in (geometry.SERVER, geometry.BROWSER):
+            for path in how:
+                self.assertTrue((plan.ROOT / path).exists(), path)
+
     def test_a_release_alone_measures_nothing_again(self):
         of = lambda version: f'[workspace.package]\nversion = "{version}"\n[package]\nversion = "0.0.7"\n'
         self.assertEqual(geometry.without_version(of("0.0.79"), "0.0.79"), geometry.without_version(of("0.0.80"), "0.0.80"))

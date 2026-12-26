@@ -3,16 +3,19 @@
 # kernel compiled to WebAssembly at /app/. They deploy together, as one
 # Cloudflare Worker of static files (site/wrangler.toml).
 #
-# The corpus runs first, against the same WebAssembly build of the worker the
-# site's module is linked from, and the site is only built if it passes. Clang
-# for wasm32 is a different compiler from the one the corpus was recorded with,
-# and a page that measures parts wrong in front of visitors is worse than no
-# page. web/README.md has the recipe this follows and what it measured.
+# No site counts as built until the corpus has passed on the same WebAssembly
+# build of the kernel. Clang for wasm32 is a different compiler from the one the
+# corpus was recorded with, and a page that measures parts wrong in front of
+# visitors is worse than no page. web/README.md has the recipe this follows and
+# what it measured. The corpus runs once per content of what it depends on
+# (packaging/release/geometry.py --browser), as in hosted.yml, whose pattern this is.
 #
-# release.yml calls it twice: to build with every push to main and every tag, and
-# to deploy what was built once the hosted server runs the tag's version. By hand,
-# `gh workflow run web.yml` builds and deploys a branch between releases, as a
-# change to the landing page wants.
+# main      every push that changes code: built, tested and not deployed.
+# a tag     release.yml calls it twice: to build what main has not, and to deploy
+#           once the hosted server runs the tag's version.
+# by hand   `gh workflow run web.yml` deploys main, or a branch with --ref, between
+#           releases, as a change to the landing page wants. What the commit's
+#           run on main built already is deployed as it is, unless `-f rebuild=true`.
 #
 # Deploying needs the secrets CLOUDFLARE_API_TOKEN (Workers Scripts edit on the
 # account, Workers Routes edit and Zone read on parcad.dev) and
@@ -20,12 +23,19 @@
 name: web
 
 on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE-*', 'relay/**', 'field/**', 'eval/field/**']
   workflow_dispatch:
     inputs:
       deploy:
         description: Deploy it to parcad.dev, rather than build it only
         type: boolean
         default: true
+      rebuild:
+        description: Build it even if this commit was built already, as a changed PARCAD_RELAY or PARCAD_ACCOUNT wants
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       deploy:
@@ -40,6 +50,11 @@ permissions:
   contents: read
   actions: read
 
+# Pushes to main take turns, the newest replacing the one that waits (hosted.yml says why). Nothing else waits.
+concurrency:
+  group: web-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || format('{0}-{1}', github.run_id, inputs.deploy) }}
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash
@@ -48,81 +63,293 @@ env:
   EMSDK_VERSION: '6.0.9'
 
 jobs:
-  build:
+  look:
     if: ${{ !inputs.run }}
     runs-on: ubuntu-24.04
-    # A cold wasm OpenCASCADE is ~5 minutes on 14 cores; a 4-vCPU runner takes
-    # several times that. Generous, so a wedged cmake cannot burn six hours.
-    timeout-minutes: 120
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.built.outputs.run }}
+      tagged: ${{ steps.tagged.outputs.tagged }}
+      geometry: ${{ steps.keys.outputs.geometry }}
+      occt: ${{ steps.keys.outputs.occt }}
+      flags: ${{ steps.keys.outputs.flags }}
+      measured: ${{ steps.measured.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@v4
-
-      # rust-toolchain.toml pins the compiler; the wasm target is added to it.
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Rust target for Emscripten
-        run: rustup target add wasm32-unknown-emscripten
-
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      # libclang: bindgen generates the script sandbox's QuickJS bindings for wasm.
-      - name: Build tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libclang-dev
-
-      - name: Restore the Emscripten SDK
-        id: emsdk
-        uses: actions/cache@v4
-        with:
-          path: emsdk
-          key: emsdk-${{ env.EMSDK_VERSION }}-${{ runner.os }}
-
-      # From the official repository at the pinned tag, never a third-party action.
-      - name: Install the Emscripten SDK
-        if: steps.emsdk.outputs.cache-hit != 'true'
+      - name: Whether this commit's site is built already
+        id: built
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.rebuild != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "run=$(python3 packaging/release/plan.py --built web --sha "$GITHUB_SHA")" | tee -a "$GITHUB_OUTPUT"
+      # Its tag's own run tests this commit; here it only leaves the compiled pieces.
+      - name: Whether main's commit carries a release's tag
+        id: tagged
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: git ls-remote --tags origin 'v*' | grep -q "^$GITHUB_SHA" && echo "tagged=true" >> "$GITHUB_OUTPUT" || true
+      - name: What the kernel depends on
+        id: keys
+        env:
+          # Everything the wasm OCCT is built from, for the reason vendor/occt-sys/build.rs gives: a mismatched install links and is wrong.
+          OCCT: ${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*.patch', 'cmake/occt-toolchain.cmake', 'web/occt-emscripten.cmake', 'web/build-kernel.sh', 'vendor/opencascade-sys/build.rs') }}
+          # cmake reads these on a first configure only, so objects made under others are no start.
+          FLAGS: ${{ hashFiles('cmake/occt-toolchain.cmake', 'web/occt-emscripten.cmake') }}
         run: |
-          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git emsdk
-          emsdk/emsdk install "$EMSDK_VERSION"
-          emsdk/emsdk activate "$EMSDK_VERSION"
+          geometry=$(packaging/release/geometry.py --browser)
+          # An empty key would name one kernel for every geometry.
+          [[ "$geometry" =~ ^[0-9a-f]{64}$ && "$OCCT" =~ ^[0-9a-f]{64}$ && "$FLAGS" =~ ^[0-9a-f]{64}$ ]] || { echo "no key: '$geometry' '$OCCT' '$FLAGS'" >&2; exit 1; }
+          printf 'geometry=%s\nocct=%s\nflags=%s\n' "$geometry" "$OCCT" "${FLAGS:0:12}" | tee -a "$GITHUB_OUTPUT"
+      - name: Whether the kernel that passed the corpus on exactly this is kept
+        id: measured
+        uses: actions/cache/restore@v4
+        with:
+          path: kernel
+          key: browser-kernel-${{ steps.keys.outputs.geometry }}
+          lookup-only: true
 
-      # The key carries everything the wasm OCCT is built from, for the reason
-      # vendor/occt-sys/build.rs gives: a mismatched install links and is wrong.
+  # The same kernel twice, as Node runs it for the corpus and as the page loads it:
+  # a machine each, because linking either keeps every core busy for over a minute.
+  kernel:
+    name: kernel (${{ matrix.half }})
+    needs: look
+    if: needs.look.outputs.run == '' && needs.look.outputs.measured != 'true'
+    runs-on: ubuntu-24.04
+    # An OpenCASCADE compiled from nothing is 24 minutes of this.
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        half: [node, page]
+    steps:
+      - uses: actions/checkout@v4
+      # Named for its compiler and its OpenCASCADE: nothing tells cargo that either is another.
+      - name: Its kept build
+        id: kept
+        run: echo "name=web-kernel-${{ matrix.half }}-$EMSDK_VERSION-$(cut -c1-12 <<< "${{ needs.look.outputs.occt }}")" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/kept-build
+        with:
+          name: ${{ steps.kept.outputs.name }}
+      - uses: ./.github/actions/emscripten
+        with:
+          version: ${{ env.EMSDK_VERSION }}
       - name: Restore the WebAssembly OpenCASCADE
         id: occt
         uses: actions/cache/restore@v4
         with:
           path: target/wasm/occt
-          key: occt-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('vendor/occt-sys/OCCT/adm/cmake/version.cmake', 'vendor/occt-sys/patches/*.patch', 'cmake/occt-toolchain.cmake', 'web/occt-emscripten.cmake', 'web/build-kernel.sh', 'vendor/opencascade-sys/build.rs') }}
-
+          key: occt-wasm-${{ env.EMSDK_VERSION }}-${{ needs.look.outputs.occt }}
+      # Whatever patches it was compiled with: ninja goes on from there.
+      - name: Restore the last one's objects
+        if: steps.occt.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target/wasm/occt-src
+            target/wasm/occt-build
+          key: occt-objects-wasm-${{ env.EMSDK_VERSION }}-${{ needs.look.outputs.flags }}-${{ needs.look.outputs.occt }}
+          restore-keys: occt-objects-wasm-${{ env.EMSDK_VERSION }}-${{ needs.look.outputs.flags }}-
       - name: Build OpenCASCADE for wasm32
         if: steps.occt.outputs.cache-hit != 'true'
-        run: EMSDK=$PWD/emsdk web/build-kernel.sh occt
-
+        run: |
+          command -v ninja || { sudo apt-get update && sudo apt-get install -y ninja-build; }
+          EMSDK=$PWD/emsdk web/build-kernel.sh occt
       - name: Keep the WebAssembly OpenCASCADE for the next run
-        if: steps.occt.outputs.cache-hit != 'true'
+        if: steps.occt.outputs.cache-hit != 'true' && matrix.half == 'node'
         uses: actions/cache/save@v4
         with:
           path: target/wasm/occt
           key: ${{ steps.occt.outputs.cache-primary-key }}
+      - name: Keep its objects for the next patch
+        if: steps.occt.outputs.cache-hit != 'true' && matrix.half == 'node'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target/wasm/occt-src
+            target/wasm/occt-build
+          key: occt-objects-wasm-${{ env.EMSDK_VERSION }}-${{ needs.look.outputs.flags }}-${{ needs.look.outputs.occt }}
+      # What a visitor downloads is linked as Cargo.toml says, whatever the kept builds do for speed.
+      - name: Build the kernel
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_RELEASE_LTO: thin
+        run: EMSDK=$PWD/emsdk web/build-kernel.sh ${{ matrix.half }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-kernel-${{ matrix.half }}
+          path: target/wasm/${{ matrix.half == 'page' && 'web' || 'node' }}
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 3
+      - name: Leave the objects out of the kept build, which have a cache of their own
+        run: rm -rf target/wasm/occt target/wasm/occt-src target/wasm/occt-build
+      - uses: ./.github/actions/kept-build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: ${{ steps.kept.outputs.name }}
+          do: keep
 
-      # Before the host: its build script bundles app/src/modules.ts, which imports acorn.
-      - name: bun install
-        run: cd app && bun install --frozen-lockfile
+  # The program that puts the cases to the kernel, on what hosted.yml's build of it left.
+  judge:
+    needs: look
+    if: needs.look.outputs.run == '' && needs.look.outputs.measured != 'true' && needs.look.outputs.tagged != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kept-build
+        with:
+          name: judge
+      - run: cargo build --locked --release -p parcad-eval -p parcad-font
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-judge
+          path: |
+            target/release/parcad-eval
+            target/release/parcad-font
+          compression-level: 1
+          retention-days: 3
 
-      - name: Build the worker and the browser kernel
-        run: EMSDK=$PWD/emsdk web/build-kernel.sh worker
-
-      - name: Build the browser host
-        run: EMSDK=$PWD/emsdk web/build-kernel.sh host
-
-      - name: The corpus, against the WebAssembly build
+  # Dealt over four machines: more would only wait for the one with the folding fan, three minutes by itself.
+  corpus:
+    needs: [look, kernel, judge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        share: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app
+            crates/parcad-eval
+            eval
+            examples
+            tools
+            web
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-judge
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-kernel-node
+          path: target/wasm/node
+      - run: cd app && bun install --frozen-lockfile
+      - name: Measure this share of the corpus
         # The page's own limit (TIMEOUT_MS in app/src/page/kernel.ts), not the
         # native 20 s: 20-turn thread clearance measured 20 s+ on a 4-vCPU runner.
         env:
           PARCAD_OCCT_TIMEOUT: 60
-        run: PARCAD_OCCT_WORKER=$PWD/web/node-worker.sh cargo run --locked -q --release -p parcad-eval
+        run: |
+          chmod +x bin/*
+          export PARCAD_FONT_READER="$PWD/bin/parcad-font"
+          PARCAD_OCCT_WORKER="$PWD/web/node-worker.sh" bin/parcad-eval --shard ${{ matrix.share }}/4
 
+  host:
+    needs: look
+    if: needs.look.outputs.run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/kept-build
+        with:
+          name: web-host-${{ env.EMSDK_VERSION }}
+      - uses: ./.github/actions/emscripten
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+      # Before the host: its build script bundles app/src/modules.ts, which imports acorn.
+      - run: cd app && bun install --frozen-lockfile
+      - name: Build the browser host
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_RELEASE_LTO: thin
+        run: EMSDK=$PWD/emsdk web/build-kernel.sh host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-host
+          path: target/wasm/web
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 3
+      - uses: ./.github/actions/kept-build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: web-host-${{ env.EMSDK_VERSION }}
+          do: keep
+
+  # Apart from the app, because its pages for models are printed by a host compiled for this machine (site/llms.ts).
+  landing:
+    needs: look
+    if: needs.look.outputs.run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/kept-build
+        with:
+          name: web-landing
+      # The host's build script bundles app/src/modules.ts, which imports acorn.
+      - run: cd app && bun install --frozen-lockfile
+      - name: Build the landing page
+        env:
+          VITE_PARCAD_COUNTS: /counted
+        run: cd site && bun install --frozen-lockfile && bun run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-landing
+          path: site/build/client
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 3
+      - uses: ./.github/actions/kept-build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: web-landing
+          do: keep
+
+  # While the corpus still runs, so nothing of this counts until `tested` says so.
+  pages:
+    needs: [look, kernel, host, landing]
+    if: >-
+      !cancelled() && needs.host.result == 'success' && needs.landing.result == 'success' && needs.look.outputs.tagged != 'true'
+      && (needs.kernel.result == 'success' || needs.kernel.result == 'skipped' && needs.look.outputs.measured == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-host
+          path: target/wasm/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-landing
+          path: site/build/client
+      - uses: actions/download-artifact@v4
+        if: needs.look.outputs.measured != 'true'
+        with:
+          name: web-kernel-page
+          path: kernel
+      - uses: actions/cache/restore@v4
+        if: needs.look.outputs.measured == 'true'
+        with:
+          path: kernel
+          key: browser-kernel-${{ needs.look.outputs.geometry }}
+          fail-on-cache-miss: true
       # PARCAD_RELAY is a repository variable naming the deployed relay
       # (relay/README.md); without it the site builds with no way to connect an agent.
       # PARCAD_ACCOUNT names the hosted ParCAD the site signs in to
@@ -135,30 +362,89 @@ jobs:
           VITE_PARCAD_ACCOUNT: ${{ vars.PARCAD_ACCOUNT }}
           VITE_PARCAD_COUNTS: /counted
         run: |
-          cd app && bun x vite build --mode web
+          cp kernel/* target/wasm/web/
+          cd app && bun install --frozen-lockfile
+          bun x vite build --mode web
           bun x vite build --config vite.viewer.config.ts --outDir dist-web
           du -sh dist-web
-
-      - name: Build the landing page
-        env:
-          VITE_PARCAD_COUNTS: /counted
-        run: cd site && bun install --frozen-lockfile && bun run build
-
       - name: Lay out parcad.dev
         run: site/layout.sh site/build/client app/dist-web site/dist
-
       - name: Check what the deploy would send
-        run: cd site && bun x wrangler deploy --dry-run
-
+        run: cd site && bun install --frozen-lockfile && bun x wrangler deploy --dry-run
       - uses: actions/upload-artifact@v4
         with:
           name: parcad.dev
           path: site/dist
           if-no-files-found: error
 
+  # What a tag, or a deploy by hand, looks for on this commit.
+  tested:
+    needs: [look, corpus, pages]
+    if: >-
+      !cancelled() && needs.pages.result == 'success'
+      && (needs.corpus.result == 'success' || needs.corpus.result == 'skipped' && needs.look.outputs.measured == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "$GITHUB_SHA" > commit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parcad.dev-tested
+          path: commit
+
+  # As hosted.yml's: only main's caches are readable by every run, so a kernel a
+  # tag tested is fetched from the tag's run once it has passed.
+  keep:
+    needs: [look, kernel, host, landing, tested]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/release
+      - name: Which run tested a kernel nobody had yet
+        id: by
+        if: needs.look.outputs.measured != 'true'
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.tested.result }}" = success ]; then echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "${{ needs.look.outputs.tagged }}" = true ] || exit 0
+          for _ in $(seq 80); do
+            run=$(python3 packaging/release/plan.py --built web --sha "$GITHUB_SHA")
+            if [ -n "$run" ]; then echo "run=$run" >> "$GITHUB_OUTPUT"; exit 0; fi
+            sleep 15
+          done
+          echo "the tag's run has not passed in 20 minutes, so nothing is kept from it"
+      - uses: actions/download-artifact@v4
+        if: steps.by.outputs.run != ''
+        with:
+          name: web-kernel-page
+          path: kernel
+          run-id: ${{ steps.by.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Remember that this kernel measures right
+        if: steps.by.outputs.run != ''
+        uses: actions/cache/save@v4
+        with:
+          path: kernel
+          key: browser-kernel-${{ needs.look.outputs.geometry }}
+      - name: Drop the builds this one replaces
+        run: |
+          beyond() { gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$2" --sort created_at --order desc --limit 100 --json id --jq ".[$1:][].id"; }
+          {
+            for name in kernel-node kernel-page host landing; do beyond 1 "hosted-web-$name-"; done
+            beyond 1 occt-objects-wasm-
+            beyond 3 browser-kernel-
+          } | while read -r old; do gh cache delete "$old" --repo "$GITHUB_REPOSITORY"; done
+
   deploy:
-    needs: build
-    if: ${{ !cancelled() && inputs.deploy && (needs.build.result == 'success' || inputs.run) }}
+    needs: [look, tested]
+    if: ${{ !cancelled() && inputs.deploy && (inputs.run || needs.look.outputs.run || needs.tested.result == 'success') }}
     runs-on: ubuntu-24.04
     concurrency:
       group: parcad.dev
@@ -185,7 +471,7 @@ jobs:
         with:
           name: parcad.dev
           path: site/dist
-          run-id: ${{ inputs.run || github.run_id }}
+          run-id: ${{ inputs.run || needs.look.outputs.run || github.run_id }}
           github-token: ${{ github.token }}
 
       - name: Deploy to Cloudflare

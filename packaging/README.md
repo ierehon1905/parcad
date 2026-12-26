@@ -138,7 +138,8 @@ the check before a push is `--fast`.
 No desktop build stands between a tag and the hosted server. A version the
 server refuses is published nowhere: fix it and release the next one.
 
-`hosted.yml` also runs on every push to `main`, in a line of its own. It leaves
+`hosted.yml` also runs on every push to `main`, in a line of its own, and so does
+`web.yml`, which is made the same way for the site. It leaves
 what the next one goes on from: each job's `target/`, so cargo compiles only what
 changed (`release/kept.py`), the examples' pictures, and the worker under a name
 made from everything the corpus depends on (`release/geometry.py`). A push that
