@@ -26,7 +26,7 @@ type StaticStr = &'static str;
 const PRINT_CHECK_NOTE: &str = "`failed` is material under floor_mm, a returned shape in several pieces or a piece \
                above its bed: export_part, save_project and a saving edit_part refuse it unless \
                allow_failing gives the reason. `flagged` may not print as drawn, the likeliest to fail \
-               first: a piece bigger than the bed, a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
+               first: a piece bigger than the bed or standing on an edge of it, a named body in pieces, a ceiling on air, a wall under minimum_mm, a cut into \
                another feature, overhang under overhang_deg. `passed` found none of these and \
                measured nothing else. `tricks` are ops in the script that changed the shape so it prints, \
                listed under any verdict: the user's choice, not a fix. A part is done when this is \
@@ -40,7 +40,7 @@ mod bed;
 mod drawn;
 mod read_back;
 mod tricks;
-use bed::held_up;
+use bed::{held_up, on_the_bed, waits_for_a_way_up};
 use drawn::{corner_in_plan, in_object, InObject};
 pub use tricks::tricks;
 
@@ -596,7 +596,8 @@ fn angle_from(angle: OverhangAngle) -> &'static str {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PrintFinding {
     /// `pieces` (a body in several), `floating` (pieces that start above
-    /// the bed), `bed` (a piece bigger than the bed), `thin` (a wall or a feather), `collision` (a cut into a
+    /// the bed), `bed` (a piece bigger than the bed), `on_edge` (a piece with
+    /// nothing flat on the bed), `thin` (a wall or a feather), `collision` (a cut into a
     /// feature it was not for) or `overhang`; in `tricks`, `trick`.
     #[serde(deserialize_with = "read_back::finding_kind")]
     pub kind: StaticStr,
@@ -1207,12 +1208,11 @@ pub fn judge(
         overhang.iter().filter(|o| Holding::of(snapshot, o.body.as_deref()).is_none()).map(|o| BodyPrint::of(o, snapshot)).collect();
     debug_assert!(overhang.iter().all(|o| o.threshold_deg == angle.deg), "the worker measured at another angle than the doc states");
     // A ceiling on air is read before any wall: a thin wall is laid, and this is not.
-    let hanging = bodies.iter().filter(|_| !angle.supports);
+    let hanging = bodies.iter().filter(|b| !angle.supports && !waits_for_a_way_up(snapshot.print_layout.as_ref(), &b.body));
     let (open, leaning): (Vec<&BodyPrint>, Vec<&BodyPrint>) = hanging.partition(|b| b.open_ceiling().is_some());
     flagged.splice(named_count..named_count, open.iter().filter_map(|b| b.finding(angle)));
     flagged.extend(leaning.iter().filter_map(|b| b.finding(angle)));
-    // Before everything else flagged: a piece the bed does not take is not printed at all.
-    flagged.splice(0..0, snapshot.print_layout.iter().flat_map(|laid| laid.pieces.iter().filter_map(|piece| PrintFinding::off_the_bed(piece, &laid.bed))));
+    flagged.splice(0..0, on_the_bed(snapshot.print_layout.as_ref()));
     let unlisted = failed.len().saturating_sub(LISTED) + flagged.len().saturating_sub(LISTED);
     failed.truncate(LISTED);
     flagged.truncate(LISTED);

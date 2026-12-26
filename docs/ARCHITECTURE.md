@@ -2068,10 +2068,33 @@ whichever is on screen.
 
 Where a piece stands on the bed is for looking at. Bambu Studio 02 reads the
 file, keeps each piece's turn and places the pieces itself, so nothing here
-packs tightly. A lay-flat export was built and removed in September 2026
-(8c448582) because it did what a slicer does and few parts say which way up a
-piece goes. What a slicer cannot know is that way up, and that is what the
-file now carries.
+packs tightly. It is laid out as a careful person would (`print_layout/`):
+
+- `outline.rs` turns each piece on the bed until its straight sides run along
+  the bed's. A piece with none lies in its smallest box, a round one as it is.
+- `arrange.rs` turns alike pieces to lie alike, a mirrored pair with the same
+  end back, and stands them side by side in the script's order. Every piece goes
+  in rows about the middle of the bed, the tallest row at the back.
+- A part already drawn as it prints is not moved at all.
+
+A way up is the author's. A lay-flat export was built and removed in September
+2026 (8c448582) because it did what a slicer does and few parts say which way up
+a piece goes. What a slicer cannot know is that way up, and that is what the file
+now carries.
+
+A piece with no `.printedUp()` is stood as drawn. Where that leaves nothing flat
+on the bed (`drawn.rs`), it is laid on the largest flat side the bed takes, in the
+Print view and in the 3MF: a ring standing on its rim is no way to print it. That
+choice is never passed off as the author's. `print_check` flags `on_edge`, and asks
+the model for the `.printedUp()` with each flat side written out as the call that
+rests it there; the export names the pieces laid for want of one. It is a problem for
+the model to settle, so the view says nothing over or under the part, and the window
+lists it in Problems. What hangs of such a piece is not judged until it has a way up.
+A `.printedUp()` that leaves an edge down is the author's word: it stands so and is
+flagged, unless the user prints with supports.
+
+The side people see goes on the bed. It prints smooth there, and supports mark
+the side over it.
 
 The bed is the one `brief: { printer }` gives, or 256 mm when nobody has said.
 The size is the user's to state, `{ name, bed: [x, y, z] }`; the table of common

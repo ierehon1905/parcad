@@ -27,7 +27,22 @@ export interface PrintLayout {
     /** Row-major 4×4, as `Viewport.setBodyPose` takes. */
     pose: number[];
     over_by?: string;
+    /** Its script leaves nothing flat of it on the bed: it has no `.printedUp()` and is laid on its largest flat side, or it stands on an edge. */
+    on_edge?: "laid_flat" | "on_edge";
   }[];
+}
+
+/** The most pieces named in a sentence; the rest are counted. */
+const MOST_NAMED = 4;
+
+/** What a person is told of the pieces that lie flat for want of a way up, or stand on an edge; nothing when none does. */
+export function onEdgeWords({ pieces }: PrintLayout, how: "laid_flat" | "on_edge"): string | undefined {
+  const those = pieces.filter((piece) => piece.on_edge === how);
+  if (!those.length) return undefined;
+  const names = those.slice(0, MOST_NAMED).map((piece) => (piece.bodies.length ? piece.name : "the part"));
+  if (those.length > MOST_NAMED) names.push(`${those.length - MOST_NAMED} more`);
+  const which = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]!;
+  return how === "laid_flat" ? `No way up given for ${which}: laid on the largest flat side` : `On an edge on the bed: ${which}`;
 }
 
 const PLATE_MM = 3;

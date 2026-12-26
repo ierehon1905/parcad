@@ -48,7 +48,7 @@ import type { FaceMaterial, Viewport } from "./viewport";
  */
 /** One place the print check has something to say about. */
 export interface PrintFinding {
-  kind: "pieces" | "floating" | "bed" | "thin" | "collision" | "overhang";
+  kind: "pieces" | "floating" | "bed" | "on_edge" | "thin" | "collision" | "overhang";
   what: string;
   fix: string;
   body?: string;

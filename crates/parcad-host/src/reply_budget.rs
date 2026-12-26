@@ -11,6 +11,8 @@
 use serde_json::{json, Map, Value};
 
 mod focus;
+#[cfg(test)]
+mod verdict_tests;
 pub use focus::Focus;
 use focus::group_sizes;
 
@@ -166,8 +168,9 @@ pub fn hold(reply: &mut Value, focus: &Focus) {
             held = trimmed(&rounds);
         }
         for (i, list) in EASED.into_iter().enumerate() {
-            let room = if i < OF_A_VERDICT { REPLY_BUDGET_CHARS } else { EASED_TO_CHARS };
-            for round in [0, rounds.common / 2] {
+            // What fails keeps as many as fit, down to its first: `flagged` with no flag to read is no answer.
+            let (room, tried) = if i < OF_A_VERDICT { (REPLY_BUDGET_CHARS, (0..rounds.common).collect()) } else { (EASED_TO_CHARS, vec![0, rounds.common / 2]) };
+            for round in tried {
                 let mut eased = rounds.clone();
                 eased.eased.push((list, round));
                 let more = trimmed(&eased);
@@ -750,7 +753,7 @@ pub(super) mod tests {
         })
     }
 
-    fn listed(reply: &Value, key: &str) -> usize {
+    pub(super) fn listed(reply: &Value, key: &str) -> usize {
         reply[key].as_array().map_or(0, Vec::len)
     }
 
@@ -869,33 +872,6 @@ pub(super) mod tests {
             assert_eq!(listed(&held[of], list) + unlisted, listed(&whole[of], list), "{of}.{list} is listed or counted, every one");
             assert!(listed(&held[of], list) > 0, "{of}.{list} keeps one to read");
         }
-    }
-
-    /// A hundred tags and forty notes decide how far everything is halved; the
-    /// failing checks and the flags of a line each are then all given back.
-    #[test]
-    fn what_a_verdict_rests_on_is_not_cut_for_what_stands_beside_it() {
-        let failed = |i: usize| json!({ "check": format!("clear body{i}↔lid atLeast 0.4"), "measured_mm": 0.1, "why": "a lid that binds is forced and cracks" });
-        let trick = |i: usize| json!({ "kind": "trick", "what": format!("body `key{i}` carries a print trick: .teardropHoles() made 2 faces"), "fix": "f".repeat(260), "body": format!("key{i}") });
-        let flag = |i: usize| json!({ "kind": "pieces", "what": format!("body `body{i}` is 3 separate pieces"), "fix": "a cut ran through it, or two parts share one body", "body": format!("body{i}") });
-        let mut whole = reply(60);
-        for key in ["mechanism", "movements", "views", "unlocated_tags"] {
-            whole.as_object_mut().unwrap().remove(key);
-        }
-        whole["checks"]["failed"] = (0..5).map(failed).collect();
-        whole["print_check"]["failed"] = json!([]);
-        whole["print_check"]["flagged"] = (0..6).map(flag).collect();
-        whole["print_check"]["tricks"] = (0..9).map(trick).collect();
-        whole["notes"] = json!({ "source": "from the script, not measured", "values": (0..40).map(|i| json!({ "label": format!("the height of step {i}, mm"), "value": i })).collect::<Vec<_>>() });
-        let mut held = whole.clone();
-        hold(&mut held, &Focus::default());
-        assert!(chars(&held) <= REPLY_BUDGET_CHARS, "{}", chars(&held));
-        assert_eq!((listed(&held["checks"], "failed"), listed(&held["print_check"], "flagged")), (5, 6));
-        assert_eq!((held["print_check"]["flagged"][0]["fix"].as_str(), held["print_check"]["flagged"][1]["fix"].as_str()),
-                   (Some("a cut ran through it, or two parts share one body"), Some(AS_ABOVE)), "a fix is given once");
-        let tricks = &held["print_check"];
-        assert_eq!(listed(tricks, "tricks") + tricks["tricks_unlisted"]["unlisted"].as_u64().unwrap() as usize, 9);
-        assert!(held["notes"]["values_unlisted"]["ask"].as_str().unwrap().contains("read_project"));
     }
 
     #[test]

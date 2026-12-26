@@ -145,11 +145,13 @@ export class Shape {
    * Which way a body drawn in its assembled position prints: the axis that
    * points up on the printer. Mark the shape the returned object names.
    *
-   * - `"+z"` is as drawn, the default; `"-z"` prints it upside down; `"x"`,
+   * - `"+z"` is as drawn; `"-z"` prints it upside down; `"x"`,
    *   `"-x"`, `"y"`, `"-y"` stand it on a side; `[x, y, z]` is any direction.
-   * - Never move a body to print it: the 3MF and the window's Print view turn
-   *   each this way onto the bed. STL and STEP are as drawn.
+   * - Never move a body to print it: the 3MF and the Print view turn each
+   *   onto the bed. STL and STEP are as drawn.
    * - `print_check` measures overhang and bed fit this way up.
+   * - Put the side people see on the bed: it prints smooth; supports mark the
+   *   other.
    * - Bodies printed in place, such as a hinge, take none: draw them as they
    *   print, and let a `turns` or `slides` check move them ({@link TurnCheck}).
    *
@@ -158,6 +160,10 @@ export class Shape {
    *     const bracket = box(30, 12, 12).at(0, 0, 6).cut(cylinder(2.1, 14).rotate("y", 90).at(0, 0, 8));
    *     const pin = cylinder(2, 36).rotate("y", 90).at(0, 0, 8).printedUp("x");
    *     return { bracket, pin };
+   *
+   * @remarks
+   * A body with none is stood as drawn. Where that is on an edge it is laid on
+   * its largest flat side, and `print_check` asks for the call.
    */
   printedUp(up: PrintAxis | [number, number, number]): Shape {
     this.__s.printUp = upOnThePrinter("printedUp", up);

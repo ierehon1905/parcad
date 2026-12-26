@@ -34,6 +34,7 @@ pub(super) fn finding_kind<'de, D: Deserializer<'de>>(d: D) -> Result<&'static s
         "pieces" => Ok("pieces"),
         "floating" => Ok("floating"),
         "bed" => Ok("bed"),
+        "on_edge" => Ok("on_edge"),
         "thin" => Ok("thin"),
         "collision" => Ok("collision"),
         "overhang" => Ok("overhang"),

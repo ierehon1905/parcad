@@ -23,6 +23,7 @@ import type { ComponentChildren } from "preact";
 import * as engine from "../engine";
 import * as flagged from "../flagged";
 import { fmt } from "../engine";
+import { onEdgeWords } from "../print-view";
 import * as S from "../state";
 import type { PrintFinding } from "../state";
 import * as variants from "../variant-sweep";
@@ -460,18 +461,26 @@ function unmirrored(snapshot: Snapshot): Problem[] {
   }));
 }
 
+/** The pieces an `on_edge` finding is about: it names its first, and speaks for every one that stands as that one does. */
+function onEdge(snapshot: Snapshot, f: PrintFinding) {
+  const layout = snapshot.print_layout;
+  const how = layout?.pieces.find((piece) => piece.bodies.length === 0 || piece.bodies.includes(f.body ?? ""))?.on_edge;
+  return how && { words: onEdgeWords(layout!, how), bodies: layout!.pieces.filter((piece) => piece.on_edge === how).flatMap((piece) => piece.bodies) };
+}
+
 function printFindings(snapshot: Snapshot): Problem[] {
   const named = snapshot.named_bodies !== undefined;
   return (snapshot.print_check?.flagged ?? []).map((f, i) => ({
     key: `finding/${f.kind}/${i}`,
     tone: "note",
-    bodies: [...(named && f.body ? [f.body] : []), ...(f.between ?? [])],
+    bodies: f.kind === "on_edge" ? (onEdge(snapshot, f)?.bodies ?? []) : [...(named && f.body ? [f.body] : []), ...(f.between ?? [])],
     faces: f.faces,
     text: (
       <FindingText
         finding={f}
         named={named}
         pieces={snapshot.named_bodies?.find((body) => body.name === f.body)?.pieces}
+        edge={f.kind === "on_edge" ? onEdge(snapshot, f)?.words : undefined}
         printed={snapshot.print_check?.bodies?.find((body) => body.body === f.body)}
       />
     ),
@@ -479,7 +488,7 @@ function printFindings(snapshot: Snapshot): Problem[] {
 }
 
 /** One flagged finding: its kind, where, and its own number. */
-function FindingText({ finding: f, pieces, named, printed }: { finding: PrintFinding; pieces?: number; named: boolean; printed?: Printed }) {
+function FindingText({ finding: f, pieces, edge, named, printed }: { finding: PrintFinding; pieces?: number; edge?: string; named: boolean; printed?: Printed }) {
   const where = named && f.body ? ` in ${f.body}` : "";
   switch (f.kind) {
     case "thin":
@@ -547,6 +556,8 @@ function FindingText({ finding: f, pieces, named, printed }: { finding: PrintFin
           {(named && f.body) || "The part"} is too big for the bed: {f.what.split(": ").at(-1)}
         </>
       );
+    case "on_edge":
+      return <>{edge ?? `A piece stands on an edge${where}`}</>;
     case "floating":
       return <>A piece starts above the bed{where}</>;
   }
