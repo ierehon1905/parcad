@@ -90,7 +90,7 @@ jobs:
           name: kernel
           do: keep
 
-  # The program that puts the cases to the worker.
+  # The program that puts the cases to the worker, and what reads a case its own font.
   judge:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -99,11 +99,13 @@ jobs:
       - uses: ./.github/actions/kept-build
         with:
           name: judge
-      - run: cargo build --locked --release -p parcad-eval
+      - run: cargo build --locked --release -p parcad-eval -p parcad-font
       - uses: actions/upload-artifact@v4
         with:
           name: hosted-judge
-          path: target/release/parcad-eval
+          path: |
+            target/release/parcad-eval
+            target/release/parcad-font
           compression-level: 1
           retention-days: 3
       - uses: ./.github/actions/kept-build
@@ -140,9 +142,11 @@ jobs:
       - name: Measure this share of the corpus
         run: |
           chmod +x bin/*
+          export PARCAD_FONT_READER="$PWD/bin/parcad-font"
           PARCAD_OCCT_WORKER="$PWD/bin/parcad-occt-worker" bin/parcad-eval --shard ${{ matrix.share }}/10
 
   tests:
+    name: tests (${{ matrix.of }})
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     strategy:
@@ -176,8 +180,9 @@ jobs:
       - uses: ./.github/actions/kept-build
         with:
           name: host
+      # The desktop build's cache too, whichever of them builds the libraries first.
       - name: Restore the photo renderers' libraries
-        uses: actions/cache/restore@v4
+        uses: actions/cache@v4
         with:
           path: target/ospray/install-*
           key: ospray-x86_64-unknown-linux-gnu-${{ hashFiles('tools/build-photo.sh') }}

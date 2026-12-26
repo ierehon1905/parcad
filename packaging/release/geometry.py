@@ -17,12 +17,12 @@ import subprocess
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-# Neither the worker, the corpus runner nor tools/run.ts compiles, imports or reads these.
+# Neither the worker, the corpus runner nor tools/run.ts (which runs parcad-font) compiles, imports or reads these.
 ELSEWHERE = (
     ".cursor-plugin/", ".githooks/", ".github/", "docs/", "edge/", "eval/field/", "field/", "packaging/", "relay/",
     "showcase/", "site/", "web/", "app/e2e/", "app/public/", "app/src/ui/", "app/src/viewer/", "app/src/page/",
-    "app/src/intellisense/", "app/src-tauri/", "crates/parcad-cli/", "crates/parcad-font/", "crates/parcad-host/",
-    "crates/parcad-photo/", "crates/parcad-wasm/", "crates/parcad-wasm-host/",
+    "app/src/intellisense/", "app/src-tauri/", "crates/parcad-cli/", "crates/parcad-host/", "crates/parcad-photo/",
+    "crates/parcad-wasm/", "crates/parcad-wasm-host/",
 )
 # How the worker is built and run there does count.
 HERE_ALL_THE_SAME = (".github/actions/kernel/", ".github/workflows/hosted.yml")

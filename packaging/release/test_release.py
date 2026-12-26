@@ -85,7 +85,7 @@ class Geometry(unittest.TestCase):
     def test_what_the_corpus_can_depend_on_counts(self):
         for path in (
             "crates/parcad-core/src/graph.rs", "vendor/occt-sys/patches/0001-a.patch", "app/src/dsl/holes.ts",
-            "app/src/glyphs.ts", "eval/cases/bracket.json", "examples/bracket.js", "tools/run.ts", "Cargo.lock",
+            "app/src/glyphs.ts", "eval/cases/bracket.json", "examples/bracket.js", "crates/parcad-font/src/lib.rs", "tools/run.ts", "Cargo.lock",
             ".cargo/config.toml", "rust-toolchain.toml", "app/bun.lock", ".github/workflows/hosted.yml", "never/seen/before.rs",
         ):
             self.assertTrue(geometry.counts(path), path)
