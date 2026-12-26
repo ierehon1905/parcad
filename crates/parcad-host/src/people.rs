@@ -11,6 +11,8 @@
 //! step and what stopped it last. The stats folder holds one [`Tally`] of
 //! counts by week, with no account in it. The first is what lets the second
 //! count a person once, across restarts; `edge/src/pages.ts` tells people so.
+//!
+//! docs/HOSTING.md, "How people get on".
 
 use crate::limits::{date_of, unix_now};
 use crate::stats::{Asked, Outcome};

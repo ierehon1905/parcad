@@ -202,6 +202,7 @@ pub struct PairsFitted {
 /// bounded instead, [`BodyFit::clearance_at_least_mm`]: clear by at least
 /// the gap between boxes that hold each face, with neither body holding the
 /// other. A pair that could touch or interfere is always measured.
+/// docs/GOTCHAS.md, "Only the nearest body pairs are measured exactly".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Exactly {
     /// How many of the nearest clear pairs are measured, in each group a

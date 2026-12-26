@@ -1,3 +1,5 @@
+// The lines a part is cut along, and pins across a flat cut: docs/ARCHITECTURE.md, "A seam is the user's line" and "Pins, numbers and pieces that drop in".
+
 import { checkSection, type SectionEntry } from "./section";
 import { isObject, list, unknownKeys } from "../selectors";
 import { describeArgument } from "./selections";

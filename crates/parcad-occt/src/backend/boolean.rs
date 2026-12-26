@@ -112,6 +112,7 @@ pub(in crate::backend) fn boxes_apart(a: Option<(DVec3, DVec3)>, b: Option<(DVec
 /// tight box of a spline surface is an optimisation over it — 5 s of a 14 s
 /// build went there — so the enclosing box answers when it can and the tight
 /// one is computed only for a pair it leaves open, once.
+/// docs/GOTCHAS.md, "`BRepBndLib::Add` does not enclose the shape".
 pub(in crate::backend) struct Reach {
     pub(in crate::backend) shape: Shape,
     pub(in crate::backend) enclosing: Option<(DVec3, DVec3)>,

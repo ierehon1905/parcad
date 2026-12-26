@@ -19,6 +19,8 @@
 //! `save_project` is ordered for. An MCP request that waits on the window
 //! (`set_script`'s `wait_s`) simply stays pending between calls, and the page
 //! polls it again once it has drawn.
+//!
+//! docs/ARCHITECTURE.md, "A third host".
 
 use crate::assets::{Asset, Assets};
 use crate::{mcp, routes, service, session};

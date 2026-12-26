@@ -7,6 +7,8 @@
 //! cut took from its tool side, read off the faces' own provenance
 //! (`FaceSummary::made_by`); its diameter is the wall's radius, never the
 //! number asked for.
+//!
+//! docs/GOTCHAS.md, "A number does not say which call returned it".
 
 use parcad_core::graph::{Doc, NodeId, Op, V3};
 use parcad_occt::protocol::FaceSummary;

@@ -498,7 +498,7 @@ export const accountDoor: AccountDoor | null = accountServer
  * storage or in an account on a server, where there is no path to give an
  * editor — so `openProjectSource`
  * is not a thing that fails there, it is a thing that does not exist, and the
- * button for it is not drawn. See CLAUDE.md, "A control that cannot do
+ * button for it is not drawn. See app/CLAUDE.md, "A control that cannot do
  * anything is deleted, not dimmed".
  */
 export const partsAreFiles = !inPage;

@@ -10,6 +10,8 @@
 //! `flagged` one passes with its flags named. Every number here is measured
 //! on the exact solid; the thresholds are the only opinion, and they are in
 //! the reply.
+//!
+//! Which ways out a flag offers, and why none is left as words: docs/PERCEPTION.md §27.
 
 use crate::{round_mm, round_point, ChecksReport, Collision, EvaluationSnapshot};
 use parcad_core::mesh::Tessellation;

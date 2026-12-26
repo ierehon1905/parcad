@@ -14,6 +14,8 @@
 //! [`RIM_MM`] clear of the side's own rims, or the plate at the fin's foot
 //! would be beside it, and a knife edge is asked all along it. A piece thin throughout is never excused either,
 //! however well carried: that colour would not be printed at all.
+//!
+//! docs/GOTCHAS.md, "A colour running out failed the print check".
 
 use super::*;
 use crate::protocol::{Beside, BESIDE_LOOK_MM};

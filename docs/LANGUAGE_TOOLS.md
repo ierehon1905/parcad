@@ -59,7 +59,7 @@ discover any of those. Two sting in particular. `loft` and `sweep` are the ops
 CLAUDE.md holds up as the trap — shipped, measured exact, and moving nothing
 closer to building; an op no example uses is invisible on the agent surface,
 which is one concrete reason why. And `clearance` / `counterbore` /
-`METRIC_FASTENERS` are the fastener table CLAUDE.md says must *never* be a
+`METRIC_FASTENERS` are the fastener table app/CLAUDE.md says must *never* be a
 literal in a part: the rule existed while the agent surface never mentioned the
 table it points at.
 
