@@ -4,6 +4,7 @@
 //!     cargo run -p parcad-eval -- --case bracket
 //!     cargo run -p parcad-eval -- --update
 //!     cargo run -p parcad-eval -- --jobs 1     # one case at a time
+//!     cargo run -p parcad-eval -- --shard 3/8  # the third of eight machines' shares
 //!
 //! Two things it exists to catch, which nothing else here does:
 //!
@@ -45,11 +46,20 @@ struct Args {
     update: bool,
     /// How many cases run at once; half the machine's threads unless `--jobs` says.
     jobs: usize,
+    /// This machine's share and how many there are, counted from one.
+    shard: Option<(usize, usize)>,
+}
+
+fn parse_shard(text: &str) -> Option<(usize, usize)> {
+    let (which, of) = text.split_once('/')?;
+    let (which, of) = (which.parse().ok()?, of.parse().ok()?);
+    (1..=of).contains(&which).then_some((which, of))
 }
 
 fn parse_args() -> Result<Args> {
     let mut filter = None;
     let mut update = false;
+    let mut shard = None;
     let mut jobs = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
 
     let mut it = std::env::args().skip(1);
@@ -71,13 +81,18 @@ fn parse_args() -> Result<Args> {
                 let n = it.next().context("--jobs needs a number")?;
                 jobs = n.parse().ok().filter(|&j: &usize| j > 0).with_context(|| format!("--jobs {n:?}: give a whole number above zero"))?;
             }
+            "--shard" => {
+                let text = it.next().context("--shard needs a share, such as 3/8")?;
+                shard = Some(parse_shard(&text).with_context(|| format!("--shard {text:?}: give which share and of how many, such as 3/8"))?);
+            }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: parcad-eval [--case NAME] [--update] [--jobs N]\n\
+                    "usage: parcad-eval [--case NAME] [--update] [--jobs N] [--shard K/N]\n\
                      \n\
                      Runs every case in eval/cases against the recorded measurements.\n\
                      --update rewrites those measurements from what was observed.\n\
-                     --jobs N runs N cases at once (default: half the machine's threads)."
+                     --jobs N runs N cases at once (default: half the machine's threads).\n\
+                     --shard K/N runs the Kth of N shares, which between them hold every case once."
                 );
                 std::process::exit(0);
             }
@@ -85,7 +100,32 @@ fn parse_args() -> Result<Args> {
         }
     }
 
-    Ok(Args { filter, update, jobs })
+    Ok(Args { filter, update, jobs, shard })
+}
+
+/// Which of `costs` the `which`th of `of` machines takes, dearest first: each is
+/// dealt to the machine with the least so far, so the slow parts spread out, and
+/// a machine begins with its slowest while there is something to run beside it.
+fn share(costs: &[f64], (which, of): (usize, usize)) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..costs.len()).collect();
+    order.sort_by(|&a, &b| costs[b].total_cmp(&costs[a]).then(a.cmp(&b)));
+    let mut held = vec![0.0; of];
+    let mut mine = Vec::new();
+    for case in order {
+        let least = (0..of).min_by(|&a, &b| f64::total_cmp(&held[a], &held[b])).expect("at least one share");
+        held[least] += costs[case];
+        if least + 1 == which {
+            mine.push(case);
+        }
+    }
+    mine
+}
+
+/// What a case is likely to cost, for dealing. One that states a budget is slow
+/// and takes about a third of it; one that does not takes a second.
+fn likely_cost(case: &Case) -> f64 {
+    let stated = case.brep.as_ref().and_then(|expect| expect.timeout_s);
+    stated.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(4.0)
 }
 
 fn load_cases(root: &Path, filter: Option<&str>) -> Result<Vec<(PathBuf, Case)>> {
@@ -495,7 +535,13 @@ fn run_case(root: &Path, path: &Path, mut case: Case, brep_note: Option<&str>, u
 fn main() -> Result<()> {
     let args = parse_args()?;
     let root = repo_root();
-    let cases = load_cases(&root, args.filter.as_deref())?;
+    let mut cases = load_cases(&root, args.filter.as_deref())?;
+    if let Some(shard) = args.shard {
+        let costs: Vec<f64> = cases.iter().map(|(_, case)| likely_cost(case)).collect();
+        let mine = share(&costs, shard);
+        println!("share {} of {}: {} of {} cases\n", shard.0, shard.1, mine.len(), cases.len());
+        cases = mine.into_iter().map(|at| cases[at].clone()).collect();
+    }
 
     if cases.is_empty() {
         anyhow::bail!(
@@ -608,4 +654,34 @@ fn main() -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_shard, share};
+
+    #[test]
+    fn the_shares_hold_every_case_once() {
+        let costs: Vec<f64> = (0..379).map(|i| if i % 40 == 0 { 120.0 + i as f64 } else { 20.0 }).collect();
+        for of in [1, 2, 8, 400] {
+            let mut dealt: Vec<usize> = (1..=of).flat_map(|which| share(&costs, (which, of))).collect();
+            dealt.sort_unstable();
+            assert_eq!(dealt, (0..379).collect::<Vec<_>>(), "{of} shares");
+        }
+    }
+
+    #[test]
+    fn the_dearest_cases_are_on_machines_of_their_own() {
+        let costs = [5.0, 360.0, 5.0, 180.0, 5.0, 120.0];
+        let shares: Vec<_> = (1..=3).map(|which| share(&costs, (which, 3))).collect();
+        assert_eq!(shares, [vec![1], vec![3], vec![5, 0, 2, 4]]);
+    }
+
+    #[test]
+    fn a_share_is_one_of_those_there_are() {
+        assert_eq!(parse_shard("3/8"), Some((3, 8)));
+        for wrong in ["0/8", "9/8", "3", "3/0", "a/b", ""] {
+            assert_eq!(parse_shard(wrong), None, "{wrong:?}");
+        }
+    }
 }

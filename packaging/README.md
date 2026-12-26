@@ -124,7 +124,7 @@ there `release.yml` runs by itself:
 |---|---|---|
 | `plan` | — | refuses a tag that is not the workspace's version or has no notes; finds what this commit has built already, on `main` or in a rehearsal, so nothing is built twice |
 | `linux`, `macos`, `windows`, `web` | `plan` | build what is missing |
-| `hosted` | `plan` | `hosted.yml`: the server's image, every piece of it built on a machine of its own, the corpus dealt over ten, put through every hosted path once and pushed under no name anyone follows |
+| `hosted` | `plan` | `hosted.yml`: the server's image, every piece of it built on a machine of its own, the corpus dealt over eight, put through every hosted path once and pushed under no name anyone follows |
 | `live` | `hosted` | names that image `<version>` and `hosted`, which the server takes within seconds |
 | `server` | `live` | watches mcp.parcad.dev take that image by itself (`hetzner/README.md`, "Upgrading") and keep it; fails if it went back |
 | `release` | every platform and `server` | signs the updater bundles, uploads to a draft, compares it with what was built, publishes |

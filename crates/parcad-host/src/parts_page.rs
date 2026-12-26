@@ -108,11 +108,15 @@ pub fn keep_picture(project: &str, version: &str, evaluated: &crate::service::Ev
 const EXAMPLE_KERNEL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Draw every part of a folder of examples, for the server that ships it: a part of no account keeps no picture of
-/// its own. Says each part drawn, or why it was not.
+/// its own. A picture already there of the script as it is stays. Says each part drawn, or why it was not.
 pub fn draw_examples(shipped: &std::path::Path, mut say: impl FnMut(&str, Result<(), String>)) -> Result<(), String> {
     for path in projects::list()? {
         let drawn = || {
             let version = projects::digest(&path)?;
+            let kept = projects::shipped_pictured(shipped, &path);
+            if kept.is_some_and(|kept| kept.source.as_deref() == Some(&version) && kept.look == Some(LOOK)) {
+                return Ok(());
+            }
             let built = crate::service::resolve_script(None, Some(&path), &[], None)?.build(crate::script::BACKSTOP)?;
             let doc = crate::service::parse_graph(built.graph)?;
             let evaluated = crate::service::evaluate_shapes(&doc, EXAMPLE_KERNEL)?;

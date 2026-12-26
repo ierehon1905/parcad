@@ -114,7 +114,8 @@ jobs:
           name: judge
           do: keep
 
-  # Every case, on the worker that ships, dealt over ten machines.
+  # Every case, on the worker that ships, dealt over eight machines: more would
+  # only wait for the one with the folding fan, which takes two minutes by itself.
   corpus:
     needs: [kernel, judge]
     if: needs.kernel.outputs.measured != 'true' && needs.kernel.outputs.tagged != 'true'
@@ -122,7 +123,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        share: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,7 +144,7 @@ jobs:
         run: |
           chmod +x bin/*
           export PARCAD_FONT_READER="$PWD/bin/parcad-font"
-          PARCAD_OCCT_WORKER="$PWD/bin/parcad-occt-worker" bin/parcad-eval --shard ${{ matrix.share }}/10
+          PARCAD_OCCT_WORKER="$PWD/bin/parcad-occt-worker" bin/parcad-eval --shard ${{ matrix.share }}/8
 
   tests:
     name: tests (${{ matrix.of }})
