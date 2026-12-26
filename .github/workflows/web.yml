@@ -66,7 +66,7 @@ jobs:
   look:
     if: ${{ !inputs.run }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     outputs:
       run: ${{ steps.built.outputs.run }}
       tagged: ${{ steps.tagged.outputs.tagged }}
@@ -87,6 +87,22 @@ jobs:
         id: tagged
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: git ls-remote --tags origin 'v*' | grep -q "^$GITHUB_SHA" && echo "tagged=true" >> "$GITHUB_OUTPUT" || true
+      # GitHub gives us twenty machines at once, and the release's server build has the use of them first.
+      - name: Wait for the tag's run to be done with the server
+        if: steps.tagged.outputs.tagged == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=push&head_sha=$GITHUB_SHA&per_page=50" --jq \
+              '[.workflow_runs[] | select(.name == "release" and .head_branch != "main")][0].id // empty') || run=
+            if [ -n "$run" ]; then
+              live=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.name == "live") | .status') || live=
+              if [ "$live" = completed ]; then exit 0; fi
+            fi
+            sleep 15
+          done
+          echo "the release has not got to its server in 15 minutes: building beside it"
       - name: What the kernel depends on
         id: keys
         env:
