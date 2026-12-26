@@ -481,6 +481,12 @@ the clamp and none can lift it, so `git push` under `taskpolicy` clamps the
 gate too. `tools/check-turn.py` refuses such a start and names the fix. The low
 priority was for several checks at once, and only one of a kind runs now.
 
+### Every worktree runs the main checkout's git hooks
+
+`core.hooksPath` can be an absolute path, and then a hook edited in a worktree is not
+the one its commit or push runs. A change to `.githooks/` takes effect once the
+checkout that path names has it (2026-12-26: a push ran the check it was replacing).
+
 ### Two checkouts sharing one `CARGO_TARGET_DIR` overwrite each other
 
 Cargo hashes a path dependency's artifacts by its path *relative to the
