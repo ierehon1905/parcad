@@ -23,6 +23,7 @@ import type { ComponentChildren } from "preact";
 import * as engine from "../engine";
 import * as flagged from "../flagged";
 import { fmt } from "../engine";
+import { onEdge } from "../print-view";
 import * as S from "../state";
 import type { PrintFinding } from "../state";
 import * as variants from "../variant-sweep";
@@ -461,8 +462,21 @@ function unmirrored(snapshot: Snapshot): Problem[] {
 }
 
 function printFindings(snapshot: Snapshot): Problem[] {
+  const flagged = snapshot.print_check?.flagged ?? [];
+  const first = flagged.findIndex((f) => f.kind === "on_edge");
+  // The findings on edges name only the first of their pieces each: the layout knows every one, and how it lies.
+  return flagged.flatMap((f, i) => (f.kind !== "on_edge" ? [printFinding(snapshot, f, i)] : i === first ? standing(snapshot) : []));
+}
+
+/** The pieces with nothing flat on the bed as the script leaves them. */
+function standing(snapshot: Snapshot): Problem[] {
+  const rows = snapshot.print_layout ? onEdge(snapshot.print_layout) : [];
+  return rows.map(({ words, bodies }, i) => ({ key: `finding/on_edge/${i}`, tone: "note", bodies, faces: [], text: <>{words}</> }));
+}
+
+function printFinding(snapshot: Snapshot, f: PrintFinding, i: number): Problem {
   const named = snapshot.named_bodies !== undefined;
-  return (snapshot.print_check?.flagged ?? []).map((f, i) => ({
+  return {
     key: `finding/${f.kind}/${i}`,
     tone: "note",
     bodies: [...(named && f.body ? [f.body] : []), ...(f.between ?? [])],
@@ -475,7 +489,7 @@ function printFindings(snapshot: Snapshot): Problem[] {
         printed={snapshot.print_check?.bodies?.find((body) => body.body === f.body)}
       />
     ),
-  }));
+  };
 }
 
 /** One flagged finding: its kind, where, and its own number. */
@@ -547,6 +561,8 @@ function FindingText({ finding: f, pieces, named, printed }: { finding: PrintFin
           {(named && f.body) || "The part"} is too big for the bed: {f.what.split(": ").at(-1)}
         </>
       );
+    case "on_edge":
+      return null; // `standing` says it, for every piece.
     case "floating":
       return <>A piece starts above the bed{where}</>;
   }

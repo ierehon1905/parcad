@@ -1607,18 +1607,25 @@ window's alone. The examples of a hosted server belong to no account and have
 nowhere to keep one: the release draws them once (`parcad draw-examples`) into
 `.previews/` beside the parts.
 
-The page, a part in it and the controls over the part are in eleven languages.
-`words-en.ts` is the list of what they say and the measure of the others
-(`viewer/languages/`, one file each): each is an object of its type, so a language
-that lacks a word does not compile. The language is the one the chat names
-(`hostContext.locale`, `openai.locale`), else the browser's, else English, and may
-come after the page has begun to speak, so what is on screen is kept as what was
-meant (`Said`) and said again. Numbers take their plural, and days their names,
-from the browser's `Intl`. English stay what the model reads, the names people
-gave, and what the server says when it refuses. The window shares the controls,
-never picks another language and does not carry them. The build turns the letters
-back from the escapes esbuild writes them in, which would be code nobody can read,
-and leaves the characters nobody can see escaped.
+The page, a part in it and the controls over the part are in eleven languages,
+and the page carries only English. `words-en.ts` is the list of what they say and
+the measure of the others: files of `viewer/languages/`, compiled into the host
+(`words.rs`). The page asks for the person's once it knows them
+(`parts_page { words }`, `viewer/speaking.ts`): the chat's own language
+(`hostContext.locale`, `openai.locale`), else the browser's. Claude is in English
+for whoever's language it lacks, so there the browser is asked. So a language
+adds nothing to a page near its limit, and a new or a mended one reaches the pages
+chats already keep, which ChatGPT renews only at its review.
+
+A list is data, since a page may run nothing it was sent: `{0}` stands for a value,
+and a word with plural forms takes the one its number asks for, by the browser's
+`Intl`. A word a list lacks is said in English. Until the words are there the page
+draws and says nothing, 1.5 s at most, so that no English turns into another
+language in front of the person; claude.ai answers such a call in 0.2 to 0.6 s
+(measured 2026-12-26). What is on screen is kept as what was meant (`Said`), so
+words that come later still replace the English. English stays what the model reads,
+the names people gave, and what the server says when it refuses. The window shares
+the controls and never picks another language.
 
 ChatGPT serves a page as its directory last reviewed it, by address, so a page
 that reads a new kind of reply needs a new address: `VIEWER_URI` is numbered, and
@@ -2081,10 +2088,37 @@ whichever is on screen.
 
 Where a piece stands on the bed is for looking at. Bambu Studio 02 reads the
 file, keeps each piece's turn and places the pieces itself, so nothing here
-packs tightly. A lay-flat export was built and removed in September 2026
-(8c448582) because it did what a slicer does and few parts say which way up a
-piece goes. What a slicer cannot know is that way up, and that is what the
-file now carries.
+packs tightly. It is laid out as a careful person would (`print_layout/`):
+
+- `outline.rs` turns each piece on the bed until its straight sides run along
+  the bed's. A piece with none lies in its smallest box, a round one as it is.
+- `arrange.rs` turns alike pieces to lie alike, a mirrored pair with the same
+  end back, and stands them side by side in the script's order. Every piece goes
+  in rows about the middle of the bed, the tallest row at the back.
+- A part already drawn as it prints is not moved at all, unless the bed takes it
+  only turned square: a 200 mm plate drawn at 45° is 283 mm across.
+
+A way up is the author's. A lay-flat export was built and removed in September
+2026 (8c448582) because it did what a slicer does and few parts say which way up
+a piece goes. What a slicer cannot know is that way up, and that is what the file
+now carries.
+
+A piece with no `.printedUp()` is stood as drawn. Where that leaves nothing flat
+on the bed (`drawn.rs`, where a loft's straight side counts as flat and the kernel
+calls it a spline), it is laid on the largest flat side the bed takes, in the
+Print view and in the 3MF: a ring standing on its rim is no way to print it. That
+choice is never passed off as the author's. `print_check` flags `on_edge`, and asks
+the model for the `.printedUp()` with each flat side written out as the call that
+rests it there; the export names the pieces laid for want of one. It is a problem for
+the model to settle, so the view says nothing over or under the part, and the window
+lists it in Problems. What hangs of such a piece is not judged until it has a way up.
+A `.printedUp()` that leaves an edge down is the author's word: it stands so and is
+flagged, unless the user prints with supports. Bodies printed in place are never
+laid or asked for a way up: they are drawn as they print, and one given a way of its
+own comes apart from the rest.
+
+The side people see goes on the bed. It prints smooth there, and supports mark
+the side over it.
 
 The bed is the one `brief: { printer }` gives, or 256 mm when nobody has said.
 The size is the user's to state, `{ name, bed: [x, y, z] }`; the table of common

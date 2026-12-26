@@ -2390,8 +2390,8 @@ impl ServerHandler for Parcad {
         let arguments = request.arguments.as_ref().map(|a| serde_json::to_vec(a).unwrap_or_default()).unwrap_or_default();
         let draws = renders_the_viewer(&context);
         // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
-        let alone = |field| request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key(field));
-        let (counting, drawing) = (alone("tally"), alone("draw"));
+        let alone = |tool: &str, field| request.name == tool && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key(field));
+        let (counting, drawing, speaking) = (alone("view_part", "tally"), alone("view_part", "draw"), alone("parts_page", "words"));
         // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
         if request.name == "view_part" && request.arguments.as_ref().is_some_and(only_waits) {
             // rmcp marks a cancelled request and runs on: a view that let go of its wait is gone, so the wait ends with it.
@@ -2414,13 +2414,13 @@ impl ServerHandler for Parcad {
                 limits::kind(&request.name)
             },
             exports: request.name == "export_part",
-            loops: !counting,
+            loops: !counting && !speaking,
         };
         let started = std::time::Instant::now();
         let admitted = match limits::admit(&tenant, &ask).await {
             Ok(admitted) => admitted,
             Err(limited) => {
-                if !drawing {
+                if !drawing && !speaking {
                     stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name), client);
                 }
                 return Ok(limited_in_the_result(&limited));
@@ -2440,8 +2440,8 @@ impl ServerHandler for Parcad {
                 (outcome_of(&replied), replied)
             }
         };
-        // The counts, and pictures for the cards on screen, are what the page did, not a call the person made: no activity, no streak, no time.
-        if counting || drawing {
+        // The counts, the page's words, and pictures for the cards on screen, are what the page did, not a call the person made: no activity, no streak, no time.
+        if counting || drawing || speaking {
             return replied;
         }
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome, client);

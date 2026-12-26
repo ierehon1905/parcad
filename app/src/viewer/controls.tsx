@@ -82,7 +82,7 @@ const wide = signal(WIDE.matches);
 WIDE.addEventListener("change", () => (wide.value = WIDE.matches));
 /** As narrow as a phone, or as a chat beside something else. */
 const NARROW = matchMedia("(max-width: 26rem)");
-const narrow = signal(NARROW.matches);
+export const narrow = signal(NARROW.matches);
 NARROW.addEventListener("change", () => (narrow.value = NARROW.matches));
 export const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
 /** A small card that can be expanded is for looking: the work is done where it expands to, so it shows two buttons and whatever tool is in use. */

@@ -1,0 +1,143 @@
+{
+  "waiting": "In attesa del pezzo…",
+  "building": "Creazione del pezzo…",
+  "buildingFor": "Creazione del pezzo… {0} s",
+  "unpacking": "Preparazione del modello…",
+  "readingParts": "Caricamento dei tuoi pezzi…",
+  "notPassed": "La chat non ha passato il pezzo al visualizzatore.",
+  "openInApp": "È aperto in ParCAD.",
+  "notBuilt": "Impossibile creare il pezzo.",
+  "notOpened": "Impossibile aprire il pezzo.",
+  "listNotPassed": "La chat non ha passato l’elenco dei pezzi alla pagina.",
+  "unreadable": "Il server ha inviato un pezzo che questo visualizzatore non sa leggere ({0}). Aggiorna ParCAD.",
+  "unnamed": "Il server non ha inviato né il nome né lo script del pezzo. Aggiorna ParCAD.",
+  "noChat": "Nessuna connessione con la chat: {0}",
+  "mm": "mm",
+  "mm3": "mm³",
+  "decimal": ",",
+  "addingDetail": "aggiunta dei dettagli…",
+  "simplified": "vista semplificata",
+  "tapToPin": "Tocca per segnare un punto",
+  "dragToDraw": "Trascina per disegnare",
+  "clickToPin": "Fai clic per segnare un punto",
+  "clickOrPencil": "Fai clic per segnare un punto · con la matita cerchi o colori una zona",
+  "dragOrClick": "Trascina per cerchiare o colorare una zona · fai clic per segnare un punto",
+  "marked": {
+    "one": "{0} segno",
+    "other": "{0} segni"
+  },
+  "spotsMarked": {
+    "one": "{0} punto segnato",
+    "other": "{0} punti segnati"
+  },
+  "forAssistant": " per l’assistente",
+  "marksNotPassed": " · questa chat non trasmette i segni",
+  "clear": "cancella",
+  "clearMarks": "Cancella i segni",
+  "shownAs": "Vista",
+  "model": "Modello",
+  "modelText": "Il pezzo così come si usa.",
+  "print": "Stampa",
+  "printText": "Le parti sul piatto della stampante, così come si stampano. Ciò che non ci sta è in rosso.",
+  "photo": "Foto",
+  "photoText": "Illuminato e fotografato mentre lo giri. Diventa nitido quando ti fermi.",
+  "expand": "Espandi",
+  "restore": "Ripristina",
+  "backToChat": "Torna alla chat",
+  "more": "Altro",
+  "draw": "Disegna sul pezzo",
+  "drawText": "Cerchia o colora un punto e l’assistente saprà dov’è. Premi di nuovo per girare il pezzo.",
+  "bodies": "Corpi",
+  "allBodies": {
+    "one": "{0} corpo",
+    "other": "{0} corpi"
+  },
+  "someBodies": "{0} corpi su {1}",
+  "fold": "Comprimi {0}",
+  "unfold": "Espandi {0}",
+  "movement": "Movimento",
+  "move": "Muovi {0}",
+  "stop": "Ferma {0}",
+  "section": "Sezione",
+  "sectionText": "Taglia il pezzo con un piano per vedere dall’interno una parete o una cavità.",
+  "sectionLabel": "sezione",
+  "off": "no",
+  "noSection": "Nessuna sezione",
+  "noSectionText": "Il pezzo intero.",
+  "cutAcross": "Sezione su {0}",
+  "cutAcrossText": "Taglia il pezzo a metà con un piano perpendicolare all’asse {0}. Sposta il piano con il cursore che appare.",
+  "flip": "Inverti il taglio",
+  "flipText": "Tieni l’altra metà.",
+  "photoSetup": "Preparazione della foto…",
+  "photoLoading": "Caricamento della foto… {0}%",
+  "noPhoto": "Nessuna foto: {0}",
+  "photoAgain": "Scegli di nuovo Foto per continuare.",
+  "scenes": {
+    "studio": [
+      "Studio",
+      "Fondo bianco e luce morbida."
+    ],
+    "window": [
+      "Finestra",
+      "Luce del giorno da un lato: risaltano nervature e strati."
+    ],
+    "clay": [
+      "Argilla",
+      "Tutto dello stesso grigio, per giudicare solo la forma."
+    ],
+    "dark": [
+      "Buio",
+      "Controluce su nero."
+    ],
+    "outdoor": [
+      "Esterno",
+      "Sole basso e cielo aperto."
+    ]
+  },
+  "material": "Materiale",
+  "asInScript": "Come nello script",
+  "materials": {
+    "pla": "PLA",
+    "silk_pla": "PLA seta",
+    "petg": "PETG",
+    "clear_petg": "PETG trasparente",
+    "tpu": "TPU",
+    "resin": "Resina",
+    "anodised_aluminium": "Alluminio anodizzato",
+    "matte_anodised": "Anodizzato opaco",
+    "black_anodised": "Anodizzato nero",
+    "blasted_aluminium": "Alluminio sabbiato",
+    "satin_steel": "Acciaio satinato",
+    "steel": "Acciaio",
+    "brass": "Ottone"
+  },
+  "layers": "Strati",
+  "layerLines": "Linee degli strati",
+  "layerLinesText": "Come esce dalla stampante: strati da 0,2 mm, secondo la posizione di ogni corpo sul piatto.",
+  "myParts": "I miei pezzi",
+  "search": "Cerca",
+  "searchHint": "Cerca pezzi, cartelle, tag",
+  "noMatch": "Nessun risultato per “{0}”.",
+  "emptyFolder": "In questa cartella non ci sono pezzi.",
+  "recent": "Recenti",
+  "allParts": "Tutti i pezzi",
+  "examples": "Esempi",
+  "examplesFirst": "Esempi da guardare",
+  "parts": {
+    "one": "{0} pezzo",
+    "other": "{0} pezzi"
+  },
+  "backTo": "Torna a {0}",
+  "until": "fino al {0}",
+  "justNow": "adesso",
+  "whatFirst": "Cosa facciamo per primo?",
+  "ask": "Chiedi nella chat",
+  "sending": "Invio…",
+  "notTaken": "La chat non l’ha accettato. Scrivilo nella chat.",
+  "requests": {
+    "twisted-planter": "un vaso a spirale per una piccola succulenta, alto circa 80 mm, con sottovaso",
+    "screw-top-jar": "un barattolino con tappo a vite per le mie viti di scorta, da 40 mm di diametro",
+    "knurled-knob": "una nuova manopola del volume per il mio amplificatore, larga 30 mm, per un albero da 6 mm con un lato piatto"
+  },
+  "request": "Con ParCAD, crea {0}."
+}
