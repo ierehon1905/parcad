@@ -1,9 +1,9 @@
 /**
  * The words of the chat's page, and of the controls it shares with the window.
  *
- * English is here, and is the measure of every other language: each is an
- * object of this same type (`viewer/languages/`), so one that lacks a word does
- * not compile. The window never picks another, and does not carry them.
+ * English is here, and is the measure of every other language: each is a file of
+ * `viewer/languages/` with these same names, which the page asks the server for
+ * (`viewer/speaking.ts`). The window never picks another.
  *
  * What the model reads, what the server says and what a person named stay as
  * they are.

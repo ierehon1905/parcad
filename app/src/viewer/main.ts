@@ -24,8 +24,7 @@ import { OutOfFocus } from "../ui/components/OutOfFocus";
 import { EN, measured, said, words as spoken, type Said, type Words } from "../words";
 import { startClock, stopClock } from "./build-clock";
 import type { Drawn } from "./card-drawing";
-import { frameResized, hidePart, mountControls, setDisplayMode, showPart, wayBack } from "./controls";
-import { languageFor } from "./languages";
+import { frameResized, hidePart, mountControls, narrow, setDisplayMode, showPart, wayBack } from "./controls";
 import { heard, markOn, mountMarks } from "./marks";
 import { readLines, readMesh } from "./mesh";
 import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
@@ -33,6 +32,7 @@ import type { DressOffer } from "../ui/photo-dress";
 import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhoto, type Photographer } from "../photo-tracer";
 import { Refused, whole } from "./pieces";
 import { ofThisPage } from "./sight";
+import { askedFor, wordsOf } from "./speaking";
 import { count, reportWith } from "./tally";
 
 /** The mesh this page reads, by `viewer_pack.rs`'s name for it. */
@@ -304,15 +304,16 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   if (!again && document.body.dataset.fill === "true") count("drawn_beside");
   const unmeasured = header.measuring?.some((pending) => pending.field === "volume_mm3");
   const volume = unmeasured ? undefined : snapshot.volume_mm3;
-  const sizes = (language: Words) => {
+  const sizes = (language: Words, whole = true) => {
     const size = snapshot.bounds_max.map((hi, i) => measured(hi - snapshot.bounds_min[i]!, 1, language)).join(" × ");
-    return `${size} ${language.mm}${volume == null ? "" : ` · ${measured(volume, 1, language)} ${language.mm3}`}`;
+    return `${size} ${language.mm}${volume == null || !whole ? "" : ` · ${measured(volume, 1, language)} ${language.mm3}`}`;
   };
   loading.hidden = true;
   pictured(undefined);
   const finer = reply.finer === true && drawnFrom !== undefined && app.getHostCapabilities()?.serverTools !== undefined;
   const title = hasListing() && partTitle ? `${partTitle} · ` : "";
-  const words = (language: Words) => `${title}${sizes(language)}`;
+  // On a phone the volume would leave no room to say that a tap marks a spot.
+  const words = (language: Words) => `${title}${sizes(language, !narrow.value)}`;
   say((language) => {
     if (reply.finer === undefined) return words(language);
     return `${words(language)} · ${finer ? language.addingDetail : language.simplified}`;
@@ -570,6 +571,7 @@ async function listFromPart() {
 async function openList(entries: ProjectEntry[] | undefined) {
   if (!entries) progress(({ readingParts }) => readingParts);
   const tree = entries ?? (await readParts());
+  await speaking;
   if (!tree) return note(({ listNotPassed }) => listNotPassed);
   loading.hidden = true;
   showListing(tree);
@@ -668,7 +670,7 @@ mountParts(document.getElementById("parts")!, {
 });
 mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, document.getElementById("marks")!, requestMode, photograph);
 app.addEventListener("hostcontextchanged", (params) => {
-  speak();
+  void learnWords();
   syncDisplayMode(params.displayMode !== undefined);
 });
 app.addEventListener("toolinput", (input) => {
@@ -742,21 +744,36 @@ mountMarks(viewport, document.getElementById("viewport")!.parentElement!, async 
   markPicture = `data:image/png;base64,${image.data}`;
   sendContext();
 });
-/** The chat's own language where it names one, else the browser's. */
-function speak() {
-  const chats = [app.getHostContext()?.locale, (window as { openai?: { locale?: unknown } }).openai?.locale];
-  const named = chats.filter((locale) => typeof locale === "string");
-  const { language, words } = languageFor(named.length ? named : navigator.languages);
-  spoken.value = words;
-  document.documentElement.lang = language;
+
+/** The page says nothing until it knows in which language, or this long: English that turns into another is a blink. */
+const QUIET_MS = 1500;
+let speakUp = () => {};
+const speaking = new Promise<void>((resolve) => (speakUp = resolve));
+void speaking.then(() => (document.body.dataset.quiet = "false"));
+setTimeout(speakUp, QUIET_MS);
+/** The languages the words on screen were asked for: the chat tells of itself again at every change of its frame. */
+let learntFor: string | undefined;
+/** Ask the server for the page's words in the person's language; they are put in place whenever they come. */
+async function learnWords() {
+  const named = [app.getHostContext()?.locale, (window as { openai?: { locale?: unknown } }).openai?.locale];
+  const locales = named.filter((locale) => typeof locale === "string");
+  const asked = askedFor({ name: app.getHostVersion()?.name, locales }, navigator.languages);
+  const learning = asked.join();
+  if (learning === learntFor) return;
+  learntFor = learning;
+  const ask = asked.length > 0 && app.getHostCapabilities()?.serverTools;
+  const answer = ask ? await app.callServerTool({ name: "parts_page", arguments: { words: asked } }).catch(() => undefined) : undefined;
+  if (learning !== learntFor) return;
+  const { language, words } = (answer?.structuredContent ?? {}) as { language?: string; words?: unknown };
+  spoken.value = language ? wordsOf(language, words) : EN;
+  document.documentElement.lang = language ?? "en";
 }
-speak();
 progress(({ waiting }) => waiting);
 app
   .connect()
   .then(() => {
     heard.value = app.getHostCapabilities()?.updateModelContext !== undefined;
-    speak();
+    void learnWords().then(speakUp);
     syncDisplayMode(true);
     const theme = app.getHostContext()?.theme;
     if (theme) count(theme === "light" ? "theme_light" : "theme_dark");
@@ -764,4 +781,7 @@ app
       reportWith((counts) => app.callServerTool({ name: "view_part", arguments: { tally: { host: app.getHostVersion()?.name, counts } } }));
     }
   })
-  .catch((e: unknown) => fail(({ noChat }) => noChat(String(e))));
+  .catch((e: unknown) => {
+    speakUp();
+    fail(({ noChat }) => noChat(String(e)));
+  });

@@ -1607,18 +1607,25 @@ window's alone. The examples of a hosted server belong to no account and have
 nowhere to keep one: the release draws them once (`parcad draw-examples`) into
 `.previews/` beside the parts.
 
-The page, a part in it and the controls over the part are in eleven languages.
-`words-en.ts` is the list of what they say and the measure of the others
-(`viewer/languages/`, one file each): each is an object of its type, so a language
-that lacks a word does not compile. The language is the one the chat names
-(`hostContext.locale`, `openai.locale`), else the browser's, else English, and may
-come after the page has begun to speak, so what is on screen is kept as what was
-meant (`Said`) and said again. Numbers take their plural, and days their names,
-from the browser's `Intl`. English stay what the model reads, the names people
-gave, and what the server says when it refuses. The window shares the controls,
-never picks another language and does not carry them. The build turns the letters
-back from the escapes esbuild writes them in, which would be code nobody can read,
-and leaves the characters nobody can see escaped.
+The page, a part in it and the controls over the part are in eleven languages,
+and the page carries only English. `words-en.ts` is the list of what they say and
+the measure of the others: files of `viewer/languages/`, compiled into the host
+(`words.rs`). The page asks for the person's once it knows them
+(`parts_page { words }`, `viewer/speaking.ts`): the chat's own language
+(`hostContext.locale`, `openai.locale`), else the browser's. Claude is in English
+for whoever's language it lacks, so there the browser is asked. So a language
+adds nothing to a page near its limit, and a new or a mended one reaches the pages
+chats already keep, which ChatGPT renews only at its review.
+
+A list is data, since a page may run nothing it was sent: `{0}` stands for a value,
+and a word with plural forms takes the one its number asks for, by the browser's
+`Intl`. A word a list lacks is said in English. Until the words are there the page
+draws and says nothing, 1.5 s at most, so that no English turns into another
+language in front of the person; claude.ai answers such a call in 0.2 to 0.6 s
+(measured 2026-12-26). What is on screen is kept as what was meant (`Said`), so
+words that come later still replace the English. English stays what the model reads,
+the names people gave, and what the server says when it refuses. The window shares
+the controls and never picks another language.
 
 ChatGPT serves a page as its directory last reviewed it, by address, so a page
 that reads a new kind of reply needs a new address: `VIEWER_URI` is numbered, and

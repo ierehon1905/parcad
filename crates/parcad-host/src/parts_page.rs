@@ -42,6 +42,10 @@ pub struct PageRequest {
     #[serde(default)]
     #[schemars(skip)]
     pub pictures: Option<Vec<String>>,
+    /// The person's languages, best first: the reply is the page's words in the first there is (`words.rs`).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub words: Option<Vec<String>>,
 }
 
 /// The reply, and the listing for a chat that draws the page.
@@ -70,6 +74,9 @@ fn own_parts<'a>(entries: &'a [Entry], found: &mut Vec<&'a Part>) {
 }
 
 pub fn page(request: &PageRequest) -> Result<serde_json::Value, String> {
+    if let Some(languages) = &request.words {
+        return Ok(crate::words::first_of(languages));
+    }
     let Some(asked) = &request.pictures else {
         return Ok(serde_json::json!({ "tree": projects::tree()? }));
     };
@@ -421,6 +428,8 @@ mod tests {
     #[test]
     fn the_page_asks_for_the_listing_or_for_pictures() {
         assert!(serde_json::from_str::<PageRequest>(r#"{"pictures":["Mounts/bracket"]}"#).unwrap().pictures.is_some());
+        let asked: PageRequest = serde_json::from_str(r#"{"words":["ru-RU","ru"]}"#).unwrap();
+        assert_eq!(page(&asked).unwrap()["language"], "ru", "its words, and no listing with them");
         assert!(serde_json::from_str::<PageRequest>("{}").unwrap().pictures.is_none());
     }
 }
