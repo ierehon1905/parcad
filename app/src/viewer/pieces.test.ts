@@ -59,6 +59,16 @@ test("a photo that stopped goes on from the pieces it has", async () => {
   expect(again.asked).toEqual([0, 3, 4]);
 });
 
+test("a piece that comes after the photo stopped is kept, and says nothing", async () => {
+  let late = (_: string) => {};
+  const { shares, asked, asking } = chat("late", (at) => (at === 1 ? new Promise((resolve) => (late = resolve)) : Promise.reject(new Error("the chat closed"))));
+  await expect(whole(asking)).rejects.toThrow("the chat closed");
+  const [said, sent] = [shares.length, asked.length];
+  late(SCENE.slice(2, 4));
+  await Bun.sleep(5);
+  expect([shares.length, asked.length]).toEqual([said, sent]);
+});
+
 test("what the server refuses is not asked for again", async () => {
   const { asked, asking } = chat("refused", piece);
   const first = async () => {

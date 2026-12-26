@@ -89,7 +89,8 @@ export function ViewportPane() {
       <div class="relative isolate flex-1 min-h-0">
         <div id="viewport" ref={host} class="absolute inset-0" />
         <PartArriving />
-        {S.photoView.value && <PhotoCanvas />}
+        {/* A photo of the part before is taken down as another is opened: its own picture stands there while it is built. */}
+        {S.photoView.value && S.ownSnapshot.value && <PhotoCanvas />}
 
         {/* What you are looking at along the top, and under it what describes the thing you are pointing at. */}
         <div class="pointer-events-none absolute inset-x-3.5 top-3.5 flex flex-col gap-2.5 max-md:inset-x-2 max-md:top-2">

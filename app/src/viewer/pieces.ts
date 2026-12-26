@@ -33,7 +33,10 @@ export async function whole(asking: Asking): Promise<PackedPhoto> {
   if (kept?.of !== of) kept = { of, scene: Array<string | undefined>(pieces).fill(undefined) };
   const { scene } = kept;
   scene[0] = photo.scene;
-  const says = () => asking.says(scene.filter((piece) => piece !== undefined).length / pieces);
+  let over = false;
+  const says = () => {
+    if (!over) asking.says(scene.filter((piece) => piece !== undefined).length / pieces);
+  };
   says();
 
   const missing = scene.flatMap((piece, at) => (piece === undefined ? [at] : []));
@@ -52,6 +55,9 @@ export async function whole(asking: Asking): Promise<PackedPhoto> {
   try {
     await Promise.all(Array.from({ length: AT_ONCE }, lane));
   } catch (err) {
+    // The other lane keeps the piece it is waiting for, and is not heard over what went wrong.
+    over = true;
+    missing.length = 0;
     if (err instanceof Changed) return whole(asking);
     throw err;
   }
