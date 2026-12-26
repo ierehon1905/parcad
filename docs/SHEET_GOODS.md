@@ -258,9 +258,7 @@ would produce. Nothing in it was typed in by hand:
    `parcad --probe-step`, and the sheet was drawn from its output in the v9
    drawing style. It passes the layout check.
 
-The prototype and the script are kept outside the repository, in
-`~/Library/Application Support/Claude/side-session-notes/local_3440926e-4788-429e-bee4-aa8337e07859/sheet-goods/`,
-with a README that reproduces the sheet. The numbers below are the record:
+The prototype and the script are kept outside the repository. The numbers below are the record:
 
 - **Panels:** all 27 pieces measure as one flat panel of 18.000 mm.
 - **Overlaps:** none of the 666 pairs interferes.

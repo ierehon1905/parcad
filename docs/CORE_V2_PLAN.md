@@ -120,7 +120,7 @@ Because every new API had to appear in `read_docs` and editor hover/autocomplete
 **Goal:** Replace heuristic polyline reverse-engineering and duplicate `FaceKey` geometric hashing with exact OCCT kernel queries and one lineage system.
 
 #### 1A. Bind exact OCCT curve/surface/adjacency APIs in `vendor/opencascade`
-Currently [backend.rs:1083-1280](file:///Users/leon/dev/parcad/crates/parcad-occt/src/backend.rs#L1083-L1280) samples edges into polylines, fits 3-point circles to guess `CurveKind`, computes `edge.centre` as unweighted sample mean, samples face normals only at `edge.start_point()`, and maps edge->face adjacency by hashing micron-rounded polylines (`Vec<[i64; 3]>`).
+Currently [backend.rs:1083-1280](../crates/parcad-occt/src/backend.rs#L1083-L1280) samples edges into polylines, fits 3-point circles to guess `CurveKind`, computes `edge.centre` as unweighted sample mean, samples face normals only at `edge.start_point()`, and maps edge->face adjacency by hashing micron-rounded polylines (`Vec<[i64; 3]>`).
 
 Add thin C++/Rust bindings in `vendor/opencascade`:
 - `Edge::curve_info()` via `BRepAdaptor_Curve`: exact `GeomAbs_CurveType` (`Line`, `Circle`, `Ellipse`, `BSpline`, `Bezier`, `Other`), exact `gp_Circ` (center, axis, radius, closed), exact `gp_Lin` direction, exact arc length (`GCPnts_AbscissaPoint`), and exact midpoint at arc-length `0.5`.
@@ -160,7 +160,7 @@ flowchart TB
 **Goal:** Replace the flat 11-key edge bag + separate string parser with one composable, frame-aware query language over Faces, Edges, and Vertices.
 
 #### 2A. Unified AST (`SelectorExpr`)
-Instead of a flat struct where filter precedence is implicit and broken (`not` + `at` bug at [backend.rs:2992](file:///Users/leon/dev/parcad/crates/parcad-occt/src/backend.rs#L2992)), separate **Selection Pipeline Stages**:
+Instead of a flat struct where filter precedence is implicit and broken (`not` + `at` bug at [backend.rs:2992](../crates/parcad-occt/src/backend.rs#L2992)), separate **Selection Pipeline Stages**:
 
 ```rust
 pub enum EntityKind { Face, Edge, Vertex }

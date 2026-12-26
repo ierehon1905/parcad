@@ -1,6 +1,6 @@
 # What one coin-holder session says to build next
 
-A review of Claude Code session `0a039327-b978-439a-ad6f-f5b8287c3109`
+A review of one Claude Code session
 (2026-09-18, 21:14–22:08): a user and a model designing a 3D-printable pocket
 euro coin holder over the parcad MCP. Six user turns, five designs from
 scratch, 78 tool calls, 33 `evaluate_part`, 241 KB of script sent, 191 KB of
@@ -2062,8 +2062,8 @@ message above by making the retry cheap.
 
 What ParCAD should build so a conversation between a user and a model designing
 a part converges in fewer turns, wastes less work, and ends with a printed
-object. Every proposal is anchored in a moment of session
-`0a039327-b978-439a-ad6f-f5b8287c3109` (2026-09-18, 21:14-22:08).
+object. Every proposal is anchored in a moment of that
+session (2026-09-18, 21:14-22:08).
 
 Nothing here re-proposes NEXT.md's queue. Where a proposal upgrades a queued
 item -- section 1's `print_check` on the export route, section 2's "a render is
