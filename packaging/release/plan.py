@@ -101,7 +101,8 @@ def underway(runs: list[dict], sha: str, tagged_at: str, jobs_of) -> dict | None
     """main's run of hosted.yml on this commit, if it is at work and looked for a tag before there was one."""
     for run in runs:
         ours = run["path"] == HOSTED and run["head_sha"] == sha and run["event"] == "push"
-        if not ours or run["status"] != "in_progress":
+        # Not `in_progress` alone: between two jobs, while the next one waits for a machine, GitHub says `queued`.
+        if not ours or run["status"] == "completed":
             continue
         jobs = jobs_of(run["id"])
         # The tag can be there a moment before its run is: main's saw it then, and now waits for this one.

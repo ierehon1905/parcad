@@ -86,7 +86,10 @@ class Plan(unittest.TestCase):
         self.assertIsNone(plan.underway([run], "abc", tagged, looked(None)))
         # It saw the tag a moment before the tag's run was made, and waits for that run itself.
         self.assertIsNone(plan.underway([run], "abc", tagged, looked("2026-12-26T10:02:59Z", image="skipped")))
-        for other in ({"status": "queued"}, {"status": "completed"}, {"head_sha": "def"}, {"path": "ci.yml"}):
+        # Between two of its jobs it is queued again; one that has not begun has looked for nothing yet.
+        self.assertEqual(plan.underway([run | {"status": "queued"}], "abc", tagged, early), run | {"status": "queued"})
+        self.assertIsNone(plan.underway([run | {"status": "queued"}], "abc", tagged, looked(None)))
+        for other in ({"status": "completed"}, {"head_sha": "def"}, {"path": "ci.yml"}):
             self.assertIsNone(plan.underway([run | other], "abc", tagged, early), other)
 
     def test_the_step_it_reads_is_there(self):
