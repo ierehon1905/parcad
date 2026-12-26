@@ -32,13 +32,26 @@ export interface PrintLayout {
   }[];
 }
 
+/** The piece a body prints as; the only one, for a part in one solid. */
+export function pieceOf({ pieces }: PrintLayout, body: string | undefined) {
+  return pieces.find((piece) => piece.bodies.length === 0 || (body !== undefined && piece.bodies.includes(body)));
+}
+
 /** The most pieces named in a sentence; the rest are counted. */
 const MOST_NAMED = 4;
 
-/** What a person is told of the pieces that lie flat for want of a way up, or stand on an edge; nothing when none does. */
-export function onEdgeWords({ pieces }: PrintLayout, how: "laid_flat" | "on_edge"): string | undefined {
-  const those = pieces.filter((piece) => piece.on_edge === how);
-  if (!those.length) return undefined;
+/**
+ * What a person is told of the pieces that lie flat for want of a way up, and
+ * of those that stand on an edge: a line for each of the two that has any.
+ */
+export function onEdge({ pieces }: PrintLayout): { words: string; bodies: string[] }[] {
+  return (["laid_flat", "on_edge"] as const).flatMap((how) => {
+    const those = pieces.filter((piece) => piece.on_edge === how);
+    return those.length ? [{ words: onEdgeWords(those, how), bodies: those.flatMap((piece) => piece.bodies) }] : [];
+  });
+}
+
+function onEdgeWords(those: PrintLayout["pieces"], how: "laid_flat" | "on_edge"): string {
   const names = those.slice(0, MOST_NAMED).map((piece) => (piece.bodies.length ? piece.name : "the part"));
   if (those.length > MOST_NAMED) names.push(`${those.length - MOST_NAMED} more`);
   const which = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]!;
@@ -51,9 +64,8 @@ const BED_IN_VIEW = 0.5;
 
 /** Stand the part's bodies on the bed, leaving out what is not printed and what the person hid. */
 export function standOnBed(viewport: Viewport, layout: PrintLayout, bodies: readonly string[], hidden: ReadonlySet<string>) {
-  const pieceOf = (body: string) => layout.pieces.find((piece) => piece.bodies.includes(body) || piece.bodies.length === 0);
   for (const body of bodies) {
-    const piece = pieceOf(body);
+    const piece = pieceOf(layout, body);
     viewport.setBodyHidden(body, !piece || hidden.has(body));
     viewport.setBodyPose(body, piece?.pose);
     viewport.setBodyColor(body, piece?.over_by === undefined ? undefined : tokenColor("--color-bad"));

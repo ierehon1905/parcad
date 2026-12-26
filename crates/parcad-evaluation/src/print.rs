@@ -1227,7 +1227,7 @@ pub fn judge(
         failed,
         flagged,
         tricks: Vec::new(),
-        supports: angle.supports.then(|| held_up(&bodies)).flatten(),
+        supports: angle.supports.then(|| held_up(&bodies, snapshot.print_layout.as_ref())).flatten(),
         unlisted,
         thinnest,
         bodies,

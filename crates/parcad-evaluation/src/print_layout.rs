@@ -11,7 +11,7 @@
 
 use std::cell::LazyCell;
 
-use parcad_core::graph::{Doc, V3};
+use parcad_core::graph::{Doc, NamedBody, V3};
 use parcad_core::measure::{self, BedFit};
 use parcad_core::printers::{usual_bed, Bed};
 use parcad_core::PartReport;
@@ -165,13 +165,18 @@ impl Piece {
     }
 
     /// Its way up settled: the one `given`, as drawn, or a flat side where that is an edge.
-    fn settled(mut self, drawn: &Drawn, points: &LazyCell<Vec<[f64; 3]>, impl FnOnce() -> Vec<[f64; 3]>>, given: Option<V3>, bed: &Bed) -> Self {
-        self.on_edge = OnEdge::of(&self, drawn, points, given, bed);
-        if let Some(way) = self.on_edge.as_ref().and_then(|edge| edge.laid) {
-            self.given = Stand::of(standing(way.up), points);
-            self.set_square(drawn, points);
-        }
-        self
+    fn settled(self, drawn: &Drawn, points: &LazyCell<Vec<[f64; 3]>, impl FnOnce() -> Vec<[f64; 3]>>, given: Option<V3>, bed: &Bed) -> Self {
+        let on_edge = OnEdge::of(&self, drawn, points, given, bed);
+        let laid = on_edge.as_ref().and_then(|edge| edge.laid);
+        let piece = laid.map(|way| self.stood(way.up, drawn, points)).unwrap_or(self);
+        Self { on_edge, ..piece }
+    }
+
+    /// The same piece stood `up` instead, square to the bed.
+    fn stood(&self, up: [f64; 3], drawn: &Drawn, points: &[[f64; 3]]) -> Self {
+        let mut piece = Self { given: Stand::of(standing(up), points), ..self.clone() };
+        piece.set_square(drawn, points);
+        piece
     }
 
     /// Turn it on the bed so its straight sides run along the bed's.
@@ -195,8 +200,7 @@ impl Piece {
     /// How it stands on `bed`: square to it, unless only the way it is drawn goes on it.
     fn on(&self, bed: &Bed) -> Stand {
         let square = self.squared.unwrap_or(self.given);
-        let goes = |stand: &Stand| measure::fits_bed(stand.size(), bed).fits;
-        if goes(&square) || !goes(&self.given) { square } else { self.given }
+        if square.goes_on(bed) || !self.given.goes_on(bed) { square } else { self.given }
     }
 
     /// This piece turned a quarter, a half or neither so it lies as `other`
@@ -242,6 +246,10 @@ impl Stand {
 
     fn size(&self) -> V3 {
         V3::new(self.max[0] - self.min[0], self.max[1] - self.min[1], self.max[2] - self.min[2])
+    }
+
+    fn goes_on(&self, bed: &Bed) -> bool {
+        measure::fits_bed(self.size(), bed).fits
     }
 
     /// From the middle of its box to its weight, across the bed.
@@ -345,11 +353,15 @@ pub fn pieces(doc: &Doc, s: &parcad_occt::Success, whole: &PartReport, reports: 
     let bed = &doc.brief.as_ref().and_then(|brief| brief.bed()).unwrap_or_else(usual_bed);
     let Some(declared) = doc.bodies().filter(|_| !reports.is_empty()) else {
         let [min, max, middle] = [whole.bounds.min, whole.bounds.max, whole.mass.centroid].map(|v| [v.x, v.y, v.z]);
-        let part = Piece { middle, ..Piece::standing("part".into(), Vec::new(), as_drawn, &corners(min, max)) };
+        let mut part = Piece { middle, ..Piece::standing("part".into(), Vec::new(), as_drawn, &corners(min, max)) };
         let drawn = Drawn::of(s, &[]);
-        return vec![part.settled(&drawn, &LazyCell::new(|| drawn.points()), None, bed)];
+        let points = LazyCell::new(|| drawn.points());
+        if !part.given.goes_on(bed) {
+            part.set_square(&drawn, &points);
+        }
+        return vec![part.settled(&drawn, &points, None, bed)];
     };
-    let printed: Vec<(&parcad_core::graph::NamedBody, &BodyReport)> = declared
+    let printed: Vec<(&NamedBody, &BodyReport)> = declared
         .iter()
         .filter(|body| body.printed())
         .filter_map(|body| Some((body, reports.iter().find(|r| r.name == body.name && r.kind == "solid")?)))
@@ -357,13 +369,13 @@ pub fn pieces(doc: &Doc, s: &parcad_occt::Success, whole: &PartReport, reports: 
 
     // Halves of one seam stand as close as a hinge printed in place, and are cut to print apart.
     let joined = doc.joined();
+    let one_object = |a: &NamedBody, b: &NamedBody| a.printed_together.is_some() && a.printed_together == b.printed_together;
     let mut group: Vec<usize> = (0..printed.len()).collect();
     for i in 0..printed.len() {
         for j in 0..i {
             let ((a, at_a), (b, at_b)) = (printed[i], printed[j]);
-            let one_object = a.printed_together.is_some() && a.printed_together == b.printed_together;
             let halves = joined.iter().any(|j| j.bodies.contains(&a.name) && j.bodies.contains(&b.name));
-            if one_object || (!halves && a.printed_up.is_none() && b.printed_up.is_none() && printed_in_place(at_a, at_b, fits)) {
+            if one_object(a, b) || (!halves && a.printed_up.is_none() && b.printed_up.is_none() && printed_in_place(at_a, at_b, fits)) {
                 let (from, to) = (group[i], group[j]);
                 group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
             }
@@ -384,17 +396,19 @@ pub fn pieces(doc: &Doc, s: &parcad_occt::Success, whole: &PartReport, reports: 
             let names: Vec<String> = members.iter().map(|(body, _)| body.name.clone()).collect();
             let name = members[0].0.printed_together.clone().unwrap_or_else(|| names.join(" + "));
             let drawn = Drawn::of(s, &names);
-            // A part that is one piece as drawn is not moved, and needs no point of its mesh.
+            // A part that is one piece as drawn is not moved where the bed takes it, and needs no point of its mesh.
             let points = LazyCell::new(|| drawn.points());
             let boxes: Vec<[f64; 3]> = members.iter().flat_map(|(_, report)| corners(report.bounds_min, report.bounds_max)).collect();
             let mut piece = Piece::standing(name, names.clone(), up, if square_to_an_axis(up) { &boxes } else { &points });
             piece.volume_mm3 = members.iter().filter_map(|(_, report)| report.volume_mm3).sum();
             piece.middle = std::array::from_fn(|i| members.iter().map(|(_, r)| r.centroid[i] * r.volume_mm3.unwrap_or(0.0)).sum::<f64>() / piece.volume_mm3.max(1e-9));
-            if !alone || given.is_some() {
+            if !alone || given.is_some() || !piece.given.goes_on(bed) {
                 piece.set_square(&drawn, &points);
             }
+            // Drawn as they print, and a way up of their own would take them apart.
+            let in_place = members[1..].iter().any(|(body, _)| !one_object(members[0].0, body));
             // On supports, an edge the script gives is one it means.
-            if supports && given.is_some() { piece } else { piece.settled(&drawn, &points, given, bed) }
+            if in_place || (supports && given.is_some()) { piece } else { piece.settled(&drawn, &points, given, bed) }
         })
         .collect()
 }
@@ -405,10 +419,10 @@ impl OnEdge {
         if drawn.lies_flat(piece.given.turn[2], piece.given.min[2]) {
             return None;
         }
-        let goes = |up: [f64; 3]| measure::fits_bed(Stand::of(standing(up), points).size(), bed).fits;
+        let goes = |up: [f64; 3]| Stand::of(standing(up), points).goes_on(bed) || piece.stood(up, drawn, points).on(bed).goes_on(bed);
         let (on_the_bed, over_it): (Vec<Way>, Vec<Way>) = drawn.ways_up(points, piece.middle).into_iter().partition(|way| goes(way.up));
         // One too big for the bed any way up is laid all the same: that is said by itself.
-        let lays = given.is_none() && (!on_the_bed.is_empty() || !measure::fits_bed(piece.given.size(), bed).fits);
+        let lays = given.is_none() && (!on_the_bed.is_empty() || !piece.on(bed).goes_on(bed));
         let ways = if on_the_bed.is_empty() { over_it } else { on_the_bed };
         let laid = ways.first().copied().filter(|_| lays);
         (!ways.is_empty()).then(|| Self { given: given.map(|up| [up.x, up.y, up.z]), ways, laid })
@@ -457,11 +471,22 @@ impl PrintLayout {
 
 /// Whether every piece goes on `bed`, each by itself, and which is the first that does not.
 pub fn fit(pieces: &[Piece], bed: &Bed) -> BedFit {
-    let each: Vec<(&Piece, BedFit)> = pieces.iter().map(|piece| (piece, measure::fits_bed(piece.on(bed).size(), bed))).collect();
-    if let [(piece, only)] = each.as_slice() {
-        let turned_over = piece.given.turn != AS_DRAWN && only.lying == Some("as drawn");
-        return BedFit { lying: if turned_over { Some("the way up it prints") } else { only.lying }, ..only.clone() };
+    if let [piece] = pieces {
+        let as_drawn = measure::fits_bed(piece.given.size(), bed);
+        let turned_over = piece.given.turn != AS_DRAWN;
+        // Where the bed takes it as drawn, `lay` does not move it.
+        if as_drawn.fits && !turned_over {
+            return as_drawn;
+        }
+        let only = measure::fits_bed(piece.on(bed).size(), bed);
+        let lying = only.lying.map(|lying| match (turned_over, lying) {
+            (true, "as drawn") => "the way up it prints",
+            (true, lying) => lying,
+            (false, _) => "turned square to the bed",
+        });
+        return BedFit { lying, ..only };
     }
+    let each: Vec<(&Piece, BedFit)> = pieces.iter().map(|piece| (piece, measure::fits_bed(piece.on(bed).size(), bed))).collect();
     let over: Vec<String> =
         each.iter().filter_map(|(piece, fit)| Some(format!("`{}` {}", piece.name, fit.over_by.as_ref()?))).collect();
     const NAMED: usize = 3;
@@ -535,7 +560,10 @@ pub fn lay(mut pieces: Vec<Piece>, stated: Option<Bed>) -> Option<PrintLayout> {
 /// The middle of the bed under a part drawn as it prints: one piece, or pieces
 /// side by side on one plane that go on the bed together. Nothing moves then.
 fn lying_already(pieces: &[Piece], bed: &Bed) -> Option<[f64; 3]> {
-    let needs_a_turn = |piece: &Piece| piece.given.turn != AS_DRAWN || measure::fits_bed(piece.given.size(), bed).lying == Some("turned 90°");
+    let needs_a_turn = |piece: &Piece| match measure::fits_bed(piece.given.size(), bed).lying {
+        Some(lying) => piece.given.turn != AS_DRAWN || lying == "turned 90°",
+        None => piece.on(bed).turn != AS_DRAWN,
+    };
     if pieces.iter().any(needs_a_turn) {
         return None;
     }

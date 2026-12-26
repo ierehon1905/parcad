@@ -15,6 +15,8 @@ struct Solid {
     up: Option<Point>,
     /// Give the planes' directions inwards, as the kernel does for a revolved solid.
     inwards: bool,
+    /// Its faces are spline surfaces that happen to be flat, as a loft's sides are.
+    spline: bool,
 }
 
 /// A key 50 long, 24 wide and 15 tall at its thick end, resting on its largest
@@ -35,7 +37,7 @@ fn prism(name: &'static str, side: &[[f64; 2]], width: f64) -> Solid {
         let [next_y, next_z] = side[(i + 1) % side.len()];
         faces.push(vec![[-half, *y, *z], [-half, next_y, next_z], [half, next_y, next_z], [half, *y, *z]]);
     }
-    Solid { name, faces, round: false, up: None, inwards: false }
+    Solid { name, faces, round: false, up: None, inwards: false, spline: false }
 }
 
 /// A coin standing on its rim, its faces square to y.
@@ -99,7 +101,7 @@ fn built(solids: &[Solid], brief: Option<Value>) -> (Doc, parcad_occt::Success) 
     for solid in solids {
         let first = indices.len() / 3;
         for (i, face) in solid.faces.iter().enumerate() {
-            let kind = if solid.round && i > 1 { "cylinder" } else { "plane" };
+            let kind = if solid.round && i > 1 { "cylinder" } else if solid.spline { "nurbs" } else { "plane" };
             let along = facing(face);
             let twice = drawn::dot(along, along).sqrt();
             let out = along.map(|c| c / twice);
@@ -109,7 +111,7 @@ fn built(solids: &[Solid], brief: Option<Value>) -> (Doc, parcad_occt::Success) 
                 "area_mm2": twice / 2.0,
                 "centroid": face[0],
                 "adjacent": [],
-                "surface": { "kind": kind, "direction": out.map(|c| if solid.inwards { -c } else { c }) },
+                "surface": { "kind": kind, "direction": (kind != "nurbs").then(|| out.map(|c| if solid.inwards { -c } else { c })) },
                 "body": solid.name,
             }));
             for point in face {
@@ -161,11 +163,15 @@ fn built(solids: &[Solid], brief: Option<Value>) -> (Doc, parcad_occt::Success) 
     (doc, serde_json::from_value(reply).unwrap())
 }
 
+fn pieces_of(doc: &Doc, s: &parcad_occt::Success) -> Vec<Piece> {
+    let (whole, _) = crate::measured::measure_brep(doc, s).unwrap();
+    let (reports, fits) = crate::body_reports(s);
+    pieces(doc, s, &whole, &reports, &fits)
+}
+
 fn laid_for(solids: &[Solid], brief: Option<Value>) -> PrintLayout {
     let (doc, s) = built(solids, brief);
-    let (whole, _) = crate::measured::measure_brep(&doc, &s).unwrap();
-    let (reports, fits) = crate::body_reports(&s);
-    lay(pieces(&doc, &s, &whole, &reports, &fits), doc.brief.as_ref().and_then(|brief| brief.bed())).unwrap()
+    lay(pieces_of(&doc, &s), doc.brief.as_ref().and_then(|brief| brief.bed())).unwrap()
 }
 
 fn laid(solids: &[Solid]) -> PrintLayout {
@@ -295,4 +301,51 @@ fn a_way_up_that_leaves_an_edge_down_is_said_unless_it_prints_on_supports() {
     assert_eq!((edge.given, edge.laid, serde_json::to_value(&edge).unwrap().as_str()), (Some([0.0, 0.0, 1.0]), None, Some("on_edge")));
     assert_eq!(as_given.pieces[0].pose[8..11], [0.0, 0.0, 1.0], "its author's word stands");
     assert_eq!(laid_for(&given, Some(json!({ "supports": true }))).pieces[0].on_edge, None);
+}
+
+/// 200 square and 5 thick, turned on the bed so its box is 283 across.
+fn plate_across_the_bed(name: &'static str) -> Solid {
+    prism(name, &[[0.0, 0.0], [200.0, 0.0], [200.0, 5.0], [0.0, 5.0]], 200.0).turned(&about_z(45.0))
+}
+
+#[test]
+fn a_piece_the_bed_takes_only_square_to_it_is_turned_and_never_told_to_be_cut() {
+    let up = [0.0, 0.0, 1.0];
+    for plate in [plate_across_the_bed("plate"), plate_across_the_bed("plate").printed_up(up), plate_across_the_bed("plate").printed_up([0.0, 0.0, -1.0])] {
+        let (doc, s) = built(&[plate], None);
+        let pieces = pieces_of(&doc, &s);
+        let fits = fit(&pieces, &usual_bed());
+        let piece = &lay(pieces, None).unwrap().pieces[0];
+        assert_eq!((piece.size, piece.over_by.as_ref(), fits.fits), ([200.0, 200.0, 5.0], None, true));
+        assert_ne!(fits.lying, Some("as drawn"));
+    }
+    // On its edge as drawn, the large side is the one it is laid on, for all that its box is wider there.
+    let on_edge = laid(&[plate_across_the_bed("plate").turned(&about_x(12.0))]);
+    assert_eq!((on_edge.pieces[0].size, on_edge.pieces[0].over_by.as_ref()), ([200.0, 200.0, 5.0], None));
+    // Too big either way: the bed's verdict and the view name one size.
+    let long = prism("rail", &[[0.0, 0.0], [300.0, 0.0], [300.0, 5.0], [0.0, 5.0]], 40.0).turned(&about_z(30.0));
+    let (doc, s) = built(&[long], None);
+    let pieces = pieces_of(&doc, &s);
+    assert_eq!(fit(&pieces, &usual_bed()).over_by.as_deref(), Some("300.0 mm long against 256"));
+    assert_eq!(lay(pieces, None).unwrap().pieces[0].over_by.as_deref(), Some("300.0 mm long against 256"));
+}
+
+#[test]
+fn a_loft_lying_on_a_straight_side_lies_flat() {
+    let laid = laid(&[Solid { spline: true, ..key("bar") }, Solid { spline: true, ..key("tilted").turned(&about_x(12.0)).at([60.0, 0.0, 0.0]) }]);
+    assert_eq!((laid.pieces[0].on_edge.as_ref(), laid.pieces[0].size), (None, [24.0, 50.0, 15.0]));
+    let edge = laid.pieces[1].on_edge.as_ref().unwrap();
+    assert_eq!((edge.ways[0].area_mm2.round(), laid.pieces[1].size), (KEY_RESTS_ON_MM2, [24.0, 50.0, 15.0]));
+}
+
+#[test]
+fn bodies_printed_in_place_stand_as_drawn_and_are_asked_for_no_way_up() {
+    // Two leaves on their knuckles, one reaching into the other's box.
+    let leaf = |name| key(name).turned(&about_x(12.0));
+    let (doc, mut s) = built(&[leaf("a"), leaf("b").at([23.5, 0.0, 0.0]), leaf("lid").at([90.0, 0.0, 40.0])], None);
+    let clear = |a: &str, b: &str| json!({ "a": a, "b": b, "verdict": "clear", "interference_mm3": 0.0, "clearance_mm": 0.3 });
+    s.between = serde_json::from_value(json!([clear("a", "b")])).unwrap();
+    let laid = lay(pieces_of(&doc, &s), None).unwrap();
+    assert_eq!(laid.pieces.iter().map(|piece| (piece.name.as_str(), piece.on_edge.is_some())).collect::<Vec<_>>(), [("a + b", false), ("lid", true)]);
+    assert_eq!(laid.pieces[0].pose[8..11], [0.0, 0.0, 1.0], "no other way up");
 }

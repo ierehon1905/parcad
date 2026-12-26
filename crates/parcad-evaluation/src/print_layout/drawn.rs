@@ -18,7 +18,15 @@ pub(super) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// A plane of the solid: which way it faces out, and where.
+/// Faces the mesh gives one normal to this closely are flat: a float's own noise.
+const ONE_NORMAL: f64 = 1.0 - 1e-6;
+
+fn unit(v: [f64; 3]) -> [f64; 3] {
+    let length = dot(v, v).sqrt();
+    v.map(|c| c / length)
+}
+
+/// A flat face of the solid: which way it faces out, and where.
 struct FlatFace<'a> {
     out: [f64; 3],
     face: &'a FaceSummary,
@@ -34,16 +42,29 @@ pub(super) struct Drawn<'a> {
 
 impl<'a> Drawn<'a> {
     pub fn of(s: &'a Success, bodies: &'a [String]) -> Self {
-        let plane = |run: &'a FaceRun| {
-            let face = s.faces.get(run.face as usize)?;
-            let mine = bodies.is_empty() || face.body.as_ref().is_some_and(|b| bodies.contains(b));
-            let along = face.surface.direction.filter(|_| mine && face.surface.kind == "plane")?;
-            // A revolved solid's planes can give their direction inwards; the mesh's normals never do.
-            let normal = 3 * *s.indices.get(3 * run.start as usize)? as usize;
-            let outwards = (0..3).map(|k| along[k] * s.normals.get(normal + k).copied().map_or(0.0, f64::from)).sum::<f64>() >= 0.0;
-            Some(FlatFace { out: if outwards { along } else { along.map(|c| 0.0 - c) }, face, run })
+        let normal = |i: u32| {
+            let at = 3 * i as usize;
+            s.normals.get(at..at + 3).map(|n| [n[0], n[1], n[2]].map(f64::from))
         };
-        Self { s, bodies, flat: s.face_runs.iter().filter_map(plane).collect() }
+        let flat = |run: &'a FaceRun| {
+            let face = s.faces.get(run.face as usize)?;
+            if !bodies.is_empty() && !face.body.as_ref().is_some_and(|b| bodies.contains(b)) {
+                return None;
+            }
+            let corners = s.indices.get(3 * run.start as usize..3 * (run.start + run.count) as usize)?;
+            let first = normal(*corners.first()?)?;
+            let out = match (face.surface.kind.as_str(), face.surface.direction) {
+                // A revolved solid's planes can give their direction inwards; the mesh's normals never do.
+                ("plane", Some(along)) if dot(along, first) < 0.0 => along.map(|c| 0.0 - c),
+                ("plane", Some(along)) => along,
+                ("cylinder" | "cone" | "sphere" | "torus", _) => return None,
+                // A loft's straight side is a spline surface that happens to be flat.
+                _ if corners.iter().all(|i| normal(*i).is_some_and(|n| dot(n, first) > ONE_NORMAL)) => unit(first),
+                _ => return None,
+            };
+            Some(FlatFace { out, face, run })
+        };
+        Self { s, bodies, flat: s.face_runs.iter().filter_map(flat).collect() }
     }
 
     fn vertex(&self, i: usize) -> [f64; 3] {

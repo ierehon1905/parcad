@@ -24,10 +24,10 @@ pub(super) fn waits_for_a_way_up(layout: Option<&PrintLayout>, body: &str) -> bo
 }
 
 /// What a user who prints with supports is told in place of the flag.
-pub(super) fn held_up(bodies: &[BodyPrint]) -> Option<String> {
+pub(super) fn held_up(bodies: &[BodyPrint], layout: Option<&PrintLayout>) -> Option<String> {
     let hanging: Vec<String> = bodies
         .iter()
-        .filter(|b| b.unsupported_mm2 > 0.0)
+        .filter(|b| b.unsupported_mm2 > 0.0 && !waits_for_a_way_up(layout, &b.body))
         .map(|b| {
             let plastic = b.support_mm3.map(|v| format!(", a support prism of {:.1} cm³", v / 1000.0)).unwrap_or_default();
             format!("`{}` has {} mm² facing down{plastic}", b.body, b.unsupported_mm2)
@@ -206,6 +206,10 @@ mod tests {
         assert_eq!(f.what, "`dial`, `key0`, `key1` have no .printedUp(): as drawn each stands on an edge or a point, with nothing flat on the bed, so each lies on its largest flat side until the script says which");
         assert!(f.fix.contains("`dial`: .printedUp(\"+z\") rests it on 1987.9 mm², 12.8 mm tall. `key0`, `key1`: .printedUp([0, 0.20791, -0.97815]) rests it on 799.4 mm², 12.8 mm tall; or .printedUp(\"+x\")"), "{}", f.fix);
         assert!(!f.fix.contains("\"-x\""), "two ways are enough: {}", f.fix);
+        // On supports too: what hangs of the dial as drawn is not what will.
+        let on_supports = |hanging: &str| judge(&part, OverhangAngle { supports: true, ..OverhangAngle::DEFAULT }, &[hangs(hanging)], &[], &mut sweep_of(Vec::new())).unwrap().unwrap().supports;
+        assert_eq!(on_supports("dial"), None);
+        assert!(on_supports("base").unwrap().starts_with("`base` has 400 mm² facing down"));
 
         for piece in &mut part.print_layout.as_mut().unwrap().pieces[2..] {
             piece.on_edge.as_mut().unwrap().given = Some([0.0, 0.208, -0.978]);
