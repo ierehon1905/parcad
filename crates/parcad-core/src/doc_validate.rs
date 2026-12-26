@@ -302,25 +302,26 @@ fn validate_groups(bodies: &[NamedBody]) -> anyhow::Result<()> {
 }
 
 fn validate_checks(doc: &Doc) -> anyhow::Result<()> {
-    if doc.checks.is_empty() && doc.mechanism.is_none() {
+    if doc.checks.is_empty() && doc.mechanism.is_none() && doc.movements.is_empty() {
         return Ok(());
     }
     let names = doc.names();
-    let linkage = match &doc.mechanism {
-        Some(mechanism) => {
-            mechanism.validate(&names.bodies).map_err(|e| anyhow::anyhow!("{e}"))?;
-            Some(mechanism.resolve().map_err(|e| anyhow::anyhow!("{e}"))?)
-        }
-        None => None,
-    };
+    if doc.mechanism.is_some() && !doc.movements.is_empty() {
+        anyhow::bail!("the graph has a mechanism and movements; a part has one mechanism on one drive, or names every movement");
+    }
+    crate::mechanism::validate_movements(&doc.movements).map_err(|e| anyhow::anyhow!("{e}"))?;
+    for mechanism in doc.mechanism.iter().chain(&doc.movements) {
+        mechanism.validate(&names.bodies).map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    let linkages = doc.linkages().map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut tags: Vec<&str> = doc.tags().into_iter().map(|(_, tag)| tag).collect();
     tags.dedup();
     for (index, check) in doc.checks.iter().enumerate() {
         check
-            .validate(index + 1, &names, &tags, linkage.as_ref())
+            .validate(index + 1, &names, &tags, &linkages)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
-        if let (Some(linkage), Some(_)) = (&linkage, &check.moves) {
-            if check.moving_pairs(linkage, &names, &doc.checks).is_empty() {
+        if check.moves.is_some() {
+            if linkages.iter().all(|linkage| check.moving_pairs(linkage, &names, &doc.checks).is_empty()) {
                 anyhow::bail!(
                     "check {} ({}) reads no pair: every pair the mechanism moves is named by a pushes check, so drop \
                      this check or name the bodies it is about",

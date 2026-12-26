@@ -82,6 +82,13 @@ fn every_graph_feature_is_stamped_and_read() {
              checks: [{ moves: \"all\", atLeast: 0.3 }] };"
                 .to_owned(),
         ),
+        (
+            "named-movements",
+            "return { base: box(40, 40, 5), left: box(6, 6, 6).at(-10, 0, 8), right: box(6, 6, 6).at(10, 0, 8), \
+             mechanism: { \"left key\": { left: { slides: { along: \"-z\", mm: [0, 2] } } }, right: { right: { slides: { along: \"-z\", mm: [0, 2] } } } }, \
+             checks: [{ moves: \"all\", atLeast: 0.3 }] };"
+                .to_owned(),
+        ),
         ("shell-corners", "return box(10, 10, 10).shell(1, { corners: \"sharp\" });".to_owned()),
         ("inset-past-axis", "return revolve([[0, 0], [10, 0], [10, 20], [0, 20]], { wall: 1 });".to_owned()),
         (
@@ -492,7 +499,7 @@ fn checks_written_as_a_label_is_refused_with_the_fix() {
         .err()
         .expect("the label drops the checks");
     assert!(error.starts_with("`checks:` at line 2 is a JavaScript label"), "{error}");
-    assert!(error.contains("return { part, checks: [...] }"), "{error}");
+    assert!(error.contains("return { bodies: { part }, checks: [...] }"), "{error}");
 
     let kept = build(
         "// checks: [1] in a comment, \"checks:\" in a string\nconst s = \"checks: [1]\";\nreturn {\n  part: box(10, 10, 10),\n  checks: [\n    { size: { is: [10, 10, 10] } },\n  ],\n};",

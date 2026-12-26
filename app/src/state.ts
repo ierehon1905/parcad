@@ -92,6 +92,8 @@ export interface MechanismReport {
   check: string;
   verdict: "passed" | "failed" | "uncertified";
   kind: "moves" | "pushes";
+  /** The named movement it was measured over; absent for a mechanism of one drive. */
+  movement?: string;
   a?: string;
   b?: string;
   least_clearance_mm?: number;
@@ -103,6 +105,23 @@ export interface MechanismReport {
   certified_above_mm?: number;
   uncertified?: string;
   measurements: number;
+}
+
+/** Bodies that move together on one drive, every joint resolved. */
+export interface MechanismPath {
+  /** What the script calls it, when the part names several. */
+  name?: string;
+  drive: [number, number];
+  joints: {
+    body: string;
+    parent?: string;
+    kind: "turn" | "slide" | "rides";
+    /** A unit axis or direction; absent for a body that rides. */
+    axis?: [number, number, number];
+    at?: [number, number, number];
+    /** `[drive, value]`, degrees or mm, straight between. */
+    knots?: [number, number][];
+  }[];
 }
 
 export interface EvaluationSnapshot {
@@ -205,19 +224,9 @@ export interface EvaluationSnapshot {
   /** Closed surfaces inside another: a shell's cavity. */
   voids: number;
   /** The part's mechanism, resolved: what a viewer plays, checked or not. */
-  mechanism?: {
-    drive: [number, number];
-    joints: {
-      body: string;
-      parent?: string;
-      kind: "turn" | "slide" | "rides";
-      /** A unit axis or direction; absent for a body that rides. */
-      axis?: [number, number, number];
-      at?: [number, number, number];
-      /** `[drive, value]`, degrees or mm, straight between. */
-      knots?: [number, number][];
-    }[];
-  };
+  mechanism?: MechanismPath;
+  /** The same for a part that names its movements, one each; then `mechanism` is absent. */
+  movements?: MechanismPath[];
   /** Each named body of a part that returns several, measured alone.
    *  Absent for a one-solid part. */
   named_bodies?: {

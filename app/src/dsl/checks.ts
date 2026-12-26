@@ -8,21 +8,22 @@ import { Shape } from "./shape";
 
 /**
  * What a script may return: one shape, or an object naming each body of a
- * part that stays in several — `return { base, lid }`.
+ * part that stays in several, `return { base, lid }`.
  *
- * - An object inside it is a group: `return { base, display: { ring, glass } }`.
+ * - With more to say of the part, its bodies go in `bodies`, and beside it
+ *   only `brief` ({@link Brief}), `checks` ({@link Check}) and `mechanism`
+ *   ({@link Mechanism}). A saved part may spread its bodies beside those.
+ * - An object among the bodies is a group: `{ base, display: { ring, glass } }`.
  *   A group is one row to fold or hide in the window and one name in a check,
  *   and changes nothing built, measured or printed. Group past a dozen bodies,
  *   by what goes together in the hand; groups nest.
  * - A body keeps its own name in a group, `ring`; no name is used twice.
- * - Two keys are not bodies: `checks`, a list of {@link Check}s, and
- *   `mechanism`, a {@link Mechanism}, both beside the groups and never in one.
  *
  * @example
  *     const base = box(40, 40, 4).at(0, 0, 2);
  *     const ring = cylinder(12, 4).cut(cylinder(9, 6)).at(0, 0, 8);
  *     const glass = cylinder(8.8, 2).at(0, 0, 8);
- *     return { base, display: { ring, glass }, checks: [{ clear: ["base", "display"], atLeast: 1 }] };
+ *     return { bodies: { base, display: { ring, glass } }, checks: [{ clear: ["base", "display"], atLeast: 1 }] };
  */
 export type Part = Shape | Group | Bodies;
 
@@ -38,11 +39,11 @@ export interface Bodies {
  *
  * - Before modelling, write the request's numbers as checks: size,
  *   holes, where features sit.
- * - One head key per check: `size`, `holes`, `feature`, `clear`,
+ * - One head key a check: `size`, `holes`, `feature`, `clear`,
  *   `interferes`, `touching`, `turns`, `slides`, `moves`, `pushes`, `wall`,
  *   `standsOn`, `bodies`, `watertight`, `sameInEvery`; the rest qualify it.
  *   Held to 0.01 mm.
- * - `clear`, `clearOf`, `moves` and `sameInEvery` take a group too.
+ * - `clear`, `clearOf`, `moves` and `sameInEvery` take a group.
  * - evaluate_part reports a failure; export_part and save_project refuse
  *   without `allow_failing: "<reason>"`.
  *
@@ -52,7 +53,7 @@ export interface Bodies {
  *     const notch = box(10, 10, 10).at(0, 22, 0).tag("notch");
  *     let plate = box(80, 50, 6).cut(notch);
  *     for (const [x, y] of at) plate = plate.cut(cylinder(3, 10).at(x, y, 0));
- *     return { plate, checks: [
+ *     return { bodies: { plate }, checks: [
  *       { size: { is: [80, 50, 6] } },
  *       { holes: { diameter: 6, through: true, at } },
  *       { feature: { tag: "notch", size: [10, 8, 6], center: [0, 21, 0] } },
@@ -161,7 +162,7 @@ export interface Check {
  *     const lid = box(60, 40, 10).at(0, -56, 5).cut(box(56, 36, 9).at(0, -56, 6))
  *       .union(cylinder(4, 18).rotate("y", 90).at(-19.5, AY, AZ), cylinder(4, 18).rotate("y", 90).at(19.5, AY, AZ))
  *       .union(cylinder(1.5, 58).rotate("y", 90).at(0, AY, AZ));
- *     return { base, lid, checks: [
+ *     return { bodies: { base, lid }, checks: [
  *       { turns: { body: "lid", about: "x", at: [0, AY, AZ], degrees: [0, -180] }, clearOf: ["base"], atLeast: 0.3 },
  *     ] };
  */
@@ -189,7 +190,7 @@ export interface TurnCheck {
  * @example
  *     const frame = box(60, 80, 40).at(0, 0, 20).cut(box(50, 82, 30).at(0, 0, 20));
  *     const drawer = box(49.4, 70, 29.4).at(0, 0, 20).cut(box(45, 66, 26).at(0, 0, 22));
- *     return { frame, drawer, checks: [
+ *     return { bodies: { frame, drawer }, checks: [
  *       { slides: { body: "drawer", along: "y", mm: [0, 60] }, clearOf: ["frame"], atLeast: 0.25 },
  *     ] };
  */
@@ -204,16 +205,17 @@ export interface SlideCheck {
 
 /**
  * Bodies that move together on one drive, as `mechanism: {...}` beside the
- * bodies: a lever pushing a slider, a rack and its pinion. One slider plays it
- * in the chat.
+ * bodies: a lever pushing a slider.
  *
  * - `drive: [from, to]` is the one input, default [0, 1].
  * - Each other key is a moving body: `turns: { about, at, degrees }` or
- *   `slides: { along, mm }`, as in a turns/slides check without `body`.
+ *   `slides: { along, mm }`, as a check writes them.
  * - A law is `[from, to]`, straight in the drive, or a function `t => value`.
  * - `on: "b"` beside a joint moves the body on b; `{ on: "b" }` alone rides b.
- *   0 is the body as drawn.
- * - Check it with `{ moves: "all", atLeast }` and `{ pushes: [a, b], within }`.
+ * - Several ways to move are named, a {@link Movement} and a drive each:
+ *   `mechanism: { "left key": { key0: {...}, puck0: {...} }, ring: {...} }`.
+ * - Check it with `{ moves: "all", atLeast }` and `{ pushes: [a, b], within }`,
+ *   each movement by itself.
  *
  * @example
  *     // a lever on a pin pushes a slider along x as it drops 18°
@@ -226,12 +228,14 @@ export interface SlideCheck {
  *       const a = (18 * t * Math.PI) / 180;
  *       return 30 * Math.sin(a) + 3 * (Math.cos(a) - 1);
  *     };
- *     return { base, lever, slider,
+ *     return {
+ *       bodies: { base, lever, slider },
  *       mechanism: {
  *         lever: { turns: { about: "y", at: PIN, degrees: [0, -18] } },
  *         slider: { slides: { along: "x", mm: push } },
  *       },
- *       checks: [{ moves: "all", atLeast: 0.3 }, { pushes: ["lever", "slider"], within: 0.15 }] };
+ *       checks: [{ moves: "all", atLeast: 0.3 }, { pushes: ["lever", "slider"], within: 0.15 }],
+ *     };
  *
  * @remarks
  * No mate solver: a part is drawn as it prints, and a mechanism says how its
@@ -245,10 +249,44 @@ export interface SlideCheck {
 export interface Mechanism {
   /** The drive's range, which every law reads; default [0, 1]. */
   drive?: [number, number];
+  [bodyOrMovement: string]: Joint | Movement | [number, number] | undefined;
+}
+
+/**
+ * One named movement of a {@link Mechanism}: the bodies one action moves, such
+ * as a key, its keel and the switch it presses, on one slider.
+ *
+ * - The name is what the slider is called: `"left key"`, `lid`.
+ * - Keys are a mechanism's own: `drive`, and a {@link Joint} per moving body.
+ *   The first joint is what the slider reads, in its degrees or mm.
+ * - A body moves in one movement; `on` names a body of the same one.
+ *
+ * @example
+ *     // two keys on one pin, each pressing its own switch 3 mm: one movement a key
+ *     const PIN = [0, 20, 10];
+ *     const base = box(50, 60, 4).at(0, 0, 2);
+ *     const key = (x) => box(20, 40, 3).at(x, 0, 14);
+ *     const puck = (x) => box(6, 6, 4).at(x, -14, 10);
+ *     // the pin is 34 mm behind the switches
+ *     const tilt = (mm) => (Math.asin(mm / 34) * 180) / Math.PI;
+ *     const press = (keyName, puckName) => ({
+ *       drive: [0, 3],
+ *       [puckName]: { slides: { along: "-z", mm: [0, 3] } },
+ *       [keyName]: { turns: { about: "x", at: PIN, degrees: tilt } },
+ *     });
+ *     return {
+ *       bodies: { base, left: key(-12), right: key(12), leftPuck: puck(-12), rightPuck: puck(12) },
+ *       mechanism: { "left key": press("left", "leftPuck"), "right key": press("right", "rightPuck") },
+ *       checks: [{ moves: ["left", "right"], atLeast: 0.2 }],
+ *     };
+ */
+export interface Movement {
+  /** The drive's range, which every law reads; default [0, 1]. */
+  drive?: [number, number];
   [body: string]: Joint | [number, number] | undefined;
 }
 
-/** How one body of a {@link Mechanism} moves with the drive. */
+/** How one body of a {@link Mechanism} or a {@link Movement} moves with the drive. */
 export interface Joint {
   /** A turn about an axis through `at`, `degrees` from as drawn. */
   turns?: { about: PrintAxis | [number, number, number] | Frame; at?: [number, number, number]; degrees: Law };
@@ -261,8 +299,9 @@ export interface Joint {
 /** A joint's value against the drive: from and to, straight, or a function of the drive. */
 export type Law = [number, number] | ((t: number) => number);
 
-/** @internal A {@link Mechanism} as the graph carries it: every law as knots. */
+/** @internal A {@link Mechanism} on one drive, or a {@link Movement} by its name, as the graph carries it: every law as knots. */
 export interface GraphMechanism {
+  name?: string;
   drive: [number, number];
   joints: GraphJoint[];
 }
@@ -319,41 +358,96 @@ function notOneBody(name: string, names: BodyNames, reads: string): string | und
   return `names a body "${name}" the returned object does not have; its bodies are ${quoted(names.bodies)}${names.several.size ? `, in the groups ${quoted(names.several.keys())}` : ""}`;
 }
 
-/** The `mechanism` of a returned object, validated and sampled, or `undefined` when there is none. */
-function mechanismOf(root: Record<string, unknown>, names: BodyNames): GraphMechanism | undefined {
-  const { bodies } = names;
-  if (!("mechanism" in root)) return undefined;
+/** @internal What a `mechanism` becomes on the graph: one unnamed, or each named movement. */
+export interface GraphMovements {
+  mechanism?: GraphMechanism;
+  movements?: GraphMechanism[];
+}
+
+const MECHANISM_FORM = 'mechanism: { lever: { turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] } } }';
+
+/** The `mechanism` of a returned object, validated and sampled; nothing when there is none. */
+function mechanismOf(root: Record<string, unknown>, names: BodyNames): GraphMovements {
+  if (!("mechanism" in root)) return {};
   const declared = root.mechanism;
-  const form = 'mechanism: { lever: { turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] } } }';
   if (declared instanceof Shape) {
     throw new Error('a body cannot be named "mechanism": that key says how the bodies move (read_docs dsl, Mechanism); rename the body');
   }
-  if (!isObject(declared)) throw new Error(`mechanism is ${describe(declared)}, not an object naming each moving body: ${form}`);
+  if (!isObject(declared)) throw new Error(`mechanism is ${describe(declared)}, not an object naming each moving body: ${MECHANISM_FORM}`);
+  const movements = Object.entries(declared).filter(([, value]) => isMovement(value, names));
+  if (movements.length === 0) return { mechanism: movementOf(declared, "mechanism", names) };
+  const loose = Object.keys(declared).filter((key) => !movements.some(([name]) => name === key));
+  if (loose.length > 0) {
+    const [first] = movements;
+    const driven = loose.length === 1 && loose[0] === "drive";
+    throw new Error(
+      driven
+        ? `mechanism.drive stands beside named movements, and each of them has a drive of its own; write it inside: { ${render(first[0])}: { drive: ${render(declared.drive)}, ... } }`
+        : `mechanism names movements (${quoted(movements.map(([name]) => name))}) and moves ${quoted(loose)} beside them; ` +
+          `put every joint in a movement, { ${render(first[0])}: { ${loose[0]}: {...} } }, or name none`,
+    );
+  }
+  const read = movements.map(([name, movement]) => ({ name, ...movementOf(movement as Record<string, unknown>, memberOf("mechanism", name), names) }));
+  refuseSharedBodies(read);
+  return { movements: read };
+}
+
+/** Whether a value under `mechanism` is a movement holding joints, where a joint would say how one body moves. */
+function isMovement(value: unknown, names: BodyNames): boolean {
+  if (!isObject(value) || value instanceof Shape) return false;
+  const keys = Object.keys(value).filter((key) => key !== "drive");
+  if (keys.length === 0 || keys.some((key) => JOINT_KEYS.includes(key))) return false;
+  if (keys.some((key) => names.bodies.includes(key) || names.several.has(key))) return true;
+  // No body by any of these names: a misspelled body still holds a joint, a misspelled joint does not.
+  return keys.some((key) => isObject(value[key]) && JOINT_KEYS.some((joint) => joint in (value[key] as object)));
+}
+
+/** `mechanism.lid`, or `mechanism["left key"]` for a name that is not a word. */
+const memberOf = (holder: string, name: string) => (/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(name) ? `${holder}.${name}` : `${holder}[${JSON.stringify(name)}]`);
+
+/** Each movement is checked with everything else as drawn, so a body two of them move would have no pose that is checked for both. */
+function refuseSharedBodies(movements: GraphMechanism[]): void {
+  const movedBy = new Map<string, string>();
+  for (const { name, joints } of movements) {
+    for (const { body } of joints) {
+      const other = movedBy.get(body);
+      if (other !== undefined) {
+        throw new Error(
+          `"${body}" moves in both ${render(other)} and ${render(name)}; a body moves in one movement, since each is checked with the rest of the part as drawn. ` +
+            `Leave it out of one, or make the two one movement on one drive`,
+        );
+      }
+      movedBy.set(body, name!);
+    }
+  }
+}
+
+/** The bodies that move on one drive: a whole `mechanism`, or one of its named movements; `at` is where it is written. */
+function movementOf(declared: Record<string, unknown>, at: string, names: BodyNames): GraphMechanism {
   let drive: [number, number] = [0, 1];
   const joints: GraphJoint[] = [];
   const read: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(declared)) {
     if (key === "drive") {
       if (!Array.isArray(value) || value.length !== 2 || !value.every((v) => typeof v === "number" && Number.isFinite(v)) || !(value[0] < value[1])) {
-        throw new Error(`mechanism.drive is the drive's range, low to high, such as [0, 1] or [0, 28], not ${render(value)}`);
+        throw new Error(`${at}.drive is the drive's range, low to high, such as [0, 1] or [0, 28], not ${render(value)}`);
       }
       drive = value as [number, number];
       continue;
     }
-    if (DRIVE_SYNONYMS.includes(normalize(key))) throw new Error(`mechanism has no key "${key}"; the drive's range is drive: ${render(value)}`);
+    if (DRIVE_SYNONYMS.includes(normalize(key))) throw new Error(`${at} has no key "${key}"; the drive's range is drive: ${render(value)}`);
     const wrong = notOneBody(key, names, 'moves one body by each key, the rest of a group riding on it as { on: "<that body>" }');
-    if (wrong) throw new Error(`mechanism ${wrong}`);
-    const joint = motionsThroughFrames(value, `mechanism.${key}`);
+    if (wrong) throw new Error(`${at} ${wrong}`);
+    const joint = motionsThroughFrames(value, memberOf(at, key));
     read[key] = joint;
-    joints.push(jointOf(key, joint, bodies));
+    joints.push(jointOf(key, joint, names.bodies, memberOf(at, key)));
   }
-  if (joints.length === 0) throw new Error(`mechanism moves no body; name each one that moves and how: ${form}`);
-  return { drive, joints: joints.map((joint) => sampled(joint, read[joint.body] as Record<string, unknown>, drive)) };
+  if (joints.length === 0) throw new Error(`${at} moves no body; name each one that moves and how: ${MECHANISM_FORM}`);
+  return { drive, joints: joints.map((joint) => sampled(joint, read[joint.body] as Record<string, unknown>, drive, memberOf(at, joint.body))) };
 }
 
 /** One body's joint, its keys and shape checked; laws still as written until {@link sampled}. */
-function jointOf(body: string, value: unknown, bodies: string[]): GraphJoint {
-  const at = `mechanism.${body}`;
+function jointOf(body: string, value: unknown, bodies: string[], at: string): GraphJoint {
   const turnForm = 'turns: { about: "y", at: [0, 0, 40], degrees: [0, -18] }';
   const slideForm = 'slides: { along: "x", mm: [0, 12] }';
   if (!isObject(value) || value instanceof Shape) {
@@ -395,15 +489,15 @@ function jointOf(body: string, value: unknown, bodies: string[]): GraphJoint {
 }
 
 /** A joint with its law as knots: a range is two, a function as many as stay within {@link LAW_TOLERANCE} of it. */
-function sampled(joint: GraphJoint, written: Record<string, unknown>, drive: [number, number]): GraphJoint {
+function sampled(joint: GraphJoint, written: Record<string, unknown>, drive: [number, number], at: string): GraphJoint {
   const motion = (written.turns ?? written.slides) as Record<string, unknown> | undefined;
   if (motion === undefined) return joint;
   const law = (motion.degrees ?? motion.mm) as Law;
   const unit = written.turns !== undefined ? "degrees" : "mm";
-  const knots = knotsOf(law, drive, `mechanism.${joint.body}.${written.turns !== undefined ? "turns.degrees" : "slides.mm"}`, unit);
+  const knots = knotsOf(law, drive, `${at}.${written.turns !== undefined ? "turns.degrees" : "slides.mm"}`, unit);
   if (knots.every(([, v]) => v === knots[0][1])) {
     throw new Error(
-      `mechanism.${joint.body} never moves: its law is ${knots[0][1]} ${unit} all along the drive; ` +
+      `${at} never moves: its law is ${knots[0][1]} ${unit} all along the drive; ` +
         `a body that only rides another is { on: "<that body>" }, and one that stays still is left out of the mechanism`,
     );
   }

@@ -552,7 +552,7 @@ function readFit<K extends HoleKind>(fit: unknown, who: string, fits: readonly K
  * @example
  *     const pilot = holeDiameter("M2", "self-tap");   // 1.6 + 0.1
  *     const plate = box(20, 20, 6).cut(cylinder(pilot / 2, 8).at(0, 0, 4));
- *     return { plate, brief: { holesPrintSmallerByMm: 0.1, drawHolesLarger: true } };
+ *     return { bodies: { plate }, brief: { holesPrintSmallerByMm: 0.1, drawHolesLarger: true } };
  */
 export function holeDiameter(thread: string, kind: HoleKind = "normal", options?: { sideways?: boolean }): number {
   const asked = readFit(kind, "holeDiameter()", HOLE_KINDS);

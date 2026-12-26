@@ -4041,8 +4041,8 @@ every outline, so a look widens the kernel's edges (`LineMaterial`) instead.
 The ground — grid and shadow catcher — lay at the part's lowest point as
 drawn. A mechanism can carry a body below that: a key holder's lever swung
 its hook 9.3 mm under the frame's bed, so the transparent shadow plane cut
-across the lever and the hook's shadow fell on nothing. The chat viewer now
-hands `Viewport.setTravel` every pose each body passes through
+across the lever and the hook's shadow fell on nothing. The window and the
+chat viewer hand `Viewport.setTravel` every pose each body passes through
 (`travelPoses` in `motion.ts`: every knot, turns stepped at most 2°), and the
 ground goes under the lowest vertex any pose reaches. It stays put while the
 mechanism plays, so at rest a part may stand above its shadow by that drop;

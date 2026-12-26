@@ -295,10 +295,10 @@ enum Found {
     Pushes(MechanismMeasure),
 }
 
-/// Every unit the motion checks in `specs` and the mechanism's checks are
+/// Every unit the motion checks in `specs` and each mechanism's checks are
 /// folded from, in the order [`fold`] reads them: each pair, and a long
 /// clearance pair in [`spans`].
-pub fn pairs<'a>(part: &BuiltPart, specs: &'a [MotionSpec], mechanism: Option<&'a MechanismSpec>) -> Vec<Pair<'a>> {
+pub fn pairs<'a>(part: &BuiltPart, specs: &'a [MotionSpec], mechanisms: &'a [MechanismSpec]) -> Vec<Pair<'a>> {
     let mut out = Vec::new();
     for (check, spec) in specs.iter().enumerate() {
         // A catches reading names exactly one body; `fold` refuses any other, so none is swept.
@@ -311,7 +311,7 @@ pub fn pairs<'a>(part: &BuiltPart, specs: &'a [MotionSpec], mechanism: Option<&'
             out.push(Pair { check, index, of: Of::Motion { spec, against }, span });
         }
     }
-    let mechanism_checks = mechanism.into_iter().flat_map(|spec| spec.checks.iter().map(|check| (&spec.linkage, check)));
+    let mechanism_checks = mechanisms.iter().flat_map(|spec| spec.checks.iter().map(|check| (&spec.linkage, check)));
     for (offset, (linkage, check)) in mechanism_checks.enumerate() {
         let pairs: &[[String; 2]] = match check {
             MechanismCheck::Moves { pairs, .. } => pairs,
@@ -619,8 +619,8 @@ impl Tally {
 /// names its bodies, and the first that hits or cannot be held decides it —
 /// the pairs after it are not read, nor anything they failed with. A check
 /// whose pairs are not all in has no measure yet, and then neither has any.
-pub fn fold(specs: &[MotionSpec], mechanism: Option<&MechanismSpec>, pairs: &[Pair], swept: Vec<Result<Swept>>) -> Result<Folded> {
-    let mechanism_checks = mechanism.map_or(&[][..], |spec| &spec.checks);
+pub fn fold(specs: &[MotionSpec], mechanisms: &[MechanismSpec], pairs: &[Pair], swept: Vec<Result<Swept>>) -> Result<Folded> {
+    let mechanism_checks: Vec<&MechanismCheck> = mechanisms.iter().flat_map(|spec| &spec.checks).collect();
     let mut units = vec![0; specs.len() + mechanism_checks.len()];
     for pair in pairs {
         units[pair.check] += 1;
@@ -747,20 +747,20 @@ pub fn fold(specs: &[MotionSpec], mechanism: Option<&MechanismSpec>, pairs: &[Pa
 /// Measure every motion in `specs` on the part's finished bodies, keeping
 /// nothing.
 pub fn measure(part: &BuiltPart, specs: &[MotionSpec]) -> Result<Vec<MotionMeasure>> {
-    let pairs = pairs(part, specs, None);
+    let pairs = pairs(part, specs, &[]);
     let kept = vec![None; pairs.len()];
-    match fold(specs, None, &pairs, sweep(part, &pairs, kept, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
+    match fold(specs, &[], &pairs, sweep(part, &pairs, kept, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
         Folded::Measured(motions, _) => Ok(motions),
         Folded::Waiting { .. } => unreachable!("a sweep with no deadline finishes every pair"),
     }
 }
 
-/// Measure every check of a mechanism on the part's finished bodies, each
+/// Measure every check of each mechanism on the part's finished bodies, each
 /// pair swept along the drive, keeping nothing.
-pub fn measure_mechanism(part: &BuiltPart, spec: &MechanismSpec) -> Result<Vec<MechanismMeasure>> {
-    let pairs = pairs(part, &[], Some(spec));
+pub fn measure_mechanisms(part: &BuiltPart, specs: &[MechanismSpec]) -> Result<Vec<MechanismMeasure>> {
+    let pairs = pairs(part, &[], specs);
     let kept = vec![None; pairs.len()];
-    match fold(&[], Some(spec), &pairs, sweep(part, &pairs, kept, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
+    match fold(&[], specs, &pairs, sweep(part, &pairs, kept, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
         Folded::Measured(_, mechanism) => Ok(mechanism),
         Folded::Waiting { .. } => unreachable!("a sweep with no deadline finishes every pair"),
     }

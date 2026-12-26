@@ -732,18 +732,18 @@ impl Check {
     /// tags it names exist. `names` are the part's bodies and groups, `tags`
     /// every tag the graph writes, `linkage` the part's mechanism when it
     /// declares one; `index` is 1-based, for the message.
-    pub fn validate(&self, index: usize, names: &Names, tags: &[&str], linkage: Option<&Linkage>) -> Result<(), String> {
+    pub fn validate(&self, index: usize, names: &Names, tags: &[&str], linkages: &[Linkage]) -> Result<(), String> {
         let bodies = names.bodies.as_slice();
         let at = format!("check {index}");
         let kind = self.kind().map_err(|why| format!("{at} {why}"))?;
         if matches!(kind, CheckKind::Moves | CheckKind::Pushes) {
-            let Some(linkage) = linkage else {
+            if linkages.is_empty() {
                 return Err(format!(
                     "{at} ({}) reads the part's mechanism, and it declares none; say how the bodies move beside them — \
                      mechanism: {{ lever: {{ turns: {{ about: \"y\", at: [0, 0, 40], degrees: [0, -18] }} }} }}",
                     self.sentence()
                 ));
-            };
+            }
             match &self.moves {
                 Some(Moves::Word(word)) if word != "all" => {
                     return Err(format!(
@@ -755,7 +755,16 @@ impl Check {
                     if named.is_empty() {
                         return Err(format!("{at} ({}) names no body; write moves: \"all\" for every moving pair", self.sentence()));
                     }
-                    named.iter().try_for_each(|name| names.some(name).map_err(|why| format!("{at} ({}) {why}", self.sentence())))?;
+                    for name in named {
+                        names.some(name).map_err(|why| match linkages.iter().find(|l| l.name.as_ref() == Some(name)) {
+                            Some(movement) => format!(
+                                "{at} ({}): \"{name}\" is a movement, and moves lists bodies; write moves: [{}]",
+                                self.sentence(),
+                                movement.joints.iter().map(|j| format!("\"{}\"", j.body)).collect::<Vec<_>>().join(", ")
+                            ),
+                            None => format!("{at} ({}) {why}", self.sentence()),
+                        })?;
+                    }
                 }
                 _ => {}
             }
@@ -766,12 +775,25 @@ impl Check {
                 if a == b {
                     return Err(format!("{at} ({}) names the same body twice", self.sentence()));
                 }
-                if !linkage.moves_relative(a, b) {
-                    return Err(format!(
-                        "{at} ({}): \"{a}\" and \"{b}\" never move relative to each other, so there is no push to prove; a touching \
-                         check reads a pair that stays put",
-                        self.sentence()
-                    ));
+                let moved_by: Vec<&Linkage> = linkages.iter().filter(|linkage| linkage.moves_relative(a, b)).collect();
+                match moved_by.as_slice() {
+                    [] => {
+                        return Err(format!(
+                            "{at} ({}): \"{a}\" and \"{b}\" never move relative to each other, so there is no push to prove; a touching \
+                             check reads a pair that stays put",
+                            self.sentence()
+                        ));
+                    }
+                    [_] => {}
+                    [first, second, ..] => {
+                        return Err(format!(
+                            "{at} ({}): \"{a}\" and \"{b}\" move in two movements, \"{}\" and \"{}\", each with a drive of its own; one body \
+                             pushes another on one drive, so put both in one movement",
+                            self.sentence(),
+                            first.name.as_deref().unwrap_or_default(),
+                            second.name.as_deref().unwrap_or_default()
+                        ));
+                    }
                 }
                 match self.within {
                     None => {
@@ -797,7 +819,7 @@ impl Check {
             if bodies.is_empty() {
                 return Err(format!(
                     "{at} ({}) names two bodies, but the part returns one shape; return an object of \
-                     named bodies — return {{ base, lid, checks }} — for a check between two",
+                     named bodies — return {{ bodies: {{ base, lid }}, checks }} — for a check between two",
                     self.sentence()
                 ));
             }
@@ -1114,7 +1136,7 @@ impl Motion<'_> {
         if names.bodies.is_empty() {
             return Err(format!(
                 "{at} ({sentence}) moves a body, but the part returns one shape; return an object of named \
-                 bodies — return {{ base, lid, checks }} — for a check that moves one against another"
+                 bodies — return {{ bodies: {{ base, lid }}, checks }} — for a check that moves one against another"
             ));
         }
         names.one(body).map_err(|why| format!("{at} ({sentence}) {why}"))?;

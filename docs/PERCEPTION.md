@@ -3227,3 +3227,27 @@ rank by first builds: `brief` as a key is there for one form, not for a number.
   Haiku, with the rule on the page.
 - The parts came out as right as before. The peg and the spool have one volume
   each, reached in 47, 47, 48 and 46 of 50 trials; what fell is the calls spent.
+
+## 50. The bodies in a key of their own
+
+What a part returns mixed its bodies with `brief`, `checks` and `mechanism`, so
+each key added took a name from the bodies of saved parts. The form taught is
+now `return { bodies: { base, lid }, brief, checks }`; the mixed one builds the
+same graph, and no key added later is read in it.
+
+The three requests of §49 and a box with a separate lid, the same five models,
+five trials each. Run 2026-12-25.
+
+| form taught | trials | first build in the new form | refused for its form | first build refused |
+|---|---|---|---|---|
+| mixed, §49's last row | 75 | 0 | 0 | 7 |
+| mixed, the box and lid | 25 | 0 | 0 | 2 |
+| `bodies`, all four requests | 100 | 96 | 0 | 9 |
+| `bodies`, the box and lid, the intro below | 25 | 25 | 0 | 3 |
+
+- **Two forms in one short text become a third.** The four that mixed had read
+  only the server's instructions, which said `{ base, lid }` for several bodies
+  and, a sentence later, `{ bodies: { part }, checks }`. The instructions and
+  `evaluate_part` now show the one form.
+- The rest of the refusals are the ones §49 lists: edge queries, and a `why`
+  inside its check.

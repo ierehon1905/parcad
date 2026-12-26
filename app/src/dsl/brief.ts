@@ -20,10 +20,10 @@ export function brief(declared: Brief): void {
   declareBrief(declared);
 }
 
-const BRIEF_FORM = "return { part, brief: { envelope: [95, 70, 16] } }";
+const BRIEF_FORM = "return { bodies: { part }, brief: { envelope: [95, 70, 16] } }";
 
 /**
- * State the brief a returned object carries beside its bodies, and take it off
+ * @internal State the brief a returned object carries beside its bodies, and take it off
  * the object: an importer spreads the bodies of a part, never what it was for.
  */
 export function takeReturnedBrief(returned: unknown): void {
@@ -287,7 +287,7 @@ const SHEET_KEYS = ["material"];
  *
  * @example
  *     const tray = box(90, 60, 12).cut(box(80, 50, 10).at(0, 0, 2));
- *     return { tray, brief: { envelope: [95, 70, 16], budgetCm3: 12, holds: ["3 × 2€"] } };
+ *     return { bodies: { tray }, brief: { envelope: [95, 70, 16], budgetCm3: 12, holds: ["3 × 2€"] } };
  *
  * @remarks
  * Every reply carries a `brief` key — with none stated it says the part's

@@ -378,8 +378,8 @@ fn judge_checks(doc: &Doc, s: &parcad_occt::Success, timeout: std::time::Duratio
         let opts = parcad_occt::Options { timeout, ..Default::default() };
         Ok(parcad_occt::perceive(doc, &spec, &opts).map_err(|e| e.to_string())?.holes)
     };
-    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanism: Option<&parcad_occt::protocol::MechanismSpec>| {
-        let spec = parcad_occt::Perceive { motions: specs.to_vec(), mechanism: mechanism.cloned(), ..Default::default() };
+    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanisms: &[parcad_occt::protocol::MechanismSpec]| {
+        let spec = parcad_occt::Perceive { motions: specs.to_vec(), mechanism: mechanisms.to_vec(), ..Default::default() };
         let opts = parcad_occt::Options { timeout, ..Default::default() };
         let moved = parcad_occt::perceive(doc, &spec, &opts).map_err(|e| e.to_string())?;
         Ok(parcad_evaluation::checks::Moved::Measured { motions: moved.motions, mechanism: moved.mechanism })
@@ -439,7 +439,7 @@ pub fn perceive(
         }),
         holes: false,
         motions: Vec::new(),
-        mechanism: None,
+        mechanism: Vec::new(),
         motions_within: None,
     };
     let opts = parcad_occt::Options { timeout, ..Default::default() };
@@ -478,6 +478,7 @@ pub fn brep_available() -> std::result::Result<(), String> {
         anchors: Vec::new(),
         checks: Vec::new(),
         mechanism: None,
+        movements: Vec::new(),
     };
 
     match parcad_occt::evaluate(&doc, &parcad_occt::Options::default()) {

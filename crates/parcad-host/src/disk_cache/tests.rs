@@ -113,6 +113,7 @@ fn sample_checks() -> ChecksReport {
             check: "moves drive".into(),
             verdict: "passed",
             kind: "moves",
+            movement: None,
             a: Some("arm".into()),
             b: Some("base".into()),
             least_clearance_mm: Some(0.8),

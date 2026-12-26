@@ -7,9 +7,10 @@
  * - A script returns one shape, or named bodies, `return { base, lid }`,
  *   which are measured apart and against each other and never fused.
  *   Selectors, tags and treatments work inside one body.
- * - What is said of the whole part goes beside the bodies: `brief: {...}`,
- *   what it is for, and `checks: [...]`, rules the build must hold, judged on
- *   every build and reported first; see `Brief` and `Check`.
+ * - To say something of the whole part, name its bodies in `bodies`:
+ *   `return { bodies: { base, lid }, brief, checks }`. `brief: {...}` is what
+ *   it is for, and `checks: [...]` rules the build must hold, judged on every
+ *   build and reported first; see `Brief` and `Check`.
  * - Pick edges with a string, `">Z"` the top ones, `"|Z"` the upright ones,
  *   its terms joined by `and` only. A query says the rest: `{ any: [...] }` is
  *   either, `{ not: {...} }` is all but; see `EdgeQuery`.
@@ -31,7 +32,7 @@
  *     const rest = bar.cut(pen.at(-24, 0, 7), pen.at(0, 0, 7), pen.at(24, 0, 7));
  *
  *     return {
- *       rest,
+ *       bodies: { rest },
  *       brief: { envelope: [90, 40, 20] },
  *       checks: [{ size: { is: [80, 30, 12] } }, { wall: { min: 2 } }],
  *     };
@@ -74,6 +75,7 @@ export {
   type TurnCheck,
   type SlideCheck,
   type Mechanism,
+  type Movement,
   type Joint,
   type Law,
   type GraphMechanism,

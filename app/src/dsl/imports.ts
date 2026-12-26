@@ -1,7 +1,7 @@
 import { takeReturnedBrief } from "./brief";
 import { isObject, list, normalize, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
-import { returnedBodies } from "./build";
+import { holderOfBodies, returnedBodies } from "./build";
 import { Frame, byNearness } from "./frames";
 import { Group, group } from "./group";
 import { HolesSizedEarly, type HoleCalibration } from "./holes";
@@ -438,7 +438,8 @@ function article(kind: string): string {
  *   its saved `part.js` runs, not an unsaved edit of it.
  * - `params` overrides what that part's `partParams` declares;
  *   `{ variant: "tall" }` starts from a variant of it.
- * - Returns what that part returns: a shape, placed with `.at()`, or a multi-body part's object of bodies.
+ * - Returns a shape, placed with `.at()`, or an object of bodies: `jar.lid`,
+ *   or all of them, `jar.bodies`.
  * - Its tags come along; tag the import itself to tell two copies apart.
  * - So do the frames it names: `part.anchor("usb")` is one where the import
  *   now stands, to place against with `.in()` or `mate`; `part.anchors()`
@@ -498,7 +499,7 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
   const run = () => {
     const returned = fn(...names.map((n) => api[n]));
     if (!(returned instanceof Shape) && !(returned instanceof Group)) takeReturnedBrief(returned);
-    return returned;
+    return isObject(returned) && !(returned instanceof Shape) && !(returned instanceof Group) ? withBodiesSpread(returned) : returned;
   };
   try {
     try {
@@ -548,14 +549,47 @@ export function importPart(name: string, params: Record<string, unknown> = {}): 
   if (!(result instanceof Shape) && !(result instanceof Group) && !isObject(result)) {
     throw new Error(`${name} returned ${describeArgument(result)}; importPart needs a part that returns a shape, a group, or an object of named shapes`);
   }
-  if (!(result instanceof Shape) && !(result instanceof Group) && Object.isExtensible(result)) {
+  if (result instanceof Shape || result instanceof Group) {
+    withBodiesToSpread(name, result);
+  } else if (Object.isExtensible(result)) {
     const object = result as Record<string, unknown>;
     withBodyAnchors(name, object);
     withBodyGroup(object);
+    withBodiesAlone(object);
     // Its variants are its own: what must be the same in every one of them says nothing of the part importing one.
     if (Array.isArray(object.checks)) object.checks = object.checks.filter((check) => !isObject(check) || check.sameInEvery === undefined);
   }
   return result as ImportedPart;
+}
+
+/** What an import gives of a part that names its bodies in `bodies`: the same as if it had spread them, so `jar.lid` holds however jar.js is written. */
+function withBodiesSpread(returned: Record<string, unknown>): Record<string, unknown> {
+  const holder = holderOfBodies(returned);
+  // A group() stays at `jar.bodies`, where a saved importer places it whole.
+  if (holder === returned || holder instanceof Group) return returned;
+  const { bodies: _, ...wholePart } = returned;
+  return { ...holder, ...wholePart };
+}
+
+/** `...jar.bodies` of a part that returns a group() or one shape: the group's bodies, or a refusal, where JavaScript would spread nothing and say nothing. */
+function withBodiesToSpread(name: string, result: Shape | Group): void {
+  if (result instanceof Group) {
+    const bodies = () => Group.prototype.bodies.call(result);
+    for (const [body, value] of Object.entries(bodies())) Object.defineProperty(bodies, body, { value, enumerable: true, configurable: true });
+    Object.defineProperty(result, "bodies", { value: bodies, enumerable: false, configurable: true });
+    return;
+  }
+  const get = (): never => {
+    throw new Error(`${name} returns one shape, so it has no bodies to spread; name it: bodies: { ${name.split("/").at(-1)}: importPart(${JSON.stringify(name)}) }`);
+  };
+  Object.defineProperty(result, "bodies", { get, enumerable: false, configurable: true });
+}
+
+/** `jar.bodies`, an imported part's bodies without its checks or its mechanism; not enumerable, so spreading the part spreads each body once. */
+function withBodiesAlone(object: Record<string, unknown>): void {
+  if (Object.prototype.hasOwnProperty.call(object, "bodies")) return;
+  const bodies = Object.fromEntries(Object.entries(object).filter(([key]) => !PART_KEYS.includes(key)));
+  Object.defineProperty(object, "bodies", { value: bodies, enumerable: false, configurable: true });
 }
 
 /**

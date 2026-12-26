@@ -10,7 +10,6 @@
 use crate::{round_mm, round_point, BodyFit, EvaluationSnapshot};
 use parcad_core::checks::{dimensions, Check, CheckKind, Motion as CheckMotion, Names, MATCH_MM};
 use parcad_core::graph::Doc;
-use parcad_core::mechanism::{JointKind, Linkage};
 use parcad_core::view::Axis;
 use parcad_occt::protocol::{
     HoleMeasure, MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionMeasure, MotionReading, MotionSpec,
@@ -19,7 +18,10 @@ use parcad_occt::protocol::{
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
+mod mechanism;
 mod wall;
+use mechanism::{judge_movements, mechanism_check};
+pub use mechanism::{JointPath, MechanismPath, MechanismReport};
 use wall::judge_wall;
 
 type StaticStr = &'static str;
@@ -41,14 +43,6 @@ fn de_motion_verdict<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D:
     }
 }
 
-fn de_mechanism_kind<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
-    match String::deserialize(d)?.as_str() {
-        "moves" => Ok("moves"),
-        "pushes" => Ok("pushes"),
-        other => Err(serde::de::Error::custom(format!("unknown mechanism kind {other:?}"))),
-    }
-}
-
 /// Every check the part carries, judged: `passed` when nothing failed —
 /// four words when there is nothing to say — or `failed` with each failure
 /// named, measured and located.
@@ -67,117 +61,11 @@ pub struct ChecksReport {
     /// needs to show it moving.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motions: Vec<MotionReport>,
-    /// Every `moves` and `pushes` check, measured over the whole drive
-    /// whether it held or not: the pair and drive value it is worst at, and
+    /// Every `moves` and `pushes` check, measured over the whole drive of
+    /// each movement it reads whether it held or not: the pair and drive value it is worst at, and
     /// every moving body's pose there, which is what a viewer jumps to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mechanism: Vec<MechanismReport>,
-}
-
-/// One mechanism check as measured along the drive. Every number is the
-/// kernel's at a pose the bodies were put in; `poses` are the transforms a
-/// viewer applies to each moving body as drawn to show that pose.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct MechanismReport {
-    /// The check as the script wrote it.
-    pub check: String,
-    /// `passed`, `failed`, or `uncertified` — the drive could not be proven
-    /// within the sweep's budget, which fails the check.
-    #[serde(deserialize_with = "de_motion_verdict")]
-    pub verdict: StaticStr,
-    /// `moves` or `pushes`.
-    #[serde(deserialize_with = "de_mechanism_kind")]
-    pub kind: StaticStr,
-    /// The pair the numbers below are about: the worst of a `moves` check's
-    /// pairs, or the pair `pushes` names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub a: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub b: Option<String>,
-    /// For `moves`: the least clearance of any pair at any drive value, mm.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub least_clearance_mm: Option<f64>,
-    /// For `pushes`: the widest the two stood apart at any drive value, mm.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub widest_gap_mm: Option<f64>,
-    /// How deep one reaches into the other at the pose reported, mm; present
-    /// when they interfere somewhere in the drive.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deepest_mm: Option<f64>,
-    /// The drive value the numbers above were measured at.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub at_drive: Option<f64>,
-    /// A point on `a` at that pose, then one on `b`; or where the bite is
-    /// deepest, twice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub closest_mm: Option<[[f64; 3]; 2]>,
-    /// Every moving body's pose at `at_drive`, row-major 4×4.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub poses: BTreeMap<String, [f64; 16]>,
-    /// For `moves`: a clearance proven for every pair at every drive value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub certified_above_mm: Option<f64>,
-    /// For `pushes`: a gap, and a depth, proven never exceeded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub certified_gap_below_mm: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub certified_depth_below_mm: Option<f64>,
-    /// Why the sweep could not finish, when it could not.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub uncertified: Option<String>,
-    /// How many exact measurements the sweep took.
-    pub measurements: usize,
-}
-
-/// The part's mechanism as the reply carries it: every joint resolved to a
-/// unit axis, its parent and its knots, so a viewer plays it without reading
-/// the script, checked or not.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-pub struct MechanismPath {
-    pub drive: [f64; 2],
-    pub joints: Vec<JointPath>,
-}
-
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-pub struct JointPath {
-    pub body: String,
-    /// The body this one is carried by.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
-    /// `turn`, `slide` or `rides`.
-    pub kind: &'static str,
-    /// Unit: a turn's axis or a slide's direction. Absent for a ride.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub axis: Option<[f64; 3]>,
-    /// A point on a turn's axis.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub at: Option<[f64; 3]>,
-    /// `[t, value]` pairs, the value in degrees or mm, straight between them.
-    pub knots: Vec<[f64; 2]>,
-}
-
-impl From<&Linkage> for MechanismPath {
-    fn from(linkage: &Linkage) -> Self {
-        Self {
-            drive: linkage.drive,
-            joints: linkage
-                .joints
-                .iter()
-                .map(|j| JointPath {
-                    body: j.body.clone(),
-                    parent: j.parent.clone(),
-                    kind: match j.kind {
-                        JointKind::Turn => "turn",
-                        JointKind::Slide => "slide",
-                        JointKind::Rides => "rides",
-                    },
-                    axis: j.axis.map(crate::round_dir),
-                    at: j.at.map(round_point),
-                    knots: j.knots.clone(),
-                })
-                .collect(),
-        }
-    }
 }
 
 /// One motion check as measured over its whole range. Every number is the
@@ -270,7 +158,8 @@ pub struct FailedCheck {
     /// those it stands for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub between: Option<[String; 2]>,
-    /// For a check on a group: how many of its other pairs fail too.
+    /// For a check on a group: how many of its other pairs fail too; for one
+    /// over several movements, how many of the others.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub also_failing: Option<String>,
     /// What was measured, for a check about a distance: the clearance found,
@@ -349,10 +238,10 @@ pub struct Measures<'a> {
     pub wall: &'a mut dyn FnMut(f64) -> Result<ThicknessResult, String>,
     /// Every round hole: once, for any number of `holes` checks.
     pub holes: &'a mut dyn FnMut() -> Result<Vec<HoleMeasure>, String>,
-    /// Every motion swept and the mechanism driven through its range, in one
+    /// Every motion swept and each mechanism driven through its range, in one
     /// request: once, for any number of `turns`, `slides`, `moves` and
     /// `pushes` checks, one answer per spec and per mechanism check in order.
-    pub moving: &'a mut dyn FnMut(&[MotionSpec], Option<&MechanismSpec>) -> Result<Moved, String>,
+    pub moving: &'a mut dyn FnMut(&[MotionSpec], &[MechanismSpec]) -> Result<Moved, String>,
 }
 
 /// What the worker answers for the checks that move a body.
@@ -384,24 +273,28 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
     let Measures { wall, holes, moving } = measure;
     let names = doc.names();
     let specs: Vec<MotionSpec> = doc.checks.iter().filter_map(|check| motion_spec(check, &names)).collect();
-    let linkage = match (&doc.mechanism, doc.checks.iter().any(|c| c.moves.is_some() || c.pushes.is_some())) {
-        (Some(declared), true) => Some(declared.resolve()?),
-        _ => None,
-    };
-    let mechanism_spec = linkage.as_ref().map(|linkage| {
-        let checks = doc.checks.iter().filter_map(|check| mechanism_check(check, linkage, &names, &doc.checks)).collect();
-        MechanismSpec { linkage: linkage.clone(), checks }
-    });
-    let (motions, mechanism) = if specs.is_empty() && mechanism_spec.is_none() {
+    let driven = doc.checks.iter().any(|c| c.moves.is_some() || c.pushes.is_some());
+    let linkages = if driven { doc.linkages()? } else { Vec::new() };
+    let mechanism_specs: Vec<MechanismSpec> = linkages
+        .iter()
+        .map(|linkage| {
+            let checks = doc.checks.iter().filter_map(|check| mechanism_check(check, linkage, &names, &doc.checks)).collect();
+            MechanismSpec { linkage: linkage.clone(), checks }
+        })
+        .collect();
+    let (motions, mechanism) = if specs.is_empty() && mechanism_specs.is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        match moving(&specs, mechanism_spec.as_ref())? {
+        match moving(&specs, &mechanism_specs)? {
             Moved::Measured { motions, mechanism } => (motions, mechanism),
             Moved::Waiting(left) => return Ok(Judged::Waiting(left)),
         }
     };
     let mut measured_motions = motions.into_iter();
-    let mut measured_mechanism = mechanism.into_iter();
+    let mut answers = mechanism.into_iter();
+    // The worker answers movement by movement; the checks below are read the other way round.
+    let mut measured_movements: Vec<_> =
+        mechanism_specs.iter().map(|spec| answers.by_ref().take(spec.checks.len()).collect::<Vec<_>>().into_iter()).collect();
     let found_holes = if doc.checks.iter().any(|check| check.holes.is_some()) { holes()? } else { Vec::new() };
     let mut reports = Vec::new();
     let mut mechanism_reports = Vec::new();
@@ -419,12 +312,8 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
                 failure
             }
             CheckKind::Moves | CheckKind::Pushes => {
-                let measured = measured_mechanism
-                    .next()
-                    .ok_or_else(|| format!("the kernel answered fewer mechanism checks than were asked; none for {}", check.sentence()))?;
-                let linkage = linkage.as_ref().ok_or_else(|| format!("{} needs a mechanism, and the part declares none", check.sentence()))?;
-                let (report, failure) = judge_mechanism(check, linkage, &measured);
-                mechanism_reports.push(report);
+                let (reports, failure) = judge_movements(check, &linkages, &mut measured_movements, &names, &doc.checks)?;
+                mechanism_reports.extend(reports);
                 failure
             }
             CheckKind::Wall => judge_wall(check, wall)?,
@@ -470,115 +359,6 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
         mechanism: mechanism_reports,
     }))
 }
-
-/// What the kernel is asked to sweep for a mechanism check: the pairs a
-/// `moves` check reads once the pushed pairs are out, or the pair `pushes`
-/// names, each with its limit. `None` for every other kind of check.
-fn mechanism_check(check: &Check, linkage: &Linkage, names: &Names, checks: &[Check]) -> Option<MechanismCheck> {
-    if check.moves.is_some() {
-        let pairs = check.moving_pairs(linkage, names, checks).into_iter().map(|[a, b]| [a.to_owned(), b.to_owned()]).collect();
-        return Some(MechanismCheck::Moves { pairs, at_least_mm: check.at_least.unwrap_or(0.0) });
-    }
-    let pair = check.pushes.clone()?;
-    Some(MechanismCheck::Pushes { pair, within_mm: check.within.unwrap_or(0.0) })
-}
-
-
-/// The pose a mechanism check is worst at, and what it measured there.
-enum Worst<'a> {
-    Bite(&'a parcad_occt::protocol::PairInterference),
-    Gap(&'a parcad_occt::protocol::PairClearance),
-}
-
-/// A mechanism check against what its sweep measured: the report every
-/// reply carries, and the failure when it did not hold.
-fn judge_mechanism(check: &Check, linkage: &Linkage, measured: &MechanismMeasure) -> (MechanismReport, Option<FailedCheck>) {
-    let pushing = check.pushes.is_some();
-    let at_least = check.at_least.unwrap_or(0.0);
-    let within = check.within.unwrap_or(0.0);
-    let at = |t: f64| format!("drive {}", round_mm(t));
-    // The pose a viewer should show and the sentence that fails the check:
-    // a bite past the limit, a gap past it, a clearance under it; else the
-    // nearest pose measured, which a passing check still reports.
-    let bite = measured.deepest.as_ref().filter(|deep| !pushing || deep.depth_mm > within);
-    let gap = measured.widest_gap.as_ref().filter(|gap| gap.clearance_mm > within);
-    let near = measured.least.as_ref().filter(|least| least.clearance_mm < at_least);
-    let (worst, mismatch) = match (bite, gap, near) {
-        (Some(deep), _, _) => {
-            let past = if pushing { format!(", past {within}") } else { String::new() };
-            (Some(Worst::Bite(deep)), Some(format!("{} bites {} mm into {} at {}{past}", deep.a, round_mm(deep.depth_mm), deep.b, at(deep.at_drive))))
-        }
-        (None, Some(gap), _) => (
-            Some(Worst::Gap(gap)),
-            Some(format!("{} and {} open {} mm apart at {}, past {within}", gap.a, gap.b, round_mm(gap.clearance_mm), at(gap.at_drive))),
-        ),
-        (None, None, Some(least)) => (
-            Some(Worst::Gap(least)),
-            Some(format!("{} and {} come within {} mm at {}, under {at_least}", least.a, least.b, round_mm(least.clearance_mm), at(least.at_drive))),
-        ),
-        (None, None, None) => {
-            let shown = measured.least.as_ref().or(measured.widest_gap.as_ref()).map(Worst::Gap).or(measured.deepest.as_ref().map(Worst::Bite));
-            let proven = match pushing {
-                true => measured.certified_gap_below_mm.is_some() && measured.certified_depth_below_mm.is_some(),
-                false => measured.certified_above_mm.is_some(),
-            };
-            let unproven = measured
-                .uncertified
-                .clone()
-                .or_else(|| (!proven).then(|| "the sweep reported no bound for the drive, so nothing is proven".to_string()));
-            (shown, unproven)
-        }
-    };
-    let mut report = MechanismReport {
-        check: check.sentence(),
-        verdict: "passed",
-        kind: if pushing { "pushes" } else { "moves" },
-        a: None,
-        b: None,
-        least_clearance_mm: measured.least.as_ref().map(|l| round_mm(l.clearance_mm)),
-        widest_gap_mm: measured.widest_gap.as_ref().map(|g| round_mm(g.clearance_mm)),
-        deepest_mm: measured.deepest.as_ref().map(|d| round_mm(d.depth_mm)),
-        at_drive: None,
-        closest_mm: None,
-        poses: BTreeMap::new(),
-        certified_above_mm: measured.certified_above_mm.filter(|c| c.is_finite()).map(round_mm),
-        certified_gap_below_mm: measured.certified_gap_below_mm.map(round_mm),
-        certified_depth_below_mm: measured.certified_depth_below_mm.map(round_mm),
-        uncertified: measured.uncertified.clone(),
-        measurements: measured.measurements,
-    };
-    let measured_mm = match &worst {
-        Some(Worst::Bite(deep)) => {
-            report.a = Some(deep.a.clone());
-            report.b = Some(deep.b.clone());
-            report.at_drive = Some(round_mm(deep.at_drive));
-            report.closest_mm = Some([round_point(deep.deepest_mm); 2]);
-            Some(round_mm(deep.depth_mm))
-        }
-        Some(Worst::Gap(gap)) => {
-            report.a = Some(gap.a.clone());
-            report.b = Some(gap.b.clone());
-            report.at_drive = Some(round_mm(gap.at_drive));
-            report.closest_mm = Some([round_point(gap.closest_mm[0]), round_point(gap.closest_mm[1])]);
-            Some(round_mm(gap.clearance_mm))
-        }
-        None => None,
-    };
-    if let Some(t) = report.at_drive {
-        report.poses = linkage.poses(t).into_iter().collect();
-    }
-    let Some(mismatch) = mismatch else {
-        return (report, None);
-    };
-    let budget_ran_out = bite.is_none() && gap.is_none() && near.is_none() && measured.uncertified.is_some();
-    report.verdict = if budget_ran_out { "uncertified" } else { "failed" };
-    let mut failure = FailedCheck::of(check);
-    failure.mismatch = Some(mismatch);
-    failure.measured_mm = measured_mm;
-    failure.at = report.closest_mm;
-    (report, Some(failure))
-}
-
 
 /// What the kernel is asked to sweep for a motion check: the motion with
 /// its axis resolved to a unit vector, the bodies it is read against, and

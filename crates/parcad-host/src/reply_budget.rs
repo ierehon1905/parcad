@@ -76,6 +76,7 @@ const FAILED_CHECKS: usize = 8;
 const MOTIONS: usize = 6;
 const MECHANISM_CHECKS: usize = 6;
 const JOINTS: usize = 8;
+const MOVEMENTS: usize = 8;
 const KNOTS: usize = 64;
 const REGIONS: usize = 16;
 /// Names, nodes or checks an `_unlisted` record spells out.
@@ -519,14 +520,26 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
         }
     }
 
-    if let Some(mechanism) = top.get_mut("mechanism").and_then(Value::as_object_mut) {
+    held_list(top, "movements", None, cap("mechanism", MOVEMENTS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
+        let names: Vec<&str> = unlisted.iter().map(|m| name(m, "name")).collect();
+        counted(&names, cap("mechanism", NAMES, Tier::Detail))
+    });
+    let hold_joints = |mechanism: &mut Map<String, Value>, knots: usize| {
         held_list(mechanism, "joints", None, cap("mechanism", JOINTS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
             let names: Vec<&str> = unlisted.iter().map(|j| name(j, "body")).collect();
             counted(&names, cap("mechanism", NAMES, Tier::Detail))
         });
         for joint in mechanism.get_mut("joints").and_then(Value::as_array_mut).into_iter().flatten() {
-            thin_knots(joint, cap("mechanism", KNOTS, Tier::Detail));
+            thin_knots(joint, cap("mechanism", knots, Tier::Detail));
         }
+    };
+    if let Some(mechanism) = top.get_mut("mechanism").and_then(Value::as_object_mut) {
+        hold_joints(mechanism, KNOTS);
+    }
+    if let Some(movements) = top.get_mut("movements").and_then(Value::as_array_mut) {
+        // The movements share the room one mechanism has.
+        let knots = KNOTS / movements.len().max(1);
+        movements.iter_mut().filter_map(Value::as_object_mut).for_each(|movement| hold_joints(movement, knots));
     }
 
     let tier = by_tag(Tier::Detail);
@@ -721,6 +734,8 @@ pub(super) mod tests {
             "named_bodies": (0..n).map(|i| body(i, i % 3 == 2)).collect::<Vec<_>>(),
             "between_bodies": pairs,
             "mechanism": { "drive": [0.0, 1.0], "joints": (0..n).map(|i| json!({ "body": format!("body{i}"), "kind": "slide", "knots": knots })).collect::<Vec<_>>() },
+            "movements": (0..n).map(|i| json!({ "name": format!("key {i}"), "drive": [0.0, 1.0],
+                                                "joints": (0..3).map(|j| json!({ "body": format!("body{i}_{j}"), "kind": "slide", "knots": knots })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             "tags": tags,
             "tag_extents": tags.iter().map(extent).collect::<Vec<_>>(),
             "unlocated_tags": tags,
@@ -760,7 +775,7 @@ pub(super) mod tests {
     fn many_bodies_alone_are_cut_at_the_stated_caps() {
         let mut whole = reply(31);
         let top = whole.as_object_mut().unwrap();
-        for key in ["checks", "mechanism", "tag_extents", "unlocated_tags", "collisions", "treatments", "views"] {
+        for key in ["checks", "mechanism", "movements", "tag_extents", "unlocated_tags", "collisions", "treatments", "views"] {
             top.remove(key);
         }
         top["tags"] = json!(["shelf", "cleat"]);
@@ -864,7 +879,7 @@ pub(super) mod tests {
         let trick = |i: usize| json!({ "kind": "trick", "what": format!("body `key{i}` carries a print trick: .teardropHoles() made 2 faces"), "fix": "f".repeat(260), "body": format!("key{i}") });
         let flag = |i: usize| json!({ "kind": "pieces", "what": format!("body `body{i}` is 3 separate pieces"), "fix": "a cut ran through it, or two parts share one body", "body": format!("body{i}") });
         let mut whole = reply(60);
-        for key in ["mechanism", "views", "unlocated_tags"] {
+        for key in ["mechanism", "movements", "views", "unlocated_tags"] {
             whole.as_object_mut().unwrap().remove(key);
         }
         whole["checks"]["failed"] = (0..5).map(failed).collect();
@@ -990,7 +1005,7 @@ pub(super) mod tests {
             &["print_check", "bodies", "bridges"], &["print_check", "failed", "pieces"], &["print_check", "flagged", "kind"],
             &["tag_extents", "tag"], &["tags"], &["unlocated_tags"], &["anchors", "name"], &["anchors", "body"], &["anchors", "off_surface_mm"], &["holes", "hole"], &["holes", "count"], &["holes", "note"], &["treatments", "node"], &["treatments", "mixed_corners"], &["uneven_finish", "kind"], &["uneven_finish", "what"],
             &["collisions", "feature"], &["collisions", "removed_mm3"], &["checks", "failed", "check"], &["checks", "motions", "verdict"],
-            &["checks", "mechanism", "check"], &["mechanism", "joints", "knots"], &["views", "regions", "tag"], &["views", "regions", "pixels"],
+            &["checks", "mechanism", "check"], &["mechanism", "joints", "knots"], &["movements", "name"], &["movements", "joints", "knots"], &["views", "regions", "tag"], &["views", "regions", "pixels"],
         ] {
             assert!(!field(&schema, path).is_null(), "EvaluationSnapshot has no {}", path.join("."));
         }

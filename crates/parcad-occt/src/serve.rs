@@ -253,10 +253,10 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             cache.measures.lend(body, key);
         }
         let answer = perceive::perceive(&bodies, spec).and_then(|mut answer| {
-            if !spec.motions.is_empty() || spec.mechanism.is_some() {
+            if !spec.motions.is_empty() || !spec.mechanism.is_empty() {
                 breadcrumb("moving the bodies through their ranges");
                 let within = spec.motions_within.map(|within| motion::Within::of(arrived, within));
-                match cache.measures.motions(&part, &backend::resolve_motion_specs(&doc, &spec.motions)?, spec.mechanism.as_ref(), within)? {
+                match cache.measures.motions(&part, &backend::resolve_motion_specs(&doc, &spec.motions)?, &spec.mechanism, within)? {
                     (motion::Folded::Measured(motions, mechanism), _) => (answer.motions, answer.mechanism) = (motions, mechanism),
                     (motion::Folded::Waiting { swept, of }, finished) => {
                         answer.motions_left = Some(MotionsLeft { swept, of, stalled: !finished });
@@ -1172,7 +1172,7 @@ impl MeasureCache {
         Ok(outline)
     }
 
-    /// Every motion check in `specs` and every check of `mechanism`
+    /// Every motion check in `specs` and every check of each of `mechanisms`
     /// measured, each folded from its pairs: a pair swept before on these
     /// very shapes is read back, and the rest are swept, side by side, within
     /// `within`, and kept. Then whether this request finished any pair.
@@ -1180,10 +1180,10 @@ impl MeasureCache {
         &mut self,
         part: &backend::BuiltPart,
         specs: &[MotionSpec],
-        mechanism: Option<&MechanismSpec>,
+        mechanisms: &[MechanismSpec],
         within: Option<motion::Within>,
     ) -> anyhow::Result<(motion::Folded, bool)> {
-        let pairs = motion::pairs(part, specs, mechanism);
+        let pairs = motion::pairs(part, specs, mechanisms);
         let contexts: Vec<String> = pairs.iter().map(motion::Pair::context).collect();
         let body = |name: &str| part.bodies.iter().zip(&part.keys).find(|(body, _)| body.name == name).map(|(body, key)| (&body.shape, key));
         let held: Vec<Option<((String, String, String), [&Shape; 2])>> = pairs
@@ -1244,7 +1244,7 @@ impl MeasureCache {
                 }
             }
         }
-        Ok((motion::fold(specs, mechanism, &pairs, swept)?, finished))
+        Ok((motion::fold(specs, mechanisms, &pairs, swept)?, finished))
     }
 
     /// One document older: what the last `keep` have not asked for is gone.

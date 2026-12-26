@@ -322,7 +322,10 @@ export function __parcadShadowedBuiltinMessage(shadowed: string[], message: stri
   );
 }
 
-/** The keys of a returned object that are not bodies ({@link Part}); written as a statement, each is a label that does nothing. */
+/**
+ * The keys of a returned object that are not bodies ({@link Part}); written as a statement, each is a label that does nothing.
+ * Closed for bodies spread beside them: a key added later is read only beside `bodies`, or it takes a name some saved part gave a body.
+ */
 const PART_KEYS = ["brief", "checks", "mechanism"];
 
 /** @internal A `checks:` the script wrote as a statement of its own, and the refusal naming the fix. */
@@ -357,7 +360,7 @@ export function __parcadLabelledPartKeys(source: string): PartKeyLabel[] {
         to: at + key.length,
         message:
           `\`${key}:\` at line ${line} is a JavaScript label, so what follows it is built and thrown away and the part has no ${key}. ` +
-          `Put it in the returned object: return { part, ${key}: ${key === "checks" ? "[...]" : "{ ... }"} }`,
+          `Put it in the returned object: return { bodies: { part }, ${key}: ${key === "checks" ? "[...]" : "{ ... }"} }`,
       });
     }
   }

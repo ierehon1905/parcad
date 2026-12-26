@@ -3147,6 +3147,11 @@ pub struct Doc {
     /// prints, and `moves` and `pushes` checks are judged over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanism: Option<crate::mechanism::Mechanism>,
+    /// The same for a part that moves in several ways, each by its name and
+    /// on a drive of its own; never beside `mechanism`. Read both through
+    /// [`Doc::linkages`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub movements: Vec<crate::mechanism::Mechanism>,
     /// What the part is for, written by the author at the top of the script
     /// (`brief: { envelope, budgetCm3, ... }`) and reported against on every
     /// build; see [`crate::brief`]. Data, not a body, and never a door: a
@@ -3319,6 +3324,12 @@ impl Doc {
     /// The names a check may use: every body, and every group of them.
     pub fn names(&self) -> crate::checks::Names<'_> {
         crate::checks::Names::of(self.bodies().unwrap_or_default())
+    }
+
+    /// Every movement the part declares, resolved: the one its unnamed
+    /// mechanism is, or each named one, in the script's order.
+    pub fn linkages(&self) -> Result<Vec<crate::mechanism::Linkage>, String> {
+        self.mechanism.iter().chain(&self.movements).map(crate::mechanism::Mechanism::resolve).collect()
     }
 
     /// The names of the reference bodies, in the script's order; empty for a

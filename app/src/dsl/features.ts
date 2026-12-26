@@ -89,7 +89,14 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     after: "0.0.14",
     what: "a mechanism: bodies that move together on one drive, and the moves and pushes checks over it",
     uses: () => false,
-    doc: (doc) => doc.mechanism !== undefined || (doc.checks ?? []).some((c) => c.moves !== undefined || c.pushes !== undefined),
+    doc: (doc) => doc.mechanism !== undefined || doc.movements !== undefined || (doc.checks ?? []).some((c) => c.moves !== undefined || c.pushes !== undefined),
+  },
+  {
+    feature: "named-movements",
+    after: "0.0.77",
+    what: "a mechanism of several named movements (mechanism: { \"left key\": {...}, ring: {...} })",
+    uses: () => false,
+    doc: (doc) => doc.movements !== undefined,
   },
   {
     feature: "shell-corners",
@@ -382,6 +389,7 @@ const SURFACE_OPS = [
   "offset_surface",
 ];
 
+/** @internal The graph with the brief its run declared, and the version it needs. */
 export function stamped(doc: Doc): Doc {
   // A brief belongs to the run that declared it, and `build` is the end of
   // that run: taking it here is what keeps one script's brief off the next.

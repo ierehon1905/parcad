@@ -18,7 +18,6 @@
   1479  crates/parcad-evaluation/src/lib.rs
   1431  crates/parcad-core/src/render.rs
   1272  crates/parcad-host/src/limits.rs
-   777  crates/parcad-evaluation/src/checks.rs
   1204  crates/parcad-host/src/variants.rs
   1181  crates/parcad-cli/src/main.rs
   1158  crates/parcad-host/src/page.rs

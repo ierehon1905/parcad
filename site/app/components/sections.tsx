@@ -1,6 +1,6 @@
 import { ADD_TO_CLAUDE, AGENT_CARDS, BLOB, CHATGPT, EXAMPLES, FAQS, GH, GLAMA, GUIDES, HOSTED, HOSTED_HOME, HUE, KNOB_CLIP, LICENCE, PLANS, PRIVACY, RELEASES, TERMS, WEB, asset, type Faq, type Hue } from "../content";
 import { MediaFrame } from "./clip";
-import { Button, Rail, SectionHead, Square, cn } from "./frame";
+import { Button, Rail, SectionHead, Square, cn, relTo } from "./frame";
 
 const CARD_ART: Record<Hue, string> = {
   accent: "from-accent/25 via-accent/5",
@@ -45,7 +45,7 @@ export function Agents() {
                 <a
                   href={card.href}
                   target="_blank"
-                  rel="noreferrer"
+                  rel={relTo(card.href)}
                   className={cn(
                     "inline-flex border px-3 py-1.5 font-mono text-[11px] tracking-wider uppercase transition-colors hover:bg-white/5",
                     HUE[card.hue].border,
@@ -313,7 +313,7 @@ export function Footer() {
                 {t.links.map(([label, href]) => (
                   <li key={label} className="relative flex items-center pt-2.5">
                     <span className={cn("h-px w-5", HUE[t.hue].bg, "opacity-50")} />
-                    <a href={href} {...(href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})} className="border border-line px-2 py-1 text-ink-dim transition-colors hover:border-line-strong hover:text-ink">
+                    <a href={href} {...(href.startsWith("http") ? { target: "_blank", rel: relTo(href) } : {})} className="border border-line px-2 py-1 text-ink-dim transition-colors hover:border-line-strong hover:text-ink">
                       {label}
                     </a>
                   </li>

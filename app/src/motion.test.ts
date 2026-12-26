@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { bodyPoses, mechanismOf, motionsOf, poseAt, slidersOf, travelPoses, valueAt, type Mechanism } from "./motion";
+import { bodyPoses, mechanismsOf, motionsOf, poseAt, slidersOf, travelPoses, valueAt, type Mechanism } from "./motion";
 import type { MotionReport } from "./state";
 
 /** The lid's three checks as eval/scripts/hinged-box.js's build reports them. */
@@ -105,7 +105,7 @@ describe("bodyPoses", () => {
 
 describe("a mechanism", () => {
   const axisZ: [number, number, number] = [0, 0, 1];
-  const mesh = mechanismOf({
+  const [mesh] = mechanismsOf({
     mechanism: {
       drive: [0, 28],
       joints: [
@@ -119,7 +119,7 @@ describe("a mechanism", () => {
       passed: 0,
       mechanism: [{ check: "", verdict: "failed", kind: "moves", at_drive: 7, measurements: 3 }],
     },
-  })!;
+  });
 
   test("is one slider over its own drive, named for the first body that moves, marked where a check fails", () => {
     expect(mesh.label).toBe("pinion");
@@ -245,5 +245,35 @@ describe("slidersOf", () => {
   test("keeps a row for a body the mechanism does not move", () => {
     const lid: MotionReport = { ...lever([0, -170]), body: "lid" };
     expect(slidersOf(keyHolder([lever([0, -47.4]), lid])).map((row) => row.label)).toEqual(["lever", "lid"]);
+  });
+
+  test("plays each named movement on a slider of its own, marked only by its own checks", () => {
+    const [x, z]: [number, number, number][] = [[1, 0, 0], [0, 0, 1]];
+    const press = (name: string, key: string, puck: string) => ({
+      name,
+      drive: [0, 4] as [number, number],
+      joints: [
+        { body: puck, kind: "slide" as const, axis: z, knots: [[0, 0], [4, -4]] as [number, number][] },
+        { body: key, kind: "turn" as const, axis: x, at: PIN, knots: [[0, 0], [4, 8.8]] as [number, number][] },
+      ],
+    });
+    const rows = slidersOf({
+      movements: [press("left key", "key0", "puck0"), press("right key", "key1", "puck1")],
+      checks: {
+        verdict: "failed",
+        passed: 0,
+        motions: [
+          { check: "", verdict: "failed", body: "key1", turn: { axis: x, at: PIN, degrees: [0, 8.8] }, at_degrees: 4.4, measurements: 1 },
+          { ...lever([0, -170]), body: "lid" },
+        ],
+        mechanism: [
+          { check: "", verdict: "failed", kind: "moves", movement: "left key", at_drive: 3, measurements: 1 },
+          { check: "", verdict: "passed", kind: "moves", movement: "right key", at_drive: 1, measurements: 1 },
+        ],
+      },
+    });
+    expect(rows.map((row) => row.label)).toEqual(["left key", "right key", "lid"]);
+    expect(rows.map((row) => row.failsAt)).toEqual([[3], [2], []]);
+    expect([...bodyPoses(rows.slice(0, 1), [4]).keys()]).toEqual(["puck0", "key0"]);
   });
 });

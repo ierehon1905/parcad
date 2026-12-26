@@ -52,6 +52,7 @@ pub const FEATURES: &[&str] = &[
     "request-checks",
     "motion-checks",
     "mechanism",
+    "named-movements",
     "shell-corners",
     "inset-past-axis",
     "body-process",
@@ -254,19 +255,36 @@ pub fn check_checks(graph: &serde_json::Value) -> Result<(), String> {
 /// Shape only — whether it names bodies the part has, and whether its knots
 /// span the drive, is `Doc::topo_order`'s.
 pub fn check_mechanism(graph: &serde_json::Value) -> Result<(), String> {
-    use crate::mechanism::Mechanism;
-    let Some(mechanism) = graph.get("mechanism") else {
+    if let Some(mechanism) = graph.get("mechanism") {
+        check_one_mechanism(mechanism, "mechanism")?;
+    }
+    let Some(movements) = graph.get("movements") else {
         return Ok(());
     };
+    let Some(movements) = movements.as_array() else {
+        return Err(format!("the graph's movements is {}, where this host reads a list of {{ name, drive, joints }}", kind_of(movements)));
+    };
+    for (index, movement) in movements.iter().enumerate() {
+        let at = match movement.get("name").and_then(|name| name.as_str()) {
+            Some(name) => format!("movement \"{name}\""),
+            None => format!("movement {}", index + 1),
+        };
+        check_one_mechanism(movement, &at)?;
+    }
+    Ok(())
+}
+
+fn check_one_mechanism(mechanism: &serde_json::Value, named: &str) -> Result<(), String> {
+    use crate::mechanism::Mechanism;
     let form = "{ drive: [0, 1], joints: [{ body: \"lever\", turns: { about: \"y\", at: [0, 0, 40] }, knots: [[0, 0], [1, -18]] }] }";
     let Some(object) = mechanism.as_object() else {
-        return Err(format!("the graph's mechanism is {}, where this host reads an object such as {form}", kind_of(mechanism)));
+        return Err(format!("the graph's {named} is {}, where this host reads an object such as {form}", kind_of(mechanism)));
     };
     if let Some(joints) = object.get("joints").and_then(|j| j.as_array()) {
         for (index, joint) in joints.iter().enumerate() {
             let at = match joint.get("body").and_then(|b| b.as_str()) {
-                Some(body) => format!("mechanism.{body}"),
-                None => format!("mechanism joint {}", index + 1),
+                Some(body) => format!("{named}.{body}"),
+                None => format!("{named} joint {}", index + 1),
             };
             let Some(object) = joint.as_object() else {
                 return Err(format!("{at} is {}, not a joint such as {{ body, turns, knots }} or {{ body, on }}", kind_of(joint)));
@@ -279,7 +297,7 @@ pub fn check_mechanism(graph: &serde_json::Value) -> Result<(), String> {
         }
     }
     if let Err(why) = read::<Mechanism>(mechanism) {
-        return Err(format!("the mechanism could not be read: {why}; this host reads {form}."));
+        return Err(format!("the {named} could not be read: {why}; this host reads {form}."));
     }
     Ok(())
 }
@@ -345,10 +363,10 @@ pub fn parse_doc(graph: serde_json::Value) -> Result<Doc, String> {
         }
     }
     for key in object.keys() {
-        if !["units", "root", "nodes", "requires", "checks", "mechanism", "brief", "anchors"].contains(&key.as_str()) {
+        if !["units", "root", "nodes", "requires", "checks", "mechanism", "movements", "brief", "anchors"].contains(&key.as_str()) {
             return Err(format!(
                 "the graph has a top-level field \"{key}\" this host does not read, alongside \
-                 units, root, nodes, requires, checks, mechanism, brief and anchors. {}",
+                 units, root, nodes, requires, checks, mechanism, movements, brief and anchors. {}",
                 if_newer()
             ));
         }

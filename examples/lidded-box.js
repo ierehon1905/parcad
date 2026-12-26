@@ -30,7 +30,6 @@ const lip = box(L - 2 * wall - 2 * fit, W - 2 * wall - 2 * fit, lipH)
 const lid = plate.union(lip).tag("lid");
 
 return {
-  base,
-  lid,
+  bodies: { base, lid },
   checks: [{ clear: ["base", "lid"], atLeast: 0.25, why: "the lip must slide into the pocket" }],
 };

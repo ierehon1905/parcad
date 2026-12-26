@@ -101,6 +101,20 @@ fn every_name_a_script_can_call_is_in_the_reference() {
     }
 }
 
+/// The other way round: a helper the DSL's own files export to each other is
+/// not a name a script has, and listing it offers a call that throws.
+#[test]
+fn every_function_in_the_reference_is_one_a_script_can_call() {
+    let surface = crate::script::surface().expect("the DSL bundle should load");
+    let uncallable: Vec<String> = parse(DSL_SOURCE)
+        .into_iter()
+        .filter(|item| matches!(item.kind, Kind::Function | Kind::Value))
+        .map(|item| item.name)
+        .filter(|name| !surface.exports.contains(name))
+        .collect();
+    assert!(uncallable.is_empty(), "documented, and no script has them; mark each `@internal`: {uncallable:?}");
+}
+
 /// A signature with no parameters in it is a parser that gave up, and it
 /// would read as a language whose calls take nothing.
 #[test]
