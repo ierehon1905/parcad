@@ -1571,18 +1571,21 @@ the assistant opened has it only expanded: in a card in the chat, the chat is
 where one goes back to.
 
 The page reads what it needs through `parts_page`, kept to pages by
-`visibility: ["app"]`: the listing again on the way back, and pictures twelve at a
-time as their tiles come near the screen, as JPEGs at a tile's size, about 9 KB
-each. A tile is keyed by what its picture was drawn from, so a part saved since
-asks for a new one, and one with no picture shows its initials. While such a tile
-is on the screen the page has the server draw the part (`view_part`'s `draw`,
-`parts_page::draw`, and `card-drawing.ts` for whose turn it is), from the top of
-the screen down: four in the first call and up to twelve in the next, for each
-call is one of the account's builds in a minute. Each part is given 2 s of the
-kernel; one that needs more waits for all the others and is then given 10 s alone. A tile scrolled away gives
-up its place, and opening a part stops the drawing. Drawing is no use of the part,
-whose expiry stays where it was (`storage::unused`), and no call in the totals,
-and it ends when half the account's build time for the day or month is spent.
+`visibility: ["app"]`: the listing again on the way back, and pictures twelve at a time as
+their tiles come near the screen, as JPEGs at a tile's size, about 9 KB each. A
+tile is keyed by what its picture was drawn from, so a part saved since asks for
+a new one, and one with no picture shows its initials.
+
+While a tile with no picture, or one whose picture is of the part before it
+changed, is on the screen, the page has the server draw the part (`view_part`'s
+`draw`, `parts_page::draw`, and `card-drawing.ts` for whose turn it is), from
+the top of the screen down: four in the first call and up to twelve in the next,
+for each call is one of the account's builds in a minute. Each part is given 2 s
+of the kernel; one that needs more waits for all the others and is then given
+10 s alone. A tile scrolled away gives up its place, and opening a part stops the
+drawing. Drawing is no use of the part, whose expiry stays where it was
+(`storage::unused`), and no call in the totals, and it ends when half the
+account's build time for the day or month is spent.
 
 Pictures are the ones the window's picker keeps (`preview.png`, keyed to the
 script). A hosted account's parts were often never opened in a window and had

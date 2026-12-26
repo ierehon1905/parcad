@@ -215,8 +215,8 @@ let asking = false;
 
 /** A picture the server drew for this page, until a listing says the part has it. */
 const drawnKey = (part: ProjectPart) => `${part.path}@${part.source}`;
-/** A loose script has nowhere to keep a picture, and the examples have theirs drawn before they are shipped. */
-const lacksPicture = (part: ProjectPart) => !part.thumbnail && part.bundle && !part.shipped;
+/** No picture, or one of the part before it changed. A loose script has nowhere to keep one, and the examples have theirs drawn before they are shipped. */
+const lacksPicture = (part: ProjectPart) => part.thumbnail?.source !== part.source && part.bundle && !part.shipped;
 
 /** The picture already here for a part, for the wait while it is built. */
 export function pictureOf(part: ProjectPart): string | undefined {
@@ -225,7 +225,7 @@ export function pictureOf(part: ProjectPart): string | undefined {
 
 function urlOf(part: ProjectPart, here: ReadonlyMap<string, string>): string | undefined {
   const key = pictureKey(part);
-  return (key && here.get(key)) ?? here.get(drawnKey(part));
+  return here.get(drawnKey(part)) ?? (key && here.get(key));
 }
 
 /** The parts no picture is coming for, by `drawnKey`; undefined once none is coming for any. */

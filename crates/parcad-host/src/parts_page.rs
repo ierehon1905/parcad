@@ -115,7 +115,7 @@ pub struct Drawing {
     enough: bool,
 }
 
-/// Draw the parts that have no picture yet, in the order asked: a page names the cards on its screen from the top.
+/// Draw the parts that have no picture as they now are, in the order asked: a page names the cards on its screen from the top.
 /// It is no use of a part, whose expiry stays where it was, and the build is kept, so a part drawn opens at once.
 pub fn draw(asked: &[String]) -> Drawing {
     let began = Instant::now();
@@ -166,10 +166,11 @@ fn hurried(kernel: Duration, took: Duration) -> bool {
 
 fn drawn_now(path: &str, kernel: Duration) -> Result<String, NoPicture> {
     let as_sent = |png: &[u8]| sent(png).map_err(|_| NoPicture::AtAll);
-    if let Ok(kept) = projects::preview(path) {
-        return as_sent(&kept);
-    }
     let version = projects::digest(path).map_err(|_| NoPicture::AtAll)?;
+    let kept = projects::pictured(path).map_err(|_| NoPicture::AtAll)?;
+    if kept.is_some_and(|kept| is_current(&kept, &version)) {
+        return as_sent(&projects::preview(path).map_err(|_| NoPicture::AtAll)?);
+    }
     let this = crate::tenant::key(&format!("{path}@{version}"));
     let known = || UNDRAWABLE.lock().unwrap_or_else(|e| e.into_inner());
     if known().as_ref().is_some_and(|known| known.contains(&this)) {
@@ -208,15 +209,17 @@ fn picture_of(path: &str, kernel: Duration) -> Result<Vec<u8>, String> {
 const LOOK: u32 = 1001;
 const FIRST_LOOK: u32 = 1001;
 
+/// Whether a kept picture is of the part at `version`, and drawn as pictures now are.
+fn is_current(kept: &projects::Drawn, version: &str) -> bool {
+    let latest = kept.look.is_none_or(|look| look < FIRST_LOOK || look == LOOK);
+    latest && kept.source.as_deref() == Some(version)
+}
+
 /// Keep the picture `draw` makes of a part just built where the one its cards show is missing or of an older script.
 /// Best effort: a card without one shows the part's initials.
 fn keep_picture(project: &str, version: &str, draw: impl FnOnce() -> Option<Vec<u8>>) {
-    let current = |drawn: &projects::Drawn| {
-        let latest = drawn.look.is_none_or(|look| look < FIRST_LOOK || look == LOOK);
-        latest && drawn.source.as_deref() == Some(version)
-    };
     let Ok(kept) = projects::pictured(project) else { return };
-    if kept.as_ref().is_some_and(current) {
+    if kept.is_some_and(|kept| is_current(&kept, version)) {
         return;
     }
     if let Some(png) = draw() {
@@ -389,6 +392,9 @@ mod tests {
         assert!(drawn.pictures["block"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
         let kept = as_build(account.clone(), || projects::pictured("block")).unwrap().expect("kept for the next listing");
         assert_eq!((kept.source, kept.look), (Some(version), Some(LOOK)));
+        let script = folder("block").join("part.js");
+        std::fs::write(&script, "return box(10, 20, 4);").unwrap();
+        assert_ne!(asked("block").pictures["block"], drawn.pictures["block"], "drawn again since it changed");
         for name in ["broken", "gone"] {
             let none = asked(name);
             assert!(none.pictures.is_empty() && !none.enough);
