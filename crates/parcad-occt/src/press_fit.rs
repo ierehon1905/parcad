@@ -3,7 +3,7 @@
 //! then a tube whose inner wall is the bore and whose outer wall is the pin,
 //! so both exact cylinders are found there and no face of either body is
 //! searched. Geometry only: what the stretch means is the reader's to say.
-//! docs/NEXT.md, "A press fit that cracks its hole".
+//! docs/notes/press-fit.md.
 
 use crate::protocol::PressFit;
 use glam::DVec3;

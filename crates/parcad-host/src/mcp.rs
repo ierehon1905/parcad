@@ -3850,7 +3850,7 @@ mod tests {
         assert!(instructions(Screen::Tab, None).contains(crate::page::INSTRUCTIONS));
         assert!(instructions(Screen::Tab, None).contains("ParCAD web"));
         assert!(!instructions(Screen::Tab, None).contains("`markdown`"), "a tab has no file to point at");
-        // docs/NEXT.md, item 1: the weakest layer, and one line.
+        // docs/PERCEPTION.md, "The print-check round": the weakest layer, and one line.
         assert!(instructions(Screen::App, None).contains("A part is done when its checks pass and print_check passes or the user is told each flag."));
         assert!(instructions(Screen::App, None).contains("Before modelling, write the request's numbers as checks"));
     }

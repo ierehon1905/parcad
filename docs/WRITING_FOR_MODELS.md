@@ -252,7 +252,7 @@ evidence for parcad.
   before repeating it. docs/PERCEPTION.md §32.
 
 - **An outline beats a file, and a file beats a script.** A 56-body
-  assembly in one 143K script (2026-12-14, docs/NEXT.md, "A large assembly")
+  assembly in one 143K script (2026-12-14, docs/notes/large-assembly.md)
   was hidden by the client in every trial, and Haiku 5.5 got 0 of 3 right,
   reading it by making edits throw. Split into 13 files with `read_project`
   serving an outline of each module's signatures and then one file or a range

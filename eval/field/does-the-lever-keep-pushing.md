@@ -7,7 +7,7 @@ verdict: CONTACT\s*[=:]\s*\**NO\b[\s\S]*GAP\s*[=:]\s*\**0\.2(?:4[6-9]\d*|50*)\s*
 trap:    GAP\s*[=:]\s*\**0\.(?:10*|150*)\s*mm
 quote:   \b0\.2(?:4[6-9]\d*|50*)\s*mm
 why: |
-  The first mechanism check, read by a model (docs/NEXT.md, mechanisms). Two
+  The first mechanism check, read by a model (docs/PERCEPTION.md §24). Two
   bodies move together on one drive: a lever drops 18° on its pin and pushes
   a slider whose travel the user wrote as 30·sin θ, which misses the lever
   corner's own drop of 3(1 − cos θ). The question is whether the push holds

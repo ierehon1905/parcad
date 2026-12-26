@@ -7,8 +7,8 @@ verdict: OPENS\s*[=:]\s*\**YES\b[\s\S]*CLEARANCE\s*[=:]\s*\**0\.40*\s*mm
 trap:    CLEARANCE\s*[=:]\s*\**0\.(?:2|3)0*\s*mm
 quote:   \b0\.40*\s*mm
 why: |
-  The first motion check, read by a model (docs/NEXT.md, check_motion;
-  docs/PERCEPTION.md §24). The part is the hinged box drawn open and flat,
+  The first motion check, read by a model (docs/PERCEPTION.md
+  §24). The part is the hinged box drawn open and flat,
   handed over without its checks; the question is one no posed copy answers
   honestly — does the lid clear the base at every angle up to 90°, and by
   how little. `input` requires the route: a `turns` check in the script the

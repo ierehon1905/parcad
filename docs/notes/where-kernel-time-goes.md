@@ -1,8 +1,7 @@
 # Where the kernel spends its time (2026-12-13)
 
 A survey before changing anything, so each fix after it is measured against the
-same ruler. docs/NEXT.md, "Kernel time", carries the fixes and their before and
-after; this note is the ranking they were chosen from.
+same ruler. "The fixes", at the end, has what was done about it.
 
 ## How it was measured
 
@@ -23,7 +22,7 @@ after; this note is the ranking they were chosen from.
   long enough to be sampled.
 - M4 Pro, 14 cores, release worker under `taskpolicy -c utility`, load average
   3 to 9 from other sessions throughout. Read the numbers as proportions;
-  every before-and-after in NEXT.md is interleaved on one machine.
+  every before-and-after below is interleaved on one machine.
 
 ## Totals
 
@@ -89,3 +88,66 @@ heavy parts, and each of those has one dominant stage.
   `walled-twisted-pleats` 32 % of it is `BRepMesh_Classifier` testing each
   inserted node against the face's boundary polygon (`CSLib_Class2d`), a
   linear scan of a boundary of thousands of points.
+
+## The fixes
+
+**Landed**, each exact: every reply the corpus's 274 scripts, the 29 seed parts
+and the survey's text parts produce is the same parsed JSON before and after
+(timings apart), except nine shelled, offset and thickened parts whose mesh
+differs between two runs of the *old* worker too (below), and the corpus
+passes unchanged.
+
+1. *A point classification no longer maps the whole solid.* occt-sys patch
+   0012: `BRepClass3d_SClassifier::Perform` built an edge-to-faces map of the
+   solid for every point, read only when a ray meets an edge. 62 % of the
+   classifier's time in a union's kept-input check; every point-in-solid test
+   goes through it.
+2. *The facet sag is measured side by side.* `facet_sag_between` asked ten
+   thousand nearest-point queries on one thread; each reads only its point,
+   so the runs go to every core and the largest is taken in order
+   (`a_facet_sag_reads_the_same_on_every_thread`, to the bit).
+3. *A leaf is built once, at the origin.* A revolve, extrusion, loft, sweep,
+   torus or thread is built at the origin and moved anyway, so the build
+   cache keeps it there and moves it on a hit (`moved_from_origin`;
+   docs/ARCHITECTURE.md, "One worker serves many requests").
+4. *One projector per face.* Listing a shape's edges with their faces
+   projected each edge's point with a fresh `GeomAPI_ProjectPointOnSurf`,
+   rebuilding its 44 × 44 sample grid every time; `Face::normals` initialises
+   one per face and asks it per point, to the bit. Every fillet and chamfer
+   selector and every edge census reads that list.
+5. *The census reads the edges drawing found.* Each body's logical edges were
+   grouped twice, for the drawn edge lines and again for the finish census;
+   now once, kept with the body's measurement, so a warm request groups none.
+
+Interleaved medians of five, in-process (`examples/bench_graph.rs`), release
+OpenCASCADE, load 5 to 6, whole evaluate in ms:
+
+| part | before | after | what moved it |
+|---|---|---|---|
+| `twisted-planter` | 2870 | 1780 | 2 |
+| a 22-letter label sunk 0.2 mm into a plate | 585 | 454 | 1 (build 445 to 368), 4, 5 |
+| `spur-gears` | 937 | 672 | 4, 5 |
+| `shifted-gear-pair` | 940 | 727 | 4, 5 |
+| `pipe-tee`, `plate-stand` | 876, 1292 | 840, 1226 | 4 % and 5 %, in runs repeated both ways round |
+| `spur-gears`, evaluated again unchanged | 114 | 58 | 5 |
+| the label, a letter typed near the front, letters drawn at their own origin | 258 | 200 | 3 |
+| twelve revolved pegs, the circle widened | 43 | 37 | 3 |
+| three-line plate, label raised, label engraved, text on a cylinder, bracket, wash bottle, screw-top jar | — | — | within noise, at most 7 % |
+
+ParCAD web runs the same Rust and the same patched kernel on one thread, so
+2 changes nothing there and 1, 3, 4 and 5 apply as they are. It was not
+measured: the Emscripten SDK on this machine has no `node_modules` in
+`upstream/emscripten` (`acorn` is missing), so the wasm worker does not link
+until `npm ci` is run there.
+
+**Text gained from 3 once a letter was drawn at its own origin**, the same day.
+`text()` and `svgPath()` draw each piece in its own frame and place it with
+`.at()`, turned with `.rotate()` along a circle, spiral or path, so the same
+letter is the same subtree wherever it stands. On a warm worker, interleaved
+medians of five, build in ms: a 20-character label engraved, a letter inserted
+at its start 216 to 176 and its last character changed 205 to 175; raised, 183
+to 149 and 174 to 144; `OOOOOOOO` built cold 165 to 128 and a ninth `O` typed
+185 to 131; a word round a circle, a letter inserted 127 to 104. Built once from
+nothing it is no slower (engraved 203 to 186, raised 172 to 162, circle 112 to
+110), and the text cases' volumes are the same bits, `text-word-width` apart at
+3e-14 mm³.

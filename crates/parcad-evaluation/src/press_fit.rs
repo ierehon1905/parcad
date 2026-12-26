@@ -1,6 +1,6 @@
 //! A pin pressed into a printed hole, told once nothing fails: how far the
 //! bore is stretched, against what, and what the user has to say. Silent for
-//! most parts. docs/NEXT.md, "A press fit that cracks its hole".
+//! most parts. docs/notes/press-fit.md.
 
 use parcad_core::brief::Brief;
 use serde::Serialize;

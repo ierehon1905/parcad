@@ -7,7 +7,7 @@ quote: \b96\.6\d*\b
 why: |
   Relative placement (docs/notes/relative-placement.md). The phone stand a
   local 35B model spent 13 minutes on, 6.5 of them in one block of trig
-  (docs/NEXT.md, "Measured again 2026-12-12"): a back leaning at 65°, a
+  (docs/notes/relative-placement.md): a back leaning at 65°, a
   reference phone on it and a lip in front of the phone, every one placed
   where the base already says it goes. The measured numbers are closed forms
   of the request: the back's top front edge is 6 + 100·sin 65° = 96.631 mm

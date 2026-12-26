@@ -653,7 +653,7 @@ pub struct TagBounds {
 }
 
 /// What one cut took from a named feature it was not for: the grille that
-/// nicked a screw boss (docs/NEXT.md, item 1). Measured as the cut is made,
+/// nicked a screw boss (docs/PERCEPTION.md, "The print-check round"). Measured as the cut is made,
 /// on the exact solids: the material the tool removed, intersected with the
 /// solid each tagged node of the base built. The feature that lost the most
 /// is the cut's `target`; every other feature that lost anything is one of

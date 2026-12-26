@@ -33,7 +33,7 @@ table it generates is the same, byte for byte, as the uncut instance's.
 ## Why this face
 
 Four OFL candidates were built as real parts, the same label engraved and
-raised at 4 mm capitals (docs/NEXT.md, "Text on a part"). Cyrillic ruled out
+raised at 4 mm capitals (docs/notes/text-on-a-part.md). Cyrillic ruled out
 Atkinson Hyperlegible Next; IBM Plex was not a candidate because its licence
 reserves the name "Plex" for unmodified copies. Overpass, a sign face in the line of Highway Gothic, had the thickest
 thinnest stroke of the four — 0.49 mm at 4 mm capitals, against 0.35 for Inter,

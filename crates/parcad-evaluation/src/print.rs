@@ -3,7 +3,7 @@
 //!
 //! Two parts shipped as STLs with defects the thickness sweep finds at once —
 //! a 0.013 mm sliver, a grille 0.319 mm into a screw boss — because the sweep
-//! was a tool a model had to remember to call (docs/NEXT.md, item 1). So it
+//! was a tool a model had to remember to call (docs/PERCEPTION.md, "The print-check round"). So it
 //! runs on the route every model already takes: `service::evaluate` judges
 //! this beside the author's own `checks`, the snapshot carries it second, the
 //! door (`service::Door`) refuses a file over a `failed` verdict, and a

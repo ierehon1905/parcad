@@ -3,8 +3,7 @@
 //! drawn. The window's Print view and the 3MF both read this one answer.
 //!
 //! The places on the bed are for looking at. A slicer arranges better than we
-//! do (docs/NEXT.md), so nothing here packs tightly or claims to; what is ours
-//! is the piece, its way up and its size against the bed.
+//! do, so nothing here packs tightly or claims to; what is ours is the piece, its way up and its size against the bed.
 //!
 //! docs/ARCHITECTURE.md, "On the bed".
 

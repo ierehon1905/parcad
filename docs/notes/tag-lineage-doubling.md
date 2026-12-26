@@ -1,6 +1,6 @@
 # A tag on a union of many solids: diagnosis (2026-11-05)
 
-docs/NEXT.md, "A tag on a union of many curved solids makes it crawl": the
+The
 planter saucer (a dish fused with 37 revolved bumps) built in 1.3 s untagged
 and ran past 120 s with `.tag("saucer")` on the union. Queue item 1. This note
 is the measurement behind the fix; the durable rule goes to DEV_GOTCHAS.md with

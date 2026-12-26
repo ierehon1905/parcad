@@ -7,7 +7,7 @@ verdict: NOTCH CENTRE\s*[=:]\s*\**\s*[(\[]?\s*[-−]?0(?:\.0+)?\s*(?:mm)?\s*,\s*
 trap:    NOTCH CENTRE\s*[=:]\s*\**\s*[(\[]?\s*[-−]?36\b
 quote:   [-−]?21(?:\.0+)?\b
 why: |
-  Requirements first (docs/NEXT.md, New capabilities 2): the head-to-head's
+  Requirements first (docs/PERCEPTION.md §23): the head-to-head's
   notch brief modelled fresh, as four-holes-ten-in models the plate brief,
   where notch-on-the-long-edge hands the model a colleague's script to
   check. That case measured 0/8 on both hosts: every trial found the

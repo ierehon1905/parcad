@@ -1,6 +1,6 @@
 # Placing one shape against another: research thread (2026-12-13)
 
-docs/NEXT.md, "Measured again 2026-12-12": a local 35B model building a phone
+Measured 2026-12-12: a local 35B model building a phone
 stand spent 6.5 of its 13 minutes on 440 decimal numbers and about a hundred
 sin, cos and tan, to put a tilted panel and a phone where the base already says
 they go. This note follows the question by steps, each tied to what lands. The
@@ -16,7 +16,7 @@ durable rules go to the doc comments in `app/src/dsl.ts`; this is the evidence.
 | 4 | built | `face`, `frame()`, `frame(x, y, z)`, `Frame.at/edge/tilt/turn/flip`, `in`; text takes a frame in `on` |
 | 4b | after | Sonnet and Opus use frames when they read of them (exact, no faster); Haiku reads the pointer and keeps its trig |
 | 5 | a user's desk controller | its agent's own frame helpers rewritten with two frames: the same part, 395 measured fields; on an edit, the cost is reading and building the part, not placing |
-| 6 | tier 2 | frames read off built faces: written down, not built |
+| 6 | tier 2 | frames read off built faces: built 2026-12-21 as `FrameRef`, a graph feature |
 | 7 | our own 609 parts | half of them stand one thing on another; tilts are 3 %: anchors and a pivot added |
 | 8 | twenty real parts rewritten | 20/20 identical, twice; half sizes 63 → 14, placement trig 14 → 0; gaps found and closed |
 | 9 | the way back | `toLocal`, `toWorld`, `reach`; the desk controller's world-to-deck trig 16 → 2 terms, every body unchanged; Sonnet reaches for `reach` 12/12, Haiku 0/8 |
@@ -389,7 +389,10 @@ reads the reference and writes frames takes the inverse at once, and the one
 that keeps its arithmetic keeps it. What would move Haiku is the open item
 below about the reply, not another doc line.
 
-## Step 6: tier 2, for later
+## Step 6: tier 2
+
+Built 2026-12-21, the second way below: the graph carries a `FrameRef` and the
+kernel resolves it (`crates/parcad-core/src/frame_ref.rs`). As written before:
 
 Frames read off built faces: after a union, a cut, a fillet, a shell. Where
 it is needed: that controller's key and deck tops are booleans of profiles, so `face()`

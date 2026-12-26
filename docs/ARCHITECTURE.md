@@ -195,7 +195,7 @@ the person saving can see the red line in the report.
 **`print_check` is the second verdict, judged in the same place and read
 through the same door.** Two parts shipped as STLs with defects the thickness
 sweep finds at once, because the sweep was a tool a model had to remember
-(NEXT.md, item 1). So `service::evaluate` judges `parcad_evaluation::print::
+(PERCEPTION.md, "The print-check round"). So `service::evaluate` judges `parcad_evaluation::print::
 judge` right after the author's checks, on every build whether or not anyone
 asked: the sweep at 2000 samples and the 0.8 mm process minimum on the build
 the worker keeps (every feather and every wall between two faces that do not

@@ -1351,7 +1351,7 @@ fn brief_of(doc: &Doc, snapshot: &EvaluationSnapshot) -> Option<parcad_evaluatio
 }
 
 /// The print check, judged beside the author's checks on every build,
-/// whether or not anyone asked: docs/NEXT.md, item 1. evaluate_part never
+/// whether or not anyone asked: docs/PERCEPTION.md, "The print-check round". evaluate_part never
 /// refuses over it; the door does. Kept with the build, so asking again
 /// costs nothing.
 fn judged_print_check(
@@ -1502,7 +1502,7 @@ fn kernel<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 // is judged on the way to `export_part`, `save_project` and a writing
 // `edit_part`, and a failing one refuses the write unless the caller gives a
 // reason. One door, with a slot per verdict: today the author's `checks`;
-// `print_check` (docs/NEXT.md, item 1) slots in beside it without a second
+// `print_check` (docs/PERCEPTION.md, "The print-check round") slots in beside it without a second
 // argument or a second refusal. evaluate_part never refuses over any of
 // them: a model exploring a change needs the picture of the part that failed.
 
@@ -2673,8 +2673,8 @@ fn edits_found_in(project: &str, edits: &[Edit]) -> Option<String> {
 ///
 /// An `old` found nowhere exactly is looked for once more with every run of
 /// whitespace read as any run and either quote as either, which is how a
-/// model's memory of the text differs from what an earlier edit left
-/// (docs/NEXT.md, bench item 9). It applies only where that finds it once.
+/// model's memory of the text differs from what an earlier edit left.
+/// It applies only where that finds it once.
 pub fn apply_edits(text: &str, edits: &[Edit], what: &str) -> Result<(String, Vec<usize>), String> {
     let mut current = text.to_string();
     let mut loosely = Vec::new();

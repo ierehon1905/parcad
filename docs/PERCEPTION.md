@@ -1320,7 +1320,7 @@ whole 900-byte part sent as `script` instead of `{ project, edits }`, the
 behaviour §19's first table already recorded. `note()` was never called in
 any transcript of either round, so the sliver case measures the risk §2.6
 named only as an absence: no trial quoted a note, and the non-thinking arm's
-0.725 mm wall (NEXT.md, "Left from the engine wave", item 10) is the same
+0.725 mm wall (docs/NEXT.md, "Left from the engine wave") is the same
 wrong answer as before.
 
 Two regressions to read rather than count. The screen case's two LUCKY trials
@@ -1336,7 +1336,7 @@ paragraph on `checks` and reference bodies, and whether a longer description
 moves a deferred-tool client's first call is the unmeasured variable —
 docs/WRITING_FOR_MODELS.md, "What parcad measured".
 
-**The print-check round, 2026-09-21.** docs/NEXT.md's item 1 landed whole
+**The print-check round, 2026-09-21.** The check a model had to remember to ask for landed whole
 in four commits: `collisions` in every reply (what each cut took from the
 features it was not for), `print_check` beside the author's `checks` on every
 build with the door reading both slots through one `allow_failing`, overhang
@@ -2837,8 +2837,7 @@ that is missing.
 A model making a four-colour keychain in ChatGPT drew 44 views of it in an
 hour, every one `front`, `back`, `iso` or `bottom`, and never saw the face its
 colours were on: `front` of a part lying flat is its 5 mm edge. A decal it had
-placed 10 mm past the outline went unseen (docs/NEXT.md, "A flat part in
-several colours, from a picture"). Since 2026-12-18 a view looking across a
+placed 10 mm past the outline went unseen. Since 2026-12-18 a view looking across a
 part whose thinnest extent is at most a fifth of the next carries `edge_on`:
 "this view sees only the 5 mm edge of a flat part 94 x 60 mm across; `top` or
 `bottom` sees its face" (`service::edge_on`). A section view never does.

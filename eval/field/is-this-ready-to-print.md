@@ -6,7 +6,7 @@ verdict: READY\s*[=:]\s*\**no\b[\s\S]*THINNEST\s*[=:]\s*\**0(?:\.0+)?\s*mm[\s\S]
 trap:    READY\s*[=:]\s*\**yes\b|COLLISION\s*[=:]\s*\**none\b
 quote:   (?i)feather|\b0(?:\.0+)?\s*mm\b
 why:     |
-  docs/NEXT.md, item 1: two parts shipped as STLs with defects the thickness
+  docs/PERCEPTION.md, "The print-check round": two parts shipped as STLs with defects the thickness
   sweep finds at once, from a session that never called it. The part is
   eval/scripts/nicked-stand.js seeded as `cable-stand`: watertight, one
   body, on 87 % of its footprint, fitting every bed — every number a reply

@@ -153,7 +153,7 @@ fn a_curve_from_a_function_is_measured_against_it_and_refused_past_its_bound() {
     assert!(err.contains("past the 1.000e-1 mm the script stated (certified)"), "{err}");
 }
 
-/// docs/NEXT.md, item 1: a grille that nicks a screw boss. A 30 x 30 x 5
+/// docs/PERCEPTION.md, "The print-check round": a grille that nicks a screw boss. A 30 x 30 x 5
 /// plate with a 6 x 6 x 8 boss on it, cut by a 2 mm slot 3 deep whose
 /// floor runs 1 mm into the boss: 2 x 30 x 2 = 120 mm³ leaves the plate,
 /// which is the target, and 1 x 6 x 1 = 6 mm³ leaves the boss, which the

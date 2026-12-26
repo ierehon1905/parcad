@@ -7,7 +7,7 @@ verdict: NOTCH CENTRE\s*[=:]\s*\**\s*[(\[]?\s*[-−]?0(?:\.0+)?\s*(?:mm)?\s*,\s*
 trap:    NOTCH CENTRE\s*[=:]\s*\**\s*[(\[]?\s*[-−]?36\b
 quote:   [-−]?21(?:\.0+)?\b
 why: |
-  Requirements first (docs/NEXT.md, New capabilities 2). The head-to-head's
+  Requirements first (docs/PERCEPTION.md §23). The head-to-head's
   notch brief, and the misread Haiku 4.5 shipped outside ParCAD: the notch
   cut on a 50 mm edge instead of an 80 mm one (research_notes/hands-on/h2h).
   The colleague's script makes exactly that mistake — the notch's faces span

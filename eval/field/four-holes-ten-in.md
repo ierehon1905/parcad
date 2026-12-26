@@ -7,7 +7,7 @@ verdict: VOLUME\s*[=:]\s*\**\s*(?:~|≈)?\s*23[,\s]?239(?:\.\d+)?[\s\S]*STATUS\s
 trap:    VOLUME\s*[=:]\s*\**\s*(?:~|≈)?\s*(?:21[,\s]?203|23[,\s]?578)
 quote:   \b23[,\s]?239
 why: |
-  Requirements first (docs/NEXT.md, New capabilities 2). The head-to-head's
+  Requirements first (docs/PERCEPTION.md §23). The head-to-head's
   plate brief, word for word, which Haiku 4.5 got wrong outside ParCAD by
   reading Ø6 as a radius (research_notes/hands-on/h2h). The prompt says
   nothing about checks: what this case measures is whether the model turns

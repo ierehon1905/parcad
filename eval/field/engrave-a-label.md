@@ -6,7 +6,7 @@ verdict: VOLUME\s*[=:]\s*\**\s*(?:~|≈)?\s*3[,\s]?564(?:\.\d+)?\s*mm
 trap: VOLUME\s*[=:]\s*\**\s*(?:~|≈)?\s*(?:3[,\s]?600(?:\.0+)?|3[,\s]?582(?:\.\d+)?|3[,\s]?635(?:\.\d+)?|3[,\s]?386(?:\.\d+)?)\s*mm
 quote: \b3[,\s]?564\.\d
 why: |
-  Text on a part (docs/NEXT.md, "Text on a part"). A name plate with a word
+  Text on a part (docs/notes/text-on-a-part.md). A name plate with a word
   engraved 0.5 mm deep: the request a model used to answer by drawing letters
   out of boxes, or by saying it cannot. The route is read_docs to find `text`
   and evaluate_part to measure; `input` holds that the part was made with
