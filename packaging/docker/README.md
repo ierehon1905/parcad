@@ -11,8 +11,8 @@ how the image is run.
 ## Build
 
 The published image is `ghcr.io/ierehon1905/parcad:<version>`, built by
-`release.yml` from a tag's server archive as soon as that build passes, before
-the release is published; `hosted` moves with it, for a server that follows the
+`hosted.yml` with a server archive of its own and named by `release.yml` once its
+tests pass, before the release is published; `hosted` moves with it, for a server that follows the
 releases (`../hetzner/parcad-upgrade`), and `latest` once the release is out. To build the same thing
 from a published release here:
 
@@ -33,7 +33,7 @@ docker build --platform linux/amd64 --build-arg PARCAD_SOURCE=local --build-arg 
   --build-context archive=/path/to/parcad-server-x86_64-unknown-linux-gnu -t parcad:0.0.14 packaging/docker
 ```
 
-The directory is laid out as `release.yml` stages it: `parcad`,
+The directory is laid out as `hosted.yml` stages it: `parcad`,
 `parcad-occt-worker`, `parcad-photo`, `ospray/`, `examples/`, `licenses/`. It is
 the headless archive without what traces a photo on a graphics card, which a
 server has none of. Only `x86_64` is published

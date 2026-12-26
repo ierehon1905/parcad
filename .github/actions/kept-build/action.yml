@@ -1,0 +1,60 @@
+name: kept-build
+description: The pinned Rust, and the target/ that main's last run of this job left, which cargo goes on from.
+inputs:
+  name:
+    description: Whose target/ it is
+    required: true
+  do:
+    description: "`use` before the build, `keep` after it"
+    default: use
+runs:
+  using: composite
+  steps:
+    # Every setting of a hosted build that cargo does not read from Cargo.toml.
+    - name: Settings
+      if: inputs.do == 'use'
+      shell: bash
+      run: |
+        {
+          echo "CARGO_INCREMENTAL=1"
+          echo "CARGO_PROFILE_RELEASE_LTO=off"
+          echo "CARGO_TERM_COLOR=never"
+        } >> "$GITHUB_ENV"
+        rustup show active-toolchain || rustup toolchain install
+
+    # A month's builds go on from each other, and the next month's starts from nothing.
+    - name: Which month's build
+      id: month
+      shell: bash
+      run: echo "key=hosted-${{ inputs.name }}-$(date -u +%Y-%m)-${{ hashFiles('rust-toolchain.toml', '.github/actions/kept-build/action.yml') }}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore what the last build left
+      if: inputs.do == 'use'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          target
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+        key: ${{ steps.month.outputs.key }}-${{ github.run_id }}
+        restore-keys: ${{ steps.month.outputs.key }}-
+
+    - name: Tell cargo what has not changed since
+      if: inputs.do == 'use'
+      shell: bash
+      run: packaging/release/kept.py use target
+
+    - name: Note what this one was built from
+      if: inputs.do == 'keep'
+      shell: bash
+      run: packaging/release/kept.py note target
+
+    - name: Keep it for the next
+      if: inputs.do == 'keep'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          target
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+        key: ${{ steps.month.outputs.key }}-${{ github.run_id }}

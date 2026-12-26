@@ -118,7 +118,7 @@ settle() {
     rm "$state/unfinished"
     [ "$version" = "$before" ] || docker rmi "$repository:$version" >/dev/null 2>&1 || true
     if [ "$back" = 0 ]; then
-        # The box is at fault, so the image is not marked, and a look a minute would only restart it.
+        # The box is at fault, so the image is not marked, and every later look would only restart it.
         sed -i "\\|^$image |d" "$state/refused"
         ! systemctl -q is-active parcad-upgrade.timer || hold
         die "neither $version nor $before passes the check: look at the box or its network before the version, then parcad-upgrade --follow"
@@ -154,7 +154,7 @@ take() {
     before_image=$(docker inspect --format '{{.Image}}' parcad 2>/dev/null) || before_image=$(image_id "$repository:$before")
     [ "$image" != "$before_image" ] || { say "$version is what runs already"; return 0; }
     need_token
-    # What follows the releases would undo a step back within the minute.
+    # What follows the releases would undo a step back within seconds.
     if [ "$by_hand" = 1 ] && is_newer "$before" "$version" && systemctl -q is-active parcad-upgrade.timer; then
         hold
     fi
@@ -173,17 +173,17 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/usr/local/bin/parcad-upgrade
 TimeoutStartSec=15min
-# A look a minute would otherwise write three lines a minute to the journal.
+# Each look would otherwise write three lines to the journal.
 LogLevelMax=notice
 UNIT
     cat > "$unit.timer" <<'UNIT'
 [Unit]
-Description=Look for a newer hosted parcad every minute
+Description=Look for a newer hosted parcad every ten seconds
 
 [Timer]
-OnBootSec=1min
-OnUnitInactiveSec=1min
-AccuracySec=5s
+OnBootSec=30s
+OnUnitInactiveSec=10s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target

@@ -48,7 +48,7 @@ version before it is put back. The call is the account `smoke`'s, made on the
 first upgrade, its token in `/etc/parcad/check-token`: name `smoke` in
 `PARCAD_SERVICE_ACCOUNTS` to keep it out of the counts.
 
-`parcad-upgrade --follow` looks every minute at the image tag `hosted`, which
+`parcad-upgrade --follow` looks every ten seconds at the image tag `hosted`, which
 ParCAD's release moves once an image has passed its smoke test, and takes what
 is newer. It is off until you ask: following means running each release within
 minutes of its tag. A refused image is remembered in `/srv/parcad/upgrades/` and

@@ -106,13 +106,15 @@ the steps. 0.0.14 is the first release that carries `--hosted`.
    `mcpb/manifest.json` and the plugin manifests carry it) and write
    `notes/<version>.md`, what is new, in the words people will read.
    `check_plugins.py` fails until it is there.
-2. Merge to `main`. `release.yml` builds and measures macOS, Linux and Windows
-   and the web app, and publishes nothing.
-3. Push the tag, once those notes are the ones to publish:
+2. Push `main` and the tag together, once those notes are the ones to publish:
 
    ```bash
-   git tag v<version> && git push origin v<version>
+   git tag v<version> && git push origin main v<version>
    ```
+
+   Or `main` first and the tag when it suits you: `main` builds and measures
+   everything and publishes nothing, and a tag on a commit it has been through
+   puts the server's image live at once.
 
 **The tag is the approval.** Nothing after it asks again, and the notes go out
 word for word above `release/standing.md`, which every release carries. From
@@ -122,14 +124,21 @@ there `release.yml` runs by itself:
 |---|---|---|
 | `plan` | — | refuses a tag that is not the workspace's version or has no notes; finds what this commit has built already, on `main` or in a rehearsal, so nothing is built twice |
 | `linux`, `macos`, `windows`, `web` | `plan` | build what is missing |
-| `image` | Linux | builds and smoke-tests the server's image, pushes `<version>`, moves `hosted` to it |
-| `server` | `image` | watches mcp.parcad.dev take that image by itself (`hetzner/README.md`, "Upgrading") and keep it; fails if it went back |
+| `hosted` | `plan` | `hosted.yml`: the server's image, every piece of it built on a machine of its own, the corpus dealt over ten, put through every hosted path once and pushed under no name anyone follows |
+| `live` | `hosted` | names that image `<version>` and `hosted`, which the server takes within seconds |
+| `server` | `live` | watches mcp.parcad.dev take that image by itself (`hetzner/README.md`, "Upgrading") and keep it; fails if it went back |
 | `release` | every platform and `server` | signs the updater bundles, uploads to a draft, compares it with what was built, publishes |
 | `channels` | `release` | `publish.yml`: Homebrew, winget, the MCP Registry, the image's `latest` |
 | `site` | `web` and `server` | deploys parcad.dev, unless that would undo a commit deployed there by hand since: it names the commit, and the rest of the release goes on |
 
-Only Linux stands between a tag and the hosted server. A version the server
-refuses is published nowhere: fix it and release the next one.
+No desktop build stands between a tag and the hosted server. A version the
+server refuses is published nowhere: fix it and release the next one.
+
+`hosted.yml` also runs on every push to `main`, in a line of its own. It leaves
+what the next one goes on from: each job's `target/`, so cargo compiles only what
+changed (`release/kept.py`), the examples' pictures, and the worker under a name
+made from everything the corpus depends on (`release/geometry.py`). A push that
+touches none of that takes the worker that passed, and measures nothing again.
 
 **GitHub sometimes has no Mac to give.** It drops the job after 15 minutes, and
 `release-retry.yml` runs it again, five times at most, unless some other job

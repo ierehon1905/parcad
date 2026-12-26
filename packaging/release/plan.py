@@ -9,6 +9,8 @@ stage     `build` for a push to main, `release` for a tag, `rehearsal` for a
 version   the workspace's version.
 linux, macos, windows, web
           the run that has already built this very commit there, or empty.
+server    the same for the hosted server's image, tested. One main is testing now
+          is waited for: it began earlier, so it ends before one begun here.
 
 A tag is refused before anything is built unless it names the workspace's
 version, packaging/notes/<version>.md holds its release notes and that version
@@ -23,7 +25,9 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 import tomllib
+from datetime import datetime, timezone
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ARTIFACTS = {
@@ -31,8 +35,13 @@ ARTIFACTS = {
     "macos": "parcad-aarch64-apple-darwin",
     "windows": "parcad-x86_64-pc-windows-msvc",
     "web": "parcad.dev",
+    "server": "parcad-server-tested",
 }
-BUILT_BY = {".github/workflows/release.yml", ".github/workflows/web.yml"}
+HOSTED = ".github/workflows/hosted.yml"
+BUILT_BY = {".github/workflows/release.yml", ".github/workflows/web.yml", HOSTED}
+# main's run looks for a tag on its commit as it starts, and leaves the testing to
+# the tag's if it finds one: one older than this looked before the tag was there.
+LOOKED_BY_S = 45
 
 
 def gh(path: str) -> dict:
@@ -88,6 +97,16 @@ def built(artifacts: list[dict], sha: str, path_of_run) -> str:
     return ""
 
 
+def underway(runs: list[dict], sha: str, now: datetime) -> dict | None:
+    """main's run of hosted.yml on this commit, if it is at work and will test it."""
+    for run in runs:
+        age = (now - datetime.fromisoformat(run["created_at"])).total_seconds()
+        ours = run["path"] == HOSTED and run["head_sha"] == sha and run["event"] == "push"
+        if ours and run["status"] == "in_progress" and age > LOOKED_BY_S:
+            return run
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--event", required=True)
@@ -107,9 +126,18 @@ def main() -> int:
         ["git", "ls-remote", "--tags", "origin", "v*"], cwd=ROOT, check=True, capture_output=True, text=True
     ).stdout
     outputs = {"stage": stage(args.event, args.ref, args.sha in tags), "version": version}
-    for platform, name in ARTIFACTS.items():
+
+    def look(name: str) -> str:
         found = gh(f"repos/{args.repo}/actions/artifacts?per_page=100&name={name}")["artifacts"]
-        outputs[platform] = built(found, args.sha, lambda run: gh(f"repos/{args.repo}/actions/runs/{run}")["path"])
+        return built(found, args.sha, lambda run: gh(f"repos/{args.repo}/actions/runs/{run}")["path"])
+
+    if outputs["stage"] in ("release", "rehearsal"):
+        started = datetime.now(timezone.utc)
+        of_main = f"repos/{args.repo}/actions/runs?branch=main&head_sha={args.sha}&per_page=50"
+        while underway(gh(of_main)["workflow_runs"], args.sha, started) and not look(ARTIFACTS["server"]):
+            time.sleep(5)
+    for platform, name in ARTIFACTS.items():
+        outputs[platform] = look(name)
 
     lines = "".join(f"{key}={value}\n" for key, value in outputs.items())
     print(lines, end="")
