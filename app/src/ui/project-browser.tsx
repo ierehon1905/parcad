@@ -69,6 +69,26 @@ function keepThumbnail(path: string, entry: { key: string; url: string | null })
   }
 }
 
+/** Pictures on their way: a part is on screen twice when its folder's cover shows it too, and one fetched again would revoke the first. */
+const fetching = new Map<string, Promise<string | null>>();
+
+function pictureOf(path: string, key: string): Promise<string | null> {
+  const kept = thumbnails.get(path);
+  if (kept?.key === key) return Promise.resolve(kept.url);
+  const id = `${path}\n${key}`;
+  const already = fetching.get(id);
+  if (already) return already;
+  const picture = backend
+    .projectPreview(path)
+    .then((url) => {
+      keepThumbnail(path, { key, url });
+      return url;
+    })
+    .finally(() => fetching.delete(id));
+  fetching.set(id, picture);
+  return picture;
+}
+
 /** The folder the list is in, kept while the open part's tab is showing; undefined at the top. */
 const folder = signal<string | undefined>(undefined);
 /** How far down each folder was scrolled, so the way back finds it as it was left. */
@@ -101,12 +121,17 @@ export function ProjectBrowser() {
     list.current?.focus({ preventScroll: true });
   };
 
+  /** Go to the folder a part is in: a copy of an example is made in a folder of one's own. */
+  const goToFolderOf = (path: string) => {
+    folder.value = outOf(windowListingOf(S.projects.peek()?.tree ?? []), path);
+  };
+
   // Choosing a part is leaving this list for the part: its tree is what comes next.
   const choose = async (path: string, made = false) => {
     try {
       await engine.openProject(path);
       if (!made) count("part_opened");
-      folder.value = outOf(windowListingOf(S.projects.peek()?.tree ?? []), path);
+      goToFolderOf(path);
       engine.leavePartsList();
     } catch (e) {
       await failed(e);
@@ -236,6 +261,7 @@ export function ProjectBrowser() {
           at={menu.value}
           onClose={() => (menu.value = undefined)}
           choose={choose}
+          copied={goToFolderOf}
           move={move}
           ask={ask}
           tell={tell}
@@ -425,8 +451,7 @@ function Thumbnail({ part, small = false }: { part: ProjectPart; small?: boolean
     const seen = new IntersectionObserver(([entry]) => {
       if (!entry?.isIntersecting) return;
       seen.disconnect();
-      void backend.projectPreview(part.path).then((got) => {
-        keepThumbnail(part.path, { key, url: got });
+      void pictureOf(part.path, key).then((got) => {
         if (live) url.value = got;
       });
     });
@@ -457,6 +482,7 @@ function PartMenu({
   at,
   onClose,
   choose,
+  copied,
   move,
   ask,
   tell,
@@ -466,6 +492,7 @@ function PartMenu({
   at: { part: ProjectPart; x: number; y: number };
   onClose: () => void;
   choose: (path: string) => Promise<void>;
+  copied: (path: string) => void;
   move: (from: string, to: string) => Promise<void>;
   ask: Ask;
   tell: Tell;
@@ -539,6 +566,7 @@ function PartMenu({
           await backend.createProject(path, await backend.readProject(part.path));
           assistant.partMoved(path, undefined);
           await refresh();
+          copied(path);
         } catch (e) {
           await failed(e);
         }
