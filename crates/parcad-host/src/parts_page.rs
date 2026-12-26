@@ -104,15 +104,16 @@ pub fn keep_picture(project: &str, version: &str, evaluated: &crate::service::Ev
     }
 }
 
-/// The kernel time an example's shape may take.
-const EXAMPLE_KERNEL: std::time::Duration = std::time::Duration::from_secs(60);
+/// The kernel time an example's shape may take: the slowest took 41 s alone on GitHub's machine, over 60 beside three others.
+const EXAMPLE_KERNEL: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// Draw every part of a folder of examples, for the server that ships it: a part of no account keeps no picture of
 /// its own. A picture already there of the script as it is stays. Says each part drawn, or why it was not.
 pub fn draw_examples(shipped: &std::path::Path, mut say: impl FnMut(&str, Result<(), String>)) -> Result<(), String> {
     let parts = projects::list()?;
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let at_once = std::thread::available_parallelism().map_or(1, |threads| threads.get());
+    // Half the threads, as the corpus runs its cases: the kernel uses several for one shape.
+    let at_once = std::thread::available_parallelism().map_or(1, |threads| (threads.get() / 2).max(1));
     let (done, drawn) = std::sync::mpsc::channel();
     std::thread::scope(|threads| {
         for _ in 0..at_once {
