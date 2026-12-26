@@ -20,7 +20,7 @@
 //! webview. That is the precondition this server was blocked on.
 
 use crate::close_up::{Picture, Shot};
-use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, script, service, session, stats, stopped, tenant, variants};
+use crate::{arguments::Args, assets::Assets, limits, projects, reply_budget, saving, script, service, session, stats, stopped, tenant, variants};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{Implementation, ProtocolVersion, ServerCapabilities, ServerInfo},
@@ -405,6 +405,10 @@ pub struct ViewRequest {
     #[serde(default)]
     #[schemars(skip)]
     pub marks: Option<crate::marked_view::Asked>,
+    // Parts on the page's screen that have no picture: the reply is pictures of them, and no mesh (`parts_page::draw`).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub draw: Option<Vec<String>>,
     // How the viewer's own photo is dressed (`photo_scene`).
     #[serde(default)]
     #[schemars(skip)]
@@ -1390,7 +1394,8 @@ impl Parcad {
                 ));
             }
             let source = source.in_variant(request.variant.clone().filter(|variant| variant != "all"))?;
-            let declared = variants::declared(&source, service::budget(look.timeout_s).script)?;
+            let opens = source.build_variant(None, service::budget(look.timeout_s).script)?;
+            let declared = opens.variants;
             let within = variants::Within::of(look.timeout_s, declared.as_ref().map_or(1, |declared| declared.variants.len()));
             let (mut measured, pictures, door) = measure(&source, &look, &checked, is_screen || open_here)?;
             // Built and measured before anything is written, so a refusal
@@ -1415,6 +1420,9 @@ impl Parcad {
             } else {
                 let snapshot = crate::versions::snapshot(&request.project, crate::versions::By::Model)?;
                 let path = projects::write_file(&request.project, &source.file, source.edited())?;
+                if let Ok(opens) = service::parse_graph(opens.graph) {
+                    crate::parts_page::picture_saved(&request.project, &opens);
+                }
                 Some((path, snapshot))
             };
             let changed = if is_screen || open_here {
@@ -1483,9 +1491,13 @@ impl Parcad {
             let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
             return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::image(data, "image/png")]));
         }
+        if let Some(asked) = request.draw {
+            let drawing = blocking(move || Ok(serde_json::json!(crate::parts_page::draw(&asked)))).await?;
+            return Ok(crate::parts_page::for_the_page(drawing));
+        }
         let photo = request.format.as_deref() == Some(crate::photo_scene::FORMAT);
         let format = MeshFormat::asked(request.format.as_deref());
-        let viewed = blocking(move || {
+        blocking(move || {
             if let Some(asked) = &request.piece {
                 return crate::in_pieces::later(asked);
             }
@@ -1494,12 +1506,8 @@ impl Parcad {
             }
             viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s, format, PackedFor::ThePage)
         })
-        .await?;
-        let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
-            "The part's mesh, for the viewer.",
-        )]);
-        result.structured_content = Some(viewed);
-        Ok(result)
+        .await
+        .map(crate::parts_page::for_the_page)
     }
 
     /// List the selectable edges and the described faces of an evaluated part.
@@ -1927,10 +1935,7 @@ impl Parcad {
         description = "For parcad's My parts page only; for names, call list_projects."
     )]
     async fn parts_page(&self, Parameters(Args(request)): Parameters<Args<crate::parts_page::PageRequest>>) -> Result<rmcp::model::CallToolResult, ErrorData> {
-        let page = blocking(move || crate::parts_page::page(&request)).await?;
-        let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("For the page.")]);
-        result.structured_content = Some(page);
-        Ok(result)
+        blocking(move || crate::parts_page::page(&request)).await.map(crate::parts_page::for_the_page)
     }
 
     /// One project's source.
@@ -1965,7 +1970,7 @@ impl Parcad {
             // one that builds and fails its own checks is not, without a reason.
             let file = request.file.clone().unwrap_or_else(|| "part.js".to_string());
             let source = if file == "part.js" {
-                to_save(&request.script, &request.name, Default::default())
+                saving::source(&request.script, &request.name, Default::default())
             } else {
                 let entry = projects::read(&request.name).map_err(|_| {
                     format!(
@@ -1973,9 +1978,9 @@ impl Parcad {
                         request.name
                     )
                 })?;
-                to_save(&entry, &request.name, [(file.clone(), request.script.clone())].into())
+                saving::source(&entry, &request.name, [(file.clone(), request.script.clone())].into())
             };
-            let (built, swept) = built_to_save(&source, request.timeout_s)?;
+            let saving::Judged { built, swept, opens } = saving::judged(&source, request.timeout_s)?;
             let door = built.as_ref().map(|door| door.clone()).unwrap_or_default();
             let passed = match &swept {
                 Some(swept) => swept.pass(request.allow_failing.as_deref(), "save_project")?,
@@ -1983,6 +1988,9 @@ impl Parcad {
             };
             let snapshot = crate::versions::snapshot(&request.name, crate::versions::By::Model)?;
             let path = projects::write_file(&request.name, &file, &request.script)?;
+            if let Some(opens) = &opens {
+                crate::parts_page::picture_saved(&request.name, opens);
+            }
             let (built, error) = match built {
                 Ok(_) => (true, None),
                 Err(e) => (false, Some(e)),
@@ -2357,13 +2365,7 @@ impl ServerHandler for Parcad {
             .extensions
             .get::<http::request::Parts>()
             .map_or_else(tenant::current, |parts| tenant::carried(&parts.extensions));
-        let named = context.peer.peer_info().map(|info| info.client_info.name.clone());
-        let agent = context
-            .extensions
-            .get::<http::request::Parts>()
-            .and_then(|parts| parts.headers.get(http::header::USER_AGENT))
-            .and_then(|agent| agent.to_str().ok())
-            .map(str::to_string);
+        let (named, agent) = stats::said_of_itself(&context);
         let client = stats::client_of(named.as_deref(), agent.as_deref());
         // ChatGPT names the conversation on each call and keeps no session; others keep one, or say only who they are.
         let conversation = context.meta.get("openai/session").and_then(|id| id.as_str());
@@ -2388,7 +2390,8 @@ impl ServerHandler for Parcad {
         let arguments = request.arguments.as_ref().map(|a| serde_json::to_vec(a).unwrap_or_default()).unwrap_or_default();
         let draws = renders_the_viewer(&context);
         // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
-        let counting = request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key("tally"));
+        let alone = |field| request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key(field));
+        let (counting, drawing) = (alone("tally"), alone("draw"));
         // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
         if request.name == "view_part" && request.arguments.as_ref().is_some_and(only_waits) {
             // rmcp marks a cancelled request and runs on: a view that let go of its wait is gone, so the wait ends with it.
@@ -2417,7 +2420,9 @@ impl ServerHandler for Parcad {
         let admitted = match limits::admit(&tenant, &ask).await {
             Ok(admitted) => admitted,
             Err(limited) => {
-                stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name), client);
+                if !drawing {
+                    stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name), client);
+                }
                 return Ok(limited_in_the_result(&limited));
             }
         };
@@ -2435,8 +2440,8 @@ impl ServerHandler for Parcad {
                 (outcome_of(&replied), replied)
             }
         };
-        // The counts are what the viewer did, not a call the person made: no activity, no streak, no time.
-        if counting {
+        // The counts, and pictures for the cards on screen, are what the page did, not a call the person made: no activity, no streak, no time.
+        if counting || drawing {
             return replied;
         }
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome, client);
@@ -2453,9 +2458,11 @@ impl ServerHandler for Parcad {
     async fn list_tools(
         &self,
         _request: Option<rmcp::model::PaginatedRequestParams>,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
-        Ok(rmcp::model::ListToolsResult::with_all_items(self.tool_router.list_all())
+        let (named, agent) = stats::said_of_itself(&context);
+        let tools = crate::chat_viewer::listed_for(stats::client_of(named.as_deref(), agent.as_deref()), self.tool_router.list_all());
+        Ok(rmcp::model::ListToolsResult::with_all_items(tools)
             .with_ttl_ms(TOOL_LIST_TTL_MS)
             .with_cache_scope(rmcp::model::CacheScope::Public))
     }
@@ -3230,52 +3237,6 @@ fn markdown_image(view: &str, path: &str) -> String {
     }
 }
 
-/// A script about to be saved as project `name`, with `files` of it in place of the saved ones.
-fn to_save(script: &str, name: &str, files: std::collections::BTreeMap<String, String>) -> service::Resolved {
-    service::Resolved {
-        script: script.to_string(),
-        project: Some(name.to_string()),
-        before: String::new(),
-        edits_applied: 0,
-        matched_loosely: Vec::new(),
-        file: "part.js".to_string(),
-        files,
-        variant: None,
-    }
-}
-
-/// The door of the part as it opens, or why it does not build; and the sweep
-/// of every variant it declares.
-type BuiltToSave = (Result<service::Door, String>, Option<variants::Sweep>);
-
-fn built_to_save(source: &service::Resolved, timeout_s: Option<f64>) -> Result<BuiltToSave, String> {
-    let budget = service::budget(timeout_s);
-    let built = match source.build(budget.script) {
-        Ok(built) => built,
-        Err(e) => return Ok((Err(e), None)),
-    };
-    let within = variants::Within::of(timeout_s, built.variants.as_ref().map_or(1, |declared| declared.variants.len()));
-    let doc = match service::parse_graph(built.graph.clone()) {
-        Ok(doc) => doc,
-        Err(e) => return Ok((Err(e), None)),
-    };
-    let opens = service::evaluate(&doc, timeout_s.map(|_| budget.kernel)).map_err(|e| located(&built, &doc, e));
-    let Some(declared) = built.variants.clone() else {
-        return Ok((opens.map(|evaluated| service::Door::of(&evaluated)), None));
-    };
-    let door = match opens {
-        Ok(evaluated) => {
-            variants::remember(&doc, &evaluated);
-            Ok(service::Door::of(&evaluated))
-        }
-        // A part that does not build as it opens is saved as the broken file it is; one out of time is not known to be.
-        Err(e) if !e.contains("and was stopped") => return Ok((Err(e), None)),
-        Err(e) => Err(e),
-    };
-    let swept = variants::sweep(source, declared, &variants::Which::Every, within)?;
-    Ok((door, Some(swept)))
-}
-
 /// The most a read_project reply carries of a file's text, and of an outline's names.
 const READ_CHARS: usize = 12_000;
 const OUTLINE_CHARS: usize = 3_500;
@@ -3713,6 +3674,8 @@ pub(crate) fn error_data(message: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod every_reply;
 
     /// A failure's cause is read from this host's own wording, so each cause is
     /// held here to the function that writes it: a reworded refusal turns this
@@ -4872,6 +4835,48 @@ mod tests {
         })
     }
 
+    /// A part saved or edited and never opened has its picture, of the part as
+    /// it opens and as it now is; a loose script has no folder to keep one in.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_save_and_an_edit_leave_a_picture_of_the_part_as_it_now_is() {
+        projects::tests::scoped(|root| {
+            session::tests::scoped(|| {
+                let _cache = service::tests::own_build_cache(&[&tenant::current()]);
+                let save = |name: &str, script: &str| {
+                    let request = serde_json::json!({ "name": name, "script": script, "allow_failing": "a picture is drawn all the same" });
+                    run(Parcad::new().save_project(Parameters(serde_json::from_value(request).unwrap()))).expect("saved").0
+                };
+                let edit = |request: serde_json::Value| run(Parcad::new().edit_part(edit_request(request))).expect("edited");
+                let drawn = |name: &str| projects::pictured(name).unwrap().and_then(|drawn| drawn.source);
+                let current = |name: &str| Some(projects::digest(name).unwrap());
+                // Without the entries that say what it was drawn from, equal bytes are equal pixels.
+                let pixels = |name: &str| crate::png_text::with_text(&projects::preview(name).unwrap(), &[]).unwrap();
+
+                assert!(save("block", "return box(10, 20, 30);").built);
+                assert_eq!(drawn("block"), current("block"));
+                let first = pixels("block");
+                edit(serde_json::json!({ "project": "block", "edits": [{ "old": "30", "new": "4" }] }));
+                assert_eq!(drawn("block"), current("block"));
+                assert_ne!(pixels("block"), first);
+
+                // An edit measured in one variant is still drawn as the part opens.
+                let sizes = "const p = partParams({ width: 80 }, { variants: { usual: {}, narrow: { width: 20 } } });\nreturn box(p.width, 40, 10);";
+                save("sizes", sizes);
+                edit(serde_json::json!({ "project": "sizes", "variant": "narrow", "edits": [{ "old": "40, 10", "new": "40, 12" }] }));
+                save("usual", "return box(80, 40, 12);");
+                assert_eq!(drawn("sizes"), current("sizes"));
+                assert_eq!(pixels("sizes"), pixels("usual"));
+
+                assert!(!save("broken", "return box(").built);
+                assert_eq!(drawn("broken"), None);
+                std::fs::write(root.join("loose.js"), "return box(1, 1, 1);").unwrap();
+                assert!(save("loose", "return box(2, 2, 2);").built);
+                assert!(projects::preview("loose").is_err());
+            })
+        })
+    }
+
     /// The same graph under two accounts is two builds: `reused_build` never
     /// reports another account's.
     #[test]
@@ -5065,7 +5070,8 @@ mod tests {
                 assert_eq!(kept.len(), 1);
                 assert_eq!(std::fs::read_to_string(&kept[0].path).unwrap(), "return box(10, 20, 30);");
                 assert_eq!(measured["snapshot"], kept[0].path);
-                assert!(projects::preview_path("block").is_none(), "a window draws the thumbnail, not the tool");
+                let drawn = projects::pictured("block").unwrap().expect("a picture, though no window is open");
+                assert_eq!(drawn.source, projects::digest("block").ok(), "of the text as it now is");
             })
         })
     }
@@ -5286,64 +5292,6 @@ mod tests {
                 assert_eq!(measured["on_screen"]["revision"], session::get().revision);
             })
         })
-    }
-
-    /// Every evaluate_part reply fits its budget, whatever the part: each
-    /// seeded example, each corpus part in named bodies — the pantry rack's
-    /// 31 bodies sent 88,214 characters before the budget — and 60 bodies
-    /// generated here, 1,770 pairs, which sent 285,175.
-    #[test]
-    #[ignore = "needs the kernel worker"]
-    fn every_reply_fits_its_budget_whatever_the_part() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-        let mut parts: Vec<(String, String)> = Vec::new();
-        for dir in ["examples", "examples/field-instrument", "examples/fusion360", "eval/scripts"] {
-            for entry in std::fs::read_dir(root.join(dir)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_none_or(|e| e != "js") {
-                    continue;
-                }
-                let script = std::fs::read_to_string(&path).unwrap();
-                if dir != "eval/scripts" || script.contains("return {") || script.contains(".reference()") {
-                    parts.push((path.display().to_string(), script));
-                }
-            }
-        }
-        let generated = "const bodies = {};\n\
-            for (let i = 0; i < 60; i++) {\n\
-              const cube = box(10, 10, 10).fillet(1, \">Z\").tag(`cube${i}`).at((i % 10) * 12, Math.floor(i / 10) * 12, 5);\n\
-              bodies[`cube${i}`] = i % 3 === 2 ? cube.reference() : cube;\n\
-            }\n\
-            return bodies;";
-        parts.push(("60 generated bodies".to_string(), generated.to_string()));
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let build_the_rest = || {
-            let mut built = Vec::new();
-            while let Some((name, script)) = parts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                let request: Args<EvaluateRequest> = serde_json::from_value(serde_json::json!({ "script": script, "timeout_s": 120 })).unwrap();
-                // A refusal case, or a part that imports another, is not a reply.
-                let Ok(reply) = run(Parcad::new().evaluate_part(Parameters(request))) else { continue };
-                let text = &reply.content[0].as_text().expect("the measurements as text").text;
-                let chars = text.chars().count();
-                assert!(chars <= reply_budget::REPLY_BUDGET_CHARS, "{name} replied with {chars} characters");
-                built.push((name.as_str(), reply.structured_content.unwrap()));
-            }
-            built
-        };
-        let built: Vec<_> = std::thread::scope(|scope| {
-            let lanes: Vec<_> = (0..4).map(|_| scope.spawn(build_the_rest)).collect();
-            lanes.into_iter().flat_map(|lane| lane.join().expect("every part in the lane fits")).collect()
-        });
-        assert!(built.len() > 40, "only {} parts built: is the worker the one these sources expect?", built.len());
-        for many in ["pantry-rack.js", "60 generated bodies"] {
-            let (_, reply) = built.iter().find(|(name, _)| name.ends_with(many)).unwrap_or_else(|| panic!("{many} did not build"));
-            let unlisted = &reply["between_bodies_unlisted"];
-            assert!(unlisted["unlisted"].as_u64().unwrap() > 400, "{many}: {unlisted}");
-            assert!(unlisted["ask"].as_str().unwrap().starts_with("evaluate_part with bodies: ["), "{many}: {unlisted}");
-        }
-        let (_, rack) = built.iter().find(|(name, _)| name.ends_with("pantry-rack.js")).unwrap();
-        let first = &rack["between_bodies"][0];
-        assert_eq!((first["a"].as_str(), first["b"].as_str(), first["verdict"].as_str()), (Some("shelf4"), Some("jar3e"), Some("interfering")), "the one jar drawn into a shelf leads the pairs");
     }
 
     /// `bodies` lists the bodies named and the pairs with them; a name the

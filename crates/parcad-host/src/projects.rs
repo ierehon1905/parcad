@@ -884,7 +884,7 @@ pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32, framed: Op
             "{path:?} has changed since this thumbnail was drawn (script {source}, now {now}); draw it again from the script as it is"
         ));
     }
-    write_picture(&file, png, source, look, framed)
+    crate::storage::writing_in(located.root(), || write_picture(&file, png, source, look, framed))
 }
 
 /// Keep the picture of a part the server ships beside the parts themselves, in the folder being shipped.
@@ -932,8 +932,11 @@ pub fn write_preview_data_url(path: &str, data_url: &str, source: &str, look: u3
     write_preview(path, &png, source, look, framed)
 }
 
-/// What `file` was drawn from, or `None` when there is no image there.
+/// What `file` was drawn from, or `None` when there is no image there, or an empty one.
 fn drawn(file: &Path) -> Option<Drawn> {
+    if crate::png_text::is_empty_picture(file) {
+        return None;
+    }
     let opened = std::io::BufReader::new(std::fs::File::open(file).ok()?);
     let mut found = Drawn::default();
     for (keyword, value) in crate::png_text::text(opened) {
@@ -1891,6 +1894,28 @@ pub(crate) mod tests {
             let refused = write_preview("knob", &crate::png_text::pixel(), &drawn_from, 1, None).unwrap_err();
             assert!(refused.contains("changed since"), "{refused}");
             assert!(preview("knob").is_err(), "nothing was written");
+        })
+    }
+
+    #[test]
+    fn an_empty_preview_is_refused_and_one_kept_before_that_reads_as_none() {
+        scoped(|root| {
+            let script = "return box(1,1,1);";
+            write("knob", script).unwrap();
+            let source = crate::service::script_sha256(script);
+            let refused = write_preview("knob", &crate::png_text::empty(&[]), &source, 2, None).unwrap_err();
+            assert!(refused.contains("transparent"), "{refused}");
+            assert!(preview("knob").is_err(), "nothing was written");
+
+            let kept = crate::png_text::empty(&[(SOURCE_KEY, &source), (LOOK_KEY, "2")]);
+            std::fs::write(root.join("knob.parcad").join(PREVIEW), kept).unwrap();
+            let Entry::Part(part) = &tree().unwrap()[0] else {
+                panic!()
+            };
+            assert_eq!(part.thumbnail, None, "the window and My parts both draw it again");
+            assert!(pictured("knob").unwrap().is_none());
+            write_preview("knob", &crate::png_text::pixel(), &source, 2, None).expect("a real one takes its place");
+            assert!(pictured("knob").unwrap().is_some());
         })
     }
 

@@ -35,7 +35,7 @@ pub mod arriving;
 mod builds;
 pub use builds::patience_of_a_window;
 mod card;
-pub use card::card;
+pub use card::{card, card_of_kept};
 use card::{colours_of_faces, faces_of_triangles};
 mod editor;
 pub use editor::{editor, open_in_editor, Editor};

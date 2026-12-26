@@ -15,7 +15,7 @@ name: hosted
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE-*', 'site/**', 'relay/**', 'edge/**', 'field/**', 'eval/field/**']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE-*', 'site/**', 'field/**', 'eval/field/**']
   workflow_call:
     inputs:
       push:
@@ -170,11 +170,56 @@ jobs:
           name: tests-${{ matrix.of }}
       - run: cd app && bun install --frozen-lockfile
       - run: cargo test --locked --release ${{ matrix.packages }}
+      - name: Set the host's tests aside for the machines that have a kernel
+        if: matrix.of == 'host'
+        run: |
+          cp "$(cargo test --locked --release -p parcad-host --lib --no-run --message-format=json \
+                  | jq -r 'select(.executable != null) | .executable')" host-tests
+      - uses: actions/upload-artifact@v4
+        if: matrix.of == 'host'
+        with:
+          name: hosted-host-tests
+          path: host-tests
+          compression-level: 1
+          retention-days: 3
       - uses: ./.github/actions/kept-build
         if: github.ref == 'refs/heads/main'
         with:
           name: tests-${{ matrix.of }}
           do: keep
+
+  # The host's tests that drive the kernel, on the worker that ships. One of them
+  # builds every example, three minutes of it, so it is dealt over four machines.
+  driven:
+    name: driven (${{ matrix.part }})
+    needs: [kernel, tests]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        part: [the rest, 1/4, 2/4, 3/4, 4/4]
+    env:
+      EVERY_PART: mcp::tests::every_reply::fits_its_budget_whatever_the_part
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hosted-{worker,host-tests}
+          merge-multiple: true
+          path: bin
+      # Where cargo would run them from. The test named alone has to be there: none found is a pass too.
+      - name: Drive the kernel
+        working-directory: crates/parcad-host
+        run: |
+          set -euo pipefail
+          chmod +x ../../bin/*
+          export PARCAD_OCCT_WORKER="$GITHUB_WORKSPACE/bin/parcad-occt-worker"
+          if [ "${{ matrix.part }}" = "the rest" ]; then
+            ../../bin/host-tests --ignored --skip "$EVERY_PART"
+          else
+            PARCAD_REPLY_SHARE=${{ matrix.part }} ../../bin/host-tests --ignored --exact "$EVERY_PART" | tee ../../said.log
+            grep -q "test result: ok. 1 passed" ../../said.log
+          fi
 
   # `parcad serve` with its window, and the photo renderer it has no graphics card for.
   host:
@@ -225,6 +270,30 @@ jobs:
         with:
           name: host
           do: keep
+
+  # What stands between a visitor and the host, each under `wrangler dev`, the edge before the host that ships.
+  workers:
+    needs: host
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned: under 1.5.0 the relay's tests time out (docs/DEV_GOTCHAS.md, "Bun 1.5 and a socket the server closed").
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      - uses: actions/download-artifact@v4
+        with:
+          name: hosted-host
+      - run: tar xf hosted-host.tar
+      - name: The relay
+        working-directory: relay
+        run: bun install --frozen-lockfile && bun x tsc --noEmit && bun test test
+      - name: The edge
+        working-directory: edge
+        env:
+          PARCAD_BIN: ${{ github.workspace }}/parcad-server-x86_64-unknown-linux-gnu/parcad
+        run: bun install --frozen-lockfile && bun x tsc --noEmit && bun test test
 
   # The archive a release carries and the image made from it (packaging/docker),
   # put through every hosted path once while the corpus and the tests still run.
@@ -328,9 +397,9 @@ jobs:
 
   # What a later tag on this commit looks for, and main's run where the tag has done the testing.
   tested:
-    needs: [kernel, corpus, tests, image]
+    needs: [kernel, corpus, tests, driven, workers, image]
     if: >-
-      !cancelled() && needs.image.outputs.digest != '' && needs.tests.result == 'success'
+      !cancelled() && needs.image.outputs.digest != '' && needs.tests.result == 'success' && needs.driven.result == 'success' && needs.workers.result == 'success'
       && (needs.corpus.result == 'success' || needs.corpus.result == 'skipped' && needs.kernel.outputs.measured == 'true')
     runs-on: ubuntu-latest
     steps:

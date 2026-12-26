@@ -1,0 +1,10 @@
+<!--
+  My parts in ChatGPT's sidebar, where every icon is a line: the mark's cube and
+  bore on its neighbours' 24 px grid. Dark on nothing; ChatGPT turns it light on
+  its dark theme. The bore is centred in what the line leaves of the top face.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#27272a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M11 3.1 5 6.55a2 2 0 0 0-1 1.73v7.44a2 2 0 0 0 1 1.73l6 3.45a2 2 0 0 0 2 0l6-3.45a2 2 0 0 0 1-1.73V8.28a2 2 0 0 0-1-1.73L13 3.1a2 2 0 0 0-2 0Z"/>
+  <path d="M4.4 7.3 12 11.9l7.6-4.6M12 11.9v9"/>
+  <ellipse cx="12" cy="7.3" rx="2.7" ry="1.56"/>
+</svg>

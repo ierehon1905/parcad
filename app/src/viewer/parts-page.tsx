@@ -20,6 +20,7 @@ import { FolderCover } from "../ui/components/FolderCover";
 import { IconButton } from "../ui/components/IconButton";
 import { WayBack } from "../ui/components/WayBack";
 import { Icon } from "../ui/icons";
+import { type Asking, type Card, CardDrawing } from "./card-drawing";
 import { availableDisplayModes, displayMode } from "./controls";
 import { asked, FIRST_REQUESTS } from "./first-requests";
 import { found, frontPage, hasParts } from "./parts-list";
@@ -30,6 +31,9 @@ export interface Chat {
   open: (part: ProjectPart) => void;
   /** Pictures of these parts by path, as data URLs; one without a picture is left out. */
   pictures: (paths: string[]) => Promise<Record<string, string>>;
+  /** Have the server draw parts that have no picture. */
+  draw: Asking["ask"];
+  inSight: Asking["inSight"];
   /** Put a request in the chat; undefined where the chat takes none from a page. */
   send: () => ((text: string) => Promise<boolean>) | undefined;
   resize: (mode: McpUiDisplayMode) => void;
@@ -209,11 +213,34 @@ const AT_ONCE = 12;
 const AHEAD = "600px";
 let asking = false;
 
+/** A picture the server drew for this page, until a listing says the part has it. */
+const drawnKey = (part: ProjectPart) => `${part.path}@${part.source}`;
+/** No picture, or one of the part before it changed. A loose script has nowhere to keep one, and the examples have theirs drawn before they are shipped. */
+const lacksPicture = (part: ProjectPart) => part.thumbnail?.source !== part.source && part.bundle && !part.shipped;
+
 /** The picture already here for a part, for the wait while it is built. */
 export function pictureOf(part: ProjectPart): string | undefined {
-  const key = pictureKey(part);
-  return key && pictures.peek().get(key);
+  return urlOf(part, pictures.peek());
 }
+
+function urlOf(part: ProjectPart, here: ReadonlyMap<string, string>): string | undefined {
+  const key = pictureKey(part);
+  return here.get(drawnKey(part)) ?? (key && here.get(key));
+}
+
+/** The parts no picture is coming for, by `drawnKey`; undefined once none is coming for any. */
+const without = signal<ReadonlySet<string> | undefined>(new Set());
+
+export const drawing = new CardDrawing({
+  ask: (paths, signal) => chat.draw(paths, signal),
+  inSight: () => chat.inSight(),
+  pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  drew: (drawn, none) => {
+    if (drawn.size) pictures.value = new Map([...pictures.peek(), ...drawn]);
+    if (none.length) without.value = new Set([...(without.peek() ?? []), ...none]);
+  },
+  ended: () => (without.value = undefined),
+});
 
 function want(key: string, path: string) {
   if (askedFor.has(key)) return;
@@ -237,10 +264,35 @@ async function askForPictures() {
   asking = false;
 }
 
+/** Have the server draw the part while its card is on the screen and it has no picture. */
+function useDrawing(part: ProjectPart, box: { current: HTMLSpanElement | null }): boolean {
+  const lacking = lacksPicture(part);
+  const key = drawnKey(part);
+  useEffect(() => {
+    if (!lacking) return;
+    const card: Card = {
+      key,
+      path: part.path,
+      place: () => {
+        const { top, left } = box.current?.getBoundingClientRect() ?? { top: Infinity, left: 0 };
+        return top * 10_000 + left;
+      },
+    };
+    const seen = new IntersectionObserver((entries) => (entries.at(-1)?.isIntersecting ? drawing.appear(card) : drawing.leave(card)));
+    seen.observe(box.current!);
+    return () => {
+      seen.disconnect();
+      drawing.leave(card);
+    };
+  }, [lacking, key, part.path]);
+  return lacking && without.value !== undefined && !without.value.has(key);
+}
+
 /** A part's picture, or its initials: the frame is there from the start, so nothing moves when one arrives. */
 function Picture({ part, small = false }: { part: ProjectPart; small?: boolean }) {
   const key = pictureKey(part);
   const box = useRef<HTMLSpanElement>(null);
+  const coming = useDrawing(part, box);
   useEffect(() => {
     if (!key) return;
     const seen = new IntersectionObserver(
@@ -254,9 +306,9 @@ function Picture({ part, small = false }: { part: ProjectPart; small?: boolean }
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, [key, part.path]);
-  const url = key && pictures.value.get(key);
+  const url = urlOf(part, pictures.value);
   return (
-    <span ref={box} class={`${FRAME} bg-well`}>
+    <span ref={box} class={`${FRAME} bg-well ${coming && !url ? "animate-pulse motion-reduce:animate-none" : ""}`}>
       {url ? (
         <img src={url} alt="" class="h-full w-full object-cover" />
       ) : (

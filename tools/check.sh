@@ -230,7 +230,7 @@ if [ "$mode" = "fast" ]; then
   need_frontend_deps
   run_lanes fast_rust fast_front
   auto_prune
-  printf '\n\033[1mok\033[0m — no worker, no corpus (%ss). Run tools/check.sh before pushing.\n' "$(($(date +%s) - started))"
+  printf '\n\033[1mok\033[0m — no worker, no corpus (%ss). GitHub runs those once this is on main.\n' "$(($(date +%s) - started))"
   exit 0
 fi
 

@@ -106,7 +106,7 @@ pub(crate) fn viewer_mesh(
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate_to_play(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
     if let (Some(project), Some(version), true) = (project, &version, as_it_opens) {
-        crate::parts_page::keep_picture(project, version, &evaluated);
+        crate::parts_page::picture_opened(project, version, &evaluated);
     }
     let whole = (evaluated.indices.len() / 3 <= format.most_triangles()).then(|| viewed(&doc, &evaluated, format)).transpose()?;
     let mut viewed = match whole {

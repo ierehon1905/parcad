@@ -1,6 +1,8 @@
 //! The part as a list of parts shows it, and what of a built part every drawing reads.
 
-use super::Evaluated;
+use super::{builds, Evaluated};
+use parcad_core::graph::Doc;
+use parcad_occt::MeshFor;
 
 /// The kernel's face number per triangle, from the runs the mesher recorded.
 pub(super) fn faces_of_triangles(evaluated: &Evaluated) -> Vec<u32> {
@@ -35,4 +37,13 @@ pub fn card(evaluated: &Evaluated, width: u32) -> Result<Vec<u8>, String> {
     parcad_core::render::card(&surface, evaluated.bounds, &colours_of_faces(evaluated), width)
         .and_then(|picture| picture.to_png())
         .map_err(|e| format!("drawing the part's picture: {e:#}"))
+}
+
+/// [`card`] of the build of `doc` still kept, and `None` where none is: no part is built for its picture.
+pub fn card_of_kept(doc: &Doc, width: u32) -> Option<Vec<u8>> {
+    let graph = serde_json::to_string(doc).ok()?;
+    let built = builds::found(&crate::tenant::key(&graph), false, MeshFor::Overview)?;
+    let measures = built.measures().ok()?;
+    let evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused).ok()?;
+    card(&evaluated, width).ok()
 }

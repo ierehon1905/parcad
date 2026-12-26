@@ -16,6 +16,7 @@
 
 use crate::limits::{Limited, Limits};
 use crate::tenant::{self, Mode};
+use std::cell::Cell;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -82,16 +83,42 @@ pub fn room_for(path: &Path, bytes: u64) -> Result<(), String> {
 /// Mark a part used now: what its expiry counts from. Best effort, and only
 /// on a hosted account.
 pub fn touch(part: &Path) {
-    if tenant::current().mode != Mode::Hosted {
+    if tenant::current().mode != Mode::Hosted || UNUSED.get() {
         return;
     }
     let _ = set_modified(part, SystemTime::now());
 }
 
+thread_local! {
+    static UNUSED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run `work` without a part it reads counting as used: a page drawing pictures of its own accord keeps no part alive.
+pub fn unused<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNUSED.set(self.0);
+        }
+    }
+    let _restore = Restore(UNUSED.replace(true));
+    work()
+}
+
+/// Write inside the part's folder, which moves the folder's time; under [`unused`] it is put back.
+pub fn writing_in<T>(part: &Path, write: impl FnOnce() -> T) -> T {
+    let before = UNUSED.get().then(|| std::fs::metadata(part).and_then(|meta| meta.modified()).ok()).flatten();
+    let written = write();
+    if let Some(before) = before {
+        let _ = set_modified(part, before);
+    }
+    written
+}
+
 /// A file's or a folder's modification time. Unix sets it through any handle;
 /// Windows needs the right to write attributes, and opens a folder at all only
 /// with backup semantics.
-fn set_modified(path: &Path, when: SystemTime) -> std::io::Result<()> {
+pub(crate) fn set_modified(path: &Path, when: SystemTime) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     #[cfg(windows)]
     {

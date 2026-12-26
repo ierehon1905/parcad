@@ -356,7 +356,7 @@ In `crates/parcad-host/src/reply_budget.rs` and `mcp.rs`:
 
 - `any_part_fits_the_budget`: rule 1 for evaluate_part and edit_part on a
   synthetic worst case of 200 bodies; with the kernel,
-  `every_reply_fits_its_budget_whatever_the_part` on every seed, every corpus
+  `mcp::tests::every_reply` on every seed, every corpus
   part in named bodies and 60 generated bodies. probe_part, list_entities and
   measure_wall_thickness trim to the same budget through `reply_budget::fits`.
 - `the_tool_list_fits_what_a_model_reads`: rule 11, on the list a client is

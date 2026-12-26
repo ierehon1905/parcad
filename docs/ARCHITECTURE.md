@@ -1546,12 +1546,21 @@ sends no CORS headers, so put a proxy that adds them in between.
 ### My parts
 
 `my_parts` shows a person their saved parts as a page of the chat, and a press
-opens one in 3D in the same page. The person opens it, not the model: the tool's
-`openai/ui` entrypoint of type `global` puts it in ChatGPT's sidebar and on
-Claude's Artifacts page, where it can be pinned. Both call it with `{}`. Claude
-opens only a tool its model may call as well, so it carries no `visibility`, and
-a model may call it when asked for the list: the reply is a count and the last
+opens one in 3D in the same page. The tool's `openai/ui` entrypoint of type
+`global` puts it in ChatGPT's sidebar and on Claude's Artifacts page, where it
+can be pinned. Claude gives an entry there only to connectors its directory calls
+Verified and to ones added by address: ours is a Community listing, so in Claude
+the page is opened by asking for one's parts in a chat. Both call it with `{}`.
+Claude opens only a tool its model may call as well, so it carries no
+`visibility`: a model asked for the list calls it and gets a count and the last
 few names, and the listing itself goes to the page in `_meta["parcad/parts"]`.
+
+ChatGPT and Codex list the tool with an icon of its own (`menu-icon.svg`), a dark
+line drawing marked `openai/iconStyle: monochrome` as OpenAI's own example does:
+without one the sidebar shows the app's logo, greyed and inverted, among line
+icons. Claude would take that icon before our mark and draws no SVG, so it is not
+listed there. The entry's name is the tool's title, one for everybody: ChatGPT
+has no way to translate it.
 
 The page is the viewer's (`viewer.html`): `main.ts` shows the list or the part,
 `viewer/parts-page.tsx` draws the list, and `viewer/parts-list.ts` decides what
@@ -1569,20 +1578,34 @@ the assistant opened has it only expanded: in a card in the chat, the chat is
 where one goes back to.
 
 The page reads what it needs through `parts_page`, kept to pages by
-`visibility: ["app"]`: the listing again on the way back, and pictures twelve at a
-time as their tiles come near the screen, as JPEGs at a tile's size, about 9 KB
-each. A tile is keyed by what its picture was drawn from, so a part saved since
-asks for a new one, and one with no picture shows its initials.
+`visibility: ["app"]`: the listing again on the way back, and pictures twelve at a time as
+their tiles come near the screen, as JPEGs at a tile's size, about 9 KB each. A
+tile is keyed by what its picture was drawn from, so a part saved since asks for
+a new one, and one with no picture shows its initials.
+
+While a tile with no picture, or one whose picture is of the part before it
+changed, is on the screen, the page has the server draw the part (`view_part`'s
+`draw`, `parts_page::draw`, and `card-drawing.ts` for whose turn it is), from
+the top of the screen down: four in the first call and up to twelve in the next,
+for each call is one of the account's builds in a minute. Each part is given 2 s
+of the kernel; one that needs more waits for all the others and is then given
+10 s alone. A tile scrolled away gives up its place, and opening a part stops the
+drawing. Drawing is no use of the part, whose expiry stays where it was
+(`storage::unused`), and no call in the totals, and it ends when half the
+account's build time for the day or month is spent.
 
 Pictures are the ones the window's picker keeps (`preview.png`, keyed to the
 script). A hosted account's parts were often never opened in a window and had
 none, so the server draws one itself (`parcad_core::render::card`, in the window's
-colours and from its angle) when a part is opened in a chat, from the build that
-opening made: `parts_page::keep_picture`. No build is made for a picture. It is
-kept under a look number of the server's own, so a window that opens the part
-draws its own over it, and the server leaves a window's alone. The examples of a
-hosted server belong to no account and have nowhere to keep one: the release draws
-them once (`parcad draw-examples`) into `.previews/` beside the parts.
+colours and from its angle) when a chat saves, edits or opens a part, from the
+build that call made: `parts_page::picture_saved` and `picture_opened`. A save and
+an edit draw the part as it opens, whichever variant was measured, from the build
+still kept of it. A part last saved before 0.0.82 gets its picture when its tile
+is first seen. The picture is kept under a look number of the server's own, so a
+window that opens the part draws its own over it, and the server leaves a
+window's alone. The examples of a hosted server belong to no account and have
+nowhere to keep one: the release draws them once (`parcad draw-examples`) into
+`.previews/` beside the parts.
 
 ChatGPT serves a page as its directory last reviewed it, by address, so a page
 that reads a new kind of reply needs a new address: `VIEWER_URI` is numbered, and
