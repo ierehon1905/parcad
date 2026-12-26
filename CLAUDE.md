@@ -51,8 +51,9 @@ cargo test --locked --profile iterate -p parcad-occt --features kernel --lib NAM
   ahead. Wait; starting cargo beside it slows both. Content that passed is not
   checked again for a week (`PARCAD_CHECK_AGAIN=1` runs it anyway). Running it, or
   `git push`, under `taskpolicy` is refused.
-- The git hooks run it: `--fast` on commit, and on push as much as the changed files
-  need. A clone needs `git config core.hooksPath .githooks`, and commits need `TZ=UTC`.
+- The git hooks run `--fast`, on commit and on push. GitHub runs the rest once it is on
+  `main`, so look at the `hosted` run after a push, and set `PARCAD_FULL_CHECK=1` to run it
+  all here first. A clone needs `git config core.hooksPath .githooks`; commits need `TZ=UTC`.
 - A plain `cargo build` of the app, `--release` included, opens a blank window: it is
   a dev build. Use `tauri build`, or add `--features tauri/custom-protocol`.
 - Root `cargo build` leaves OpenCASCADE out through `default-members`. Keep it that way.

@@ -38,10 +38,11 @@ tools/check.sh --no-corpus  # workspace tests, host tests on the iterate worker,
 tools/check.sh --fast       # every test that needs no worker, editor tests, file sizes, selftest, plugins (parallel)
 ```
 
-`pre-commit` runs `--fast`. `pre-push` scopes itself to what changed: docs/CI-only
-runs `--fast`, non-geometry changes (UI, host, CLI, relay, edge, site) run
-`--no-corpus`, and kernel/DSL/eval/Cargo changes run the full pass (set
-`PARCAD_FULL_CHECK=1` to force the full pass anytime). `--fast` builds no worker
+`pre-commit` and `pre-push` run `--fast`; a push of what was just committed has
+nothing left to run. GitHub runs the rest for each push to `main` (`hosted.yml`
+and `release.yml`), and a pull request gets only `--fast` there, so run
+`tools/check.sh` yourself before one that touches the kernel, the DSL or the host
+(or push with `PARCAD_FULL_CHECK=1`). `--fast` builds no worker
 and runs no geometry, so it is the edit loop, not the claim. Never reach for
 `--release` to speed up an edit loop; that profile is LTO'd on purpose.
 `tools/build-worker.sh` builds the `iterate` profile, ~3 s after an edit;
