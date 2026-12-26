@@ -405,6 +405,10 @@ pub struct ViewRequest {
     #[serde(default)]
     #[schemars(skip)]
     pub marks: Option<crate::marked_view::Asked>,
+    // Parts on the page's screen that have no picture: the reply is pictures of them, and no mesh (`parts_page::draw`).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub draw: Option<Vec<String>>,
     // How the viewer's own photo is dressed (`photo_scene`).
     #[serde(default)]
     #[schemars(skip)]
@@ -1487,9 +1491,13 @@ impl Parcad {
             let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
             return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::image(data, "image/png")]));
         }
+        if let Some(asked) = request.draw {
+            let drawing = blocking(move || Ok(serde_json::json!(crate::parts_page::draw(&asked)))).await?;
+            return Ok(crate::parts_page::for_the_page(drawing));
+        }
         let photo = request.format.as_deref() == Some(crate::photo_scene::FORMAT);
         let format = MeshFormat::asked(request.format.as_deref());
-        let viewed = blocking(move || {
+        blocking(move || {
             if let Some(asked) = &request.piece {
                 return crate::in_pieces::later(asked);
             }
@@ -1498,12 +1506,8 @@ impl Parcad {
             }
             viewer_mesh(request.script.as_deref(), request.project.as_deref(), request.variant, request.timeout_s, format, PackedFor::ThePage)
         })
-        .await?;
-        let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
-            "The part's mesh, for the viewer.",
-        )]);
-        result.structured_content = Some(viewed);
-        Ok(result)
+        .await
+        .map(crate::parts_page::for_the_page)
     }
 
     /// List the selectable edges and the described faces of an evaluated part.
@@ -1931,10 +1935,7 @@ impl Parcad {
         description = "For parcad's My parts page only; for names, call list_projects."
     )]
     async fn parts_page(&self, Parameters(Args(request)): Parameters<Args<crate::parts_page::PageRequest>>) -> Result<rmcp::model::CallToolResult, ErrorData> {
-        let page = blocking(move || crate::parts_page::page(&request)).await?;
-        let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("For the page.")]);
-        result.structured_content = Some(page);
-        Ok(result)
+        blocking(move || crate::parts_page::page(&request)).await.map(crate::parts_page::for_the_page)
     }
 
     /// One project's source.
@@ -2395,7 +2396,8 @@ impl ServerHandler for Parcad {
         let arguments = request.arguments.as_ref().map(|a| serde_json::to_vec(a).unwrap_or_default()).unwrap_or_default();
         let draws = renders_the_viewer(&context);
         // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
-        let counting = request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key("tally"));
+        let alone = |field| request.name == "view_part" && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key(field));
+        let (counting, drawing) = (alone("tally"), alone("draw"));
         // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
         if request.name == "view_part" && request.arguments.as_ref().is_some_and(only_waits) {
             // rmcp marks a cancelled request and runs on: a view that let go of its wait is gone, so the wait ends with it.
@@ -2424,7 +2426,9 @@ impl ServerHandler for Parcad {
         let admitted = match limits::admit(&tenant, &ask).await {
             Ok(admitted) => admitted,
             Err(limited) => {
-                stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name), client);
+                if !drawing {
+                    stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name), client);
+                }
                 return Ok(limited_in_the_result(&limited));
             }
         };
@@ -2442,8 +2446,8 @@ impl ServerHandler for Parcad {
                 (outcome_of(&replied), replied)
             }
         };
-        // The counts are what the viewer did, not a call the person made: no activity, no streak, no time.
-        if counting {
+        // The counts, and pictures for the cards on screen, are what the page did, not a call the person made: no activity, no streak, no time.
+        if counting || drawing {
             return replied;
         }
         stats::record(&tenant, stats::Asked::Tool(&tool), outcome, client);

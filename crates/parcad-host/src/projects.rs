@@ -884,7 +884,7 @@ pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32, framed: Op
             "{path:?} has changed since this thumbnail was drawn (script {source}, now {now}); draw it again from the script as it is"
         ));
     }
-    write_picture(&file, png, source, look, framed)
+    crate::storage::writing_in(located.root(), || write_picture(&file, png, source, look, framed))
 }
 
 /// Keep the picture of a part the server ships beside the parts themselves, in the folder being shipped.

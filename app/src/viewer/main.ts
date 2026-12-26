@@ -20,10 +20,12 @@ import type { EvaluationSnapshot, FaceSummary, MotionReport, Pending } from "../
 import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial } from "../viewport";
 import type { ProjectEntry, ProjectPart } from "../projects";
 import { OutOfFocus } from "../ui/components/OutOfFocus";
+import { startClock, stopClock } from "./build-clock";
+import type { Drawn } from "./card-drawing";
 import { frameResized, hidePart, mountControls, setDisplayMode, showPart, wayBack } from "./controls";
 import { heard, markOn, mountMarks } from "./marks";
 import { readLines, readMesh } from "./mesh";
-import { coverBottom, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
+import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
 import type { DressOffer } from "../ui/photo-dress";
 import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhoto, type Photographer } from "../photo-tracer";
 import { Refused, whole } from "./pieces";
@@ -183,6 +185,8 @@ const BUILD_WAIT_MS = 180_000;
 
 /** The part from the server, for a reply that arrived without it. */
 async function fetchPart(source: Source, reply: Opened | undefined, quietly = false): Promise<Packed | undefined> {
+  const asked = shown;
+  let arrived = () => {};
   // Redrawing quietly, a call that fails leaves the part on screen as it was.
   const lost = () => {
     if (!quietly) notPassed(reply);
@@ -191,6 +195,12 @@ async function fetchPart(source: Source, reply: Opened | undefined, quietly = fa
   if (!app.getHostCapabilities()?.serverTools) return lost();
   if (!quietly) {
     progress("Building the part…");
+    arrived = startClock((words) => {
+      if (shown !== asked) return;
+      // Under the picture where there is one: nothing is said over it.
+      if (loading.dataset.pictured === "true") say(words);
+      else loadingText.textContent = words;
+    });
     tell(`is still building ${partName()}, and shows no part yet.`);
   }
   let result;
@@ -198,6 +208,8 @@ async function fetchPart(source: Source, reply: Opened | undefined, quietly = fa
     result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: MESH_FORMAT } }, { timeout: BUILD_WAIT_MS });
   } catch {
     return lost();
+  } finally {
+    arrived();
   }
   if (result.isError) {
     // parcad's own refusals carry `parcad/refusal` or `parcad/limit`; a host that would not forward the call writes neither.
@@ -501,6 +513,8 @@ function showParts() {
   shown = undefined;
   watching += 1;
   letGo();
+  stopClock();
+  drawing.resume();
   hidePart();
   markOn("", undefined, 0);
   document.body.dataset.page = "parts";
@@ -515,6 +529,7 @@ async function readParts(): Promise<ProjectEntry[] | undefined> {
 function openPart(part: ProjectPart) {
   named = part.path;
   partTitle = part.title;
+  drawing.hold();
   pictured(pictureOf(part));
   document.body.dataset.page = "part";
   wayBack.value = {
@@ -624,6 +639,12 @@ mountParts(document.getElementById("parts")!, {
     const answer = await app.callServerTool({ name: "parts_page", arguments: { pictures: paths } });
     return (answer.structuredContent as { pictures?: Record<string, string> } | undefined)?.pictures ?? {};
   },
+  draw: async (paths, signal) => {
+    const answer = await app.callServerTool({ name: "view_part", arguments: { draw: paths } }, { signal, timeout: BUILD_WAIT_MS });
+    if (answer.isError || !answer.structuredContent) throw new Error("no pictures came");
+    return answer.structuredContent as Drawn;
+  },
+  inSight: () => sight.inSight(),
   send: () =>
     app.getHostCapabilities()?.message
       ? async (text) => !(await app.sendMessage({ role: "user", content: [{ type: "text", text }] })).isError
