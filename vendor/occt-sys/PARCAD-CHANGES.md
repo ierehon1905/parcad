@@ -124,7 +124,7 @@ of `lib`, `libd`, `libi` holds `TKernel`, for a fresh build and for
 
 ## Changes to OCCT itself
 
-Thirteen patches.
+Every patch in `patches/` has an entry here; that folder is the count.
 
 `patches/0013-skip-a-point-that-crowds-a-fixed-edge.patch`: the mesher skips a
 free point lying nearer a face's boundary edge than a fifth of that edge's
