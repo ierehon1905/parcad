@@ -13,7 +13,8 @@ const RECENT = 4;
 const ONE_LIST = 8;
 
 export interface Section {
-  title?: string;
+  /** The word over it, by its name in `words.ts`. */
+  title?: "recent" | "allParts" | "examplesFirst";
   entries: ProjectEntry[];
 }
 
@@ -26,13 +27,13 @@ export function frontPage(listing: Listing): Section[] {
   const shipped = examples.children.length ? [examples] : [];
   if (!parts.length) {
     const first = FIRST_EXAMPLES.flatMap((path) => flatten(examples.children).filter((part) => part.path === path));
-    return examples.children.length ? [{ title: "Examples to look at", entries: [...first, examples] }] : [];
+    return examples.children.length ? [{ title: "examplesFirst", entries: [...first, examples] }] : [];
   }
   const folders = own.filter((entry) => entry.kind === "folder");
   if (!folders.length && parts.length <= ONE_LIST) return [{ entries: [...newestFirst(parts), ...shipped] }];
   return [
-    { title: "Recent", entries: newestFirst(parts).slice(0, RECENT) },
-    { title: "All parts", entries: [...own, ...shipped] },
+    { title: "recent", entries: newestFirst(parts).slice(0, RECENT) },
+    { title: "allParts", entries: [...own, ...shipped] },
   ];
 }
 

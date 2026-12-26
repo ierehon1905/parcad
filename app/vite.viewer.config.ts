@@ -9,7 +9,7 @@ import pkg from "./package.json" with { type: "json" };
 // is inlined. Built after the app into the same dist/, which is what the host
 // already serves and embeds.
 export default defineConfig({
-  plugins: [preact(), tailwindcss(), viteSingleFile(), withoutPaymentWords(), readableByTheDirectory()],
+  plugins: [preact(), tailwindcss(), viteSingleFile(), withoutPaymentWords(), lettersAsWritten(), readableByTheDirectory()],
   define: { __PARCAD_VERSION__: JSON.stringify(pkg.version) },
   // Names stay as written, lines stay short and an invisible character is an escape: Claude's directory refuses a page it cannot read.
   esbuild: { charset: "ascii", minifyIdentifiers: false, minifySyntax: true, minifyWhitespace: true, lineLimit: 160 },
@@ -46,6 +46,24 @@ function withoutPaymentWords(): Plugin {
     generateBundle(_options, bundle) {
       const page = bundle["viewer.html"];
       if (page?.type === "asset") page.source = String(page.source).replace(SAFARI_BY_ITS_PAY_BUTTON, "");
+    },
+  };
+}
+
+/** An escaped letter or mark a person can see: Latin with its accents, Cyrillic, Japanese, Korean, Chinese and their punctuation. */
+const ESCAPED_LETTER = /(?<!\\)((?:\\\\)*)\\u(00[a-c]\d|00[a-c][a-f]|00[d-f][\da-f]|01[0-7][\da-f]|04[0-5][\da-f]|201[3-9a-e]|2026|300[1-9a-f]|30[4-9a-f][\da-f]|[4-9][\da-f]{3}|a[c-f][\da-f]{2}|[bc][\da-f]{3}|d[0-7][\da-f]{2}|ff[0-5][\da-f])/gi;
+/** Escaped too, and seen no more than the rest: a space that does not break, and a hyphen that shows only at a line's end. */
+const UNSEEN = /^00a[0d]$/i;
+
+/** The languages as they are read: escaped with the invisible characters, all of them would be code nobody can read. */
+function lettersAsWritten(): Plugin {
+  return {
+    name: "parcad-letters-as-written",
+    enforce: "post",
+    generateBundle(_options, bundle) {
+      const page = bundle["viewer.html"];
+      if (page?.type !== "asset") return;
+      page.source = String(page.source).replace(ESCAPED_LETTER, (whole, slashes: string, code: string) => (UNSEEN.test(code) ? whole : slashes + String.fromCharCode(parseInt(code, 16))));
     },
   };
 }
