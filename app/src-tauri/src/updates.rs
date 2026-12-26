@@ -11,6 +11,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
+/// Bounds a download that stalls, which would otherwise hold the strip and the menu for good.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 const RELEASES: &str = "https://github.com/ierehon1905/parcad/releases";
 
@@ -54,6 +56,9 @@ async fn install<R: Runtime>(app: &AppHandle<R>, update: &Update) -> Result<(), 
         return Err("An update is already being downloaded.".into());
     }
     report(app, update, None);
+    let mut update = update.clone();
+    update.timeout = Some(DOWNLOAD_TIMEOUT);
+    let update = &update;
     let mut received = 0;
     let mut shown = None;
     let installed = update
@@ -144,21 +149,31 @@ pub use from_the_menu::{menu, on_menu_event};
 #[cfg(target_os = "macos")]
 mod from_the_menu {
     use std::cell::Cell;
+    use std::ptr::NonNull;
 
     use super::*;
     use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
     use objc2_app_kit::{
         NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSModalResponse, NSWindow,
+        NSWindowDidDeminiaturizeNotification,
     };
-    use objc2_foundation::{MainThreadMarker, NSString};
+    use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter, NSString};
     use tauri::menu::{Menu, MenuEvent, MenuItem};
     use tokio::sync::oneshot;
 
     const CHECK_ITEM: &str = "check-for-updates";
     const BELOW_ABOUT: usize = 1;
     const LATER: &str = "Later";
-    /// A sheet begun while its window is still leaving the Dock crashed AppKit (its panel released twice).
-    const OUT_OF_THE_DOCK: Duration = Duration::from_millis(1500);
+    /// A sheet begun while its window is still leaving the Dock crashed AppKit (its panel released
+    /// twice), so a minimised window is waited for until AppKit says it is out, or this long.
+    const OUT_OF_THE_DOCK_AT_MOST: Duration = Duration::from_secs(5);
+
+    thread_local! {
+        static DEMINIATURIZED: Cell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>> =
+            const { Cell::new(None) };
+    }
 
     /// Kept to dim it while a check it started is still being answered.
     struct CheckItem<R: Runtime>(MenuItem<R>);
@@ -284,8 +299,7 @@ mod from_the_menu {
             return false;
         };
         if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-            tokio::time::sleep(OUT_OF_THE_DOCK).await;
+            bring_out_of_the_dock(&window).await;
         }
         let (answer, answered) = oneshot::channel();
         let shown = window.clone().run_on_main_thread(move || {
@@ -296,6 +310,40 @@ mod from_the_menu {
             }
         });
         shown.is_ok() && answered.await.unwrap_or(false)
+    }
+
+    async fn bring_out_of_the_dock<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+        let (out, came_out) = oneshot::channel();
+        let restored = window.clone();
+        let asked = window.run_on_main_thread(move || {
+            let Ok(ns_window) = restored.ns_window() else {
+                return;
+            };
+            let out = Cell::new(Some(out));
+            let on_out = RcBlock::new(move |_: NonNull<NSNotification>| {
+                if let Some(out) = out.take() {
+                    let _ = out.send(());
+                }
+                if let Some(observer) = DEMINIATURIZED.with(Cell::take) {
+                    // SAFETY: the observer this centre returned for this notification.
+                    unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer.as_ref()) };
+                }
+            });
+            // SAFETY: the window outlives the observer, which removes itself on the first notification.
+            let observer = unsafe {
+                NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                    Some(NSWindowDidDeminiaturizeNotification),
+                    Some(&*ns_window.cast::<AnyObject>()),
+                    None,
+                    &on_out,
+                )
+            };
+            DEMINIATURIZED.with(|kept| kept.set(Some(observer)));
+            let _ = restored.unminimize();
+        });
+        if asked.is_ok() {
+            let _ = tokio::time::timeout(OUT_OF_THE_DOCK_AT_MOST, came_out).await;
+        }
     }
 
     fn show_sheet(
