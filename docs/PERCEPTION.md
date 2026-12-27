@@ -1648,12 +1648,18 @@ carry the design (`checks.rs` in `parcad-core`, judged in `parcad-evaluation`):
   `role: "hole"` selects by — grouped by radius and axis line into one hole
   however many features cross it, each end then tested for material just
   past the outermost rim near the wall, so a counterbore reads as a blind
-  Ø11 above a through Ø6. Asked of the worker only when a part carries a
-  `holes` check, once for any number of them, so a part without one costs
-  nothing more. A hole with one circular rim, its other end on a slanted or
-  curved face, is found but `through` is not measured for it; a hole whose
-  both ends leave through such faces has no rim and is not a hole here —
-  refused by absence, named in the failure's list, never approximated.
+  Ø11 above a through Ø6, and a ball-nosed or drill-pointed floor, which
+  closes in from the wall past the rim, as a floor. Two rims that share no
+  wall are one hole only while a plug 1 % under its width goes from one to the
+  other without touching the part, by the kernel's own distance: before
+  2026-12-28 two blind holes from opposite ends read as one through hole, and
+  a right part was refused (`eval/cases/blind-holes-from-both-ends`). Asked of
+  the worker only when a part carries a `holes` check, once for any number of
+  them, so a part without one costs nothing more. A hole with one circular
+  rim, its other end on a slanted or curved face, is blind where that rim is
+  its floor, and `through` is not measured for it otherwise; a hole whose both
+  ends leave through such faces has no rim and is not a hole here — refused by
+  absence, named in the failure's list, never approximated.
 - **`feature: { tag: "notch", size: [10, 8, 6], center: [0, 21, 0] }`**,
   read off `tag_extents`: the faces carrying the tag in the finished part,
   which for a cutter are the walls it cut.

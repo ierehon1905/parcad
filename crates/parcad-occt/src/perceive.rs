@@ -11,9 +11,9 @@
 //! lie near the surface and are projected onto it, and its triangles give the
 //! middle of a face the mesher never puts a node in.
 
-use crate::backend::{BuiltPart, HoleRim, NamedFaces};
+use crate::backend::{BuiltPart, NamedFaces};
 use crate::protocol::{
-    FaceSummary, HoleMeasure, Perceive, Perceived, PointResult, PointWhere, RayHitResult, RayLine, RayResult,
+    FaceSummary, Perceive, Perceived, PointResult, PointWhere, RayHitResult, RayLine, RayResult,
     TagBounds, ThicknessResult, ThicknessSample, ThicknessSpec, ThinKind, DrawnCorner, ThreadReading, CORNER_TIP_SEARCH_MM,
     Beside, CORNER_TIP_WIDTH_MM,
 };
@@ -26,8 +26,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod beside;
 mod corners;
+mod holes;
 use beside::mark_beside;
 use corners::{drawn_corner, drawn_tips};
+use holes::find_holes;
 
 /// How near a point must be to a face to count as on it, and the face-boundary
 /// tolerance the ray intersector classifies hits with, in mm. A hit within this
@@ -517,83 +519,6 @@ pub fn perceive(bodies: &[Body], spec: &Perceive) -> Result<Perceived> {
         mechanism: Vec::new(),
         motions_left: None,
     })
-}
-
-/// Two rims of one hole agree on radius and axis line to within this, mm.
-const SAME_RIM_MM: f64 = 1e-3;
-/// How far past a hole's outermost rim an end is tested, mm: beyond the rim
-/// so a chamfer or round on it reads as open.
-const HOLE_END_STEP_MM: f64 = 0.05;
-/// How far out toward its wall, as a fraction of its radius, an end is
-/// tested: a counterbore's floor is material there, not the bore below it.
-const HOLE_END_RADIUS: f64 = 0.99;
-
-/// Every round hole in the solid bodies: rims of one radius on one axis line
-/// grouped, and each end of the group tested for material just past it.
-fn find_holes(bodies: &[Body]) -> Result<Vec<HoleMeasure>> {
-    let mut out = Vec::new();
-    for body in bodies.iter().filter(|b| !b.surface) {
-        let mut holes: Vec<Hole> = Vec::new();
-        for rim in crate::backend::hole_rims(body.shape)? {
-            match holes.iter_mut().find(|hole| hole.takes(&rim)) {
-                Some(hole) => hole.along.push((rim.centre - hole.origin).dot(hole.axis)),
-                None => holes.push(Hole::from_rim(rim)),
-            }
-        }
-        out.extend(holes.into_iter().map(|hole| hole.measure(body)));
-    }
-    Ok(out)
-}
-
-/// The rims of one hole, as they are found: the first rim's centre is the
-/// origin and the others are placed along the axis from it.
-struct Hole {
-    origin: DVec3,
-    /// The first rim's normal, turned so its largest component is positive:
-    /// two rims of one hole face opposite ways.
-    axis: DVec3,
-    radius: f64,
-    along: Vec<f64>,
-}
-
-impl Hole {
-    fn from_rim(rim: HoleRim) -> Self {
-        let leading = rim.axis.to_array().into_iter().fold(0.0_f64, |best, c| if c.abs() > best.abs() { c } else { best });
-        Self {
-            origin: rim.centre,
-            axis: if leading < 0.0 { -rim.axis } else { rim.axis },
-            radius: rim.radius,
-            along: vec![0.0],
-        }
-    }
-
-    fn takes(&self, rim: &HoleRim) -> bool {
-        let off = rim.centre - self.origin;
-        (self.radius - rim.radius).abs() <= SAME_RIM_MM
-            && self.axis.dot(rim.axis).abs() >= 1.0 - 1e-6
-            && (off - self.axis * off.dot(self.axis)).length() <= SAME_RIM_MM
-    }
-
-    fn measure(self, body: &Body) -> HoleMeasure {
-        let lo = self.along.iter().copied().fold(f64::INFINITY, f64::min);
-        let hi = self.along.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let (u, v) = self.axis.any_orthonormal_pair();
-        let open = |t: f64| {
-            let end = self.origin + self.axis * t;
-            [u, -u, v, -v].into_iter().all(|side| {
-                let p = end + side * (self.radius * HOLE_END_RADIUS);
-                matches!(body.shape.classify_point(p, SURFACE_TOLERANCE_MM), PointState::Outside)
-            })
-        };
-        HoleMeasure {
-            diameter_mm: 2.0 * self.radius,
-            axis: self.axis.to_array(),
-            center: (self.origin + self.axis * ((lo + hi) / 2.0)).to_array(),
-            length_mm: hi - lo,
-            through: (hi - lo > SAME_RIM_MM).then(|| open(hi + HOLE_END_STEP_MM) && open(lo - HOLE_END_STEP_MM)),
-            body: body.name.map(str::to_owned),
-        }
-    }
 }
 
 /// How far `point` lies from `body`'s surface: 0 on it, positive outside,
@@ -2136,50 +2061,6 @@ mod tests {
         // Named: the faces read plate, bore, bore, plate.
         let named: Vec<&str> = r.hits.iter().map(|h| h.tags[0].as_str()).collect();
         assert_eq!(named, ["plate", "bore", "bore", "plate"]);
-    }
-
-    /// A 40 × 40 × 10 block with every kind of hole a request names: a Ø6
-    /// through, a Ø4 blind 5 deep, a Ø6 through under a Ø11 counterbore 3
-    /// deep, and a Ø3 cross hole along x. Each is measured where the graph
-    /// puts it, the counterbore as a blind Ø11 above a through Ø6.
-    #[test]
-    fn holes_are_found_by_their_rims_and_their_ends_say_whether_they_go_through() {
-        let part = built(
-            r#"{"units":"mm","root":11,"nodes":[
-            {"op":"cuboid","size":{"x":40,"y":40,"z":10}},
-            {"op":"cylinder","r":3,"h":20},
-            {"op":"translate","child":1,"by":{"x":-10,"y":-10,"z":0}},
-            {"op":"cylinder","r":2,"h":10},
-            {"op":"translate","child":3,"by":{"x":10,"y":-10,"z":5}},
-            {"op":"translate","child":1,"by":{"x":10,"y":10,"z":0}},
-            {"op":"cylinder","r":5.5,"h":6},
-            {"op":"translate","child":6,"by":{"x":10,"y":10,"z":5}},
-            {"op":"cylinder","r":1.5,"h":60},
-            {"op":"rotate","child":8,"axis":{"x":0,"y":1,"z":0},"degrees":90},
-            {"op":"translate","child":9,"by":{"x":0,"y":0,"z":0}},
-            {"op":"difference","base":0,"tools":[2,4,5,7,10],"blend":0}]}"#,
-        );
-        let spec = Perceive { holes: true, ..Default::default() };
-        let mut found = ask(&part, spec).holes;
-        found.sort_by(|a, b| a.diameter_mm.total_cmp(&b.diameter_mm).then(a.center[0].total_cmp(&b.center[0])));
-        let seen: Vec<(f64, [f64; 3], [f64; 3], f64, Option<bool>)> = found
-            .iter()
-            .map(|h| {
-                // To the micron, and -0 read as 0.
-                let r = |v: f64| (v * 1000.0).round() / 1000.0 + 0.0;
-                (r(h.diameter_mm), h.axis.map(r), h.center.map(r), r(h.length_mm), h.through)
-            })
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                (3.0, [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], 40.0, Some(true)),
-                (4.0, [0.0, 0.0, 1.0], [10.0, -10.0, 2.5], 5.0, Some(false)),
-                (6.0, [0.0, 0.0, 1.0], [-10.0, -10.0, 0.0], 10.0, Some(true)),
-                (6.0, [0.0, 0.0, 1.0], [10.0, 10.0, -1.5], 7.0, Some(true)),
-                (11.0, [0.0, 0.0, 1.0], [10.0, 10.0, 3.5], 3.0, Some(false)),
-            ]
-        );
     }
 
     #[test]

@@ -65,11 +65,13 @@ export interface Bodies {
  * while every other verdict passes: a Ø6 read as a radius, a notch on the
  * short edge (research_notes/hands-on/h2h). A hole is found by its circular rims —
  * the closed circles `role: "hole"` selects — so rims of one diameter on one
- * axis line are one hole, and a hole whose ends both leave through slanted
- * or curved faces has no rim to find. `through` tests just past each
- * outermost rim, near the wall, so a counterbore reads as a blind hole above
- * a through one. `feature` reads `tag_extents`: the faces carrying the tag in
- * the finished part, which for a cutter are the walls it cut.
+ * axis line are one hole while only air stands between them; blind holes from
+ * opposite ends are two, `count: 2` or their place twice in `at`. A hole whose
+ * ends both leave through slanted or curved faces has no rim to find.
+ * `through` tests just past each outermost rim, near the wall, so a counterbore
+ * reads as a blind hole above a through one. `feature` reads `tag_extents`: the
+ * faces carrying the tag in the finished part, which for a cutter are the walls
+ * it cut.
  *
  * A catch is designed to a depth and a seat is an area, so `deeperThan` and
  * `contactAtLeast` are the qualifiers to reach for there: `atLeast` on

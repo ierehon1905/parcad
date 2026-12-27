@@ -281,7 +281,8 @@ pub struct HolesCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<bool>,
     /// Where their axes cross the plane across `axis`: `[x, y]` for `z`,
-    /// `[y, z]` for `x`, `[x, z]` for `y`. Each must have a hole there.
+    /// `[y, z]` for `x`, `[x, z]` for `y`. Each must have a hole there; a
+    /// place listed twice, two: blind holes from opposite ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub at: Vec<[f64; 2]>,
     /// The axis they run along. Absent: `z`.

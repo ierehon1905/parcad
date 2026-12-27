@@ -6,7 +6,7 @@
   3490  crates/parcad-host/src/service.rs
   2601  crates/parcad-core/src/graph.rs
   2298  crates/parcad-occt/src/serve.rs
-  2247  crates/parcad-occt/src/perceive.rs
+  2033  crates/parcad-occt/src/perceive.rs
   2098  crates/parcad-core/src/section.rs
   1750  crates/parcad-occt/src/motion.rs
   1746  crates/parcad-evaluation/src/print.rs

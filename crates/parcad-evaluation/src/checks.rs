@@ -527,7 +527,8 @@ fn judge_size(check: &Check, snapshot: &EvaluationSnapshot) -> Option<FailedChec
 const MAX_HOLES_LISTED: usize = 16;
 
 /// The holes of the check's diameter along its axis: how many, whether each
-/// goes through, and whether one stands at every place it names. A failure
+/// goes through, and whether one stands at every place it names, two where it
+/// names a place twice: blind holes from opposite ends share one. A failure
 /// lists every hole the part has, so a Ø12 read for a Ø6 is in front of the
 /// reader rather than a count of zero.
 fn judge_holes(check: &Check, found: &[HoleMeasure]) -> Option<FailedCheck> {
@@ -555,17 +556,29 @@ fn judge_holes(check: &Check, found: &[HoleMeasure]) -> Option<FailedCheck> {
                 Some(false) => "is blind",
                 None => "has one circular rim, its other end on a slanted or curved face, so through is not measured",
             };
-            wrong.push(format!("the one at ({a}, {b}) {end}"));
+            let line = format!("the one at ({a}, {b}) {end}");
+            if !wrong.contains(&line) {
+                wrong.push(line);
+            }
         }
     }
-    for [a, b] in &want.at {
-        let here = |h: &HoleMeasure| {
-            let [x, y] = axis.across(h.center);
-            (x - a).hypot(y - b) <= MATCH_MM
-        };
-        if !matching.iter().any(|h| here(h)) {
-            wrong.push(format!("none at ({a}, {b})"));
+    let mut in_line = Vec::new();
+    for (i, [a, b]) in want.at.iter().enumerate() {
+        let near = |[x, y]: [f64; 2]| (x - a).hypot(y - b) <= MATCH_MM;
+        if want.at[..i].iter().any(|&place| near(place)) {
+            continue;
         }
+        let asked = want.at.iter().filter(|&&place| near(place)).count();
+        match matching.iter().filter(|h| near(axis.across(h.center))).count() {
+            0 => wrong.push(format!("none at ({a}, {b})")),
+            got if got < asked => wrong.push(format!("{got} at ({a}, {b}), not {asked}")),
+            got if got > asked => in_line.push(format!("{got} at ({a}, {b})")),
+            _ => {}
+        }
+    }
+    if let Some(first) = in_line.first() {
+        let more = if in_line.len() > 1 { format!(", and the same at {} more", in_line.len() - 1) } else { String::new() };
+        wrong.push(format!("{first}{more}, one behind the other and not joined: each is a hole, so list its place once for each"));
     }
     if wrong.is_empty() {
         return None;

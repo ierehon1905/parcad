@@ -351,6 +351,43 @@ fn a_blind_hole_fails_a_through_check_and_an_axis_is_its_own() {
     assert_eq!(mismatches, [Some("the one at (10, 5) is blind"), Some("none at (0, 0)")]);
 }
 
+/// Blind holes from opposite ends share a place across their axis: naming it
+/// once is told to name it twice, and naming it twice wants two there.
+#[test]
+fn two_blind_holes_on_one_axis_are_one_place_named_twice() {
+    let doc = parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 0, "nodes": [
+        { "op": "cuboid", "size": { "x": 40, "y": 40, "z": 20 } }
+    ], "checks": [
+        { "holes": { "diameter": 6, "count": 2, "through": false } },
+        { "holes": { "diameter": 6, "through": false, "at": [[0, 0], [0, 0]] } },
+        { "holes": { "diameter": 6, "at": [[0, 0]] } },
+        { "holes": { "diameter": 4, "at": [[0, 0], [0, 0]] } }
+    ] }))
+    .unwrap();
+    let hole = |diameter_mm, x, z| HoleMeasure {
+        diameter_mm,
+        axis: [0.0, 0.0, 1.0],
+        center: [x, 0.0, z],
+        length_mm: 5.0,
+        through: Some(false),
+        body: None,
+    };
+    let mut holes = || Ok(vec![hole(6.0, 0.0, 7.5), hole(6.0, 0.0, -7.5), hole(4.0, 0.0, 7.5), hole(4.0, 9.0, 7.5)]);
+    let report = judge(&doc, &snapshot(Vec::new()), Measures { wall: &mut no_wall, holes: &mut holes, moving: &mut |_, _| panic!("no motion check here") }).and_then(Judged::done).unwrap();
+    assert_eq!(report.passed, 2);
+    let mismatches: Vec<Option<&str>> = report.failed.iter().map(|f| f.mismatch.as_deref()).collect();
+    assert_eq!(
+        mismatches,
+        [
+            Some(
+                "2 Ø6 holes along z, not 1; 2 at (0, 0), one behind the other and not joined: each is a hole, so list its \
+                 place once for each"
+            ),
+            Some("1 at (0, 0), not 2")
+        ]
+    );
+}
+
 /// The key-hook mechanism's checks against what a sweep measured: the
 /// pairs the kernel is asked for, the sentences a failure is written in,
 /// the poses a viewer jumps to, and a budget that ran out judged
