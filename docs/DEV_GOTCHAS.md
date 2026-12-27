@@ -2237,6 +2237,11 @@ Since 2026-12-27 (`serve/pairs.rs`). Three things it rests on:
   rest of its build covers (occt-sys patch 0025). The cure would be a pool that
   lends a running loop the threads that come free.
 
+A request with a time to keep to (`Pairs::Within`, `FitPairs::within_ms`) loses
+every pair it measured if one outlasts it, and a pair beside others lasts longer.
+So they start side by side only while as much time is left as has gone by, and
+from then on one at a time up to the deadline (`Reach::starts_beside`).
+
 Kernel time of a cold build that measures the 17 nearest pairs exactly, `iterate`
 worker on 14 cores, that patch included. Each reply is the same bytes.
 
@@ -2251,6 +2256,10 @@ worker on 14 cores, that patch included. Each reply is the same bytes.
 
 Of 81 more parts of several bodies, the corpus's and the examples', none became
 measurably slower.
+
+In a Linux container held to six cores and a hosted worker's 1.25 GB, the two
+engines build and measure in 35 s and 78 s and hold 850 MB at most, 785 MB with
+everything one at a time; the replies are the same and the corpus passes.
 
 What was dropped before that, and why:
 
