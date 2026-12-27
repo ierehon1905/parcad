@@ -6,7 +6,9 @@
  */
 
 import type { Env } from "./env";
+import { adding } from "./page-counts";
 import { FIRST_REQUESTS } from "./pages";
+import type { Provider } from "./providers";
 
 /** What a new account took from the page: one of its requests, or none. */
 export const FIRST = [...FIRST_REQUESTS.map((first) => first.picture), "none"];
@@ -22,6 +24,15 @@ export async function count(env: Env, what: string, now = Date.now()): Promise<v
   const key = `count:${new Date(now).toISOString().slice(0, 10)}:${what}`;
   const was = Number((await env.ACCOUNTS.get(key)) ?? "0");
   await env.ACCOUNTS.put(key, String(was + 1), { expirationTtl: KEPT_S });
+}
+
+/**
+ * Counts how a sign-in ended, beside the pages' totals and not in KV, whose writes a sign-in needs: `failed` where
+ * Google, GitHub, ChatGPT or this server did not manage it, never where the person gave up or typed a wrong code.
+ * An alert is read from it (docs/HOSTING.md, "Alerts"). No count is worth a sign-in, so one that fails is let go.
+ */
+export async function countSignIn(env: Env, way: Provider | "email" | "test" | "server", ended: "done" | "failed", now = Date.now()): Promise<void> {
+  await adding(env, "sign_in", `${ended}_${way}`, now)?.run().catch(() => undefined);
 }
 
 /** Holds a finished sign-in's way back to its client; the token the page posts back. */

@@ -2431,6 +2431,7 @@ impl ServerHandler for Parcad {
         // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
         let alone = |tool: &str, field| request.name == tool && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key(field));
         let (counting, drawing, speaking) = (alone("view_part", "tally"), alone("view_part", "draw"), alone("parts_page", "words"));
+        stats::asked_again(&tenant, stats::Asked::Tool(&request.name), &request.name, &arguments, client);
         // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
         if request.name == "watch_part" {
             // rmcp marks a cancelled request and runs on: a view that let go of its wait is gone, so the wait ends with it.
@@ -2461,7 +2462,9 @@ impl ServerHandler for Parcad {
         let admitted = match limits::admit(&tenant, &ask).await {
             Ok(admitted) => admitted,
             Err(limited) => {
-                if !drawing && !speaking {
+                if drawing || speaking {
+                    stats::page_limited(&tenant, limited.name);
+                } else {
                     stats::record(&tenant, stats::Asked::Tool(&request.name), stats::Outcome::Limited(limited.name), client);
                 }
                 return Ok(limited_in_the_result(&limited));
@@ -3557,7 +3560,11 @@ pub(crate) fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorDa
         Some("invalid_request") => "invalid_request",
         _ => "other",
     };
-    stats::Outcome::Failed { kind, cause: cause_of(kind, crate::mistakes::said_by(replied)) }
+    match cause_of(kind, crate::mistakes::said_by(replied)) {
+        // rmcp refuses arguments it cannot read under no kind of ours: the caller's mistake, never the server's.
+        "arguments" => stats::Outcome::Failed { kind: "invalid_request", cause: "arguments" },
+        cause => stats::Outcome::Failed { kind, cause },
+    }
 }
 
 /// Which verdict shut `service::Door`, read from the refusal it wrote.
@@ -3999,6 +4006,15 @@ mod tests {
         }
         for listed in limits::BUILD_TOOLS.iter().chain(limits::LIGHT_TOOLS) {
             assert!(tools.iter().any(|tool| tool == listed), "{listed} is classified but no tool has that name");
+        }
+    }
+
+    /// A tool the page alone calls spends the page's purse, and no tool a model calls does.
+    #[test]
+    fn the_pages_tools_are_the_ones_listed_for_the_page_alone() {
+        let own = |name: &str| crate::chat_viewer::tool_meta(name).is_some_and(|meta| meta["ui"]["visibility"] == serde_json::json!(["app"]));
+        for tool in Parcad::new().tool_router.list_all() {
+            assert_eq!(limits::PAGE_TOOLS.contains(&tool.name.as_ref()), own(&tool.name), "{}", tool.name);
         }
     }
 

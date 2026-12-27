@@ -145,13 +145,11 @@ pub fn draw(asked: &[String]) -> Drawing {
     drawing
 }
 
-/// Whether the account has half its day's and half its month's build time left.
+/// Whether the page has half its day's build time left: pictures leave the rest for a part to be opened.
 fn half_left() -> bool {
     let tenant = crate::tenant::current();
-    let spent = tenant.account.spent(&tenant.root);
-    let left = |spent: u64, most: Option<u64>| most.is_none_or(|most| spent * 2 < most);
-    left(spent.build_seconds_today, tenant.limits.build_seconds_per_day)
-        && left(spent.build_seconds_this_month, tenant.limits.build_seconds_per_month)
+    let spent = tenant.account.spent(&tenant.root).page_seconds_today;
+    tenant.limits.page_seconds_per_day.is_none_or(|most| spent * 2 < most)
 }
 
 /// Versions of parts that gave no picture, so that a list opened again does not build them again. For as long as the server runs.
@@ -414,7 +412,7 @@ mod tests {
             assert_eq!(std::fs::metadata(folder(name)).unwrap().modified().unwrap(), used, "{name} was not used");
         }
 
-        let spent = crate::limits::Limits { build_seconds_per_day: Some(0), ..crate::limits::Limits::hosted() };
+        let spent = crate::limits::Limits { page_seconds_per_day: Some(0), ..crate::limits::Limits::hosted() };
         let poor = hosted_with("cards-poor", &tenants, spent, None);
         let nothing = as_build(poor, || draw(&["block".to_string()]));
         assert!(nothing.enough && nothing.pictures.is_empty() && nothing.undrawable.is_empty());

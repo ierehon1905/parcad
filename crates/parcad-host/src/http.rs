@@ -358,6 +358,10 @@ async fn admitted(request: Request, next: Next) -> Response {
         exports: route.starts_with("/api/export/"),
         loops: builds,
     };
+    // A window asks its light routes on a timer.
+    if ask.loops {
+        crate::stats::asked_again(&tenant, counted, &tool, &bytes, client);
+    }
     let call = match crate::limits::admit(&tenant, &ask).await {
         Ok(call) => call,
         Err(refused) => {
@@ -783,6 +787,9 @@ impl IntoResponse for Failed {
 }
 
 #[cfg(test)]
+mod totals_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::tenant::tests::{links, PUBLIC_HOST};
@@ -802,7 +809,7 @@ pub(crate) mod tests {
 
     /// A router on a spare loopback port, served on a thread of its own for
     /// as long as the test process runs.
-    fn on_a_spare_port(accounts: Option<tenant::Accounts>) -> u16 {
+    pub(crate) fn on_a_spare_port(accounts: Option<tenant::Accounts>) -> u16 {
         serving(Arc::new(NoAssets), accounts)
     }
 
@@ -1242,7 +1249,7 @@ pub(crate) mod tests {
     }
 
     /// One MCP `tools/call` over the socket, as a client past its handshake sends it.
-    fn call_tool(port: u16, token: &str, tool: &str, arguments: serde_json::Value) -> Reply {
+    pub(crate) fn call_tool(port: u16, token: &str, tool: &str, arguments: serde_json::Value) -> Reply {
         let body = serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {
@@ -1276,7 +1283,7 @@ pub(crate) mod tests {
     #[test]
     fn a_viewers_wait_builds_nothing_and_is_never_taken_for_a_build() {
         let mut limits = crate::limits::Limits::hosted();
-        limits.build_seconds_per_day = Some(0);
+        limits.page_seconds_per_day = Some(0);
         let (dir, acme, _, port) = governed_accounts(limits, 4);
         let project = dir.join("tenants/acme/bracket.parcad");
         std::fs::create_dir_all(&project).unwrap();
@@ -1337,57 +1344,6 @@ pub(crate) mod tests {
         assert_eq!(large["result"]["isError"], true, "{large}");
         assert!(large["result"]["content"][0]["text"].as_str().unwrap().starts_with("Not run: the script is 301 KB, over the 256 KB"));
         assert_eq!(large["result"]["_meta"]["parcad/limit"], serde_json::json!({ "type": "too_large", "limit": { "name": "script_kb", "max": 256 } }));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The daily totals count calls by tool, refusals by limit and failures
-    /// by kind, and hold nothing that names an account, a token or a part
-    /// (`stats.rs`).
-    #[test]
-    fn the_daily_totals_count_calls_and_name_no_one() {
-        let dir = crate::tenant::tests::fresh_root("totals");
-        let file = dir.join("tokens");
-        let acme = tenant::issue(TenantId::new("acme").unwrap(), &file).unwrap();
-        let bolt = tenant::issue(TenantId::new("bolt").unwrap(), &file).unwrap();
-        let mut limits = crate::limits::Limits::hosted();
-        limits.repeats = Some(1);
-        let totals = dir.join("stats");
-        let policy = tenant::Policy {
-            limits,
-            server: Arc::new(crate::limits::Gate::new(Some(4))),
-            shipped: None,
-            stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
-            ..tenant::Policy::hosted()
-        };
-        let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
-        let port = on_a_spare_port(Some(accounts));
-        for token in [&acme, &acme, &bolt] {
-            assert_eq!(call_tool(port, token, "read_docs", serde_json::json!({ "topic": "gaps" })).status, 200);
-        }
-        let thrown = call_tool(port, &bolt, "evaluate_part", serde_json::json!({ "script": "throw new Error('gizmo-arm-left')" }));
-        assert!(thrown.body.contains("gizmo-arm-left"), "the script ran and threw: {}", thrown.body);
-        let misnamed = call_tool(port, &bolt, "evaluate_part", serde_json::json!({ "script": "return box(1, 1, 1);", "gizmo_depth": 1 }));
-        assert!(misnamed.body.contains("gizmo_depth"), "the argument was refused by name: {}", misnamed.body);
-        let missing = call_tool(port, &acme, "evaluate_part", serde_json::json!({ "project": "gizmo-shelf" }));
-        assert!(missing.body.contains("no project at"), "the part was looked for: {}", missing.body);
-        for (token, angle) in [(&acme, 1), (&acme, 2), (&bolt, 3)] {
-            call_tool(port, token, "evaluate_part", serde_json::json!({ "script": format!("const gizmo = box(1, 1, 1);\nreturn gizmo.rotate([{angle}, 0, 0]);") }));
-        }
-
-        let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
-        assert_eq!(day.calls["read_docs"], 3, "{day:?}");
-        assert_eq!(day.calls["evaluate_part"], 6, "{day:?}");
-        assert_eq!(day.limited["same_call"], 1, "{day:?}");
-        assert_eq!(day.limited_by_tool["read_docs"]["same_call"], 1, "{day:?}");
-        assert_eq!(day.failed["script"], 4, "{day:?}");
-        let causes = &day.failed_by_tool["evaluate_part"];
-        assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (4, 1, 1), "{day:?}");
-        assert_eq!(serde_json::json!([day.mistakes, day.people_by_mistake]), serde_json::json!([{ "arguments": 1, "other": 1, "rotate": 3 }, { "arguments": 1, "other": 1, "rotate": 2 }]));
-        assert_eq!(day.starts, 1, "{day:?}");
-        let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
-        for name in ["acme", "bolt", "gizmo", "shelf", &acme, &bolt] {
-            assert!(!written.contains(name), "{name:?} is in the totals: {written}");
-        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -159,6 +159,7 @@ and `parcad serve --help` lists them with their defaults:
 | wait for slots and rates | 20 s, then a reply saying when to call again | `slot-wait-s` |
 | kernel / script time per call | 60 s / 30 s | `kernel-s`, `script-s` |
 | build time per account (script, kernel and render; a call answered wholly from the caches is free) | 1,800 s a UTC day, 20,000 s a UTC month, kept across restarts | `build-seconds-per-day`, `-per-month` |
+| build time our own page in a chat spends for the account (`view_part`, `parts_page`) | 600 s a UTC day, apart from the two above | `page-seconds-per-day` |
 | request body / script | 1 MB / 256 KB (the largest part shipped is 9 KB) | `body-kb`, `script-kb` |
 | exports | 50 MB each, 60 a UTC day; swept when their link expires | `export-mb`, `exports-per-day` |
 | storage | 50 MB and 5,000 files of parts, history and trash | `storage-mb`, `storage-files` |
@@ -184,6 +185,18 @@ the account gets a call every second and a build every three, delayed rather
 than refused. Twenty seconds of wait, 30 of script and 60 of kernel are 110 s,
 inside the tunnel's 125 s ("What was measured through a tunnel"); the 120 s
 script backstop this replaced was not.
+
+**Our page has a purse of its own.** The viewer in a chat calls `view_part`,
+`watch_part` and `parts_page` by itself (`limits::PAGE_TOOLS`), so a fault in it
+could spend the day of a person who asked for nothing: one open card did, in an
+hour and a half. What those tools build is charged to `page-seconds-per-day` and
+never to the account's day or month, and an account whose own day is spent still
+sees its parts. The viewer shows the refusal's sentence to the person as it is, so
+it says that the part is safe and that the chat still builds. Six people's pages
+together spent about 80 s on 26 December 2026, the busiest ordinary day so far.
+Slots and rates are shared: they pace, and use nothing up. The host cannot tell the
+page from a client that calls `view_part` by hand, which gains those 600 s a day and
+no more.
 
 **The same-call guard counts tool calls and builds, not what a window
 reads.** It used to count every `/api` request, by method, path and body. A
@@ -388,7 +401,19 @@ the service works, and nothing that names anyone
 - how many different accounts called each tool that day. Which ones is held in
   memory until the day ends and never written, so a restart can count an
   account twice that day;
-- builds charged to an account, and their seconds;
+- builds charged to an account, and their seconds, and how many of those our own
+  page in a chat spent (`page_build_ms`);
+- how many different accounts met each kind of trouble that day
+  (`people_by_trouble`): a kind of failure, a limit by its name,
+  `near_build_seconds_per_day` and `_per_month` for four fifths of one spent, and
+  `loop`;
+- tool calls by the client they came through and how they ended
+  (`ended_by_client`): `answered`, `failed` where what was asked was refused,
+  `broke` where the server did not manage it, `limited`;
+- the same call made over and over (`loops`), by the tool or route and the client:
+  60 times by one account in 10 minutes, or 1,000 for `watch_part`, whose every
+  wait is a call. It counts our page's calls too, which are in no total of calls, and
+  once more for each 10 minutes it goes on;
 - failures by kind (`script`, `timeout`, `kernel_crashed`, `refused`,
   `invalid_request`, `other`), and the same failures by tool and cause: a
   word from the closed set in `mcp::cause_of` (`arguments`, `check_syntax`, `edit_not_found`,
@@ -471,6 +496,59 @@ each total a number for a day or a week, under a name from a fixed list, with
 nothing that identifies anyone, and one record per account of where it stands,
 with no log and nothing the person wrote. A count within those bounds needs no
 new notice; anything beyond them changes the notice first.
+
+## Alerts
+
+The totals say what happened to whoever reads them. A watcher reads them every
+minute and writes to the operator's Telegram chat: one message when something is
+wrong, with a sound or without one, and one without a sound when it is over. ParCAD's
+own runs away from the box, in the private operations repository, so a dead box is
+still told: it asks whether `/api/health`, the sign-in's discovery document,
+parcad.dev and parcad.dev/app answer, and a small program on the box sends it the
+counters. It sends through the edge (`Developer.tell` in `edge/src/index.ts`), with
+a button that opens a new Claude Code session on this repository with the question
+filled in. Nothing is sent until the person presses. That session sees this
+repository and the counts in its question, not the box: what it needs from there,
+it asks for as a command to run.
+
+A message names no account, address or part, because the counters name none.
+
+| alert | sound | begins | where to look |
+|---|---|---|---|
+| `down` | yes | `/api/health` has not answered for 3 minutes | the box silent too: the provider's panel. The box alive: the container, then the tunnel (`curl 127.0.0.1:20241/ready`) |
+| `site` | yes | parcad.dev or its `/app/` the same | the last run of `web.yml` |
+| `signin` | yes | 3 sign-ins failed in an hour through one way in, and more than went through | that provider's status and keys; `edge/src/providers.ts`. `failed_email` is the mail service, `failed_server` our own page throwing: `edge/src/signin.ts` |
+| `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed` or `other`; or the box's own test part, a new one each hour, failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |
+| `limit.day`, `.month`, `.page`, `.exports`, `.storage` | yes | someone was refused for a day's or month's build time, the page's, a day's exports or storage; over when that limit is whole again | `loops` and `page_build_ms` first: ours or theirs? A person who truly builds that much wants a higher limit |
+| `loop` | yes | `loops` grew | a tool of `PAGE_TOOLS`: `app/src/viewer/`, what made the page ask again. Any other: what the reply told the model, "What a small model does with one" above |
+| `errors` | yes | 60 % of at least 20 calls in an hour ended in `failed` or `broke`, in one client or in all. An ordinary day has 2 to 13 % | `failed_by_tool` for the cause, then what the last release changed |
+| `load` | yes | processors 90 % busy over 15 minutes, memory 90 % used, a process killed for memory, or 3 builds in 15 minutes found no slot | `docker stats`; a `loop` alert beside it is the cause |
+| `near.day`, `.month` | no | someone has spent 80 % of a day's or month's build time | as `limit`, with time left |
+| `release.release`, `.web`, `.publish`, `.box` | no | a build, the site or a package failed on `main` or a version; or a built version is not on the box after 30 minutes; or the box refused it | the run's log; `journalctl -u parcad-upgrade`; `/srv/parcad/upgrades/refused.log` |
+| `door` | no | no new account for 14 hours. The longest ordinary gap is 12 | sign in yourself, then look for ParCAD in the directories |
+| `crowd` | no | 15 new accounts in an hour. The most in an ordinary one is 5 | whether `load` holds, and where they come from |
+| `disk`, `backup`, `cert` | no | 80 % full; the last copy 26 hours old or failed; 14 days left | `docker system df`; `journalctl -u parcad-backup`; the DNS provider |
+| `money`, `assistant` | no | the built-in assistant spent 80 % of its day's or month's cap; its container is down | the provider's usage page; `docker logs parcad-assistant` |
+| `silent` | no | the box has sent no counters for 5 minutes and ParCAD answers | the program on the box that sends them |
+
+Rules that would tell one trouble twice wait for each other: while builds break,
+`errors` says nothing. Trouble that comes and goes has to stay away longer each time
+before it is over, so a day of it is a handful of messages. An hour is compared
+across midnight, and a watcher that slept compares nothing older than an hour.
+
+A sign-in is counted by its way and how it ended, `done_google` or `failed_google`,
+beside the page counts (`countSignIn` in `edge/src/counts.ts`). Giving up at the
+provider, a wrong code, and an address the provider will not vouch for or the mail
+service does not take are no failures.
+
+What the counters say of now, on the box:
+
+```bash
+docker exec parcad parcad stats /data/stats --days 1
+```
+
+What no alert covers: errors the edge answers itself while `/api/health` works, and
+a watcher that has stopped, which only its own page shows.
 
 ## A message to the developer
 

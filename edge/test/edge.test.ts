@@ -80,6 +80,18 @@ async function startEdge(vars: Record<string, string>) {
   await until(`${EDGE}/api/health`, "wrangler dev");
 }
 
+/** What the edge's totals hold of sign-ins, read from the database `wrangler dev` keeps. */
+function signInsCounted(): Record<string, number> {
+  const read = Bun.spawnSync(
+    ["bun", "x", "wrangler", "d1", "execute", "COUNTS", "--local", "--persist-to", join(dir, "kv"), "--json", "--command",
+      "SELECT step, SUM(times) AS times FROM page_counts WHERE surface = 'sign_in' GROUP BY step"],
+    { cwd: resolve(import.meta.dir, ".."), env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } },
+  );
+  if (read.exitCode !== 0) throw new Error(`the totals could not be read: ${read.stderr}`);
+  const [{ results }] = JSON.parse(read.stdout.toString()) as [{ results: { step: string; times: number }[] }];
+  return Object.fromEntries(results.map(({ step, times }) => [step, times]));
+}
+
 /** The same edge with its variables changed, as a `wrangler secret put` or `delete` would leave it. */
 async function restartEdge(vars: Record<string, string>) {
   edge.kill();
@@ -125,6 +137,12 @@ beforeAll(async () => {
     { stdout: "ignore", stderr: "pipe", env: { ...process.env, PARCAD_SEED_DIR: resolve(import.meta.dir, "../../examples") } },
   );
   await until(`${HOST}/api/health`, "parcad serve");
+
+  const tables = Bun.spawnSync(
+    ["bun", "x", "wrangler", "d1", "migrations", "apply", "COUNTS", "--local", "--persist-to", join(dir, "kv")],
+    { cwd: resolve(import.meta.dir, ".."), env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } },
+  );
+  if (tables.exitCode !== 0) throw new Error(`the totals' table was not made: ${tables.stderr}`);
 
   openai = await mockOpenAI(CHATGPT_ID, "edge-test-secret", () => `${EDGE}/callback/chatgpt`);
   telegram = Bun.serve({
@@ -625,7 +643,8 @@ test("OpenAI's domain challenge is the token alone, as plain text", async () => 
 });
 
 /** A sign-in through ChatGPT, with OpenAI's part played by the mock: the claims its ID token carries, and the key it is signed with. */
-async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
+/** A sign-in sent off to ChatGPT, and what it was sent with. */
+async function chatgptStarted() {
   const client = await register();
   const { jar, handle, back, html } = await openSignIn(client);
   expect(html).toContain('value="chatgpt"');
@@ -639,6 +658,11 @@ async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
     redirect_uri: `${EDGE}/callback/chatgpt`,
   });
   expect(asked.nonce).toBeTruthy();
+  return { client, jar, asked, state: asked.state };
+}
+
+async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
+  const { client, jar, asked } = await chatgptStarted();
   const code = crypto.randomUUID();
   openai.codes.set(code, { challenge: asked.code_challenge, claims: { nonce: asked.nonce, ...claims }, key });
   return { client, finished: await pastTheWelcome(jar, await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ code, state: asked.state })}`)) };
@@ -661,11 +685,26 @@ test("a sign-in through ChatGPT is refused when OpenAI's token does not prove th
     [{ ...address, iat: past, exp: past + 3600 }, undefined, "has run out"],
     [address, openai.stranger, "does not carry OpenAI's signature"],
   ];
+  const before = signInsCounted();
   for (const [claims, key, reason] of cases) {
     const { finished } = await chatgptSignIn(claims, key);
     expect(finished.status).toBe(400);
     expect(await finished.text()).toContain(escape(reason));
   }
+  // An alert is read from these: a sign-in that ended, and one the provider broke, not one whose account has no address.
+  expect(before.done_chatgpt).toBe(1);
+  expect(before.failed_chatgpt).toBeUndefined();
+  const junk = await fetch(`${EDGE}/authorize`, { method: "POST", body: "no form", headers: { "content-type": "text/plain" } });
+  expect(junk.status).toBe(400);
+  for (const [error, title] of [["access_denied", "Sign-in was cancelled"], ["server_error", "Sign-in did not go through"]]) {
+    const { jar, state } = await chatgptStarted();
+    const back = await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ error, state })}`);
+    expect(await back.text()).toContain(title);
+  }
+  const after = signInsCounted();
+  // The four that OpenAI's token spoiled and the one OpenAI said it could not manage; giving up is no failure.
+  expect(after).toEqual({ ...before, failed_chatgpt: cases.length - 1 + 1 });
+  expect(Object.keys(after).filter((step) => !/^(done|failed)_(google|github|chatgpt|email|test|server)$/.test(step))).toEqual([]);
 });
 
 test("a way in whose secrets are missing is not offered", () => {

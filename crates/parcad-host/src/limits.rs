@@ -18,15 +18,19 @@
 //! MCP TypeScript SDK 1.x checks against the tool's output schema even on an
 //! error (docs/DEV_GOTCHAS.md); `/api` answers 429, 413 or 507 with both.
 
+mod ledger;
+mod loops;
 mod tools;
-pub use tools::{kind, BUILD_TOOLS, LIGHT_TOOLS};
+pub use tools::{kind, Purse, BUILD_TOOLS, LIGHT_TOOLS, PAGE_TOOLS};
+use ledger::{nearly_spent, Ledger};
+pub use ledger::{Spent, LEDGER};
+use loops::{fingerprint, Loops};
 use tools::NOT_A_LOOP;
 
 use crate::tenant::{Mode, Tenant};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -59,6 +63,9 @@ pub struct Limits {
     /// Seconds a build may hold its slot, summed over a UTC day and month.
     pub build_seconds_per_day: Option<u64>,
     pub build_seconds_per_month: Option<u64>,
+    /// Seconds our own page in a chat may hold a slot for the account in a UTC day: a purse of its own
+    /// ([`Purse`]), so that a page asking in circles spends none of the two above.
+    pub page_seconds_per_day: Option<u64>,
     /// The largest request body read.
     pub body_bytes: usize,
     pub script_bytes: Option<usize>,
@@ -93,6 +100,7 @@ impl Limits {
             build_burst: 1,
             build_seconds_per_day: None,
             build_seconds_per_month: None,
+            page_seconds_per_day: None,
             body_bytes: 32 * 1024 * 1024,
             script_bytes: None,
             export_bytes: None,
@@ -122,6 +130,7 @@ impl Limits {
             build_burst: 6,
             build_seconds_per_day: Some(1_800),
             build_seconds_per_month: Some(20_000),
+            page_seconds_per_day: Some(600),
             body_bytes: 1024 * 1024,
             script_bytes: Some(256 * 1024),
             export_bytes: Some(50 * 1024 * 1024),
@@ -239,6 +248,8 @@ pub const KNOBS: &[Knob] = &[
         get: |l| l.build_seconds_per_day, set: |l, v| { l.build_seconds_per_day = at_least_one(v)?; Ok(()) } },
     Knob { name: "build-seconds-per-month", unit: "seconds", what: "build time per account each UTC month",
         get: |l| l.build_seconds_per_month, set: |l, v| { l.build_seconds_per_month = at_least_one(v)?; Ok(()) } },
+    Knob { name: "page-seconds-per-day", unit: "seconds", what: "build time the part viewer in a chat may spend per account each UTC day, apart from the account's own",
+        get: |l| l.page_seconds_per_day, set: |l, v| { l.page_seconds_per_day = at_least_one(v)?; Ok(()) } },
     Knob { name: "body-kb", unit: "KB", what: "the largest request body read",
         get: |l| Some(l.body_bytes as u64 / KB), set: |l, v| { l.body_bytes = (needed(v)? * KB) as usize; Ok(()) } },
     Knob { name: "script-kb", unit: "KB", what: "the largest script built or saved",
@@ -399,6 +410,7 @@ pub struct Ask<'a> {
 pub struct Call {
     tenant: Arc<Tenant>,
     kind: Kind,
+    purse: Purse,
     started: Instant,
     _slots: Vec<OwnedSemaphorePermit>,
     fresh: AtomicU32,
@@ -407,10 +419,11 @@ pub struct Call {
 }
 
 impl Call {
-    fn new(tenant: &Arc<Tenant>, kind: Kind, slots: Vec<OwnedSemaphorePermit>) -> Arc<Call> {
+    fn new(tenant: &Arc<Tenant>, kind: Kind, purse: Purse, slots: Vec<OwnedSemaphorePermit>) -> Arc<Call> {
         Arc::new(Call {
             tenant: tenant.clone(),
             kind,
+            purse,
             started: Instant::now(),
             _slots: slots,
             fresh: AtomicU32::new(0),
@@ -456,12 +469,21 @@ impl Drop for Call {
         let now = unix_now();
         let tenant = self.tenant.clone();
         let ms = charged.as_millis() as u64;
-        tenant.account.ledger(&tenant.root, now, |ledger| {
-            ledger.day_ms += ms;
-            ledger.month_ms += ms;
+        let spent = tenant.account.ledger(&tenant.root, now, |ledger| {
+            match self.purse {
+                Purse::Own => {
+                    ledger.day_ms += ms;
+                    ledger.month_ms += ms;
+                }
+                Purse::Page => ledger.page_ms += ms,
+            }
+            (ledger.day_ms, ledger.month_ms)
         });
         if let Some(stats) = &tenant.stats {
-            stats.built(ms);
+            stats.built(ms, self.purse);
+            for limit in nearly_spent(spent, &tenant.limits) {
+                stats.troubled(limit, &tenant.id, now);
+            }
         }
     }
 }
@@ -534,8 +556,9 @@ pub fn refuse(limited: Limited) -> String {
 /// one `slot_wait`; refuses at once a call the account's day, month or
 /// repeat count rules out.
 pub async fn admit(tenant: &Arc<Tenant>, ask: &Ask<'_>) -> Result<Arc<Call>, Limited> {
+    let purse = Purse::of(ask.tool);
     if tenant.mode != Mode::Hosted {
-        return Ok(Call::new(tenant, ask.kind, Vec::new()));
+        return Ok(Call::new(tenant, ask.kind, purse, Vec::new()));
     }
     let limits = &tenant.limits;
     let account = &tenant.account;
@@ -543,7 +566,7 @@ pub async fn admit(tenant: &Arc<Tenant>, ask: &Ask<'_>) -> Result<Arc<Call>, Lim
     let print = account.repeat(ask, limits, Instant::now())?;
     let now = unix_now();
     if ask.kind == Kind::Build {
-        account.within_budget(&tenant.root, limits, now)?;
+        account.within_budget(&tenant.root, limits, purse, now)?;
     }
     if ask.exports {
         account.exports_left(&tenant.root, limits, now)?;
@@ -561,7 +584,7 @@ pub async fn admit(tenant: &Arc<Tenant>, ask: &Ask<'_>) -> Result<Arc<Call>, Lim
         }
     }
     account.remember(print, Instant::now(), limits);
-    Ok(Call::new(tenant, ask.kind, slots))
+    Ok(Call::new(tenant, ask.kind, purse, slots))
 }
 
 /// A whole call in a rate's cells: a light call is one of them.
@@ -628,6 +651,8 @@ pub struct Account {
     build_rate: Option<Limiter>,
     /// Admitted calls in the repeat window: when, and what they asked.
     recent: Mutex<VecDeque<(Instant, [u8; 32])>>,
+    /// Every call asked for lately, admitted or not, to notice one made in circles. In memory only.
+    pub loops: Loops,
     /// Read from `.usage.json` at the account's root on first use.
     usage: Mutex<Option<Ledger>>,
     /// The UTC day of its last message to the developer, and how many that day.
@@ -662,6 +687,7 @@ impl Account {
             call_rate: limiter(limits.calls_per_minute, limits.call_burst, CALL_CELLS),
             build_rate: limiter(limits.builds_per_minute, limits.build_burst, 1),
             recent: Mutex::new(VecDeque::new()),
+            loops: Loops::default(),
             usage: Mutex::new(None),
             feedback_day: AtomicU64::new(0),
             feedback_sent: AtomicU64::new(0),
@@ -700,12 +726,7 @@ impl Account {
 
     /// The call's fingerprint, unless the account made it too often already.
     fn repeat(&self, ask: &Ask<'_>, limits: &Limits, now: Instant) -> Result<[u8; 32], Limited> {
-        use sha2::Digest;
-        let mut hash = sha2::Sha256::new();
-        hash.update(ask.tool.as_bytes());
-        hash.update([0]);
-        hash.update(ask.arguments);
-        let print: [u8; 32] = hash.finalize().into();
+        let print = fingerprint(ask.tool, ask.arguments);
         let Some(most) = limits.repeats.filter(|_| ask.loops && !NOT_A_LOOP.contains(&ask.tool)) else {
             return Ok(print);
         };
@@ -727,67 +748,6 @@ impl Account {
         }
     }
 
-    fn within_budget(&self, root: &Path, limits: &Limits, now: u64) -> Result<(), Limited> {
-        let (day_ms, month_ms) = self.ledger(root, now, |ledger| (ledger.day_ms, ledger.month_ms));
-        if let Some(max) = limits.build_seconds_per_day {
-            if day_ms >= max * 1000 {
-                return Err(Limited::day_spent(max, next_day(now) - now));
-            }
-        }
-        if let Some(max) = limits.build_seconds_per_month {
-            if month_ms >= max * 1000 {
-                let reset = next_month(now);
-                return Err(Limited::month_spent(max, &date_of(reset), reset - now));
-            }
-        }
-        Ok(())
-    }
-
-    fn exports_left(&self, root: &Path, limits: &Limits, now: u64) -> Result<(), Limited> {
-        let Some(max) = limits.exports_per_day else {
-            return Ok(());
-        };
-        let made = self.ledger(root, now, |ledger| ledger.exports);
-        if made >= max {
-            return Err(Limited::exports_spent(max, next_day(now) - now));
-        }
-        Ok(())
-    }
-
-    /// Change the account's ledger, rolled over to `now`'s day and month,
-    /// and keep it on disk when `change` changed it.
-    fn ledger<T>(&self, root: &Path, now: u64, change: impl FnOnce(&mut Ledger) -> T) -> T {
-        let mut usage = self.usage.lock().unwrap_or_else(|e| e.into_inner());
-        let ledger = usage.get_or_insert_with(|| Ledger::read(root));
-        ledger.roll(now);
-        let before = ledger.clone();
-        let out = change(ledger);
-        if *ledger != before {
-            if let Err(e) = ledger.write(root) {
-                eprintln!("parcad: keeping the account's usage at {}: {e}", root.display());
-            }
-        }
-        out
-    }
-
-    /// What the account has spent today and this month, as `list_projects`
-    /// reports it.
-    pub fn spent(&self, root: &Path) -> Spent {
-        let now = unix_now();
-        self.ledger(root, now, |ledger| Spent {
-            build_seconds_today: ledger.day_ms / 1000,
-            build_seconds_this_month: ledger.month_ms / 1000,
-            exports_today: ledger.exports,
-        })
-    }
-}
-
-/// An account's spending so far.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Spent {
-    pub build_seconds_today: u64,
-    pub build_seconds_this_month: u64,
-    pub exports_today: u32,
 }
 
 /// A kept export: counted against the account's day, and refused when the
@@ -816,49 +776,6 @@ pub fn script_fits(script: &str) -> Result<(), String> {
             Err(refuse(Limited::script_too_large(script.len(), max)))
         }
         _ => Ok(()),
-    }
-}
-
-/// What an account spent, by UTC day and month: what a restart must not
-/// forget. Kept as `.usage.json` at the account's root, which the parts
-/// picker walks past and storage does not count.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct Ledger {
-    day: String,
-    day_ms: u64,
-    month: String,
-    month_ms: u64,
-    exports: u32,
-}
-
-pub const LEDGER: &str = ".usage.json";
-
-impl Ledger {
-    fn read(root: &Path) -> Ledger {
-        std::fs::read_to_string(root.join(LEDGER))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
-    }
-
-    fn write(&self, root: &Path) -> std::io::Result<()> {
-        let partial = root.join(".usage.json.partial");
-        std::fs::write(&partial, serde_json::to_vec(self).map_err(std::io::Error::other)?)?;
-        std::fs::rename(&partial, root.join(LEDGER))
-    }
-
-    fn roll(&mut self, now: u64) {
-        let day = date_of(now);
-        let month = day[..7].to_string();
-        if self.day != day {
-            self.day = day;
-            self.day_ms = 0;
-            self.exports = 0;
-        }
-        if self.month != month {
-            self.month = month;
-            self.month_ms = 0;
-        }
     }
 }
 
@@ -1039,6 +956,22 @@ impl Limited {
             ),
             until,
             "build_seconds_per_month",
+            max,
+        )
+    }
+
+    /// Read by the person, on the card itself.
+    fn page_spent(max: u64, until: u64) -> Limited {
+        let until = Duration::from_secs(until);
+        Limited::rate(
+            format!(
+                "Not drawn: the part viewers in this account's chats have used all {max} s they may spend each \
+                 day on this server. The part is saved, and the chat can still build and change it. Viewers \
+                 draw again at 00:00 UTC, in {}.",
+                shown(until)
+            ),
+            until,
+            "page_seconds_per_day",
             max,
         )
     }
@@ -1234,7 +1167,7 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 /// rather than through a transport.
 #[cfg(test)]
 pub(crate) fn build_call(tenant: &Arc<Tenant>) -> Arc<Call> {
-    Call::new(tenant, Kind::Build, Vec::new())
+    Call::new(tenant, Kind::Build, Purse::Own, Vec::new())
 }
 
 #[cfg(test)]
@@ -1242,11 +1175,11 @@ mod tests {
     use super::*;
     use crate::tenant::tests::{fresh_root, hosted_with};
 
-    fn runtime() -> tokio::runtime::Runtime {
+    pub(super) fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread().enable_time().build().expect("a runtime")
     }
 
-    fn ask(tool: &'static str, kind: Kind) -> Ask<'static> {
+    pub(super) fn ask(tool: &'static str, kind: Kind) -> Ask<'static> {
         Ask { tool, arguments: b"{}", kind, exports: tool == "export_part", loops: true }
     }
 
@@ -1515,9 +1448,9 @@ mod tests {
             drop(admit(&restarted, &ask("read_project", Kind::Light)).await.expect("light calls still run"));
         });
 
-        let mut ledger = Ledger { day: "2026-11-08".into(), day_ms: 99_000, month: "2026-11".into(), month_ms: 99_000, exports: 9 };
+        let mut ledger = Ledger { day: "2026-11-08".into(), day_ms: 99_000, month: "2026-11".into(), month_ms: 99_000, exports: 9, page_ms: 99_000 };
         ledger.roll(1_794_355_200);
-        assert_eq!((ledger.day.as_str(), ledger.day_ms, ledger.exports, ledger.month_ms), ("2026-11-11", 0, 0, 99_000));
+        assert_eq!((ledger.day.as_str(), ledger.day_ms, ledger.exports, ledger.page_ms, ledger.month_ms), ("2026-11-11", 0, 0, 0, 99_000));
         let _ = std::fs::remove_dir_all(&tenants);
     }
 

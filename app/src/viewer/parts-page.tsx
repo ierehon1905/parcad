@@ -9,7 +9,7 @@
 
 import { computed, effect, signal, useSignal } from "@preact/signals";
 import { render } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
 import { EXAMPLES, expiresSoon, listingOf, openedFolder, outOf } from "../listing";
@@ -24,7 +24,7 @@ import { words } from "../words";
 import { type Asking, type Card, CardDrawing } from "./card-drawing";
 import { availableDisplayModes, displayMode } from "./controls";
 import { FIRST_REQUESTS } from "./first-requests";
-import { found, frontPage, hasParts } from "./parts-list";
+import { found, frontPage, hasParts, recentIn } from "./parts-list";
 import { count } from "./tally";
 
 /** What the page needs of the chat around it. */
@@ -116,7 +116,7 @@ function PartsPage() {
             {frontPage(listing.value).map((section, i) => (
               <section key={section.title ?? i} class="flex flex-col gap-2">
                 {section.title && <Heading>{words.value[section.title]}</Heading>}
-                <Tiles entries={section.entries} mixed={section.title !== "allParts"} onFolder={go} />
+                <Tiles entries={section.entries} mixed={section.title !== "allParts"} recent={section.title === "recent"} onFolder={go} />
               </section>
             ))}
           </>
@@ -143,12 +143,25 @@ function Resize() {
   return <IconButton icon={expanded ? "collapse" : "expand"} label={expanded ? words.value.backToChat : words.value.expand} onClick={() => chat.resize(target)} />;
 }
 
-/** Folders and parts in one grid. `mixed` parts come from several folders and say which. */
-function Tiles({ entries, mixed = false, empty, onFolder }: { entries: ProjectEntry[]; mixed?: boolean; empty?: string; onFolder: (path: string) => void }) {
+interface TilesProps {
+  entries: ProjectEntry[];
+  /** The parts come from several folders and say which. */
+  mixed?: boolean;
+  /** Only as many as fill whole rows. */
+  recent?: boolean;
+  empty?: string;
+  onFolder: (path: string) => void;
+}
+
+/** Folders and parts in one grid. */
+function Tiles({ entries, mixed = false, recent = false, empty, onFolder }: TilesProps) {
+  const grid = useRef<HTMLDivElement>(null);
+  const columns = useColumns(grid);
   if (!entries.length) return <p class="m-0 text-body text-ink-dim">{empty}</p>;
+  const shown = recent ? entries.slice(0, recentIn(columns)) : entries;
   return (
-    <div class="-mx-1.5 grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-1 gap-y-4 sm:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]">
-      {entries.map((entry) =>
+    <div ref={grid} class="-mx-1.5 grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-1 gap-y-4 sm:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]">
+      {shown.map((entry) =>
         entry.kind === "folder" ? (
           <FolderTile key={entry.path} folder={entry} onOpen={() => onFolder(entry.path)} />
         ) : (
@@ -157,6 +170,24 @@ function Tiles({ entries, mixed = false, empty, onFolder }: { entries: ProjectEn
       )}
     </div>
   );
+}
+
+/** How many columns the browser gave this grid, before it is first painted and as its width changes. */
+function useColumns(grid: { current: HTMLElement | null }) {
+  const columns = useSignal(1);
+  useLayoutEffect(() => {
+    const element = grid.current;
+    if (!element) return;
+    const read = () => {
+      // With a part open the list is not drawn, and a grid not drawn has no columns to count.
+      if (element.offsetWidth) columns.value = getComputedStyle(element).gridTemplateColumns.split(" ").length;
+    };
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, []);
+  return columns.value;
 }
 
 const TILE = "flex min-w-0 cursor-pointer flex-col gap-1 rounded-md p-1.5 text-left hover:bg-panel-2";

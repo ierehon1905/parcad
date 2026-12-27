@@ -46,11 +46,16 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut stuck_offers = 0u64;
     let mut written_after_refusal = 0u64;
     let mut viewer = causes.clone();
+    let mut ended = causes.clone();
+    let mut loops = causes.clone();
+    let mut trouble = std::collections::BTreeMap::<String, u64>::new();
+    let mut page_ms = 0u64;
     let mut people = std::collections::BTreeMap::<String, (u64, u64)>::new();
     let mut mistakes = std::collections::BTreeMap::<String, (u64, u64)>::new();
     for day in shown {
         stuck_offers += day.stuck_offers;
         written_after_refusal += day.written_after_refusal;
+        page_ms += day.page_build_ms;
         for (tool, count) in &day.people_by_tool {
             let (most, days) = people.entry(tool.clone()).or_default();
             *most = (*most).max(*count);
@@ -72,12 +77,12 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
             sum(&day.limited),
             day.starts
         );
-        for (into, from) in [(&mut tools, &day.calls), (&mut routes, &day.calls_by_route), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited)] {
+        for (into, from) in [(&mut tools, &day.calls), (&mut routes, &day.calls_by_route), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited), (&mut trouble, &day.people_by_trouble)] {
             for (name, count) in from {
                 *into.entry(name.clone()).or_default() += count;
             }
         }
-        for (into, from) in [(&mut causes, &day.failed_by_tool), (&mut limited, &day.limited_by_tool), (&mut times, &day.seconds_by_tool), (&mut viewer, &day.viewer)] {
+        for (into, from) in [(&mut causes, &day.failed_by_tool), (&mut limited, &day.limited_by_tool), (&mut times, &day.seconds_by_tool), (&mut viewer, &day.viewer), (&mut ended, &day.ended_by_client), (&mut loops, &day.loops)] {
             for (tool, by_name) in from {
                 for (name, count) in by_name {
                     *into.entry(tool.clone()).or_default().entry(name.clone()).or_default() += count;
@@ -123,6 +128,12 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     println!("timeout:  {}", ranked(timed_out));
     println!("limited:  {}", ranked(limits));
     by_tool(limited);
+    println!("trouble:  {}   (people who met each, counted again each day)", ranked(trouble));
+    println!("circles:  the same call over and over, by tool and client");
+    by_tool(loops);
+    println!("clients:  how their calls ended");
+    by_tool(ended);
+    println!("page:     {:.0} build s of the above, spent by the viewer in a chat", page_ms as f64 / 1000.0);
     println!("\nviewer, by what people did, then by chat:");
     by_tool(viewer);
     if !times.is_empty() {
