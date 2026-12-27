@@ -35,7 +35,7 @@ pub mod arriving;
 mod builds;
 pub use builds::patience_of_a_window;
 mod card;
-pub use card::{card, card_of_kept};
+pub use card::{card, card_of_kept, link_picture};
 use card::{colours_of_faces, faces_of_triangles};
 mod editor;
 pub use editor::{editor, open_in_editor, Editor};
@@ -840,7 +840,7 @@ impl Export {
 }
 
 /// The media type a file's extension names, which a client saves it by.
-fn media_type(filename: &str) -> &'static str {
+pub(crate) fn media_type(filename: &str) -> &'static str {
     match filename.rsplit_once('.').map(|(_, extension)| extension) {
         Some("3mf") => "model/3mf",
         Some("stl") => "model/stl",
@@ -2088,6 +2088,9 @@ pub struct Capability {
     /// when the operator has named one (`--window URL`): a model is told it.
     #[serde(skip)]
     pub window: Option<&'static str>,
+    /// Whether an account can share a part by link (`--shared-at URL`).
+    #[serde(skip)]
+    pub sharing: bool,
 }
 
 /// What hosting added, named once for every transport: accounts rooted in
@@ -2107,6 +2110,7 @@ pub fn capability(hosted: bool) -> Capability {
         build: option_env!("PARCAD_BUILD_SHA").filter(|sha| !sha.trim().is_empty()),
         courier: false,
         window: None,
+        sharing: false,
     }
 }
 
@@ -2120,6 +2124,12 @@ impl Capability {
     /// The same hosted server with a page its accounts' users open their parts in, or without.
     pub fn with_window(mut self, window: Option<&'static str>) -> Capability {
         self.window = window.filter(|_| self.hosted);
+        self
+    }
+
+    /// The same hosted server whose accounts can share a part by link, or cannot.
+    pub fn with_sharing(mut self, sharing: bool) -> Capability {
+        self.sharing = self.hosted && sharing;
         self
     }
 
@@ -2460,7 +2470,7 @@ pub fn project_sha256(script: &str, modules: &std::collections::BTreeMap<String,
     sha256_12(&bytes)
 }
 
-fn sha256_12(bytes: &[u8]) -> String {
+pub(crate) fn sha256_12(bytes: &[u8]) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(bytes);
     digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect()

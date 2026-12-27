@@ -55,6 +55,8 @@ pub mod script;
 pub mod service;
 pub mod service_accounts;
 pub mod session;
+pub mod shared;
+mod shared_page;
 pub mod signing;
 pub mod stats;
 mod stopped;

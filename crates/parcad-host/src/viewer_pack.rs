@@ -108,22 +108,33 @@ pub(crate) fn viewer_mesh(
     if let (Some(project), Some(version), true) = (project, &version, as_it_opens) {
         crate::parts_page::picture_opened(project, version, &evaluated);
     }
-    let whole = (evaluated.indices.len() / 3 <= format.most_triangles()).then(|| viewed(&doc, &evaluated, format)).transpose()?;
-    let mut viewed = match whole {
-        // Only today's page is sent a light one while the whole can be had: an older one would keep it for good.
-        Some(whole) if format != MeshFormat::Drawn || for_whom.carries(json_byte_len(&whole)) => whole,
-        Some(whole) => {
-            let finer = for_whom == PackedFor::TheReply && PackedFor::ThePage.carries(json_byte_len(&whole));
-            at_a_glance(&doc, evaluated, budget.kernel, format, finer).unwrap_or(whole)
-        }
-        None => at_a_glance(&doc, evaluated, budget.kernel, format, false).map_err(|e| located(&built, &doc, e))?,
-    };
+    let mut viewed = packed(&doc, evaluated, budget.kernel, format, for_whom).map_err(|e| located(&built, &doc, e))?;
     viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
     // What a viewer waits past to be told the part was saved again (`part_watch`); the screen's script has none.
     if let Some(version) = version {
         viewed["version"] = serde_json::json!(version);
     }
     Ok(viewed)
+}
+
+/// A built part packed as `for_whom` can be sent it: whole, or at a glance where the whole is too heavy.
+pub(crate) fn packed(
+    doc: &Doc,
+    evaluated: service::Evaluated,
+    budget: std::time::Duration,
+    format: MeshFormat,
+    for_whom: PackedFor,
+) -> Result<serde_json::Value, String> {
+    let whole = (evaluated.indices.len() / 3 <= format.most_triangles()).then(|| viewed(doc, &evaluated, format)).transpose()?;
+    match whole {
+        // Only today's page is sent a light one while the whole can be had: an older one would keep it for good.
+        Some(whole) if format != MeshFormat::Drawn || for_whom.carries(json_byte_len(&whole)) => Ok(whole),
+        Some(whole) => {
+            let finer = for_whom == PackedFor::TheReply && PackedFor::ThePage.carries(json_byte_len(&whole));
+            Ok(at_a_glance(doc, evaluated, budget, format, finer).unwrap_or(whole))
+        }
+        None => at_a_glance(doc, evaluated, budget, format, false),
+    }
 }
 
 /// `evaluated` packed on a mesh made for a glance, and whether the page can have it `finer`.

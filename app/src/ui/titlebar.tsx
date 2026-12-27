@@ -30,6 +30,7 @@ import { AgentLink } from "./agent-link";
 import { Glass } from "./components/Glass";
 import { Toggle } from "./components/Toggle";
 import { Icon, type IconName } from "./icons";
+import { Share } from "./share";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
 import { VariantSwitch } from "./variant-switch";
@@ -51,6 +52,7 @@ export function Titlebar() {
       <VariantSwitch />
       <Save />
       <Export />
+      <Share />
       {/* A narrow window keeps the part, its file and the account: the code is a
           tab under the part there, and an agent is connected from a desk. */}
       <div class="contents max-md:hidden">

@@ -162,7 +162,8 @@ and `parcad serve --help` lists them with their defaults:
 | request body / script | 1 MB / 256 KB (the largest part shipped is 9 KB) | `body-kb`, `script-kb` |
 | exports | 50 MB each, 60 a UTC day; swept when their link expires | `export-mb`, `exports-per-day` |
 | storage | 50 MB and 5,000 files of parts, history and trash | `storage-mb`, `storage-files` |
-| an unused part | deleted after 30 days | `part-days` |
+| an unused part | deleted after 30 days, unless it is shared | `part-days` |
+| parts shared by link | 30 at once, each within `export-mb` | `shared-parts` |
 | the same call | the same tool, or the same `/api` route that builds, with the same arguments more than 10 times in 30 s is refused; not `view_part`, which every viewer in a chat calls with the same arguments as it loads, and not a light `/api` route, which every window of an account asks on a timer | `repeats`, `repeats-within-s` |
 
 A build is a call that runs a script, the kernel or a render:
@@ -277,6 +278,45 @@ do locally, but an account's folder is a cache with a quota, not a vault
 The sweep runs on start and then every hour, over every account folder under
 `--tenants-dir`, and logs what it removed. An account's folder is deleted on
 request by hand.
+
+## Shared parts
+
+`--shared-at https://parcad.dev/p` (`PARCAD_SHARED_AT` in the container) lets
+an account make a public link to a
+part (`crates/parcad-host/src/shared.rs`); without the flag there is no
+button, no `share_part` tool and no page. The address is where people reach
+this server's `/p/`: the edge forwards `parcad.dev/p/*` to it, and a server
+with no edge gives its own name. What was decided and why is in
+docs/notes/share-a-part/README.md.
+
+- **A link shows a copy**, made when the owner presses share: the mesh, the
+  measured size, 3MF, STL and STEP, a picture for a messenger and the script
+  for whoever takes a copy. It is built once, under the account's own limits.
+  Opening a page reads files and runs nothing, so a stranger costs no build.
+- **The copy lives with the account**, in `<tenant>/.shared/`, and
+  `<tenants>/.shares/<id>` says which account a link belongs to. Deleting an
+  account's folder closes its links on the next request, and the hourly sweep
+  removes what pointed at it. an account in `--revoked` loses its links too.
+- **A shared part does not expire.** Its owner would otherwise find a link
+  they sent out dead, or alive with no part left to stop it from.
+- **30 shared parts per account** (`shared-parts`), each within `export-mb`.
+  They are counted apart from the account's 50 MB.
+- **No page says whose part it is**: no account, address, folder, other part or
+  earlier version. The pages set no cookie and load nothing from another site;
+  `shared_page::POLICY` is the policy the browser holds them to.
+- **"Report this part"** is on the page where an edge stands in front
+  (`--edge-key-file`), because the edge is what carries a report to the
+  developer ("A message to the developer").
+
+Taking a page down, on the machine that has the folder. A running server acts
+on it at once, the page says it was taken down, and the owner reads the reason
+where the part was shared from:
+
+```bash
+parcad shared list /data/tenants
+parcad shared take-down /data/tenants LINK --why "It copies a protected design."
+parcad shared put-back /data/tenants LINK
+```
 
 ## Daily totals
 

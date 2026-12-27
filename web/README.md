@@ -142,7 +142,13 @@ tab from an agent while the tab is closed, or run two shared windows on one
 session: the session lives in the tab, and a reload starts it again (a client
 re-initialises on the 404 it then gets). Scripts the visitor types run in the
 page as they do in the desktop editor; scripts an agent sends run in the host's
-QuickJS sandbox, never in the page.
+QuickJS sandbox, never in the page. Signed in, every script runs in a frame of its
+own that reaches neither the page nor the network, since a part copied from
+somebody's public link is a stranger's script (`app/src/part-apart.ts`).
+
+`?copy=<link>` is where "Make my own version" on a shared part's page leads: the
+app signs the visitor in if they are not, copies the part into their account and
+opens the copy.
 
 Parts the kernel-only page kept in IndexedDB (`parcad-playground`) move into
 the new folder on the first visit, with titles, thumbnails, and the seed parts

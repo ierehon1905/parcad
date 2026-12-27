@@ -323,10 +323,15 @@ fn smaller(png: &[u8]) -> Result<Vec<u8>, String> {
         }
     }
 
+    jpeg(&small, [to_width, to_height], PICTURE_QUALITY)
+}
+
+/// `rgb`, eight bits a colour, as a JPEG.
+pub(crate) fn jpeg(rgb: &[u8], [width, height]: [usize; 2], quality: u8) -> Result<Vec<u8>, String> {
     let mut jpeg = Vec::new();
     let side = |pixels: usize| u16::try_from(pixels).map_err(|_| "the picture is too large".to_string());
-    jpeg_encoder::Encoder::new(&mut jpeg, PICTURE_QUALITY)
-        .encode(&small, side(to_width)?, side(to_height)?, jpeg_encoder::ColorType::Rgb)
+    jpeg_encoder::Encoder::new(&mut jpeg, quality)
+        .encode(rgb, side(width)?, side(height)?, jpeg_encoder::ColorType::Rgb)
         .map_err(|e| e.to_string())?;
     Ok(jpeg)
 }

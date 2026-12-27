@@ -1,9 +1,11 @@
 @import "tailwindcss";
+@import "./tokens.css";
 
 /**
- * The design tokens, and the handful of rules that cannot be utilities.
+ * The handful of rules that cannot be utilities, over the design tokens in
+ * `tokens.css`.
  *
- * Everything a person sees is built from the `@theme` block below. Tailwind
+ * Everything a person sees is built from the `@theme` block there. Tailwind
  * generates a utility for each entry *and* emits it as a plain custom property,
  * which is what lets the parts of this app that are not markup — the CodeMirror
  * theme, three.js clear colours, a canvas fill — read the same value rather
@@ -12,117 +14,13 @@
  *
  * Utilities go in the markup. What is left here is deliberately only:
  *
- *  - `@theme`, the tokens;
  *  - `@layer base`, the two or three element defaults;
  *  - `@layer components`, for DOM this app does not generate. CodeMirror emits
  *    its own `.cm-*` elements, so there is nowhere to put a class on them.
  *
- * If a rule here is none of those three, it is in the wrong file — it belongs
+ * If a rule here is neither of those two, it is in the wrong file — it belongs
  * on the element as utilities, where the next person reads it without a lookup.
  */
-
-@theme {
-  /* Fusion-style chrome: a dark frame around a bright work area. Named for the
-     role rather than the shade, so a lighter theme is a change of value here
-     and nothing else anywhere. */
-  --color-bg: #000;
-  --color-panel: #0a0b0d;
-  --color-panel-2: #121418;
-  /* Opaque, unlike the landing's white at 10 %: two borders meeting at a corner would stack. */
-  --color-line: #222428;
-  --color-ink: #eef1f5;
-  --color-ink-dim: #9aa2af;
-  /* The dim ink on frosted glass: the light sky shows through it, and #9aa2af fell to 2.3:1 there. */
-  --color-ink-on-glass: #d3d8df;
-  --color-accent: #6ea8fe;
-  --color-accent-deep: #23406e;
-  --color-accent-edge: #3a5f9e;
-  --color-bad: #ff6b6b;
-  --color-good: #7bd88f;
-  /* Gold marks a *source* selection — the treatment target preview, and the
-     editor's matching underline. It is never used for anything else, because
-     its whole job is that it means one thing. */
-  --color-gold: #f5b942;
-  /* What a person marks on the part for the assistant: pins and drawn areas in the chat viewer. */
-  --color-mark: #3b82f6;
-  --color-gold-edge: #8f6d2a;
-  /* A `.reference()` body — the thing a part holds, not the part: the chat
-     viewer's chip for one. The kernel paints the body itself the same colour,
-     REFERENCE_COLOR in parcad-core's graph.rs. */
-  --color-reference: #5b8fd6;
-  /* The chat viewer's stage, and the colour each body that is not a reference
-     wears there, in the order the part names them: saturated, at least 27
-     ΔE apart, light enough for dark edges to read on (research-look.md). */
-  --color-stage: #1c1d21;
-  --color-body-1: #e8dcc0;
-  --color-body-2: #6cc04a;
-  --color-body-3: #5ab4e6;
-  --color-body-4: #f29b38;
-  --color-body-5: #e8675a;
-  --color-body-6: #a88be0;
-  --color-body-7: #f2d04b;
-  --color-body-8: #9aa6b4;
-  /* Advisory, not a warning: a part that is a loose .js rather than a folder.
-     Duller than gold on purpose — gold means "the one you are pointing at". */
-  --color-note: #d8a657;
-  --color-note-edge: #4a3c1f;
-  /* The printer's bed the Print view stands the pieces on: a build plate's near-black, and the lines drawn on it. */
-  --color-print-bed: #33373e;
-  --color-print-bed-line: #6d7480;
-  /* The frosted panels that float over the viewport. Used with an opacity
-     modifier — `bg-glass/86` — so one colour covers every one of them. */
-  --color-glass: #0a0b0d;
-  /* The two backdrops: a well behind a thumbnail, and the error pane. */
-  --color-well: #050607;
-  --color-bad-bg: #1e1416;
-  --color-bad-ink: #ffb4b4;
-  /* A scrollbar's thumb, on whichever surface scrolls; its track is that surface. */
-  --color-scrollbar: #3a3d44;
-
-  /* Small and alike, as parcad.dev's are square: a radius that size reads as a
-     finished edge rather than a pill. */
-  --radius-xs: 2px;
-  --radius-sm: 3px;
-  --radius-md: 3px;
-  --radius-lg: 4px;
-  --radius-xl: 4px;
-  --radius-2xl: 6px;
-
-  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
-  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-
-  /* The app is dense on purpose: it is a tool window, not a document. 13px is
-     the body, 12 and 11.5 are the two steps down that the chrome uses. */
-  --text-body: 13px;
-  --text-small: 12px;
-  --text-tiny: 11.5px;
-  /* The one line a pane may say large: what an empty assistant is for. */
-  --text-headline: 28px;
-  /* A field typed into on a phone: under 16px, iOS zooms the page in on focus. */
-  --text-field: 16px;
-
-  /* An indeterminate progress bar: a third of the track sliding across it. */
-  --animate-slide-across: slide-across 1.2s ease-in-out infinite;
-  @keyframes slide-across {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(300%);
-    }
-  }
-
-  /* A band of focus travelling across a blurred picture: the mask slides over it. */
-  --animate-focus-sweep: focus-sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  @keyframes focus-sweep {
-    from {
-      mask-position: 100% 0;
-    }
-    to {
-      mask-position: 0% 0;
-    }
-  }
-}
 
 @layer base {
   html,

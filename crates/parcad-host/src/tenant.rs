@@ -158,6 +158,9 @@ pub struct Tenant {
     /// On a hosted server, where it is reached from outside and how a reply's
     /// `url` is signed; a local user has the files and needs no URL.
     pub links: Option<Arc<Links>>,
+    /// Where its parts can be shared by a public link, on a server that has
+    /// such pages (`shared.rs`).
+    pub shares: Option<Arc<crate::shared::Shares>>,
     /// What this account has in progress and has spent (`limits.rs`).
     pub account: crate::limits::Account,
     /// The server's builds in flight, shared by every account on it.
@@ -265,6 +268,7 @@ impl Tenant {
             mode,
             limits,
             links,
+            shares: None,
             account: crate::limits::Account::new(&limits),
             server: None,
             shipped: None,
@@ -437,6 +441,9 @@ pub struct Accounts {
     lists_to_visitors: bool,
     /// The page where an account's user opens their parts, `--window URL`.
     window: Option<&'static str>,
+    /// Where a shared part's page is reached, `--shared-at URL`; no part is shared without it.
+    shared_at: Option<String>,
+    shares: std::sync::OnceLock<Option<Arc<crate::shared::Shares>>>,
     /// Each account's tenant, made on its first request, so its
     /// `Arc<Tenant>`, its folder and its slots exist once.
     resolved: Mutex<HashMap<TenantId, Arc<Tenant>>>,
@@ -475,6 +482,8 @@ impl Accounts {
             revoked: Vec::new(),
             lists_to_visitors: false,
             window: None,
+            shared_at: None,
+            shares: std::sync::OnceLock::new(),
             resolved: Mutex::new(HashMap::new()),
         })
     }
@@ -505,6 +514,26 @@ impl Accounts {
 
     pub fn window(&self) -> Option<&'static str> {
         self.window
+    }
+
+    /// Let an account share a part by a public link, whose page is under `url`: `https://parcad.dev/p`.
+    pub fn sharing(mut self, url: &str) -> Accounts {
+        self.shared_at = Some(url.trim_end_matches('/').to_string());
+        self
+    }
+
+    /// The server's public pages, once everything they depend on is set.
+    pub fn shares(&self) -> Option<Arc<crate::shared::Shares>> {
+        let made = || {
+            Some(Arc::new(crate::shared::Shares {
+                at: self.shared_at.clone()?,
+                tenants: self.tenants.clone(),
+                revoked: self.revoked.clone(),
+                window: self.window,
+                reports: self.edge.is_some(),
+            }))
+        };
+        self.shares.get_or_init(made).clone()
     }
 
     /// Refuse these accounts, by token, pass or link.
@@ -614,7 +643,9 @@ impl Accounts {
         if let Some(tenant) = resolved.get(id) {
             return Ok(tenant.clone());
         }
-        let tenant = Arc::new(Tenant::hosted(id.clone(), &self.tenants, &self.links, &self.policy));
+        let mut tenant = Tenant::hosted(id.clone(), &self.tenants, &self.links, &self.policy);
+        tenant.shares = self.shares();
+        let tenant = Arc::new(tenant);
         let new = !tenant.root.exists();
         scope(tenant.clone(), crate::projects::seed).map_err(|e| {
             Refused::Unready(format!(

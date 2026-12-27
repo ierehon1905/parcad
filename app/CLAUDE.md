@@ -21,8 +21,8 @@ Read with the root [CLAUDE.md](../CLAUDE.md).
 
 ## How it looks
 
-- **Styling is Tailwind; `src/style.css` holds only tokens.** Every colour, font and type
-  step is a `@theme` entry, which the editor theme and the viewport read too. Use a token,
+- **Styling is Tailwind; `src/tokens.css` holds the tokens.** Every colour, font and type
+  step is a `@theme` entry there, which the editor theme and the viewport read too. Use a token,
   never a literal.
 - **A look worn by two elements is a component in `src/ui/components/`.** The caller passes
   `variant="danger"`, and position through `layout`; it never passes a colour or a shared

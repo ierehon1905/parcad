@@ -165,6 +165,7 @@ workspace, and the front page says so.
 | `PARCAD_EDGE_KEY` | unset | the sign-in edge's Ed25519 public key, base64 (edge/README.md); with `PARCAD_EDGE_ORIGIN`, a pass it signs opens its account. `--edge-key` |
 | `PARCAD_EDGE_ORIGIN` | unset | the name the edge forwards to, which its passes are addressed to: `origin.example.com`; `--edge-origin`. Set both or neither |
 | `PARCAD_WINDOW` | unset | The page where an account's user opens and edits their parts, signed in to this server: ParCAD web, `https://parcad.dev/app`. A model is told it, so it can say where the user sees what it built; `--window` |
+| `PARCAD_SHARED_AT` | unset | Where people reach this server's pages of shared parts, ending in `/p`, such as `https://parcad.dev/p`. Set, an account can share a part by a public link; unset, there is no such button, tool or page (docs/HOSTING.md, "Shared parts"); `--shared-at` |
 | `PARCAD_LIST_WITHOUT_SIGN_IN` | unset | `1` answers `initialize`, `tools/list` and the other listings of `/mcp` with no bearer, behind an edge; every tool call still signs in. Off, because a client that signs in only when `initialize` is refused never does (docs/HOSTING.md, "Listing before sign-in"); `--list-without-sign-in` |
 | `PARCAD_REVOKED` | unset | account ids refused by token, pass and link alike, separated by spaces or commas; `--revoked` |
 | `PARCAD_SERVICE_ACCOUNTS` | unset | account ids left out of every count (yours, a test's, a reviewer's), separated by spaces or commas; `review-*` is every one that begins so; `--service-accounts` |

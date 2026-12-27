@@ -65,6 +65,20 @@ const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const tagAt = (tag: string) => (source: string) =>
   new RegExp(`\\.tag\\(\\s*["'\`]${escaped(tag)}["'\`]\\s*\\)`).exec(source)?.index;
 
+/** ParCAD in each app's directory; `site/app/content.ts` links to the same two. */
+const DIRECTORY = {
+  Claude: "https://claude.ai/customize/plugins/id/e19acf47-0fdd-4672-9187-24df2ddd174d%40anthropic-plugin-directory?via=directory",
+  ChatGPT: "https://chatgpt.com/plugins/plugin_asdk_app_6afa3e76a9a481919a4854e2446d5801",
+} as const;
+
+function AddTo({ app }: { app: keyof typeof DIRECTORY }) {
+  return (
+    <a class="text-accent hover:underline" href={DIRECTORY[app]} target="_blank" rel="noreferrer">
+      {app}
+    </a>
+  );
+}
+
 export function PartTree() {
   const path = S.openPath.value;
   const snapshot = S.ownSnapshot.value;
@@ -83,6 +97,11 @@ export function PartTree() {
         {snapshot && (
           <p class="m-0 mt-1 text-small tabular-nums text-ink-dim">
             {snapshot.size.map((d) => fmt(d)).join(" × ")} mm
+          </p>
+        )}
+        {S.copyArrived.value && (
+          <p class="m-0 mt-1.5 text-small text-ink-dim">
+            This copy is in your account. To change it, add ParCAD to <AddTo app="Claude" /> or <AddTo app="ChatGPT" /> and ask there.
           </p>
         )}
         {S.cameAlong.value > 0 && (

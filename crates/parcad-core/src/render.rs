@@ -6,7 +6,7 @@
 //! are close to invisible under flat lighting.
 
 mod card;
-pub use card::card;
+pub use card::{card, sunlit};
 
 use crate::measure::Aabb;
 use crate::occlusion::{blur_ssao, compute_ssao};

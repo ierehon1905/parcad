@@ -30,7 +30,11 @@
 //! Both are enforced by the runtime rather than checked for in the source,
 //! because a scanner for hostile source is a guess and a limit is a fact.
 
+mod reads;
+
 use crate::generative;
+pub use reads::LeansOn;
+use reads::{read_part, FileRead, FontRead, PartRead, Reads};
 use rquickjs::{Context, Ctx, Function, Object, Runtime};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -226,6 +230,8 @@ pub struct Script {
     pub variants: Option<parcad_evaluation::variants::Declared>,
     /// Interpreter steps the script took, measured to the nearest poll.
     pub work_steps: u64,
+    /// The saved parts it imported and the font files it read: what of it is not in its own files.
+    pub leans_on: LeansOn,
     /// Whether this came from [`CACHE`] rather than from running the script.
     pub reused: bool,
 }
@@ -316,19 +322,6 @@ struct Meter {
     /// Files of the script's own project as the caller holds them, read in
     /// place of the folder's: an edit not saved yet, or the window's tabs.
     overrides: BTreeMap<String, String>,
-}
-
-/// A part's name and what [`crate::projects::read`] gave for it.
-type PartRead = (String, Result<String, String>);
-
-/// A font's part and file, and what [`crate::fonts::digest`] gave for it.
-type FontRead = ((String, String), Result<String, String>);
-
-/// A project and one of its files, and what [`crate::projects::read_file`] gave for it.
-type FileRead = ((String, String), Result<String, String>);
-
-fn read_part(name: &str) -> Result<String, String> {
-    crate::projects::read(name).map_err(|e| format!("importPart({name:?}): {e}"))
 }
 
 impl Meter {
@@ -588,6 +581,7 @@ fn run(source: &str, variant: Option<&str>, meter: &Arc<Meter>) -> Result<(Scrip
                 holes: outcome.holes,
                 variants: outcome.variants,
                 work_steps: meter.steps(),
+                leans_on: LeansOn::of(&meter),
                 reused: false,
             },
             json_len,
@@ -612,21 +606,6 @@ struct Cache {
     entries: HashMap<String, (Result<Script, String>, usize, Reads)>,
     order: VecDeque<String>,
     weight: usize,
-}
-
-/// What a run read besides its source, each with what reading it gave.
-struct Reads {
-    parts: Vec<PartRead>,
-    fonts: Vec<FontRead>,
-    files: Vec<FileRead>,
-}
-
-impl Reads {
-    fn still_read_the_same(&self) -> bool {
-        self.parts.iter().all(|(name, read)| read_part(name) == *read)
-            && self.fonts.iter().all(|((part, file), read)| crate::fonts::digest(part, file) == *read)
-            && self.files.iter().all(|((part, file), read)| crate::projects::read_file(part, file) == *read)
-    }
 }
 
 /// Every file's rewrite (`modules.ts`'s `readFile`), by a digest of the file's

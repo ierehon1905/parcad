@@ -130,7 +130,7 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
             // The same application again, for a model rather than a person. It
             // reaches `service` through the same functions, and the scripts it
             // sends run in `script`'s sandbox rather than the webview.
-            .nest_service("/mcp", mcp::service(assets.clone(), &[], false, None))
+            .nest_service("/mcp", mcp::service(assets.clone(), &[], mcp::Around::default()))
             // Everything else is the frontend. Registered last and as a fallback so
             // no asset name can ever shadow an API route.
             .fallback(asset)
@@ -139,12 +139,14 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
     // Every `/api` route too, not `/mcp` alone: an agent service builds and
     // exports a part over them. No frontend, which could carry no bearer.
     let page = front_page(accounts.links().host(), accounts.edge().is_some(), accounts.policy().limits.part_lifetime);
+    let shared_pages = accounts.shares().map_or_else(Router::new, |shares| shared::pages(shares, assets.clone()));
     let front = move || std::future::ready(Html(page.clone()));
+    let around = mcp::Around { courier: accounts.edge().is_some(), window: accounts.window(), sharing: accounts.shares().is_some() };
     // Each `/api` request is admitted as a tool call is; `/mcp` admits per
     // tool, inside `Parcad::call_tool`, where a limit is a tool result.
     let guarded = api()
         .route_layer(axum::middleware::from_fn(admitted))
-        .nest_service("/mcp", mcp::service(assets.clone(), &accounts.hosts(), accounts.edge().is_some(), accounts.window()))
+        .nest_service("/mcp", mcp::service(assets.clone(), &accounts.hosts(), around))
         .layer(axum::middleware::from_fn_with_state(Arc::new(accounts), authenticate));
     // Unguarded, so a client looking for OAuth metadata hears that there is
     // none rather than a challenge it takes to mean "sign in".
@@ -160,6 +162,7 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
         .route("/fonts/geist.woff2", get(icon))
         .route("/fonts/geist-mono.woff2", get(icon))
         .with_state(assets)
+        .merge(shared_pages)
         .merge(guarded)
         .fallback(no_route)
 }
@@ -285,6 +288,7 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/export/3mf", post(export_3mf))
         .route("/api/export/step", post(export_step))
         .merge(photo::routes())
+        .merge(shared::routes())
         // What export_part and a reply's `markdown` wrote, back as a download:
         // the only way a file in a hosted account's folder reaches its client.
         .route("/api/exports/{*name}", get(export_file))
@@ -326,6 +330,8 @@ async fn admitted(request: Request, next: Next) -> Response {
     let builds = ["/api/evaluate", "/api/measure", "/api/beside-each-other", "/api/built/", "/api/inspect-edge-target", "/api/export/", "/api/photo"]
         .iter()
         .any(|prefix| route.starts_with(prefix));
+    // Sharing builds the part once more. Asking again is no loop: a switch goes on and off.
+    let shares = request.method() == axum::http::Method::POST && route.starts_with("/api/shared/");
     // The pattern, for the totals: the path can hold a part's name.
     let pattern = request.extensions().get::<MatchedPath>().map_or("/api", MatchedPath::as_str);
     let counted = format!("{} {pattern}", request.method());
@@ -346,7 +352,7 @@ async fn admitted(request: Request, next: Next) -> Response {
     let ask = crate::limits::Ask {
         tool: &tool,
         arguments: &bytes,
-        kind: if builds { crate::limits::Kind::Build } else { crate::limits::Kind::Light },
+        kind: if builds || shares { crate::limits::Kind::Build } else { crate::limits::Kind::Light },
         exports: route.starts_with("/api/export/"),
         loops: builds,
     };
@@ -572,6 +578,7 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
 
 mod evaluated;
 mod photo;
+mod shared;
 use evaluated::{arriving, build_project, evaluate, EvaluateRequest};
 
 /// Geometry work is blocking and slow — the OCCT path is a whole subprocess.
@@ -774,7 +781,7 @@ impl IntoResponse for Failed {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tenant::tests::{links, PUBLIC_HOST};
     use crate::tenant::TenantId;
@@ -797,7 +804,7 @@ mod tests {
         serving(Arc::new(NoAssets), accounts)
     }
 
-    fn serving(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> u16 {
+    pub(crate) fn serving(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> u16 {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a spare port");
         let port = listener.local_addr().expect("the port").port();
         listener.set_nonblocking(true).expect("non-blocking");
@@ -850,15 +857,15 @@ mod tests {
         url.strip_prefix(&format!("https://{PUBLIC_HOST}")).expect("the public host")
     }
 
-    struct Reply {
-        status: u16,
-        head: String,
-        bytes: Vec<u8>,
-        body: String,
+    pub(crate) struct Reply {
+        pub(crate) status: u16,
+        pub(crate) head: String,
+        pub(crate) bytes: Vec<u8>,
+        pub(crate) body: String,
     }
 
     impl Reply {
-        fn header(&self, name: &str) -> Option<&str> {
+        pub(crate) fn header(&self, name: &str) -> Option<&str> {
             self.head.lines().find_map(|line| {
                 let (key, value) = line.split_once(':')?;
                 key.eq_ignore_ascii_case(name).then(|| value.trim())
@@ -867,7 +874,7 @@ mod tests {
     }
 
     /// One HTTP/1.1 request over a socket of its own, read whole.
-    fn exchange(port: u16, verb: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+    pub(crate) fn exchange(port: u16, verb: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the host listens");
         let mut request = format!("{verb} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
         if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("host")) {
@@ -910,7 +917,7 @@ mod tests {
         }
     }
 
-    fn bearer(token: &str) -> String {
+    pub(crate) fn bearer(token: &str) -> String {
         format!("Bearer {token}")
     }
 

@@ -135,6 +135,9 @@ pub struct Part {
     /// reads, builds or saves it first (`storage.rs`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires: Option<String>,
+    /// The public link the part is shared by, while it is (`shared.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
 }
 
 /// What a thumbnail says it was drawn from. Both are `None` for a picture from
@@ -177,6 +180,10 @@ pub struct Manifest {
 /// name for.
 pub fn tree() -> Result<Vec<Entry>, String> {
     let mut entries = walk(&dir(), "", 0)?;
+    let links = crate::shared::open_links();
+    if !links.is_empty() {
+        mark_shared(&mut entries, &links);
+    }
     if let Some(shipped) = shipped() {
         let mut own = Vec::new();
         flatten(&entries, &mut own);
@@ -189,6 +196,21 @@ pub fn tree() -> Result<Vec<Entry>, String> {
         }
     }
     Ok(entries)
+}
+
+/// Give each shared part its link. It is kept for as long as it is shared, so nothing expires it.
+fn mark_shared(entries: &mut [Entry], links: &std::collections::HashMap<String, String>) {
+    for entry in entries {
+        match entry {
+            Entry::Folder { children, .. } => mark_shared(children, links),
+            Entry::Part(part) => {
+                if let Some(link) = links.get(&part.path) {
+                    part.shared = Some(link.clone());
+                    part.expires = None;
+                }
+            }
+        }
+    }
 }
 
 /// Put `part` at `path` in the tree, making the folders on the way, in the
@@ -313,7 +335,24 @@ fn describe(stem: &str, path: &str) -> Result<Part, String> {
         modified,
         shipped: located.shipped,
         expires: (!located.shipped).then(|| crate::storage::expires_on(located.root())).flatten(),
+        shared: None,
     })
+}
+
+/// One part of the listing, by its path.
+pub(crate) fn part(path: &str) -> Result<Part, String> {
+    describe(path.rsplit('/').next().unwrap_or(path), path)
+}
+
+/// `stem`, or with the first number after it that nothing is named by yet.
+pub(crate) fn free_name(stem: &str) -> Result<String, String> {
+    let mut name = stem.to_string();
+    let mut nth = 2;
+    while taken(&name)? {
+        name = format!("{stem}-{nth}");
+        nth += 1;
+    }
+    Ok(name)
 }
 
 /// A file stem as a person would write it. `pipe-tee` is a filename; "pipe tee"
@@ -1067,6 +1106,7 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
             tenant::shown(&target)
         )
     })?;
+    crate::shared::moved(from, to);
     Ok(tenant::shown(&target))
 }
 
@@ -1115,6 +1155,7 @@ pub fn remove(path: &str) -> Result<String, String> {
     // A hosted trash entry expires counting from now, not from the part's last use.
     crate::storage::touch(&target);
     crate::versions::to_trash(path, &target);
+    crate::shared::removed(path);
     Ok(tenant::shown(&target))
 }
 

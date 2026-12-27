@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-/// The window's body colours (`--color-body-N` in app/src/style.css, held to
+/// The window's body colours (`--color-body-N` in app/src/tokens.css, held to
 /// it by a test), so a body is the colour it is on screen.
 pub const PALETTE: [&str; 8] = ["#e8dcc0", "#6cc04a", "#5ab4e6", "#f29b38", "#e8675a", "#a88be0", "#f2d04b", "#9aa6b4"];
 
@@ -419,10 +419,10 @@ mod tests {
 
     #[test]
     fn the_palette_is_the_windows() {
-        let css = include_str!("../../../app/src/style.css");
+        let css = include_str!("../../../app/src/tokens.css");
         for (i, hex) in PALETTE.iter().enumerate() {
             let token = format!("--color-body-{}: {hex};", i + 1);
-            assert!(css.contains(&token), "style.css no longer says {token}");
+            assert!(css.contains(&token), "tokens.css no longer says {token}");
         }
     }
 

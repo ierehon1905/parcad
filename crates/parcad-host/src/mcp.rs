@@ -81,6 +81,9 @@ impl Parcad {
         } else if let Some(description) = self.tool_router.map.get_mut("evaluate_part").and_then(|route| route.attr.description.as_mut()) {
             *description = format!("{description}{STUCK_IN_A_DESCRIPTION}").into();
         }
+        if !capability.sharing {
+            self.tool_router.map.remove(share::NAME);
+        }
         capability.viewer = self.assets.as_ref().is_some_and(|a| a.contains("viewer.html"));
         self.capability = capability;
         self
@@ -117,6 +120,8 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
     schema
 }
 
+mod share;
+
 use crate::chat_viewer::{VIEWER_MIME, VIEWER_URI, VIEWER_URI_BEFORE};
 use crate::viewer_pack::*;
 
@@ -127,7 +132,7 @@ use crate::viewer_pack::*;
 /// reads whichever one it knows about. The alternative is the same string typed
 /// twice per tool, fifteen times over, with nothing to keep the pair honest.
 fn surface() -> ToolRouter<Parcad> {
-    let mut router = Parcad::tool_router();
+    let mut router = Parcad::tool_router() + Parcad::share_router();
     for (name, route) in router.map.iter_mut() {
         route.attr.title = route
             .attr
@@ -264,6 +269,7 @@ fn reply_schema(tool: &str) -> std::sync::Arc<rmcp::model::JsonObject> {
         "open_project" | "set_script" => of::<OnScreen>(),
         "list_snapshots" => of::<SnapshotList>(),
         "send_feedback" => of::<FeedbackReply>(),
+        "share_part" => of::<share::SharedPart>(),
         other => panic!("{other} has an output schema and no reply type in mcp::reply_schema; add it there"),
     }
 }
@@ -286,7 +292,7 @@ pub type Transport = rmcp::transport::streamable_http_server::StreamableHttpServ
 /// none, and each request builds its own handler (docs/DEV_GOTCHAS.md). Neither
 /// keeps a document: a script carries its whole part, and the screen is
 /// `session.rs`'s, so two calls cannot disagree about what is on it.
-pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, window: Option<&'static str>) -> Transport {
+pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], around: Around) -> Transport {
     let mut config = rmcp::transport::streamable_http_server::StreamableHttpServerConfig::default();
     // A tool call answers once; there is nothing to stream, and a plain JSON
     // reply is far easier to drive from a shell when something is wrong.
@@ -299,7 +305,8 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, windo
     sessions.session_config.sse_retry = None;
     sessions.session_config.keep_alive = Some(session_idle_limit(!hosts.is_empty()));
     config.allowed_hosts.extend(hosts.iter().cloned());
-    let capability = service::capability(!hosts.is_empty()).with_courier(courier).with_window(window);
+    let Around { courier, window, sharing } = around;
+    let capability = service::capability(!hosts.is_empty()).with_courier(courier).with_window(window).with_sharing(sharing);
 
     Transport::new(
         move || Ok(Parcad::new().with_assets(assets.clone()).with_capability(capability)),
@@ -356,10 +363,21 @@ pub(crate) fn only_listing(body: &[u8]) -> bool {
         })
 }
 
+/// What stands around a hosted server that a model can be told of; nothing around one person's own.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Around {
+    /// An edge in front, which carries a message to the developer.
+    pub courier: bool,
+    /// The page where an account's user opens and edits their parts.
+    pub window: Option<&'static str>,
+    /// Pages of parts shared by link.
+    pub sharing: bool,
+}
+
 /// The MCP endpoint, as a router to mount on the app's host.
 #[cfg(not(target_os = "emscripten"))]
-pub fn service(assets: Arc<dyn Assets>, hosts: &[String], courier: bool, window: Option<&'static str>) -> axum::Router {
-    let transport = transport(assets, hosts, courier, window);
+pub fn service(assets: Arc<dyn Assets>, hosts: &[String], around: Around) -> axum::Router {
+    let transport = transport(assets, hosts, around);
 
     // Wrapped so every request passes `record`, which is the only place that
     // knows an agent is there at all. The tool functions cannot report it: they
@@ -1185,6 +1203,10 @@ pub struct ProjectList {
     /// backed up: export what the user wants to keep.
     #[serde(skip_serializing_if = "Option::is_none")]
     expires: Option<std::collections::BTreeMap<String, String>>,
+    /// On a hosted server: the projects shared by link, each with its page.
+    /// One of these does not expire while it is shared.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    shared: std::collections::BTreeMap<String, String>,
     /// On a hosted server: what your projects, their history and the trash
     /// take, of what the server keeps for the account.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1903,6 +1925,7 @@ impl Parcad {
             projects,
             directory: tenant::shown(&projects::dir()),
             shipped: kept.as_ref().map(|kept| kept.shipped.clone()),
+            shared: crate::shared::open_links().into_iter().collect(),
             expires: kept.as_ref().map(|kept| kept.expires.iter().cloned().collect()),
             storage: kept.map(|kept| StorageUse {
                 used_mb: megabytes(kept.usage.bytes),
@@ -3989,7 +4012,7 @@ mod tests {
         let wire = serde_json::to_value(&listed).unwrap();
         assert_eq!(wire["ttlMs"], serde_json::json!(TOOL_LIST_TTL_MS));
         assert_eq!(wire["cacheScope"], serde_json::json!("public"));
-        assert_eq!(wire["tools"].as_array().unwrap().len(), 24);
+        assert_eq!(wire["tools"].as_array().unwrap().len(), 25);
     }
 
     /// OpenCode logged "unknown format uint ignored" for every count on each
@@ -4064,7 +4087,7 @@ mod tests {
         let lists = [
             ("local", service::capability(false)),
             ("hosted", service::capability(true)),
-            ("hosted behind an edge", service::capability(true).with_courier(true)),
+            ("hosted behind an edge", service::capability(true).with_courier(true).with_sharing(true)),
         ];
         for (host, capability) in lists {
             let mut read = 0;
@@ -4497,7 +4520,7 @@ mod tests {
             refuses_bogus::<StepProbeRequest>(), refuses_bogus::<DocsRequest>(), refuses_bogus::<ProjectRequest>(),
             refuses_bogus::<SetScriptRequest>(), refuses_bogus::<RestoreRequest>(), refuses_bogus::<OpenRequest>(),
             refuses_bogus::<SaveRequest>(), refuses_bogus::<EditRequest>(),
-            refuses_bogus::<FeedbackRequest>(), refuses_bogus::<PhotographRequest>(),
+            refuses_bogus::<FeedbackRequest>(), refuses_bogus::<PhotographRequest>(), refuses_bogus::<share::ShareRequest>(),
         ];
         assert!(refusals.iter().all(|r| *r), "{refusals:?}");
         let with_arguments = Parcad::new()
@@ -4506,10 +4529,10 @@ mod tests {
             .iter()
             .filter(|tool| serde_json::to_value(&tool.input_schema).unwrap()["properties"].as_object().is_some_and(|p| !p.is_empty()))
             .count();
-        // Twenty tools take arguments over nineteen request types: read_project
+        // Twenty-one tools take arguments over twenty request types: read_project
         // and list_snapshots share one. A view's own fields are held in close_up.rs.
-        assert_eq!(with_arguments, 20, "a tool was added; add its request type to this list");
-        assert_eq!(refusals.len(), 19);
+        assert_eq!(with_arguments, 21, "a tool was added; add its request type to this list");
+        assert_eq!(refusals.len(), 20);
     }
 
     /// The tool functions are async; the tests run them to completion here.
@@ -5004,7 +5027,7 @@ mod tests {
                 .body(body)
                 .unwrap();
             request.extensions_mut().insert(tenant);
-            let mut router = service(Arc::new(NoAssets), &[], false, None);
+            let mut router = service(Arc::new(NoAssets), &[], Around::default());
             run(tower_service::Service::call(&mut router, request)).expect("the router answers")
         };
         let refused = post(tenant::tests::hosted_at("a", &tenants), five_mb);
@@ -5035,7 +5058,7 @@ mod tests {
             .body(axum::body::Body::from("{}"))
             .unwrap();
         request.extensions_mut().insert(b);
-        let mut router = service(Arc::new(NoAssets), &[], false, None);
+        let mut router = service(Arc::new(NoAssets), &[], Around::default());
         let response = run(tower_service::Service::call(&mut router, request)).expect("the router answers");
         assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
         let body = run(axum::body::to_bytes(response.into_body(), 4096)).unwrap();

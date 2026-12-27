@@ -42,6 +42,8 @@ export interface Carried {
   open?: { name: string; script: string };
   /** What was typed for the assistant, when the sign-in was the way to have it built. */
   ask?: string;
+  /** The link of a shared part, when the sign-in was the way to take a copy of it. */
+  copy?: string;
 }
 
 /** A signed-in page's way to its account. */

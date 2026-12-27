@@ -61,6 +61,24 @@ pub struct SessionPush {
     pub files: std::collections::BTreeMap<String, String>,
 }
 
+/// What the owner of a part does with its link.
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum ShareRequest {
+    /// Share the part as it is saved, or show this version at the link it has.
+    Share,
+    Stop,
+    InSearch { on: bool },
+}
+
+pub fn share(name: &str, request: &ShareRequest) -> Result<crate::shared::Link, String> {
+    match request {
+        ShareRequest::Share => crate::shared::share(name, None),
+        ShareRequest::Stop => crate::shared::stop(name),
+        ShareRequest::InSearch { on } => crate::shared::set_in_search(name, *on),
+    }
+}
+
 pub fn list_projects() -> Result<Value, String> {
     Ok(json!({
         // The flat list is what MCP answers with and what a caller that only
@@ -68,6 +86,7 @@ pub fn list_projects() -> Result<Value, String> {
         "projects": projects::list()?,
         "tree": projects::tree()?,
         "directory": crate::tenant::shown(&projects::dir()),
+        "shares": crate::shared::offered(),
     }))
 }
 
