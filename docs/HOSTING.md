@@ -296,7 +296,7 @@ docs/notes/share-a-part/README.md.
 - **The copy lives with the account**, in `<tenant>/.shared/`, and
   `<tenants>/.shares/<id>` says which account a link belongs to. Deleting an
   account's folder closes its links on the next request, and the hourly sweep
-  removes what pointed at it. an account in `--revoked` loses its links too.
+  removes what pointed at it. An account in `--revoked` loses its links too.
 - **A shared part does not expire.** Its owner would otherwise find a link
   they sent out dead, or alive with no part left to stop it from.
 - **30 shared parts per account** (`shared-parts`), each within `export-mb`.
