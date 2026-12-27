@@ -26,6 +26,8 @@ export async function withPage<T>(width: number, height: number, scale: number, 
     const { page, close } = await connect(port);
     await page.send("Page.enable");
     await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
+    // The pictures are in English, and the chat viewer speaks the browser's language: this machine's, unless told.
+    await page.send("Emulation.setUserAgentOverride", { userAgent: await page.run("navigator.userAgent"), acceptLanguage: "en-US" });
     const result = await use(page);
     close();
     return result;
