@@ -3,7 +3,8 @@
 <p align="center">
   <strong>CAD you talk to.</strong><br />
   Say what you need in Claude, ChatGPT, Codex or Cursor and get a real part,<br />
-  measured and checked before you print it. Free and open source.
+  measured and checked before you print it. Free and open source,<br />
+  an <a href="https://parcad.dev/claude-3d-builds-alternative/">alternative to Claude 3D Builds</a>.
 </p>
 
 <p align="center">

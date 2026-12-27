@@ -261,6 +261,7 @@ export function Footer() {
         ["Architecture", `${BLOB}/docs/ARCHITECTURE.md`],
         ["What's next", `${BLOB}/docs/NEXT.md`],
         ...GUIDES.map((g): [string, string] => [g.footer, asset(`${g.path}/`)]),
+        ["Claude 3D Builds alternative", asset("claude-3d-builds-alternative/")],
         ["AI CAD tools compared", asset("ai-cad-tools/")],
         ["AI CAD benchmark", asset("ai-cad-benchmark/")],
       ],
