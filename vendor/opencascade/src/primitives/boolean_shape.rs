@@ -63,6 +63,12 @@ impl BooleanShape {
         Self::built(ffi::parcad_common_with_history(&base.inner), [tool])
     }
 
+    /// What `base` has in common with any of `tools`, as one boolean: each is an
+    /// argument of its own, so tools that touch are split where they do.
+    pub fn common_all<'a>(base: &Shape, tools: impl IntoIterator<Item = &'a Shape>) -> Self {
+        Self::built(ffi::parcad_common_with_history(&base.inner), tools)
+    }
+
     fn many<'a>(base: &Shape, tools: impl IntoIterator<Item = &'a Shape>, is_cut: bool) -> Self {
         Self::built(ffi::parcad_boolean_with_history(&base.inner, is_cut), tools)
     }

@@ -2,7 +2,7 @@
 //! way it was given, and how much room is round it, measured on both bodies.
 
 use glam::DVec3;
-use opencascade::primitives::{BooleanShape, Compound, Shape};
+use opencascade::primitives::{BooleanShape, Shape};
 use parcad_core::pins::DroppedIn;
 
 use crate::backend::BuiltPart;
@@ -76,25 +76,30 @@ fn shared(swept: &Shape, host: &Shape) -> f64 {
     if met.faces().count() == 0 { 0.0 } else { met.signed_volume().abs() }
 }
 
-/// The most of `host` any of `ways` is in, mm³: asked of all of them in one boolean, and again of each where it found
-/// something. A panel of 76 slats took 6 s one way out at a time, each boolean reading every wall of the host.
+/// The most of `host` any of `ways` is in, mm³: asked of all of them in one boolean, and again of each near what it
+/// found. A panel of 76 slats took 6 s one way out at a time, each boolean reading every wall of the host. Every way is
+/// asked alone where the one boolean reports a fault, or found another volume than they share one by one.
 fn most_shared(ways: &[Shape], host: &Shape) -> f64 {
-    let suspects: Vec<&Shape> = if ways.len() < 2 {
-        ways.iter().collect()
-    } else {
-        let met = BooleanShape::common(&Compound::from_shapes(ways).into(), host);
-        if !met.alerts().is_empty() {
-            ways.iter().collect()
-        } else {
-            let boxes: Vec<_> = met.shape.faces().map(|face| Shape::from(face).bounds_enclosing()).collect();
-            let near = |way: &Shape| {
-                let of_way = way.bounds_enclosing();
-                boxes.iter().any(|of_met| of_way.zip(*of_met).is_none_or(|(way, met)| crate::backend::box_gap(way, met) < BESIDE_MM))
-            };
-            ways.iter().filter(|way| near(way)).collect()
-        }
+    let most = |of: &[f64]| of.iter().copied().fold(0.0, f64::max);
+    let alone = || most(&ways.iter().map(|way| shared(way, host)).collect::<Vec<_>>());
+    if ways.len() < 2 {
+        return alone();
+    }
+    let met = BooleanShape::common_all(host, ways);
+    if !met.alerts().is_empty() {
+        return alone();
+    }
+    let boxes: Vec<_> = met.shape.faces().map(|face| Shape::from(face).bounds_enclosing()).collect();
+    if boxes.is_empty() {
+        return 0.0;
+    }
+    let near = |way: &&Shape| {
+        let of_way = way.bounds_enclosing();
+        boxes.iter().any(|of_met| of_way.zip(*of_met).is_none_or(|(way, met)| crate::backend::box_gap(way, met) < BESIDE_MM))
     };
-    suspects.into_iter().map(|way| shared(way, host)).fold(0.0, f64::max)
+    let found: Vec<f64> = ways.iter().filter(near).map(|way| shared(way, host)).collect();
+    let together = met.shape.signed_volume().abs();
+    if (found.iter().sum::<f64>() - together).abs() > NOISE_MM3.max(1e-6 * together) { alone() } else { most(&found) }
 }
 
 fn measure(dropped: &DroppedIn, host: &mut Host, piece: &Shape) -> Option<DroppedInMeasured> {
@@ -209,6 +214,24 @@ mod tests {
         let alone = ways.iter().map(|way| shared(way, &over_two)).fold(0.0, f64::max);
         assert!((alone - 75.0).abs() < 1e-9, "{alone}");
         assert_eq!(most_shared(&ways, &over_two), alone);
+    }
+
+    /// Parts of one piece that touch, along an edge and along a whole wall, under a lid over one of them.
+    #[test]
+    fn ways_out_that_touch_each_other_still_find_the_lid() {
+        let ways = [
+            block([0.0, 0.0, 5.0], [5.0, 5.0, 60.0]),
+            block([5.0, 5.0, 5.0], [10.0, 10.0, 60.0]),
+            block([10.0, 5.0, 5.0], [15.0, 10.0, 60.0]),
+        ];
+        let wall = block([-5.0, 12.0, 0.0], [20.0, 16.0, 60.0]);
+        assert_eq!(most_shared(&ways, &wall), 0.0);
+        for (from, to, over) in [(1.0, 4.0, 12.0), (11.0, 14.0, 15.0), (6.0, 14.0, 20.0)] {
+            let lidded = BooleanShape::fuse_all(&wall, [&block([from, 1.0, 20.0], [to, 13.0, 21.0])]).shape;
+            let alone = ways.iter().map(|way| shared(way, &lidded)).fold(0.0, f64::max);
+            assert!((alone - over).abs() < 1e-9, "{alone} over {from}..{to}");
+            assert_eq!(most_shared(&ways, &lidded), alone);
+        }
     }
 
     /// A height is read once per outline: four heights of a straight wall are one, and a step between two of them is

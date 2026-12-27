@@ -2015,13 +2015,17 @@ A dropped-in body can be many separate parts of one colour. Each part's way out 
 a boolean of its own against the whole host, and each of those reads every wall of
 the host again, so the cost went with the square of the count: four bodies of 181
 thin parts with curved ends took 75 s of their 88 there. All the ways out of one
-height are now one boolean (`dropped_in::most_shared`). Where it finds nothing,
-nothing is in the way; where it finds something, each part near it is asked alone as
-before, so a blocked volume is the same to the bit. 88 to 12 s with the same reply.
+height are now one boolean (`dropped_in::most_shared`), each an argument of its own:
+parts that touch would be one argument that crosses itself in a compound. Where it
+finds nothing, nothing is in the way; where it finds something, each part near it is
+asked alone as before, so a blocked volume is the same to the bit, and every part is
+asked if those do not add up to it. 88 to 12 s with the same reply.
 
 - **Straight walls need no proof by boolean.** `Column::of` compared a piece with its
   own outline swept through it. Where `Shape::flats_across` finds flats at the two
-  ends alone, the piece is that sweep, and two or three booleans are left out.
+  ends alone and the outline's area times the height is the piece's volume, the piece
+  is that sweep, and two or three booleans are left out. The volume is what catches a
+  slice that lost a part: straight walls do not.
 - `Slice::apart` measured every corner to every segment. A segment whose box is
   farther than the least so far is skipped.
 

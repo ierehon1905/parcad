@@ -286,23 +286,28 @@ impl Column {
         let mut whole: Option<(f64, f64, Vec<Face>)> = None;
         // Every wall runs along `up` exactly and it is flat at its ends alone: one outline all the way, and nothing past it.
         let one_outline = solid.flats_across(up).is_some_and(|flats| flats.iter().all(|flat| (flat - low.z).abs().min((flat - high.z).abs()) < ON_AN_END_MM));
-        let heights = [low.z + JUST_INSIDE_MM, high.z - JUST_INSIDE_MM];
-        for &height in &heights[..if one_outline { 1 } else { 2 }] {
+        let before = solid.signed_volume().abs();
+        let mut is_that_outline = false;
+        for height in [low.z + JUST_INSIDE_MM, high.z - JUST_INSIDE_MM] {
             let sheet = opencascade::surfacing::plane_face(up * height, up, reach).map_err(|e| anyhow::anyhow!(e))?;
             let faces: Vec<Face> = BooleanShape::common(&sheet, solid).shape.faces().collect();
             let area = faces.iter().map(|face| Shape::from(face.extrude(up)).signed_volume().abs()).sum::<f64>();
             if area > whole.as_ref().map_or(0.0, |(most, ..)| *most + 1e-6) {
                 whole = Some((area, height, faces));
             }
+            // The outline times the height is the solid only where the slice brought back every part of it.
+            is_that_outline = one_outline && (before - area * (high.z - low.z)).abs() <= 1e-6 * before;
+            if is_that_outline {
+                break;
+            }
         }
         let Some((_, height, outline)) = whole else {
             bail!("node {id} ({label}) has no flat outline square to the way it drops in");
         };
         let column = Self { x: frame[0], y: frame[1], up, ends: [low.z, high.z], height, outline };
-        if one_outline {
+        if is_that_outline {
             return Ok(column);
         }
-        let before = solid.signed_volume().abs();
         let past = |by: f64| -> Result<f64> { Ok(before - BooleanShape::common(solid, &column.stepped_in(by, 1.0)?).shape.signed_volume().abs()) };
         let straight = |past: &f64| past.abs() <= 1e-4 * before;
         let over = past(0.0)?;

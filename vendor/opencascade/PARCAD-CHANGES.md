@@ -844,6 +844,13 @@ to the bit, for every point (the grid is built once and nothing else a point
 computes is left for the next). Used for an edge's two faces wherever parcad
 lists a shape's edges with their faces.
 
+## `BooleanShape::common_all`
+
+`BooleanShape::common` with any number of tools, over the same
+`parcad_common_with_history`: what the base shares with any of them. Tools that
+touch each other are separate arguments, which the boolean splits against each
+other; in one compound they would be an argument that crosses itself.
+
 ## `Shape::flats_across`
 
 `parcad_flats_across` gives the height along a direction of every flat face
