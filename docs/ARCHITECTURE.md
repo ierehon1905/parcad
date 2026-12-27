@@ -1434,11 +1434,13 @@ found every mark once it carried the shape, so the picture is a second witness
 whose worth is not measured yet; a two-view sheet added tokens and doubt.
 ChatGPT takes the text only.
 
-The open viewer stays live. It asks `view_part` with `after`, the project's
-digest it drew, and the host holds the call until the project is saved again
+The open viewer stays live. It calls `watch_part` with the project's digest it
+drew, and the host holds the call until the project is saved again
 (`part_watch.rs`, woken from `projects::counted_save`) or 12 seconds pass, then
 the viewer redraws in place with the view, section and hidden bodies kept. Such
-a wait takes no slot, rate or total. The viewer lets go of it while the page
+a wait takes no slot, rate or total. It is a tool of its own, both arguments
+required, because it must never be mistaken for a build ("A chat drops an
+argument its tool does not list", docs/DEV_GOTCHAS.md). The viewer lets go of it while the page
 is out of sight, so a write's reply can say truly whether a view is open in
 that client (`chat_view`): one that is redraws by itself, and with none the
 model opens the part again, one card where one was lost. They go with the user's next message;

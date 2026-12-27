@@ -2913,6 +2913,28 @@ as a plain result, so say to ChatGPT only what a stack trace can carry.
 `evaluate_part` has no output schema, and answers a script that does not build
 as an ordinary result (above).
 
+### A chat drops an argument its tool does not list *(fixed 2026-12-27)*
+
+OpenAI's apps pass on a page's tool call with only the arguments in the tool's
+`inputSchema`; Claude passes on all of them. The viewer's wait was `view_part`
+with an `after` kept out of the schema, so from an OpenAI app it arrived as
+`view_part { project }`: a build. The reply carried the part's `version`, which
+the page took for "nothing changed", and it asked again at once. One open card
+of a heavy part made 1,700 calls and spent its account's 3,600 s of the day in
+90 minutes; a light part did the same out of the cache, unseen.
+
+- A call with a cost of its own is a tool of its own, its arguments required
+  (`watch_part`), so what is lost on the way is refused.
+- Every argument a page sends is in the schema, without prose:
+  `a_tool_only_a_page_calls_lists_every_argument_it_reads`.
+- ChatGPT keeps the tool list its directory last reviewed as it keeps the page,
+  so a new argument or tool reaches it only with the next review.
+- What a chat was sent is kept with the build, the light mesh of a heavy part
+  included, so asking again costs the account nothing.
+
+To see what a client really sends, read the port the host listens on; the
+page's own code shows only what it meant to send.
+
 ### A pasted image is a placeholder in the Claude apps
 
 claude.ai and the Claude phone app do not load an image a reply links to from

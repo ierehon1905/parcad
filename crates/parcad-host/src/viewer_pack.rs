@@ -110,8 +110,9 @@ pub(crate) fn viewer_mesh(
     }
     let mut viewed = packed(&doc, evaluated, budget.kernel, format, for_whom).map_err(|e| located(&built, &doc, e))?;
     viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
-    // What a viewer waits past to be told the part was saved again (`part_watch`); the screen's script has none.
-    if let Some(version) = version {
+    // What a viewer waits past to be told the part was saved again (`part_watch`); the screen's script has none. A call
+    // that names no format is a page that never waits, or a newer one's wait with its `after` dropped on the way.
+    if let Some(version) = version.filter(|_| format != MeshFormat::Draco) {
         viewed["version"] = serde_json::json!(version);
     }
     Ok(viewed)
@@ -562,5 +563,32 @@ mod tests {
             assert!(whole["finer"].is_null());
             assert_eq!(viewed(PackedFor::ThePage)["mesh"], whole["mesh"], "a glance changed the kept mesh");
         });
+    }
+
+    /// A chat that dropped the wait's `after` asked for one heavy part 1,700 times,
+    /// each a build charged to the account: a day's allowance in 90 minutes.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_heavy_part_asked_for_again_is_not_charged_again() {
+        use crate::tenant::tests::{as_build, fresh_root, hosted_with};
+        let tenants = fresh_root("glances");
+        let account = hosted_with("glances", &tenants, crate::limits::Limits::hosted(), None);
+        let _cache = service::tests::own_build_cache(&[&account]);
+        std::fs::create_dir_all(account.root.join("balls.parcad")).unwrap();
+        let script = "const balls = {};\nfor (let i = 0; i < 60; i++) balls[`ball${i}`] = sphere(20 + i / 10).at(60 * i, 0, 0);\nreturn balls;";
+        std::fs::write(account.root.join("balls.parcad/part.js"), script).unwrap();
+        let spent_ms = || {
+            let kept = std::fs::read_to_string(account.root.join(crate::limits::LEDGER)).unwrap_or_else(|_| "{}".to_string());
+            serde_json::from_str::<serde_json::Value>(&kept).unwrap()["day_ms"].as_u64().unwrap_or(0)
+        };
+        let asked = || as_build(account.clone(), || viewer_mesh(None, Some("balls"), None, None, MeshFormat::asked(None), PackedFor::ThePage)).expect("the part should build");
+        let first = asked();
+        assert!(first["finer"].is_boolean(), "the case is too light for a glance");
+        assert!(first.get("version").is_none(), "a page took it for the answer to its wait, and asked again at once");
+        let spent = spent_ms();
+        assert!(spent > 0, "the first is a build like any other");
+        assert_eq!(asked()["draco"], first["draco"]);
+        assert_eq!(spent_ms(), spent);
+        let _ = std::fs::remove_dir_all(&tenants);
     }
 }

@@ -437,13 +437,13 @@ async function watch(project: string, version: string) {
     sight.addEventListener("change", gone);
     const asked = Date.now();
     const answer = await app
-      .callServerTool({ name: "view_part", arguments: { project, after: version } }, { signal: leave.signal })
+      .callServerTool({ name: "watch_part", arguments: { project, after: version } }, { signal: leave.signal })
       .catch(() => undefined);
     sight.removeEventListener("change", gone);
     if (run !== watching) return;
     if (leave.signal.aborted) continue;
     const reply = answer?.structuredContent as { changed?: boolean; version?: string } | undefined;
-    if (!answer || answer.isError || typeof reply?.version !== "string") {
+    if (!answer || answer.isError || typeof reply?.changed !== "boolean" || typeof reply.version !== "string") {
       await pauseAfterFailure();
       continue;
     }

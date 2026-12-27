@@ -62,7 +62,7 @@ pub(crate) fn tool_meta(tool: &str) -> Option<serde_json::Value> {
             "ui/resourceUri": VIEWER_URI,
             "openai/ui": { "entrypoints": [{ "type": "global" }] },
         })),
-        "view_part" | "parts_page" => {
+        "view_part" | "watch_part" | "parts_page" => {
             // No page of its own: Claude's directory adds up the pages tools name, against 2 MB in all.
             Some(serde_json::json!({ "ui": { "visibility": ["app"] } }))
         }

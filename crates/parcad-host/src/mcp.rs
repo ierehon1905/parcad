@@ -196,8 +196,8 @@ fn without_number_formats(schema: &rmcp::model::JsonObject) -> rmcp::model::Json
 pub const TOOL_DESCRIPTION_LIMIT_CHARS: usize = 4_000;
 pub const INPUT_SCHEMA_BUDGET_CHARS: usize = 4_000;
 pub const OUTPUT_SCHEMA_BUDGET_CHARS: usize = 13_900;
-pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 57_000;
-pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 95_000;
+pub const TOOL_LIST_READ_BUDGET_CHARS: usize = 58_000;
+pub const TOOL_LIST_WIRE_BUDGET_CHARS: usize = 96_000;
 
 /// An output schema less its descriptions and titles. No client shows an
 /// output schema to its model — Claude Code, Codex and opencode send the
@@ -393,20 +393,20 @@ pub fn service(assets: Arc<dyn Assets>, hosts: &[String], around: Around) -> axu
 
 // ------------------------------------------------------------------ requests
 
+// What only the viewer sends is in the schema with no prose: a chat may drop an argument its tool does not list, and no model reads this.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewRequest {
-    /// The script to draw, whole. Give this or `project`.
+    // The script to draw, whole; this or `project`.
     #[serde(default)]
     pub script: Option<String>,
-    /// The project to draw, as an open_project reply's `name` spells it, or
-    /// "@session" for the script on the user's screen.
+    // The project to draw, as an open_project reply's `name` spells it, or "@session" for the script on the user's screen.
     #[serde(default)]
     pub project: Option<String>,
-    /// The variant to draw, of those the part declares.
+    // The variant to draw, of those the part declares.
     #[serde(default)]
     pub variant: Option<String>,
-    /// Seconds the kernel may take, as evaluate_part's.
+    // Seconds the kernel may take, as evaluate_part's.
     #[serde(default, deserialize_with = "crate::arguments::numeric")]
     pub timeout_s: Option<f64>,
     // The mesh format the page reads (`viewer_pack::MeshFormat`); one from before the field names none.
@@ -416,27 +416,30 @@ pub struct ViewRequest {
     #[serde(default)]
     #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub tally: Option<crate::chat_viewer::Tally>,
-    // The `version` the viewer drew: the call builds nothing and answers once the project is saved again (`part_watch`).
-    // Out of the schema: only the viewer sends it, and no model needs to read it.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub after: Option<String>,
     // The viewer's marks and the side it saw them from: the reply is the renderer's picture of them (`marked_view`).
     #[serde(default)]
-    #[schemars(skip)]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub marks: Option<crate::marked_view::Asked>,
     // Parts on the page's screen that have no picture: the reply is pictures of them, and no mesh (`parts_page::draw`).
     #[serde(default)]
-    #[schemars(skip)]
     pub draw: Option<Vec<String>>,
     // How the viewer's own photo is dressed (`photo_scene`).
     #[serde(default)]
-    #[schemars(skip)]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub photo: crate::photo::Dress,
     // The next piece of a photo too long for one reply: nothing is built.
     #[serde(default)]
-    #[schemars(skip)]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub piece: Option<crate::in_pieces::Asked>,
+}
+
+// Both required, so that a chat which drops one is refused rather than taken to ask for something else.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WatchRequest {
+    pub project: String,
+    // The `version` the viewer drew.
+    pub after: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1501,14 +1504,6 @@ impl Parcad {
                 return Ok(rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("Counted.")]));
             }
         }
-        if let (Some(drawn), Some(project)) = (&request.after, &request.project) {
-            // A browser tab's host has no clock to wait on: it answers at once, and the viewer asks again a little later.
-            let within = if crate::page::active() { std::time::Duration::ZERO } else { crate::part_watch::WAIT };
-            let now = crate::part_watch::changed(project, &connection(), drawn, within).await.map_err(invalid)?;
-            let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(if now.is_some() { "Changed." } else { "Unchanged." })]);
-            result.structured_content = Some(serde_json::json!({ "version": now.as_deref().unwrap_or(drawn), "changed": now.is_some() }));
-            return Ok(result);
-        }
         if let Some(asked) = request.marks {
             let project = request.project.ok_or_else(|| invalid("marks are drawn on a saved project; send `project`".to_string()))?;
             let png = blocking(move || crate::marked_view::of_project(&project, request.variant, &asked)).await?;
@@ -1532,6 +1527,21 @@ impl Parcad {
         })
         .await
         .map(crate::parts_page::for_the_page)
+    }
+
+    /// Answers once the part the viewer drew is saved again, or a little later that it was not. Builds nothing.
+    #[tool(
+        name = "watch_part",
+        annotations(title = "Wait for a part to change", read_only_hint = true, destructive_hint = false, open_world_hint = false),
+        description = "Only for parcad's in-chat 3D viewer."
+    )]
+    async fn watch_part(&self, Parameters(Args(request)): Parameters<Args<WatchRequest>>) -> Result<rmcp::model::CallToolResult, ErrorData> {
+        // A browser tab's host has no clock to wait on: it answers at once, and the viewer asks again a little later.
+        let within = if crate::page::active() { std::time::Duration::ZERO } else { crate::part_watch::WAIT };
+        let now = crate::part_watch::changed(&request.project, &connection(), &request.after, within).await.map_err(invalid)?;
+        let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(if now.is_some() { "Changed." } else { "Unchanged." })]);
+        result.structured_content = Some(serde_json::json!({ "version": now.as_deref().unwrap_or(&request.after), "changed": now.is_some() }));
+        Ok(result)
     }
 
     /// List the selectable edges and the described faces of an evaluated part.
@@ -2383,7 +2393,7 @@ impl ServerHandler for Parcad {
     /// handler, where the host that authenticated the request put it.
     async fn call_tool(
         &self,
-        request: rmcp::model::CallToolRequestParams,
+        mut request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
         let tenant = context
@@ -2410,6 +2420,10 @@ impl ServerHandler for Parcad {
                 None,
             ));
         }
+        // A page from before 0.0.89 waits through view_part.
+        if request.name == "view_part" && request.arguments.as_ref().is_some_and(|sent| sent.contains_key("after")) {
+            request.name = "watch_part".into();
+        }
         // Admitted before anything runs, and held until the reply is made:
         // a hosted account's slots and rates, for the whole call (`limits.rs`).
         let arguments = request.arguments.as_ref().map(|a| serde_json::to_vec(a).unwrap_or_default()).unwrap_or_default();
@@ -2418,7 +2432,7 @@ impl ServerHandler for Parcad {
         let alone = |tool: &str, field| request.name == tool && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key(field));
         let (counting, drawing, speaking) = (alone("view_part", "tally"), alone("view_part", "draw"), alone("parts_page", "words"));
         // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
-        if request.name == "view_part" && request.arguments.as_ref().is_some_and(only_waits) {
+        if request.name == "watch_part" {
             // rmcp marks a cancelled request and runs on: a view that let go of its wait is gone, so the wait ends with it.
             let let_go = context.ct.clone();
             let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
@@ -3421,11 +3435,6 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
         .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some(VIEWER_MIME)))
 }
 
-/// Whether a view_part call does nothing but wait on a saved project. Exactly the wait's own fields: with any other the call may build, and a build is admitted.
-fn only_waits(arguments: &serde_json::Map<String, serde_json::Value>) -> bool {
-    arguments.len() == 2 && ["project", "after"].iter().all(|field| arguments.get(*field).is_some_and(|value| value.is_string()))
-}
-
 /// What a write's reply tells the model about the chat's 3D view of the part, in a chat that draws one: a view still
 /// open redraws by itself, and only a part with none open needs open_project, so a chat gains one card when it lost its view and none otherwise.
 fn chat_view(project: &str, connection: &str, draws: bool) -> Option<&'static str> {
@@ -4004,6 +4013,7 @@ mod tests {
         assert_eq!(meta_of("my_parts")["ui"]["resourceUri"], VIEWER_URI);
         assert!(meta_of("my_parts")["ui"]["visibility"].is_null());
         assert_eq!(meta_of("parts_page")["ui"]["visibility"], serde_json::json!(["app"]));
+        assert_eq!(meta_of("watch_part")["ui"]["visibility"], serde_json::json!(["app"]));
         assert!(tool("my_parts").input_schema.get("required").is_none());
         assert!(tool("my_parts").title.as_deref().or(tool("my_parts").annotations.as_ref().and_then(|a| a.title.as_deref())) == Some("My parts"));
     }
@@ -4016,7 +4026,7 @@ mod tests {
         let wire = serde_json::to_value(&listed).unwrap();
         assert_eq!(wire["ttlMs"], serde_json::json!(TOOL_LIST_TTL_MS));
         assert_eq!(wire["cacheScope"], serde_json::json!("public"));
-        assert_eq!(wire["tools"].as_array().unwrap().len(), 25);
+        assert_eq!(wire["tools"].as_array().unwrap().len(), 26);
     }
 
     /// OpenCode logged "unknown format uint ignored" for every count on each
@@ -4295,14 +4305,23 @@ mod tests {
         }
     }
 
+    /// OpenAI's apps pass on only the arguments a tool lists. While the viewer's
+    /// wait was one left out of the schema, it reached the server as a call to build the part.
     #[test]
-    fn only_a_call_that_can_do_nothing_but_wait_goes_unadmitted() {
-        let waits = |value: serde_json::Value| only_waits(value.as_object().unwrap());
-        assert!(waits(serde_json::json!({ "project": "board", "after": "abc" })));
-        assert!(!waits(serde_json::json!({ "after": null, "script": "return box(1, 1, 1);" })));
-        assert!(!waits(serde_json::json!({ "after": "abc", "script": "return box(1, 1, 1);" })));
-        assert!(!waits(serde_json::json!({ "after": null, "project": "board" })));
-        assert!(!waits(serde_json::json!({ "after": "abc", "project": "board", "script": "return box(1, 1, 1);" })));
+    fn a_tool_only_a_page_calls_lists_every_argument_it_reads() {
+        fn read<T: serde::de::DeserializeOwned>() -> std::collections::BTreeSet<String> {
+            let refusal = serde_json::from_value::<T>(serde_json::json!({ "?": 1 })).err().expect("an unknown field is refused").to_string();
+            refusal.split('`').skip(3).step_by(2).map(str::to_string).collect()
+        }
+        let tools = Parcad::new().tool_router.list_all();
+        for (tool, reads) in [
+            ("view_part", read::<ViewRequest>()),
+            ("watch_part", read::<WatchRequest>()),
+            ("parts_page", read::<crate::parts_page::PageRequest>()),
+        ] {
+            let listed = tools.iter().find(|t| t.name == tool).unwrap().input_schema["properties"].as_object().unwrap().keys().cloned().collect();
+            assert_eq!(reads, listed, "{tool}");
+        }
     }
 
     /// A client shows the viewer beside `open_project`, the call that shows a
@@ -4525,6 +4544,7 @@ mod tests {
             refuses_bogus::<SetScriptRequest>(), refuses_bogus::<RestoreRequest>(), refuses_bogus::<OpenRequest>(),
             refuses_bogus::<SaveRequest>(), refuses_bogus::<EditRequest>(),
             refuses_bogus::<FeedbackRequest>(), refuses_bogus::<PhotographRequest>(), refuses_bogus::<share::ShareRequest>(),
+            refuses_bogus::<WatchRequest>(), refuses_bogus::<crate::parts_page::PageRequest>(),
         ];
         assert!(refusals.iter().all(|r| *r), "{refusals:?}");
         let with_arguments = Parcad::new()
@@ -4533,10 +4553,10 @@ mod tests {
             .iter()
             .filter(|tool| serde_json::to_value(&tool.input_schema).unwrap()["properties"].as_object().is_some_and(|p| !p.is_empty()))
             .count();
-        // Twenty-one tools take arguments over twenty request types: read_project
+        // Twenty-three tools take arguments over twenty-two request types: read_project
         // and list_snapshots share one. A view's own fields are held in close_up.rs.
-        assert_eq!(with_arguments, 21, "a tool was added; add its request type to this list");
-        assert_eq!(refusals.len(), 20);
+        assert_eq!(with_arguments, 23, "a tool was added; add its request type to this list");
+        assert_eq!(refusals.len(), 22);
     }
 
     /// The tool functions are async; the tests run them to completion here.

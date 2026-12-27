@@ -38,13 +38,11 @@ pub struct MyParts {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PageRequest {
-    /// The parts to send pictures of; without it, the listing.
+    // The parts to send pictures of; without it, the listing.
     #[serde(default)]
-    #[schemars(skip)]
     pub pictures: Option<Vec<String>>,
-    /// The person's languages, best first: the reply is the page's words in the first there is (`words.rs`).
+    // The person's languages, best first: the reply is the page's words in the first there is (`words.rs`).
     #[serde(default)]
-    #[schemars(skip)]
     pub words: Option<Vec<String>>,
 }
 

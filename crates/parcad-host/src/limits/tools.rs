@@ -30,6 +30,7 @@ pub const LIGHT_TOOLS: &[&str] = &[
     "open_project",
     "my_parts",
     "parts_page",
+    "watch_part",
     "set_script",
     "list_snapshots",
     "restore_snapshot",

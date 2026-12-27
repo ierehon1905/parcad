@@ -1271,6 +1271,35 @@ pub(crate) mod tests {
         )
     }
 
+    /// A viewer's wait costs an account nothing, and one that lost its `after` on the way is refused: read as a
+    /// call to build, it spent a day's allowance in 90 minutes. A page from before `watch_part` waits as it did.
+    #[test]
+    fn a_viewers_wait_builds_nothing_and_is_never_taken_for_a_build() {
+        let mut limits = crate::limits::Limits::hosted();
+        limits.build_seconds_per_day = Some(0);
+        let (dir, acme, _, port) = governed_accounts(limits, 4);
+        let project = dir.join("tenants/acme/bracket.parcad");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("part.js"), "return box(1, 1, 1);").unwrap();
+        let asked = |tool: &str, arguments: serde_json::Value| {
+            let reply: serde_json::Value = serde_json::from_str(&call_tool(port, &acme, tool, arguments).body).unwrap();
+            reply["result"].clone()
+        };
+
+        let answered = asked("watch_part", serde_json::json!({ "project": "bracket", "after": "an older one" }));
+        assert_eq!(answered["structuredContent"]["changed"], true, "{answered}");
+        assert!(answered["structuredContent"]["version"].is_string(), "{answered}");
+        let before = asked("view_part", serde_json::json!({ "project": "bracket", "after": "an older one" }));
+        assert_eq!(before["structuredContent"], answered["structuredContent"], "{before}");
+
+        let halved = asked("watch_part", serde_json::json!({ "project": "bracket" }));
+        assert_eq!(halved["isError"], true, "{halved}");
+        assert!(halved["content"][0]["text"].as_str().unwrap().contains("after"), "{halved}");
+        let built = asked("view_part", serde_json::json!({ "project": "bracket" }));
+        assert_eq!(built["_meta"]["parcad/limit"]["type"], "rate_limited", "a build is still admitted as one: {built}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A limit reaches the model as a tool result, never a protocol error:
     /// `isError`, the sentence saying when to call again, and the block a
     /// program reads under `_meta["parcad/limit"]` — not in
