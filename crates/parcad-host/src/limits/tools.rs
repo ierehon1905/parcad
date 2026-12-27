@@ -42,6 +42,29 @@ pub const LIGHT_TOOLS: &[&str] = &[
 /// Nor is the list of parts read again each time the person comes back to it.
 pub(super) const NOT_A_LOOP: &[&str] = &["view_part", "parts_page"];
 
+/// The tools only our own page in a chat calls: what they build is spent from the page's purse, not the person's.
+/// A test holds this to the tools listed for the page alone.
+pub const PAGE_TOOLS: &[&str] = &["view_part", "watch_part", "parts_page"];
+
+/// Whose build time a call spends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purse {
+    /// What the person asked for, themselves or through their AI client.
+    Own,
+    /// What our page asks for while it is on their screen, which a fault can repeat without end.
+    Page,
+}
+
+impl Purse {
+    pub fn of(tool: &str) -> Purse {
+        if PAGE_TOOLS.contains(&tool) {
+            Purse::Page
+        } else {
+            Purse::Own
+        }
+    }
+}
+
 pub fn kind(tool: &str) -> Kind {
     if LIGHT_TOOLS.contains(&tool) {
         Kind::Light
