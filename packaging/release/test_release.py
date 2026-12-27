@@ -86,7 +86,10 @@ class Plan(unittest.TestCase):
         self.assertIsNone(plan.underway([run], "abc", tagged, looked(None)))
         # It saw the tag a moment before the tag's run was made, and waits for that run itself.
         self.assertIsNone(plan.underway([run], "abc", tagged, looked("2026-12-26T10:02:59Z", image="skipped")))
-        for other in ({"status": "queued"}, {"status": "completed"}, {"head_sha": "def"}, {"path": "ci.yml"}):
+        # Between two of its jobs it is queued again; one that has not begun has looked for nothing yet.
+        self.assertEqual(plan.underway([run | {"status": "queued"}], "abc", tagged, early), run | {"status": "queued"})
+        self.assertIsNone(plan.underway([run | {"status": "queued"}], "abc", tagged, looked(None)))
+        for other in ({"status": "completed"}, {"head_sha": "def"}, {"path": "ci.yml"}):
             self.assertIsNone(plan.underway([run | other], "abc", tagged, early), other)
 
     def test_the_step_it_reads_is_there(self):
@@ -105,6 +108,15 @@ class Geometry(unittest.TestCase):
             self.assertTrue(geometry.counts(path), path)
         for path in ("crates/parcad-host/src/mcp.rs", "app/src/ui/editor.tsx", "docs/GOTCHAS.md", "packaging/notes/0.0.79.md", "README.md"):
             self.assertFalse(geometry.counts(path), path)
+
+    def test_the_browsers_kernel_counts_how_it_is_built_and_not_how_the_servers_is(self):
+        for path in ("web/build-kernel.sh", "web/occt-emscripten.cmake", "crates/parcad-wasm/src/kernel.rs", ".github/workflows/web.yml", "crates/parcad-core/src/graph.rs"):
+            self.assertTrue(geometry.counts(path, geometry.BROWSER), path)
+        for path in ("web/README.md", "crates/parcad-wasm-host/src/main.rs", ".github/workflows/hosted.yml", "site/llms.ts"):
+            self.assertFalse(geometry.counts(path, geometry.BROWSER), path)
+        for how in (geometry.SERVER, geometry.BROWSER):
+            for path in how:
+                self.assertTrue((plan.ROOT / path).exists(), path)
 
     def test_a_release_alone_measures_nothing_again(self):
         of = lambda version: f'[workspace.package]\nversion = "{version}"\n[package]\nversion = "0.0.7"\n'

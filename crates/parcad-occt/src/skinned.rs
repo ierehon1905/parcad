@@ -20,7 +20,7 @@ use parcad_core::{
     skin_crossing::{skins_apart, Apart, SkinPart},
 };
 
-use crate::protocol::breadcrumb;
+use crate::protocol::note;
 
 /// A walled loft is refused when the wall it measures is thinner than the
 /// thickness asked for by more than this fraction, or thicker by more than
@@ -91,7 +91,7 @@ pub struct Skinned {
 fn check_apart(parts: &[SkinPart], label: &str, thickness: Option<f64>) -> Result<bool> {
     let started = std::time::Instant::now();
     let found = skins_apart(parts);
-    breadcrumb(&format!(
+    note(&format!(
         "{label}: the skins' crossing check in {:.1} ms: {found:?}",
         started.elapsed().as_secs_f64() * 1000.0
     ));
@@ -311,7 +311,7 @@ pub fn outside(sections: &[FitSection], smooth: bool, wall: Option<&LoftWall>, l
     let (fit, fitted) = fit_outside(sections, &points, params, wall, label)?;
     let surface = surface(&fitted.rows, &fit, &vparams, smooth)?;
     let deviation_mm = fitted.deviation.iter().cloned().fold(0.0, f64::max);
-    breadcrumb(&format!(
+    note(&format!(
         "{label}: {} sections fitted on one knot vector of {} spans ({} poles each), {deviation_mm:.4} mm off at worst",
         sections.len(),
         fit.spans(),
@@ -340,7 +340,7 @@ pub fn build(sections: &[FitSection], smooth: bool, wall: Option<&LoftWall>, lab
     let facet_sag_mm = (!smooth).then(|| -> Result<f64> {
         let rounded = surface(&outer_fit.rows, &fit, &vparams, true)?;
         let (sag, at) = facet_sag(&outer, &rounded, &vparams, SAG_PER_SPAN * fit.spans(), SAG_PER_STRETCH);
-        breadcrumb(&format!(
+        note(&format!(
             "{label}: the ruled outside lies up to {sag:.4} mm from the smooth one through its sections, near ({:.1}, {:.1}, {:.1})",
             at[0], at[1], at[2]
         ));
@@ -727,7 +727,7 @@ fn walled(
                 Err(why) => return Ok(Err(why)),
             }
         }
-        breadcrumb(&format!(
+        note(&format!(
             "{label}: the wall's inside on {inside_spans} spans, round {corrections}: {:.2}% off the wall at worst, {:.4} mm from its targets",
             worst * 100.0,
             inner_fit.deviation.iter().cloned().fold(0.0, f64::max)
@@ -744,7 +744,7 @@ fn walled(
     let reading = skinner
         .measure_wall_reaching(v_lo, v_hi, 4 * inside_spans, 4 * (sections.len() - 1).max(8), 1.5 * thickness / height)
         .map_err(err)?;
-    breadcrumb(&format!(
+    note(&format!(
         "{label}: the wall measures {:.4} to {:.4} mm square to the outside, {thickness} mm asked",
         reading.min_mm, reading.max_mm
     ));

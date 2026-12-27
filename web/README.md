@@ -17,7 +17,7 @@ Pinned, and everything installed outside the repository:
 | tool | version | from |
 |---|---|---|
 | Emscripten SDK | 6.0.9 | <https://github.com/emscripten-core/emsdk> (`./emsdk install 6.0.9 && ./emsdk activate 6.0.9`) |
-| Rust | 1.97.1 (`rust-toolchain.toml`) with the `wasm32-unknown-emscripten` target | `rustup target add wasm32-unknown-emscripten` |
+| Rust | 1.101.0 (`rust-toolchain.toml`) with the `wasm32-unknown-emscripten` target | `rustup target add wasm32-unknown-emscripten` |
 | Node | 22 | only to run the corpus against the build |
 
 ```bash
@@ -99,12 +99,12 @@ modules built somewhere other than `target/wasm/web`. The build copies both
 modules under `kernel/<content hash>/`, one hash over the four files, so a
 deploy never pairs one build's JavaScript with another's module, and ships
 `licenses/` (NOTICE.md says why).
-`.github/workflows/web.yml` does all of this, called by `release.yml` for each
-release or dispatched by hand between them — the
-corpus against the WebAssembly worker first — builds the landing page in
-`site/` beside it, and deploys both to parcad.dev: the landing page at the root,
-this app at `/app/` (`site/layout.sh` lays them out, `site/wrangler.toml` deploys
-them).
+`.github/workflows/web.yml` does all of this for every push to `main`, puts the
+corpus to the WebAssembly worker, and builds the landing page in `site/` beside
+it. A release deploys what passed to parcad.dev, or a dispatch by hand between
+releases: the landing page at the root, this app at `/app/` (`site/layout.sh` lays
+them out, `site/wrangler.toml` deploys them). A push that changes nothing the
+geometry depends on takes the kernel that passed and measures nothing again.
 
 What a visitor gets: 25 MB of files, of which the page itself is 1.2 MB of
 JavaScript (361 KB gzipped) and paints before the kernel starts downloading. The
@@ -142,7 +142,13 @@ tab from an agent while the tab is closed, or run two shared windows on one
 session: the session lives in the tab, and a reload starts it again (a client
 re-initialises on the 404 it then gets). Scripts the visitor types run in the
 page as they do in the desktop editor; scripts an agent sends run in the host's
-QuickJS sandbox, never in the page.
+QuickJS sandbox, never in the page. Signed in, every script runs in a frame of its
+own that reaches neither the page nor the network, since a part copied from
+somebody's public link is a stranger's script (`app/src/part-apart.ts`).
+
+`?copy=<link>` is where "Make my own version" on a shared part's page leads: the
+app signs the visitor in if they are not, copies the part into their account and
+opens the copy.
 
 Parts the kernel-only page kept in IndexedDB (`parcad-playground`) move into
 the new folder on the first visit, with titles, thumbnails, and the seed parts

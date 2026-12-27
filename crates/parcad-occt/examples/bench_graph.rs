@@ -68,6 +68,7 @@ fn main() {
         exactly: nearest.map(|nearest| Exactly { nearest, ..Exactly::default() }),
         fit_pairs: None,
         one_at_a_time,
+        within_ms: None,
         drawn_to: None,
     };
     let mut cache = BuildCache::default();

@@ -51,7 +51,7 @@ describe("bracket source-to-viewport links", () => {
     const error = await browser.$("#error");
     try {
       await browser.waitUntil(
-        async () => (await status.getText()).includes("built in"),
+        async () => (await status.getAttribute("data-state")) === "built",
         { timeout: 5_000 },
       );
     } catch {

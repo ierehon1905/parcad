@@ -69,6 +69,8 @@ pub struct Limits {
     pub storage_files: Option<u64>,
     /// How long a part nobody has read, built or saved is kept.
     pub part_lifetime: Option<Duration>,
+    /// Parts shared by a public link at once.
+    pub shared_parts: Option<u32>,
     /// The same tool with the same arguments more than this many times
     /// within `repeat_window` is refused, where asking again is a loop
     /// ([`Ask::loops`]).
@@ -98,6 +100,7 @@ impl Limits {
             storage_bytes: None,
             storage_files: None,
             part_lifetime: None,
+            shared_parts: None,
             repeats: None,
             repeat_window: Duration::from_secs(30),
         }
@@ -126,6 +129,7 @@ impl Limits {
             storage_bytes: Some(50 * 1024 * 1024),
             storage_files: Some(5_000),
             part_lifetime: Some(Duration::from_secs(30 * 86_400)),
+            shared_parts: Some(30),
             repeats: Some(10),
             repeat_window: Duration::from_secs(30),
         }
@@ -249,6 +253,8 @@ pub const KNOBS: &[Knob] = &[
         get: |l| l.storage_files, set: |l, v| { l.storage_files = at_least_one(v)?; Ok(()) } },
     Knob { name: "part-days", unit: "days", what: "how long a part nobody reads, builds or saves is kept",
         get: |l| l.part_lifetime.map(|d| d.as_secs() / 86_400), set: |l, v| { l.part_lifetime = at_least_one(v)?.map(|d| Duration::from_secs(d * 86_400)); Ok(()) } },
+    Knob { name: "shared-parts", unit: "parts", what: "parts an account may have shared by a public link at once",
+        get: |l| l.shared_parts.map(u64::from), set: |l, v| { l.shared_parts = at_least_one(v)?.map(|v| v as u32); Ok(()) } },
     Knob { name: "repeats", unit: "calls", what: "the same tool with the same arguments, more than this within repeats-within-s, is refused",
         get: |l| l.repeats.map(u64::from), set: |l, v| { l.repeats = at_least_one(v)?.map(|v| v as u32); Ok(()) } },
     Knob { name: "repeats-within-s", unit: "seconds", what: "the window that counts them",
@@ -1101,6 +1107,34 @@ impl Limited {
     }
 
     /// A save the account's storage has no room for.
+    pub fn shared_parts(most: u32) -> Limited {
+        Limited {
+            refusal: Refusal::StorageFull,
+            sentence: format!(
+                "Not shared: this account already has {most} parts shared by a link, the most this server keeps open for \
+                 one. Stop sharing one of them first; list_projects names each under `shared`."
+            ),
+            retry_after: None,
+            name: "shared_parts",
+            max: most.into(),
+        }
+    }
+
+    pub fn too_large_to_share(bytes: usize, max: usize) -> Limited {
+        Limited {
+            refusal: Refusal::TooLarge,
+            sentence: format!(
+                "Not shared: the part's 3MF, STL and STEP files come to {}, over the {} this server keeps for a shared \
+                 part. Fewer small features, or text and patterns cut from it, make them smaller.",
+                size(bytes as u64),
+                size(max as u64)
+            ),
+            retry_after: None,
+            name: "export_mb",
+            max: max as u64 / MB,
+        }
+    }
+
     pub fn storage_full(used: u64, adding: u64, files: u64, limits: &Limits) -> Limited {
         let over_files = limits.storage_files.is_some_and(|max| files + 1 > max);
         let (held, name, max) = match (over_files, limits.storage_files, limits.storage_bytes) {

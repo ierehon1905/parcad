@@ -16,6 +16,9 @@
 //! sandbox MCP runs scripts in, so `bun tools/run.ts` is not a prerequisite.
 
 mod call;
+mod shared;
+#[cfg(feature = "check-shares")]
+mod shared_check;
 mod stats;
 mod stdio;
 mod ui;
@@ -151,6 +154,7 @@ fn parse_args() -> Result<Args> {
                      \x20      parcad serve --hosted ...           # one server for many accounts; parcad serve --help\n\
                      \x20      parcad token new <tenant-id> --tokens FILE\n\
                      \x20      parcad stats DIR [--days N]          # a hosted server's daily totals\n\
+                     \x20      parcad shared list DIR              # a hosted server's shared parts; take-down, put-back\n\
                      \x20      parcad mcp [--port N]                # MCP over stdio, for a client to launch\n\
                      \x20      parcad tools                        # what the running host offers\n\
                      \x20      parcad call <tool> [JSON] [--set key=value | key=@file | key:=json]\n\
@@ -285,6 +289,9 @@ const SERVE_USAGE: &str = "usage: parcad serve [--port N] [--bind ADDR]\n\
                      reviewer's), one a line, or their beginning and *: left out of every count\n\
   --window URL       the page where an account's user opens and edits their parts, signed in\n\
                      (ParCAD web, https://parcad.dev/app): a model is told it, so it can say where\n\
+  --shared-at URL    let an account share a part by link: the address its page is reached at, ending\n\
+                     in /p (https://parcad.dev/p). The server answers /p/… to anyone. Without it no\n\
+                     part can be shared. `parcad shared` lists the links and takes one down\n\
   --list-without-sign-in  with --edge-key: answer initialize, tools/list and the other listings of\n\
                      /mcp with no bearer, so a directory or an agent sees the tools; every call\n\
                      still signs in. Off by default: a client that signs in only when initialize\n\
@@ -324,6 +331,8 @@ struct HostedFlags {
     list_without_sign_in: bool,
     /// The page where an account's user opens their parts, which a model is told.
     window: Option<String>,
+    /// Where a shared part's page is reached; no part can be shared without it.
+    shared_at: Option<String>,
     limits: parcad_host::limits::Limits,
     /// Bytes each worker may allocate; `None` is no cap.
     worker_memory: Option<u64>,
@@ -347,6 +356,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
     let mut service_file = None;
     let mut list_without_sign_in = false;
     let mut window = None;
+    let mut shared_at = None;
     let mut stats = None;
     let mut limit_flags: Vec<String> = Vec::new();
     let mut worker_memory: Option<String> = std::env::var("PARCAD_WORKER_MEMORY_MB").ok();
@@ -386,6 +396,14 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                 parcad_host::mcp::window_fits(&url).map_err(anyhow::Error::msg)?;
                 window = Some(url);
             }
+            "--shared-at" => {
+                let url = value("a URL")?;
+                let page = url.starts_with("https://") || url.starts_with("http://");
+                if !page || !url.trim_end_matches('/').ends_with("/p") || url.chars().any(char::is_whitespace) {
+                    anyhow::bail!("--shared-at takes the address the pages of shared parts are under, ending in /p, such as https://parcad.dev/p, and got {url:?}");
+                }
+                shared_at = Some(url);
+            }
             "--stats-dir" => stats = Some(PathBuf::from(value("a folder")?)),
             "--limit" => limit_flags.push(value("NAME=VALUE")?),
             "--worker-memory-mb" => worker_memory = Some(value("a count of MB, or off")?),
@@ -410,9 +428,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
         if tokens.is_some() || tenants.is_some() || public_host.is_some() || link_secret.is_some() || link_lifetime.is_some() {
             anyhow::bail!("--tokens, --tenants-dir, --public-host, --link-secret and --link-lifetime are read only with --hosted");
         }
-        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || service_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() {
+        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || service_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() || shared_at.is_some() {
             anyhow::bail!(
-                "--edge-key, --edge-origin, --revoked, --service-accounts, --list-without-sign-in, --window and --stats-dir are read only with --hosted"
+                "--edge-key, --edge-origin, --revoked, --service-accounts, --list-without-sign-in, --window, --shared-at and --stats-dir are read only with --hosted"
             );
         }
         if !limit_flags.is_empty() {
@@ -472,6 +490,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                 service,
                 list_without_sign_in,
                 window,
+                shared_at,
                 tokens,
                 tenants,
                 public_host,
@@ -571,6 +590,10 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     if let Some(url) = &flags.window {
         accounts = accounts.with_window(url);
         eprintln!("parcad: a model is told its user opens and edits saved parts at {url}");
+    }
+    if let Some(url) = &flags.shared_at {
+        accounts = accounts.sharing(url);
+        eprintln!("parcad: an account can share a part by link, open to anyone at {url}/…");
     }
     std::fs::create_dir_all(&flags.tenants)
         .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
@@ -766,6 +789,7 @@ fn main() -> Result<()> {
         Some("token") => return token(args),
         Some("stats") => return stats::stats(args),
         Some("people") => return people(args),
+        Some("shared") => return shared::shared(args),
         Some("draw-examples") => return draw_examples(args),
         Some("mcp") => return stdio::run(args),
         Some("tools") => return call::tools(args),
@@ -1254,6 +1278,9 @@ mod tests {
         assert_eq!(windowed.hosted.expect("hosted").window.as_deref(), Some("https://parts.example.test/app"));
         let no_page = with(&["--window", "parts.example.test"]).err().expect("refused").to_string();
         assert!(no_page.contains("https://parcad.dev/app"), "{no_page}");
+        let shares = with(&["--shared-at", "https://parts.example.test/p"]).unwrap();
+        assert_eq!(shares.hosted.expect("hosted").shared_at.as_deref(), Some("https://parts.example.test/p"));
+        assert!(with(&["--shared-at", "parts.example.test/p"]).is_err(), "an address with no scheme is not one a browser opens");
         let no_edge = with(&["--list-without-sign-in"]).err().expect("refused").to_string();
         assert!(no_edge.contains("needs --edge-key"), "{no_edge}");
 

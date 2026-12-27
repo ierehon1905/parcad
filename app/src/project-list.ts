@@ -24,6 +24,8 @@ export interface ProjectPart {
   shipped?: boolean;
   /** In an account on a hosted server, the day (`YYYY-MM-DD`) this part is deleted unless it is opened, built or saved first. */
   expires?: string;
+  /** The public link the part is shared by, while it is. */
+  shared?: string;
 }
 
 /** All null for a picture from before thumbnails carried them. */
@@ -52,4 +54,6 @@ export interface ProjectList {
   directory: string;
   /** The part to open on a first visit, when this transport has an opinion. */
   preferred?: string;
+  /** Whether a part here can be shared by a public link. */
+  shares?: boolean;
 }

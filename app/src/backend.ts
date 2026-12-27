@@ -25,11 +25,13 @@ import { listen } from "@tauri-apps/api/event";
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
 import type { Dress, PackedPhoto } from "./photo-tracer";
 import type { Said } from "./assistant-log";
+import { broughtInto, type Brought } from "./brought";
 import type { FontTable } from "./dsl";
 import { asArrays, evaluatedFrom, evaluatedIn, unpackEach } from "./meshed";
 import type { Eye } from "./viewport-helpers";
 import type { ProjectList } from "./project-list";
-import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
+import { copyAsked, type SharedLink } from "./shared-link";
+import { route } from "./projects";
 
 /**
  * Is the Tauri bridge present, or are we a browser talking to the host?
@@ -69,6 +71,19 @@ const thisBrowser = () => browser(new URL(import.meta.env.BASE_URL, location.ori
  * half in the tab and half on the server.
  */
 const account = accountServer ? signedIn(accountServer, thisBrowser()) : null;
+
+/** Read once, and out of the address before a reload could copy it again. */
+function takeCopyAsked(): string | undefined {
+  const address = new URL(location.href);
+  const link = copyAsked(address);
+  if (!link) return undefined;
+  address.searchParams.delete("copy");
+  history.replaceState(history.state, "", address);
+  return link;
+}
+
+/** The shared part this page was opened to take a copy of, before a sign-in or after it. */
+export const copyWanted: string | undefined = accountServer ? (takeCopyAsked() ?? account?.carried()?.copy) : undefined;
 
 /** The host is in this tab: ParCAD web, signed out. */
 const inTab = inPage && !account;
@@ -152,16 +167,6 @@ export async function listProjects(): Promise<ProjectList> {
   // The tab's host names a folder of a filesystem nobody can open; where the parts are is the browser.
   return inTab ? { ...listed, directory: "this browser" } : listed;
 }
-
-/**
- * A project path in a URL.
- *
- * `encodeURIComponent` would escape the separators, and the host's route is a
- * wildcard that expects real ones — a part in a folder would 404. Each segment
- * is escaped instead. The host re-validates whatever arrives; this is about
- * addressing, not safety.
- */
-const route = (name: string) => name.split("/").map(encodeURIComponent).join("/");
 
 export async function readProject(name: string): Promise<string> {
   return (await readProjectFiles(name)).script;
@@ -276,6 +281,13 @@ export async function convertProject(name: string): Promise<string> {
   return made.path;
 }
 
+/** The part's public link, or null when it never had one. */
+export const sharedLink = (name: string): Promise<SharedLink | null> => get<SharedLink | null>(`shared/${route(name)}`);
+
+/** Share the saved part, or show it at the link it has; stop; or say whether search engines may list it. */
+export const changeLink = (name: string, change: { do: "share" } | { do: "stop" } | { do: "in_search"; on: boolean }): Promise<SharedLink> =>
+  post<SharedLink>(`shared/${route(name)}`, change);
+
 /**
  * Hand this part's source to the user's own editor: which file, and what took
  * it.
@@ -347,84 +359,15 @@ export async function projectPreview(name: string): Promise<string | null> {
   }
 }
 
-/** What a sign-in brought into the account, for the page that returns from it. */
-export interface Brought {
-  /** The part to open: the one that was on screen, where it is now. */
-  path?: string;
-  /** What the editor held of it, when that was not saved. */
-  typed?: string;
-  /** How many of the browser's parts are now the account's. */
-  count: number;
-  /** Why some did not come, when some did not. */
-  left?: string;
-}
-
-/**
- * What the sign-in that loaded this page brought, now in the account.
- *
- * The browser's own parts become parts of the account, each once: what the
- * visitor made or changed, under the names they had or the next free ones. An
- * example nobody touched is not the visitor's, and the account has its own. A
- * part of the account whose sign-in ended comes back as itself, with what was
- * typed. Undefined on every load that no sign-in carried anything into.
- */
+/** What the sign-in that loaded this page brought, now in the account, and the shared part it was opened to copy (`brought.ts`). */
 export async function broughtParts(): Promise<Brought | undefined> {
-  const carried = account?.carried();
-  if (!account || !carried) return undefined;
-  try {
-    if (carried.as === "edits") return carried.open && { path: carried.open.name, typed: carried.open.script, count: 0 };
-    return await bring(account, carried.open);
-  } finally {
-    // Once, whatever came of it: what cannot be brought must not be tried again on every load.
-    account.settle();
-  }
-}
-
-async function bring(to: NonNullable<typeof account>, open: Carried["open"]): Promise<Brought> {
-  const listed = await get<ProjectList>("projects");
-  const taken = new Set(listed.projects);
-  /** Where each script is in the account, by digest: what was there, and what this puts there. */
-  const there = new Map(flatten(listed.tree).map((part) => [part.source, part.path]));
-  const place = async (name: string, script: string, source: string) => {
-    const path = freePath(taken, parentOf(name), leafOf(name));
-    await createProject(path, script);
-    taken.add(path);
-    there.set(source, path);
-    return path;
-  };
-
-  let count = 0;
-  let left: string | undefined;
-  const mine: string[] = [];
-  try {
-    const tab = await page();
-    const examples = new Set(await Promise.all(tab.host.seedScripts().map(sourceOf)));
-    const kept = await tab.host.request("projects", { method: "GET" });
-    // Each script is read and its digest taken here: a tab that has kept an older host lists none.
-    const scripts = new Map<string, string>();
-    const browser = await Promise.all(
-      flatten(((await kept.json()) as ProjectList).tree).map(async (part) => {
-        const read = await tab.host.request(`projects/${route(part.path)}`, { method: "GET" });
-        const script = ((await read.json()) as { script: string }).script;
-        scripts.set(part.path, script);
-        return { ...part, source: await sourceOf(script) };
-      }),
-    );
-    for (const part of partsToBring(browser, { examples, there: new Set(there.keys()), before: new Set(to.brought()) })) {
-      await place(part.path, scripts.get(part.path)!, part.source);
-      mine.push(part.source);
-      count += 1;
-    }
-  } catch (failed) {
-    left = `not every part of this browser reached your account on ${to.host}: ${(failed as Error).message}\nThe rest are still in this browser: sign out to open them.`;
-  }
-  to.bring(mine);
-
-  if (!open) return { count, left };
-  const source = await sourceOf(open.script);
-  // The very script, wherever it is now; an example by its name; and only then a new part.
-  const path = there.get(source) ?? (taken.has(open.name) ? open.name : await place(open.name, open.script, source).catch(() => undefined));
-  return { path, count, left };
+  if (!account) return undefined;
+  return broughtInto(account, copyWanted, {
+    list: () => get<ProjectList>("projects"),
+    create: createProject,
+    copyShared: async (link) => (await post<{ name: string }>("copy-shared", { link })).name,
+    tab: async () => (await page()).host,
+  });
 }
 
 /** What the host has seen an agent do on the MCP endpoint it also serves. */
@@ -453,6 +396,9 @@ export const mcpThroughRelay = inTab;
  * window then builds what the user opens or edits and nothing on its own.
  */
 export const buildsAreCounted = account !== null;
+
+/** Whether a part's script runs apart from this page, which holds an account's sign-in; the dev server has no such build of it to load. */
+export const scriptsRunApart = account !== null && !import.meta.env.DEV;
 
 /** Whether the kernel runs in this page, one worker for every build. */
 export const kernelInPage = inTab;
@@ -638,6 +584,20 @@ export interface AvailableUpdate {
  */
 export function checkForUpdate(): Promise<AvailableUpdate | null> {
   return inTauri ? invoke<AvailableUpdate | null>("check_for_update") : Promise.resolve(null);
+}
+
+export interface UpdateDownload {
+  version: string;
+  current: string;
+  /** Null until the size of the download is known. */
+  percent: number | null;
+}
+
+/** Follow the update the desktop app is downloading; null once it stopped without installing. */
+export function onUpdateDownload(listener: (download: UpdateDownload | null) => void): () => void {
+  if (!inTauri) return () => {};
+  const listening = listen<UpdateDownload | null>("update-download", (event) => listener(event.payload));
+  return () => void listening.then((stop) => stop());
 }
 
 /** Install the update `checkForUpdate` announced and relaunch; resolves only on failure paths. */

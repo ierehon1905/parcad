@@ -135,8 +135,26 @@ def listed(folder):
 def profiles_of(target):
     """Every folder cargo builds a profile in, target/<profile> or target/<name>/<triple>/<profile>."""
     for pattern in ("*", "*/*", "*/*/*"):
-        for marker in target.glob(f"{pattern}/.fingerprint"):
-            yield marker.parent
+        for profile in target.glob(pattern):
+            # Rust 1.97 kept .fingerprint/; 1.101 keeps build/<package>/<hash>/fingerprint/.
+            if (profile / ".fingerprint").is_dir() or next(profile.glob("build/*/*/fingerprint"), None):
+                yield profile
+
+
+class Unit:
+    """One build of one crate, in the folder of its own that cargo 1.101 gives it."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.crate = folder.parent.name
+        self.hash = folder.name
+        # lib-parcad_host, test-lib-parcad_host, run-build-script-..: what of the crate this is.
+        self.kind = next((entry.stem for entry in listed(folder / "fingerprint") if entry.suffix == ".json"), None)
+        self.built_at = max((built_at(folder / part) for part in ("fingerprint", "out") if (folder / part).is_dir()), default=now)
+
+
+def units_of(profile):
+    return [Unit(marker.parent) for marker in profile.glob("build/*/*/fingerprint")]
 
 
 def workspace_version(checkout):
@@ -150,22 +168,27 @@ def workspace_version(checkout):
 class Timeline:
     """Which version was being built when, from the builds that recorded theirs."""
 
-    def __init__(self, deps, current):
+    def __init__(self, deps, units, current):
         stamped = []
         self.version_of = {}
-        self.unit_built_at = {}
+        self.unit_built_at = {unit.hash: unit.built_at for unit in units}
+        notes = []
         for entry in deps:
             name = HASHED.match(entry.name)
-            if entry.suffix != ".d" or not name or not entry.name.startswith(VERSIONED):
-                continue
+            if entry.suffix == ".d" and name and entry.name.startswith(VERSIONED):
+                notes.append((entry, name[2]))
+        for unit in units:
+            if unit.crate.startswith(VERSIONED):
+                notes += [(entry, unit.hash) for entry in listed(unit.folder / "out") if entry.suffix == ".d"]
+        for entry, unit in notes:
             try:
                 stamp = STAMP.search(entry.read_text(errors="replace"))
                 at = entry.stat().st_mtime
             except OSError:
                 continue
-            self.unit_built_at[name[2]] = at
+            self.unit_built_at[unit] = at
             if stamp:
-                self.version_of[name[2]] = stamp[1]
+                self.version_of[unit] = stamp[1]
                 stamped.append((at, stamp[1]))
         stamped.sort()
         self.times = [at for at, _ in stamped]
@@ -193,7 +216,11 @@ def prune_dead_versions(target, version):
     freed = 0
     for profile in profiles_of(target):
         deps = listed(profile / "deps")
-        timeline = Timeline(deps, version)
+        units = units_of(profile)
+        timeline = Timeline(deps, units, version)
+        for unit in units:
+            if unit.crate.startswith(VERSIONED) and timeline.is_dead(unit.folder, unit.crate, unit.hash):
+                freed += remove(unit.folder)
         for entry in deps + listed(profile / ".fingerprint") + listed(profile / "build"):
             name = HASHED.match(entry.name)
             if name and entry.name.startswith(VERSIONED) and timeline.is_dead(entry, name[1], name[2]):
@@ -210,6 +237,9 @@ def prune_spares(target):
     freed = 0
     for profile in profiles_of(target):
         copies = defaultdict(list)
+        for unit in units_of(profile):
+            if unit.crate.startswith(OURS):
+                copies["unit", unit.crate, unit.kind].append((unit.built_at, unit.folder))
         for entry in listed(profile / "incremental"):
             name = INCREMENTAL.match(entry.name)
             if name:
@@ -239,6 +269,8 @@ def last_build(target):
                 newest = max(newest, folder.stat().st_mtime)
         for entry in listed(profile / "incremental"):
             newest = max(newest, built_at(entry))
+        for unit in units_of(profile):
+            newest = max(newest, unit.built_at)
     return newest
 
 

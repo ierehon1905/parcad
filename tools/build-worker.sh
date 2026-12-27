@@ -27,7 +27,7 @@ profile=iterate
 select=(-p parcad-occt --features kernel)
 case "${1:-}" in
   --release) profile=release ;;
-  --with-workspace) select=(--workspace --exclude occt-sys --features parcad-occt/kernel) ;;
+  --with-workspace) select=(--workspace --exclude occt-sys --features parcad-occt/kernel,parcad-cli/check-shares) ;;
   "") ;;
   *) echo "usage: tools/build-worker.sh [--release | --with-workspace]" >&2; exit 2 ;;
 esac
@@ -77,7 +77,7 @@ fi
 # A PARCAD_OCCT_PREBUILT install was compiled elsewhere; its flags live under
 # its own build tree, not this checkout's target/.
 flag_root="${PARCAD_OCCT_PREBUILT:+$PARCAD_OCCT_PREBUILT/build}"
-flags=$(find ${flag_root:-$target/$profile/build/occt-sys-*/out/build} -name flags.make -path "*TKBO*" 2>/dev/null | head -1 || true)
+flags=$(find ${flag_root:-$target/$profile/build/occt-sys/*/out/build} -name flags.make -path "*TKBO*" 2>/dev/null | head -1 || true)
 if [ -z "$flags" ]; then
   # A Visual Studio build writes .vcxproj files, not flags.make.
   echo "opencascade:      optimisation not checked (no flags.make under the OCCT build)"
@@ -89,7 +89,7 @@ else
     echo "WARNING: OpenCASCADE was built WITHOUT optimisation." >&2
     echo "  Booleans and fillets will run several times slower than they should." >&2
     echo "  Cause: CXXFLAGS set in your environment overrides .cargo/config.toml." >&2
-    echo "  Fix:   unset CXXFLAGS CFLAGS && rm -rf $target/*/build/occt-sys-* && $0" >&2
+    echo "  Fix:   unset CXXFLAGS CFLAGS && rm -rf $target/*/build/occt-sys && $0" >&2
     echo "  Flags: $(grep '^CXX_FLAGS =' "$flags")" >&2
   fi
 fi

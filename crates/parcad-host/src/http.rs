@@ -130,7 +130,7 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
             // The same application again, for a model rather than a person. It
             // reaches `service` through the same functions, and the scripts it
             // sends run in `script`'s sandbox rather than the webview.
-            .nest_service("/mcp", mcp::service(assets.clone(), &[], false, None))
+            .nest_service("/mcp", mcp::service(assets.clone(), &[], mcp::Around::default()))
             // Everything else is the frontend. Registered last and as a fallback so
             // no asset name can ever shadow an API route.
             .fallback(asset)
@@ -139,12 +139,14 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
     // Every `/api` route too, not `/mcp` alone: an agent service builds and
     // exports a part over them. No frontend, which could carry no bearer.
     let page = front_page(accounts.links().host(), accounts.edge().is_some(), accounts.policy().limits.part_lifetime);
+    let shared_pages = accounts.shares().map_or_else(Router::new, |shares| shared::pages(shares, assets.clone()));
     let front = move || std::future::ready(Html(page.clone()));
+    let around = mcp::Around { courier: accounts.edge().is_some(), window: accounts.window(), sharing: accounts.shares().is_some() };
     // Each `/api` request is admitted as a tool call is; `/mcp` admits per
     // tool, inside `Parcad::call_tool`, where a limit is a tool result.
     let guarded = api()
         .route_layer(axum::middleware::from_fn(admitted))
-        .nest_service("/mcp", mcp::service(assets.clone(), &accounts.hosts(), accounts.edge().is_some(), accounts.window()))
+        .nest_service("/mcp", mcp::service(assets.clone(), &accounts.hosts(), around))
         .layer(axum::middleware::from_fn_with_state(Arc::new(accounts), authenticate));
     // Unguarded, so a client looking for OAuth metadata hears that there is
     // none rather than a challenge it takes to mean "sign in".
@@ -160,6 +162,7 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
         .route("/fonts/geist.woff2", get(icon))
         .route("/fonts/geist-mono.woff2", get(icon))
         .with_state(assets)
+        .merge(shared_pages)
         .merge(guarded)
         .fallback(no_route)
 }
@@ -285,6 +288,7 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/export/3mf", post(export_3mf))
         .route("/api/export/step", post(export_step))
         .merge(photo::routes())
+        .merge(shared::routes())
         // What export_part and a reply's `markdown` wrote, back as a download:
         // the only way a file in a hosted account's folder reaches its client.
         .route("/api/exports/{*name}", get(export_file))
@@ -341,12 +345,16 @@ async fn admitted(request: Request, next: Next) -> Response {
             max: limit as u64 / 1024,
         });
     };
+    // Asking for it again is no loop: a link is closed and opened.
+    let shares = parts.method == axum::http::Method::POST
+        && route.starts_with("/api/shared/")
+        && serde_json::from_slice::<routes::ShareRequest>(&bytes).is_ok_and(|asked| asked.builds());
     let tool = format!("{} {route}", parts.method);
     let client = crate::stats::client_of(None, parts.headers.get(header::USER_AGENT).and_then(|agent| agent.to_str().ok()));
     let ask = crate::limits::Ask {
         tool: &tool,
         arguments: &bytes,
-        kind: if builds { crate::limits::Kind::Build } else { crate::limits::Kind::Light },
+        kind: if builds || shares { crate::limits::Kind::Build } else { crate::limits::Kind::Light },
         exports: route.starts_with("/api/export/"),
         loops: builds,
     };
@@ -572,6 +580,7 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
 
 mod evaluated;
 mod photo;
+mod shared;
 use evaluated::{arriving, build_project, evaluate, EvaluateRequest};
 
 /// Geometry work is blocking and slow — the OCCT path is a whole subprocess.
@@ -774,7 +783,7 @@ impl IntoResponse for Failed {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tenant::tests::{links, PUBLIC_HOST};
     use crate::tenant::TenantId;
@@ -797,7 +806,7 @@ mod tests {
         serving(Arc::new(NoAssets), accounts)
     }
 
-    fn serving(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> u16 {
+    pub(crate) fn serving(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> u16 {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a spare port");
         let port = listener.local_addr().expect("the port").port();
         listener.set_nonblocking(true).expect("non-blocking");
@@ -850,15 +859,15 @@ mod tests {
         url.strip_prefix(&format!("https://{PUBLIC_HOST}")).expect("the public host")
     }
 
-    struct Reply {
-        status: u16,
-        head: String,
-        bytes: Vec<u8>,
-        body: String,
+    pub(crate) struct Reply {
+        pub(crate) status: u16,
+        pub(crate) head: String,
+        pub(crate) bytes: Vec<u8>,
+        pub(crate) body: String,
     }
 
     impl Reply {
-        fn header(&self, name: &str) -> Option<&str> {
+        pub(crate) fn header(&self, name: &str) -> Option<&str> {
             self.head.lines().find_map(|line| {
                 let (key, value) = line.split_once(':')?;
                 key.eq_ignore_ascii_case(name).then(|| value.trim())
@@ -867,7 +876,7 @@ mod tests {
     }
 
     /// One HTTP/1.1 request over a socket of its own, read whole.
-    fn exchange(port: u16, verb: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+    pub(crate) fn exchange(port: u16, verb: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the host listens");
         let mut request = format!("{verb} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
         if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("host")) {
@@ -910,7 +919,7 @@ mod tests {
         }
     }
 
-    fn bearer(token: &str) -> String {
+    pub(crate) fn bearer(token: &str) -> String {
         format!("Bearer {token}")
     }
 
@@ -1260,6 +1269,35 @@ mod tests {
             ],
             &body,
         )
+    }
+
+    /// A viewer's wait costs an account nothing, and one that lost its `after` on the way is refused: read as a
+    /// call to build, it spent a day's allowance in 90 minutes. A page from before `watch_part` waits as it did.
+    #[test]
+    fn a_viewers_wait_builds_nothing_and_is_never_taken_for_a_build() {
+        let mut limits = crate::limits::Limits::hosted();
+        limits.build_seconds_per_day = Some(0);
+        let (dir, acme, _, port) = governed_accounts(limits, 4);
+        let project = dir.join("tenants/acme/bracket.parcad");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("part.js"), "return box(1, 1, 1);").unwrap();
+        let asked = |tool: &str, arguments: serde_json::Value| {
+            let reply: serde_json::Value = serde_json::from_str(&call_tool(port, &acme, tool, arguments).body).unwrap();
+            reply["result"].clone()
+        };
+
+        let answered = asked("watch_part", serde_json::json!({ "project": "bracket", "after": "an older one" }));
+        assert_eq!(answered["structuredContent"]["changed"], true, "{answered}");
+        assert!(answered["structuredContent"]["version"].is_string(), "{answered}");
+        let before = asked("view_part", serde_json::json!({ "project": "bracket", "after": "an older one" }));
+        assert_eq!(before["structuredContent"], answered["structuredContent"], "{before}");
+
+        let halved = asked("watch_part", serde_json::json!({ "project": "bracket" }));
+        assert_eq!(halved["isError"], true, "{halved}");
+        assert!(halved["content"][0]["text"].as_str().unwrap().contains("after"), "{halved}");
+        let built = asked("view_part", serde_json::json!({ "project": "bracket" }));
+        assert_eq!(built["_meta"]["parcad/limit"]["type"], "rate_limited", "a build is still admitted as one: {built}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A limit reaches the model as a tool result, never a protocol error:

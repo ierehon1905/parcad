@@ -112,7 +112,7 @@ fn under_the_seam(shape: &Shape, frame: [DVec3; 3], (lo, hi): (DVec3, DVec3), pl
     };
     let middle = (first[0] + last[1]) / 2.0;
     let centred: Vec<[f64; 2]> = stretches.iter().map(|s| s.map(|a| a - middle)).collect();
-    breadcrumb(&format!("a seam across {centred:.3?} about {middle:.3} mm"));
+    note(&format!("a seam across {centred:.3?} about {middle:.3} mm"));
     let beside = (hi.x - middle).max(middle - lo.x);
     let region = seam.region(&centred, beside, plane - lo.z).map_err(|e| anyhow::anyhow!(e))?;
     let at = |along: f64| move |[out, a]: [f64; 2]| across * (a + middle) + up * (plane + out) + depth * along;

@@ -1308,7 +1308,7 @@ export class Viewport {
    * the view with the bodies as posed: flown to, unless `fly` is false. A drag
    * on the way cancels the flight.
    */
-  look(from: readonly [number, number, number], fly = true) {
+  look(from: readonly [number, number, number], fly = true, takesMs = FLIGHT_MS) {
     // Fitted to the pane as it is now, even before the ResizeObserver has said it changed: the old shape crops the part.
     const drawn = this.renderer.getSize(new THREE.Vector2());
     if (this.pendingResize || drawn.x !== this.container.clientWidth || drawn.y !== this.container.clientHeight) this.resize();
@@ -1317,7 +1317,8 @@ export class Viewport {
     if (box.isEmpty()) return;
     const goal = this.fitting(box, new THREE.Vector3(...from).normalize());
     this.flight = {
-      startedAt: fly ? performance.now() : -FLIGHT_MS,
+      startedAt: fly ? performance.now() : -takesMs,
+      takesMs,
       from: { target: this.controls.target.clone(), offset: this.camera.position.clone().sub(this.controls.target) },
       to: { target: goal.target, offset: goal.position.sub(goal.target) },
     };
@@ -1357,7 +1358,7 @@ export class Viewport {
   }
 
   private fly(flight: Flight) {
-    const t = Math.min(1, (performance.now() - flight.startedAt) / FLIGHT_MS);
+    const t = Math.min(1, (performance.now() - flight.startedAt) / flight.takesMs);
     const eased = t * t * (3 - 2 * t);
     this.controls.target.lerpVectors(flight.from.target, flight.to.target, eased);
     this.camera.position.copy(this.controls.target).add(sphericalLerp(flight.from.offset, flight.to.offset, eased));
@@ -1941,6 +1942,7 @@ interface DrawnBody {
 
 interface Flight {
   startedAt: number;
+  takesMs: number;
   from: { target: THREE.Vector3; offset: THREE.Vector3 };
   to: { target: THREE.Vector3; offset: THREE.Vector3 };
 }

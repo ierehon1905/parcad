@@ -25,6 +25,7 @@ import { MovementRows } from "../ui/movement-rows";
 import { TooltipLayer, tip } from "../ui/tooltip";
 import { PhotoDress, type DressOffer, type DressSignals } from "../ui/photo-dress";
 import { useDismiss } from "../ui/use-dismiss";
+import { said, words, type Said } from "../words";
 import { ViewToolsPanel, cutAcross, type SectionSignals } from "../ui/view-tools-panel";
 import { standAsDrawn, standOnBed, type PrintLayout } from "../print-view";
 import type { Bounds, Viewport } from "../viewport";
@@ -51,10 +52,10 @@ const layout = signal<PrintLayout | undefined>(undefined);
 type View = "model" | "print" | "photo";
 const view = signal<View>("model");
 const printing = computed(() => view.value === "print");
-const VIEWS: Record<View, { icon: IconName; label: string; text: string }> = {
-  model: { icon: "kernel", label: "Model", text: "The part as it is used." },
-  print: { icon: "plate", label: "Print", text: "Its pieces on your printer's bed, the way they print. One that does not fit is red." },
-  photo: { icon: "photo", label: "Photo", text: "Lit and photographed as you turn it. It sharpens once you stop." },
+const VIEWS: Record<View, { icon: IconName; text: "modelText" | "printText" | "photoText" }> = {
+  model: { icon: "kernel", text: "modelText" },
+  print: { icon: "plate", text: "printText" },
+  photo: { icon: "photo", text: "photoText" },
 };
 /** Whether this page has a graphics card to trace a photo on. */
 const photographed = signal(false);
@@ -63,7 +64,7 @@ const dress: DressSignals = { scene: signal("window"), material: signal(""), lay
 /** What there is to pick from: the server's word, with the first photo. */
 const dresses = signal<DressOffer | undefined>(undefined);
 /** What the photo is waiting for, or why there is none. */
-const photoSays = signal<string | undefined>(undefined);
+const photoSays = signal<Said | undefined>(undefined);
 /** The views this part and this page have, Model always among them. */
 const views = computed(() => {
   const offered: Record<View, boolean> = { model: true, print: layout.value !== undefined, photo: photographed.value };
@@ -81,7 +82,7 @@ const wide = signal(WIDE.matches);
 WIDE.addEventListener("change", () => (wide.value = WIDE.matches));
 /** As narrow as a phone, or as a chat beside something else. */
 const NARROW = matchMedia("(max-width: 26rem)");
-const narrow = signal(NARROW.matches);
+export const narrow = signal(NARROW.matches);
 NARROW.addEventListener("change", () => (narrow.value = NARROW.matches));
 export const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
 /** A small card that can be expanded is for looking: the work is done where it expands to, so it shows two buttons and whatever tool is in use. */
@@ -95,7 +96,7 @@ export function mountControls(
   marksLine: HTMLElement,
   onRequestDisplayMode: ((mode: McpUiDisplayMode) => void) | undefined,
   /** Traces photos of the part into `canvas`. */
-  photograph: (canvas: HTMLCanvasElement, says: (what: string | undefined) => void, offers: (what: DressOffer) => void) => Photographer,
+  photograph: (canvas: HTMLCanvasElement, says: (what: Said | undefined) => void, offers: (what: DressOffer) => void) => Photographer,
 ) {
   framed = viewport;
   viewportRef.current = viewport;
@@ -251,7 +252,7 @@ function OnView({
       ? "fullscreen"
       : undefined;
   const modeLabel =
-    displayMode.value === "fullscreen" ? "Back to chat" : displayMode.value === "pip" ? "Restore" : "Expand";
+    displayMode.value === "fullscreen" ? words.value.backToChat : displayMode.value === "pip" ? words.value.restore : words.value.expand;
   return (
     <>
       <div class="pointer-events-none absolute inset-2 flex items-start gap-2">
@@ -294,7 +295,7 @@ function BackToList() {
   if (!listOffered.value) return null;
   return (
     <Glass variant="hud" layout="pointer-events-auto p-1">
-      <IconButton icon="parts" label="My parts" onClick={() => wayBack.value?.go()} {...tip({ title: "My parts" })} />
+      <IconButton icon="parts" label={words.value.myParts} onClick={() => wayBack.value?.go()} {...tip({ title: words.value.myParts })} />
     </Glass>
   );
 }
@@ -317,16 +318,16 @@ function ViewSwitch({ viewport }: { viewport: Viewport }) {
   if (views.value.length < 2) return null;
   return (
     <Glass variant="hud" layout="pointer-events-auto p-1 text-tiny">
-      <div class={SEGMENT_TROUGH} role="group" aria-label="Shown as">
+      <div class={SEGMENT_TROUGH} role="group" aria-label={words.value.shownAs}>
         {views.value.map((name) => (
           <Toggle
             key={name}
             size="segment"
             pressed={view.value === name}
             onClick={() => show(name, viewport)}
-            {...tip({ title: VIEWS[name].label, text: VIEWS[name].text })}
+            {...tip({ title: words.value[name], text: words.value[VIEWS[name].text] })}
           >
-            <span class="px-1">{VIEWS[name].label}</span>
+            <span class="px-1">{words.value[name]}</span>
           </Toggle>
         ))}
       </div>
@@ -355,28 +356,28 @@ function MoreMenu({ viewport }: { viewport: Viewport }) {
       {open.value && <div class="pointer-events-auto fixed inset-0 z-30" />}
       <div ref={host} class="pointer-events-auto relative z-40">
         <Glass variant="hud" layout="p-1">
-          <IconButton icon="more" label="More" pressed={open.value} aria-haspopup="menu" aria-expanded={open.value} onClick={() => (open.value = !open.value)} />
+          <IconButton icon="more" label={words.value.more} pressed={open.value} aria-haspopup="menu" aria-expanded={open.value} onClick={() => (open.value = !open.value)} />
         </Glass>
         {open.value && (
           <Glass variant="menu" layout="absolute top-full left-0 mt-1.5 w-max p-1">
-            <div role="menu" aria-label="More">
+            <div role="menu" aria-label={words.value.more}>
               {views.value.length > 1 && (
                 <>
                   {views.value.map((name) => (
-                    <MenuRow key={name} role="menuitemradio" icon={VIEWS[name].icon} label={VIEWS[name].label} on={view.value === name} onClick={pick(() => show(name, viewport))} />
+                    <MenuRow key={name} role="menuitemradio" icon={VIEWS[name].icon} label={words.value[name]} on={view.value === name} onClick={pick(() => show(name, viewport))} />
                   ))}
                   <hr class="mx-2 my-1 border-t border-line" />
                 </>
               )}
               {/* Where the chat passes no marks on, there is nobody to draw for. */}
-              {heard.value && <MenuRow role="menuitemcheckbox" icon="pencil" label="Draw on the part" on={drawing.value} onClick={pick(() => {
+              {heard.value && <MenuRow role="menuitemcheckbox" icon="pencil" label={words.value.draw} on={drawing.value} onClick={pick(() => {
                 show("model", viewport);
                 takePencil(!pencil.value);
               })} />}
               <MenuRow
                 role="menuitemcheckbox"
                 icon="section"
-                label="Section"
+                label={words.value.section}
                 on={cutting}
                 onClick={pick(() => {
                   show("model", viewport);
@@ -403,7 +404,7 @@ function PhotoTools() {
       )}
       {photoSays.value && (
         <Glass variant="hud" layout="max-w-60 px-2.5 py-1.5 text-tiny text-ink-dim">
-          {photoSays.value}
+          {said(photoSays.value, words.value)}
         </Glass>
       )}
     </>
@@ -424,7 +425,7 @@ function FloatingBodies() {
   if (!wide.value || bodies.value.length < 2 || printing.value) return null;
   return (
     <Glass variant="hud" layout="pointer-events-auto flex min-h-0 w-40 flex-col py-1.5 px-1">
-      <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">Bodies</h3>
+      <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">{words.value.bodies}</h3>
       <div class="min-h-0 overflow-y-auto">
         <BodyRows rows={treeOf(bodies.value)} layout="column" />
       </div>
@@ -442,12 +443,12 @@ function Tools() {
     <Glass variant="hud" layout="pointer-events-auto flex flex-col gap-1 p-1">
       <IconButton
         icon="pencil"
-        label="Draw on the part"
+        label={words.value.draw}
         pressed={drawing.value}
         onClick={() => takePencil(!pencil.value)}
         {...tip({
-          title: "Draw on the part",
-          text: "Circle or paint a place, and the assistant reads where it is. Press again to turn the part.",
+          title: words.value.draw,
+          text: words.value.drawText,
           key: "Shift",
         })}
       />
@@ -457,9 +458,10 @@ function Tools() {
 
 /** What a press on the part does now, in as many words as the line has room for. */
 function howToMark(): string {
-  if (!wide.value) return drawing.value ? "Drag to draw" : "Tap to pin a spot";
-  if (drawing.value) return "Drag to circle or paint an area · click to pin a spot";
-  return heard.value ? "Click to pin a spot · take the pencil to circle or paint an area" : "Click to pin a spot";
+  const { dragToDraw, tapToPin, dragOrClick, clickOrPencil, clickToPin } = words.value;
+  if (!wide.value) return drawing.value ? dragToDraw : tapToPin;
+  if (drawing.value) return dragOrClick;
+  return heard.value ? clickOrPencil : clickToPin;
 }
 
 /** What is marked for the assistant, on the status line under the part rather than over it. */
@@ -469,21 +471,21 @@ function Marks() {
   if (count === 0) {
     return <span class="truncate text-ink-dim">{howToMark()}</span>;
   }
-  const what = !wide.value ? `${count} marked` : count === 1 ? "1 spot marked" : `${count} spots marked`;
+  const what = wide.value ? words.value.spotsMarked(count) : words.value.marked(count);
   return (
     <span class="flex min-w-0 items-center gap-1.5">
       <span class="size-1.5 shrink-0 rounded-full bg-accent" />
       <span class="truncate text-ink">
         {what}
-        {(wide.value || !heard.value) && <span class="text-ink-dim">{heard.value ? " for the assistant" : " · this chat does not pass marks on"}</span>}
+        {(wide.value || !heard.value) && <span class="text-ink-dim">{heard.value ? words.value.forAssistant : words.value.marksNotPassed}</span>}
       </span>
       <button
         type="button"
         class="shrink-0 rounded px-1 text-ink-dim underline decoration-line underline-offset-2 hover:text-ink cursor-pointer"
         onClick={clearMarks}
-        {...tip({ title: "Clear the marks", key: "Esc" })}
+        {...tip({ title: words.value.clearMarks, key: "Esc" })}
       >
-        clear
+        {words.value.clear}
       </button>
     </span>
   );
@@ -534,7 +536,7 @@ function FoldedBodies({ rows }: { rows: TreeRow<ShownBody>[] }) {
     <div ref={host} class="relative">
       <button type="button" aria-expanded={open.value} class={`${CHIP} ${CHIP_COLOURS.shown} h-8`} onClick={() => (open.value = !open.value)}>
         <Icon name="eye" class="size-3.5 shrink-0" />
-        <span>{shown < all ? `${shown} of ${all} bodies` : `${all} bodies`}</span>
+        <span>{shown < all ? words.value.someBodies(shown, all) : words.value.allBodies(all)}</span>
         <Icon name="chevron" class="size-3.5 shrink-0 text-ink-dim" />
       </button>
       {open.value && (
@@ -604,7 +606,7 @@ function GroupChip({ group, layout }: { group: GroupNode<ShownBody>; layout: Lay
         <button
           type="button"
           aria-expanded={open.value}
-          aria-label={open.value ? `Fold ${group.name}` : `Unfold ${group.name}`}
+          aria-label={open.value ? words.value.fold(group.name) : words.value.unfold(group.name)}
           class="flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-ink-dim hover:bg-panel-2 hover:text-ink"
           onClick={() => (open.value = !open.value)}
         >

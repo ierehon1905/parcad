@@ -40,7 +40,7 @@ export function AgentLink() {
         type="button"
         class={
           chip.call
-            ? "flex items-center gap-1.5 px-2 py-1 bg-accent-deep text-ink border border-accent-edge rounded-md text-small cursor-pointer hover:border-accent"
+            ? "flex items-center gap-1.5 px-2 py-1 bg-accent-deep text-ink border border-accent-edge rounded-md text-small whitespace-nowrap cursor-pointer hover:border-accent"
             : `flex items-center gap-1.5 px-1 py-1 font-mono text-small cursor-pointer hover:text-ink ${chip.tone}`
         }
         {...(open.value ? {} : tip({ title: "Your AI, in this tab", text: chip.detail }))}

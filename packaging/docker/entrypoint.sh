@@ -38,6 +38,10 @@ fi
 if [ -n "${PARCAD_WINDOW:-}" ]; then
     edge+=(--window "$PARCAD_WINDOW")
 fi
+# PARCAD_SHARED_AT: where people reach this server's pages of shared parts, ending in /p; unset, no part can be shared by link.
+if [ -n "${PARCAD_SHARED_AT:-}" ]; then
+    edge+=(--shared-at "$PARCAD_SHARED_AT")
+fi
 # PARCAD_REVOKED: account ids refused however they arrive, separated by spaces or commas.
 if [ -n "${PARCAD_REVOKED:-}" ]; then
     tr -s ', ' '\n' <<<"$PARCAD_REVOKED" > /tmp/parcad-revoked

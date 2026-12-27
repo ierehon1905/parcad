@@ -1,0 +1,15 @@
+{
+  "name": "refuse-chamfers-past-their-room",
+  "script": "eval/scripts/refuse-chamfers-past-their-room.js",
+  "why": "The capped post of chamfers-beside-a-sharp-ledge at 1.08 mm. The flare's slanted edge is 2.512 mm long and meets the cap's edge at 45.8 degrees, so chamfers of size d leave something of it only while d·cot(22.9°) is shorter: 1.063 mm, known without the kernel. 1.05 builds, in the other case. If this passes, a chamfer has run over its neighbour; if the largest size it names falls well below 1.05, the corner patch is wrong again: before vendored patch 0023 this said that no distance built, after 20 s.",
+  "brep": {
+    "timeout_s": 40.0,
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "chamfers 24 edge(s) by 1.08 mm",
+        "Largest distance measured to build on these edges: 1.05 mm"
+      ]
+    }
+  }
+}

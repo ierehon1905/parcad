@@ -265,6 +265,15 @@ cp -R target/release/bundle/macos/parcad.app /tmp/ && cd /tmp
 env -u PARCAD_OCCT_WORKER PARCAD_HTTP_PORT=4299 /tmp/parcad.app/Contents/MacOS/parcad-app
 ```
 
+### tauri-build before 2.7 cannot bundle on Rust 1.101
+
+It takes the target directory as three levels above `OUT_DIR`, and Cargo 1.101
+put a level more there: it copied the sidecars and licences into
+`target/release/build/`, among Cargo's own folders. CI's bundle for Linux, with
+the photo renderers, stopped with `Is a directory` at `tauri-build-2.6.3/src/lib.rs:80`
+(2026-12-26). 2.7.0 and later look for the folder named `build` instead. The
+Tauri crates and both `@tauri-apps` packages move together, at one minor version.
+
 ### tauri-build copies the sidecar beside every app it builds
 
 Its build step (`copy_binaries`, tauri-build 2.6.3) deletes
@@ -326,11 +335,11 @@ gave exit 126, and the same image repacked with 0755 reached `parcad-app`.
 
 ### zsh aborts a command on an unmatched glob
 
-`rm -rf target/release/build/occt-sys-* target/debug/build/occt-sys-*` dies on
+`rm -rf target/release/build/occt-sys/* target/debug/build/occt-sys/*` dies on
 the second (already-deleted) glob *before running anything*. Use:
 
 ```bash
-find target -maxdepth 3 -name "occt-sys-*" -type d -exec rm -rf {} +
+find target -maxdepth 3 -name occt-sys -type d -exec rm -rf {} +
 ```
 
 ### The WebAssembly kernel: four ways a build links something else
@@ -371,6 +380,15 @@ file's own name instead, for every file, the entry included.
 A statement starting `declare(…)` in a `.ts` file is read as an ambient
 declaration and erased, with no warning. Do not start a statement with a
 TypeScript modifier's name.
+
+### Bun 1.5 and a socket the server closed
+
+Under Bun 1.5.0 the relay's test of a newer tab taking the link ran for about 11 s,
+against milliseconds under 1.3.13, on the same Linux runner and the same
+`wrangler dev` (2026-12-26). It waits for the older tab's socket to report the
+close the relay sent. Past the 5 s a test may take, Bun kills `wrangler` with it,
+and the two tests after it fail too. `hosted.yml` pins 1.3.13 for the relay and the
+edge; before moving to a newer Bun, run `(cd relay && bun test test)` under it.
 
 ### The MSI names a bundled file after its source, not its target *(fixed 2026-09-27)*
 
@@ -428,7 +446,8 @@ at each step, after a commit's `--fast`:
 | the worker | 56 | 4 |
 | host tests with the kernel | 63 | 0 |
 
-Every step of that lane now selects `--workspace --exclude occt-sys` and narrows
+Every step of that lane now selects `--workspace --exclude occt-sys --features
+parcad-cli/check-shares` (`workspace` in `tools/check.sh`) and narrows
 with `--bin`; `tools/build-worker.sh --with-workspace` is that selection for the
 worker. The corpus had the same fault in release: `cargo run -p parcad-eval`
 after `cargo build -p parcad-cli -p parcad-eval` compiled 20 units again, so the
@@ -471,6 +490,12 @@ A whole gate under it was still in its corpus six minutes in, its workers at
 the clamp and none can lift it, so `git push` under `taskpolicy` clamps the
 gate too. `tools/check-turn.py` refuses such a start and names the fix. The low
 priority was for several checks at once, and only one of a kind runs now.
+
+### Every worktree runs the main checkout's git hooks
+
+`core.hooksPath` can be an absolute path, and then a hook edited in a worktree is not
+the one its commit or push runs. A change to `.githooks/` takes effect once the
+checkout that path names has it (2026-12-26: a push ran the check it was replacing).
 
 ### Two checkouts sharing one `CARGO_TARGET_DIR` overwrite each other
 
@@ -1950,6 +1975,63 @@ of rays in the union's check (GOTCHAS.md, "A union that drops solids"). Getting 
 under 2.5 s means changing what the kernel computes for those, and then the
 reply is no longer the same bytes.
 
+### A letter's wall took five seconds to weigh *(fixed 2026-12-27)*
+
+Two letters dropped into a plate took 24 s of kernel time here, and eight 42 s. A
+hosted server is about three times slower a thread, so it stops such parts at 60 s.
+The time was in no one step: whatever asked for a volume or an area was slow, and it
+was asked for in the inset, in the mesh check and in every body lifted out.
+
+`BRepGProp_Gauss` integrates a face arc by arc, each weighted by dV, and refines an
+arc until its error is under `Eps` times the largest arc met so far. The top and
+bottom edge of a wall run along V = const and are worth nothing. A boolean writes
+their curves on the surface as B-splines whose V is constant but for rounding, so
+such an edge is worth 1e-10 mm³ of noise, and met first it was refined to a
+ten-millionth of that: 141 of the 142 million surface evaluations in the volume of
+an "O" were on those two edges. An edge drawn by an extrusion has a straight line
+there and exactly dV = 0, which is why a letter by itself was quick and the same
+letter in a plate was not.
+
+Patch 0024 takes such an arc after the ones that contribute, or leaves it out where
+the strip it sweeps is under a billionth of the face. Volumes agree to 6e-12 of
+themselves. The volume of the "O" went from 5040 to 10 ms, the two letters to 4.4 s
+and the eight to 9.2, with the changes below; the MCP replies are the same text.
+
+- **A slow volume is an edge, not a face.** Count evaluations by boundary arc
+  before splitting faces or loosening `Eps`: both hide it.
+- **Two things in the same parts were measured again for nothing.** A piece with
+  straight walls was sliced at every height for one and the same outline
+  (`dropped_in::outlines_apart`, `Shape::flats_across`), and an inset sampled its
+  whole outline again for every point it checked (`ParcadSampledWire`).
+- **The depth of an overlap** grew a ball at each of up to 4000 points to its full
+  size, where only the largest is reported. A ball is given up once it is known to
+  be no larger than the best so far (`perceive::inscribed`, `beats`): the same
+  depth and the same point, 3 to 7 times sooner.
+
+Held by `eval/cases/drop-in-letter.json`: 16.9 to 1.7 s, in the default 20.
+
+### A piece in many parts was lifted out part by part *(fixed 2026-12-27)*
+
+A dropped-in body can be many separate parts of one colour. Each part's way out was
+a boolean of its own against the whole host, and each of those reads every wall of
+the host again, so the cost went with the square of the count: four bodies of 181
+thin parts with curved ends took 75 s of their 88 there. All the ways out of one
+height are now one boolean (`dropped_in::most_shared`), each an argument of its own:
+parts that touch would be one argument that crosses itself in a compound. Where it
+finds nothing, nothing is in the way; where it finds something, each part near it is
+asked alone as before, so a blocked volume is the same to the bit, and every part is
+asked if those do not add up to it. 88 to 12 s with the same reply.
+
+- **Straight walls need no proof by boolean.** `Column::of` compared a piece with its
+  own outline swept through it. Where `Shape::flats_across` finds flats at the two
+  ends alone and the outline's area times the height is the piece's volume, the piece
+  is that sweep, and two or three booleans are left out. The volume is what catches a
+  slice that lost a part: straight walls do not.
+- `Slice::apart` measured every corner to every segment. A segment whose box is
+  farther than the least so far is skipped.
+
+Held by `eval/cases/drop-in-many-studs.json`.
+
 ### A mesh refused on a sound solid
 
 Found 2026-12-21, looking for why hosted builds were still refused at meshing
@@ -2128,10 +2210,61 @@ after, timings apart, and the corpus passes unchanged. Of the edited keycap's
 3.3 s, 2.1 s is its build and mesh, nearly all of it booleans, 0.45 s volume,
 area and overhang, and 0.9 s the wall check's sweep and the print check's.
 
-### Body pairs are measured one after another, and the two ways round that were dropped
+### Body pairs are measured side by side, each on copies of its own
 
-The 25-body assembly above did not get faster: 4.5 s of its 7.25 s is its 300
-body pairs, and they stay as they were. Tried on 2026-11-16:
+Since 2026-12-27 (`serve/pairs.rs`). Three things it rests on:
+
+- **A copy a pair.** A boolean widens tolerances on its operands in place, so
+  pairs of one body could not run at once and each pair read what the ones
+  before it had left. Every pair is now fitted on `Shape::private_copy` of both
+  bodies, taken when it starts, and the bodies stay as they were built: a fit
+  no longer depends on which others came first. Where two bodies are nearest at
+  many points alike, the one named (`closest_mm`) may be another of them than
+  before; the clearance is not.
+- **Which pairs may start.** `Exactly::sure` lists the pairs that will be
+  measured whatever the others come to, so none is measured that one at a time
+  would have left out. It is asked again until it lists none.
+- **The heaviest go first and alone.** OCCT splits one boolean over a pool of
+  threads the process shares, and a loop that starts while others hold them
+  runs on one thread to its end. Of the rocket engine's 96 pairs the nozzle
+  against its bolts takes 2.1 s with the pool and 8.6 s beside others, longer
+  than all the rest. A pair with more than a core's share of the faces whose
+  boxes meet (`Outline::faces_meeting`) therefore has the machine to itself, and
+  so has each of fewer pairs than there are cores: the six of three threaded
+  rods and a nut took 0.35 s longer side by side. A pair that is heavy for its
+  distance and not its boolean still loses: the lighthouse lens's 21 pairs take
+  3.3 s side by side and 2.8 s one at a time, which the allocator's gain on the
+  rest of its build covers (occt-sys patch 0025). The cure would be a pool that
+  lends a running loop the threads that come free.
+
+A request with a time to keep to (`Pairs::Within`, `FitPairs::within_ms`) loses
+every pair it measured if one outlasts it, and a pair beside others lasts longer.
+So they start side by side only while as much time is left as has gone by, and
+from then on one at a time up to the deadline (`Reach::starts_beside`).
+
+Kernel time of a cold build that measures the 17 nearest pairs exactly, `iterate`
+worker on 14 cores, that patch included. Each reply is the same bytes.
+
+| part | pairs measured | before | after | peak memory |
+|---|---|---|---|---|
+| rocket engine | 96 | 27.1 s | 17.3 s | 565 to 576 MB |
+| radial aircraft engine | 566 | 48.2 s | 33.9 s | 598 to 537 MB |
+| 60 strips in 8 bodies | 28 | 8.0 s | 5.3 s | 247 to 228 MB |
+| folding fan | 72 | 4.5 s | 2.8 s | 92 to 90 MB |
+| camera iris | 40 | 2.8 s | 1.9 s | 114 to 117 MB |
+| lighthouse lens | 21 | 6.7 s | 6.7 s | 171 to 175 MB |
+
+Of 81 more parts of several bodies, the corpus's and the examples', none became
+measurably slower.
+
+In a Linux container held to six cores and a hosted worker's 1.25 GB, the two
+engines build and measure in 35 s and 78 s and hold 850 MB at most, 785 MB with
+everything one at a time; the replies are the same and the corpus passes.
+
+What was dropped before that, and why:
+
+The 25-body assembly above did not get faster on 2026-11-16: 4.5 s of its
+7.25 s was its 300 body pairs. Tried then:
 
 - **Measuring the clearances ahead of the booleans.** A pair's fit intersects
   the two bodies and then measures their distance, and a boolean widens
@@ -2324,6 +2457,72 @@ at load or a warm worker. A "largest radius" is always one that was built and
 checked; a build out of time names the operation it was in and quotes none.
 
 Held by `eval/cases/fillet-wherever-it-stands.json`.
+
+### A rounded corner beside a sharp ledge came out as anything *(fixed 2026-12-26)*
+
+A square post under a wider, flared cap, every convex edge rounded by 1 mm:
+sound on a Mac, refused on x86_64 Linux after up to a minute, "its surface runs
+into itself (a vertex meets a vertex; 105 such places)". It read as a false alarm
+of the check. It was not one, and Linux was not at fault: the same Mac refused
+the same post at nine of 30 radii between 0.05 and 1.5 mm. 105 is 15 × 14 / 2,
+fifteen vertices that one tolerance had grown over.
+
+The ledge where the cap starts is concave, so it stays sharp, and it runs into
+the post's rounded corner. `ChFi3d_Builder::PerformMoreThreeCorner` fills that
+corner with a `GeomPlate` surface, and asked it for two things it cannot give:
+
+| | what was asked | what came out |
+|---|---|---|
+| a point twice | two boundaries that run into one another tangentially share an end; the 2D intersector finds that meeting or misses it on the last bits, and a missed one constrains the plate twice at one point | a singular system: the patch up to 5.6 mm off its own boundary, a vertex tolerance of 16.5 mm |
+| two planes at once | tangent to the post's round, at a point where the next boundary lies on the face across the sharp edge | at every radius, on every platform: the patch a tenth of the radius off, creased by up to 86° in waves, a vertex tolerance a fifth of the radius |
+
+`vendor/occt-sys/patches/0021` makes two boundaries meet where their ends
+coincide. `0022` holds the patch in position only against a round that ends
+beside a sharp edge, so the ledge's crease goes on round the corner. The widest
+tolerance falls from 0.22 mm to 0.001 at 1 mm.
+
+**The volume says it without the kernel.** Where every edge is straight or a
+circle and each corner stands clear of the next, rounds of radius r take off
+A·r² − B·r³: A is the sum of length × (tan(θ/2) − θ/2) over the edges, θ the turn
+between the two faces, and B is one number, since a corner at 2 mm is the corner
+at 1 mm twice as large. B read back from the measured volumes, 0.4 to 1.5 mm:
+
+| | before | 0021 alone | both |
+|---|---|---|---|
+| turned rectangular post, flared cap | 1.06 to 1.27, five radii of ten refused | 1.28 down to 1.14 | 1.252 to 1.257 |
+| triangular leg, tapered foot | 2.14 down to 1.28, three refused, one invalid | 2.06 down to 1.23 | 2.021 to 2.052 |
+
+So the radii that had built were wrong too, by up to 2 mm³ in 2,300, and no check
+said so. Sweep the radius and look at B before believing one that builds.
+
+**Chamfers failed at every size, by two more ways into the same patch.** Two
+chamfers that meet at an angle are two planes at once with no ledge needed, so
+`0022` releases them as well. And the ledge was cut where the furthest strip ends,
+1.000316 mm out, beside a chamfer that ends at 1.000000: a boundary 0.00045 mm long
+lay between, and the patch missed it by a hundred times its length. `0023` cuts
+the ledge where the chamfer beside it ends. Two posts, a foot and a pocket at four
+sizes each: none of the 16 built before, all do.
+
+**How large a chamfer fits is known without the kernel**, so a refusal can be
+checked. The two ends of the flare's slanted edge must stay apart: its length has
+to exceed d·cot(α/2), α its angle with the cap's edge. Four posts build at 0.99 of
+that size and are refused at 1.01. Before, the refusal said "No distance built on
+these edges", after 20 s.
+
+**Where the minute went.** Nearly all of it was the self-intersection check
+running on the collapsed patch, whose faces lie over everything near them: 24.7 s
+of a 28.4 s refusal at 1.15 mm, and at 1.45 mm 5.4 s of the first check and 19.1 s
+in one of the five tries for a largest radius. The other tries take 0.2 to 1.2 s
+each. A sound build of the post takes a second, and a true refusal
+(`refuse-rounds-under-a-short-flare`) three. If a slow one turns up again, refuse
+before the check where a vertex tolerance is wider than the radius; cutting the
+tries saves less.
+
+Held by `eval/cases/rounds-under-a-flared-cap.json`,
+`eval/cases/rounds-over-a-tapered-foot.json`,
+`eval/cases/chamfers-beside-a-sharp-ledge.json`,
+`eval/cases/refuse-rounds-under-a-short-flare.json` and
+`eval/cases/refuse-chamfers-past-their-room.json`.
 
 ### A point classification next to a B-spline edge costs milliseconds *(fixed 2026-09-27)*
 
@@ -2714,6 +2913,28 @@ as a plain result, so say to ChatGPT only what a stack trace can carry.
 `evaluate_part` has no output schema, and answers a script that does not build
 as an ordinary result (above).
 
+### A chat drops an argument its tool does not list *(fixed 2026-12-27)*
+
+OpenAI's apps pass on a page's tool call with only the arguments in the tool's
+`inputSchema`; Claude passes on all of them. The viewer's wait was `view_part`
+with an `after` kept out of the schema, so from an OpenAI app it arrived as
+`view_part { project }`: a build. The reply carried the part's `version`, which
+the page took for "nothing changed", and it asked again at once. One open card
+of a heavy part made 1,700 calls and spent its account's 3,600 s of the day in
+90 minutes; a light part did the same out of the cache, unseen.
+
+- A call with a cost of its own is a tool of its own, its arguments required
+  (`watch_part`), so what is lost on the way is refused.
+- Every argument a page sends is in the schema, without prose:
+  `a_tool_only_a_page_calls_lists_every_argument_it_reads`.
+- ChatGPT keeps the tool list its directory last reviewed as it keeps the page,
+  so a new argument or tool reaches it only with the next review.
+- What a chat was sent is kept with the build, the light mesh of a heavy part
+  included, so asking again costs the account nothing.
+
+To see what a client really sends, read the port the host listens on; the
+page's own code shows only what it meant to send.
+
 ### A pasted image is a placeholder in the Claude apps
 
 claude.ai and the Claude phone app do not load an image a reply links to from
@@ -2873,6 +3094,41 @@ than five minutes ended in a 200 with no message in it: no error, no reply, and
 the work thrown away as far as the client knew. A client on protocol 2026-07-28
 has no session and never saw it. The session now outlives the longest call the
 host allows (`session_idle_limit` in `mcp.rs`).
+
+### A refusal was lost while its operation was looked for *(fixed 2026-12-27)*
+
+A part refused at meshing was known to be refused seconds in, and then
+`node_that_broke` went down the part to name the operation. It built each child
+again at the origin, where the build cache holds it at its place in the part, and
+meshed each at three deflections. A vase with touching cuts, meshed as a window
+draws it, spent 44 of its 48 s there; a worker stopped in the search loses the
+refusal too, and is counted as a build stopped at `meshing`.
+
+- The search asks for a child where its parent built it (`offset_under`), so the
+  cache answers. An operation that moves a body must be added there, or it is only
+  built again.
+- A solid with four faces round one edge touches itself in every mesh of it, so
+  `backend::shares_an_edge` answers without one. The finer meshes are left out too.
+- The worker knows how long the host will wait (`Request::within_ms`) and gives the
+  search up at three quarters of it. The refusal is then sent without a node.
+- The joints and the pieces dropped in are measured before the body pairs. Pairs
+  can be left to the next call, and those cannot.
+
+The same sentences come back: 48.0 to 3.7 s for the vase, 63 to 5.3 s for one
+standing on touching blocks. A chat's mesh is coarser: 8.2 to 2.4 s and 12.3 to
+3.7 s for the same two there. Held by `eval/cases/refuse-vase-with-touching-cuts.json`.
+
+### A stopped build was counted under "other" *(fixed 2026-12-27)*
+
+Eight of the fourteen builds stopped on 2026-12-26 were counted under `other`,
+which names nothing to look at. Some stages had no phase ("lifting … out of …").
+Other lines were no stage at all: "outline …; inset …" says what was found, and it
+stood in for whatever ran next.
+
+What was found is now a `note` (`@note`, shown under `PARCAD_BREADCRUMBS=1` and
+never kept), and a `breadcrumb` is what is about to be done. A stage names its node
+or opens with a phase of `stopped::phase_of`; a test there reads the kernel's source
+and fails on one that does neither.
 
 ### A server out of kernel time measures the rest of the pairs in the next call *(fixed 2026-12-01)*
 

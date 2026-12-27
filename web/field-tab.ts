@@ -47,7 +47,7 @@ const waitFor = async (expression: string, ms = 120000) => {
   throw new Error(`timed out waiting for ${expression}`);
 };
 const click = (text: string) => evaluate(`(() => { const el = [...document.querySelectorAll('button')].find(e => e.textContent.trim() === ${JSON.stringify(text)}); el?.click(); return !!el; })()`);
-const built = `/\\d+ ms/.test(document.querySelector('#status')?.textContent ?? '')`;
+const built = `document.querySelector('#status')?.dataset.state === 'built'`;
 
 await send("Page.enable");
 await send("Page.navigate", { url: PAGE });

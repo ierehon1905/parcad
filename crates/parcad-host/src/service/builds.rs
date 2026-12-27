@@ -37,6 +37,8 @@ pub(super) struct Build {
     pub(super) checks: Option<ChecksReport>,
     /// The STEP file, once something has asked for it.
     step: Option<Arc<Vec<u8>>>,
+    /// The part meshed light, once a chat was sent it so; in memory only.
+    glance: Option<Arc<parcad_occt::Success>>,
     wall_ms: u64,
 }
 
@@ -146,6 +148,7 @@ pub(super) fn found(key: &str, want_step: bool, mesh_for: MeshFor) -> Option<Bui
             print_check: loaded.print_check,
             checks: loaded.checks,
             step: None,
+            glance: None,
             wall_ms: loaded.wall_ms,
         };
         let built = build.held(true);
@@ -186,6 +189,7 @@ pub(super) fn keep(key: String, made_by: MadeBy, success: parcad_occt::Success, 
         print_check: None,
         checks: None,
         step,
+        glance: None,
         wall_ms,
     };
     build.save();
@@ -232,6 +236,19 @@ impl Built {
         });
         Built { success, measures, ..self }
     }
+}
+
+/// The light mesh kept with a build, if a chat was sent one.
+pub(super) fn cached_glance(key: &str) -> Option<Arc<parcad_occt::Success>> {
+    with_builds(|builds| builds.iter().find(|b| b.key == key).and_then(|b| b.glance.clone()))
+}
+
+pub(super) fn keep_glance(key: &str, glance: &Arc<parcad_occt::Success>) {
+    with_builds(|builds| {
+        if let Some(build) = builds.iter_mut().find(|b| b.key == key) {
+            build.glance = Some(glance.clone());
+        }
+    });
 }
 
 /// The print check kept with a build, if it has been judged.

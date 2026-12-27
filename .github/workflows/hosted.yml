@@ -15,7 +15,7 @@ name: hosted
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE-*', 'site/**', 'relay/**', 'edge/**', 'field/**', 'eval/field/**']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE-*', 'site/**', 'field/**', 'eval/field/**']
   workflow_call:
     inputs:
       push:
@@ -42,6 +42,9 @@ defaults:
 
 env:
   PARCAD_BUILD_SHA: ${{ github.sha }}
+  # A fetch GitHub leaves hanging is given up, and checkout tries again: one held 0.0.85 for 158 s.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 15
 
 jobs:
   # ubuntu-22.04 wherever something is linked: the image is Debian 12, whose glibc is newer than its and older than 24.04's.
@@ -80,6 +83,7 @@ jobs:
         if: steps.measured.outputs.cache-hit != 'true'
         with:
           triple: x86_64-unknown-linux-gnu
+          objects: use
       - name: Set the worker aside
         if: steps.measured.outputs.cache-hit != 'true'
         run: mkdir -p worker && cp target/release/parcad-occt-worker worker/
@@ -170,11 +174,57 @@ jobs:
           name: tests-${{ matrix.of }}
       - run: cd app && bun install --frozen-lockfile
       - run: cargo test --locked --release ${{ matrix.packages }}
+      - name: Set the host's tests aside for the machines that have a kernel
+        if: matrix.of == 'host'
+        run: |
+          cp "$(cargo test --locked --release -p parcad-host --lib --no-run --message-format=json \
+                  | jq -r 'select(.executable != null) | .executable')" host-tests
+      - uses: actions/upload-artifact@v4
+        if: matrix.of == 'host'
+        with:
+          name: hosted-host-tests
+          path: host-tests
+          compression-level: 1
+          retention-days: 3
       - uses: ./.github/actions/kept-build
         if: github.ref == 'refs/heads/main'
         with:
           name: tests-${{ matrix.of }}
           do: keep
+
+  # The host's tests that drive the kernel, on the worker that ships. One of them
+  # builds every example, three minutes of it, so it is dealt over four machines.
+  driven:
+    name: driven (${{ matrix.part }})
+    needs: [kernel, tests]
+    if: needs.kernel.outputs.tagged != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        part: [the rest, 1/4, 2/4, 3/4, 4/4]
+    env:
+      EVERY_PART: mcp::tests::every_reply::fits_its_budget_whatever_the_part
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hosted-{worker,host-tests}
+          merge-multiple: true
+          path: bin
+      # Where cargo would run them from. The test named alone has to be there: none found is a pass too.
+      - name: Drive the kernel
+        working-directory: crates/parcad-host
+        run: |
+          set -euo pipefail
+          chmod +x ../../bin/*
+          export PARCAD_OCCT_WORKER="$GITHUB_WORKSPACE/bin/parcad-occt-worker"
+          if [ "${{ matrix.part }}" = "the rest" ]; then
+            ../../bin/host-tests --ignored --skip "$EVERY_PART"
+          else
+            PARCAD_REPLY_SHARE=${{ matrix.part }} ../../bin/host-tests --ignored --exact "$EVERY_PART" | tee ../../said.log
+            grep -q "test result: ok. 1 passed" ../../said.log
+          fi
 
   # `parcad serve` with its window, and the photo renderer it has no graphics card for.
   host:
@@ -201,11 +251,11 @@ jobs:
           mkdir -p "$out/licenses/opencascade-rs" app/dist
           (cd app && bun install --frozen-lockfile)
           (cd app && bun run build > ../page.log 2>&1) & page=$!
-          cargo build --locked --release -p parcad-cli --no-default-features
+          cargo build --locked --release -p parcad-cli --no-default-features --features check-shares
           wait "$page" || { cat page.log >&2; exit 1; }
           test -f app/dist/index.html && test -f app/dist/viewer.html
           touch app/dist
-          cargo build --locked --release -p parcad-cli --no-default-features
+          cargo build --locked --release -p parcad-cli --no-default-features --features check-shares
           cp target/release/parcad "$out/"
           tools/build-photo.sh --server --into "$out"
           cp -R examples "$out/examples"
@@ -225,6 +275,31 @@ jobs:
         with:
           name: host
           do: keep
+
+  # What stands between a visitor and the host, each under `wrangler dev`, the edge before the host that ships.
+  workers:
+    needs: [kernel, host]
+    if: needs.kernel.outputs.tagged != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned: under 1.5.0 the relay's tests time out (docs/DEV_GOTCHAS.md, "Bun 1.5 and a socket the server closed").
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      - uses: actions/download-artifact@v4
+        with:
+          name: hosted-host
+      - run: tar xf hosted-host.tar
+      - name: The relay
+        working-directory: relay
+        run: bun install --frozen-lockfile && bun x tsc --noEmit && bun test test
+      - name: The edge
+        working-directory: edge
+        env:
+          PARCAD_BIN: ${{ github.workspace }}/parcad-server-x86_64-unknown-linux-gnu/parcad
+        run: bun install --frozen-lockfile && bun x tsc --noEmit && bun test test
 
   # The archive a release carries and the image made from it (packaging/docker),
   # put through every hosted path once while the corpus and the tests still run.
@@ -328,9 +403,9 @@ jobs:
 
   # What a later tag on this commit looks for, and main's run where the tag has done the testing.
   tested:
-    needs: [kernel, corpus, tests, image]
+    needs: [kernel, corpus, tests, driven, workers, image]
     if: >-
-      !cancelled() && needs.image.outputs.digest != '' && needs.tests.result == 'success'
+      !cancelled() && needs.image.outputs.digest != '' && needs.tests.result == 'success' && needs.driven.result == 'success' && needs.workers.result == 'success'
       && (needs.corpus.result == 'success' || needs.corpus.result == 'skipped' && needs.kernel.outputs.measured == 'true')
     runs-on: ubuntu-latest
     steps:
@@ -388,7 +463,8 @@ jobs:
         with:
           path: pictures
           key: pictures-${{ needs.kernel.outputs.geometry }}-${{ github.run_id }}
-      # Each run's is another entry of up to a gigabyte, and GitHub keeps ten in all.
+      # Each run's is another entry of up to a gigabyte, and GitHub keeps ten in all. Past that it drops what was
+      # read longest ago: on 2026-12-26 the Mac's OpenCASCADE and photo libraries, 34 minutes of a release.
       - name: Drop the builds this one replaces
         run: |
           beyond() { gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$2" --sort created_at --order desc --limit 100 --json id --jq ".[$1:][].id"; }
@@ -396,4 +472,10 @@ jobs:
             for name in kernel judge host tests-host tests-kernel-crates; do beyond 1 "hosted-$name-"; done
             beyond 2 pictures-
             beyond 3 worker-
+            beyond 1 occt-objects-x86_64-unknown-linux-gnu-
+            # The desktop builds' and check's (Swatinem/rust-cache), each under a new name with every Cargo.lock.
+            for name in release-x86_64-unknown-linux-gnu release-aarch64-apple-darwin release-x86_64-pc-windows-msvc fast; do beyond 1 "v0-rust-$name-"; done
+            # No other run can read a tag's, which GitHub lists under refs/heads/refs/tags/.
+            gh cache list --repo "$GITHUB_REPOSITORY" --limit 100 --json id,ref,createdAt --jq \
+              '.[] | select((.ref | contains("refs/tags/")) and .createdAt < (now - 86400 | todate)) | .id'
           } | while read -r old; do gh cache delete "$old" --repo "$GITHUB_REPOSITORY"; done

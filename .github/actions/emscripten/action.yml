@@ -1,0 +1,37 @@
+name: emscripten
+description: The Emscripten SDK at emsdk/, its Rust target, and the libclang that QuickJS's bindings are generated with.
+inputs:
+  version:
+    description: The SDK's version, which is its tag
+    required: true
+runs:
+  using: composite
+  steps:
+    # After kept-build, which installs the Rust that rust-toolchain.toml pins.
+    - name: Rust's target for it
+      shell: bash
+      run: rustup target add wasm32-unknown-emscripten
+
+    # bindgen looks where the distribution links it, and the runner's image has it only under its version.
+    - name: Find libclang
+      shell: bash
+      run: |
+        found=$(ls -d /usr/lib/llvm-*/lib/libclang*.so* 2>/dev/null | sort -V | tail -1 || true)
+        if [ -z "$found" ]; then sudo apt-get update && sudo apt-get install -y libclang-dev; exit 0; fi
+        echo "LIBCLANG_PATH=$(dirname "$found")" | tee -a "$GITHUB_ENV"
+
+    - name: Restore the Emscripten SDK
+      id: emsdk
+      uses: actions/cache@v4
+      with:
+        path: emsdk
+        key: emsdk-${{ inputs.version }}-${{ runner.os }}
+
+    # From the official repository at the pinned tag, never a third-party action.
+    - name: Install the Emscripten SDK
+      if: steps.emsdk.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        git clone --depth 1 --branch "${{ inputs.version }}" https://github.com/emscripten-core/emsdk.git emsdk
+        emsdk/emsdk install "${{ inputs.version }}"
+        emsdk/emsdk activate "${{ inputs.version }}"

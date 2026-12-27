@@ -30,7 +30,7 @@ function colour(): string {
   if (markColour === undefined) {
     markColour = getComputedStyle(document.documentElement).getPropertyValue("--color-mark").trim();
     if (!/^#[0-9a-f]{6}$/i.test(markColour)) {
-      throw new Error(`--color-mark read as ${markColour || "nothing"}; marks take it from the @theme block in app/src/style.css.`);
+      throw new Error(`--color-mark read as ${markColour || "nothing"}; marks take it from the @theme block in app/src/tokens.css.`);
     }
   }
   return markColour;

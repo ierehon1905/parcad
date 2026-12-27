@@ -46,6 +46,8 @@ export interface Env {
   TEST_TELEGRAM_API?: string;
   /** The access code a directory's reviewer signs in with, each sign-in as an account of its own; unset, the way in does not exist. A secret. */
   REVIEW_CODE?: string;
+  /** The key `parcad shared check` sends its messages to `/p/checked` with; unset, that path is a 404. A secret. */
+  SHARED_CHECK_KEY?: string;
   /** The token OpenAI's plugin portal asks to find at `/.well-known/openai-apps-challenge`; unset, that path is a 404. A secret. */
   OPENAI_APPS_CHALLENGE?: string;
   /** "1" offers a sign-in that takes any address, on a loopback PUBLIC_HOST only. */

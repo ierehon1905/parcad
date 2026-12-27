@@ -21,7 +21,7 @@
 // A tab has no processes to start: the pool below is the native host's alone.
 #![cfg_attr(target_os = "emscripten", allow(dead_code, unused_imports))]
 
-use crate::protocol::{BuildId, Frame, Request, Response, Success, TargetPreview, BREADCRUMB, DRAWN, REPLY, RESIDENT, THREAD_BREADCRUMB};
+use crate::protocol::{BuildId, Frame, Request, Response, Success, TargetPreview, DRAWN, REPLY, RESIDENT};
 use parcad_core::graph::Doc;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
@@ -308,6 +308,7 @@ pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
             exactly: opts.exactly.clone(),
             fit_pairs: None,
             one_at_a_time: false,
+            within_ms: None,
             drawn_to: None,
         },
         opts,
@@ -345,6 +346,7 @@ pub fn probe_step(path: &std::path::Path, opts: &Options) -> Result<crate::proto
             exactly: None,
             fit_pairs: None,
             one_at_a_time: false,
+            within_ms: None,
             drawn_to: None,
         },
         opts,
@@ -383,6 +385,7 @@ pub fn check_fit(
             exactly: None,
             fit_pairs: None,
             one_at_a_time: false,
+            within_ms: None,
             drawn_to: None,
         },
         opts,
@@ -421,6 +424,7 @@ pub fn perceive(
             exactly: None,
             fit_pairs: None,
             one_at_a_time: false,
+            within_ms: None,
             drawn_to: None,
         },
         opts,
@@ -469,6 +473,7 @@ pub fn fit_pairs(
                 exactly: opts.exactly.clone(),
             }),
             one_at_a_time: false,
+            within_ms: None,
             drawn_to: None,
         },
         opts,
@@ -505,6 +510,7 @@ pub fn inspect_edge_target(
             exactly: None,
             fit_pairs: None,
             one_at_a_time: false,
+            within_ms: None,
             drawn_to: None,
         },
         opts,
@@ -674,21 +680,10 @@ impl Worker {
         let (trail_seen, noise_seen) = (Arc::clone(&trail), Arc::clone(&noise));
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Some(stage) = line.strip_prefix(BREADCRUMB) {
-                    if echo {
-                        eprintln!("[kernel] {stage}");
-                    }
-                    if let Ok(mut seen) = trail_seen.lock() {
-                        seen.stage(stage);
-                    }
-                } else if let Some(said) = line.strip_prefix(THREAD_BREADCRUMB) {
-                    if echo {
-                        eprintln!("[kernel {said}]");
-                    }
-                    if let Ok(mut seen) = trail_seen.lock() {
-                        seen.thread(said);
-                    }
-                } else if let Some(reply) = line.strip_prefix(REPLY) {
+                if Trail::hears(&trail_seen, &line, echo) {
+                    continue;
+                }
+                if let Some(reply) = line.strip_prefix(REPLY) {
                     if events.send(Event::Reply(reply.to_string())).is_err() {
                         break;
                     }
@@ -858,6 +853,7 @@ impl Drop for Worker {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::protocol::{BREADCRUMB, NOTE};
 
     /// `PARCAD_OCCT_WORKER` is process-wide and cargo runs tests in parallel,
     /// so every test that points it at a shim holds this while it does.
@@ -1168,7 +1164,7 @@ mod tests {
         let _env = WORKER_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let shim = shim(
             "crash",
-            &format!("echo '{BREADCRUMB}filleting the doomed edge' >&2\nkill -SEGV $$\n"),
+            &format!("echo '{BREADCRUMB}filleting the doomed edge' >&2\necho '{NOTE}the last edge measured 3 mm' >&2\nkill -SEGV $$\n"),
         );
         std::env::set_var("PARCAD_OCCT_WORKER", &shim);
 

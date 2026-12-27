@@ -7,8 +7,10 @@
  * goes on as a visitor, whose listing the host answers and nothing else.
  * Under `/mcp/api/` the same tokens open the routes behind the window, for
  * ParCAD web signed in, and under `/mcp/api/assistant` the built-in
- * assistant's service, when the server has one. On parcad.dev it answers one
- * path, `/counted`, where the site's pages post their daily totals.
+ * assistant's service, when the server has one. On parcad.dev it answers
+ * `/counted`, where the site's pages post their daily totals, and `/p/`, where
+ * parts shared by link are open to anyone; the check of those parts leaves its
+ * messages for the developer at `/p/checked`.
  * parcad-infra's ACCOUNTS.md has the design; edge/README.md how to run it.
  */
 
@@ -16,11 +18,13 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { fingerprint } from "./access";
+import { checked, CHECKED_PATH } from "./checked";
 import { COUNT_PATH } from "./counted";
 import type { Env } from "./env";
 import { carrying, toDeveloper } from "./feedback";
 import { asAccount, assistantRoute, asVisitor, isStaticToken, toAssistant, untouched, windowRoute } from "./forward";
 import { countPage } from "./page-counts";
+import { isShared, sharedPart } from "./reports";
 import { pages } from "./signin";
 
 /** Long, because claude.ai often fails to refresh (anthropics/claude-ai-mcp #228); a grant is revoked by deleting it. */
@@ -112,6 +116,8 @@ export default {
   async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
     if (path === COUNT_PATH) return countPage(request, env);
+    if (path === CHECKED_PATH) return checked(request, env);
+    if (isShared(path)) return sharedPart(request, env);
     if (path !== "/mcp") return provider(env).fetch(request, env, ctx);
     if (isStaticToken(request)) return carrying(request, env, (request) => untouched(request, env));
     if (env.LIST_WITHOUT_SIGN_IN === "1" && !request.headers.has("authorization") && VISITING.has(request.method)) {

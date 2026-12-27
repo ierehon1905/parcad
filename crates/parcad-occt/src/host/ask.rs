@@ -50,6 +50,7 @@ fn send_and_wait(mut request: Request, waiting: &Waiting) -> Result<Response, Un
     ));
     let builds = request.doc.as_ref().filter(|_| !request.uncached).map(document_digest);
     request.drawn_to = waiting.on_drawn.map(|_| reply_path.clone());
+    request.within_ms = Some(waiting.timeout.as_millis() as u64);
     let framed = Frame { reply: reply_path.to_string_lossy().into_owned(), request, build: BuildId::this_build() };
     let frame = serde_json::to_vec(&framed).map_err(|e| OcctError::Host(format!("cannot encode the request: {e}")))?;
 
@@ -95,6 +96,7 @@ fn document_digest(doc: &Doc) -> u64 {
 #[cfg(all(test, unix))]
 mod tests {
     use super::super::tests::{shim, unit_cube, WORKER_ENV};
+    use crate::protocol::THREAD_BREADCRUMB;
     use super::*;
 
     /// A shim that dies on two threads and answers when asked for one body at a time.

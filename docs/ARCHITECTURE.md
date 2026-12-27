@@ -781,6 +781,8 @@ everything built.
 - **How many threads.** At most twice the cores at every level together, each
   with an 8 MB stack a hosted worker's cap counts whole. Where the system
   refuses one, the threads that did start do its work, or the one that asked does.
+- **The body pairs** are measured on the same threads once every body is built
+  (`serve/pairs.rs`), and a breadcrumb names the pair it is about.
 - **A refusal** is the one the script meets first, whichever thread met its own
   first, in the same words. A piece after a refused one is given up.
 - **A crash** names the operation it was in. Each thread writes its own
@@ -885,13 +887,13 @@ sweep, of an integral, of a face description, the runs of a point
 classification (kept only when the classifier says no run's answer rested on
 the points before it, occt-sys patch 0010). docs/DEV_GOTCHAS.md, "A sweep reads one
 shape from every core", has each and what it bought; "Body pairs are measured
-one after another" has the one that was not taken.
+side by side, each on copies of its own" has what the pairs rest on.
 
 What this buys is measured on the part that asked for it, a car-shaped keycap
 of two 55-section lofts and 26 recesses: 7.4 s of build to 4.8 s, and a
 reply of 2.3 MB that is byte for byte the old one, timings apart. What it does not buy
 is the rest: pairs that do meet, and the point-in-solid rays of
-`require_inputs_kept`, cost what they did.
+`require_inputs_kept`, cost what they did then.
 
 ## A walled loft, and lofts through fitted sections
 
@@ -1432,11 +1434,13 @@ found every mark once it carried the shape, so the picture is a second witness
 whose worth is not measured yet; a two-view sheet added tokens and doubt.
 ChatGPT takes the text only.
 
-The open viewer stays live. It asks `view_part` with `after`, the project's
-digest it drew, and the host holds the call until the project is saved again
+The open viewer stays live. It calls `watch_part` with the project's digest it
+drew, and the host holds the call until the project is saved again
 (`part_watch.rs`, woken from `projects::counted_save`) or 12 seconds pass, then
 the viewer redraws in place with the view, section and hidden bodies kept. Such
-a wait takes no slot, rate or total. The viewer lets go of it while the page
+a wait takes no slot, rate or total. It is a tool of its own, both arguments
+required, because it must never be mistaken for a build ("A chat drops an
+argument its tool does not list", docs/DEV_GOTCHAS.md). The viewer lets go of it while the page
 is out of sight, so a write's reply can say truly whether a view is open in
 that client (`chat_view`): one that is redraws by itself, and with none the
 model opens the part again, one card where one was lost. They go with the user's next message;
@@ -1462,7 +1466,8 @@ from where the triangle behind it would be mirrored to. Coordinates are held to
 by face, which is what the viewport picks and colours by. The planter's whole
 reply is 159 KB against 397 KB as Draco, the bracket's 18 against 32, and no part
 measured came out heavier; it is written in about 20 ms.
-`eval/viewer-mesh.json` holds the writer and the reader to each other.
+`mesh_read.rs` reads it too, for the pictures the check of shared parts draws.
+`eval/viewer-mesh.json` holds the writer and both readers to each other.
 
 **A part too heavy for the reply goes at a glance first** (`PackedFor`
 in `viewer_pack.rs`, `MeshFor::Glance` in the worker), as Onshape shows an
@@ -1522,8 +1527,8 @@ names no format. open_project's reply carries Draco to ChatGPT under
 an older page finds nothing and asks `view_part`. `draco-core` can go once ChatGPT
 has reviewed a page that reads the walk.
 
-`viewer.html` is 1.38 MB of plain text with its names kept and its lines short
-(0.32 MB where something on the way gzips it, which this host does not). Claude's
+`viewer.html` is 1.50 MB of plain text with its names kept and its lines short
+(0.37 MB where something on the way gzips it, which this host does not). Claude's
 directory refused the connector twice over this page: it wants each page under
 2048 KB, all of them together under 2 MB, no payment form, and code that is not
 scrambled, and it does not say which it found. So the build fails on a page past
@@ -1554,6 +1559,13 @@ the page is opened by asking for one's parts in a chat. Both call it with `{}`.
 Claude opens only a tool its model may call as well, so it carries no
 `visibility`: a model asked for the list calls it and gets a count and the last
 few names, and the listing itself goes to the page in `_meta["parcad/parts"]`.
+
+ChatGPT and Codex list the tool with an icon of its own (`menu-icon.svg`), a dark
+line drawing marked `openai/iconStyle: monochrome` as OpenAI's own example does:
+without one the sidebar shows the app's logo, greyed and inverted, among line
+icons. Claude would take that icon before our mark and draws no SVG, so it is not
+listed there. The entry's name is the tool's title, one for everybody: ChatGPT
+has no way to translate it.
 
 The page is the viewer's (`viewer.html`): `main.ts` shows the list or the part,
 `viewer/parts-page.tsx` draws the list, and `viewer/parts-list.ts` decides what
@@ -1599,6 +1611,26 @@ window that opens the part draws its own over it, and the server leaves a
 window's alone. The examples of a hosted server belong to no account and have
 nowhere to keep one: the release draws them once (`parcad draw-examples`) into
 `.previews/` beside the parts.
+
+The page, a part in it and the controls over the part are in eleven languages,
+and the page carries only English. `words-en.ts` is the list of what they say and
+the measure of the others: files of `viewer/languages/`, compiled into the host
+(`words.rs`). The page asks for the person's once it knows them
+(`parts_page { words }`, `viewer/speaking.ts`): the chat's own language
+(`hostContext.locale`, `openai.locale`), else the browser's. Claude is in English
+for whoever's language it lacks, so there the browser is asked. So a language
+adds nothing to a page near its limit, and a new or a mended one reaches the pages
+chats already keep, which ChatGPT renews only at its review.
+
+A list is data, since a page may run nothing it was sent: `{0}` stands for a value,
+and a word with plural forms takes the one its number asks for, by the browser's
+`Intl`. A word a list lacks is said in English. Until the words are there the page
+draws and says nothing, 1.5 s at most, so that no English turns into another
+language in front of the person; claude.ai answers such a call in 0.2 to 0.6 s
+(measured 2026-12-26). What is on screen is kept as what was meant (`Said`), so
+words that come later still replace the English. English stays what the model reads,
+the names people gave, and what the server says when it refuses. The window shares
+the controls and never picks another language.
 
 ChatGPT serves a page as its directory last reviewed it, by address, so a page
 that reads a new kind of reply needs a new address: `VIEWER_URI` is numbered, and
@@ -2061,10 +2093,37 @@ whichever is on screen.
 
 Where a piece stands on the bed is for looking at. Bambu Studio 02 reads the
 file, keeps each piece's turn and places the pieces itself, so nothing here
-packs tightly. A lay-flat export was built and removed in September 2026
-(8c448582) because it did what a slicer does and few parts say which way up a
-piece goes. What a slicer cannot know is that way up, and that is what the
-file now carries.
+packs tightly. It is laid out as a careful person would (`print_layout/`):
+
+- `outline.rs` turns each piece on the bed until its straight sides run along
+  the bed's. A piece with none lies in its smallest box, a round one as it is.
+- `arrange.rs` turns alike pieces to lie alike, a mirrored pair with the same
+  end back, and stands them side by side in the script's order. Every piece goes
+  in rows about the middle of the bed, the tallest row at the back.
+- A part already drawn as it prints is not moved at all, unless the bed takes it
+  only turned square: a 200 mm plate drawn at 45° is 283 mm across.
+
+A way up is the author's. A lay-flat export was built and removed in September
+2026 (8c448582) because it did what a slicer does and few parts say which way up
+a piece goes. What a slicer cannot know is that way up, and that is what the file
+now carries.
+
+A piece with no `.printedUp()` is stood as drawn. Where that leaves nothing flat
+on the bed (`drawn.rs`, where a loft's straight side counts as flat and the kernel
+calls it a spline), it is laid on the largest flat side the bed takes, in the
+Print view and in the 3MF: a ring standing on its rim is no way to print it. That
+choice is never passed off as the author's. `print_check` flags `on_edge`, and asks
+the model for the `.printedUp()` with each flat side written out as the call that
+rests it there; the export names the pieces laid for want of one. It is a problem for
+the model to settle, so the view says nothing over or under the part, and the window
+lists it in Problems. What hangs of such a piece is not judged until it has a way up.
+A `.printedUp()` that leaves an edge down is the author's word: it stands so and is
+flagged, unless the user prints with supports. Bodies printed in place are never
+laid or asked for a way up: they are drawn as they print, and one given a way of its
+own comes apart from the rest.
+
+The side people see goes on the bed. It prints smooth there, and supports mark
+the side over it.
 
 The bed is the one `brief: { printer }` gives, or 256 mm when nobody has said.
 The size is the user's to state, `{ name, bed: [x, y, z] }`; the table of common

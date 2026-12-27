@@ -162,7 +162,8 @@ and `parcad serve --help` lists them with their defaults:
 | request body / script | 1 MB / 256 KB (the largest part shipped is 9 KB) | `body-kb`, `script-kb` |
 | exports | 50 MB each, 60 a UTC day; swept when their link expires | `export-mb`, `exports-per-day` |
 | storage | 50 MB and 5,000 files of parts, history and trash | `storage-mb`, `storage-files` |
-| an unused part | deleted after 30 days | `part-days` |
+| an unused part | deleted after 30 days, unless it is shared | `part-days` |
+| parts shared by link | 30 at once, each within `export-mb` | `shared-parts` |
 | the same call | the same tool, or the same `/api` route that builds, with the same arguments more than 10 times in 30 s is refused; not `view_part`, which every viewer in a chat calls with the same arguments as it loads, and not a light `/api` route, which every window of an account asks on a timer | `repeats`, `repeats-within-s` |
 
 A build is a call that runs a script, the kernel or a render:
@@ -277,6 +278,103 @@ do locally, but an account's folder is a cache with a quota, not a vault
 The sweep runs on start and then every hour, over every account folder under
 `--tenants-dir`, and logs what it removed. An account's folder is deleted on
 request by hand.
+
+## Shared parts
+
+`--shared-at https://parcad.dev/p` (`PARCAD_SHARED_AT` in the container) lets
+an account make a public link to a
+part (`crates/parcad-host/src/shared.rs`); without the flag there is no
+button, no `share_part` tool and no page. The address is where people reach
+this server's `/p/`: the edge forwards `parcad.dev/p/*` to it, and a server
+with no edge gives its own name. What was decided and why is in
+docs/notes/share-a-part/README.md.
+
+- **A link shows a copy**, made when the owner presses share: the mesh, the
+  measured size, 3MF, STL and STEP, two pictures and the script for whoever
+  takes a copy. The pictures are one drawing: a messenger gets it with the
+  ParCAD logo, and the page shows it without until the part is there in 3D. It
+  is built once, under the account's own limits.
+  Opening a page reads files and runs nothing, so a stranger costs no build.
+- **The copy lives with the account**, in `<tenant>/.shared/`, and
+  `<tenants>/.shares/<id>` says which account a link belongs to. Deleting an
+  account's folder closes its links on the next request, and the hourly sweep
+  removes what pointed at it. An account in `--revoked` loses its links too.
+- **A shared part does not expire.** Its owner would otherwise find a link
+  they sent out dead, or alive with no part left to stop it from.
+- **30 shared parts per account** (`shared-parts`), each within `export-mb`.
+  They are counted apart from the account's 50 MB.
+- **No page says whose part it is**: no account, address, folder, other part or
+  earlier version. The pages set no cookie and load nothing from another site;
+  `shared_page::POLICY` is the policy the browser holds them to.
+- **"Report this part"** is on the page where an edge stands in front
+  (`--edge-key-file`), because the edge is what carries a report to the
+  developer ("A message to the developer").
+
+Taking a page down, on the machine that has the folder. A running server acts
+on it at once, the page says it was taken down, and the owner reads the reason
+where the part was shared from:
+
+```bash
+parcad shared list /data/tenants
+parcad shared take-down /data/tenants LINK --why "It copies a protected design."
+parcad shared put-back /data/tenants LINK
+```
+
+## Checking shared parts
+
+`parcad shared check` has Claude Opus look at every version put on a link, tells
+you about the ones that may break the terms, and closes a plain weapon by
+itself. **It runs only where somebody starts it.** What was decided and why is in
+docs/notes/share-a-part/README.md, "The automatic check"; how well it judges is
+in eval/shares/README.md.
+
+```bash
+export ANTHROPIC_API_KEY=…            # pays for the questions, about $0.03 each
+export PARCAD_SHARED_CHECK_KEY=…      # the edge's secret SHARED_CHECK_KEY
+parcad shared check /data/tenants --tell https://parcad.dev/p/checked \
+  --contact contact@parcad.dev --daily-usd 1 --monthly-usd 15
+```
+
+It is in the server's own build, behind the cargo feature `check-shares`, and
+no desktop build has it. `packaging/docker/compose.yaml` runs it as a container of its
+own, `shared-check`, which stays off until its profile is named. Name it in the
+`.env` beside that file, with the `PARCAD_SHARED_CHECK_*` variables, and
+`docker compose up -d` starts it, as `parcad-upgrade` does for each new version:
+`COMPOSE_PROFILES=check`. It needs the server's volume and the way out to the internet, and
+opens no port.
+
+Before it is started for people's parts:
+
+1. **The privacy notice** (`edge/src/pages.ts`) says that Anthropic receives a
+   shared part, and account holders were told, as the notice promises.
+2. **The edge** has the secret `SHARED_CHECK_KEY`, any long random string, and is
+   deployed. Without the secret `/p/checked` is a 404 and no message arrives.
+3. **The key** is one of its own, so that it can be revoked alone, in a Claude
+   workspace with a spend limit, which is what stops a fault here or a stolen key.
+   Other keys of that workspace share the limit: once it is reached, the check
+   waits as it does for a service that is down. The account keeps requests for 30 days, which Claude Opus 5.6 requires.
+
+- **What leaves the server** for a check: the title, the measured size, the
+  script and six pictures. Never an account, a folder, a link or another part.
+- **What you are told**, in the Telegram chat reports come to: a part to look at,
+  with the command that takes it down or puts it back; once per day or month,
+  that the money is spent; and that the service has not answered for six hours.
+- **What it writes**: `<tenant>/.shared/<id>.checked` per link, the version last
+  looked at and a message still to deliver; `<tenants>/.checks.json`, dollars
+  spent this day and this month by UTC; `<tenants>/.checks.lock`, held while it
+  runs, because two checks would pay twice. A `<id>.put-back` beside a link says
+  you put it back, and the check never closes that one again.
+- **Its log** says when the service is down and when an answer could not be used,
+  and nothing of what was shared or found.
+- **`PARCAD_REVOKED`** names accounts whose parts are not checked, as it names
+  those the server refuses. The compose file gives it to both.
+- **To check everything shared before today** is what the first start does, within
+  the caps and ten parts an account a day. **To check a part again**, delete its
+  `.checked` file.
+
+Stopping it at any moment loses nothing: a part with no mark is one still to
+check. `--rehearse` judges every open link once, prints a line of JSON for each
+and closes and sends nothing.
 
 ## Daily totals
 

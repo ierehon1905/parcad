@@ -478,6 +478,13 @@ const DRAWINGS = {
       <Line d="M11.2 12.8 20.4 3.6M14.4 3.6h6v6" />
     </>
   ),
+  // One point and the two it leads to: a part, and the people it is sent to.
+  share: (
+    <>
+      <Line d="M8.4 10.7 15.6 6.9M8.4 13.3l7.2 3.8" />
+      <Line d="M8.8 12a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0ZM20.6 5.6a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0ZM20.6 18.4a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0Z" />
+    </>
+  ),
   // A camera, for the one export that is a picture rather than the part.
   photo: (
     <>

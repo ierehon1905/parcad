@@ -5,7 +5,9 @@
 #
 #     EMSDK=/path/to/emsdk web/build-kernel.sh           # everything
 #     EMSDK=/path/to/emsdk web/build-kernel.sh occt      # OpenCASCADE only
-#     EMSDK=/path/to/emsdk web/build-kernel.sh worker    # the kernel's Rust half only
+#     EMSDK=/path/to/emsdk web/build-kernel.sh worker    # the kernel's Rust half only, for Node and the page
+#     EMSDK=/path/to/emsdk web/build-kernel.sh node      # the half of that the corpus runs on
+#     EMSDK=/path/to/emsdk web/build-kernel.sh page      # the half a browser loads
 #     EMSDK=/path/to/emsdk web/build-kernel.sh host      # the host module only
 #
 # This is also the relinking recipe NOTICE.md promises: point OCCT_SOURCE at
@@ -31,17 +33,22 @@ step() { printf '\n== %s (%ss)\n' "$1" "$(($(date +%s) - started))"; }
 
 build_occt() {
   step "staging OpenCASCADE from $occt_source"
+  local patched=$work/occt-patched
   mkdir -p "$staged"
   # The same "pristine tree plus a patch series" vendor/occt-sys/build.rs
   # applies. By content and with fresh mtimes: a file that is rewritten must
   # look newer to ninja, which would otherwise keep an object compiled from
   # whatever was staged before (measured: it did); an unchanged file is left
-  # alone and recompiles nothing.
-  rsync -a --no-times --checksum --delete "$occt_source/" "$staged/"
+  # alone and recompiles nothing. Patched aside, or every patched file would be
+  # rewritten, pristine and then patched, each time.
+  rsync -a --delete "$occt_source/" "$patched/"
   for patch in "$root"/vendor/occt-sys/patches/*.patch; do
     echo "applying $(basename "$patch")"
-    patch -d "$staged" -p1 --forward --silent < "$patch"
+    patch -d "$patched" -p1 --forward --silent < "$patch"
   done
+  rsync -a --no-times --checksum --delete --itemize-changes "$patched/" "$staged/" >"$work/occt-staged.log"
+  echo "$(grep -c '^>f' "$work/occt-staged.log" || true) files new or changed"
+  rm -rf "$patched"
 
   step "configuring OpenCASCADE for wasm32"
   # The same switches vendor/occt-sys/build.rs passes, so the wasm kernel is the
@@ -90,23 +97,32 @@ build_occt() {
 }
 
 build_worker() {
-  step "compiling the worker and the browser kernel for wasm32-unknown-emscripten"
+  step "compiling the kernel for wasm32-unknown-emscripten: $*"
   [ -d "$install/lib" ] || { echo "no OpenCASCADE at $install; run: $0 occt" >&2; exit 1; }
   # A separate target directory: occt-sys is a build-dependency compiled for the
   # host, and PARCAD_OCCT_PREBUILT here names a wasm install, which a native
   # build in target/ must never pick up. Link settings live in each crate's
   # build.rs: crates/parcad-occt for the worker under Node, crates/parcad-wasm
   # for the module a browser loads.
+  mkdir -p "$work/node" "$work/web"
+  local wanted=()
+  for half in "$@"; do
+    case "$half" in
+      node) wanted+=(-p parcad-occt --features parcad-occt/kernel --bin parcad-occt-worker) ;;
+      page) wanted+=(-p parcad-wasm --bin parcad-wasm) ;;
+    esac
+  done
   PARCAD_OCCT_PREBUILT="$install" \
     CXXFLAGS_wasm32_unknown_emscripten="-fwasm-exceptions -O2" \
     CARGO_TARGET_DIR="$work/cargo" \
-    cargo build --locked --release --target wasm32-unknown-emscripten \
-      -p parcad-occt --features parcad-occt/kernel --bin parcad-occt-worker \
-      -p parcad-wasm --bin parcad-wasm
+    cargo build --locked --release --target wasm32-unknown-emscripten "${wanted[@]}"
   out=$work/cargo/wasm32-unknown-emscripten/release
-  mkdir -p "$work/node" "$work/web"
-  cp "$out/parcad-occt-worker.js" "$out/parcad_occt_worker.wasm" "$work/node/"
-  [ -f "$out/parcad-wasm.js" ] && cp "$out/parcad-wasm.js" "$out/parcad_wasm.wasm" "$work/web/"
+  for half in "$@"; do
+    case "$half" in
+      node) cp "$out/parcad-occt-worker.js" "$out/parcad_occt_worker.wasm" "$work/node/" ;;
+      page) cp "$out/parcad-wasm.js" "$out/parcad_wasm.wasm" "$work/web/" ;;
+    esac
+  done
   ls -la "$work/node" "$work/web"
 }
 
@@ -126,9 +142,10 @@ build_host() {
 
 case "$what" in
   occt) build_occt ;;
-  worker) build_worker ;;
+  worker) build_worker node page ;;
+  node | page) build_worker "$what" ;;
   host) build_host ;;
-  all) build_occt; build_worker; build_host ;;
-  *) echo "usage: $0 [occt|worker|host|all]" >&2; exit 2 ;;
+  all) build_occt; build_worker node page; build_host ;;
+  *) echo "usage: $0 [occt|worker|node|page|host|all]" >&2; exit 2 ;;
 esac
 step "done"

@@ -20,16 +20,18 @@
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 
-import { accountDoor, editor as findEditor, mcpThroughRelay, onTheWeb, partsAreFiles, photosOffered, type Editor, type McpStatus } from "../backend";
+import { accountDoor, editor as findEditor, mcpThroughRelay, partsAreFiles, photosOffered, type Editor, type McpStatus } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
 import { tracedHere } from "../photo-here";
-import { count } from "../usage";
+import { AboutMenu } from "./about-menu";
 import { Account } from "./account";
 import { AgentLink } from "./agent-link";
+import { BarButton } from "./components/BarButton";
 import { Glass } from "./components/Glass";
 import { Toggle } from "./components/Toggle";
 import { Icon, type IconName } from "./icons";
+import { Share } from "./share";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
 import { VariantSwitch } from "./variant-switch";
@@ -45,28 +47,26 @@ export function Titlebar() {
       class="flex flex-none items-center gap-2.5 h-11 px-3 bg-panel border-b border-line [&[hidden]]:hidden
              max-md:gap-2 max-md:h-12 max-md:px-2"
     >
-      <span class="font-semibold tracking-[0.02em] pr-0.5 max-md:hidden">ParCAD</span>
+      <AboutMenu />
       <span class={`${RULE} max-md:hidden`} />
       <OpenPart />
       <VariantSwitch />
       <Save />
       <Export />
+      <Share />
       {/* A narrow window keeps the part, its file and the account: the code is a
           tab under the part there, and an agent is connected from a desk. */}
       <div class="contents max-md:hidden">
         <span class={RULE} />
         <ShowCode />
         {partsAreFiles && <EditElsewhere />}
-        <span class={RULE} />
         {mcpThroughRelay ? <AgentLink /> : <Agent />}
       </div>
-      <span class="flex-1" />
-      {onTheWeb && <WebLinks />}
-      {accountDoor && <Account door={accountDoor} />}
-      {/* Transient only: saving, exported, copied, and how long the last
-          evaluation took. Everything durable about the part is measured, and
-          is under Problems, beside Code. */}
+      {/* Transient only: evaluating, saving, exported. It ends the empty stretch, so it
+          grows into that and moves nothing. What stays true of the part is under
+          Problems, beside Code. */}
       <Status />
+      {accountDoor && <Account door={accountDoor} />}
     </header>
   );
 }
@@ -78,7 +78,7 @@ function OpenPart() {
     <button
       id="project"
       type="button"
-      class="flex items-center gap-2 min-w-0 max-w-[260px] px-2.5 py-1 bg-panel-2 text-ink
+      class="flex items-center gap-2 min-w-[6.5rem] max-w-[260px] px-2.5 py-1 bg-panel-2 text-ink
              border border-line rounded-md cursor-pointer hover:border-accent max-md:py-2"
       {...tip({
         title: "All parts",
@@ -100,13 +100,13 @@ function OpenPart() {
 function Save() {
   const changed = S.isDirty.value;
   return (
-    <button
-      type="button"
+    <BarButton
+      icon="save"
       disabled={!changed}
-      class="flex items-center gap-1.5 px-2 py-1 bg-panel-2 border border-line rounded-md
-             text-small cursor-pointer max-md:px-2.5 max-md:py-2.5
-             disabled:opacity-55 disabled:cursor-default
-             enabled:text-accent enabled:border-accent-deep enabled:hover:border-accent"
+      tone={changed ? "waiting" : "settled"}
+      iconWhenNarrow
+      // One width for both words, or every edit would move the row beside it.
+      layout="lg:w-[4.75rem]"
       {...tip({
         title: "Save this part",
         key: "⌘S",
@@ -114,9 +114,8 @@ function Save() {
       })}
       onClick={() => void engine.saveOpenPart()}
     >
-      <Icon name="save" class="size-4 shrink-0" />
-      <span class="max-md:hidden">{changed ? "save •" : "saved"}</span>
-    </button>
+      {changed ? "save" : "saved"}
+    </BarButton>
   );
 }
 
@@ -204,10 +203,8 @@ function Export() {
 
   return (
     <div ref={host} class="relative">
-      <button
-        type="button"
-        class="flex items-center gap-1.5 px-2 py-1 bg-panel-2 text-ink border border-line
-               rounded-md text-small cursor-pointer hover:border-accent max-md:px-2.5 max-md:py-2"
+      <BarButton
+        icon="export"
         {...tip({
           title: "Export",
           key: "⌘E",
@@ -215,9 +212,8 @@ function Export() {
         })}
         onClick={() => (open.value = !open.value)}
       >
-        <Icon name="export" class="size-4 shrink-0" />
-        <span>export</span>
-      </button>
+        export
+      </BarButton>
 
       {open.value && (
         <Glass
@@ -327,45 +323,6 @@ function EditElsewhere() {
   );
 }
 
-const REPO = "https://github.com/ierehon1905/parcad";
-const LINK = "text-small text-ink-dim hover:text-ink whitespace-nowrap";
-
-/** Where ParCAD web leads: the app it is a tab of, its source, and what it is built on. */
-function WebLinks() {
-  return (
-    <nav class="flex items-center gap-3 pr-1 max-md:hidden">
-      <a
-        class={LINK}
-        href={`${REPO}#install-it`}
-        target="_blank"
-        rel="noopener"
-        onClick={() => count("to_download")}
-        {...tip({ title: "Get the app", text: "The same ParCAD on your machine: parts as files, and an agent needs no link." })}
-      >
-        Get the app
-      </a>
-      <a class={`${LINK} max-lg:hidden`} href={REPO} target="_blank" rel="noopener">
-        Source
-      </a>
-      <a
-        class={`${LINK} max-lg:hidden`}
-        href="licenses/NOTICE.md"
-        target="_blank"
-        rel="noopener"
-        {...tip({ title: "Licenses", text: "Built on Open CASCADE Technology, under the LGPL 2.1 with its exception." })}
-      >
-        Licenses
-      </a>
-      {accountDoor && (
-        <a class={`${LINK} max-xl:hidden`} href={`https://${accountDoor.host}/privacy`} target="_blank" rel="noopener">
-          Privacy
-        </a>
-      )}
-      <span class="w-px h-[18px] bg-line" />
-    </nav>
-  );
-}
-
 /** Below this, the last call is recent enough to call the agent active. */
 const MCP_ACTIVE_SECS = 20;
 /** The spark's colour is the whole of the state. */
@@ -373,16 +330,17 @@ const TONE = { live: "text-good", busy: "text-accent", idle: "text-ink-dim" } as
 
 function Agent() {
   const mcp = S.mcp.value;
-  if (!mcp) return null;
+  // An account keeps its AI's address in the account's own menu; on this machine the chip is where it is read.
+  if (!mcp || (accountDoor && mcp.clients === 0 && mcp.idle_secs === null)) return null;
 
   const chip = describe(mcp);
   return (
     <span
-      class={`flex items-center gap-1.5 text-small cursor-default ${chip.tone}`}
+      class={`flex items-center gap-1.5 text-small whitespace-nowrap cursor-default ${chip.tone}`}
       {...tip({ title: "Agent connection", text: chip.detail })}
     >
       <Icon name="agent" class="size-3.5 shrink-0" />
-      <span>{chip.text}</span>
+      <span class="max-lg:sr-only">{chip.text}</span>
     </span>
   );
 }
@@ -429,12 +387,21 @@ function age(seconds: number): string {
   return `${Math.round(seconds / 3600)}h`;
 }
 
-/** The three things the status line can be, as colour. */
-const STATUS_TONE = { "": "text-ink-dim", busy: "text-accent", failed: "text-bad" } as const;
+/** The three things the status line can be, as colour. A build that is over in a moment is not announced. */
+const STATUS_TONE = { "": "text-ink-dim", busy: "text-accent animate-late", failed: "text-bad" } as const;
 
 function Status() {
   const { text, tone } = S.status.value;
-  // A narrow window has no room for it; a failure is still said in full under the editor.
-  return <span id="status" class={`text-small max-md:hidden ${STATUS_TONE[tone]}`}>{text}</span>;
+  return (
+    // Its room is kept while it says nothing, so a word in it moves no button. A phone has none
+    // to keep; a failure is still said in full under the editor.
+    <span
+      id="status"
+      data-state={tone || (S.snapshot.value ? "built" : "idle")}
+      class={`flex-1 min-w-[5rem] lg:min-w-[8rem] max-md:min-w-0 px-1 overflow-hidden text-ellipsis whitespace-nowrap text-right text-small max-md:invisible ${STATUS_TONE[tone]}`}
+      {...(text && tip({ title: text }))}
+    >
+      {text}
+    </span>
+  );
 }
-

@@ -134,9 +134,8 @@ pub fn three_mf(
     let (report, tess) = measure_brep(doc, s)?;
     let bodies = parcad_occt::body_meshes(s);
     let (reports, fits) = body_reports(s);
-    let whole = ([report.bounds.min.x, report.bounds.min.y, report.bounds.min.z], [report.bounds.max.x, report.bounds.max.y, report.bounds.max.z]);
     let bed = doc.brief.as_ref().and_then(|brief| brief.bed());
-    let layout = print_layout::lay(print_layout::pieces(doc, s, whole, &reports, &fits), bed);
+    let layout = print_layout::lay(print_layout::pieces(doc, s, &report, &reports, &fits), bed);
     let mut objects = file_objects(doc, name, &tess, &bodies);
     for object in &mut objects {
         object.pose = layout.as_ref().and_then(|layout| layout.pose_of(object.parts[0].name));
@@ -1218,12 +1217,8 @@ pub fn describe(
     let kind = part_kind(s);
     let mut named_bodies = named_bodies;
     declare_processes(doc, &mut named_bodies);
-    let whole = (
-        [report.bounds.min.x, report.bounds.min.y, report.bounds.min.z],
-        [report.bounds.max.x, report.bounds.max.y, report.bounds.max.z],
-    );
     let bed = doc.brief.as_ref().and_then(|brief| brief.bed());
-    let pieces = if kind == "solid" { print_layout::pieces(doc, s, whole, &named_bodies, &between_bodies) } else { Vec::new() };
+    let pieces = if kind == "solid" { print_layout::pieces(doc, s, report, &named_bodies, &between_bodies) } else { Vec::new() };
     let solids: Vec<&BodyReport> = named_bodies.iter().filter(|b| b.kind == "solid" && !b.reference).collect();
     let (volume, watertight, non_manifold, centroid) = match kind {
         "solid" => (

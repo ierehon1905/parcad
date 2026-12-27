@@ -16,7 +16,7 @@
 # Environment overrides:
 #   PARCAD_OCCT_PREBUILT    Honoured as-is when already set (e.g. CI).
 #   PARCAD_OCCT_CACHE_DIR   Cache root (default: ${XDG_CACHE_HOME:-$HOME/.cache}/parcad/occt).
-#   PARCAD_OCCT_KEEP_BUILD  Set to 1 to keep target/*/build/occt-sys-*/out/build
+#   PARCAD_OCCT_KEEP_BUILD  Set to 1 to keep target/*/build/occt-sys/*/out/build
 #                           after caching (useful when iterating on OCCT patches).
 
 _occt_sha256() {
@@ -111,7 +111,7 @@ occt_cache_resolve() {
   return 1
 }
 
-# Save a finished `target/<profile>/build/occt-sys-*/out` into the local cache,
+# Save a finished `target/<profile>/build/occt-sys/*/out` into the local cache,
 # keeping `lib*`, `include`, and `TKBO*/flags.make` (which build-worker.sh reads
 # to verify -O2 took effect). An entry nobody has used for 14 days goes when a
 # newer one arrives; one in use by another worktree is never that old.

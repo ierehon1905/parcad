@@ -11,6 +11,7 @@ import type { Movements } from "../movements";
 import { Choice, type Room } from "./components/Choice";
 import { Slider } from "./components/Slider";
 import { Toggle } from "./components/Toggle";
+import { measured, words } from "../words";
 import { Icon } from "./icons";
 
 /** The most movements given a row each, where the caller has no less room than usual. */
@@ -41,7 +42,7 @@ export function MovementRows({ movements, most = MOST_ROWS }: { movements: Movem
         <div class="flex items-center gap-2.5">
           {/* Stretched together: play is as tall as the names, whichever form they are in. */}
           <div class="flex shrink-0 gap-2.5">
-            <Choice label="Movement" options={all.map(({ label }) => ({ name: label }))} chosen={chosen} onChoose={(i) => movements.choose(i)} rooms={ROOMS} opens="up" />
+            <Choice label={words.value.movement} options={all.map(({ label }) => ({ name: label }))} chosen={chosen} onChoose={(i) => movements.choose(i)} rooms={ROOMS} opens="up" />
             <Play movements={movements} label={all[chosen].label} index={chosen} />
           </div>
           <MovementRow movements={movements} movement={all[chosen]} index={chosen} />
@@ -54,7 +55,7 @@ export function MovementRows({ movements, most = MOST_ROWS }: { movements: Movem
 function Play({ movements, label, index }: { movements: Movements; label: string; index: number }) {
   const playing = movements.playing.value === index;
   return (
-    <Toggle size="alone" pressed={playing} aria-label={playing ? `Stop ${label}` : `Move ${label}`} onClick={() => movements.play(index)}>
+    <Toggle size="alone" pressed={playing} aria-label={playing ? words.value.stop(label) : words.value.move(label)} onClick={() => movements.play(index)}>
       <Icon name={playing ? "pause" : "play"} class="size-3.5" />
     </Toggle>
   );
@@ -86,6 +87,8 @@ const FINE_TURN_DEG = 20;
 function format(move: Move, value: number): string {
   const values = move.knots.map(([, v]) => v);
   const fine = Math.max(...values) - Math.min(...values) < FINE_TURN_DEG;
-  const text = move.kind === "turn" ? `${value.toFixed(fine ? 1 : 0)}°` : `${value.toFixed(1)} mm`;
-  return text.replace("-", "−").replace(/^−(0(\.0)?)(°| mm)$/, "$1$3");
+  const number = measured(value, move.kind === "turn" && !fine ? 0 : 1)
+    .replace("-", "−")
+    .replace(/^−(0([.,]0)?)$/, "$1");
+  return move.kind === "turn" ? `${number}°` : `${number} ${words.value.mm}`;
 }

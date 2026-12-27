@@ -25,6 +25,27 @@ pub(crate) fn icon() -> rmcp::model::Icon {
         .with_sizes(vec!["96x96".to_string()])
 }
 
+/// The tools as `client` (`stats::client_of`) lists them. OpenAI's sidebar draws lines, so My parts goes there as one:
+/// a tool's own icon comes before the mark, which Claude and the rest keep.
+pub(crate) fn listed_for(client: &str, mut tools: Vec<rmcp::model::Tool>) -> Vec<rmcp::model::Tool> {
+    if !matches!(client, "chatgpt" | "codex") {
+        return tools;
+    }
+    if let Some(tool) = tools.iter_mut().find(|tool| tool.name == "my_parts") {
+        tool.icons = Some(vec![line_icon()]);
+        let style = ("openai/iconStyle".to_string(), serde_json::json!("monochrome"));
+        tool.meta.get_or_insert_default().0.extend([style]);
+    }
+    tools
+}
+
+fn line_icon() -> rmcp::model::Icon {
+    let inline = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, include_bytes!("menu-icon.svg"));
+    rmcp::model::Icon::new(format!("data:image/svg+xml;base64,{inline}"))
+        .with_mime_type("image/svg+xml")
+        .with_sizes(vec!["any".to_string()])
+}
+
 /// What a tool carries for the viewer, or `None` for a tool it is not drawn beside.
 pub(crate) fn tool_meta(tool: &str) -> Option<serde_json::Value> {
     match tool {
@@ -41,7 +62,7 @@ pub(crate) fn tool_meta(tool: &str) -> Option<serde_json::Value> {
             "ui/resourceUri": VIEWER_URI,
             "openai/ui": { "entrypoints": [{ "type": "global" }] },
         })),
-        "view_part" | "parts_page" => {
+        "view_part" | "watch_part" | "parts_page" => {
             // No page of its own: Claude's directory adds up the pages tools name, against 2 MB in all.
             Some(serde_json::json!({ "ui": { "visibility": ["app"] } }))
         }
@@ -179,5 +200,23 @@ mod tests {
         assert_eq!(tally.host(), "claude");
         let other: Tally = serde_json::from_value(serde_json::json!({ "counts": {} })).unwrap();
         assert_eq!(other.host(), "other");
+    }
+
+    #[test]
+    fn my_parts_is_a_line_icon_in_openais_menu_and_the_mark_elsewhere() {
+        let listed = |client: &str| {
+            let tools = ["my_parts", "open_project"].map(|name| {
+                let mut tool = rmcp::model::Tool::new(name, "", serde_json::Map::new());
+                tool.meta = Some(rmcp::model::MetaObject(tool_meta(name).unwrap().as_object().unwrap().clone()));
+                tool
+            });
+            serde_json::to_value(listed_for(client, tools.into())).unwrap()
+        };
+        let [mine, open] = [0, 1].map(|at| listed("chatgpt")[at].clone());
+        assert!(mine["icons"][0]["src"].as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
+        assert_eq!(mine["_meta"]["openai/iconStyle"], "monochrome");
+        assert_eq!(mine["_meta"]["openai/ui"]["entrypoints"][0]["type"], "global", "what was there stays");
+        assert!(open["icons"].is_null());
+        assert!(listed("claude")[0]["icons"].is_null(), "Claude takes a tool's icon before the server's mark, and draws no SVG");
     }
 }

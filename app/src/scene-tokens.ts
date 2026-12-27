@@ -13,7 +13,7 @@ function tokenHex(token: string): number {
   if (hex === undefined) {
     const read = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
     if (!/^#[0-9a-f]{6}$/i.test(read)) {
-      throw new Error(`${token} read as ${read || "nothing"}; the viewport takes it from @theme in app/src/style.css.`);
+      throw new Error(`${token} read as ${read || "nothing"}; the viewport takes it from @theme in app/src/tokens.css.`);
     }
     hex = Number.parseInt(read.slice(1), 16);
     cache.set(token, hex);

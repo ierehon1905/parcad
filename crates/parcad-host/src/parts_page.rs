@@ -38,10 +38,12 @@ pub struct MyParts {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PageRequest {
-    /// The parts to send pictures of; without it, the listing.
+    // The parts to send pictures of; without it, the listing.
     #[serde(default)]
-    #[schemars(skip)]
     pub pictures: Option<Vec<String>>,
+    // The person's languages, best first: the reply is the page's words in the first there is (`words.rs`).
+    #[serde(default)]
+    pub words: Option<Vec<String>>,
 }
 
 /// The reply, and the listing for a chat that draws the page.
@@ -70,6 +72,9 @@ fn own_parts<'a>(entries: &'a [Entry], found: &mut Vec<&'a Part>) {
 }
 
 pub fn page(request: &PageRequest) -> Result<serde_json::Value, String> {
+    if let Some(languages) = &request.words {
+        return Ok(crate::words::first_of(languages));
+    }
     let Some(asked) = &request.pictures else {
         return Ok(serde_json::json!({ "tree": projects::tree()? }));
     };
@@ -316,10 +321,15 @@ fn smaller(png: &[u8]) -> Result<Vec<u8>, String> {
         }
     }
 
+    jpeg(&small, [to_width, to_height], PICTURE_QUALITY)
+}
+
+/// `rgb`, eight bits a colour, as a JPEG.
+pub(crate) fn jpeg(rgb: &[u8], [width, height]: [usize; 2], quality: u8) -> Result<Vec<u8>, String> {
     let mut jpeg = Vec::new();
     let side = |pixels: usize| u16::try_from(pixels).map_err(|_| "the picture is too large".to_string());
-    jpeg_encoder::Encoder::new(&mut jpeg, PICTURE_QUALITY)
-        .encode(&small, side(to_width)?, side(to_height)?, jpeg_encoder::ColorType::Rgb)
+    jpeg_encoder::Encoder::new(&mut jpeg, quality)
+        .encode(rgb, side(width)?, side(height)?, jpeg_encoder::ColorType::Rgb)
         .map_err(|e| e.to_string())?;
     Ok(jpeg)
 }
@@ -421,6 +431,8 @@ mod tests {
     #[test]
     fn the_page_asks_for_the_listing_or_for_pictures() {
         assert!(serde_json::from_str::<PageRequest>(r#"{"pictures":["Mounts/bracket"]}"#).unwrap().pictures.is_some());
+        let asked: PageRequest = serde_json::from_str(r#"{"words":["ru-RU","ru"]}"#).unwrap();
+        assert_eq!(page(&asked).unwrap()["language"], "ru", "its words, and no listing with them");
         assert!(serde_json::from_str::<PageRequest>("{}").unwrap().pictures.is_none());
     }
 }

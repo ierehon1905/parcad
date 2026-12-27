@@ -17,6 +17,7 @@ pub const BUILD_TOOLS: &[&str] = &[
     "probe_step_export",
     "check_fit",
     "save_project",
+    "share_part",
 ];
 
 /// The tools that read or write a little text and nothing else.
@@ -29,6 +30,7 @@ pub const LIGHT_TOOLS: &[&str] = &[
     "open_project",
     "my_parts",
     "parts_page",
+    "watch_part",
     "set_script",
     "list_snapshots",
     "restore_snapshot",

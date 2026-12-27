@@ -2,10 +2,17 @@
 //! with its checks where they are judged soon.
 
 use super::*;
+use std::sync::Arc;
 
 /// [`evaluate_to_view`] on a mesh a chat's reply can carry, however heavy the
-/// part. Not kept with the builds: every other caller wants the finer one.
+/// part. Kept beside the build it is of, whose own mesh every other caller wants.
 pub fn evaluate_at_a_glance(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
+    let graph = serde_json::to_string(doc).map_err(|e| format!("encoding the graph: {e}"))?;
+    let key = crate::tenant::key(&graph);
+    if let Some(kept) = builds::cached_glance(&key) {
+        crate::limits::build_reused();
+        return parcad_evaluation::evaluated(doc, &kept, 0, true);
+    }
     let opts = parcad_occt::Options {
         timeout: budget,
         mesh_for: MeshFor::Glance,
@@ -14,7 +21,8 @@ pub fn evaluate_at_a_glance(doc: &Doc, budget: Duration) -> Result<Evaluated, St
         ..pair_options(doc)
     };
     let from = std::time::Instant::now();
-    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
+    let success = Arc::new(kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?);
+    builds::keep_glance(&key, &success);
     parcad_evaluation::evaluated(doc, &success, from.elapsed().as_millis() as u64, false)
 }
 

@@ -31,7 +31,7 @@ pub(in crate::backend) fn build_thread(form: &ThreadForm, from: f64, to: f64, bo
     };
     let spine = helix.spine().map_err(|e| anyhow::anyhow!(e))?;
     let deviation = helix.deviation(&spine, 200);
-    breadcrumb(&format!(
+    note(&format!(
         "thread spine of {turns} turns strays at most {deviation:.2e} mm from the exact helix"
     ));
     if !(deviation <= HELIX_TOLERANCE_MM) {
@@ -95,7 +95,7 @@ pub(in crate::backend) fn build_thread(form: &ThreadForm, from: f64, to: f64, bo
     let expected = form.volume(to - from) + form.ends_volume(from, to, bottom, top);
     let volume = rod.signed_volume();
     let slip = (volume - expected).abs() / expected;
-    breadcrumb(&format!(
+    note(&format!(
         "thread volume {volume:.6} mm³ against {expected:.6} in closed form ({slip:.1e})"
     ));
     if !(slip <= THREAD_VOLUME_TOLERANCE) {

@@ -29,6 +29,8 @@ services:
       PARCAD_LIST_WITHOUT_SIGN_IN: ${PARCAD_LIST_WITHOUT_SIGN_IN:-}
       # The page where a user opens their account's parts, e.g. https://parcad.dev/app.
       PARCAD_WINDOW: ${PARCAD_WINDOW:-}
+      # Where pages of parts shared by link are reached, e.g. https://parcad.dev/p; unset, there are none.
+      PARCAD_SHARED_AT: ${PARCAD_SHARED_AT:-}
       # Counts, no account id: /data/stats unless set; off keeps none.
       PARCAD_STATS_DIR: ${PARCAD_STATS_DIR:-}
     ports:
@@ -48,6 +50,40 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
+
+  # The automatic check of parts shared by link: off until its profile is named,
+  # COMPOSE_PROFILES=check in the .env beside this file.
+  # A container of its own, so its key is never in the server's. docs/HOSTING.md,
+  # "Checking shared parts".
+  shared-check:
+    profiles: [check]
+    image: ${PARCAD_IMAGE:-${PARCAD_REPOSITORY:-ghcr.io/ierehon1905/parcad}:${PARCAD_VERSION:-0.0.14}}
+    container_name: parcad-shared-check
+    platform: linux/amd64
+    init: true
+    entrypoint: [parcad, shared, check, /data/tenants]
+    command:
+      - --tell=${PARCAD_SHARED_CHECK_TELL:-}
+      - --contact=${PARCAD_SHARED_CHECK_CONTACT:-}
+      # Dollars, after which parts go unchecked until the next day or month.
+      - --daily-usd=${PARCAD_SHARED_CHECK_DAILY_USD:-1}
+      - --monthly-usd=${PARCAD_SHARED_CHECK_MONTHLY_USD:-15}
+    environment:
+      ANTHROPIC_API_KEY: ${PARCAD_SHARED_CHECK_API_KEY:-}
+      PARCAD_SHARED_CHECK_KEY: ${PARCAD_SHARED_CHECK_KEY:-}
+      PARCAD_REVOKED: ${PARCAD_REVOKED:-}
+    volumes:
+      - parcad-data:/data
+    healthcheck:
+      disable: true
+    # Drawing the heaviest part a page may show takes about 450 MB.
+    mem_limit: 768m
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
 
 volumes:
   parcad-data:

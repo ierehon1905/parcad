@@ -8,6 +8,8 @@
 //! capabilities and both hosts are `parcad-host`, which `parcad serve` embeds
 //! too, with no window.
 
+mod updates;
+
 use parcad_host::{http, live_photo, mcp, meshed, photo, projects, routes, service, session, variants};
 
 #[tauri::command(async)]
@@ -330,62 +332,6 @@ fn host_port() -> u16 {
     http::port()
 }
 
-/// A release newer than this app, as the updater last found it.
-///
-/// Kept so installing downloads what the prompt announced, not whatever the
-/// endpoint says a minute later.
-#[derive(Default)]
-struct PendingUpdate(std::sync::Mutex<Option<tauri_plugin_updater::Update>>);
-
-/// Ask the release endpoint whether there is a newer app. `null` when there is
-/// none, and always in a debug build, which is not a bundle an update can replace.
-#[tauri::command]
-async fn check_for_update<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    pending: tauri::State<'_, PendingUpdate>,
-) -> Result<Option<serde_json::Value>, String> {
-    use tauri_plugin_updater::UpdaterExt;
-    if cfg!(debug_assertions) {
-        return Ok(None);
-    }
-    let update = app
-        .updater()
-        .map_err(|e| format!("the updater is not configured: {e}"))?
-        .check()
-        .await
-        .map_err(|e| format!("could not check for an update: {e}"))?;
-    let reply = update.as_ref().map(|u| {
-        serde_json::json!({ "version": u.version, "current": u.current_version, "notes": u.body })
-    });
-    *pending.0.lock().unwrap() = update;
-    Ok(reply)
-}
-
-/// Download, verify and install the update `check_for_update` found, then
-/// relaunch. On Windows the installer exits this process itself and restarts it.
-#[tauri::command]
-async fn install_update<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    pending: tauri::State<'_, PendingUpdate>,
-) -> Result<(), String> {
-    let update = pending.0.lock().unwrap().clone().ok_or(
-        "there is no update to install: check for one first, and if this repeats, \
-         download the latest release from https://github.com/ierehon1905/parcad/releases",
-    )?;
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| {
-            format!(
-                "the update to {} did not install: {e}\n\
-                 This copy of ParCAD is unchanged. Download the release by hand from \
-                 https://github.com/ierehon1905/parcad/releases/tag/v{}",
-                update.version, update.version
-            )
-        })?;
-    app.restart()
-}
-
 /// Host the UI, API and MCP, waiting briefly for a port the previous process
 /// still holds: an updated app is launched before the old one has exited.
 async fn serve_http<R: tauri::Runtime>(assets: std::sync::Arc<TauriAssets<R>>) {
@@ -491,10 +437,12 @@ pub fn run() {
     // pass `--features e2e` to a release build.
     #[cfg(all(feature = "e2e", debug_assertions))]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(updates::menu).on_menu_event(updates::on_menu_event);
 
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(PendingUpdate::default())
+        .manage(updates::Updates::default())
         .setup(|app| {
             // Seed before the host comes up: the frontend asks for the project
             // list as it loads, and an empty first launch would look like a
@@ -568,8 +516,8 @@ pub fn run() {
             push_session,
             report_shown,
             host_port,
-            check_for_update,
-            install_update
+            updates::check_for_update,
+            updates::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running parcad");
