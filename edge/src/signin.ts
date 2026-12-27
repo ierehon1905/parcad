@@ -15,7 +15,7 @@
 import { AuthorizationError, CimdFetchError, type AuthRequest } from "@cloudflare/workers-oauth-provider";
 
 import { checkAccessCode, fingerprint, offered, reviewerAccount } from "./access";
-import { accountFor, allowed, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
+import { accountFor, allowed, BadAddress, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
 import { count, countSignIn, holdReturn, wayOn } from "./counts";
@@ -115,7 +115,13 @@ async function startSignIn(request: Request, env: Env): Promise<Response> {
   const data: Upstream = method === "email" ? { way: "email", email, back } : { way: "test", email, back };
   const upstream = await env.OAUTH_PROVIDER.beginUpstream(approved.request, { data, headers: approved.headers });
   if (method === "test") return redirect(`/callback/test?state=${encodeURIComponent(upstream.state)}`, upstream.headers);
-  await sendCode(env, email, upstream.state, back, siteOf(approved.request.redirectUri));
+  try {
+    await sendCode(env, email, upstream.state, back, siteOf(approved.request.redirectUri));
+  } catch (error) {
+    if (error instanceof BadAddress) return html(problem("No code sent", "Our mail service does not take that address. Go back and check it."), 400, upstream.headers);
+    await countSignIn(env, "email", "failed");
+    return html(problem("No code sent", "Our mail service did not answer. Try again in a minute, or go back and sign in another way."), 502, upstream.headers);
+  }
   return html(enterCode(upstream.state, email, back), 200, upstream.headers);
 }
 
@@ -167,7 +173,12 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
   let email: string;
   if ("verifier" in data) {
     const code = url.searchParams.get("code");
-    if (!code) return html(problem("Sign-in was cancelled", url.searchParams.get("error") ?? "No code came back."), 400, resumed.headers);
+    const refused = url.searchParams.get("error");
+    if (!code && refused && refused !== "access_denied") {
+      await countSignIn(env, data.way, "failed");
+      return html(problem("Sign-in did not go through", refused), 400, resumed.headers);
+    }
+    if (!code) return html(problem("Sign-in was cancelled", refused ?? "No code came back."), 400, resumed.headers);
     try {
       email = normal(await verifiedEmail(env, data.way, code, data.verifier));
     } catch (error) {

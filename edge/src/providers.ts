@@ -112,7 +112,8 @@ export async function verifiedEmail(env: Env, provider: Provider, code: string, 
   const emails = await fetch("https://api.github.com/user/emails", {
     headers: { authorization: `Bearer ${token.access_token}`, accept: "application/vnd.github+json", "user-agent": "parcad-edge" },
   });
-  const list = emails.ok ? await emails.json<{ email: string; primary: boolean; verified: boolean }[]>() : [];
+  if (!emails.ok) throw new Error(`GitHub did not say this account's address (${emails.status}). Try again in a minute.`);
+  const list = await emails.json<{ email: string; primary: boolean; verified: boolean }[]>();
   const primary = list.find((entry) => entry.primary && entry.verified);
   if (!primary) throw new NoAddress("GitHub has no verified primary address for this account");
   return primary.email;

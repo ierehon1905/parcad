@@ -45,7 +45,8 @@ fn the_daily_totals_count_calls_and_name_no_one() {
     assert_eq!(day.calls["evaluate_part"], 6, "{day:?}");
     assert_eq!(day.limited["same_call"], 1, "{day:?}");
     assert_eq!(day.limited_by_tool["read_docs"]["same_call"], 1, "{day:?}");
-    assert_eq!(day.failed["script"], 4, "{day:?}");
+    assert_eq!(serde_json::json!(day.failed), serde_json::json!({ "invalid_request": 2, "script": 4 }), "nothing here is the server's fault");
+    assert_eq!(day.ended_by_client["other"].get("broke"), None, "{day:?}");
     let causes = &day.failed_by_tool["evaluate_part"];
     assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (4, 1, 1), "{day:?}");
     assert_eq!(serde_json::json!([day.mistakes, day.people_by_mistake]), serde_json::json!([{ "arguments": 1, "other": 1, "rotate": 3 }, { "arguments": 1, "other": 1, "rotate": 2 }]));

@@ -76,6 +76,9 @@ interface Pending {
   used?: true;
 }
 
+/** The mail service answered, and does not take the address it was given: the person's to correct, and nothing is broken. */
+export class BadAddress extends Error {}
+
 /** Send a six-digit code for the sign-in waiting under `state`; `back` is its sign-in page. */
 export async function sendCode(env: Env, email: string, state: string, back: string, site: string): Promise<void> {
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
@@ -97,6 +100,7 @@ export async function sendCode(env: Env, email: string, state: string, back: str
       ...codeMail(code, env.PUBLIC_HOST),
     }),
   });
+  if (sentMail.status === 422) throw new BadAddress("the mail service does not take this address");
   if (!sentMail.ok) throw new Error(`the mail service answered ${sentMail.status}`);
 }
 

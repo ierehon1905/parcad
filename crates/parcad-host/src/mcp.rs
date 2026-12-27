@@ -3560,7 +3560,11 @@ pub(crate) fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorDa
         Some("invalid_request") => "invalid_request",
         _ => "other",
     };
-    stats::Outcome::Failed { kind, cause: cause_of(kind, crate::mistakes::said_by(replied)) }
+    match cause_of(kind, crate::mistakes::said_by(replied)) {
+        // rmcp refuses arguments it cannot read under no kind of ours: the caller's mistake, never the server's.
+        "arguments" => stats::Outcome::Failed { kind: "invalid_request", cause: "arguments" },
+        cause => stats::Outcome::Failed { kind, cause },
+    }
 }
 
 /// Which verdict shut `service::Door`, read from the refusal it wrote.

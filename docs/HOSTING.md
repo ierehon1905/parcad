@@ -194,7 +194,9 @@ never to the account's day or month, and an account whose own day is spent still
 sees its parts. The viewer shows the refusal's sentence to the person as it is, so
 it says that the part is safe and that the chat still builds. Six people's pages
 together spent about 80 s on 26 December 2026, the busiest ordinary day so far.
-Slots and rates are shared: they pace, and use nothing up.
+Slots and rates are shared: they pace, and use nothing up. The host cannot tell the
+page from a client that calls `view_part` by hand, which gains those 600 s a day and
+no more.
 
 **The same-call guard counts tool calls and builds, not what a window
 reads.** It used to count every `/api` request, by method, path and body. A

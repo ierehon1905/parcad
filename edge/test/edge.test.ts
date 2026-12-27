@@ -643,7 +643,8 @@ test("OpenAI's domain challenge is the token alone, as plain text", async () => 
 });
 
 /** A sign-in through ChatGPT, with OpenAI's part played by the mock: the claims its ID token carries, and the key it is signed with. */
-async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
+/** A sign-in sent off to ChatGPT, and what it was sent with. */
+async function chatgptStarted() {
   const client = await register();
   const { jar, handle, back, html } = await openSignIn(client);
   expect(html).toContain('value="chatgpt"');
@@ -657,6 +658,11 @@ async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
     redirect_uri: `${EDGE}/callback/chatgpt`,
   });
   expect(asked.nonce).toBeTruthy();
+  return { client, jar, asked, state: asked.state };
+}
+
+async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
+  const { client, jar, asked } = await chatgptStarted();
   const code = crypto.randomUUID();
   openai.codes.set(code, { challenge: asked.code_challenge, claims: { nonce: asked.nonce, ...claims }, key });
   return { client, finished: await pastTheWelcome(jar, await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ code, state: asked.state })}`)) };
@@ -690,8 +696,14 @@ test("a sign-in through ChatGPT is refused when OpenAI's token does not prove th
   expect(before.failed_chatgpt).toBeUndefined();
   const junk = await fetch(`${EDGE}/authorize`, { method: "POST", body: "no form", headers: { "content-type": "text/plain" } });
   expect(junk.status).toBe(400);
+  for (const [error, title] of [["access_denied", "Sign-in was cancelled"], ["server_error", "Sign-in did not go through"]]) {
+    const { jar, state } = await chatgptStarted();
+    const back = await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ error, state })}`);
+    expect(await back.text()).toContain(title);
+  }
   const after = signInsCounted();
-  expect(after).toEqual({ ...before, failed_chatgpt: cases.length - 1 });
+  // The four that OpenAI's token spoiled and the one OpenAI said it could not manage; giving up is no failure.
+  expect(after).toEqual({ ...before, failed_chatgpt: cases.length - 1 + 1 });
   expect(Object.keys(after).filter((step) => !/^(done|failed)_(google|github|chatgpt|email|test|server)$/.test(step))).toEqual([]);
 });
 
