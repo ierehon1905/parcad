@@ -146,6 +146,16 @@ so it holds the same entries whenever it is read. Building and freeing it was
 goes through it. Measured: that label's build 424 ms against 361 ms, medians
 of five interleaved, and the corpus unchanged. Not yet reported upstream.
 
+`patches/0024-take-an-arc-of-constant-v-last.patch`: the same adaptive integral
+refines each boundary arc to `Eps` times the largest arc met so far. A wall's top
+and bottom edges run along V = const and contribute nothing; a boolean leaves
+their curves on the surface with rounding noise in V, and one of those met first
+was refined to a share of that noise, to the last subdivision. They are taken
+after the arcs that contribute, or left out where the strip they sweep is under a
+billionth of the face. Two letters let into a plate: 24 s to 4.4 s with the
+changes in `crates/parcad-occt/src/dropped_in.rs`, their volumes equal to 2e-14.
+Not yet reported upstream.
+
 `patches/0011-integrate-faces-side-by-side.patch`: `BRepGProp`'s adaptive
 `SurfaceProperties` and `VolumeProperties` integrate a shape face by face
 about one point and add each face's result to the shape's as they go, on one

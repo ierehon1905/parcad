@@ -285,7 +285,8 @@ pub fn deepest_inside(shape: &Shape) -> Option<(f64, DVec3)> {
         // The widest ball found so far is the right first guess for the next:
         // the overlap is one region and its thickness moves slowly over it.
         let guess = best.map_or(spacing, |(d, _)| 0.5 * d);
-        if let Some(ball) = inscribed(&mut nearest, p, -outward, guess, limit) {
+        let beats = best.map_or(0.0, |(d, _)| 0.5 * d);
+        if let Some(ball) = inscribed(&mut nearest, p, -outward, guess, limit, beats) {
             if best.is_none_or(|(d, _)| 2.0 * ball.radius > d) {
                 best = Some((2.0 * ball.radius, ball.centre));
             }
@@ -1267,7 +1268,7 @@ fn measure_within(
     limit: f64,
     sag: f64,
 ) -> Option<ThicknessSample> {
-    let ball = inscribed(nearest, p, inward, guess, limit)?;
+    let ball = inscribed(nearest, p, inward, guess, limit, 0.0)?;
     // Smaller than the probe that finds edges, or than the mesh's deflection
     // against a face this one meets: the point is on an edge, and a feather
     // there is the seam search's to report.
@@ -1834,7 +1835,9 @@ const MAX_BALL_TESTS: usize = 80;
 /// yet never smaller than `r*` — the shrinking-ball step (Ma, Bae, Choi & Rhee,
 /// 2012). A radius reached that way which fits is therefore `r*` itself. The
 /// guess may lie either side: one that fits is doubled until one does not.
-fn inscribed(nearest: &mut NearestBoundary, p: DVec3, inward: DVec3, guess: f64, limit: f64) -> Option<Ball> {
+/// A ball no larger than `beats` is given up as soon as it is known to be one:
+/// none of the radii left to try is larger than the last shrink.
+fn inscribed(nearest: &mut NearestBoundary, p: DVec3, inward: DVec3, guess: f64, limit: f64, beats: f64) -> Option<Ball> {
     let slack = |r: f64| (r * BALL_SLACK).max(1e-7);
     // `lo` fits; `hi` is a shrink result, never below r*, not yet tested.
     let mut lo = 0.0f64;
@@ -1862,6 +1865,9 @@ fn inscribed(nearest: &mut NearestBoundary, p: DVec3, inward: DVec3, guess: f64,
                 let d = hit.point - p;
                 hi = (d.length_squared() / (2.0 * d.dot(inward))).min(r);
                 contact = Some((hit.point, hit.face));
+                if hi <= beats {
+                    return None;
+                }
                 // Converging slowly — a ball rolling into a round it
                 // osculates — so halve the bracket as well.
                 if hi > 0.9 * r && hi - lo > slack(hi) {
@@ -2399,7 +2405,7 @@ mod tests {
         let mut nearest = bodies[0].shape.nearest_boundary();
         let out = DVec3::new(0.0, 1.0, 1.0).normalize();
         let p = DVec3::new(0.0, 13.0, 2.0) + out * 2.0;
-        let ball = inscribed(&mut nearest, p, -out, 3.0, 100.0).expect("a ball fits on the round");
+        let ball = inscribed(&mut nearest, p, -out, 3.0, 100.0, 0.0).expect("a ball fits on the round");
         assert!((ball.radius - 2.0).abs() < 1e-4, "radius {}", ball.radius);
         let faces = FacesOf::new(&bodies[0]);
         let (kind, _) = faces.classify(ball.face, ball.face, p, ball.centre, ball.contact);

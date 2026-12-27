@@ -257,7 +257,7 @@ fn open_skinned_surface(
         let vdegree = if smooth { 3.min(rows.len() - 1) } else { 1 };
         let surface = Surface::skin(&rows, &uniform_cubic_knots(fit.spans()), 3, &vparams, vdegree).map_err(anyhow::Error::msg)?;
         let (shell, bounds) = surface_bands(&surface, &vparams, fit.spans(), label)?;
-        breadcrumb(&format!(
+        note(&format!(
             "{label}: {} curves fitted on one knot vector of {} spans, {worst:.4} mm off at worst",
             sections.len(),
             fit.spans()
@@ -401,7 +401,7 @@ pub(super) fn surface_revolve(node: &Node, id: NodeId, offset: DVec3, curve: &[S
 pub(super) fn surface_loft(node: &Node, id: NodeId, offset: DVec3, sections: &[CurveSection], closed: bool, smooth: bool) -> Result<BuiltShape> {
     let label = node.tag.as_deref().unwrap_or("untagged");
     let who = format!("node {id} ({label})");
-    breadcrumb(&format!("surface loft {who} through {} curves", sections.len()));
+    breadcrumb(&format!("surface loft node {id} ({label}) through {} curves", sections.len()));
     let resolved = Op::validate_surface_loft(sections, closed).map_err(|e| anyhow::anyhow!("{who}: {e}"))?;
     let mut known_bounds = None;
     // Each curve's box as built: a fitted curve can reach past its points
@@ -464,7 +464,7 @@ pub(super) fn surface_loft(node: &Node, id: NodeId, offset: DVec3, sections: &[C
 
     // The graph's bounds promise the curves' own box; a smooth surface is
     // held to it here, as a smooth loft is.
-    breadcrumb(&format!("{who}: measuring the surface's extent"));
+    breadcrumb(&format!("node {id} ({label}): measuring the surface's extent"));
     let (lo, hi) = parcad_core::graph::surface_loft_extent_of(sections, &curve_boxes, smooth);
     let (lo, hi) = (v(lo), v(hi));
     let after = known_bounds.unwrap_or_else(|| exact_bounds(&shape));

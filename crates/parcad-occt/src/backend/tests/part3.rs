@@ -798,8 +798,60 @@ fn node_that_broke_ignores_reference_frame_children() {
     let blamed = node_that_broke(&doc, 2, |shape| {
         let (lo, hi) = bbox(shape);
         hi.x - lo.x > 20.0 || hi.z > 6.0
-    });
+    }, || false);
     assert_eq!(blamed, Some((2, "placed".to_string())));
+}
+
+/// The search asks for a child where its parent built it, so the build cache answers: read at the origin, this box
+/// ends at x = 5 and the move above it would be blamed.
+#[test]
+fn node_that_broke_reads_a_child_where_the_part_has_it() {
+    let doc = graph(serde_json::json!({"units":"mm","root":3,"nodes":[
+        {"op":"cuboid","size":{"x":10,"y":10,"z":10},"tag":"far"},
+        {"op":"translate","child":0,"by":{"x":20,"y":0,"z":0}},
+        {"op":"cuboid","size":{"x":10,"y":10,"z":10},"tag":"near"},
+        {"op":"union","children":[2,1],"blend":0,"tag":"both"}
+    ]}));
+    let reaches_out = |shape: &Shape| bbox(shape).1.x > 20.0;
+    assert_eq!(node_that_broke(&doc, 3, reaches_out, || false), Some((0, "far".to_string())));
+}
+
+/// Out of time half way down, the search names nothing: the node it had reached may only carry its child's fault.
+#[test]
+fn node_that_broke_names_nothing_once_it_is_late() {
+    let doc = graph(serde_json::json!({"units":"mm","root":1,"nodes":[
+        {"op":"cuboid","size":{"x":10,"y":10,"z":10},"tag":"block"},
+        {"op":"translate","child":0,"by":{"x":20,"y":0,"z":0},"tag":"moved"}
+    ]}));
+    let asked = std::cell::Cell::new(0);
+    let late = || asked.replace(asked.get() + 1) > 0;
+    assert_eq!(node_that_broke(&doc, 1, |_| true, late), None);
+    assert_eq!(asked.get(), 2, "the root was read, and its child was not begun");
+}
+
+/// The refusal is ready before the search for its node begins. A hosted build stopped at 60 s while it searched lost
+/// both; given no time, it is sent as it is.
+#[test]
+fn a_refusal_short_of_time_is_sent_without_its_node() {
+    let request = |within_ms: Option<u64>| -> crate::protocol::Request {
+        serde_json::from_value(serde_json::json!({
+            "doc": {"units":"mm","root":3,"nodes":[
+                {"op":"cylinder","r":10,"h":30,"tag":"tube"},
+                {"op":"cylinder","r":9,"h":40,"tag":"bore"},
+                {"op":"translate","child":1,"by":{"x":1,"y":0,"z":0}},
+                {"op":"difference","base":0,"tools":[2],"blend":0,"tag":"tangent_cut"}
+            ]},
+            "deflection": 0.01, "step_path": null, "stl_path": null, "within_ms": within_ms
+        }))
+        .unwrap()
+    };
+    let refused = |within_ms: Option<u64>| match crate::serve::run(request(within_ms), &mut BuildCache::default()) {
+        crate::protocol::Response::Error { message, .. } => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let (named, hurried) = (refused(None), refused(Some(0)));
+    assert!(named.contains("at node 3 (tangent_cut)"), "{named}");
+    assert!(hurried.contains("meets itself along a line") && !hurried.contains("at node"), "{hurried}");
 }
 
 /// A touching refusal blames the touching cut, not an earlier sibling that only needed finer meshing to close.

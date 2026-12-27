@@ -13,9 +13,9 @@ use crate::motion;
 use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
-    breadcrumb, deflection_refused, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly, FaceRun,
-    FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request, Response,
-    Success, SurfaceMeasure, TargetPreview, Timings, Topology, WallRange,
+    breadcrumb, deflection_refused, note, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly,
+    FaceRun, FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request,
+    Response, Success, SurfaceMeasure, TargetPreview, Timings, Topology, WallRange,
 };
 use opencascade::primitives::Shape;
 use std::collections::{BTreeMap, HashMap};
@@ -355,7 +355,10 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                 }
                 whole.append(body.name, reference, measured, request.omit_mesh)
             }
-            Err(refusal) => return named_by_node(refusal, &doc, body, fineness, cache),
+            Err(refusal) => {
+                let by = request.within_ms.map(|ms| arrived + Duration::from_millis(ms).mul_f64(SEARCH_SHARE));
+                return named_by_node(refusal, &doc, body, fineness, by, cache);
+            }
         }
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
@@ -389,6 +392,10 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         perceive::tag_extents(&part, &bodies)
     };
 
+    // Before the pairs: a call short of time leaves pairs to the next one, and these it cannot leave.
+    let joints = if request.drawing { Vec::new() } else { cache.measures.joints.measured(&part, &doc) };
+    let dropped_in = if request.drawing { Vec::new() } else { cache.measures.dropped_in.measured(&part, &doc) };
+
     let reach = match request.pairs {
         _ if request.drawing => Reach::Held,
         Pairs::Every => Reach::All,
@@ -401,9 +408,6 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         Ok(pairs) => pairs,
         Err(refusal) => return refusal,
     };
-
-    let joints = if request.drawing { Vec::new() } else { cache.measures.joints.measured(&part, &doc) };
-    let dropped_in = if request.drawing { Vec::new() } else { cache.measures.dropped_in.measured(&part, &doc) };
 
     let t2 = Instant::now();
     let mut step_path = None;
@@ -695,21 +699,26 @@ fn mesh_defect(shape: &Shape, deflection: f64) -> Option<Backstop> {
     Some(if last.0 == 0 { Backstop::Touching } else { Backstop::Open })
 }
 
-/// A refused body, its refusal naming the operation whose result first fails the same way.
-fn named_by_node(refusal: Response, doc: &parcad_core::graph::Doc, body: &perceive::Body, fineness: Fineness, cache: &mut BuildCache) -> Response {
+/// How much of the host's wait may pass before the search below is given up, and the refusal sent without it.
+const SEARCH_SHARE: f64 = 0.75;
+
+/// A refused body, its refusal naming the operation whose result first fails the same way, where `by` leaves time to
+/// find it: a worker stopped while it looks loses the refusal too.
+fn named_by_node(refusal: Response, doc: &parcad_core::graph::Doc, body: &perceive::Body, fineness: Fineness, by: Option<Instant>, cache: &mut BuildCache) -> Response {
     let Response::Error { stage, message } = refusal else { return refusal };
     let backstop = Backstop::named_in(&message);
     let deflection = matches!(backstop, Some(Backstop::Open | Backstop::Touching)).then(|| fineness.for_shape(body.shape));
     let invalid = |shape: &Shape| shape.check_validity(false).is_err();
-    let defective = |shape: &Shape| deflection.is_some_and(|d| mesh_defect(shape, d) == backstop);
+    let touching = |shape: &Shape| backstop == Some(Backstop::Touching) && backend::shares_an_edge(shape) && !invalid(shape);
+    let defective = |shape: &Shape| touching(shape) || deflection.is_some_and(|d| mesh_defect(shape, d) == backstop);
     let fails: &dyn Fn(&Shape) -> bool = match backstop {
         Some(Backstop::Broken) => &invalid,
         Some(Backstop::Open | Backstop::Touching) => &defective,
         _ => return Response::Error { stage, message },
     };
-    breadcrumb("finding the operation that made it");
+    let late = || by.is_some_and(|by| Instant::now() >= by);
     let named = body.name.and_then(|name| doc.bodies()?.iter().find(|named| named.name == name)).map(|named| named.child);
-    let node = backend::with_reuse(cache, doc, || backend::node_that_broke(doc, named.unwrap_or(doc.root), fails));
+    let node = backend::with_reuse(cache, doc, || backend::node_that_broke(doc, named.unwrap_or(doc.root), fails, late));
     let message = node.map_or(message.clone(), |(node, label)| backstop::made_at(&message, node, &label));
     Response::Error { stage, message }
 }
@@ -776,7 +785,8 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
             return Err(failed(backstop::broken("", fault, stats.non_manifold_edges)));
         }
         let mut last = welded.open_and_touching();
-        for finer in FINER_WHEN_OPEN.map(|times| deflection / times) {
+        let hopeless = last.0 == 0 && backend::shares_an_edge(shape);
+        for finer in FINER_WHEN_OPEN.map(|times| deflection / times).into_iter().filter(|_| !hopeless) {
             breadcrumb(&format!("tessellating from nothing at {finer} mm (the mesh did not close)"));
             shape.clear_mesh();
             let (again, again_welded) = triangulated(shape, finer).map_err(failed)?;
@@ -892,13 +902,13 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
     let disagrees = integral_off
         && match shape.uncovered_faces(UV_COVER_TOLERANCE) {
             Ok(uncovered) if uncovered.is_empty() => {
-                breadcrumb(&format!(
+                note(&format!(
                     "the volume integral reads {solid_volume:.1} mm³ against the mesh's {mesh_volume:.1}, and every face's mesh covers the face: the integral is the one that is off"
                 ));
                 false
             }
             Ok(uncovered) => {
-                breadcrumb(&format!("{} face(s) not covered by their mesh, first {:?}", uncovered.len(), uncovered[0]));
+                note(&format!("{} face(s) not covered by their mesh, first {:?}", uncovered.len(), uncovered[0]));
                 true
             }
             Err(_) => true,
@@ -1049,13 +1059,13 @@ impl MeasureCache {
                 if kept.measured.deflection_mm <= fineness.shown { fineness.shown } else { fineness.for_shape(body.shape) }
             });
             if kept.measured.deflection_mm <= deflection {
-                breadcrumb(&format!("{who}measured in the last build"));
+                note(&format!("{who}measured in the last build"));
                 if finish && !kept.measured.finished {
                     self::finish(&mut kept.measured, body, who)?;
                 }
                 return Ok(kept.measured.clone());
             }
-            breadcrumb(&format!("{who}meshed at {} mm in the last build; refined to {deflection} mm", kept.measured.deflection_mm));
+            note(&format!("{who}meshed at {} mm in the last build; refined to {deflection} mm", kept.measured.deflection_mm));
         }
         let deflection = wanted.unwrap_or_else(|| fineness.for_shape(body.shape));
         let mut measured = draw(body, who, deflection)?;
@@ -2419,6 +2429,7 @@ mod tests {
             exactly: None,
             fit_pairs: None,
             one_at_a_time: false,
+            within_ms: None,
             drawn_to: None,
         }
     }

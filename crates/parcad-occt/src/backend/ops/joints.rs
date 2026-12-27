@@ -170,7 +170,7 @@ fn placed(doc: &Doc, id: NodeId, label: &str, child: NodeId, level: f64, up: Opt
         };
         bail!("node {id} ({label}) cuts where there is no room for {asked}, with {WALL_MM} mm of wall round each: {fix}");
     };
-    breadcrumb(&format!("pins {} mm across, {} mm deep at {:.2?}", found.across, found.deep, found.at));
+    note(&format!("pins {} mm across, {} mm deep at {:.2?}", found.across, found.deep, found.at));
     LAST_PLACED.set(Some((whole.shape.clone(), key, found.clone())));
     Ok(found)
 }

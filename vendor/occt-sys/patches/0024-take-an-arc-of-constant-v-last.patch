@@ -1,0 +1,164 @@
+Take an arc along V = const last in an adaptive integral, or not at all.
+
+What it fixes
+  BRepGProp_Gauss::Compute integrates a face as a sum over its boundary arcs, each
+  weighted by dV. It refines an arc until its error is under Eps times the largest
+  arc's integral met so far. The top and bottom edge of a wall run along V = const,
+  and where a boolean made their curves on the surface, those are B-splines whose
+  V is constant but for rounding: dV of 1e-10 to 1e-7 where it should be 0. Such an
+  arc's integral is that noise. Met first, it was refined to Eps times itself,
+  which it cannot reach: 1952 subdivisions of the arc, each of up to 15 points,
+  with the whole width of the wall integrated again at every one. One wall of an
+  "O" 3 mm tall, 48 spans of degree 14: 141 million evaluations of the surface, 142
+  thousand of them for the arcs that do contribute.
+
+  An arc whose poles lie within a thousandth of the face's V range of each other is
+  now taken after the others, so its error is measured against theirs. It is left
+  out where that spread is under 1e-9 of the range and a hundredth of Eps: the
+  strip it sweeps is that much of the face.
+
+  The arcs that contribute are integrated as before, in the order they were, to the
+  same bits. Only a call with 0 < Eps < 0.001 is touched.
+
+Measured
+  Volume of the "O" let into a plate:
+    5040 ms -> 10 ms   205.09769977640204 -> 205.09769977640224 mm3 (dV of 7e-10)
+    7047 ms -> 42 ms   205.09774149360405 -> 205.09774149360382 mm3 (dV of 3e-7)
+  An "S" of 94 walls: 49 ms -> 20 ms, equal to 2e-14.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepGProp/BRepGProp_Face.cxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepGProp/BRepGProp_Face.cxx
+@@ -535,6 +535,37 @@
+ 
+ //=================================================================================================
+ 
++template <class CurveHandle>
++static double spreadInV(const CurveHandle& theCurve)
++{
++  double aVMin = theCurve->Pole(1).Y(), aVMax = aVMin;
++  for (int i = 2; i <= theCurve->NbPoles(); ++i)
++  {
++    const double aV = theCurve->Pole(i).Y();
++    aVMin           = std::min(aVMin, aV);
++    aVMax           = std::max(aVMax, aV);
++  }
++  return aVMax - aVMin;
++}
++
++double BRepGProp_Face::LSpreadInV() const
++{
++  switch (myCurve.GetType())
++  {
++    case GeomAbs_Line:
++      return std::abs(myCurve.Value(myCurve.LastParameter()).Y()
++                      - myCurve.Value(myCurve.FirstParameter()).Y());
++    case GeomAbs_BezierCurve:
++      return spreadInV(myCurve.Bezier());
++    case GeomAbs_BSplineCurve:
++      return spreadInV(myCurve.BSpline());
++    default:
++      return RealLast();
++  }
++}
++
++//=================================================================================================
++
+ void BRepGProp_Face::Load(const bool IsFirstParam, const GeomAbs_IsoType theIsoType)
+ {
+   double   aLen;
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepGProp/BRepGProp_Face.hxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepGProp/BRepGProp_Face.hxx
+@@ -85,6 +85,10 @@
+ 
+   Standard_EXPORT void LKnots(NCollection_Array1<double>& Knots) const;
+ 
++  //! Returns how far apart in V the loaded arc's poles lie, which its own
++  //! points do not exceed; RealLast() for a curve that has no poles.
++  Standard_EXPORT double LSpreadInV() const;
++
+   //! Returns the number of points required to do the
+   //! integration in the U parametric direction with
+   //! a good accuracy.
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepGProp/BRepGProp_Gauss.cxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepGProp/BRepGProp_Gauss.cxx
+@@ -12,6 +12,9 @@
+ // commercial license or contractual agreement.
+ 
+ #include <math.hxx>
++#include <TopoDS_Edge.hxx>
++
++#include <vector>
+ #include <Standard_Assert.hxx>
+ #include <BRepGProp_Face.hxx>
+ #include <BRepGProp_Domain.hxx>
+@@ -24,6 +27,8 @@
+ {
+ // Minimal value of interval's range for computation | minimal value of "dim" | ...
+ static const double EPS_PARAM          = 1.e-12;
++static const double EPS_LEVEL          = 1.e-9;
++static const double NEAR_LEVEL         = 1.e-3;
+ static const double EPS_DIM            = 1.e-30;
+ static const double ERROR_ALGEBR_RATIO = 2.0 / 3.0;
+ 
+@@ -619,7 +624,16 @@
+   NCollection_Array1<double> UKnots(1, aNbUSubs + 1);
+   theSurface.UKnots(UKnots);
+ 
+-  while (isNaturalRestriction || theDomain.More())
++  // The error an arc is refined to is relative to the largest arc met so far. One
++  // along V = const contributes rounding noise, and met first it was refined to
++  // the last subdivision: it is left out where its strip is under a hundredth of
++  // the error asked for, and otherwise taken after the arcs that do contribute.
++  const double             aVRange    = std::abs(BV2 - BV1);
++  const double             aLevelTol  = std::min(EPS_LEVEL, 0.01 * anEpsilon) * aVRange;
++  std::vector<TopoDS_Edge> aLateArcs;
++  size_t                   aLateIndex = 0;
++
++  while (isNaturalRestriction || theDomain.More() || aLateIndex < aLateArcs.size())
+   {
+     if (isNaturalRestriction)
+     {
+@@ -627,10 +641,28 @@
+     }
+     else
+     {
+-      if (!theSurface.Load(theDomain.Value()))
++      const bool isLate = !theDomain.More();
++      if (!theSurface.Load(isLate ? aLateArcs[aLateIndex] : theDomain.Value()))
+       {
+         return Precision::Infinite();
+       }
++      if (isLate)
++      {
++        ++aLateIndex;
++      }
++      else if (isVerifyComputation)
++      {
++        const double aSpread = theSurface.LSpreadInV();
++        if (aSpread <= NEAR_LEVEL * aVRange)
++        {
++          if (aSpread > aLevelTol)
++          {
++            aLateArcs.push_back(theDomain.Value());
++          }
++          theDomain.Next();
++          continue;
++        }
++      }
+       NbLGaussP[0] = theSurface.LIntOrder(anEpsilon);
+     }
+ 
+@@ -1060,7 +1092,10 @@
+       break;
+     }
+ 
+-    theDomain.Next();
++    if (theDomain.More())
++    {
++      theDomain.Next();
++    }
+   }
+ 
+   if (myType == Vinert)

@@ -155,13 +155,13 @@ inline int parcad_samples_along(const Handle(Geom_Curve)& curve) {
 // this: on a B-spline of 130 poles it handed back an extremum a quarter of
 // the way round the curve from the true nearest point, so the span is found
 // by sampling first and the projection is asked only within it.
-inline double parcad_nearest_on_curve(const gp_Pnt& p, const Handle(Geom_Curve)& curve,
-                                      double first, double last, double& distance) {
-  const int samples = parcad_samples_along(curve);
+inline double parcad_nearest_of_samples(const gp_Pnt& p, const Handle(Geom_Curve)& curve, double first, double last,
+                                        const std::vector<gp_Pnt>& sampled, double& distance) {
+  const int samples = static_cast<int>(sampled.size()) - 1;
   int nearest = 0;
   distance = std::numeric_limits<double>::infinity();
   for (int s = 0; s <= samples; ++s) {
-    const double d = p.Distance(curve->Value(first + (last - first) * s / samples));
+    const double d = p.Distance(sampled[s]);
     if (d < distance) {
       distance = d;
       nearest = s;
@@ -177,6 +177,21 @@ inline double parcad_nearest_on_curve(const gp_Pnt& p, const Handle(Geom_Curve)&
     at = project.LowerDistanceParameter();
   }
   return at;
+}
+
+inline std::vector<gp_Pnt> parcad_sampled(const Handle(Geom_Curve)& curve, double first, double last) {
+  const int samples = parcad_samples_along(curve);
+  std::vector<gp_Pnt> at;
+  at.reserve(samples + 1);
+  for (int s = 0; s <= samples; ++s) {
+    at.push_back(curve->Value(first + (last - first) * s / samples));
+  }
+  return at;
+}
+
+inline double parcad_nearest_on_curve(const gp_Pnt& p, const Handle(Geom_Curve)& curve,
+                                      double first, double last, double& distance) {
+  return parcad_nearest_of_samples(p, curve, first, last, parcad_sampled(curve, first, last), distance);
 }
 
 // The distance from `p` to the nearest point of `curve` on [first, last].
@@ -207,19 +222,41 @@ inline double parcad_edge_deviation(const TopoDS_Edge& edge, rust::Slice<const d
   }
 }
 
-inline double parcad_distance_to_wire(const gp_Pnt& p, const TopoDS_Wire& wire) {
-  double best = std::numeric_limits<double>::infinity();
-  for (TopExp_Explorer it(wire, TopAbs_EDGE); it.More(); it.Next()) {
+// A wire many points are measured to: each edge's curve is sampled once, and
+// a point's distance is the least `parcad_nearest_on_curve` gives of them.
+class ParcadSampledWire {
+ public:
+  explicit ParcadSampledWire(const TopoDS_Wire& wire) {
+    for (TopExp_Explorer it(wire, TopAbs_EDGE); it.More(); it.Next()) {
+      Sampled edge;
+      edge.curve = BRep_Tool::Curve(TopoDS::Edge(it.Current()), edge.first, edge.last);
+      if (edge.curve.IsNull()) {
+        continue;
+      }
+      edge.at = parcad_sampled(edge.curve, edge.first, edge.last);
+      edges_.push_back(std::move(edge));
+    }
+  }
+
+  double distance(const gp_Pnt& p) const {
+    double best = std::numeric_limits<double>::infinity();
+    for (const Sampled& edge : edges_) {
+      double distance = 0.0;
+      parcad_nearest_of_samples(p, edge.curve, edge.first, edge.last, edge.at, distance);
+      best = std::min(best, distance);
+    }
+    return best;
+  }
+
+ private:
+  struct Sampled {
+    Handle(Geom_Curve) curve;
     double first = 0.0;
     double last = 0.0;
-    Handle(Geom_Curve) curve = BRep_Tool::Curve(TopoDS::Edge(it.Current()), first, last);
-    if (curve.IsNull()) {
-      continue;
-    }
-    best = std::min(best, parcad_distance_to_curve(p, curve, first, last));
-  }
-  return best;
-}
+    std::vector<gp_Pnt> at;
+  };
+  std::vector<Sampled> edges_;
+};
 
 // A B-spline fitted through sampled points, and how far it is from them,
 // measured on the curve that becomes the edge.
@@ -738,6 +775,7 @@ class ParcadInsetMeasure {
       const std::vector<ParcadCorner> corners = parcad_corners(outline, gp_Dir(outline_area));
       area_ = parcad_sampled_area(inset);
 
+      const ParcadSampledWire sampled(outline);
       for (TopExp_Explorer it(inset, TopAbs_EDGE); it.More(); it.Next()) {
         double first = 0.0;
         double last = 0.0;
@@ -752,7 +790,7 @@ class ParcadInsetMeasure {
         const int samples = std::min(2048, std::max(parcad_samples_along(curve), int(std::ceil(length))));
         for (int s = 0; s <= samples; ++s) {
           const gp_Pnt p = curve->Value(first + (last - first) * s / samples);
-          const double measured = parcad_distance_to_wire(p, outline);
+          const double measured = sampled.distance(p);
           if (measured < distance - short_) {
             short_ = distance - measured;
             short_at_ = p;

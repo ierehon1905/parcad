@@ -26,7 +26,7 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
             let mut renumbering = Renumbering::new(&entry.ids, &ids, &parents);
             let renumbered = built.features.renumbered(&mut renumbering).zip(built.lineage.makers.renumbered(&mut renumbering));
             let Some((features, makers)) = renumbered else {
-                breadcrumb(&format!("node {id}: a chain in its cached build leaves the subtree, so it is built again"));
+                note(&format!("node {id}: a chain in its cached build leaves the subtree, so it is built again"));
                 return None;
             };
             built.features = features;
@@ -38,7 +38,7 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                         .renumbered(&mut renumbering)
                         .zip(member.lineage.makers.renumbered(&mut renumbering))
                     else {
-                        breadcrumb(&format!("node {id}: a group member chain in its cached build leaves the subtree, so it is built again"));
+                        note(&format!("node {id}: a group member chain in its cached build leaves the subtree, so it is built again"));
                         return None;
                     };
                     member.features = mf;
@@ -54,7 +54,7 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         Some(built)
     });
     if let Some(built) = hit {
-        breadcrumb(&format!("node {id} reused from the last build"));
+        note(&format!("node {id} reused from the last build"));
         return Ok(built);
     }
     super::ahead::still_wanted()?;

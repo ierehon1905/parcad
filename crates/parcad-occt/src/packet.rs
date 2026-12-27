@@ -231,6 +231,7 @@ mod tests {
             exactly: None,
             fit_pairs: None,
             one_at_a_time: false,
+            within_ms: None,
             drawn_to: None,
         }
     }

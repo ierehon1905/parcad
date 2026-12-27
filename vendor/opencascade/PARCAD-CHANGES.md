@@ -844,6 +844,24 @@ to the bit, for every point (the grid is built once and nothing else a point
 computes is left for the next). Used for an edge's two faces wherever parcad
 lists a shape's edges with their faces.
 
+## `Shape::flats_across`
+
+`parcad_flats_across` gives the height along a direction of every flat face
+square to it, when every other face is made of straight lines along it: a plane,
+a cylinder, an extrusion, or a B-spline ruled between two rows of poles that lie
+within 1e-7 mm of the direction and carry the same weights. Between two such
+heights the shape's section is one and the same, so a reader that slices it need
+do so once. Any other surface gives None: no guess is made.
+
+## `ParcadSampledWire` (`curve.hxx`)
+
+An inset is measured at thousands of points, and each one sampled every curve of
+the outline again before projecting onto the nearest span. The outline is now
+sampled once for the whole measurement. The samples, the span chosen and the
+projection are the ones `parcad_nearest_on_curve` takes, which is now written
+over the same two functions, so every distance is the same to the bit. It
+replaces `parcad_distance_to_wire`, which had no other caller.
+
 ## `Edge::written_out`
 
 `parcad_edge_written_out` returns an edge between the same vertices with a

@@ -1,0 +1,70 @@
+{
+  "name": "drop-in-letter",
+  "script": "eval/scripts/drop-in-letter.js",
+  "why": "A curved letter let into a plate and measured going out, in the default time. Its top and bottom edges carry rounding noise that the volume integral refined to its last subdivision: 16.9 s, and 1.7 with patch 0024. docs/DEV_GOTCHAS.md, \"A letter's wall took five seconds to weigh\".",
+  "brep": {
+    "size": [
+      24.0,
+      26.0,
+      8.0
+    ],
+    "volume_mm3": 4949.678,
+    "area_mm2": 2607.953,
+    "triangles": 1264,
+    "bodies": 2,
+    "voids": 0,
+    "stands_on_mm2": 624.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 14,
+    "edges": 48,
+    "curves": 20,
+    "tangent_curves": 0,
+    "requires": [
+      "drop-in",
+      "section-curves",
+      "bspline-knots"
+    ],
+    "joints": [
+      "`o` drops into `plaque` against +z, 0.199 mm of room round it"
+    ],
+    "named_bodies": {
+      "o": {
+        "size": [
+          11.698,
+          14.078,
+          3.0
+        ],
+        "volume_mm3": 205.098,
+        "faces": 4,
+        "edges": 12,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "plaque": {
+        "size": [
+          24.0,
+          26.0,
+          8.0
+        ],
+        "volume_mm3": 4744.58,
+        "faces": 10,
+        "edges": 36,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "plaque/o": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 68.366,
+        "contact_patches": 1,
+        "gap_mm": 0.2
+      }
+    }
+  }
+}

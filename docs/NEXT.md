@@ -716,7 +716,12 @@ build is an answer"). Read the card again, then:
     ends on there is 0.55 mm loose. docs/DEV_GOTCHAS.md, "A vertex on the seam that
     no seam edge reaches", says what is known of it.
 - **Builds stopped at the time limit**, 12 in three days, measuring and
-  overhang: kernel time, the ranking below.
+  overhang: kernel time, the ranking below. The 14 of 2026-12-26 were
+  `meshing` 5, `other` 8 and `difference` 1. Nobody's parts were read, so which
+  parts is not known; parts of ours that stop in the same two phases, and why, are
+  in docs/DEV_GOTCHAS.md, "A letter's wall took five seconds to weigh" and "A
+  refusal was lost while its operation was looked for". Read `timed_out_at` again
+  once a release has carried both.
 - **5 `read_docs` topics that do not exist.** Which names a model reaches for
   is not recorded; the closed set of causes should say whether it was a
   document or an entry, and the miss answered with the nearest.

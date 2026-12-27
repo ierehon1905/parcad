@@ -40,7 +40,7 @@ pub(in crate::backend) fn heal_probe(shape: &mut Shape, what: &str) {
     let Ok(max_tol) = raw.parse::<f64>() else {
         return;
     };
-    breadcrumb(&format!("healing {what} with max tolerance {max_tol} mm"));
+    note(&format!("healing {what} with max tolerance {max_tol} mm"));
     *shape = shape.healed(1.0e-7, max_tol);
     validity_probe(&format!("{what} after healing"), shape);
 }
@@ -60,12 +60,12 @@ pub(in crate::backend) fn validity_probe(what: &str, shape: &Shape) {
         return;
     }
     match shape.check_validity(mode == "exact") {
-        Ok(()) => breadcrumb(&format!("valid: {what}")),
+        Ok(()) => note(&format!("valid: {what}")),
         Err(report) => {
             let faults: Vec<&str> = report.lines().collect();
-            breadcrumb(&format!("INVALID: {what} — {} faults", faults.len()));
+            note(&format!("INVALID: {what} — {} faults", faults.len()));
             for line in faults.iter().take(40) {
-                breadcrumb(&format!("  {line}"));
+                note(&format!("  {line}"));
             }
         }
     }
@@ -85,7 +85,7 @@ pub(in crate::backend) fn self_crossing(shape: &Shape, since: Option<&Shape>) ->
         None => shape.self_interference(0.0, 1),
         Some(before) => shape.self_interference_since(before, 0.0, 1),
     };
-    breadcrumb(&format!(
+    note(&format!(
         "self-intersection check{} in {:.1} ms: {}",
         if since.is_some() { " of changed faces" } else { "" },
         started.elapsed().as_secs_f64() * 1000.0,
@@ -132,7 +132,7 @@ pub(in crate::backend) fn facing_outward(shape: Shape, what: &dyn Fn() -> String
     if faults.is_empty() {
         return Ok(shape);
     }
-    breadcrumb(&format!("{} came back inside out: {}; turning it", what(), faults.join("; ")));
+    note(&format!("{} came back inside out: {}; turning it", what(), faults.join("; ")));
     let turned = shape.turned_outward();
     let left = turned.orientation_faults();
     if left.is_empty() {
@@ -166,16 +166,44 @@ pub fn check_finished(shape: &Shape, who: &str) -> Result<()> {
 
 /// The node that made `fails` true of the shape at `from`, and its label: each child it is also true of is followed
 /// down, to one whose own children are all sound. For a part already refused; the installed cache answers for most.
-pub fn node_that_broke(doc: &Doc, from: NodeId, fails: impl Fn(&Shape) -> bool) -> Option<(NodeId, String)> {
-    let failing = |id: NodeId| build_node(doc, id, DVec3::ZERO).is_ok_and(|built| fails(&built.shape));
-    let mut at = from;
-    if !failing(at) {
+/// None where `late` says so before it is found: a node half way down would be blamed for its child's work.
+pub fn node_that_broke(doc: &Doc, from: NodeId, fails: impl Fn(&Shape) -> bool, late: impl Fn() -> bool) -> Option<(NodeId, String)> {
+    let failing = |id: NodeId, offset: DVec3| -> Option<bool> {
+        if late() {
+            return None;
+        }
+        let built = build_node(doc, id, offset);
+        breadcrumb(&format!("finding the operation that made it, at node {id}"));
+        Some(built.is_ok_and(|built| fails(&built.shape)))
+    };
+    let (mut at, mut offset) = (from, DVec3::ZERO);
+    if !failing(at, offset)? {
         return None;
     }
-    while let Some(child) = doc.geometry_children_of(at).ok()?.into_iter().find(|&child| failing(child)) {
-        at = child;
+    'down: loop {
+        let under = offset_under(&doc.nodes[at].op, offset);
+        for child in doc.geometry_children_of(at).ok()? {
+            if failing(child, under)? {
+                (at, offset) = (child, under);
+                continue 'down;
+            }
+        }
+        return Some((at, doc.nodes[at].tag.as_deref().unwrap_or("untagged").to_owned()));
     }
-    Some((at, doc.nodes[at].tag.as_deref().unwrap_or("untagged").to_owned()))
+}
+
+/// Whether an edge of the solid has more than two faces round it: every mesh of it then touches itself there, however fine.
+pub fn shares_an_edge(shape: &Shape) -> bool {
+    shape.census().is_ok_and(|census| census.multiple_edges > 0)
+}
+
+/// Where a node at `offset` asks for its children, so the search finds them in the cache: a miss is only built again.
+fn offset_under(op: &Op, offset: DVec3) -> DVec3 {
+    match op {
+        Op::Translate { by, .. } => offset + v(*by),
+        Op::Rotate { .. } | Op::Mirror { .. } | Op::Scale { .. } | Op::Place { .. } => DVec3::ZERO,
+        _ => offset,
+    }
 }
 
 /// Post-conditions on a blend, checked where the operation still has a name.
@@ -324,7 +352,7 @@ pub(in crate::backend) fn probe_below(
         match attempt_treatment(base, edges, size, kind, before) {
             Ok(_) => lo = size,
             Err(why) => {
-                breadcrumb(&format!("{stage}: {size} mm refused: {why}"));
+                note(&format!("{stage}: {size} mm refused: {why}"));
                 hi = size;
             }
         }

@@ -13,7 +13,7 @@ mod breadcrumbs;
 mod mesh_for;
 mod thickness;
 
-pub use breadcrumbs::{breadcrumb, on_thread, thread_waits, BREADCRUMB, DRAWN, REPLY, RESIDENT, THREAD_BREADCRUMB};
+pub use breadcrumbs::{breadcrumb, note, on_thread, thread_waits, BREADCRUMB, DRAWN, NOTE, REPLY, RESIDENT, THREAD_BREADCRUMB};
 pub use mesh_for::MeshFor;
 pub use thickness::*;
 use std::collections::BTreeMap;
@@ -86,6 +86,11 @@ pub struct Request {
     /// asks after a build side by side died, so the crash names its operation.
     #[serde(default, skip_serializing_if = "is_false")]
     pub one_at_a_time: bool,
+    /// How long the host waits for this reply before it stops the worker, in
+    /// ms from the request; set as it is sent. What only adds to an answer
+    /// already in hand is left out in time for the answer to arrive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_ms: Option<u64>,
     /// Where to write each body as soon as it is drawn, for a window to show
     /// before the part is whole: this path and the body's number, said on
     /// stderr behind [`DRAWN`]. Only bodies built side by side are written.

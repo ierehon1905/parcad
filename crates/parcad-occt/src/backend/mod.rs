@@ -34,7 +34,7 @@ use parcad_core::{
     },
 };
 
-use crate::protocol::{breadcrumb, edge_curve, Collision, EdgeCurve, TargetVertex, TreatmentEdges};
+use crate::protocol::{breadcrumb, edge_curve, note, Collision, EdgeCurve, TargetVertex, TreatmentEdges};
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
@@ -74,7 +74,7 @@ pub use measure::{measuring_fits, Measured};
 pub use section::section_face_verdict;
 pub use selectors::{inspect_edge_target, TargetGeometry};
 pub use topology::{logical_edges, LogicalEdge};
-pub use validity::{check_finished, node_that_broke};
+pub use validity::{check_finished, node_that_broke, shares_an_edge};
 
 pub(crate) use fit::box_gap;
 pub(crate) use selectors::{hole_rims, HoleRim};

@@ -160,6 +160,15 @@ pub fn plane_face(point: DVec3, normal: DVec3, half: f64) -> Result<Shape, Strin
 }
 
 impl Shape {
+    /// How far along `way` each flat face square to it lies, where every other
+    /// face runs along it exactly: between two of those heights the section is
+    /// one and the same. None where a wall leans, curves over or is a surface
+    /// this does not read. Added for parcad; see PARCAD-CHANGES.md.
+    pub fn flats_across(&self, way: DVec3) -> Option<Vec<f64>> {
+        let mut heights = Vec::new();
+        ffi::parcad_flats_across(&self.inner, way.x, way.y, way.z, &mut heights).unwrap_or(false).then_some(heights)
+    }
+
     pub fn census(&self) -> Result<Census, String> {
         let v = ffi::parcad_census(&self.inner).map_err(|e| e.what().to_string())?;
         Ok(Census {
@@ -466,6 +475,13 @@ pub(crate) mod ffi {
             nz: f64,
             half: f64,
         ) -> Result<UniquePtr<TopoDS_Shape>>;
+        fn parcad_flats_across(
+            shape: &TopoDS_Shape,
+            dx: f64,
+            dy: f64,
+            dz: f64,
+            heights: &mut Vec<f64>,
+        ) -> Result<bool>;
         fn parcad_split(
             object: &TopoDS_Shape,
             tool: &TopoDS_Shape,

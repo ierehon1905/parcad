@@ -13,6 +13,10 @@ pub const BREADCRUMB: &str = "@stage ";
 /// alone once it is done.
 pub const THREAD_BREADCRUMB: &str = "@thread ";
 
+/// Marker of something found on the way, not begun: read with the breadcrumbs, and never what a stopped worker is
+/// said to have been on.
+pub const NOTE: &str = "@note ";
+
 /// What a serving worker prints to stderr, followed by the reply path, once
 /// the reply is on disk. The host reads stderr anyway, for breadcrumbs, and
 /// stdout is OCCT's.
@@ -47,6 +51,12 @@ pub fn thread_waits() {
     }
 }
 
+/// Say what was measured or decided. The breadcrumb before it still names the work under way.
+pub fn note(found: &str) {
+    eprintln!("{NOTE}{found}");
+}
+
+/// Say what is about to be done. A stage names its node, or opens with a phase `stopped.rs` counts.
 pub fn breadcrumb(stage: &str) {
     match THREAD.get() {
         Some(number) => eprintln!("{THREAD_BREADCRUMB}{number} {stage}"),

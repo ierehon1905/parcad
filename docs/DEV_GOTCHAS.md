@@ -1974,6 +1974,41 @@ of rays in the union's check (GOTCHAS.md, "A union that drops solids"). Getting 
 under 2.5 s means changing what the kernel computes for those, and then the
 reply is no longer the same bytes.
 
+### A letter's wall took five seconds to weigh *(fixed 2026-12-27)*
+
+Two letters dropped into a plate took 24 s of kernel time here, and eight 42 s. A
+hosted server is about three times slower a thread, so it stops such parts at 60 s.
+The time was in no one step: whatever asked for a volume or an area was slow, and it
+was asked for in the inset, in the mesh check and in every body lifted out.
+
+`BRepGProp_Gauss` integrates a face arc by arc, each weighted by dV, and refines an
+arc until its error is under `Eps` times the largest arc met so far. The top and
+bottom edge of a wall run along V = const and are worth nothing. A boolean writes
+their curves on the surface as B-splines whose V is constant but for rounding, so
+such an edge is worth 1e-10 mm³ of noise, and met first it was refined to a
+ten-millionth of that: 141 of the 142 million surface evaluations in the volume of
+an "O" were on those two edges. An edge drawn by an extrusion has a straight line
+there and exactly dV = 0, which is why a letter by itself was quick and the same
+letter in a plate was not.
+
+Patch 0024 takes such an arc after the ones that contribute, or leaves it out where
+the strip it sweeps is under a billionth of the face. Volumes agree to 6e-12 of
+themselves. The volume of the "O" went from 5040 to 10 ms, the two letters to 4.4 s
+and the eight to 9.2, with the changes below; the MCP replies are the same text.
+
+- **A slow volume is an edge, not a face.** Count evaluations by boundary arc
+  before splitting faces or loosening `Eps`: both hide it.
+- **Two things in the same parts were measured again for nothing.** A piece with
+  straight walls was sliced at every height for one and the same outline
+  (`dropped_in::outlines_apart`, `Shape::flats_across`), and an inset sampled its
+  whole outline again for every point it checked (`ParcadSampledWire`).
+- **The depth of an overlap** grew a ball at each of up to 4000 points to its full
+  size, where only the largest is reported. A ball is given up once it is known to
+  be no larger than the best so far (`perceive::inscribed`, `beats`): the same
+  depth and the same point, 3 to 7 times sooner.
+
+Held by `eval/cases/drop-in-letter.json`: 16.9 to 1.7 s, in the default 20.
+
 ### A mesh refused on a sound solid
 
 Found 2026-12-21, looking for why hosted builds were still refused at meshing
@@ -2963,6 +2998,41 @@ than five minutes ended in a 200 with no message in it: no error, no reply, and
 the work thrown away as far as the client knew. A client on protocol 2026-07-28
 has no session and never saw it. The session now outlives the longest call the
 host allows (`session_idle_limit` in `mcp.rs`).
+
+### A refusal was lost while its operation was looked for *(fixed 2026-12-27)*
+
+A part refused at meshing was known to be refused seconds in, and then
+`node_that_broke` went down the part to name the operation. It built each child
+again at the origin, where the build cache holds it at its place in the part, and
+meshed each at three deflections. A vase with touching cuts, meshed as a window
+draws it, spent 44 of its 48 s there; a worker stopped in the search loses the
+refusal too, and is counted as a build stopped at `meshing`.
+
+- The search asks for a child where its parent built it (`offset_under`), so the
+  cache answers. An operation that moves a body must be added there, or it is only
+  built again.
+- A solid with four faces round one edge touches itself in every mesh of it, so
+  `backend::shares_an_edge` answers without one. The finer meshes are left out too.
+- The worker knows how long the host will wait (`Request::within_ms`) and gives the
+  search up at three quarters of it. The refusal is then sent without a node.
+- The joints and the pieces dropped in are measured before the body pairs. Pairs
+  can be left to the next call, and those cannot.
+
+The same sentences come back: 48.0 to 3.7 s for the vase, 63 to 5.3 s for one
+standing on touching blocks. A chat's mesh is coarser: 8.2 to 2.4 s and 12.3 to
+3.7 s for the same two there. Held by `eval/cases/refuse-vase-with-touching-cuts.json`.
+
+### A stopped build was counted under "other" *(fixed 2026-12-27)*
+
+Eight of the fourteen builds stopped on 2026-12-26 were counted under `other`,
+which names nothing to look at. Some stages had no phase ("lifting … out of …").
+Other lines were no stage at all: "outline …; inset …" says what was found, and it
+stood in for whatever ran next.
+
+What was found is now a `note` (`@note`, shown under `PARCAD_BREADCRUMBS=1` and
+never kept), and a `breadcrumb` is what is about to be done. A stage names its node
+or opens with a phase of `stopped::phase_of`; a test there reads the kernel's source
+and fails on one that does neither.
 
 ### A server out of kernel time measures the rest of the pairs in the next call *(fixed 2026-12-01)*
 

@@ -165,3 +165,8 @@ dropping it.
   closer than a twentieth of the corner. It left a boundary 0.0004 mm long
   between them, which the plate could not follow. Header inside the patch, with
   the measurements; not yet offered upstream.
+- `0024-take-an-arc-of-constant-v-last.patch` — `BRepGProp_Gauss::Compute`, the
+  adaptive volume and area, takes a boundary arc along V = const after the arcs
+  that contribute, or leaves it out. Its integral is rounding noise, and met first
+  it was refined to a share of itself: one wall of a letter took 5 s. Header inside
+  the patch, with the measurements; not yet offered upstream.
