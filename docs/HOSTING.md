@@ -253,7 +253,7 @@ the same reply and did the same. Sonnet was not measured.
 **Each worker has a memory cap.** Four workers at the measured 1.97 GB peak
 are more than the box's 6 GB container, so a hosted server starts each one
 with `RLIMIT_DATA` at the container's memory less a gigabyte for the host,
-shared among `--builds` — 1.25 GB on the box — and its `oom_score_adj` at
+shared among `--builds` — 2.25 GB in the box's 10 GB container — and its `oom_score_adj` at
 1000, so the kernel's OOM killer takes a worker before the host
 (`parcad_occt::WorkerLimits`). `--worker-memory-mb N|off` or
 `PARCAD_WORKER_MEMORY_MB` overrides it. A worker that runs out answers "ran

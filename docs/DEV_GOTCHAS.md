@@ -2210,6 +2210,37 @@ after, timings apart, and the corpus passes unchanged. Of the edited keycap's
 3.3 s, 2.1 s is its build and mesh, nearly all of it booleans, 0.45 s volume,
 area and overhang, and 0.9 s the wall check's sweep and the print check's.
 
+### Two memory pools made six Linux cores build like three *(fixed)*
+
+glibc gives each thread a memory pool of its own, up to eight a core, and a
+thread that built a body keeps what it freed. When bodies were first built side
+by side (0.0.78), one engine then outgrew a hosted worker's 1.25 GB cap, so all
+threads were given two pools between them (`mallopt(M_ARENA_MAX, 2)`). They
+spent the build waiting for each other: on the hosted box an 8-body part was
+built no sooner on six cores than on three. macOS has another allocator and showed none
+of it.
+
+Whole time on six cores of Linux arm64, and the most a worker asked for, which
+is what the cap counts. Every reply is the same bytes.
+
+| pools | 8 bodies | 24 bodies | rocket engine | its memory |
+|---|---|---|---|---|
+| 2 | 3.6 s | 8.1 s | 35.6 s | 923 MB |
+| 4 | 2.6 s | 6.2 s | 30.9 s | 1043 MB |
+| 6, one a core | 2.5 s | 5.9 s | 29.6 s | 1176 MB |
+| 12 | 2.3 s | 5.7 s | 28.9 s | 1346 MB |
+| 48, glibc's own | 2.2 s | 5.7 s | 28.9 s | 1736 MB |
+
+So a worker has a pool a core, and no more than one for each 256 MB of its cap
+(`resident::share_pools`). On the hosted box, turn about, the 8 bodies take
+7.8 s for 11.2 s (medians of six) and the 24 take 15.5 s for 25.1 s (of two).
+More pools than cores gained nothing certain there. That box's speed wanders by
+half within minutes, so compare only runs taken turn about.
+With the radial engine built before it in the same worker, twice over, the
+rocket engine reaches 1276 MB of the box's 2304. A larger `glibc.malloc.tcache_count` gained nothing.
+To try a count without a build, preload a `mallopt` that does nothing and set
+`GLIBC_TUNABLES=glibc.malloc.arena_max=N`.
+
 ### Body pairs are measured side by side, each on copies of its own
 
 Since 2026-12-27 (`serve/pairs.rs`). Three things it rests on:

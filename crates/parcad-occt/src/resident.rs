@@ -28,14 +28,27 @@ fn held_kb_trimming_over(threshold_kb: u64) -> Option<u64> {
     held_kb_now()
 }
 
-/// Have every thread allocate from the same few pools, to be called before
-/// this process starts a thread. glibc gives each thread one of its own, and
-/// one that built a body keeps what it freed. docs/ARCHITECTURE.md, "Built side by side".
+/// Have the threads allocate from [`pools`] pools between them, to be called
+/// before this process starts a thread. glibc gives each thread one of its own,
+/// up to eight a core, and one that built a body keeps what it freed.
+/// docs/ARCHITECTURE.md, "Built side by side".
 pub fn share_pools() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
-        libc::mallopt(libc::M_ARENA_MAX, 2);
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let read = libc::getrlimit(libc::RLIMIT_DATA, &mut limit) == 0;
+        let cap = (read && limit.rlim_cur != libc::RLIM_INFINITY).then_some(limit.rlim_cur);
+        libc::mallopt(libc::M_ARENA_MAX, pools(crate::threads::at_once(), cap) as libc::c_int);
     }
+}
+
+/// Pools for threads on `cores` under a cap of `cap_bytes`: one a core, since
+/// threads that share one wait for it, and as many as the cap has 256 MB for,
+/// since each keeps some of what it freed.
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+fn pools(cores: usize, cap_bytes: Option<u64>) -> usize {
+    let room = cap_bytes.map_or(usize::MAX, |bytes| (bytes >> 28) as usize);
+    cores.min(room).max(2)
 }
 
 #[cfg(target_os = "macos")]
@@ -116,6 +129,17 @@ fn held_kb_now() -> Option<u64> {
 #[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 mod tests {
     use super::*;
+
+    /// A pool a core where the cap has room for them, and never one alone.
+    #[test]
+    fn a_pool_a_core_while_the_memory_cap_has_room() {
+        let mb = |n: u64| Some(n << 20);
+        assert_eq!(pools(6, mb(2304)), 6, "the hosted server");
+        assert_eq!(pools(64, mb(2304)), 9);
+        assert_eq!(pools(4, mb(1280)), 4);
+        assert_eq!(pools(8, mb(256)), 2);
+        assert_eq!((pools(14, None), pools(1, None)), (14, 2));
+    }
 
     /// The number is a process's memory, not a page count or a zero from a
     /// failed call: a test binary holds more than a megabyte and less than

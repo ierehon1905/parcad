@@ -791,10 +791,11 @@ everything built.
   that says; where the time runs out first, it reports the crash.
 - **The kernel's own leftovers.** About twenty file-level variables in
   OpenCASCADE were shared by every thread; patch 0020 gives each thread its own.
-- **Memory.** glibc gives every thread a pool that keeps what the thread freed.
-  The engine below built on four cores held 1.28 GB, past a hosted worker's
-  1.25 GB cap; from two pools (`resident::share_pools`) it holds 0.68 to 0.85 GB,
-  against 0.73 GB one body at a time. One pool holds less and makes threads wait.
+- **Memory.** glibc gives every thread a pool that keeps what the thread freed,
+  and threads that share one wait for it. So a worker has a pool a core, and no
+  more than its cap has 256 MB for (`resident::share_pools`). It had two from
+  0.0.78 to 0.0.90, for a cap of 1.25 GB, and six cores then built no sooner
+  than three: docs/DEV_GOTCHAS.md, "Two memory pools".
 
 What holds it to the same answer: `examples/side_by_side.rs` builds graphs
 beside each other and compares each reply with the one built alone (389 graphs,
