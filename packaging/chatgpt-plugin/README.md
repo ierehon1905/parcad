@@ -24,6 +24,10 @@ OpenAI's guide is <https://developers.openai.com/apps-sdk/deploy/submission>.
   package's own, apart from the workspace's: the tools ChatGPT offers follow
   the live server, which OpenAI rescans daily, and a listing change should not
   wait for a release.
+- A change to the tools or to the chat viewer needs no upload. Press Rescan on
+  the plugin's MCP tab after the release: each tool that passes is published
+  within a minute. A tool with a finding keeps its old definition, or stays
+  unpublished if it is new, until the server is fixed and scanned again.
 - `mcp.json` declares the OAuth sign-in under the server's
   `extensions["com.openai"]`, where OpenAI's guide puts it. The portal
   refuses a package without `authorizationUrl` and `tokenUrl`, though the server

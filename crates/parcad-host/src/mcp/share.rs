@@ -73,7 +73,7 @@ impl Parcad {
     /// A page of the part that opens without an account.
     #[tool(
         name = "share_part",
-        annotations(title = "Share a part by link", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        annotations(title = "Share a part by link", read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true),
         output_schema = reply_schema("share_part"),
         description = "Makes a public link to a saved part, for a user who asks to share it, publish it or send it to someone. The page opens without an account: the part in 3D, its measured size, 3MF, STL and STEP to download, and a button that copies the part with its script. No name or address of its author is on it, and none of their other parts. The page keeps the version shared; calling again with `project` alone puts the saved one on the same link. `stop: true` closes the link, and sharing later brings it back. A file for the user alone is export_part's `url`."
     )]

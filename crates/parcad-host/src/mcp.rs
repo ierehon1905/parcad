@@ -4235,8 +4235,9 @@ mod tests {
     /// The tools that replace something the user has, named rather than
     /// counted: a file on disk, or the script on their screen even though they
     /// can undo it — OpenAI's review counts an undoable overwrite as
-    /// destructive. A client auto-approves on `readOnlyHint`, so a tool wrongly
-    /// marked read-only replaces a file with nobody asked.
+    /// destructive, and refused `share_part` until it said so (2026-12-27): it puts
+    /// a new version on a public page. A client auto-approves on `readOnlyHint`, so
+    /// a tool wrongly marked read-only replaces a file with nobody asked.
     #[test]
     fn the_tools_that_write_are_the_ones_that_say_so() {
         let writes: Vec<String> = Parcad::new()
@@ -4251,7 +4252,7 @@ mod tests {
             })
             .map(|tool| tool.name.to_string())
             .collect();
-        assert_eq!(writes, ["edit_part", "export_part", "restore_snapshot", "save_project", "set_script"]);
+        assert_eq!(writes, ["edit_part", "export_part", "restore_snapshot", "save_project", "set_script", "share_part"]);
     }
 
     /// A hosted server cannot open a file on the user's machine and ignores
