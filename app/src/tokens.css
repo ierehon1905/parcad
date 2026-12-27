@@ -91,6 +91,14 @@
     }
   }
 
+  /* Shown once it has lasted long enough to be worth reading. */
+  --animate-late: late 0.15s linear 0.4s both;
+  @keyframes late {
+    from {
+      opacity: 0;
+    }
+  }
+
   /* A band of focus travelling across a blurred picture: the mask slides over it. */
   --animate-focus-sweep: focus-sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   @keyframes focus-sweep {

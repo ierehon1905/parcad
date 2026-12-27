@@ -18,11 +18,11 @@ import * as engine from "../engine";
 import { partAt, type ProjectPart } from "../projects";
 import { linkWords, type SharedLink } from "../shared-link";
 import * as S from "../state";
+import { BarButton } from "./components/BarButton";
 import { Button } from "./components/Button";
 import { Copyable, sayCopied } from "./components/Copyable";
 import { Glass } from "./components/Glass";
 import { Switch } from "./components/Switch";
-import { Icon } from "./icons";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
 
@@ -81,16 +81,18 @@ function ShareOf({ part }: { part: ProjectPart }) {
   const older = isOpen && (S.isDirty.value || link.value?.changed_since === true);
   return (
     <div ref={host} class="relative">
-      <button
+      <BarButton
         id="share"
-        type="button"
+        icon="share"
+        tone={older ? "waiting" : "plain"}
+        iconWhenNarrow
         aria-expanded={open.value}
-        class={`flex items-center gap-1.5 px-2 py-1 bg-panel-2 border rounded-md text-small cursor-pointer
-                hover:border-accent max-md:px-2.5 max-md:py-2.5 ${older ? "text-accent border-accent-deep" : "text-ink border-line"}`}
         {...(open.value
           ? {}
           : tip(
-              isOpen
+              older
+                ? { title: "The link shows an older version", text: "Your changes are not on its page yet. Update the link here, or stop sharing." }
+                : isOpen
                 ? { title: "Shared by link", text: "Anyone with its link can open this part. The link is here, and the way to stop sharing." }
                 : { title: "Share by link", text: "Makes a page of this part that anyone with the link can open. Until then only you can." },
             ))}
@@ -102,9 +104,9 @@ function ShareOf({ part }: { part: ProjectPart }) {
           }
         }}
       >
-        <Icon name="share" class="size-4 shrink-0" />
-        <span class="max-md:sr-only">{isOpen ? (older ? "shared •" : "shared") : "share"}</span>
-      </button>
+        {isOpen ? "shared" : "share"}
+        {older && <span class="sr-only">, the link shows an older version</span>}
+      </BarButton>
 
       {open.value && (
         <Glass

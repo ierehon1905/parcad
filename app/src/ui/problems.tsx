@@ -690,7 +690,7 @@ function Measured({ snapshot }: { snapshot: Snapshot }) {
         )}
         <Row label="Mesh">
           <Strong>{snapshot.triangles.toLocaleString()}</Strong> triangles within{" "}
-          <Strong>{snapshot.resolution_mm.toFixed(3)}</Strong> mm
+          <Strong>{snapshot.resolution_mm.toFixed(3)}</Strong> mm · built in <Strong>{snapshot.kernel_ms.toLocaleString()}</Strong> ms
           {snapshot.faces !== undefined && (
             <>
               {" · "}

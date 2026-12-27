@@ -261,7 +261,6 @@ async function quietEnough(): Promise<void> {
 async function measureRest(result: Evaluated, graph: dsl.Doc, notes: BuiltGraph["notes"]) {
   const [drawing, opened] = [drawings, openings];
   const movedOn = () => dirty || drawing !== drawings || opened !== openings;
-  let ms = 0;
   while (S.measuring.value.length && !movedOn()) {
     let step: S.Measuring;
     try {
@@ -272,15 +271,14 @@ async function measureRest(result: Evaluated, graph: dsl.Doc, notes: BuiltGraph[
       const refused = S.measuring.value[0]?.field === "volume_mm3";
       if (refused) discardShownPart();
       showError(e instanceof Error ? new Error(locateNodes(e.message)) : e);
-      S.setStatus(refused ? "failed" : `built in ${result.snapshot.kernel_ms} ms · could not measure the rest`, "failed");
+      S.setStatus(refused ? "failed" : "built, but could not measure the rest", "failed");
       return;
     }
     if (movedOn()) return;
-    ms += step.ms;
     if (notes) step.snapshot.notes = notes;
     S.snapshot.value = step.snapshot;
     S.measuring.value = step.measuring ?? [];
-    S.setStatus(reportOf(result, ms), S.measuring.value.length ? "busy" : "");
+    S.setStatus(reportOf(result), S.measuring.value.length ? "busy" : "");
   }
 }
 
@@ -355,12 +353,11 @@ function locateNodes(message: string): string {
 /** Whether the viewport is drawing a build that travelled with the page. */
 let showingShipped = false;
 
-const reportOf = (result: Evaluated, measuredMs = 0) => {
+const reportOf = (result: Evaluated) => {
   if (result.shipped) return "built before this page was served, rebuilding it here";
-  const built = `built in ${result.snapshot.kernel_ms} ms`;
   const next = S.measuring.value[0];
-  if (next) return `${built} · ${measuringLabel(next)}`;
-  return measuredMs ? `${built} · measured in ${measuredMs} ms` : built;
+  // A part that is built and measured is on screen, and needs no words for it.
+  return next ? measuringLabel(next) : "";
 };
 
 /** What the status line says is being measured. */
@@ -902,7 +899,7 @@ export async function saveOpenPart() {
       projectFiles.markSaved(modules);
     }
     await reloadProjects();
-    S.setStatus(clean ? "saved" : "saved — description left as it was");
+    S.setStatus(clean ? "" : "saved — description left as it was");
     S.savedHereOnly.value = backend.accountDoor !== null && !backend.accountDoor.signedIn;
   } catch (e) {
     showError(e);
