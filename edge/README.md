@@ -183,6 +183,9 @@ and anybody else's build set none and carry no counter.
 bun tools/page-counts.ts --days 30
 ```
 
+The same table holds how sign-ins end, by way in, under `sign_in`, for the alert
+that people cannot get in (docs/HOSTING.md, "Alerts"). The printout leaves them out.
+
 These are page loads, never people, and anyone can post a report by hand, so read
 them as shares and trends. To add a name, put it in `src/counted.ts` with the
 question it answers in mind, and check it is within what `/privacy` says.

@@ -67,6 +67,9 @@ export async function authorizeUrl(env: Env, provider: Provider, state: string, 
   return `https://github.com/login/oauth/authorize?${params}`;
 }
 
+/** The provider answered as it should, and the account has no address it vouches for: nothing is broken. */
+export class NoAddress extends Error {}
+
 /** The verified address the provider vouches for, or why there is none. */
 export async function verifiedEmail(env: Env, provider: Provider, code: string, verifier: string): Promise<string> {
   if (provider === "chatgpt") return chatgptEmail(env, code, verifier);
@@ -90,7 +93,7 @@ export async function verifiedEmail(env: Env, provider: Provider, code: string, 
       email?: string;
       email_verified?: boolean;
     };
-    if (!claims.email || claims.email_verified !== true) throw new Error("Google has not verified this account's address");
+    if (!claims.email || claims.email_verified !== true) throw new NoAddress("Google has not verified this account's address");
     return claims.email;
   }
   const answer = await fetch("https://github.com/login/oauth/access_token", {
@@ -111,7 +114,7 @@ export async function verifiedEmail(env: Env, provider: Provider, code: string, 
   });
   const list = emails.ok ? await emails.json<{ email: string; primary: boolean; verified: boolean }[]>() : [];
   const primary = list.find((entry) => entry.primary && entry.verified);
-  if (!primary) throw new Error("GitHub has no verified primary address for this account");
+  if (!primary) throw new NoAddress("GitHub has no verified primary address for this account");
   return primary.email;
 }
 
@@ -194,6 +197,6 @@ async function chatgptEmail(env: Env, code: string, verifier: string): Promise<s
   }
   if (!claims.exp || claims.exp < now - 60 || (claims.iat ?? 0) > now + 60) throw new Error("ChatGPT's sign-in has run out. Start again.");
   if (claims.nonce !== (await nonceFor(verifier))) throw new Error("ChatGPT's sign-in belongs to another attempt. Start again.");
-  if (!claims.email || claims.email_verified !== true) throw new Error("ChatGPT has not verified this account's address");
+  if (!claims.email || claims.email_verified !== true) throw new NoAddress("ChatGPT has not verified this account's address");
   return claims.email;
 }

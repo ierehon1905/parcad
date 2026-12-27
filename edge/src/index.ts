@@ -21,7 +21,7 @@ import { fingerprint } from "./access";
 import { checked, CHECKED_PATH } from "./checked";
 import { COUNT_PATH } from "./counted";
 import type { Env } from "./env";
-import { carrying, toDeveloper } from "./feedback";
+import { carrying, type Telling, toDeveloper } from "./feedback";
 import { asAccount, assistantRoute, asVisitor, isStaticToken, toAssistant, untouched, windowRoute } from "./forward";
 import { countPage } from "./page-counts";
 import { isShared, sharedPart } from "./reports";
@@ -107,8 +107,8 @@ const VISITING = new Set(["GET", "POST", "DELETE"]);
 
 /** The developer's chat for the operator's other Workers: a named entrypoint answers a service binding and no request from outside. */
 export class Developer extends WorkerEntrypoint<Env> {
-  tell(text: string): Promise<boolean> {
-    return toDeveloper(this.env, text);
+  tell(text: string, how?: Telling): Promise<boolean> {
+    return toDeveloper(this.env, text, how);
   }
 }
 

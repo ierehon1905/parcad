@@ -115,8 +115,14 @@ const TELEGRAM_CHARS = 4000;
 const reached = (env: Env, letter: Letter, client: string | null) =>
   toDeveloper(env, `ParCAD · ${oneLine(letter.kind)}\n\n${written(letter, client)}`);
 
+/** How a message for the developer arrives: with no sound, and with a button under it that opens a page. */
+export interface Telling {
+  quiet?: boolean;
+  button?: { text: string; url: string };
+}
+
 /** Whether `text` arrived, as plain text, in the developer's chat with their bot: no markup is parsed, no link is previewed. */
-export async function toDeveloper(env: Env, text: string): Promise<boolean> {
+export async function toDeveloper(env: Env, text: string, { quiet, button }: Telling = {}): Promise<boolean> {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return false;
   const api = env.TEST_TELEGRAM_API && loopbackHost(env) ? env.TEST_TELEGRAM_API : "https://api.telegram.org";
   try {
@@ -127,6 +133,8 @@ export async function toDeveloper(env: Env, text: string): Promise<boolean> {
         chat_id: env.TELEGRAM_CHAT_ID,
         text: text.slice(0, TELEGRAM_CHARS),
         link_preview_options: { is_disabled: true },
+        ...(quiet && { disable_notification: true }),
+        ...(button && { reply_markup: { inline_keyboard: [[button]] } }),
       }),
     });
     if (!sent.ok) console.error(`parcad-edge: Telegram answered ${sent.status} to a message for the developer`);

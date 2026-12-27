@@ -18,9 +18,9 @@ import { checkAccessCode, fingerprint, offered, reviewerAccount } from "./access
 import { accountFor, allowed, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
-import { count, holdReturn, wayOn } from "./counts";
+import { count, countSignIn, holdReturn, wayOn } from "./counts";
 import { accessCode, appOf, enterCode, inviteOnly, privacy, problem, signedInAlready, signIn, terms, welcome } from "./pages";
-import { type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
+import { NoAddress, type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
 
 const HOST_PATHS = new Set(["/", "/api/health", "/favicon.ico", "/favicon.svg", "/favicon-32.png", "/apple-touch-icon.png"]);
 
@@ -72,8 +72,12 @@ async function showSignIn(request: Request, env: Env): Promise<Response> {
   return html(page, 200, consent.headers);
 }
 
+/** A body that is no form at all, which no page of ours posts: refused as the sender's mistake. */
+const NO_FORM = () => html(problem("This sign-in cannot go on", "Go back to your app and start it again."), 400);
+
 async function startSignIn(request: Request, env: Env): Promise<Response> {
-  const form = await request.formData();
+  const form = await request.formData().catch(() => undefined);
+  if (!form) return NO_FORM();
   const handle = String(form.get("handle") ?? "");
   const method = String(form.get("method") ?? "");
   const back = String(form.get("back") ?? "");
@@ -104,6 +108,7 @@ async function startSignIn(request: Request, env: Env): Promise<Response> {
     try {
       return redirect(await authorizeUrl(env, method, upstream.state, verifier), upstream.headers);
     } catch (error) {
+      await countSignIn(env, method, "failed");
       return html(problem("Sign-in did not go through", (error as Error).message), 502, upstream.headers);
     }
   }
@@ -166,6 +171,7 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
     try {
       email = normal(await verifiedEmail(env, data.way, code, data.verifier));
     } catch (error) {
+      if (!(error instanceof NoAddress)) await countSignIn(env, data.way, "failed");
       return html(problem("Sign-in did not go through", (error as Error).message), 400, resumed.headers);
     }
   } else {
@@ -183,6 +189,7 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
     // The default ends the account's earlier sign-ins through this client: right for an app that keeps one token, and a sign-out of the laptop by the phone for a page.
     revokeExistingGrants: !perBrowser(env, resumed.request.clientId),
   });
+  await countSignIn(env, data.way, "done");
   if (!created) return redirect(redirectTo, resumed.headers);
   await count(env, `signup:${way}`);
   const app = appOf(resumed.request.clientId);
@@ -195,7 +202,8 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
 
 /** The first request a new account picked, counted; then on to the client the sign-in was for. */
 async function pickedFirst(request: Request, env: Env): Promise<Response> {
-  const form = await request.formData();
+  const form = await request.formData().catch(() => undefined);
+  if (!form) return NO_FORM();
   const next = await wayOn(env, String(form.get("t") ?? ""), String(form.get("a") ?? ""));
   if (!next) return html(problem("This page has run out", "Your sign-in went through. Go back to your app."), 400);
   return redirect(next);
@@ -226,6 +234,8 @@ export async function pages(request: Request, env: Env): Promise<Response> {
     // A page opened before this version was deployed posts to /heard.
     if (["/welcome", "/heard"].includes(path) && request.method === "POST") return await pickedFirst(request, env);
   } catch (error) {
+    // What a client or a stranger sent wrong is answered in `failed`; the rest is this server's.
+    if (!(error instanceof AuthorizationError || error instanceof CimdFetchError)) await countSignIn(env, "server", "failed");
     return failed(error);
   }
   return new Response("not found", { status: 404 });
