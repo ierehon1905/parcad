@@ -517,14 +517,14 @@ A message names no account, address or part, because the counters name none.
 |---|---|---|---|
 | `down` | yes | `/api/health` has not answered for 3 minutes | the box silent too: the provider's panel. The box alive: the container, then the tunnel (`curl 127.0.0.1:20241/ready`) |
 | `site` | yes | parcad.dev or its `/app/` the same | the last run of `web.yml` |
-| `signin` | yes | 3 sign-ins failed in an hour through one way in, and more than went through | that provider's status and keys; `edge/src/providers.ts`. `failed_server` is our own page throwing: `edge/src/signin.ts` |
-| `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed` or `other`; or the box's own test part failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |
-| `limit` | yes | someone was refused for a day's or month's build time, the page's, a day's exports or storage | `loops` and `page_build_ms` first: ours or theirs? A person who truly builds that much wants a higher limit |
+| `signin` | yes | 3 sign-ins failed in an hour through one way in, and more than went through | that provider's status and keys; `edge/src/providers.ts`. `failed_email` is the mail service, `failed_server` our own page throwing: `edge/src/signin.ts` |
+| `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed` or `other`; or the box's own test part, a new one each hour, failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |
+| `limit.day`, `.month`, `.page`, `.exports`, `.storage` | yes | someone was refused for a day's or month's build time, the page's, a day's exports or storage; over when that limit is whole again | `loops` and `page_build_ms` first: ours or theirs? A person who truly builds that much wants a higher limit |
 | `loop` | yes | `loops` grew | a tool of `PAGE_TOOLS`: `app/src/viewer/`, what made the page ask again. Any other: what the reply told the model, "What a small model does with one" above |
 | `errors` | yes | 60 % of at least 20 calls in an hour ended in `failed` or `broke`, in one client or in all. An ordinary day has 2 to 13 % | `failed_by_tool` for the cause, then what the last release changed |
 | `load` | yes | processors 90 % busy over 15 minutes, memory 90 % used, a process killed for memory, or 3 builds in 15 minutes found no slot | `docker stats`; a `loop` alert beside it is the cause |
-| `near` | no | someone has spent 80 % of a day's or month's build time | as `limit`, with time left |
-| `release` | no | a build, the site or a package failed on `main` or a version; or a built version is not on the box after 30 minutes; or the box refused it | the run's log; `journalctl -u parcad-upgrade`; `/srv/parcad/upgrades/refused.log` |
+| `near.day`, `.month` | no | someone has spent 80 % of a day's or month's build time | as `limit`, with time left |
+| `release.release`, `.web`, `.publish`, `.box` | no | a build, the site or a package failed on `main` or a version; or a built version is not on the box after 30 minutes; or the box refused it | the run's log; `journalctl -u parcad-upgrade`; `/srv/parcad/upgrades/refused.log` |
 | `door` | no | no new account for 14 hours. The longest ordinary gap is 12 | sign in yourself, then look for ParCAD in the directories |
 | `crowd` | no | 15 new accounts in an hour. The most in an ordinary one is 5 | whether `load` holds, and where they come from |
 | `disk`, `backup`, `cert` | no | 80 % full; the last copy 26 hours old or failed; 14 days left | `docker system df`; `journalctl -u parcad-backup`; the DNS provider |
@@ -538,7 +538,8 @@ across midnight, and a watcher that slept compares nothing older than an hour.
 
 A sign-in is counted by its way and how it ended, `done_google` or `failed_google`,
 beside the page counts (`countSignIn` in `edge/src/counts.ts`). Giving up at the
-provider, a wrong code and an address the provider will not vouch for are no failures.
+provider, a wrong code, and an address the provider will not vouch for or the mail
+service does not take are no failures.
 
 What the counters say of now, on the box:
 
