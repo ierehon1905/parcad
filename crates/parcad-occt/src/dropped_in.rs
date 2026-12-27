@@ -18,6 +18,9 @@ const CHORD_MM: f64 = 0.001;
 /// Overlap that is the boolean's own noise, mm³.
 const NOISE_MM3: f64 = 1e-3;
 
+/// A height this near a flat is on it: rounding decides which side its outline is of.
+const ON_A_FLAT_MM: f64 = 1e-6;
+
 /// The heights whose outlines are read: from the foot up, less each one with
 /// the outline of the one under it. `flats` are where a straight-walled body's
 /// section changes; None is a body whose section can change anywhere.
@@ -25,7 +28,10 @@ fn outlines_apart(mut heights: Vec<f64>, flats: Option<&[f64]>) -> Vec<f64> {
     heights.sort_by(f64::total_cmp);
     let Some(flats) = flats else { return heights };
     let mut under = None;
-    heights.retain(|height| !under.replace(*height).is_some_and(|under| !flats.iter().any(|flat| (under..=*height).contains(flat))));
+    heights.retain(|height| {
+        let Some(under) = under.replace(*height) else { return true };
+        flats.iter().any(|flat| (under - ON_A_FLAT_MM..=*height + ON_A_FLAT_MM).contains(flat))
+    });
     heights
 }
 
@@ -173,6 +179,7 @@ mod tests {
         let heights = vec![1.0, 4.0, 2.0, 3.0];
         assert_eq!(outlines_apart(heights.clone(), Some(&[0.0, 5.0])), [1.0]);
         assert_eq!(outlines_apart(heights.clone(), Some(&[0.0, 2.5, 5.0])), [1.0, 3.0]);
+        assert_eq!(outlines_apart(heights.clone(), Some(&[0.0, 2.0 - 1e-15, 5.0])), [1.0, 2.0, 3.0], "a height on a flat stands for neither side");
         assert_eq!(outlines_apart(heights, None), [1.0, 2.0, 3.0, 4.0]);
 
         let stepped = BooleanShape::fuse_all(&block([-5.0, -5.0, 0.0], [5.0, 5.0, 4.0]), [&block([-3.0, -3.0, 4.0], [3.0, 3.0, 6.0])]).shape;
