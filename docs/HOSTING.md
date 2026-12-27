@@ -347,9 +347,10 @@ Before it is started for people's parts:
    shared part, and account holders were told, as the notice promises.
 2. **The edge** has the secret `SHARED_CHECK_KEY`, any long random string, and is
    deployed. Without the secret `/p/checked` is a 404 and no message arrives.
-3. **The key** is made in a Claude workspace of its own, with a spend limit there
-   as well, so that neither a fault here nor a stolen key can spend more. The
-   account keeps requests for 30 days, which Claude Opus 5.6 requires.
+3. **The key** is one of its own, so that it can be revoked alone, in a Claude
+   workspace with a spend limit, which is what stops a fault here or a stolen key.
+   Other keys of that workspace share the limit: once it is reached, the check
+   waits as it does for a service that is down. The account keeps requests for 30 days, which Claude Opus 5.6 requires.
 
 - **What leaves the server** for a check: the title, the measured size, the
   script and six pictures. Never an account, a folder, a link or another part.

@@ -170,7 +170,8 @@ could cost is written down as spent, and corrected after; a call that never came
 back stays counted. At $1 a day or $15 a month, counted by UTC, the check stops
 and the developer is told once. What waits is checked when there is money again.
 One account gets 10 checks a day, so nobody can spend the day's money to slip
-something by. The key is its own, in a workspace with a limit of its own.
+something by. The key is its own, so it can be revoked
+alone; the limit of its Claude workspace is the hard stop behind these sums.
 
 **Outages.** The service takes no question, or its account has no money: wait 1, 2,
 4, 8, then 15 minutes, and nothing is counted against a part. A question that went
