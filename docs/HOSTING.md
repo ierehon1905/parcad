@@ -290,8 +290,10 @@ with no edge gives its own name. What was decided and why is in
 docs/notes/share-a-part/README.md.
 
 - **A link shows a copy**, made when the owner presses share: the mesh, the
-  measured size, 3MF, STL and STEP, a picture for a messenger and the script
-  for whoever takes a copy. It is built once, under the account's own limits.
+  measured size, 3MF, STL and STEP, two pictures and the script for whoever
+  takes a copy. The pictures are one drawing: a messenger gets it with the
+  ParCAD logo, and the page shows it without until the part is there in 3D. It
+  is built once, under the account's own limits.
   Opening a page reads files and runs nothing, so a stranger costs no build.
 - **The copy lives with the account**, in `<tenant>/.shared/`, and
   `<tenants>/.shares/<id>` says which account a link belongs to. Deleting an

@@ -91,9 +91,8 @@ pub fn part(shares: &Shares, page: &Page, build: &Build) -> String {
     let at = format!("{}/{}", shares.at, page.slug);
     let here = format!("/p/{}", page.slug);
     let prints = version.formats.iter().any(|format| format == "3mf");
-    let said = if prints { "Turn it in 3D, download it for your printer." } else { "Turn it in 3D, download it as STEP." };
-    let description = format!("{}. {said}", size(page));
-    let picture = format!("{at}/{}", page.picture_name());
+    let description = if prints { "Turn it in 3D, download it for your printer." } else { "Turn it in 3D, download it as STEP." };
+    let picture = format!("{at}/{}", page.link_picture_name());
     let more = format!(
         r#"<meta name="description" content="{description}">
 <link rel="canonical" href="{at}">

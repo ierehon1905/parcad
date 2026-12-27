@@ -27,26 +27,28 @@ const AMBIENT: f32 = 0.42;
 
 /// The picture, `width` by three quarters of it. `face_colors` by kernel face number, as [`super::shade_view`] takes them.
 pub fn card(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], width: u32) -> Result<Rgb> {
-    drawn_as(surface, bounds, face_colors, [width, width * 3 / 4], FROM, FINER, false)
+    drawn_as(surface, bounds, face_colors, [width, width * 3 / 4], FROM, FINER, None)
 }
 
 /// The card's drawing for a viewer at `toward` instead of the window's own corner, a little coarser: at the card's own three it took 520 MB for the heaviest part.
 pub fn from_side(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], size: [u32; 2], toward: [f64; 3]) -> Result<Rgb> {
-    drawn_as(surface, bounds, face_colors, size, toward, 2, false)
+    drawn_as(surface, bounds, face_colors, size, toward, 2, None)
 }
 
 /// The part standing in the sun, for a link to it shown large: with its shadow on the ground, and a shine on what faces the light.
-pub fn sunlit(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], size: [u32; 2]) -> Result<Rgb> {
-    drawn_as(surface, bounds, face_colors, size, FROM, FINER, true)
+/// `corner` is how much of the top left, in pixels, the part stays out of, for what is laid there afterwards.
+pub fn sunlit(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], size: [u32; 2], corner: [u32; 2]) -> Result<Rgb> {
+    drawn_as(surface, bounds, face_colors, size, FROM, FINER, Some(corner))
 }
 
-fn drawn_as(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], [width, height]: [u32; 2], toward: [f64; 3], finer: u32, sun: bool) -> Result<Rgb> {
+fn drawn_as(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], [width, height]: [u32; 2], toward: [f64; 3], finer: u32, sunlit_beside: Option<[u32; 2]>) -> Result<Rgb> {
+    let sun = sunlit_beside.is_some();
     let view = View::toward(toward).unwrap_or(View::Iso);
     let options = RenderOptions { size: width * finer, ssao: false, supersample: 1, section: None, frame: None };
     let drawn = raster(surface, bounds, view, &options)?;
 
     let shadow = if sun { shadow_on_ground(surface, bounds, &drawn)? } else { Vec::new() };
-    let crop = Crop::around(&drawn, &shadow, width as f32 / height as f32);
+    let crop = Crop::around(&drawn, &shadow, width as f32 / height as f32).beside(&drawn, sunlit_beside.unwrap_or_default(), [width, height]);
     let shade = shaded(&shadow, &crop, [width, height]);
     let mut picture = Rgb::new(width, height, [0; 3]);
     for y in 0..height {
@@ -220,6 +222,27 @@ impl Crop {
         Self { left: middle[0] - width / 2.0, top: middle[1] - height / 2.0, width, height }
     }
 
+    /// Drawn back until nothing of the part is in the top left `corner` of a picture of `size`.
+    fn beside(mut self, drawn: &GeometryBuffer, corner: [u32; 2], [width, height]: [u32; 2]) -> Self {
+        const STEP: f32 = 1.05;
+        /// Enough to halve the part, which then ends far from any corner.
+        const MOST_STEPS: usize = 15;
+        for _ in 0..MOST_STEPS {
+            let is_part = |x: u32, y: u32| {
+                let shown = self.at(drawn, x as f32 / width as f32, y as f32 / height as f32);
+                shown.is_some_and(|(px, py)| drawn.image[(py as usize, px as usize)].depth != 0 || drawn.reference_surface(px, py).depth != 0)
+            };
+            if !(0..corner[1]).any(|y| (0..corner[0]).any(|x| is_part(x, y))) {
+                break;
+            }
+            self.left -= self.width * (STEP - 1.0) / 2.0;
+            self.top -= self.height * (STEP - 1.0) / 2.0;
+            self.width *= STEP;
+            self.height *= STEP;
+        }
+        self
+    }
+
     fn at(&self, drawn: &GeometryBuffer, across: f32, along: f32) -> Option<(u32, u32)> {
         let x = self.left + across * self.width;
         let y = self.top + along * self.height;
@@ -233,8 +256,8 @@ mod tests {
     use super::*;
     use crate::graph::V3;
 
-    /// A post 10 across and 60 tall on the ground, its sides and top.
-    fn post() -> (Vec<f32>, Vec<f32>) {
+    /// A block on the ground, `x` by `y` and `h` tall, its sides and top.
+    fn block([x, y, h]: [f32; 3]) -> (Vec<f32>, Vec<f32>) {
         let (mut positions, mut normals) = (Vec::new(), Vec::new());
         let mut quad = |corners: [[f32; 3]; 4], normal: [f32; 3]| {
             for corner in [0, 1, 2, 0, 2, 3] {
@@ -242,18 +265,18 @@ mod tests {
                 normals.extend(normal);
             }
         };
-        let (r, h) = (5.0, 60.0);
-        quad([[-r, -r, 0.0], [r, -r, 0.0], [r, -r, h], [-r, -r, h]], [0.0, -1.0, 0.0]);
-        quad([[r, -r, 0.0], [r, r, 0.0], [r, r, h], [r, -r, h]], [1.0, 0.0, 0.0]);
-        quad([[r, r, 0.0], [-r, r, 0.0], [-r, r, h], [r, r, h]], [0.0, 1.0, 0.0]);
-        quad([[-r, r, 0.0], [-r, -r, 0.0], [-r, -r, h], [-r, r, h]], [-1.0, 0.0, 0.0]);
-        quad([[-r, -r, h], [r, -r, h], [r, r, h], [-r, r, h]], [0.0, 0.0, 1.0]);
+        let (a, b) = (x / 2.0, y / 2.0);
+        quad([[-a, -b, 0.0], [a, -b, 0.0], [a, -b, h], [-a, -b, h]], [0.0, -1.0, 0.0]);
+        quad([[a, -b, 0.0], [a, b, 0.0], [a, b, h], [a, -b, h]], [1.0, 0.0, 0.0]);
+        quad([[a, b, 0.0], [-a, b, 0.0], [-a, b, h], [a, b, h]], [0.0, 1.0, 0.0]);
+        quad([[-a, b, 0.0], [-a, -b, 0.0], [-a, -b, h], [-a, b, h]], [-1.0, 0.0, 0.0]);
+        quad([[-a, -b, h], [a, -b, h], [a, b, h], [-a, b, h]], [0.0, 0.0, 1.0]);
         (positions, normals)
     }
 
     #[test]
     fn a_part_in_the_sun_stands_on_its_shadow_and_a_card_has_none() {
-        let (positions, normals) = post();
+        let (positions, normals) = block([10.0, 10.0, 60.0]);
         let surface = Surface { positions: &positions, normals: &normals, indices: &[], faces: &[0; 10], bodies: &[], reference_bodies: &[] };
         /// So dark that no side of it is taken for sky or shadow.
         const COLOUR: [Option<[u8; 3]>; 1] = [Some([10, 10, 10])];
@@ -272,9 +295,30 @@ mod tests {
             }
             sides
         }
-        let sun = darkened(&sunlit(&surface, bounds, &COLOUR, SIZE).unwrap());
+        let sun = darkened(&sunlit(&surface, bounds, &COLOUR, SIZE, [0, 0]).unwrap());
         // The edge of the part itself blends with the sky, a pixel a row.
         let plain = darkened(&from_side(&surface, bounds, &COLOUR, SIZE, FROM).unwrap());
         assert!(sun[1] > plain[1] + 300 && sun[0] <= plain[0] + 5, "the shadow falls to the right, away from the sun: {sun:?}, and {plain:?} with none");
+    }
+
+    #[test]
+    fn a_part_stays_out_of_the_corner_kept_for_the_logo() {
+        // A wall along x begins at the top left of the window's view.
+        let (positions, normals) = block([200.0, 10.0, 60.0]);
+        let surface = Surface { positions: &positions, normals: &normals, indices: &[], faces: &[0; 10], bodies: &[], reference_bodies: &[] };
+        const COLOUR: [Option<[u8; 3]>; 1] = [Some([10, 10, 10])];
+        let bounds = Aabb { min: V3::new(-100.0, -5.0, 0.0), max: V3::new(100.0, 5.0, 60.0) };
+        const SIZE: [u32; 2] = [240, 126];
+        const CORNER: [u32; 2] = [64, 28];
+        let dark = |picture: &Rgb, across: u32, down: u32| {
+            let red = |x: u32, y: u32| picture.data[((y * SIZE[0] + x) * 3) as usize];
+            (0..down).flat_map(|y| (0..across).map(move |x| (x, y))).filter(|(x, y)| red(*x, *y) < 100).count()
+        };
+        let anywhere = sunlit(&surface, bounds, &COLOUR, SIZE, [0, 0]).unwrap();
+        let beside = sunlit(&surface, bounds, &COLOUR, SIZE, CORNER).unwrap();
+        assert!(dark(&anywhere, CORNER[0], CORNER[1]) > 0, "this part does not reach the corner, so it shows nothing");
+        assert_eq!(dark(&beside, CORNER[0], CORNER[1]), 0);
+        let [whole, smaller] = [&anywhere, &beside].map(|picture| dark(picture, SIZE[0], SIZE[1]));
+        assert!(smaller > whole / 2, "drawn back no further than it must be: {smaller} pixels of {whole}");
     }
 }

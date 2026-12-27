@@ -62,7 +62,7 @@ fn unbuilt(project: &str) -> Made {
     let title = clean_title(&projects::part(project).unwrap().title);
     let mut sources = modules.clone();
     sources.insert(projects::SOURCE.to_string(), script);
-    let files = [("part.3mf", b"3mf".to_vec()), ("part.stl", b"stl".to_vec()), ("part.step", b"step".to_vec()), (MESH, b"{}".to_vec()), (PICTURE, b"jpg".to_vec())];
+    let files = [("part.3mf", b"3mf".to_vec()), ("part.stl", b"stl".to_vec()), ("part.step", b"step".to_vec()), (MESH, b"{}".to_vec()), (PICTURE, b"jpg".to_vec()), (LINK_PICTURE, b"marked".to_vec())];
     let mut files: Vec<(String, Vec<u8>)> = files.into_iter().map(|(name, bytes)| (name.to_string(), bytes)).collect();
     files.push((SOURCES.to_string(), serde_json::to_vec(&sources).unwrap()));
     let version = Version {
@@ -206,6 +206,9 @@ fn no_address_leads_anywhere_but_to_a_part_that_is_shared() {
     }
     assert_eq!(page.file("part.stl").unwrap().bytes, b"stl", "kept packed and sent whole");
     assert_eq!(page.file("part.step").unwrap().filename.as_deref(), Some("clip.step"));
+    assert_eq!(page.file(&page.link_picture_name()).unwrap().bytes, b"marked");
+    std::fs::remove_file(page.folder.join(LINK_PICTURE)).unwrap();
+    assert_eq!(page.file(&page.link_picture_name()).unwrap().bytes, b"jpg", "a part shared before there were two");
 }
 
 #[test]
@@ -285,6 +288,7 @@ fn a_page_holds_the_part_and_nothing_of_who_made_it() {
         assert!(!html.contains("<script>alert") && !html.contains("\u{202e}") && !html.contains("\" onload"), "{html}");
     }
     assert!(pages[0].contains("40 × 20 × 5 mm"), "a whole length has no decimals: {}", pages[0]);
+    assert!(pages[0].contains("og:description\" content=\"Turn it in 3D,"), "a messenger is told what to do with the part and no sizes: {}", pages[0]);
     assert!(pages[0].contains("noindex"), "kept out of search until its owner says so");
     assert!(link.url.contains("/p/title-script-alert-1-"), "{}", link.url);
 }
@@ -403,7 +407,7 @@ fn a_part_is_shared_as_the_kernel_measures_it() {
         assert_eq!(page.version.size_mm, [40.0, 20.0, 5.0], "without the thing it holds");
         assert_eq!(page.version.pieces, 1);
         assert_eq!(page.version.formats, ["3mf", "stl", "step"]);
-        for file in ["part.3mf", "part.stl", "part.step", "part.json", "x.jpg"] {
+        for file in ["part.3mf", "part.stl", "part.step", "part.json", "x.jpg", "x-link.jpg"] {
             let bytes = page.file(file).unwrap_or_else(|| panic!("{file} is missing")).bytes;
             assert!(!bytes.windows(4).any(|four| four == b"acme"), "{file} names the account");
         }

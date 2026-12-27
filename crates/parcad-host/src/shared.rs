@@ -454,6 +454,8 @@ struct Made {
 /// The names a version's files are kept and fetched under.
 const MESH: &str = "part.json";
 const PICTURE: &str = "picture.jpg";
+/// The same with the logo on it, for a messenger. A part shared before 0.0.88 has none.
+const LINK_PICTURE: &str = "link.jpg";
 const SOURCES: &str = "sources.json";
 
 /// Kept as zstd: an STL is a third of its size that way, a STEP a fifth. A 3MF is a zip already.
@@ -483,7 +485,7 @@ fn made_of(project: &str) -> Result<Made, String> {
     let pieces = if evaluated.body_names.is_empty() { evaluated.snapshot.bodies } else { own_bodies };
     let size = evaluated.bounds.size();
     let size_mm = [size.x, size.y, size.z].map(parcad_evaluation::round_mm);
-    let picture = service::link_picture(&evaluated)?;
+    let pictures = service::link_pictures(&evaluated)?;
 
     let mut files = Vec::new();
     let mut formats = Vec::new();
@@ -506,7 +508,8 @@ fn made_of(project: &str) -> Result<Made, String> {
     let mesh = viewer_pack::packed(&doc, evaluated, budget.kernel, viewer_pack::MeshFormat::Drawn, viewer_pack::PackedFor::ThePage)
         .map_err(located)?;
     files.push((MESH.to_string(), mesh.to_string().into_bytes()));
-    files.push((PICTURE.to_string(), picture));
+    files.push((PICTURE.to_string(), pictures.plain));
+    files.push((LINK_PICTURE.to_string(), pictures.marked));
     let mut sources: BTreeMap<&str, &str> = modules.iter().map(|(file, text)| (file.as_str(), text.as_str())).collect();
     sources.insert(projects::SOURCE, &script);
     files.push((SOURCES.to_string(), serde_json::to_vec(&sources).map_err(|e| format!("encoding the part's script: {e}"))?));
@@ -684,6 +687,11 @@ impl Page {
         format!("{}.jpg", self.version.folder)
     }
 
+    /// The address of the picture a messenger shows.
+    pub fn link_picture_name(&self) -> String {
+        format!("{}-link.jpg", self.version.folder)
+    }
+
     /// A file of the page by the name in its address; `None` for any other name.
     pub fn file(&self, name: &str) -> Option<File> {
         let read = |name: &str| std::fs::read(self.folder.join(name)).ok();
@@ -692,7 +700,8 @@ impl Page {
         }
         if name.ends_with(".jpg") {
             // Whichever version's picture was asked for, this is the part as it is shared now.
-            return Some(File { bytes: read(PICTURE)?, content_type: "image/jpeg", filename: None });
+            let marked = if name.ends_with("-link.jpg") { read(LINK_PICTURE) } else { None };
+            return Some(File { bytes: marked.or_else(|| read(PICTURE))?, content_type: "image/jpeg", filename: None });
         }
         let format = name.strip_prefix("part.")?;
         let format = self.version.formats.iter().find(|known| *known == format)?;

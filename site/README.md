@@ -81,6 +81,7 @@ number is one it measured.
 | `renders/manifold-section.webp` | the same, `section: { axis: "y" }` |
 | `renders/features.webp`, `agent-view.webp` | `docs/images/*.png` |
 | `public/og.png`, the link preview | `./og-card.sh`, from `pictures/desk-knob.jpg`; rerun it, never edit the PNG |
+| the logo on a shared part's picture, `crates/parcad-host/src/service/link-mark.png` | `bun pictures/link-mark.ts`; rerun it, never edit the PNG |
 
 Each clip has a still beside it under the same name, shown until it plays. To
 redraw the gallery, export each body from a running ParCAD to
