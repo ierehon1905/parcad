@@ -3,7 +3,7 @@
  * and the open one through a sign-in, and a copy of a shared part from its page.
  */
 
-import type { Account, Carried } from "./account";
+import { SignInEnded, type Account, type Carried } from "./account";
 import type { ProjectList } from "./project-list";
 import { flatten, freePath, leafOf, parentOf, partsToBring, route, sourceOf } from "./projects";
 
@@ -47,7 +47,8 @@ export async function broughtInto(account: Account, copy: string | undefined, ho
   const carried = account.carried();
   if (!carried) return copy ? withCopy(copy, { count: 0 }, hosts) : undefined;
   try {
-    if (carried.as === "edits") return carried.open && { path: carried.open.name, typed: carried.open.script, count: 0 };
+    if (carried.as === "edits" && carried.open) return { path: carried.open.name, typed: carried.open.script, count: 0 };
+    if (carried.as === "edits") return copy ? await withCopy(copy, { count: 0 }, hosts) : undefined;
     const brought = await bring(account, carried.open, hosts);
     return copy ? await withCopy(copy, brought, hosts) : brought;
   } finally {
@@ -60,6 +61,8 @@ async function withCopy(link: string, brought: Brought, hosts: Hosts): Promise<B
   try {
     return { ...brought, path: await hosts.copyShared(link), typed: undefined, copied: true };
   } catch (failed) {
+    // The next sign-in takes it along.
+    if (failed instanceof SignInEnded) throw failed;
     const left = `the shared part was not copied: ${(failed as Error).message}`;
     return { ...brought, left: brought.left ? `${left}\n${brought.left}` : left };
   }

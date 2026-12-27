@@ -32,7 +32,8 @@ async function draw(view: HTMLElement, from: string) {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   viewport.look(still ? VIEWS.threeQuarter : turned(VIEWS.threeQuarter, -TURN_DEG), false);
   if (!still) viewport.look(VIEWS.threeQuarter, true, TURN_MS);
-  view.dataset.drawn = "true";
+  // Over its picture only once a frame of it is painted: a tab in the background paints none.
+  requestAnimationFrame(() => requestAnimationFrame(() => (view.dataset.drawn = "true")));
 }
 
 const view = document.getElementById("view");

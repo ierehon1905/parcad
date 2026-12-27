@@ -13,10 +13,34 @@ pub struct ShareRequest {
     /// `true` closes the link. Sharing again brings back the same one.
     #[serde(default)]
     pub stop: bool,
-    /// Whether search engines may list the page. Off at first; left out, it
-    /// stays as it was.
+    /// Whether search engines may list the page. Off at first. On a part that
+    /// is shared already it changes only that: the page keeps its version.
     #[serde(default)]
     pub in_search: Option<bool>,
+}
+
+/// What a request does to the link it is about.
+enum Change {
+    Stop,
+    InSearch(bool),
+    /// Put the saved part on its link, found by search engines or not from the start.
+    Share(Option<bool>),
+}
+
+impl ShareRequest {
+    fn change(&self) -> Change {
+        let open = || crate::shared::link(&self.project).ok().flatten().is_some_and(|link| link.open);
+        match self.in_search {
+            _ if self.stop => Change::Stop,
+            Some(on) if open() => Change::InSearch(on),
+            first => Change::Share(first),
+        }
+    }
+}
+
+/// Whether these arguments build the part, which its account may be out of: a link is closed all the same.
+pub(crate) fn builds(arguments: &[u8]) -> bool {
+    serde_json::from_slice::<ShareRequest>(arguments).map_or(true, |request| matches!(request.change(), Change::Share(_)))
 }
 
 /// What share_part answers.
@@ -51,7 +75,7 @@ impl Parcad {
         name = "share_part",
         annotations(title = "Share a part by link", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = reply_schema("share_part"),
-        description = "Makes a public link to a saved part, for a user who asks to share it, publish it or send it to someone. The page opens without an account: the part in 3D, its measured size, 3MF, STL and STEP to download, and a button that copies the part with its script. No name or address of its author is on it, and none of their other parts. The page keeps the version shared; sharing again puts the saved one on the same link. `stop: true` closes the link, and sharing later brings it back. A file for the user alone is export_part's `url`."
+        description = "Makes a public link to a saved part, for a user who asks to share it, publish it or send it to someone. The page opens without an account: the part in 3D, its measured size, 3MF, STL and STEP to download, and a button that copies the part with its script. No name or address of its author is on it, and none of their other parts. The page keeps the version shared; calling again with `project` alone puts the saved one on the same link. `stop: true` closes the link, and sharing later brings it back. A file for the user alone is export_part's `url`."
     )]
     async fn share_part(
         &self,
@@ -61,14 +85,20 @@ impl Parcad {
             return Err(invalid("`stop` closes the page, so `in_search` has nothing to act on: send one of them"));
         }
         let reply = blocking(move || {
-            let link = if request.stop { crate::shared::stop(&request.project)? } else { crate::shared::share(&request.project, request.in_search)? };
+            let project = &request.project;
+            let change = request.change();
+            let link = match change {
+                Change::Stop => crate::shared::stop(project)?,
+                Change::InSearch(on) => crate::shared::set_in_search(project, on)?,
+                Change::Share(in_search) => crate::shared::share(project, in_search)?,
+            };
             let says = match (&link.open, &link.not_copied) {
                 (false, _) => NOT_OPEN,
                 (true, None) => OPEN_TO_ANYONE,
                 (true, Some(_)) => OPEN_WITHOUT_A_COPY,
             };
             // Shared either way: what it cannot measure in time is not a reason to call the link a failure.
-            let failing = if link.open { crate::shared::failing(&request.project).unwrap_or_default() } else { Vec::new() };
+            let failing = if matches!(change, Change::Share(_)) { crate::shared::failing(project).unwrap_or_default() } else { Vec::new() };
             Ok(SharedPart { url: link.url, open: link.open, in_search: link.in_search && link.open, says, no_copy: link.not_copied, variant: link.variant, failing })
         })
         .await?;

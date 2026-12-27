@@ -56,7 +56,8 @@ struct Record {
     in_search: bool,
     /// What the page shows; `None` while the part is not shared.
     version: Option<Version>,
-    #[serde(default)]
+    /// Read from [`taken_down_at`], and never written with the rest.
+    #[serde(skip)]
     taken_down: Option<TakenDown>,
 }
 
@@ -153,16 +154,28 @@ fn records(root: &Path) -> Vec<Record> {
 
 fn record(root: &Path, id: &str) -> Option<Record> {
     let text = std::fs::read_to_string(root.join(FOLDER).join(format!("{id}.json"))).ok()?;
-    serde_json::from_str::<Record>(&text).ok().filter(|record| record.id == id)
+    let mut record = serde_json::from_str::<Record>(&text).ok().filter(|record| record.id == id)?;
+    record.taken_down = std::fs::read_to_string(taken_down_at(root, id)).ok().and_then(|text| serde_json::from_str(&text).ok());
+    Some(record)
+}
+
+/// The operator's word on a link, in a file of its own: it is written by another
+/// process, and a record its owner is changing at that moment must not write over it.
+fn taken_down_at(root: &Path, id: &str) -> PathBuf {
+    root.join(FOLDER).join(format!("{id}.taken-down"))
 }
 
 /// Written beside itself and moved into place, so a page being opened reads one record or the other.
 fn keep(root: &Path, record: &Record) -> Result<(), String> {
     let text = serde_json::to_string_pretty(record).map_err(|e| format!("encoding a link: {e}"))?;
-    let at = root.join(FOLDER).join(format!("{}.json", record.id));
-    let beside = at.with_extension("json.new");
+    put(&root.join(FOLDER).join(format!("{}.json", record.id)), &text)
+}
+
+fn put(at: &Path, text: &str) -> Result<(), String> {
+    let mut beside = at.as_os_str().to_owned();
+    beside.push(".new");
     std::fs::write(&beside, text)
-        .and_then(|()| std::fs::rename(&beside, &at))
+        .and_then(|()| std::fs::rename(&beside, at))
         .map_err(|e| format!("keeping the link: {e}"))
 }
 
@@ -259,7 +272,8 @@ fn refuse_taken_down(known: Option<&Record>) -> Result<(), String> {
 /// Put a version on the part's link, which is made for it the first time.
 fn post(tenant: &Tenant, shares: &Shares, project: &str, made: Made, in_search: Option<bool>) -> Result<Link, String> {
     let _writing = writing();
-    // Read again: another window may have made the link while this one built.
+    // Read again: while this one built, another window may have made the link, or deleted the part.
+    own(project).map_err(|gone| format!("the part was not shared, because it was moved or deleted while its page was being made: {gone}"))?;
     let mut record = match of_part(&tenant.root, project) {
         Some(record) => record,
         None => {
@@ -307,7 +321,15 @@ pub fn stop(project: &str) -> Result<Link, String> {
         .filter(|record| record.version.is_some())
         .ok_or_else(|| format!("{project:?} is not shared, so there is no link to stop"))?;
     close(&tenant.root, &mut record)?;
+    // The link kept the part however long nobody opened it; without one its days count from now.
+    if let Some(part) = on_disk(&tenant.root, project) {
+        crate::storage::touch(&part);
+    }
     Ok(shown(&shares, &record))
+}
+
+fn on_disk(root: &Path, project: &str) -> Option<PathBuf> {
+    ["parcad", "js"].iter().map(|kind| root.join(format!("{project}.{kind}"))).find(|part| part.exists())
 }
 
 /// Whether search engines may list the page of a part that is shared.
@@ -336,8 +358,7 @@ pub(crate) fn settle(root: &Path) {
     let _writing = writing();
     for mut record in records(root) {
         let Some(project) = &record.project else { continue };
-        let there = ["parcad", "js"].iter().any(|kind| root.join(format!("{project}.{kind}")).exists());
-        if there {
+        if on_disk(root, project).is_some() {
             continue;
         }
         record.project = None;
@@ -360,13 +381,30 @@ fn drop_other_versions(root: &Path, record: &Record) {
     }
 }
 
+/// What a move or a deletion took: a part and a folder may have one name, and only one of them went.
+#[derive(Clone, Copy)]
+pub(crate) enum Went<'a> {
+    Part(&'a str),
+    Folder(&'a str),
+}
+
+impl Went<'_> {
+    /// What follows its path in `project`'s, when `project` went with it.
+    fn with<'p>(&self, project: &'p str) -> Option<&'p str> {
+        match self {
+            Went::Part(path) => project.strip_prefix(path).filter(|rest| rest.is_empty()),
+            Went::Folder(path) => project.strip_prefix(path).filter(|rest| rest.starts_with('/')),
+        }
+    }
+}
+
 /// A part or a folder of them was moved: its links go with it.
-pub(crate) fn moved(from: &str, to: &str) {
+pub(crate) fn moved(from: Went, to: &str) {
     let Ok((tenant, _)) = here() else { return };
     let _writing = writing();
     for mut record in records(&tenant.root) {
         let Some(project) = record.project.as_deref() else { continue };
-        let Some(rest) = inside(project, from) else { continue };
+        let Some(rest) = from.with(project) else { continue };
         record.project = Some(format!("{to}{rest}"));
         if let Err(e) = keep(&tenant.root, &record) {
             eprintln!("parcad: a link did not follow its part: {e}");
@@ -375,11 +413,11 @@ pub(crate) fn moved(from: &str, to: &str) {
 }
 
 /// A part or a folder of them was deleted: its links close for good, so that a new part of the name gets a link of its own.
-pub(crate) fn removed(path: &str) {
+pub(crate) fn removed(went: Went) {
     let Ok((tenant, _)) = here() else { return };
     let _writing = writing();
     for mut record in records(&tenant.root) {
-        if record.project.as_deref().and_then(|project| inside(project, path)).is_none() {
+        if record.project.as_deref().and_then(|project| went.with(project)).is_none() {
             continue;
         }
         record.project = None;
@@ -387,11 +425,6 @@ pub(crate) fn removed(path: &str) {
             eprintln!("parcad: a deleted part's link did not close: {e}");
         }
     }
-}
-
-/// What follows `folder` in `project`, when it is `folder` itself or something in it.
-fn inside<'a>(project: &'a str, folder: &str) -> Option<&'a str> {
-    project.strip_prefix(folder).filter(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 // ------------------------------------------------------------ what is shared
@@ -735,11 +768,18 @@ pub fn take_down(tenants: &Path, link: &str, why: Option<&str>) -> Result<String
     let shares = Shares { at: String::new(), tenants: tenants.to_path_buf(), revoked: Vec::new(), window: None, reports: false };
     let slug = link.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
     let id = slug.rsplit('-').next().unwrap_or_default();
-    let (root, mut record) = shares.record(id).ok_or_else(|| {
+    let (root, record) = shares.record(id).ok_or_else(|| {
         format!("no link {link:?} on this server. Give the whole address, or its last 12 letters; `parcad shared list` has every one")
     })?;
-    record.taken_down = why.map(|why| TakenDown { on: crate::limits::unix_now(), why: why.trim().to_string() });
-    keep(&root, &record)?;
+    let at = taken_down_at(&root, &record.id);
+    match why {
+        Some(why) => {
+            let down = TakenDown { on: crate::limits::unix_now(), why: why.trim().to_string() };
+            put(&at, &serde_json::to_string(&down).map_err(|e| format!("encoding the reason: {e}"))?)?;
+        }
+        None if at.exists() => std::fs::remove_file(&at).map_err(|e| format!("putting the link back: {e}"))?,
+        None => {}
+    }
     Ok(record.slug())
 }
 

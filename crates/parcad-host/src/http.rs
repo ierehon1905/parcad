@@ -330,8 +330,6 @@ async fn admitted(request: Request, next: Next) -> Response {
     let builds = ["/api/evaluate", "/api/measure", "/api/beside-each-other", "/api/built/", "/api/inspect-edge-target", "/api/export/", "/api/photo"]
         .iter()
         .any(|prefix| route.starts_with(prefix));
-    // Sharing builds the part once more. Asking again is no loop: a switch goes on and off.
-    let shares = request.method() == axum::http::Method::POST && route.starts_with("/api/shared/");
     // The pattern, for the totals: the path can hold a part's name.
     let pattern = request.extensions().get::<MatchedPath>().map_or("/api", MatchedPath::as_str);
     let counted = format!("{} {pattern}", request.method());
@@ -347,6 +345,10 @@ async fn admitted(request: Request, next: Next) -> Response {
             max: limit as u64 / 1024,
         });
     };
+    // Asking for it again is no loop: a link is closed and opened.
+    let shares = parts.method == axum::http::Method::POST
+        && route.starts_with("/api/shared/")
+        && serde_json::from_slice::<routes::ShareRequest>(&bytes).is_ok_and(|asked| asked.builds());
     let tool = format!("{} {route}", parts.method);
     let client = crate::stats::client_of(None, parts.headers.get(header::USER_AGENT).and_then(|agent| agent.to_str().ok()));
     let ask = crate::limits::Ask {

@@ -1298,7 +1298,7 @@ export async function signInToAccount(ask?: string) {
   S.setStatus("opening the sign-in", "busy");
   try {
     if (!door.signedIn && S.isDirty.peek()) await saveOpenPart();
-    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart(), ask });
+    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart(), ask, copy: copyPending ? backend.copyWanted : undefined });
   } catch (e) {
     showError(e);
     S.setStatus("could not sign in", "failed");
@@ -1316,6 +1316,9 @@ export async function signOutOfAccount() {
   }
   await door.signOut();
 }
+
+/** The copy this page came for is still to be made: a sign-in had ended, or its first try did not open. The next one takes it along. */
+let copyPending = backend.copyWanted !== undefined;
 
 /** Whether the page left for the sign-in that a copy of a shared part needs. */
 async function leftForACopy(): Promise<boolean> {
@@ -1382,6 +1385,8 @@ export async function start() {
   // After the build, which would otherwise clear it: the window works, and one part did not arrive.
   S.cameAlong.value = brought?.count ?? 0;
   S.copyArrived.value = brought?.copied === true;
+  // Made or refused, it is answered; what a sign-in that ended left unasked is not.
+  if (brought) copyPending = false;
   const short = notBrought ?? (brought?.left && new Error(brought.left));
   if (short) showError(short);
 }

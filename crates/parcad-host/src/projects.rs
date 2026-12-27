@@ -50,6 +50,7 @@
 //! The folder is plain files on purpose. Nothing here owns a database, a lock,
 //! or a binary format — `ls`, `grep`, an editor and git all work.
 
+use crate::shared::Went;
 use crate::tenant::{self, Mode};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1070,10 +1071,10 @@ pub fn create_folder(path: &str) -> Result<String, String> {
 /// One operation for both because on disk it is one operation, and because a
 /// picker that can rename but not drag into a folder is half a picker.
 pub fn rename(from: &str, to: &str) -> Result<String, String> {
-    let source = match locate(from) {
+    let (source, went) = match locate(from) {
         Ok(located) => {
             own(from, &located)?;
-            located.root().to_path_buf()
+            (located.root().to_path_buf(), Went::Part(from))
         }
         // Not a part — a folder, then. `safe` has already refused anything that
         // is not a name, so this cannot reach outside the project directory.
@@ -1082,7 +1083,7 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
             if !folder.is_dir() {
                 return Err(format!("nothing at {from:?} to rename."));
             }
-            folder
+            (folder, Went::Folder(from))
         }
     };
     if taken(to)? {
@@ -1106,7 +1107,7 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
             tenant::shown(&target)
         )
     })?;
-    crate::shared::moved(from, to);
+    crate::shared::moved(went, to);
     Ok(tenant::shown(&target))
 }
 
@@ -1116,17 +1117,17 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
 /// between one and a mis-click is a confirmation dialog they have already
 /// learned to dismiss.
 pub fn remove(path: &str) -> Result<String, String> {
-    let source = match locate(path) {
+    let (source, went) = match locate(path) {
         Ok(located) => {
             own(path, &located)?;
-            located.root().to_path_buf()
+            (located.root().to_path_buf(), Went::Part(path))
         }
         Err(_) => {
             let folder = safe(path)?;
             if !folder.is_dir() {
                 return Err(format!("nothing at {path:?} to remove."));
             }
-            folder
+            (folder, Went::Folder(path))
         }
     };
 
@@ -1155,7 +1156,7 @@ pub fn remove(path: &str) -> Result<String, String> {
     // A hosted trash entry expires counting from now, not from the part's last use.
     crate::storage::touch(&target);
     crate::versions::to_trash(path, &target);
-    crate::shared::removed(path);
+    crate::shared::removed(went);
     Ok(tenant::shown(&target))
 }
 

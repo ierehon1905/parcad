@@ -57,7 +57,9 @@ Birman's reference (https://ilyabirman.ru/reference/).
   part renamed later keeps its links.
 - It does not expire, and neither does a part that is shared. Deleting the part
   closes the link for good, and a new part of the same name gets a new one.
-- 30 shared parts per account.
+- 30 shared parts per account. Closing a link or hiding its page builds nothing, so
+  an account that has used up its builds can still do both.
+- A part that stops being shared has its 30 days of being unused start again.
 - A part that imports another saved part, or lays text out in a font file of its
   owner's, is shown and downloaded but not copied: those were not shared. The
   owner is told which file it is, and the visitor is told nothing.
@@ -84,9 +86,10 @@ leads to ParCAD in Claude and in ChatGPT, where a change is asked for in words.
 ## In a chat
 
 `share_part` makes, updates and stops a link, and acts when the user asks to
-share. Its reply says what anyone with the link can do, for the assistant to pass
-on, and lists what the part's own checks and the print check find wrong. A part
-that fails them is shared all the same: people also share what is half done.
+share. Its reply says what anyone with the link can do, for the assistant to
+pass on. Asked about search alone it leaves the version on the page as it was.
+It lists what the part's own checks and the print check find wrong. A part that
+fails them is shared all the same: people also share what is half done.
 
 ## Reports
 

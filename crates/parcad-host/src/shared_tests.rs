@@ -309,6 +309,61 @@ fn the_sweep_keeps_a_shared_part_and_closes_the_link_of_one_that_is_gone() {
 }
 
 #[test]
+fn a_part_no_longer_shared_has_all_its_days_again() {
+    let stand = Stand::new("shared-days");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+    let part = stand.shares.tenants.join("acme/clip.parcad");
+    as_build(stand.account("acme"), || {
+        projects::write("clip", PLATE).unwrap();
+        share_unbuilt("clip").unwrap();
+        crate::storage::set_modified(&part, long_ago).unwrap();
+        link("clip").unwrap();
+        assert_eq!(std::fs::metadata(&part).unwrap().modified().unwrap(), long_ago, "looking at a link is not using the part");
+        stop("clip").unwrap();
+    });
+    let used = std::fs::metadata(&part).unwrap().modified().unwrap();
+    assert!(used.elapsed().unwrap().as_secs() < 60, "the next sweep would take the part with its link");
+}
+
+#[test]
+fn a_part_and_a_folder_of_one_name_go_each_without_the_other() {
+    let stand = Stand::new("shared-one-name");
+    as_build(stand.account("acme"), || {
+        projects::write("clip", PLATE).unwrap();
+        projects::write("clip/wide", PLATE).unwrap();
+        let wide = share_unbuilt("clip/wide").unwrap();
+        projects::rename("clip", "hook").unwrap();
+        assert_eq!(link("clip/wide").unwrap().unwrap().url, wide.url);
+        projects::write("clip", PLATE).unwrap();
+        projects::remove("clip").unwrap();
+        assert!(link("clip/wide").unwrap().unwrap().open, "only the part called clip was deleted");
+        projects::rename("clip", "Desk").unwrap();
+        assert_eq!(link("Desk/wide").unwrap().unwrap().url, wide.url);
+    });
+}
+
+#[test]
+fn what_happened_while_a_page_was_being_made_stands() {
+    let stand = Stand::new("shared-meanwhile");
+    as_build(stand.account("acme"), || {
+        let (tenant, shares) = here().unwrap();
+        projects::write("gone", PLATE).unwrap();
+        let made = unbuilt("gone");
+        projects::remove("gone").unwrap();
+        let refused = post(&tenant, &shares, "gone", made, None).unwrap_err();
+        assert!(refused.contains("moved or deleted"), "{refused}");
+        assert!(records(&tenant.root).is_empty(), "a page of a part that is not there is one nobody could close");
+
+        projects::write("clip", PLATE).unwrap();
+        let link = share_unbuilt("clip").unwrap();
+        let before = of_part(&tenant.root, "clip").unwrap();
+        take_down(&stand.shares.tenants, &link.url, Some("It copies a protected design.")).unwrap();
+        keep(&tenant.root, &before).unwrap();
+        assert!(matches!(stand.shares.find(slug_of(&link)), Found::TakenDown), "an owner's change in flight does not open it again");
+    });
+}
+
+#[test]
 fn an_example_and_a_machine_of_ones_own_share_nothing() {
     let root = fresh_root("shared-nowhere");
     as_build(hosted_with("acme", &root, Limits::hosted(), None), || {
@@ -418,4 +473,29 @@ fn the_pages_open_to_anyone_and_stop_with_the_link() {
     assert_eq!(closed.status, 410);
     assert!(closed.body.contains("no longer shared"), "{}", closed.body);
     assert_eq!(exchange(port, "GET", &format!("{here}/part.stl"), &[("If-None-Match", &tag)], "").status, 410, "nor from what a browser kept");
+}
+
+#[test]
+fn an_account_out_of_builds_can_still_close_its_link() {
+    use crate::http::tests::{bearer, exchange, serving};
+    let stand = Stand::new("shared-out-of-builds");
+    let link = as_build(stand.account("acme"), || {
+        projects::write("clip", PLATE).unwrap();
+        let link = share_unbuilt("clip").unwrap();
+        assert!(!crate::mcp::sharing_builds(br#"{"project":"clip","stop":true}"#));
+        assert!(!crate::mcp::sharing_builds(br#"{"project":"clip","in_search":false}"#), "the page keeps its version");
+        assert!(crate::mcp::sharing_builds(br#"{"project":"clip"}"#));
+        link
+    });
+    let tokens = stand.root.join("tokens");
+    let acme = tenant::issue(TenantId::new("acme").unwrap(), &tokens).unwrap();
+    let spent = tenant::Policy { limits: Limits { build_seconds_per_day: Some(0), ..Limits::hosted() }, ..tenant::Policy::hosted() };
+    let accounts = tenant::Accounts::read(&tokens, &stand.shares.tenants, tenant::tests::links()).unwrap().sharing("https://parts.example.test/p").governed(spent);
+    let port = serving(Arc::new(Built), Some(accounts));
+    let owner = [("Content-Type", "application/json"), ("Authorization", &bearer(&acme))];
+    let asked = |what: &str| exchange(port, "POST", "/api/shared/clip", &owner, what);
+    assert_eq!(asked("{\"do\":\"share\"}").status, 429, "sharing builds the part");
+    assert_eq!(asked("{\"do\":\"in_search\",\"on\":true}").status, 200);
+    assert_eq!(asked("{\"do\":\"stop\"}").status, 200);
+    assert!(matches!(stand.shares.find(slug_of(&link)), Found::NoLongerShared));
 }

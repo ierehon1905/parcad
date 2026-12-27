@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import type { Account, Carried } from "./account";
+import { SignInEnded, type Account, type Carried } from "./account";
 import { broughtInto, type Hosts } from "./brought";
 
 const LINK = "twisted-vase-7hq2mk9xw4dn";
@@ -49,4 +49,14 @@ test("a part that is no longer shared says so, and the rest still came", async (
   const { did, bring } = stand({ as: "copy", copy: LINK, open: { name: "clip", script: "return box(1, 1, 1);" } }, stopped);
   expect(await bring(LINK)).toEqual({ count: 0, path: "clip", left: "the shared part was not copied: this part is no longer shared" });
   expect(did).toEqual(["created clip", `copied ${LINK}`, "settled"]);
+});
+
+test("a sign-in that had ended takes the copy through the next one", async () => {
+  const ended = async () => {
+    throw new SignInEnded("sign in again");
+  };
+  await expect(stand(null, ended).bring(LINK)).rejects.toBeInstanceOf(SignInEnded);
+  const { did, bring } = stand({ as: "edits", copy: LINK });
+  expect((await bring(LINK))?.path).toBe("Twisted vase");
+  expect(did).toEqual([`copied ${LINK}`, "settled"]);
 });

@@ -121,6 +121,8 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
 }
 
 mod share;
+#[cfg(test)]
+pub(crate) use share::builds as sharing_builds;
 
 use crate::chat_viewer::{VIEWER_MIME, VIEWER_URI, VIEWER_URI_BEFORE};
 use crate::viewer_pack::*;
@@ -2433,6 +2435,8 @@ impl ServerHandler for Parcad {
                 limits::Kind::Light
             } else if draws && request.name == "open_project" {
                 limits::Kind::Build
+            } else if request.name == share::NAME && !tenant::scope(tenant.clone(), || share::builds(&arguments)) {
+                limits::Kind::Light
             } else {
                 limits::kind(&request.name)
             },

@@ -71,6 +71,13 @@ pub enum ShareRequest {
     InSearch { on: bool },
 }
 
+impl ShareRequest {
+    /// Closing a link and hiding its page build nothing, and an account out of builds can still do both.
+    pub fn builds(&self) -> bool {
+        matches!(self, ShareRequest::Share)
+    }
+}
+
 pub fn share(name: &str, request: &ShareRequest) -> Result<crate::shared::Link, String> {
     match request {
         ShareRequest::Share => crate::shared::share(name, None),
