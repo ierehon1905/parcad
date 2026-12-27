@@ -781,6 +781,8 @@ everything built.
 - **How many threads.** At most twice the cores at every level together, each
   with an 8 MB stack a hosted worker's cap counts whole. Where the system
   refuses one, the threads that did start do its work, or the one that asked does.
+- **The body pairs** are measured on the same threads once every body is built
+  (`serve/pairs.rs`), and a breadcrumb names the pair it is about.
 - **A refusal** is the one the script meets first, whichever thread met its own
   first, in the same words. A piece after a refused one is given up.
 - **A crash** names the operation it was in. Each thread writes its own
@@ -885,13 +887,13 @@ sweep, of an integral, of a face description, the runs of a point
 classification (kept only when the classifier says no run's answer rested on
 the points before it, occt-sys patch 0010). docs/DEV_GOTCHAS.md, "A sweep reads one
 shape from every core", has each and what it bought; "Body pairs are measured
-one after another" has the one that was not taken.
+side by side, each on copies of its own" has what the pairs rest on.
 
 What this buys is measured on the part that asked for it, a car-shaped keycap
 of two 55-section lofts and 26 recesses: 7.4 s of build to 4.8 s, and a
 reply of 2.3 MB that is byte for byte the old one, timings apart. What it does not buy
 is the rest: pairs that do meet, and the point-in-solid rays of
-`require_inputs_kept`, cost what they did.
+`require_inputs_kept`, cost what they did then.
 
 ## A walled loft, and lofts through fitted sections
 

@@ -13,7 +13,7 @@ use crate::motion;
 use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
-    breadcrumb, deflection_refused, note, AnchorMeasured, BodyFit, BodyKind, BodySpan, EdgeCurve, ExactMass, Exactly,
+    breadcrumb, deflection_refused, note, AnchorMeasured, BodyKind, BodySpan, EdgeCurve, ExactMass,
     FaceRun, FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request,
     Response, Success, SurfaceMeasure, TargetPreview, Timings, Topology, WallRange,
 };
@@ -24,7 +24,9 @@ use std::time::{Duration, Instant};
 
 mod ahead;
 mod edges;
+mod pairs;
 use edges::{edge_curves, EdgeKey, KeyedEdge};
+use pairs::{body_pairs, Reach};
 
 /// Read a foreign STEP export and reply with its measured geometry.
 ///
@@ -225,7 +227,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
             }
         }
         let reach = ask.within_ms.map_or(Reach::All, |ms| Reach::Until(arrived + Duration::from_millis(ms)));
-        return match body_pairs(&part, &doc, &mut cache.measures, reach, &ask.known, ask.exactly.as_ref()) {
+        return match body_pairs(&part, &doc, &mut cache.measures, reach, &ask.known, ask.exactly.as_ref(), request.one_at_a_time) {
             Ok((between, left)) => Response::Pairs(Box::new(PairsFitted { between, left })),
             Err(refusal) => refusal,
         };
@@ -404,7 +406,7 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     };
     // A drawing is wanted at once, and bounds are for a reply that measures.
     let exactly = if request.drawing { None } else { request.exactly.as_ref() };
-    let (between, pairs_left) = match body_pairs(&part, &doc, &mut cache.measures, reach, &[], exactly) {
+    let (between, pairs_left) = match body_pairs(&part, &doc, &mut cache.measures, reach, &[], exactly, request.one_at_a_time) {
         Ok(pairs) => pairs,
         Err(refusal) => return refusal,
     };
@@ -522,119 +524,6 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         step_path,
         stl_path,
     }))
-}
-
-/// How far into the body pairs the measure cache does not hold a reply goes.
-#[derive(Clone, Copy)]
-enum Reach {
-    All,
-    Held,
-    /// Starts no pair after this instant.
-    Before(Instant),
-    /// Starts no pair after this instant but the first.
-    Until(Instant),
-}
-
-impl Reach {
-    /// Whether another pair is started, `fitted` having been already.
-    fn starts(self, fitted: usize) -> bool {
-        match self {
-            Reach::All => true,
-            Reach::Held => false,
-            Reach::Before(deadline) => Instant::now() < deadline,
-            // At least one, so a slice shorter than any pair still gets through them.
-            Reach::Until(deadline) => fitted == 0 || Instant::now() < deadline,
-        }
-    }
-}
-
-/// The part's settled body pairs in the order a reply lists them, and how
-/// many are not settled yet. A pair is settled once measured, or bounded
-/// where `exactly` wants no figure for it; absent, every pair is measured.
-/// `reach` says how far into the rest this request measures, nearest bound
-/// first. The `known` pairs are none of these, unless `exactly` wants one
-/// of their bounds measured.
-fn body_pairs(
-    part: &backend::BuiltPart,
-    doc: &parcad_core::graph::Doc,
-    measures: &mut MeasureCache,
-    reach: Reach,
-    known: &[BodyFit],
-    exactly: Option<&Exactly>,
-) -> Result<(Vec<BodyFit>, usize), Response> {
-    let bodies: Vec<_> = part.bodies.iter().zip(&part.keys).collect();
-    let mut outlines = Vec::new();
-    if exactly.is_some() {
-        for (body, key) in &bodies {
-            breadcrumb(&format!("bounding body {}", body.name));
-            let outline = measures.outline(&body.name, &body.shape, key).map_err(|e| Response::Error {
-                stage: format!("bounding body {}", body.name),
-                message: format!("{e:#}"),
-            })?;
-            outlines.push(outline);
-        }
-    }
-    let pairs: Vec<(usize, usize)> = (0..bodies.len()).flat_map(|i| (i + 1..bodies.len()).map(move |j| (i, j))).collect();
-    let shapes = |i: usize| (&bodies[i].0.shape, bodies[i].1);
-    let measured = |a: &str, b: &str, (fit, seat): Fitted| BodyFit {
-        press_fit: seat.map(|seat| seat.named(a, b)),
-        ..BodyFit::measured(a, b, fit)
-    };
-    let mut fits = Vec::with_capacity(pairs.len());
-    let mut held = Vec::with_capacity(pairs.len());
-    for &(i, j) in &pairs {
-        let (a, b) = (&bodies[i].0.name, &bodies[j].0.name);
-        let host_holds = known.iter().find(|fit| fit.a == *a && fit.b == *b);
-        held.push(host_holds.is_some());
-        fits.push(match host_holds {
-            Some(fit) => fit.clone(),
-            None => match measures.held(shapes(i), shapes(j)) {
-                Some(fit) => measured(a, b, fit),
-                None if outlines.is_empty() => BodyFit::bounded(a, b, 0.0),
-                None => BodyFit::bounded(a, b, measures.bound(shapes(i), shapes(j), (&outlines[i], &outlines[j]))),
-            },
-        });
-    }
-
-    let every = Exactly::every();
-    let exactly = exactly.unwrap_or(&every);
-    let reference = |name: &str| part.bodies.iter().any(|body| body.reference && body.name == name);
-    let mut fresh = vec![false; fits.len()];
-    let mut fitted = 0;
-    while let Some(k) = exactly.next(&fits, &reference) {
-        if !reach.starts(fitted) {
-            break;
-        }
-        fitted += 1;
-        let (i, j) = pairs[k];
-        let (a, b) = (&bodies[i].0.name, &bodies[j].0.name);
-        breadcrumb(&format!("measuring body {a} against body {b}"));
-        let apart = fits[k].clearance_at_least_mm.is_some_and(|bound| bound > 0.0);
-        let fit = measures.fit(shapes(i), shapes(j), apart).map_err(|e| Response::Error {
-            stage: format!("measuring body {a} against body {b}"),
-            message: format!("{e:#}"),
-        })?;
-        fits[k] = measured(a, b, fit);
-        fresh[k] = true;
-    }
-    // Read from this document each time: a pair the caller holds was measured under another's.
-    for seat in fits.iter_mut().filter_map(|fit| fit.press_fit.as_mut()) {
-        let prints = doc.bodies().and_then(|named| named.iter().find(|n| n.name == seat.hole)).filter(|n| n.printed());
-        seat.axis_along_print = prints.map(|n| {
-            let up = n.up();
-            seat.runs_along([up.x, up.y, up.z])
-        });
-    }
-
-    let wanted = exactly.wanted(&fits, &reference);
-    let left = wanted.iter().filter(|wanted| **wanted).count();
-    let between = fits
-        .into_iter()
-        .enumerate()
-        .filter(|&(k, _)| !wanted[k] && (!held[k] || fresh[k]))
-        .map(|(_, fit)| fit)
-        .collect();
-    Ok((between, left))
 }
 
 /// One shape meshed, checked and described: a one-solid part, or one named
@@ -1136,12 +1025,7 @@ impl MeasureCache {
         self.kept_pair(first, second)?.fit.clone()
     }
 
-    /// The pair measured, `apart` when its bound has put the two apart.
-    fn fit(&mut self, first: (&Shape, &Option<String>), second: (&Shape, &Option<String>), apart: bool) -> anyhow::Result<Fitted> {
-        if let Some(fit) = self.held(first, second) {
-            return Ok(fit);
-        }
-        let fit = if apart { (backend::fit_apart(first.0, second.0)?, None) } else { backend::fit_seated(first.0, second.0)? };
+    fn keep_fit(&mut self, first: (&Shape, &Option<String>), second: (&Shape, &Option<String>), fit: &Fitted) {
         #[cfg(test)]
         {
             self.fitted += 1;
@@ -1149,7 +1033,6 @@ impl MeasureCache {
         if let Some(kept) = self.keep_pair(first, second) {
             kept.fit = Some(fit.clone());
         }
-        Ok(fit)
     }
 
     /// The least the pair can be apart, from the two outlines: see
@@ -1383,6 +1266,7 @@ impl Assembled {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::BodyFit;
     use parcad_core::graph::Doc;
 
     /// A body drawn and finished, as an evaluate that is not only drawing has it.
@@ -1951,6 +1835,21 @@ mod tests {
         assert!(reply["status"] == "ok" || reply.get("left").is_some(), "{reply}");
         reply.as_object_mut().unwrap().remove("timings");
         reply
+    }
+
+    /// Whichever pairs are measured beside which, and with however many of
+    /// them ranked, the reply is the one they give one at a time.
+    #[test]
+    fn pairs_measured_side_by_side_are_those_measured_one_at_a_time() {
+        let doc = three_bodies(2.0, 0);
+        for exactly in [serde_json::Value::Null, serde_json::json!({ "nearest": 0 }), serde_json::json!({ "nearest": 1 }), serde_json::json!({ "nearest": 17 })] {
+            let reply = |one_at_a_time: bool| {
+                let mut cache = BuildCache::default();
+                let reply = asked(&doc, &mut cache, serde_json::json!({ "exactly": exactly, "one_at_a_time": one_at_a_time }));
+                (reply, cache.measures.fitted)
+            };
+            assert_eq!(reply(false), reply(true), "{exactly}");
+        }
     }
 
     /// Bounded, the far pair is settled on a figure its measure never

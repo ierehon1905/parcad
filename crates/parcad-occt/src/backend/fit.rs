@@ -85,6 +85,13 @@ impl Outline {
         };
         Ok(Self { whole: shape.bounds_enclosing(), faces: faces.unwrap_or_default(), holds })
     }
+
+    /// How many pairs of their faces have boxes that meet: about how much work
+    /// fitting the two is, since a boolean intersects those.
+    pub fn faces_meeting(&self, other: &Self) -> usize {
+        let meeting = |face: &(DVec3, DVec3)| other.faces.iter().filter(|other| box_gap(*face, **other) <= 0.0).count();
+        self.faces.iter().map(meeting).sum()
+    }
 }
 
 /// The least the two can be apart, mm, from their outlines: the gap between

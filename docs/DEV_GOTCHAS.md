@@ -2210,10 +2210,52 @@ after, timings apart, and the corpus passes unchanged. Of the edited keycap's
 3.3 s, 2.1 s is its build and mesh, nearly all of it booleans, 0.45 s volume,
 area and overhang, and 0.9 s the wall check's sweep and the print check's.
 
-### Body pairs are measured one after another, and the two ways round that were dropped
+### Body pairs are measured side by side, each on copies of its own
 
-The 25-body assembly above did not get faster: 4.5 s of its 7.25 s is its 300
-body pairs, and they stay as they were. Tried on 2026-11-16:
+Since 2026-12-27 (`serve/pairs.rs`). Three things it rests on:
+
+- **A copy a pair.** A boolean widens tolerances on its operands in place, so
+  pairs of one body could not run at once and each pair read what the ones
+  before it had left. Every pair is now fitted on `Shape::private_copy` of both
+  bodies, taken when it starts, and the bodies stay as they were built: a fit
+  no longer depends on which others came first. Where two bodies are nearest at
+  many points alike, the one named (`closest_mm`) may be another of them than
+  before; the clearance is not.
+- **Which pairs may start.** `Exactly::sure` lists the pairs that will be
+  measured whatever the others come to, so none is measured that one at a time
+  would have left out. It is asked again until it lists none.
+- **The heaviest go first and alone.** OCCT splits one boolean over a pool of
+  threads the process shares, and a loop that starts while others hold them
+  runs on one thread to its end. Of the rocket engine's 96 pairs the nozzle
+  against its bolts takes 2.1 s with the pool and 8.6 s beside others, longer
+  than all the rest. A pair with more than a core's share of the faces whose
+  boxes meet (`Outline::faces_meeting`) therefore has the machine to itself, and
+  so has each of fewer pairs than there are cores: the six of three threaded
+  rods and a nut took 0.35 s longer side by side. A pair that is heavy for its
+  distance and not its boolean still loses: the lighthouse lens's 21 pairs take
+  3.3 s side by side and 2.8 s one at a time, which the allocator's gain on the
+  rest of its build covers (occt-sys patch 0025). The cure would be a pool that
+  lends a running loop the threads that come free.
+
+Kernel time of a cold build that measures the 17 nearest pairs exactly, `iterate`
+worker on 14 cores, that patch included. Each reply is the same bytes.
+
+| part | pairs measured | before | after | peak memory |
+|---|---|---|---|---|
+| rocket engine | 96 | 27.1 s | 17.3 s | 565 to 576 MB |
+| radial aircraft engine | 566 | 48.2 s | 33.9 s | 598 to 537 MB |
+| 60 strips in 8 bodies | 28 | 8.0 s | 5.3 s | 247 to 228 MB |
+| folding fan | 72 | 4.5 s | 2.8 s | 92 to 90 MB |
+| camera iris | 40 | 2.8 s | 1.9 s | 114 to 117 MB |
+| lighthouse lens | 21 | 6.7 s | 6.7 s | 171 to 175 MB |
+
+Of 81 more parts of several bodies, the corpus's and the examples', none became
+measurably slower.
+
+What was dropped before that, and why:
+
+The 25-body assembly above did not get faster on 2026-11-16: 4.5 s of its
+7.25 s was its 300 body pairs. Tried then:
 
 - **Measuring the clearances ahead of the booleans.** A pair's fit intersects
   the two bodies and then measures their distance, and a boolean widens

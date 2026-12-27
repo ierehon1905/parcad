@@ -170,3 +170,8 @@ dropping it.
   that contribute, or leaves it out. Its integral is rounding noise, and met first
   it was refined to a share of itself: one wall of a letter took 5 s. Header inside
   the patch, with the measurements; not yet offered upstream.
+- `0025-count-the-default-allocator-per-thread.patch` —
+  `NCollection_BaseAllocator::CommonBaseAllocator` gives each thread an
+  allocator of its own. Every collection counts a reference on it, and the
+  threads of one boolean waited for each other at that count. Header inside the
+  patch, with the measurements; not yet offered upstream.

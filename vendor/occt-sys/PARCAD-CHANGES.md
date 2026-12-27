@@ -389,6 +389,16 @@ computes what it did. Held by `serve::ahead`'s tests and by
 `crates/parcad-occt/examples/side_by_side.rs`; docs/ARCHITECTURE.md, "Built side
 by side". Not yet offered upstream.
 
+`patches/0025-count-the-default-allocator-per-thread.patch`: every list, map and
+sequence made without an allocator of its own holds a handle to the one
+`NCollection_BaseAllocator::CommonBaseAllocator` returns, and that was one object
+for the process: threads that make collections waited in turn to count on it. It
+is each thread's own now, freed with the thread and the last collection made
+there; it holds no state, so any of them frees what another allocated. A part cut
+by many booleans took a quarter less wall time and half the CPU, one of a single
+body the same. Measured values are unchanged. Header inside the patch, with the
+figures; not yet offered upstream.
+
 `patches/0021-let-two-plate-boundaries-meet-at-their-ends.patch` and
 `patches/0022-carry-a-crease-round-a-corner-patch.patch`: a post's rounded corner
 under a wider cap, or over a wider foot, where the ledge between them stays sharp.

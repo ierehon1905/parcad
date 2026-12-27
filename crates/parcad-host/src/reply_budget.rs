@@ -1088,8 +1088,12 @@ pub(super) mod tests {
             for bodies in [vec![], vec![one.clone()], vec![one.clone(), two.clone()]] {
                 let exactly = Exactly { nearest: parcad_evaluation::NEAREST_PAIRS, bodies: bodies.clone(), pairs: vec![] };
                 let mut fits: Vec<BodyFit> = exact.iter().zip(&bounds).map(|(fit, at)| BodyFit::bounded(&fit.a, &fit.b, *at)).collect();
-                while let Some(k) = exactly.next(&fits, &reference) {
-                    fits[k] = exact[k].clone();
+                loop {
+                    let sure = exactly.sure(&fits, &reference);
+                    if sure.is_empty() {
+                        break;
+                    }
+                    sure.into_iter().for_each(|k| fits[k] = exact[k].clone());
                 }
                 let focus = Focus::new(Some(bodies.clone()), None);
                 assert_eq!(held(&fits, &focus), held(&exact, &focus), "{n} bodies, {references} references, naming {bodies:?}");
