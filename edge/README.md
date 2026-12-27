@@ -157,6 +157,15 @@ Each of these steps belongs to the operator:
    `--edge-key FILE --edge-origin https://origin.parcad.dev`.
 6. **Deploy.** `bun x wrangler deploy --env production`.
 
+## Parts shared by link
+
+`parcad.dev/p/*` comes to this Worker too (`src/reports.ts`). It passes a page and
+its files on from the host as they are, with no sign-in, and answers one thing
+itself: a report, which goes to the developer's Telegram chat with the command that
+takes the part down. A host started without `--shared-at` has no such pages, and
+the route answers what it answers: 404. `docs/HOSTING.md`, "Shared parts" is the
+host's half.
+
 ## What the pages count
 
 The landing page and ParCAD web post what is done on them to

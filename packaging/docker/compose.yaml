@@ -29,6 +29,8 @@ services:
       PARCAD_LIST_WITHOUT_SIGN_IN: ${PARCAD_LIST_WITHOUT_SIGN_IN:-}
       # The page where a user opens their account's parts, e.g. https://parcad.dev/app.
       PARCAD_WINDOW: ${PARCAD_WINDOW:-}
+      # Where pages of parts shared by link are reached, e.g. https://parcad.dev/p; unset, there are none.
+      PARCAD_SHARED_AT: ${PARCAD_SHARED_AT:-}
       # Counts, no account id: /data/stats unless set; off keeps none.
       PARCAD_STATS_DIR: ${PARCAD_STATS_DIR:-}
     ports:

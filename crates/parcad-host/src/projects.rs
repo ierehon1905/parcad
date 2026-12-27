@@ -50,6 +50,7 @@
 //! The folder is plain files on purpose. Nothing here owns a database, a lock,
 //! or a binary format — `ls`, `grep`, an editor and git all work.
 
+use crate::shared::Went;
 use crate::tenant::{self, Mode};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -135,6 +136,9 @@ pub struct Part {
     /// reads, builds or saves it first (`storage.rs`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires: Option<String>,
+    /// The public link the part is shared by, while it is (`shared.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
 }
 
 /// What a thumbnail says it was drawn from. Both are `None` for a picture from
@@ -177,6 +181,10 @@ pub struct Manifest {
 /// name for.
 pub fn tree() -> Result<Vec<Entry>, String> {
     let mut entries = walk(&dir(), "", 0)?;
+    let links = crate::shared::open_links();
+    if !links.is_empty() {
+        mark_shared(&mut entries, &links);
+    }
     if let Some(shipped) = shipped() {
         let mut own = Vec::new();
         flatten(&entries, &mut own);
@@ -189,6 +197,21 @@ pub fn tree() -> Result<Vec<Entry>, String> {
         }
     }
     Ok(entries)
+}
+
+/// Give each shared part its link. It is kept for as long as it is shared, so nothing expires it.
+fn mark_shared(entries: &mut [Entry], links: &std::collections::HashMap<String, String>) {
+    for entry in entries {
+        match entry {
+            Entry::Folder { children, .. } => mark_shared(children, links),
+            Entry::Part(part) => {
+                if let Some(link) = links.get(&part.path) {
+                    part.shared = Some(link.clone());
+                    part.expires = None;
+                }
+            }
+        }
+    }
 }
 
 /// Put `part` at `path` in the tree, making the folders on the way, in the
@@ -313,7 +336,24 @@ fn describe(stem: &str, path: &str) -> Result<Part, String> {
         modified,
         shipped: located.shipped,
         expires: (!located.shipped).then(|| crate::storage::expires_on(located.root())).flatten(),
+        shared: None,
     })
+}
+
+/// One part of the listing, by its path.
+pub(crate) fn part(path: &str) -> Result<Part, String> {
+    describe(path.rsplit('/').next().unwrap_or(path), path)
+}
+
+/// `stem`, or with the first number after it that nothing is named by yet.
+pub(crate) fn free_name(stem: &str) -> Result<String, String> {
+    let mut name = stem.to_string();
+    let mut nth = 2;
+    while taken(&name)? {
+        name = format!("{stem}-{nth}");
+        nth += 1;
+    }
+    Ok(name)
 }
 
 /// A file stem as a person would write it. `pipe-tee` is a filename; "pipe tee"
@@ -1031,10 +1071,10 @@ pub fn create_folder(path: &str) -> Result<String, String> {
 /// One operation for both because on disk it is one operation, and because a
 /// picker that can rename but not drag into a folder is half a picker.
 pub fn rename(from: &str, to: &str) -> Result<String, String> {
-    let source = match locate(from) {
+    let (source, went) = match locate(from) {
         Ok(located) => {
             own(from, &located)?;
-            located.root().to_path_buf()
+            (located.root().to_path_buf(), Went::Part(from))
         }
         // Not a part — a folder, then. `safe` has already refused anything that
         // is not a name, so this cannot reach outside the project directory.
@@ -1043,7 +1083,7 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
             if !folder.is_dir() {
                 return Err(format!("nothing at {from:?} to rename."));
             }
-            folder
+            (folder, Went::Folder(from))
         }
     };
     if taken(to)? {
@@ -1067,6 +1107,7 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
             tenant::shown(&target)
         )
     })?;
+    crate::shared::moved(went, to);
     Ok(tenant::shown(&target))
 }
 
@@ -1076,17 +1117,17 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
 /// between one and a mis-click is a confirmation dialog they have already
 /// learned to dismiss.
 pub fn remove(path: &str) -> Result<String, String> {
-    let source = match locate(path) {
+    let (source, went) = match locate(path) {
         Ok(located) => {
             own(path, &located)?;
-            located.root().to_path_buf()
+            (located.root().to_path_buf(), Went::Part(path))
         }
         Err(_) => {
             let folder = safe(path)?;
             if !folder.is_dir() {
                 return Err(format!("nothing at {path:?} to remove."));
             }
-            folder
+            (folder, Went::Folder(path))
         }
     };
 
@@ -1115,6 +1156,7 @@ pub fn remove(path: &str) -> Result<String, String> {
     // A hosted trash entry expires counting from now, not from the part's last use.
     crate::storage::touch(&target);
     crate::versions::to_trash(path, &target);
+    crate::shared::removed(went);
     Ok(tenant::shown(&target))
 }
 

@@ -12,13 +12,11 @@
 
 import { App, type McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
 import { effect, signal } from "@preact/signals";
-import { decompress } from "fzstd";
 import { h, render } from "preact";
 
 import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
-import type { EvaluationSnapshot, FaceSummary, MotionReport, Pending } from "../state";
-import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial } from "../viewport";
+import { VIEWS, Viewport } from "../viewport";
 import type { ProjectEntry, ProjectPart } from "../projects";
 import { OutOfFocus } from "../ui/components/OutOfFocus";
 import { EN, measured, said, words as spoken, type Said, type Words } from "../words";
@@ -26,7 +24,7 @@ import { startClock, stopClock } from "./build-clock";
 import type { Drawn } from "./card-drawing";
 import { frameResized, hidePart, mountControls, narrow, setDisplayMode, showPart, wayBack } from "./controls";
 import { heard, markOn, mountMarks } from "./marks";
-import { readLines, readMesh } from "./mesh";
+import { MESH_FORMAT, unpacked } from "./packed";
 import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
 import type { DressOffer } from "../ui/photo-dress";
 import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhoto, type Photographer } from "../photo-tracer";
@@ -34,22 +32,6 @@ import { Refused, whole } from "./pieces";
 import { ofThisPage } from "./sight";
 import { askedFor, wordsOf } from "./speaking";
 import { count, reportWith } from "./tally";
-
-/** The mesh this page reads, by `viewer_pack.rs`'s name for it. */
-const MESH_FORMAT = "parcad-mesh/4";
-
-/** What the server packs beside the mesh: `DrawnHeader` in viewer_pack.rs. */
-interface ViewedHeader {
-  /** Without their points, which are the part's `lines`, one for each. */
-  edges: Omit<EdgeCurve, "points">[];
-  /** By kernel face number; `body` names the face's body in a part of several. */
-  faces?: (FaceSummary & { material?: FaceMaterial })[];
-  snapshot: Pick<EvaluationSnapshot, "bounds_min" | "bounds_max" | "volume_mm3" | "named_bodies" | "mechanism" | "movements" | "checks" | "print_layout">;
-  /** The motions the script's checks declare, where they are not judged yet. */
-  motions?: Pick<MotionReport, "body" | "turn" | "slide">[];
-  /** What the snapshot does not say yet: a part drawn before it was measured has only its mesh's volume. */
-  measuring?: Pending[];
-}
 
 const status = document.getElementById("status")!;
 const loading = document.getElementById("loading")!;
@@ -98,10 +80,6 @@ let requested: string | undefined;
 let apart: string | undefined;
 /** The part this card is for, as the reply or the call named it. */
 let named: string | undefined;
-
-function bytesOf(base64: string): Uint8Array {
-  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-}
 
 /** What the line under the part and the overlay say, kept as what was meant: the chat may name its language after the first of it. */
 const line = signal<Said>("");
@@ -269,29 +247,16 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
     await new Promise((resolve) => requestAnimationFrame(resolve));
     if (key !== shown) return "lost";
   }
-  const header = JSON.parse(new TextDecoder().decode(decompress(bytesOf(reply.header)))) as ViewedHeader;
+  const { header, geometry, bounds } = unpacked({ header: reply.header, mesh: reply.mesh, lines: reply.lines });
   const snapshot = header.snapshot;
   const named = snapshot.named_bodies ?? [];
-  const bodyOfFace = (header.faces ?? []).map((face) => named.findIndex((body) => body.name === face.body));
-  const mesh = readMesh(decompress(bytesOf(reply.mesh)), (face) => bodyOfFace[face] ?? -1);
-  const v = ([x, y, z]: [number, number, number]) => ({ x, y, z });
-  const bounds = { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
-  const lines = readLines(decompress(bytesOf(reply.lines)), mesh.grid);
   const motions = slidersOf(snapshot, header.motions);
   const shownBodies = named.map((body) => ({
     name: body.name,
     reference: body.reference === true,
     group: body.group,
   }));
-  viewport.setGeometry(
-    {
-      ...mesh,
-      edges: header.edges.map((edge, i) => ({ ...edge, points: lines[i]! })),
-      faceMaterials: header.faces?.map((face) => face.material),
-      bodies: bodySpans(mesh.faceRuns, (face) => named[bodyOfFace[face] ?? -1]?.name),
-    },
-    bounds,
-  );
+  viewport.setGeometry(geometry, bounds);
   viewport.setTravel(travelPoses(motions));
   if (!again) viewport.look(VIEWS.threeQuarter, false);
   showPart(openedName(), shownBodies, motions, snapshot.print_layout, bounds, again);

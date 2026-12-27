@@ -40,16 +40,19 @@ export interface Projects {
   directory: string;
   /** Which one to open, or undefined when the folder is empty. */
   initial: string | undefined;
+  /** Whether one of them can be shared by a public link. */
+  shares: boolean;
 }
 
 /** What the picker makes of the host's answer. */
-export function describeProjects({ tree, directory, preferred = PREFERRED }: ProjectList): Projects {
+export function describeProjects({ tree, directory, preferred = PREFERRED, shares = false }: ProjectList): Projects {
   const parts = flatten(tree);
   return {
     tree,
     parts,
     directory,
     initial: parts.find((part) => part.path === preferred)?.path ?? parts[0]?.path,
+    shares,
   };
 }
 
@@ -225,3 +228,13 @@ export const STARTER = [
   "return plate.edges(\"|Z\").expect({ count: 4 }).fillet(3);",
   "",
 ].join("\n");
+
+/**
+ * A project path in a URL.
+ *
+ * `encodeURIComponent` would escape the separators, and the host's route is a
+ * wildcard that expects real ones — a part in a folder would 404. Each segment
+ * is escaped instead. The host re-validates whatever arrives; this is about
+ * addressing, not safety.
+ */
+export const route = (name: string) => name.split("/").map(encodeURIComponent).join("/");

@@ -301,8 +301,8 @@ export function problem(title: string, detail: string): string {
 const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
-const EFFECTIVE = "10 November 2026";
-const PRIVACY_EFFECTIVE = "26 December 2026";
+const EFFECTIVE = "27 December 2026";
+const PRIVACY_EFFECTIVE = "27 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -324,8 +324,9 @@ export function privacy(assistant: AssistantProviders = "none"): string {
 <ul>
 <li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted.</li>
 <li><strong>Sign-in records</strong>: which AI client you connected, where it asked to be sent back to, and hashes of its tokens. A sign-in from ParCAD web also holds your address, encrypted, so that the page can show which account is open. An access token lasts 7 days and a refresh token 30. While you sign in by email, the address you typed is held for up to an hour after the last code, with a hash of the code for 10 minutes.</li>
-<li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night and each backup is kept for 14 days, so a deleted part can outlive its deletion by that long.</li>
-<li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it.</li>
+<li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted, unless you share it by link. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night and each backup is kept for 14 days, so a deleted part can outlive its deletion by that long.</li>
+<li><strong>Parts you share by link</strong>: when you share a part, anyone with its link can see it in 3D with its name, size and picture, download its files and take a copy with its script. The page does not say who made it. Search engines may list it only if you turn that on. A part is not deleted for being unused while you share it. When you stop sharing it or delete it, we delete the files behind the page. What people already downloaded or copied stays with them, and a backup can keep the files for up to 14 days more.</li>
+<li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it. When someone reports a shared part, we receive its link, what they wrote and the contact they chose to give, and deal with it the same way.</li>
 ${
   assistant !== "none"
     ? `<li><strong>What you ask the built-in assistant</strong>: when you type a request into the Assistant tab of ParCAD web, we send your words, and the scripts and measurements of the parts the assistant reads and builds for it, to a model provider named below, which writes the part. The request is held in the server's memory while it is built and for about an hour after, and is never written to disk or to a log. ParCAD web keeps the conversation in your browser, on your own device, until you sign out. We keep how much model use your account has had this week, as a sum of money, and the id Anthropic made for your account, both under your account id. The country your request arrives from decides ${elsewhere ? "which provider receives it" : "whether the assistant is offered"}, and is not kept.</li>\n`
@@ -347,7 +348,7 @@ ${
 <li><strong>A network and edge provider</strong> (USA) runs the sign-in, stores the address table and the sign-in records, and carries all traffic.</li>
 <li><strong>A hosting provider</strong> (Germany) hosts the server.</li>
 <li><strong>An email delivery provider</strong> (USA) delivers sign-in codes, when you sign in by email, and keeps a delivery log.</li>
-<li><strong>A messaging service</strong> (outside the EEA) carries a message you have your AI client send to the developer.</li>${
+<li><strong>A messaging service</strong> (outside the EEA) carries a message you have your AI client send to the developer, or a report about a shared part.</li>${
   assistant !== "none"
     ? `\n<li><strong>A model provider</strong>, for the built-in assistant only: Anthropic (USA) receives what you ask and what the assistant reads and builds for it, with an id it made for your account at our request. The id lets it tell one account's requests from another's, so that misuse by one account is acted on for that account alone, and we tell it nothing else about you. ${
         elsewhere
@@ -387,9 +388,10 @@ export function terms(): string {
 <h2>Check a part before you make it</h2>
 <p>A part from ParCAD is a design, not a certified product. Before you print, machine, sell or use one, check its dimensions, fit, strength, material and safety yourself. Do not rely on ParCAD for a part whose failure could hurt someone or cause serious damage, such as anything load-bearing, under pressure, in a vehicle, medical or for children, without an independent engineering review.</p>
 <h2>Your parts</h2>
-<p>Your parts are yours. You give us only the licence we need to store, build, draw and return them to you. You confirm that you have the rights to what you put in them and that it is lawful.</p>
+<p>Your parts are yours. You give us only the licence we need to store, build, draw and return them to you. You confirm that you have the rights to what you put in them and that it is lawful. If you share a part by link, you also let us show it to anyone with the link, and let them download it, make it, and change a copy of it. You can stop sharing at any time. Copies already taken stay with the people who took them.</p>
 <h2>Acceptable use</h2>
 <p>Do not use the service for anything unlawful or to design weapons or firearm parts. Do not get around its limits, for example with extra accounts, probe or escape its sandbox, overload it, or resell access to it. Report a security problem to ${mail(CONTACT_MAIL)} rather than exploiting it.</p>
+<p>Do not share a part that copies someone's work without the right to, that is dangerous or illegal, or that shows someone's personal details. We take down the page of such a part and tell its owner why. To report one, use "Report this part" on its page or write to ${mail(CONTACT_MAIL)}.</p>
 <h2>Suspension and closing</h2>
 <p>We may limit or close an account that breaks these terms or endangers the service, and we tell you why unless the law or security prevents it. You can stop using the service at any time and ask us to delete your account.</p>
 <h2>Liability</h2>

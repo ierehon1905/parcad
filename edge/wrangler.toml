@@ -51,10 +51,11 @@ kv_namespaces = [
 d1_databases = [{ binding = "COUNTS", database_name = "parcad-counts", database_id = "05147ec9-418e-4c06-b107-a9fd32a00450" }]
 # The tunnel still names mcp.parcad.dev too (parcad-infra), so taking this route
 # away puts clients straight on the host again, with static tokens only.
-# The second is where the site's pages post their counts, ahead of the site's own parcad.dev/* (site/wrangler.toml).
+# The others go ahead of the site's own parcad.dev/* (site/wrangler.toml): where its pages post their counts, and the parts shared by link.
 routes = [
   { pattern = "mcp.parcad.dev/*", zone_name = "parcad.dev" },
   { pattern = "parcad.dev/counted", zone_name = "parcad.dev" },
+  { pattern = "parcad.dev/p/*", zone_name = "parcad.dev" },
 ]
 # Only the routes above reach it: a workers.dev name would be a second issuer.
 workers_dev = false

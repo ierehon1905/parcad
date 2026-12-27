@@ -21,8 +21,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 /// Where the account keeps what storage does not count: its exports, which
-/// expire on their own clock, and its ledger.
-const NOT_COUNTED: &[&str] = &[".exports", crate::limits::LEDGER, crate::people::PROGRESS];
+/// expire on their own clock, the copies its public links show, which have a
+/// limit of their own, and its ledger.
+const NOT_COUNTED: &[&str] = &[".exports", crate::shared::FOLDER, crate::limits::LEDGER, crate::people::PROGRESS];
 
 /// What an account's folder holds, by the measure its quota is in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,6 +152,8 @@ pub struct Swept {
     pub parts: usize,
     pub trash: usize,
     pub histories: usize,
+    /// Public links whose account is gone.
+    pub links: usize,
 }
 
 /// Sweep every account folder under `tenants`, as of `now`: each export and
@@ -170,11 +173,17 @@ pub fn sweep(tenants: &Path, link_lifetime: Duration, limits: &Limits, now: Syst
         }
         swept.exports += sweep_exports(&root.join(".exports"), link_lifetime, now);
         if let Some(lifetime) = limits.part_lifetime {
-            swept.parts += sweep_parts(&root, &root, lifetime, now, 0);
+            let shared = crate::shared::kept_for_links(&root);
+            let parts = sweep_parts(&root, &root, &shared, lifetime, now, 0);
+            if parts > 0 {
+                crate::shared::settle(&root);
+            }
+            swept.parts += parts;
             swept.trash += sweep_entries(&root.join(".trash"), lifetime, now);
             swept.histories += sweep_histories(&root, &root.join(".history"), lifetime, now, 0);
         }
     }
+    swept.links = crate::shared::sweep(tenants);
     swept
 }
 
@@ -213,8 +222,9 @@ fn sweep_exports(exports: &Path, link_lifetime: Duration, now: SystemTime) -> us
 }
 
 /// Every part under `dir` unused for longer than `lifetime`, with its
-/// history. Dotted entries are not parts; plain folders are walked into.
-fn sweep_parts(root: &Path, dir: &Path, lifetime: Duration, now: SystemTime, depth: usize) -> usize {
+/// history, but none that is `shared`: its owner would have no way left to close the link.
+/// Dotted entries are not parts; plain folders are walked into.
+fn sweep_parts(root: &Path, dir: &Path, shared: &[String], lifetime: Duration, now: SystemTime, depth: usize) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -230,14 +240,17 @@ fn sweep_parts(root: &Path, dir: &Path, lifetime: Duration, now: SystemTime, dep
         let part = name.strip_suffix(".parcad").filter(|_| path.is_dir()).or_else(|| name.strip_suffix(".js").filter(|_| path.is_file()));
         match part {
             Some(stem) => {
+                let named = path.with_file_name(stem);
+                let Ok(relative) = named.strip_prefix(root) else { continue };
+                if shared.iter().any(|part| Path::new(part) == relative) {
+                    continue;
+                }
                 if older_than(&path, lifetime, now) && remove(&path) {
                     removed += 1;
-                    if let Ok(relative) = path.with_file_name(stem).strip_prefix(root) {
-                        let _ = std::fs::remove_dir_all(root.join(".history").join(relative));
-                    }
+                    let _ = std::fs::remove_dir_all(root.join(".history").join(relative));
                 }
             }
-            None if path.is_dir() && depth < 8 => removed += sweep_parts(root, &path, lifetime, now, depth + 1),
+            None if path.is_dir() && depth < 8 => removed += sweep_parts(root, &path, shared, lifetime, now, depth + 1),
             None => {}
         }
     }
@@ -303,8 +316,8 @@ pub fn sweep_every_hour(tenants: std::path::PathBuf, link_lifetime: Duration, li
             match swept {
                 Ok(swept) if swept != Swept::default() => eprintln!(
                     "parcad: swept {} exports and renders past their links, {} parts unused for their lifetime, \
-                     {} trash entries, {} histories",
-                    swept.exports, swept.parts, swept.trash, swept.histories
+                     {} trash entries, {} histories, {} links of accounts that are gone",
+                    swept.exports, swept.parts, swept.trash, swept.histories, swept.links
                 ),
                 Ok(_) => {}
                 Err(e) => eprintln!("parcad: the storage sweep did not finish: {e}"),
@@ -405,7 +418,7 @@ mod tests {
         aged(&tenants.join("Not An Account/old.js"), 400);
 
         let swept = sweep(&tenants, Duration::from_secs(86_400), &Limits::hosted(), SystemTime::now());
-        assert_eq!(swept, Swept { exports: 3, parts: 2, trash: 1, histories: 1 });
+        assert_eq!(swept, Swept { exports: 3, parts: 2, trash: 1, histories: 1, links: 0 });
         assert!(!a.join("old.parcad").exists() && !a.join("Mounts/stale.js").exists());
         assert!(!a.join(".history/old").exists(), "an expired part takes its history");
         assert!(!a.join(".history/gone").exists(), "a deleted part's old history goes");

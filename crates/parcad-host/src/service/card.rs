@@ -24,6 +24,26 @@ pub(super) fn colours_of_faces(evaluated: &Evaluated) -> Vec<Option<[u8; 3]>> {
 
 /// The part as a list of parts shows it, a PNG `width` across.
 pub fn card(evaluated: &Evaluated, width: u32) -> Result<Vec<u8>, String> {
+    drawn(evaluated, |surface, bounds, colours| parcad_core::render::card(surface, bounds, colours, width))
+        .and_then(|picture| picture.to_png())
+        .map_err(|e| format!("drawing the part's picture: {e:#}"))
+}
+
+/// What a messenger shows of a link: the size they all take, as a JPEG, which they all read.
+const LINK_PICTURE: [u32; 2] = [1200, 630];
+/// WhatsApp shows no picture over 600 KB, and a drawn part at this quality is a tenth of that.
+const LINK_PICTURE_QUALITY: u8 = 88;
+
+/// The part as a messenger shows a link to it.
+pub fn link_picture(evaluated: &Evaluated) -> Result<Vec<u8>, String> {
+    let picture = drawn(evaluated, |surface, bounds, colours| parcad_core::render::sunlit(surface, bounds, colours, LINK_PICTURE)).map_err(|e| format!("drawing the link's picture: {e:#}"))?;
+    crate::parts_page::jpeg(&picture.data, LINK_PICTURE.map(|side| side as usize), LINK_PICTURE_QUALITY)
+}
+
+fn drawn(
+    evaluated: &Evaluated,
+    picture: impl FnOnce(&parcad_core::render::Surface, parcad_core::measure::Aabb, &[Option<[u8; 3]>]) -> anyhow::Result<parcad_core::render::Rgb>,
+) -> anyhow::Result<parcad_core::render::Rgb> {
     let faces = faces_of_triangles(evaluated);
     let references: Vec<bool> = evaluated.body_names.iter().map(|name| evaluated.reference_bodies.contains(name)).collect();
     let surface = parcad_core::render::Surface {
@@ -34,9 +54,7 @@ pub fn card(evaluated: &Evaluated, width: u32) -> Result<Vec<u8>, String> {
         bodies: &evaluated.triangle_bodies,
         reference_bodies: &references,
     };
-    parcad_core::render::card(&surface, evaluated.bounds, &colours_of_faces(evaluated), width)
-        .and_then(|picture| picture.to_png())
-        .map_err(|e| format!("drawing the part's picture: {e:#}"))
+    picture(&surface, evaluated.bounds, &colours_of_faces(evaluated))
 }
 
 /// [`card`] of the build of `doc` still kept, and `None` where none is: no part is built for its picture.

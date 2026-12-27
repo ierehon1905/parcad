@@ -1,10 +1,11 @@
 /**
  * Wiring: editor -> DSL -> intent graph -> Rust core -> viewport.
  *
- * The script runs here in the webview rather than in an embedded interpreter,
- * because the webview already has a very good JavaScript engine and the script
- * does no geometry — it only builds a graph. Everything expensive happens in
- * Rust.
+ * The script runs in the webview (`part-run.ts`) rather than in an embedded
+ * interpreter, because the webview already has a very good JavaScript engine
+ * and the script does no geometry — it only builds a graph. Everything
+ * expensive happens in Rust. In a page signed in to an account it runs apart
+ * from the page, since the script may be a stranger's (`part-apart.ts`).
  *
  * This file is the machinery, and it is deliberately not components. The
  * evaluation cycle is a small state machine with a debounce, an in-flight
@@ -21,12 +22,11 @@ import { batch } from "@preact/signals";
 import * as arriving from "./arriving";
 import * as backend from "./backend";
 import { boundsOf, geometryOf } from "./drawable";
-import * as dsl from "./dsl";
-import { Shape } from "./dsl";
+import type * as dsl from "./dsl";
 import { setTreatmentHover } from "./editor-marks";
 import { verticesFromEdges } from "./entities";
 import { formatSource } from "./format";
-import { readFile as readModule } from "./modules";
+import { fontKey, runPart, type FontAsked, type FontSource, type PartSource, type RanPart } from "./part-run";
 import * as projectFiles from "./project-files";
 import { describeProjects, label as projectLabel, partAt, projectSourceOf } from "./projects";
 import { instrumentTreatmentCalls, sourceOffset, treatmentAtCursor, treatmentCallRange } from "./source-link";
@@ -46,20 +46,10 @@ let saving = false;
 /** A clicked treatment keeps its authored chain visible after pointer-leave. */
 let pinnedTreatment: dsl.TreatmentSource | undefined;
 
-interface BuiltGraph {
-  graph: dsl.Doc;
+interface BuiltGraph extends RanPart {
   source: string;
   /** The modules it was built with, by path. */
   files: Record<string, string>;
-  treatments: dsl.TreatmentSource[];
-  /** For each graph node, the script lines on its creation stack, innermost first. */
-  nodeLines: number[][];
-  /** What the script reported with `note()`; shown as requested, not measured. */
-  notes?: S.EvaluationSnapshot["notes"];
-  /** The variants the part declares, and which one this is. */
-  variants?: dsl.DeclaredVariants;
-  /** The line of the project that made each node. */
-  madeAt: (dsl.FileFrame | undefined)[];
 }
 
 // ------------------------------------------------------------ the eval cycle
@@ -294,47 +284,14 @@ async function measureRest(result: Evaluated, graph: dsl.Doc, notes: BuiltGraph[
   }
 }
 
-/** A saved part the script imported, as reading it last answered: its part.js and the files beside it. */
-type PartSource = { source: string; files: Record<string, string> } | { error: string };
-
-/** Each file's rewrite (`modules.ts`), by its path and text, so only the file just typed in is read again. */
-const bodies = new Map<string, string>();
-function moduleBody(file: string, source: string, isModule: boolean): string {
-  const key = `${isModule}\0${file}\0${source}`;
-  let body = bodies.get(key);
-  if (body === undefined) {
-    if (bodies.size > 256) bodies.clear();
-    body = readModule(file, source, isModule).body;
-    bodies.set(key, body);
-  }
-  return body;
-}
-
-/** Thrown by the reader for a part not fetched yet: not an `Error`, so no layer of the DSL wraps it. */
-class PartNotLoaded {
-  constructor(readonly name: string) {}
-}
-
 /** The parts the last build imported, read again before the next so an edit to one shows. */
 let importedParts: string[] = [];
-
-/** A font a build asked for: the file, the imported part whose folder it is in (none for the open part's), and every character asked. */
-type FontAsked = { file: string; part: string | undefined; characters: string };
-/** A font as the host last answered for the characters asked. */
-type FontSource = FontAsked & ({ table: dsl.FontTable } | { error: string });
-
-/** Thrown by the font reader for characters not fetched yet, as {@link PartNotLoaded} is for a part. */
-class FontNotLoaded {
-  constructor(readonly asked: FontAsked) {}
-}
 
 /** The fonts the last build read, read again before the next so a replaced file shows. */
 let readFonts: FontAsked[] = [];
 
-const fontKey = (file: string, part: string | undefined) => `${part ?? ""}\n${file}`;
-
 /**
- * {@link buildGraph}, with every part it imports and every font it lays out
+ * {@link runPart}, with every part it imports and every font it lays out
  * read from the host first. A part's script runs synchronously and the host
  * answers asynchronously, so a part first imported by this build — or a font
  * asked for characters not fetched yet — stops it, is fetched, and the build
@@ -358,133 +315,32 @@ async function buildWithParts(source: string, files: Record<string, string> = {}
       (e) => [key, { ...asked, error: e instanceof Error ? e.message : String(e) }],
     );
   };
+  const executable = instrumentTreatmentCalls(projectFiles.partState(), source);
+  const part = S.openPath.peek();
   const [parts, fonts] = await Promise.all([
     Promise.all(importedParts.map(read)).then((read) => new Map(read)),
     Promise.all(readFonts.map(readFont)).then((read) => new Map(read)),
   ]);
   for (;;) {
-    const used = new Set<string>();
-    const usedFonts = new Map<string, FontAsked>();
-    dsl.__parcadReadPartsWith((name) => {
-      const part = parts.get(name);
-      if (!part) throw new PartNotLoaded(name);
-      used.add(name);
-      if ("error" in part) throw new Error(`importPart(${JSON.stringify(name)}): ${part.error}`);
-      return part.source;
-    }, { ...dsl });
-    dsl.__parcadReadFilesWith({
-      read: (part, file) => {
-        const held = part === undefined ? files : (() => {
-          const imported = parts.get(part);
-          return imported && "files" in imported ? imported.files : {};
-        })();
-        if (file in held) return held[file];
-        const others = Object.keys(held);
-        throw new Error(`there is no ${file} in ${part ?? "this part"}${others.length ? `; its files are ${others.join(", ")}` : ""}`);
-      },
-      body: (_part, file, text, isModule) => moduleBody(file, text, isModule),
-    });
-    dsl.__parcadReadFontsWith((file, characters, part) => {
-      const key = fontKey(file, part);
-      const font = fonts.get(key);
-      if (!font || [...characters].some((ch) => !font.characters.includes(ch))) {
-        throw new FontNotLoaded({ file, part, characters: [...new Set((font?.characters ?? "") + characters)].join("") });
-      }
-      usedFonts.set(key, { file, part, characters: font.characters });
-      if ("error" in font) throw new Error(font.error);
-      return font.table;
-    });
-    try {
-      const built = buildGraph(source, files, variant);
-      importedParts = [...used];
-      readFonts = [...usedFonts.values()];
-      return built;
-    } catch (e) {
-      if (e instanceof FontNotLoaded) {
-        const [key, font] = await readFont(e.asked);
-        fonts.set(key, font);
-        continue;
-      }
-      if (!(e instanceof PartNotLoaded)) throw e;
-      const [name, part] = await read(e.name);
-      parts.set(name, part);
+    const request = { source, executable, files, variant, parts: [...parts], fonts: [...fonts.values()] };
+    const reply = backend.scriptsRunApart ? await (await import("./part-apart")).runApart(part, request) : runPart(request);
+    if ("wantsPart" in reply) {
+      parts.set(...(await read(reply.wantsPart)));
+    } else if ("wantsFont" in reply) {
+      fonts.set(...(await readFont(reply.wantsFont)));
+    } else if ("failed" in reply) {
+      S.failedFile.value = reply.file;
+      throw new Error(reply.failed);
+    } else {
+      importedParts = reply.partsRead;
+      readFonts = reply.fontsRead;
+      return { ...reply.built, source, files };
     }
   }
-}
-
-/**
- * Run a script and flatten what it returns.
- *
- * The DSL is injected as named parameters rather than as globals, so a script
- * cannot accidentally depend on anything the page happens to have lying around.
- */
-function buildGraph(source: string, files: Record<string, string> = {}, variant?: string): BuiltGraph {
-  const api = { ...dsl } as Record<string, unknown>;
-  const names = Object.keys(api);
-
-  let fn: (...args: unknown[]) => unknown;
-  try {
-    const executable = instrumentTreatmentCalls(projectFiles.partState(), source);
-    fn = dsl.__parcadCompile(names, dsl.__parcadPartBody(dsl.__parcadFileBody(undefined, "part.js", executable)), undefined, "part.js");
-  } catch (e) {
-    throw atLine("the script did not parse", e, source);
-  }
-  const [label] = dsl.__parcadLabelledPartKeys(source);
-  if (label) throw new Error(label.message);
-
-  const { graph, treatments, stacks } = dsl.__parcadRunPart(() => {
-    dsl.__parcadTakeNotes();
-    let result: unknown;
-    try {
-      result = fn(...names.map((n) => api[n]));
-    } catch (e) {
-      if (e instanceof PartNotLoaded || e instanceof FontNotLoaded || dsl.__parcadRunsAgain(e)) throw e;
-      // A part's own `const clearance` hides parcad's above it too, which the engine's words never say.
-      const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
-      if (shadowed.length) {
-        const named = new Error(dsl.__parcadShadowedBuiltinMessage(shadowed, (e as Error).message));
-        named.stack = (e as Error).stack;
-        throw atLine("the script threw", named, source);
-      }
-      throw atLine("the script threw", e, source);
-    }
-    if (!(result instanceof Shape) && (typeof result !== "object" || result === null)) {
-      throw new Error(
-        "the script must return a shape, or an object of named shapes for a part in several bodies.\n" +
-          "End it with something like:  return body.cut(hole)   or   return { base, lid }",
-      );
-    }
-    const treatments: dsl.TreatmentSource[] = [];
-    const stacks: (string | undefined)[] = [];
-    return { graph: dsl.build(result as dsl.Part, treatments, stacks), treatments, stacks };
-  }, undefined, variant);
-  const declared = dsl.__parcadTakeVariants();
-  // The made-by marks read every file's lines, as keys of this build's files;
-  // a kernel refusal names a line of whichever file made the node.
-  const frames = stacks.map((stack) => dsl.__parcadFrames(stack).filter((frame) => frame.part === undefined));
-  const order = ["part.js", ...Object.keys(files).sort()];
-  const keyOf = (frame: dsl.FileFrame) => {
-    const index = order.indexOf(frame.file);
-    return index < 0 ? undefined : index * 1_000_000 + frame.line;
-  };
-  const everyLine = frames.map((own) => own.map(keyOf).filter((key): key is number => key !== undefined));
-  const taken = dsl.__parcadTakeNotes();
-  const notes =
-    taken.values.length || taken.dropped
-      ? { source: "from the script, not measured" as const, values: taken.values, ...(taken.dropped && { dropped: taken.dropped }) }
-      : undefined;
-  return { graph, source, files, treatments, nodeLines: everyLine, notes, variants: declared, madeAt: frames.map((own) => own[0]) };
 }
 
 /** The line of the project that made each node of the graph on screen, or being put there. */
 let nodeLines: (dsl.FileFrame | undefined)[] = [];
-
-/** A failure at a line of part.js or of another file of the project, whose tab is then marked. */
-function atLine(what: string, e: unknown, source: string): Error {
-  const failure = dsl.__parcadFailure(what, e, source);
-  S.failedFile.value = failure.file;
-  return new Error(failure.message);
-}
 
 /** Name the line beside each `node N (label)` in a kernel refusal, and its file when it is not part.js. */
 function locateNodes(message: string): string {
@@ -913,6 +769,7 @@ export async function openProject(path: string) {
     variants.forgetPart();
     S.savedHereOnly.value = false;
     S.cameAlong.value = 0;
+    S.copyArrived.value = false;
   }
   const { script: source, files } = await backend.readProjectFiles(path);
   if (path === S.openPath.value && projectFiles.partText() === source && projectFiles.sameFiles(projectFiles.moduleTexts(), files)) {
@@ -1441,7 +1298,7 @@ export async function signInToAccount(ask?: string) {
   S.setStatus("opening the sign-in", "busy");
   try {
     if (!door.signedIn && S.isDirty.peek()) await saveOpenPart();
-    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart(), ask });
+    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart(), ask, copy: copyPending ? backend.copyWanted : undefined });
   } catch (e) {
     showError(e);
     S.setStatus("could not sign in", "failed");
@@ -1460,10 +1317,29 @@ export async function signOutOfAccount() {
   await door.signOut();
 }
 
+/** The copy this page came for is still to be made: a sign-in had ended, or its first try did not open. The next one takes it along. */
+let copyPending = backend.copyWanted !== undefined;
+
+/** Whether the page left for the sign-in that a copy of a shared part needs. */
+async function leftForACopy(): Promise<boolean> {
+  const door = backend.accountDoor;
+  if (!backend.copyWanted || !door || door.signedIn) return false;
+  count("sign_in");
+  S.setStatus("opening the sign-in", "busy");
+  try {
+    await door.signIn({ as: "copy", copy: backend.copyWanted });
+    return true;
+  } catch (e) {
+    showError(e);
+    return false;
+  }
+}
+
 export async function start() {
-  S.setStatus("loading projects", "busy");
+  if (await leftForACopy()) return;
+  S.setStatus(backend.copyWanted ? "copying the shared part" : "loading projects", "busy");
   let projects;
-  let brought: backend.Brought | undefined;
+  let brought: Awaited<ReturnType<typeof backend.broughtParts>>;
   let notBrought: unknown;
   try {
     brought = await backend.broughtParts().catch((e) => void (notBrought = e));
@@ -1508,6 +1384,9 @@ export async function start() {
   await run();
   // After the build, which would otherwise clear it: the window works, and one part did not arrive.
   S.cameAlong.value = brought?.count ?? 0;
+  S.copyArrived.value = brought?.copied === true;
+  // Made or refused, it is answered; what a sign-in that ended left unasked is not.
+  if (brought) copyPending = false;
   const short = notBrought ?? (brought?.left && new Error(brought.left));
   if (short) showError(short);
 }
