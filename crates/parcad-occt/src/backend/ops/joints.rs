@@ -23,6 +23,8 @@ const MARK_FLOOR_MM: f64 = 0.4;
 const MARK_SIZES: [f64; 6] = [1.0, 0.85, 0.7, 0.6, 0.5, 0.42];
 /// A slice this far in from a flat lies in the flat's own outline, mm.
 const JUST_INSIDE_MM: f64 = 0.01;
+/// A flat this near an end of the solid is that end, mm: a measured extent carries the shape's own tolerance.
+const ON_AN_END_MM: f64 = 1e-5;
 /// How far a wall may lean over its whole height and still run straight, mm: a tenth of the usual gap.
 const STRAIGHT_MM: f64 = 0.02;
 
@@ -282,7 +284,10 @@ impl Column {
         let reach = reach((low, high));
         // Where its top edge is rounded the whole outline is at its foot, and the other way round.
         let mut whole: Option<(f64, f64, Vec<Face>)> = None;
-        for height in [low.z + JUST_INSIDE_MM, high.z - JUST_INSIDE_MM] {
+        // Every wall runs along `up` exactly and it is flat at its ends alone: one outline all the way, and nothing past it.
+        let one_outline = solid.flats_across(up).is_some_and(|flats| flats.iter().all(|flat| (flat - low.z).abs().min((flat - high.z).abs()) < ON_AN_END_MM));
+        let heights = [low.z + JUST_INSIDE_MM, high.z - JUST_INSIDE_MM];
+        for &height in &heights[..if one_outline { 1 } else { 2 }] {
             let sheet = opencascade::surfacing::plane_face(up * height, up, reach).map_err(|e| anyhow::anyhow!(e))?;
             let faces: Vec<Face> = BooleanShape::common(&sheet, solid).shape.faces().collect();
             let area = faces.iter().map(|face| Shape::from(face.extrude(up)).signed_volume().abs()).sum::<f64>();
@@ -294,6 +299,9 @@ impl Column {
             bail!("node {id} ({label}) has no flat outline square to the way it drops in");
         };
         let column = Self { x: frame[0], y: frame[1], up, ends: [low.z, high.z], height, outline };
+        if one_outline {
+            return Ok(column);
+        }
         let before = solid.signed_volume().abs();
         let past = |by: f64| -> Result<f64> { Ok(before - BooleanShape::common(solid, &column.stepped_in(by, 1.0)?).shape.signed_volume().abs()) };
         let straight = |past: &f64| past.abs() <= 1e-4 * before;

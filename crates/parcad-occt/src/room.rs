@@ -48,8 +48,19 @@ impl Slice {
 
     /// How far apart two outlines are at the least.
     pub(crate) fn apart(&self, other: &Self) -> f64 {
-        let to = |from: &Self, to: &Self| from.segments.iter().flatten().map(|p| to.from_edge(*p)).fold(f64::INFINITY, f64::min);
-        to(self, other).min(to(other, self))
+        let mut least = f64::INFINITY;
+        for (from, to) in [(self, other), (other, self)] {
+            for p in from.segments.iter().flatten() {
+                for [a, b] in &to.segments {
+                    // The segment's box is a lower bound, and almost every segment is farther than the least so far.
+                    let beside = (a.min(*b) - *p).max(*p - a.max(*b)).max_element();
+                    if beside < least {
+                        least = least.min(crate::perceive::point_segment_distance(p.extend(0.0), a.extend(0.0), b.extend(0.0)));
+                    }
+                }
+            }
+        }
+        least
     }
 }
 

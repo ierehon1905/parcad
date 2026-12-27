@@ -1,0 +1,67 @@
+{
+  "name": "drop-in-many-studs",
+  "script": "eval/scripts/drop-in-many-studs.js",
+  "why": "One body of 120 separate studs let into a coaster. Each stud's way out was a boolean of its own against the whole coaster, 7.2 s of them for this part and a minute and more for thin slats with curved ends; they are asked in one boolean, and lifting it out takes 0.9 s. docs/DEV_GOTCHAS.md, \"A piece in many parts was lifted out part by part\".",
+  "brep": {
+    "size": [
+      90.0,
+      76.0,
+      6.0
+    ],
+    "volume_mm3": 40346.336,
+    "area_mm2": 26257.911,
+    "triangles": 45612,
+    "bodies": 121,
+    "voids": 0,
+    "stands_on_mm2": 6840.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 606,
+    "edges": 1464,
+    "curves": 492,
+    "tangent_curves": 0,
+    "requires": [
+      "drop-in"
+    ],
+    "joints": [
+      "`studs` drops into `coaster` against +z, 0.199 mm of room round it"
+    ],
+    "named_bodies": {
+      "coaster": {
+        "size": [
+          90.0,
+          76.0,
+          6.0
+        ],
+        "volume_mm3": 36697.062,
+        "faces": 246,
+        "edges": 744,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "studs": {
+        "size": [
+          81.395,
+          67.398,
+          2.0
+        ],
+        "volume_mm3": 3649.274,
+        "faces": 360,
+        "edges": 720,
+        "watertight": true,
+        "pieces": 120,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "coaster/studs": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 1824.637,
+        "contact_patches": 120
+      }
+    }
+  }
+}

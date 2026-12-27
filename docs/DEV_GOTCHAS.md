@@ -2009,6 +2009,24 @@ and the eight to 9.2, with the changes below; the MCP replies are the same text.
 
 Held by `eval/cases/drop-in-letter.json`: 16.9 to 1.7 s, in the default 20.
 
+### A piece in many parts was lifted out part by part *(fixed 2026-12-27)*
+
+A dropped-in body can be many separate parts of one colour. Each part's way out was
+a boolean of its own against the whole host, and each of those reads every wall of
+the host again, so the cost went with the square of the count: four bodies of 181
+thin parts with curved ends took 75 s of their 88 there. All the ways out of one
+height are now one boolean (`dropped_in::most_shared`). Where it finds nothing,
+nothing is in the way; where it finds something, each part near it is asked alone as
+before, so a blocked volume is the same to the bit. 88 to 12 s with the same reply.
+
+- **Straight walls need no proof by boolean.** `Column::of` compared a piece with its
+  own outline swept through it. Where `Shape::flats_across` finds flats at the two
+  ends alone, the piece is that sweep, and two or three booleans are left out.
+- `Slice::apart` measured every corner to every segment. A segment whose box is
+  farther than the least so far is skipped.
+
+Held by `eval/cases/drop-in-many-studs.json`.
+
 ### A mesh refused on a sound solid
 
 Found 2026-12-21, looking for why hosted builds were still refused at meshing

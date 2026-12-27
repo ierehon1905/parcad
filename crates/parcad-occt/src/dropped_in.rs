@@ -2,7 +2,7 @@
 //! way it was given, and how much room is round it, measured on both bodies.
 
 use glam::DVec3;
-use opencascade::primitives::{BooleanShape, Shape};
+use opencascade::primitives::{BooleanShape, Compound, Shape};
 use parcad_core::pins::DroppedIn;
 
 use crate::backend::BuiltPart;
@@ -15,6 +15,8 @@ const SLICED_AT: [f64; 3] = [0.21, 0.52, 0.83];
 const JUST_INSIDE_MM: f64 = 0.01;
 /// How far a chord strays from the wall it stands for: a gap is read to hundredths.
 const CHORD_MM: f64 = 0.001;
+/// Farther from what was met than this, a way out had no part in it, mm.
+const BESIDE_MM: f64 = 0.01;
 /// Overlap that is the boolean's own noise, mm³.
 const NOISE_MM3: f64 = 1e-3;
 
@@ -68,6 +70,33 @@ impl<'a> Host<'a> {
     }
 }
 
+/// How much of `host` one solid is in, mm³.
+fn shared(swept: &Shape, host: &Shape) -> f64 {
+    let met = BooleanShape::common(swept, host).shape;
+    if met.faces().count() == 0 { 0.0 } else { met.signed_volume().abs() }
+}
+
+/// The most of `host` any of `ways` is in, mm³: asked of all of them in one boolean, and again of each where it found
+/// something. A panel of 76 slats took 6 s one way out at a time, each boolean reading every wall of the host.
+fn most_shared(ways: &[Shape], host: &Shape) -> f64 {
+    let suspects: Vec<&Shape> = if ways.len() < 2 {
+        ways.iter().collect()
+    } else {
+        let met = BooleanShape::common(&Compound::from_shapes(ways).into(), host);
+        if !met.alerts().is_empty() {
+            ways.iter().collect()
+        } else {
+            let boxes: Vec<_> = met.shape.faces().map(|face| Shape::from(face).bounds_enclosing()).collect();
+            let near = |way: &Shape| {
+                let of_way = way.bounds_enclosing();
+                boxes.iter().any(|of_met| of_way.zip(*of_met).is_none_or(|(way, met)| crate::backend::box_gap(way, met) < BESIDE_MM))
+            };
+            ways.iter().filter(|way| near(way)).collect()
+        }
+    };
+    suspects.into_iter().map(|way| shared(way, host)).fold(0.0, f64::max)
+}
+
 fn measure(dropped: &DroppedIn, host: &mut Host, piece: &Shape) -> Option<DroppedInMeasured> {
     let up = host.frame[2];
     let (low, high) = extent(piece, host.frame)?;
@@ -81,19 +110,15 @@ fn measure(dropped: &DroppedIn, host: &mut Host, piece: &Shape) -> Option<Droppe
         .map(|height| Slice::within(CHORD_MM, piece, host.frame, height, reach).apart(host.slice(height, reach)))
         .fold(f64::INFINITY, f64::min);
     // What is in its way where it is, and over each of its outlines all the way out.
-    let shared = |swept: &Shape| {
-        let met = BooleanShape::common(swept, host.shape).shape;
-        if met.faces().count() == 0 { 0.0 } else { met.signed_volume().abs() }
-    };
     let ends = [low.z + JUST_INSIDE_MM, high.z - JUST_INSIDE_MM];
     let heights: Vec<f64> = sliced_at.into_iter().chain(ends).collect();
-    let mut blocked_mm3 = shared(piece);
+    let mut blocked_mm3 = shared(piece, host.shape);
     for height in outlines_apart(heights, flats.as_deref()).into_iter().filter(|height| host_high.z - height > JUST_INSIDE_MM) {
         let sheet = opencascade::surfacing::plane_face(up * height, up, reach).ok()?;
-        for outline in BooleanShape::common(&sheet, piece).shape.faces() {
-            let way_out = crate::stepped::outward(Shape::from(outline.extrude(up * (host_high.z - height))));
-            blocked_mm3 = blocked_mm3.max(shared(&way_out));
-        }
+        let outlines = BooleanShape::common(&sheet, piece).shape;
+        let way_out = |outline: opencascade::primitives::Face| crate::stepped::outward(Shape::from(outline.extrude(up * (host_high.z - height))));
+        let ways: Vec<Shape> = outlines.faces().map(way_out).collect();
+        blocked_mm3 = blocked_mm3.max(most_shared(&ways, host.shape));
     }
     Some(DroppedInMeasured {
         host: dropped.host.clone(),
@@ -170,6 +195,20 @@ mod tests {
         let lidded = BooleanShape::fuse_all(&open, [&lid]).shape;
         let caught = measure(&dropped, &mut Host::of(&lidded, DVec3::Z).unwrap(), &piece).unwrap();
         assert!((caught.blocked_mm3 - 100.0).abs() < 1e-3, "{caught:?}");
+    }
+
+    /// Asked of all the ways out at once, the most in the way is what asking each alone finds: nothing where all are
+    /// clear, and the worst one's volume, to the bit, where some are not.
+    #[test]
+    fn ways_out_asked_together_find_what_each_finds_alone() {
+        let ways: Vec<Shape> = (0..6).map(|i| f64::from(i) * 10.0).map(|x| block([x, 0.0, 5.0], [x + 5.0, 5.0, 60.0])).collect();
+        let wall = block([-5.0, 8.0, 0.0], [60.0, 12.0, 60.0]);
+        assert_eq!(most_shared(&ways, &wall), 0.0);
+        assert_eq!(most_shared(&[], &wall), 0.0);
+        let over_two = BooleanShape::fuse_all(&wall, [&block([21.0, -1.0, 20.0], [24.0, 9.0, 21.0]), &block([39.0, -1.0, 30.0], [46.0, 9.0, 33.0])]).shape;
+        let alone = ways.iter().map(|way| shared(way, &over_two)).fold(0.0, f64::max);
+        assert!((alone - 75.0).abs() < 1e-9, "{alone}");
+        assert_eq!(most_shared(&ways, &over_two), alone);
     }
 
     /// A height is read once per outline: four heights of a straight wall are one, and a step between two of them is
