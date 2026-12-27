@@ -52,7 +52,9 @@ const buildOnly = process.argv.includes("--build-only");
 const only = option("--only")?.split(",");
 const usd = Number(option("--usd") ?? 2.8);
 const cases = (JSON.parse(readFileSync(join(HERE, "cases.json"), "utf8")) as Case[]).filter((one) => !only || only.includes(one.name));
-const jobs = Math.min(Number(option("--jobs") ?? 6), cases.length);
+/** Each job is a check with a cap of its own, and it refuses one below $0.30. */
+const JOB_USD = 0.4;
+const jobs = Math.min(Number(option("--jobs") ?? 6), cases.length, Math.max(1, Math.floor(usd / JOB_USD)));
 
 if (!existsSync(BIN)) throw new Error(`no parcad at ${BIN}: build it as the head of this file says, or set PARCAD_BIN`);
 if (!buildOnly && !process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set: the questions are paid for with it. --build-only asks none");
