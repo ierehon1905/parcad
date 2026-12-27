@@ -41,7 +41,9 @@ FROM ${PARCAD_SOURCE} AS parcad
 
 FROM debian:bookworm-slim
 ARG PARCAD_VERSION=0.0.14
-LABEL org.opencontainers.image.title="parcad" \
+# `service` is what a deploy tool finds it by (Kamal refuses an image without it).
+LABEL service="parcad" \
+      org.opencontainers.image.title="parcad" \
       org.opencontainers.image.version="${PARCAD_VERSION}" \
       org.opencontainers.image.source="https://github.com/ierehon1905/parcad" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"

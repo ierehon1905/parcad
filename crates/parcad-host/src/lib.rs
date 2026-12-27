@@ -28,6 +28,7 @@ pub mod edge;
 /// the page's filesystem is the page's own.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod editor_types;
+mod folder_lock;
 pub mod fonts;
 pub mod generative;
 pub mod journal;
@@ -36,6 +37,7 @@ pub mod limits;
 pub mod http;
 pub mod mcp;
 mod in_pieces;
+mod kept_sessions;
 pub mod meshed;
 mod mesh_read;
 mod mesh_walk;
@@ -49,6 +51,8 @@ pub mod photo;
 mod photo_scene;
 mod png_text;
 pub mod projects;
+#[cfg(not(target_os = "emscripten"))]
+mod ready;
 pub mod reply_budget;
 pub mod routes;
 mod saving;

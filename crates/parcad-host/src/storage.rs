@@ -21,9 +21,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 /// Where the account keeps what storage does not count: its exports, which
-/// expire on their own clock, the copies its public links show, which have a
-/// limit of their own, and its ledger.
-const NOT_COUNTED: &[&str] = &[".exports", crate::shared::FOLDER, crate::limits::LEDGER, crate::people::PROGRESS];
+/// expire on their own clock, its clients' sessions, the copies its public links
+/// show, which have a limit of their own, and its ledger.
+const NOT_COUNTED: &[&str] = &[".exports", crate::kept_sessions::FOLDER, crate::shared::FOLDER, crate::limits::LEDGER, crate::people::PROGRESS];
 
 /// What an account's folder holds, by the measure its quota is in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -172,6 +172,7 @@ pub fn sweep(tenants: &Path, link_lifetime: Duration, limits: &Limits, now: Syst
             continue;
         }
         swept.exports += sweep_exports(&root.join(".exports"), link_lifetime, now);
+        sweep_entries(&root.join(crate::kept_sessions::FOLDER), crate::kept_sessions::LIFETIME, now);
         if let Some(lifetime) = limits.part_lifetime {
             let shared = crate::shared::kept_for_links(&root);
             let parts = sweep_parts(&root, &root, &shared, lifetime, now, 0);

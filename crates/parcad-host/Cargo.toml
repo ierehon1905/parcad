@@ -37,6 +37,8 @@ http = "1"
 http-body-util = "0.1"
 bytes = "1"
 tower-service = "0.3"
+# The shape rmcp's store of sessions has (`kept_sessions.rs`). Already in the lock through rmcp.
+async-trait = "0.1"
 rquickjs = { version = "0.12.2", features = ["bindgen"] }
 schemars = "1.2.2"
 dirs = "6"
@@ -66,9 +68,11 @@ draco-core = "2.1"
 # tokio reactor — Tauri runs one, the CLI starts one — and only the listener is
 # added here.
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
-tokio = { version = "1", default-features = false, features = ["net"] }
+tokio = { version = "1", default-features = false, features = ["net", "signal"] }
 # Adapts a broadcast receiver into the SSE stream browsers watch for session events.
 tokio-stream = { version = "0.1", default-features = false, features = ["sync"] }
+# Ends an event stream when a hosted server is told to stop. Already in the lock through axum.
+futures-util = { version = "0.3", default-features = false }
 # A hosted account's call and build rates, as a GCRA bucket each (`limits.rs`).
 # `std` alone: the monotonic clock, no jitter and no keyed maps.
 governor = { version = "0.10", default-features = false, features = ["std"] }

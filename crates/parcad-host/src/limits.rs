@@ -653,8 +653,8 @@ pub struct Account {
     recent: Mutex<VecDeque<(Instant, [u8; 32])>>,
     /// Every call asked for lately, admitted or not, to notice one made in circles. In memory only.
     pub loops: Loops,
-    /// Read from `.usage.json` at the account's root on first use.
-    usage: Mutex<Option<Ledger>>,
+    /// `.usage.json` at the account's root as last read or written.
+    usage: Mutex<Ledger>,
     /// The UTC day of its last message to the developer, and how many that day.
     feedback_day: AtomicU64,
     feedback_sent: AtomicU64,
@@ -688,7 +688,7 @@ impl Account {
             build_rate: limiter(limits.builds_per_minute, limits.build_burst, 1),
             recent: Mutex::new(VecDeque::new()),
             loops: Loops::default(),
-            usage: Mutex::new(None),
+            usage: Mutex::default(),
             feedback_day: AtomicU64::new(0),
             feedback_sent: AtomicU64::new(0),
             refused_in_a_row: AtomicU64::new(0),

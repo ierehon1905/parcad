@@ -22,11 +22,8 @@ pub(super) struct Ledger {
 pub const LEDGER: &str = ".usage.json";
 
 impl Ledger {
-    fn read(root: &Path) -> Ledger {
-        std::fs::read_to_string(root.join(LEDGER))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+    fn read(root: &Path) -> Option<Ledger> {
+        serde_json::from_str(&std::fs::read_to_string(root.join(LEDGER)).ok()?).ok()
     }
 
     fn write(&self, root: &Path) -> std::io::Result<()> {
@@ -94,11 +91,15 @@ impl Account {
         Ok(())
     }
 
-    /// Change the account's ledger, rolled over to `now`'s day and month,
-    /// and keep it on disk when `change` changed it.
+    /// Change the account's ledger as its folder has it now, rolled over to
+    /// `now`'s day and month, and keep it on disk when `change` changed it.
     pub(super) fn ledger<T>(&self, root: &Path, now: u64, change: impl FnOnce(&mut Ledger) -> T) -> T {
-        let mut usage = self.usage.lock().unwrap_or_else(|e| e.into_inner());
-        let ledger = usage.get_or_insert_with(|| Ledger::read(root));
+        let mut ledger = self.usage.lock().unwrap_or_else(|e| e.into_inner());
+        let ledger = &mut *ledger;
+        let _held = crate::folder_lock::hold(root);
+        if let Some(kept) = Ledger::read(root) {
+            *ledger = kept;
+        }
         ledger.roll(now);
         let before = ledger.clone();
         let out = change(ledger);
@@ -174,6 +175,21 @@ mod tests {
             assert_eq!(admit(&a, &ask("evaluate_part", Kind::Build)).await.unwrap_err().name, "build_seconds_per_day");
             drop(admit(&a, &ask("view_part", Kind::Build)).await.expect("and a spent day still shows its parts"));
         });
+        let _ = std::fs::remove_dir_all(&tenants);
+    }
+
+    /// Two servers beside each other charge one account, and neither forgets what the other did.
+    #[cfg(unix)]
+    #[test]
+    fn two_servers_charge_one_ledger() {
+        let tenants = fresh_root("limits");
+        let servers = [(); 2].map(|()| hosted_with("a", &tenants, Limits::hosted(), None));
+        std::thread::scope(|scope| {
+            for a in &servers {
+                scope.spawn(move || (0..200).for_each(|_| a.account.ledger(&a.root, unix_now(), |ledger| ledger.exports += 1)));
+            }
+        });
+        assert!(servers.iter().all(|a| a.account.spent(&a.root).exports_today == 400));
         let _ = std::fs::remove_dir_all(&tenants);
     }
 

@@ -308,13 +308,17 @@ impl Stats {
     /// Carry on with today's totals if `dir` holds them, file an older day
     /// it holds, and count this start.
     pub fn open(dir: &Path) -> Result<Stats, String> {
+        Stats::opened(dir, unix_now())
+    }
+
+    fn opened(dir: &Path, now: u64) -> Result<Stats, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("creating the stats folder {}: {e}", dir.display()))?;
         let stats = Stats {
             dir: dir.to_path_buf(),
             day: Mutex::new(read_today(dir).unwrap_or_default()),
             callers: Mutex::default(),
         };
-        stats.change(unix_now(), |day| day.starts += 1);
+        stats.change(now, |day| day.starts += 1);
         Ok(stats)
     }
 
@@ -396,13 +400,18 @@ impl Stats {
         });
     }
 
-    /// Change the totals of `now`'s day, filing the day before first if it
-    /// has ended, and keep the result on disk. A write that fails costs the
-    /// totals, never the call, and is said on stderr.
+    /// Change the totals of `now`'s day as the folder has them, filing the day
+    /// before first if it has ended, and keep the result on disk. A write that
+    /// fails costs the totals, never the call, and is said on stderr.
     fn change(&self, now: u64, change: impl FnOnce(&mut Day)) {
         let mut day = self.day.lock().unwrap_or_else(|e| e.into_inner());
+        let _held = crate::folder_lock::hold(&self.dir);
+        if let Some(kept) = read_today(&self.dir) {
+            *day = kept;
+        }
         let today = date_of(now);
-        if day.day != today {
+        // Never back: another server may have begun the new day while this call waited for the folder.
+        if day.day < today {
             if !day.day.is_empty() {
                 if let Err(e) = file_day(&self.dir, &day) {
                     eprintln!("parcad: filing the totals of {}: {e}", day.day);
@@ -479,20 +488,13 @@ mod tests {
     #[test]
     fn a_day_survives_a_restart_and_is_filed_when_the_next_begins() {
         let dir = fresh("roll");
-        let stats = Stats::open(&dir).unwrap();
-        *stats.day.lock().unwrap() = Day::new(date_of(NOV_10));
-        stats.change(NOV_10, |day| day.starts += 1);
+        let stats = Stats::opened(&dir, NOV_10).unwrap();
         stats.change(NOV_10 + 60, |day| {
             *day.calls.entry("evaluate_part".into()).or_default() += 2;
             day.builds += 1;
         });
 
-        let again = Stats {
-            dir: dir.clone(),
-            day: Mutex::new(read_today(&dir).unwrap()),
-            callers: Mutex::default(),
-        };
-        again.change(NOV_10 + 120, |day| day.starts += 1);
+        let again = Stats::opened(&dir, NOV_10 + 120).unwrap();
         again.change(NOV_11 + 5, |day| day.stuck_offers += 1);
 
         let days = read(&dir).unwrap();
@@ -504,11 +506,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Two servers beside each other, as while one replaces the other, count into one day and lose nothing.
+    #[cfg(unix)]
+    #[test]
+    fn two_servers_count_into_one_day() {
+        let dir = fresh("beside");
+        let servers = [Stats::open(&dir).unwrap(), Stats::open(&dir).unwrap()];
+        std::thread::scope(|scope| {
+            for stats in &servers {
+                scope.spawn(move || (0..200).for_each(|_| stats.call(Asked::Tool("evaluate_part"), Outcome::Answered)));
+            }
+        });
+        let day = read_today(&dir).unwrap();
+        assert_eq!((day.starts, day.calls["evaluate_part"]), (2, 400));
+
+        // One is still at a call that began before midnight; the other has begun the new day.
+        let midnight = (unix_now() / 86_400 + 1) * 86_400;
+        servers[0].change(midnight, |day| day.builds += 1);
+        servers[1].change(midnight - 1, |day| day.builds += 1);
+        let days: Vec<_> = read(&dir).unwrap().into_iter().map(|day| (day.day, day.builds)).collect();
+        assert_eq!(days, [(date_of(midnight - 1), 0), (date_of(midnight), 2)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A mistake counts every time it is made, and its account once a day.
     #[test]
     fn a_mistake_counts_each_call_and_each_account_once_a_day() {
         let dir = fresh("mistakes");
-        let stats = Stats::open(&dir).unwrap();
+        let stats = Stats::opened(&dir, NOV_10).unwrap();
         let ann = crate::tenant::TenantId::new("u-annannanna").unwrap();
         let bob = crate::tenant::TenantId::new("u-bobbobbobb").unwrap();
         for account in [&ann, &ann, &ann, &bob] {
@@ -529,7 +554,7 @@ mod tests {
     #[test]
     fn a_tool_counts_each_account_once_a_day() {
         let dir = fresh("people");
-        let stats = Stats::open(&dir).unwrap();
+        let stats = Stats::opened(&dir, NOV_10).unwrap();
         let ann = crate::tenant::TenantId::new("u-annannanna").unwrap();
         let bob = crate::tenant::TenantId::new("u-bobbobbobb").unwrap();
         for account in [&ann, &ann, &bob] {

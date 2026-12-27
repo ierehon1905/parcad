@@ -289,7 +289,8 @@ pub type Transport = rmcp::transport::streamable_http_server::StreamableHttpServ
 ///
 /// The sessions are rmcp's and live in memory: a client on a protocol before
 /// 2026-07-28 is given one at `initialize`, which `LocalSessionManager` keeps
-/// with a handler of its own until the client hangs up or the process ends,
+/// with a handler of its own until the client hangs up or the process ends
+/// (a hosted server opens it again, `kept_sessions.rs`),
 /// and which `record` counts connected agents by; a client on 2026-07-28 gets
 /// none, and each request builds its own handler (docs/DEV_GOTCHAS.md). Neither
 /// keeps a document: a script carries its whole part, and the screen is
@@ -307,6 +308,10 @@ pub fn transport(assets: Arc<dyn Assets>, hosts: &[String], around: Around) -> T
     sessions.session_config.sse_retry = None;
     sessions.session_config.keep_alive = Some(session_idle_limit(!hosts.is_empty()));
     config.allowed_hosts.extend(hosts.iter().cloned());
+    // A hosted server is replaced while its clients talk to it.
+    if !hosts.is_empty() {
+        config.session_store = Some(Arc::new(crate::kept_sessions::KeptSessions));
+    }
     let Around { courier, window, sharing } = around;
     let capability = service::capability(!hosts.is_empty()).with_courier(courier).with_window(window).with_sharing(sharing);
 

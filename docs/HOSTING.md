@@ -988,6 +988,32 @@ is the rehearsal). The parts and the link secret stay on
 the volume; the backup from 03:30 UTC is in `/srv/parcad/backups`, and
 `rsync -a root@<box>:/srv/parcad/backups/ ./` pulls them off the box.
 
+### Two servers on one volume
+
+A server may be replaced with nobody noticing: start the new one beside the old one
+on the same volume, send people to the new one, let the old one finish, stop it. A
+blue-green proxy does that (Kamal, for one), and four things in the server make it safe.
+
+- **`/api/ready`** answers 200 once this server has itself built `examples/bracket.js`
+  and measured it as `eval/cases/bracket.json` records, and 503 with the reason until
+  then. `/api/health` says only that it listens, which an image with a broken worker
+  does too. Point the proxy's check at `/api/ready`. It charges no account and is in no count.
+- **`SIGTERM`** ends no call: the server takes no new connection, answers what it was
+  asked and exits. Give it as long as a call may take (`docker stop -t 130`); the ten
+  seconds Docker waits by default cut the longer builds.
+- **An event stream would hold the old server open for good**, so the old one ends its
+  own. The server people are sent to writes its name in `/data/serving` at the first
+  request other than those two; another that finds a name not its own ends its GET
+  streams, and a window or a client opens them again on the new one.
+- **What two servers both write is read again under a lock on its folder**
+  (`folder_lock.rs`): the ledgers, the totals, the share records. A client on an MCP
+  protocol before 2026-07-28 keeps its session: what it said at `initialize` is in its
+  account's `.sessions/` for seven days (`kept_sessions.rs`).
+
+What each server still counts by itself is the pace of calls and the builds at once, so
+an account may have up to twice those while two are up. Both need room in memory for the
+same reason.
+
 A client does not read the version to learn whether a host is hosted. It
 reads `/api/health`, which carries `"hosted": true|false` and `"features":
 ["tenants", "bearer-auth", "export-download", "signed-links", "limits"]`, or

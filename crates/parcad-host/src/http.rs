@@ -101,6 +101,7 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
     if let Some(accounts) = &accounts {
         crate::storage::sweep_every_hour(accounts.tenants().to_path_buf(), accounts.links().lifetime(), accounts.policy().limits);
     }
+    let serving = accounts.as_ref().map(|accounts| replaced::Serving::beside(accounts.tenants()));
     let router = router(assets, accounts);
     let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
         format!(
@@ -110,9 +111,11 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
         )
     })?;
     eprintln!("{announcement}");
-    axum::serve(listener, router)
-        .await
-        .map_err(|e| format!("the HTTP host stopped: {e}"))
+    let stopped = match serving {
+        Some(serving) => replaced::serve(listener, router, serving, replaced::told_to_stop()).await,
+        None => axum::serve(listener, router).await,
+    };
+    stopped.map_err(|e| format!("the HTTP host stopped: {e}"))
 }
 
 fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router {
@@ -152,6 +155,7 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
     // none rather than a challenge it takes to mean "sign in".
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/ready", get(ready))
         .route("/", get(front))
         .route("/favicon.ico", get(icon))
         .route("/favicon.svg", get(icon))
@@ -534,6 +538,14 @@ fn health(capability: service::Capability) -> Json<serde_json::Value> {
     Json(body)
 }
 
+/// Whether people may be sent to this server: it has built a part (`ready.rs`). A release asks before it switches.
+async fn ready() -> (StatusCode, String) {
+    match crate::ready::ready().await {
+        Ok(()) => (StatusCode::OK, "ready".to_string()),
+        Err(why) => (StatusCode::SERVICE_UNAVAILABLE, why),
+    }
+}
+
 async fn mcp_status() -> impl IntoResponse {
     Json(service::mcp_status())
 }
@@ -584,6 +596,7 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
 
 mod evaluated;
 mod photo;
+mod replaced;
 mod shared;
 use evaluated::{arriving, build_project, evaluate, EvaluateRequest};
 
@@ -796,7 +809,7 @@ pub(crate) mod tests {
     use crate::tenant::TenantId;
     use std::io::{Read, Write};
 
-    struct NoAssets;
+    pub(super) struct NoAssets;
 
     impl Assets for NoAssets {
         fn get(&self, _: &str) -> Option<Asset> {
@@ -1042,7 +1055,7 @@ pub(crate) mod tests {
     }
 
     /// One POST to `/mcp` in `session`, signed in or not.
-    fn mcp_post(port: u16, session: Option<&str>, authorization: Option<&str>, body: &str) -> Reply {
+    pub(super) fn mcp_post(port: u16, session: Option<&str>, authorization: Option<&str>, body: &str) -> Reply {
         let mut headers = vec![("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")];
         if let Some(session) = session {
             headers.extend([("Mcp-Session-Id", session), ("Mcp-Protocol-Version", "2025-11-25")]);
@@ -1054,7 +1067,7 @@ pub(crate) mod tests {
     }
 
     /// The JSON-RPC reply a session's one SSE event carries.
-    fn event(reply: &Reply) -> serde_json::Value {
+    pub(super) fn event(reply: &Reply) -> serde_json::Value {
         let data = reply.body.lines().find_map(|line| line.strip_prefix("data:")).expect("an event");
         serde_json::from_str(data.trim()).expect("the event is a JSON-RPC reply")
     }

@@ -125,8 +125,8 @@ pub struct Link {
 /// Every write of a record, one at a time: two presses in two windows make one link.
 static WRITING: Mutex<()> = Mutex::new(());
 
-fn writing() -> std::sync::MutexGuard<'static, ()> {
-    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+fn writing(root: &Path) -> (std::sync::MutexGuard<'static, ()>, Option<std::fs::File>) {
+    (WRITING.lock().unwrap_or_else(|e| e.into_inner()), crate::folder_lock::hold(root))
 }
 
 /// Where this account's parts are shared, or why they cannot be.
@@ -278,7 +278,7 @@ fn refuse_taken_down(known: Option<&Record>) -> Result<(), String> {
 
 /// Put a version on the part's link, which is made for it the first time.
 fn post(tenant: &Tenant, shares: &Shares, project: &str, made: Made, in_search: Option<bool>) -> Result<Link, String> {
-    let _writing = writing();
+    let _writing = writing(&tenant.root);
     // Read again: while this one built, another window may have made the link, or deleted the part.
     own(project).map_err(|gone| format!("the part was not shared, because it was moved or deleted while its page was being made: {gone}"))?;
     let mut record = match of_part(&tenant.root, project) {
@@ -323,7 +323,7 @@ fn room_for_another(tenant: &Tenant) -> Result<(), String> {
 pub fn stop(project: &str) -> Result<Link, String> {
     let (tenant, shares) = here()?;
     own(project)?;
-    let _writing = writing();
+    let _writing = writing(&tenant.root);
     let mut record = of_part(&tenant.root, project)
         .filter(|record| record.version.is_some())
         .ok_or_else(|| format!("{project:?} is not shared, so there is no link to stop"))?;
@@ -343,7 +343,7 @@ fn on_disk(root: &Path, project: &str) -> Option<PathBuf> {
 pub fn set_in_search(project: &str, in_search: bool) -> Result<Link, String> {
     let (tenant, shares) = here()?;
     own(project)?;
-    let _writing = writing();
+    let _writing = writing(&tenant.root);
     let mut record = of_part(&tenant.root, project)
         .filter(|record| record.version.is_some())
         .ok_or_else(|| format!("{project:?} is not shared, so there is no page for a search engine to show: share it first"))?;
@@ -362,7 +362,7 @@ fn close(root: &Path, record: &mut Record) -> Result<(), String> {
 
 /// After parts went without their owner's word, as unused ones do: a link of a part that is not there closes for good.
 pub(crate) fn settle(root: &Path) {
-    let _writing = writing();
+    let _writing = writing(root);
     for mut record in records(root) {
         let Some(project) = &record.project else { continue };
         if on_disk(root, project).is_some() {
@@ -408,7 +408,7 @@ impl Went<'_> {
 /// A part or a folder of them was moved: its links go with it.
 pub(crate) fn moved(from: Went, to: &str) {
     let Ok((tenant, _)) = here() else { return };
-    let _writing = writing();
+    let _writing = writing(&tenant.root);
     for mut record in records(&tenant.root) {
         let Some(project) = record.project.as_deref() else { continue };
         let Some(rest) = from.with(project) else { continue };
@@ -422,7 +422,7 @@ pub(crate) fn moved(from: Went, to: &str) {
 /// A part or a folder of them was deleted: its links close for good, so that a new part of the name gets a link of its own.
 pub(crate) fn removed(went: Went) {
     let Ok((tenant, _)) = here() else { return };
-    let _writing = writing();
+    let _writing = writing(&tenant.root);
     for mut record in records(&tenant.root) {
         if record.project.as_deref().and_then(|project| went.with(project)).is_none() {
             continue;
