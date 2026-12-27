@@ -4,7 +4,7 @@ import type { ProjectEntry, ProjectPart } from "../project-list";
 import { FIRST_REQUESTS } from "./first-requests";
 import { coverOf, EXAMPLES, listingOf, openedFolder } from "../listing";
 import { EN } from "../words";
-import { found, frontPage, hasParts } from "./parts-list";
+import { found, frontPage, hasParts, recentIn } from "./parts-list";
 
 const part = (path: string, modified: number, shipped = false): ProjectPart => ({
   kind: "part",
@@ -34,6 +34,10 @@ test("recent parts come from any folder, and the examples are one folder at the 
   const [recent, all] = frontPage(listingOf(TREE));
   expect(paths(recent!.entries)).toEqual(["Klim/lamp/stem", "bracket", "Klim/knob", "templates/mine"]);
   expect(paths(all!.entries)).toEqual(["Klim", "templates", "bracket", EXAMPLES]);
+});
+
+test("recent parts fill whole rows at every width", () => {
+  expect([2, 3, 4, 5].map(recentIn)).toEqual([4, 3, 4, 5]);
 });
 
 test("a folder's cover shows pictured parts before newer ones without a picture, from any depth", () => {

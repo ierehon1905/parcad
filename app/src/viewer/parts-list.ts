@@ -7,8 +7,10 @@
 import { FIRST_EXAMPLES, newestFirst, openedFolder, type Listing } from "../listing";
 import { flatten, search, within, type ProjectEntry, type ProjectPart } from "../projects";
 
-/** The parts at the top, last changed first. */
-const RECENT = 4;
+/** The parts at the top, last changed first: as many as the widest page has columns. */
+const RECENT = 5;
+/** How many of them a page of `columns` shows: whole rows, so that none stands alone in the next one. */
+export const recentIn = (columns: number) => (columns > 2 ? columns : 2 * columns);
 /** With this many parts and no folder there is one list, not a recent one and another of the same parts. */
 const ONE_LIST = 8;
 
