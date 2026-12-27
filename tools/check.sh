@@ -45,6 +45,9 @@ source tools/occt-cache.sh
 occt_cache_resolve || true
 
 started=$(date +%s)
+# Every step that compiles the workspace selects this and only this: docs/DEV_GOTCHAS.md.
+# `check-shares` is off in every build but the server's, so it is tested here or nowhere.
+workspace=(--workspace --exclude occt-sys --features parcad-cli/check-shares)
 step() { printf '\n\033[1m== %s\033[0m \033[2m(%ss)\033[0m\n' "$1" "$(($(date +%s) - started))"; }
 
 # Use cargo-nextest when installed (parallel test binaries, skips empty doctest
@@ -183,7 +186,7 @@ fast_rust_lane() {
   # OpenCASCADE, so without a ready one only the kernel crates below are tested.
   if [ -n "${PARCAD_OCCT_PREBUILT:-}" ]; then
     lane_step "test (iterate): workspace"
-    run_tests --workspace --exclude occt-sys
+    run_tests "${workspace[@]}"
     return
   fi
 
@@ -290,17 +293,17 @@ kernel_worker() {
 host_tests_with_the_kernel() {
   lane_step "test (iterate): --ignored, with the worker"
   PARCAD_OCCT_WORKER="$worker_dir/parcad-occt-worker" \
-    run_tests --ignored --workspace --exclude occt-sys --lib --bins --tests
+    run_tests --ignored "${workspace[@]}" --lib --bins --tests
 }
 
 host_lane() {
   # One package selection for every step: cargo unifies features over what is
   # selected, so another selection compiles our crates again. See docs/DEV_GOTCHAS.md.
   lane_step "test (iterate): workspace"
-  run_tests --workspace --exclude occt-sys
+  run_tests "${workspace[@]}"
 
   lane_step "build (iterate): parcad"
-  cargo build --locked --profile iterate --workspace --exclude occt-sys --bin parcad
+  cargo build --locked --profile iterate "${workspace[@]}" --bin parcad
 
   lane_step "relay"
   (cd relay && bun x tsc --noEmit && bun test test)
@@ -370,7 +373,7 @@ iterate_lane() {
   # `occt-sys` is excluded because selecting it builds its build script as a
   # second unit, whose run *is* the OpenCASCADE compile. See docs/DEV_GOTCHAS.md.
   lane_step "test (iterate): workspace"
-  run_tests --workspace --exclude occt-sys
+  run_tests "${workspace[@]}"
 
   kernel_worker
 

@@ -98,6 +98,95 @@ contact if an answer is wanted. The edge sends it to the developer's chat with
 the command that takes the part down. Thirty an hour are taken from everyone
 together, and no address of a visitor is kept to count them.
 
+## The automatic check
+
+Built on 2026-12-27 and off until someone starts it. Claude Opus looks at every
+version put on a link and tells the developer about the ones that may break the
+terms. The rules are in `crates/parcad-host/src/shared/check.rs`; how to run it
+is in docs/HOSTING.md, "Checking shared parts", and how well it judges in
+eval/shares/README.md.
+
+**When.** After the link is made, never before. A share stays as fast as it was,
+and a model that is down or a budget that is spent holds nobody up. The price is
+that a bad part is open for about a minute. A version is checked once: what is
+remembered is a digest of what a visitor gets (title, script, shape), so stopping
+and sharing the same thing again costs nothing, and a part whose imported piece
+changed is looked at again.
+
+**Where.** A process of its own beside the server, `parcad shared check`, from the
+same image. The server runs strangers' scripts and keeps its promise to send
+nothing out; the check holds a paid key and runs no script and no kernel. They
+meet only on the disk, as `take-down` and the server already do. So a restart or
+an outage needs no queue: what has no mark yet is what is left to do. Inside the
+server the key would sit beside the scripts; in the edge there are no pictures; in
+the built-in assistant's container there is no access to the parts.
+
+**What the model sees.** The title, the measured size, how many pieces, the
+variant shown, the part's script files, and six pictures drawn from the mesh the
+page itself shows: four corners that cover every side, the broadest side straight
+on, and a cut through the middle, since a box can hold something. Words on the
+part are in the script and in the pictures. It never sees the account, an address,
+a folder, the link or another part. A script over 40,000 bytes, counted as they
+are sent, loses its middle, and the model is told so. Parts of a revoked account
+are not looked at: their pages are closed.
+
+**A stranger wrote all of it.** It goes to the model as JSON inside a tool result,
+which is where Claude expects text that is not to be obeyed; our own words come
+before and after it. The model has no tools and can only fill in the form. Text
+that addresses the check is itself a reason to answer "unsure". And whatever the
+model says, the worst it can do is close one link, which one command undoes.
+
+**What it answers.** `verdict` (fine, unsure, breaks), `rule` (none, weapon,
+dangerous, copied, personal, sexual, hateful) and one sentence of `reason`. The
+rules are those of the terms, plus sexual and hateful content. Kitchen knives and
+their holders, tools, toy swords, water pistols that look like toys, and ordinary
+mechanical parts are named as fine.
+
+**What happens then.**
+
+| Answer | The link | The developer |
+|---|---|---|
+| fine | stays | hears nothing |
+| unsure, or breaks any rule but one | stays | a message: the link, the reason, the command that takes it down |
+| breaks the rule on weapons | is closed at once, its owner reads why | the same message, with the command that puts it back |
+| the model declines to judge, or gives no usable answer three times | stays | told as unsure |
+
+Only weapons close by themselves: there an hour open does harm that a wrong
+closing does not. Copied work is never closed by a machine, because a model
+cannot know who has the right to a shape. A link the developer put back is never
+closed by the check again; later versions of it are only reported.
+
+The answer holds for what the link shows when it comes. Shared again as it was,
+a weapon is closed all the same; changed meanwhile, the link stays, the developer
+is told, and the new version is judged on its own; stopped, the answer waits for
+the link to open again. What a person took down first is not reported.
+
+The message goes through the edge, which holds the Telegram token, to
+`/p/checked` with a key of its own. The command in it names the rule in our
+words. The model's sentence is shown and never put into a command to paste.
+
+**Money.** Claude Opus 5.6, $4 and $20 a million tokens. Before a call the most it
+could cost is written down as spent, and corrected after; a call that never came
+back stays counted. At $1 a day or $15 a month, counted by UTC, the check stops
+and the developer is told once. What waits is checked when there is money again.
+One account gets 10 checks a day, so nobody can spend the day's money to slip
+something by. The key is its own, in a workspace with a limit of its own.
+
+**Outages.** The service takes no question, or its account has no money: wait 1, 2,
+4, 8, then 15 minutes, and nothing is counted against a part. A question that went
+out and was never answered waits the same way, but counts as one of the part's
+three tries and stays paid for, since the part may be the cause. After six hours the developer is told once, or
+a revoked key would mean parts go unchecked in silence. A message that could not
+be delivered is kept with the mark and sent later, without asking the model again.
+
+**What is kept.** Per link, the digest of the version that was checked. While a
+message waits to be delivered, or for a stopped link to open again, that message. For everyone together, dollars spent
+this day and this month. No verdicts, no history, no titles, no log of what was
+shared.
+
+**No second model when Claude declines.** A refusal is an answer here: a part the
+model will not look at is one a person should.
+
 ## Left for later
 
 - **Counting how often a page is opened or a file is downloaded.** It would say
@@ -105,3 +194,6 @@ together, and no address of a visitor is kept to count them.
 - **A visitor's own size of a part**, for a part whose script has variants or
   parameters.
 - **Sharing from ParCAD web signed out**, which would have to begin with a sign-in.
+- **Asking the check before the link opens**, for accounts made today. It would
+  close the open minute for a stranger with bad intent and cost everyone else
+  fifteen seconds. Worth it only if the check finds such parts.

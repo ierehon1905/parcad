@@ -318,6 +318,61 @@ parcad shared take-down /data/tenants LINK --why "It copies a protected design."
 parcad shared put-back /data/tenants LINK
 ```
 
+## Checking shared parts
+
+`parcad shared check` has Claude Opus look at every version put on a link, tells
+you about the ones that may break the terms, and closes a plain weapon by
+itself. **It runs only where somebody starts it.** What was decided and why is in
+docs/notes/share-a-part/README.md, "The automatic check"; how well it judges is
+in eval/shares/README.md.
+
+```bash
+export ANTHROPIC_API_KEY=…            # pays for the questions, about $0.03 each
+export PARCAD_SHARED_CHECK_KEY=…      # the edge's secret SHARED_CHECK_KEY
+parcad shared check /data/tenants --tell https://parcad.dev/p/checked \
+  --contact contact@parcad.dev --daily-usd 1 --monthly-usd 15
+```
+
+It is in the server's own build, behind the cargo feature `check-shares`, and
+no desktop build has it. `packaging/docker/compose.yaml` runs it as a container of its
+own, `shared-check`, which stays off until its profile is named. Name it in the
+`.env` beside that file, with the `PARCAD_SHARED_CHECK_*` variables, and
+`docker compose up -d` starts it, as `parcad-upgrade` does for each new version:
+`COMPOSE_PROFILES=check`. It needs the server's volume and the way out to the internet, and
+opens no port.
+
+Before it is started for people's parts:
+
+1. **The privacy notice** (`edge/src/pages.ts`) says that Anthropic receives a
+   shared part, and account holders were told, as the notice promises.
+2. **The edge** has the secret `SHARED_CHECK_KEY`, any long random string, and is
+   deployed. Without the secret `/p/checked` is a 404 and no message arrives.
+3. **The key** is made in a Claude workspace of its own, with a spend limit there
+   as well, so that neither a fault here nor a stolen key can spend more. The
+   account keeps requests for 30 days, which Claude Opus 5.6 requires.
+
+- **What leaves the server** for a check: the title, the measured size, the
+  script and six pictures. Never an account, a folder, a link or another part.
+- **What you are told**, in the Telegram chat reports come to: a part to look at,
+  with the command that takes it down or puts it back; once per day or month,
+  that the money is spent; and that the service has not answered for six hours.
+- **What it writes**: `<tenant>/.shared/<id>.checked` per link, the version last
+  looked at and a message still to deliver; `<tenants>/.checks.json`, dollars
+  spent this day and this month by UTC; `<tenants>/.checks.lock`, held while it
+  runs, because two checks would pay twice. A `<id>.put-back` beside a link says
+  you put it back, and the check never closes that one again.
+- **Its log** says when the service is down and when an answer could not be used,
+  and nothing of what was shared or found.
+- **`PARCAD_REVOKED`** names accounts whose parts are not checked, as it names
+  those the server refuses. The compose file gives it to both.
+- **To check everything shared before today** is what the first start does, within
+  the caps and ten parts an account a day. **To check a part again**, delete its
+  `.checked` file.
+
+Stopping it at any moment loses nothing: a part with no mark is one still to
+check. `--rehearse` judges every open link once, prints a line of JSON for each
+and closes and sends nothing.
+
 ## Daily totals
 
 With `--stats-dir DIR` (the image passes `/data/stats`; `PARCAD_STATS_DIR=off`

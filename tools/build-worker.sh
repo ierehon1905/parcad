@@ -27,7 +27,7 @@ profile=iterate
 select=(-p parcad-occt --features kernel)
 case "${1:-}" in
   --release) profile=release ;;
-  --with-workspace) select=(--workspace --exclude occt-sys --features parcad-occt/kernel) ;;
+  --with-workspace) select=(--workspace --exclude occt-sys --features parcad-occt/kernel,parcad-cli/check-shares) ;;
   "") ;;
   *) echo "usage: tools/build-worker.sh [--release | --with-workspace]" >&2; exit 2 ;;
 esac

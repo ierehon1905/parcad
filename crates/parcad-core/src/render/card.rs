@@ -27,17 +27,22 @@ const AMBIENT: f32 = 0.42;
 
 /// The picture, `width` by three quarters of it. `face_colors` by kernel face number, as [`super::shade_view`] takes them.
 pub fn card(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], width: u32) -> Result<Rgb> {
-    drawn_as(surface, bounds, face_colors, [width, width * 3 / 4], false)
+    drawn_as(surface, bounds, face_colors, [width, width * 3 / 4], FROM, FINER, false)
+}
+
+/// The card's drawing for a viewer at `toward` instead of the window's own corner, a little coarser: at the card's own three it took 520 MB for the heaviest part.
+pub fn from_side(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], size: [u32; 2], toward: [f64; 3]) -> Result<Rgb> {
+    drawn_as(surface, bounds, face_colors, size, toward, 2, false)
 }
 
 /// The part standing in the sun, for a link to it shown large: with its shadow on the ground, and a shine on what faces the light.
 pub fn sunlit(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], size: [u32; 2]) -> Result<Rgb> {
-    drawn_as(surface, bounds, face_colors, size, true)
+    drawn_as(surface, bounds, face_colors, size, FROM, FINER, true)
 }
 
-fn drawn_as(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], [width, height]: [u32; 2], sun: bool) -> Result<Rgb> {
-    let view = View::toward(FROM).unwrap_or(View::Iso);
-    let options = RenderOptions { size: width * FINER, ssao: false, supersample: 1, section: None, frame: None };
+fn drawn_as(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], [width, height]: [u32; 2], toward: [f64; 3], finer: u32, sun: bool) -> Result<Rgb> {
+    let view = View::toward(toward).unwrap_or(View::Iso);
+    let options = RenderOptions { size: width * finer, ssao: false, supersample: 1, section: None, frame: None };
     let drawn = raster(surface, bounds, view, &options)?;
 
     let shadow = if sun { shadow_on_ground(surface, bounds, &drawn)? } else { Vec::new() };
@@ -51,15 +56,15 @@ fn drawn_as(surface: &Surface, bounds: Aabb, face_colors: &[Option<[u8; 3]>], [w
             let dark = shade.get((y * width + x) as usize).map_or(1.0, |covered| 1.0 - SHADOW * covered);
             let ground = sky.map(|c| c * dark);
             let mut sum = [0.0f32; 3];
-            for sample in 0..FINER * FINER {
-                let across = (x as f32 + (sample % FINER) as f32 / FINER as f32) / width as f32;
-                let along = (y as f32 + (sample / FINER) as f32 / FINER as f32) / height as f32;
+            for sample in 0..finer * finer {
+                let across = (x as f32 + (sample % finer) as f32 / finer as f32) / width as f32;
+                let along = (y as f32 + (sample / finer) as f32 / finer as f32) / height as f32;
                 let colour = crop.at(&drawn, across, along).and_then(|(px, py)| colour_at(&drawn, face_colors, px, py, ground, sun)).unwrap_or(ground);
                 for c in 0..3 {
                     sum[c] += colour[c];
                 }
             }
-            picture.set(x, y, sum.map(|total| (total / (FINER * FINER) as f32).round() as u8));
+            picture.set(x, y, sum.map(|total| (total / (finer * finer) as f32).round() as u8));
         }
     }
     Ok(picture)
@@ -269,7 +274,7 @@ mod tests {
         }
         let sun = darkened(&sunlit(&surface, bounds, &COLOUR, SIZE).unwrap());
         // The edge of the part itself blends with the sky, a pixel a row.
-        let plain = darkened(&drawn_as(&surface, bounds, &COLOUR, SIZE, false).unwrap());
+        let plain = darkened(&from_side(&surface, bounds, &COLOUR, SIZE, FROM).unwrap());
         assert!(sun[1] > plain[1] + 300 && sun[0] <= plain[0] + 5, "the shadow falls to the right, away from the sun: {sun:?}, and {plain:?} with none");
     }
 }

@@ -3,6 +3,9 @@ use crate::limits::Limits;
 use crate::tenant::tests::{as_build, fresh_root, hosted_with};
 use std::sync::Arc;
 
+#[path = "shared/check_tests.rs"]
+mod check;
+
 const PLATE: &str = "return box(40, 20, 5);";
 
 /// A server whose accounts can share, and one of its accounts.
