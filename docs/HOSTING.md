@@ -1008,7 +1008,8 @@ blue-green proxy does that (Kamal, for one), and four things in the server make 
 - **What two servers both write is read again under a lock on its folder**
   (`folder_lock.rs`): the ledgers, the totals, the share records. A client on an MCP
   protocol before 2026-07-28 keeps its session: what it said at `initialize` is in its
-  account's `.sessions/` for seven days (`kept_sessions.rs`).
+  account's `.sessions/` for seven days, the newest hundred and in no backup
+  (`kept_sessions.rs`).
 
 What each server still counts by itself is the pace of calls and the builds at once, so
 an account may have up to twice those while two are up. Both need room in memory for the

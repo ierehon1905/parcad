@@ -127,7 +127,7 @@ set -euo pipefail
 cd /srv/parcad
 image=$(docker compose config --images | head -1)
 docker run --rm --volumes-from parcad -v /srv/parcad/backups:/backups --entrypoint tar "$image" \
-    czf "/backups/parcad-$(date -u +%Y-%m-%d).tar.gz" -C /data tenants link-secret
+    czf "/backups/parcad-$(date -u +%Y-%m-%d).tar.gz" --exclude=.sessions -C /data tenants link-secret
 ls -1t /srv/parcad/backups/parcad-*.tar.gz | tail -n +15 | xargs -r rm --
 SH
 chmod 0755 /usr/local/bin/parcad-backup

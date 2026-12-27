@@ -7,12 +7,17 @@
 
 use crate::tenant::{self, Mode};
 use rmcp::transport::streamable_http_server::session::{SessionState, SessionStore, SessionStoreError};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub(crate) const FOLDER: &str = ".sessions";
 /// As long as the edge's access token (`edge/src/index.ts`): a client signs in again by then.
 pub(crate) const LIFETIME: Duration = Duration::from_secs(7 * 86_400);
+
+/// What a client says of itself is under 2 KB; a record is in no quota, so a longer one is not kept.
+const LONGEST: usize = 16 * 1024;
+/// An account's newest sessions kept, for the same reason.
+const MOST: usize = 100;
 
 pub(crate) struct KeptSessions;
 
@@ -24,6 +29,15 @@ fn file(id: &str) -> Option<PathBuf> {
     (named && tenant.mode == Mode::Hosted && !tenant.id.is_visitor()).then(|| tenant.root.join(FOLDER).join(format!("{id}.json")))
 }
 
+fn drop_oldest(folder: &Path) {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
+    let mut kept: Vec<_> = entries.filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path()))).collect();
+    kept.sort();
+    for (_, oldest) in kept.iter().take(kept.len().saturating_sub(MOST)) {
+        let _ = std::fs::remove_file(oldest);
+    }
+}
+
 #[async_trait::async_trait]
 impl SessionStore for KeptSessions {
     async fn load(&self, id: &str) -> Result<Option<SessionState>, SessionStoreError> {
@@ -33,10 +47,17 @@ impl SessionStore for KeptSessions {
 
     async fn store(&self, id: &str, state: &SessionState) -> Result<(), SessionStoreError> {
         let Some(file) = file(id) else { return Ok(()) };
-        std::fs::create_dir_all(file.with_file_name(""))?;
+        let said = serde_json::to_vec(state)?;
+        if said.len() > LONGEST {
+            return Ok(());
+        }
+        let folder = file.with_file_name("");
+        std::fs::create_dir_all(&folder)?;
         let partial = file.with_extension("partial");
-        std::fs::write(&partial, serde_json::to_vec(state)?)?;
-        Ok(std::fs::rename(&partial, &file)?)
+        std::fs::write(&partial, said)?;
+        std::fs::rename(&partial, &file)?;
+        drop_oldest(&folder);
+        Ok(())
     }
 
     async fn delete(&self, id: &str) -> Result<(), SessionStoreError> {
@@ -69,6 +90,23 @@ mod tests {
         assert_eq!(crate::storage::usage(&acme.root).files, 0, "not counted against the account");
         tenant::scoped(acme.clone(), KeptSessions.delete(id)).await.unwrap();
         assert!(tenant::scoped(acme, KeptSessions.load(id)).await.unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&tenants);
+    }
+
+    #[tokio::test]
+    async fn an_account_cannot_fill_the_disk_with_sessions() {
+        let tenants = fresh_root("sessions");
+        tenant::scoped(hosted_at("acme", &tenants), async {
+            for n in 0..MOST + 5 {
+                KeptSessions.store(&format!("s-{n}"), &said()).await.unwrap();
+            }
+            assert!(KeptSessions.load(&format!("s-{}", MOST + 4)).await.unwrap().is_some(), "the newest is kept");
+            let long = serde_json::to_string(&said()).unwrap().replace("\"c\"", &format!("\"{}\"", "c".repeat(LONGEST)));
+            KeptSessions.store("long", &serde_json::from_str(&long).unwrap()).await.unwrap();
+            assert!(KeptSessions.load("long").await.unwrap().is_none());
+        })
+        .await;
+        assert_eq!(std::fs::read_dir(tenants.join("acme").join(FOLDER)).unwrap().count(), MOST);
         let _ = std::fs::remove_dir_all(&tenants);
     }
 

@@ -56,6 +56,13 @@ impl Serving {
     }
 }
 
+/// What ends the streams open here: each ends when this is no longer what it was when the stream was
+/// asked for. One opened after people went elsewhere stays, because somebody sent them back.
+type Ending = u8;
+const SERVING: Ending = 0;
+const PEOPLE_WENT: Ending = 1;
+const STOPPING: Ending = 2;
+
 /// Serve until `stop`, then take no new connection, answer every request already here, and return.
 pub(super) async fn serve(
     listener: tokio::net::TcpListener,
@@ -63,15 +70,19 @@ pub(super) async fn serve(
     serving: Arc<Serving>,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    let (streams, ended) = watch::channel(false);
+    let (streams, ended) = watch::channel(SERVING);
     let router = router.layer(axum::middleware::from_fn_with_state((serving.clone(), ended), watched));
     let (stopping, mut stopped) = watch::channel(false);
     tokio::spawn(async move {
         tokio::select! {
-            () = serving.replaced() => eprintln!("parcad: people are sent to another server now; ending the streams open here"),
+            () = serving.replaced() => {
+                eprintln!("parcad: people are sent to another server now; ending the streams open here");
+                streams.send_replace(PEOPLE_WENT);
+                let _ = stopped.changed().await;
+            }
             _ = stopped.changed() => {}
         }
-        streams.send_replace(true);
+        streams.send_replace(STOPPING);
     });
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -82,8 +93,9 @@ pub(super) async fn serve(
         .await
 }
 
-async fn watched(State((serving, mut ended)): State<(Arc<Serving>, watch::Receiver<bool>)>, request: Request, next: Next) -> Response {
+async fn watched(State((serving, mut ended)): State<(Arc<Serving>, watch::Receiver<Ending>)>, request: Request, next: Next) -> Response {
     let get = request.method() == Method::GET;
+    let opened = *ended.borrow();
     if !matches!(request.uri().path(), "/api/health" | "/api/ready") {
         serving.asked();
     }
@@ -95,7 +107,7 @@ async fn watched(State((serving, mut ended)): State<(Arc<Serving>, watch::Receiv
     use futures_util::StreamExt;
     response.map(|body| {
         let end = async move {
-            let _ = ended.wait_for(|ended| *ended).await;
+            let _ = ended.wait_for(|now| *now != opened || *now == STOPPING).await;
         };
         axum::body::Body::from_stream(body.into_data_stream().take_until(Box::pin(end)))
     })
@@ -194,11 +206,17 @@ mod tests {
             assert!(!stream.is_finished(), "nobody has been sent to the other yet");
             assert_eq!(exchange(new, "GET", "/api/projects", &[("Authorization", &acme)], "").status, 200);
             assert!(stream.join().unwrap().body.starts_with("data:"));
-        });
-        for (stop, ran) in [(stop, old_ran), (stop_new, new_ran)] {
+
+            // Sent back to the old one, a window stays there until it is told to stop.
+            let stream = scope.spawn(|| exchange(old, "GET", "/api/session/events", &[("Authorization", &acme)], ""));
+            std::thread::sleep(2 * LOOK_EVERY);
+            assert!(!stream.is_finished(), "a stream opened after people went is no reason to loop");
             stop.send(()).expect("it runs");
-            ran.join().expect("it returned");
-        }
+            assert!(stream.join().unwrap().body.starts_with("data:"));
+        });
+        old_ran.join().expect("it returned");
+        stop_new.send(()).expect("it runs");
+        new_ran.join().expect("it returned");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
