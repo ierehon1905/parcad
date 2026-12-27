@@ -251,11 +251,11 @@ jobs:
           mkdir -p "$out/licenses/opencascade-rs" app/dist
           (cd app && bun install --frozen-lockfile)
           (cd app && bun run build > ../page.log 2>&1) & page=$!
-          cargo build --locked --release -p parcad-cli --no-default-features
+          cargo build --locked --release -p parcad-cli --no-default-features --features check-shares
           wait "$page" || { cat page.log >&2; exit 1; }
           test -f app/dist/index.html && test -f app/dist/viewer.html
           touch app/dist
-          cargo build --locked --release -p parcad-cli --no-default-features
+          cargo build --locked --release -p parcad-cli --no-default-features --features check-shares
           cp target/release/parcad "$out/"
           tools/build-photo.sh --server --into "$out"
           cp -R examples "$out/examples"

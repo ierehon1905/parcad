@@ -139,6 +139,9 @@ Each of these steps belongs to the operator:
    - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`: a bot and the developer's
      chat with it, where a `send_feedback` message is delivered. Without
      them none is (docs/HOSTING.md, "A message to the developer");
+   - `SHARED_CHECK_KEY`, only with the automatic check of shared parts: the key
+     its messages to `/p/checked` carry (docs/HOSTING.md, "Checking shared
+     parts"). Without it that path is a 404;
    - `REVIEW_CODE`, only while a directory reviews the server;
    - `ASSISTANT`, a variable and no secret: where the edge reaches the
      built-in assistant's service, which is started with the same public key

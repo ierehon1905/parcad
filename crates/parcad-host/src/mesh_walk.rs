@@ -5,23 +5,23 @@
 //! the walk already knows two corners of every triangle and most of the third
 //! ones, so what is written is one step per triangle and, for a vertex met for
 //! the first time, how far it lies from where its neighbours put it. The idea is
-//! Rossignac's Edgebreaker; `app/src/viewer/mesh.ts` is the reader, and
-//! `eval/viewer-mesh.json` holds the two to each other. docs/ARCHITECTURE.md,
+//! Rossignac's Edgebreaker; `app/src/viewer/mesh.ts` and `mesh_read.rs` are the readers, and
+//! `eval/viewer-mesh.json` holds them to each other. docs/ARCHITECTURE.md,
 //! "The part inside a chat", has the layout and the sizes.
 
 use parcad_occt::protocol::FaceRun;
 use std::collections::HashMap;
 
 /// Steps a coordinate is rounded to over the part's longest side: 0.005 mm on an 80 mm part.
-const POSITION_BITS: u32 = 14;
-const NORMAL_BITS: u32 = 10;
+pub(crate) const POSITION_BITS: u32 = 14;
+pub(crate) const NORMAL_BITS: u32 = 10;
 /// Wide enough for any second difference of two points of the grid and of an edge standing a little outside it.
 const LINE_BITS: u32 = 24;
 
 /// What the walk met across an open edge. `mesh.ts` spells the same numbers.
 #[derive(Clone, Copy)]
 #[repr(u8)]
-enum Step {
+pub(crate) enum Step {
     /// No triangle left there: the face ends, or the neighbour is written.
     Closed = 0,
     /// A vertex not written before.

@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+pub mod check;
+
 /// The owner's side, in the account's folder.
 pub const FOLDER: &str = ".shared";
 /// The link's side, beside the accounts. No account can have the name.
@@ -163,6 +165,11 @@ fn record(root: &Path, id: &str) -> Option<Record> {
 /// process, and a record its owner is changing at that moment must not write over it.
 fn taken_down_at(root: &Path, id: &str) -> PathBuf {
     root.join(FOLDER).join(format!("{id}.taken-down"))
+}
+
+/// Empty, and there once the operator put the link back: the automatic check does not close it again.
+fn put_back_at(root: &Path, id: &str) -> PathBuf {
+    root.join(FOLDER).join(format!("{id}.put-back"))
 }
 
 /// Written beside itself and moved into place, so a page being opened reads one record or the other.
@@ -532,17 +539,23 @@ fn fits(files: &[(String, Vec<u8>)]) -> Result<(), String> {
     }
 }
 
-/// A title as a public page and a messenger show it: nothing invisible, nothing that turns the text round, one line.
+/// A title as a public page and a messenger show it.
 fn clean_title(title: &str) -> String {
+    let cut = one_line(title, TITLE_LENGTH);
+    if cut.is_empty() { "A part".to_string() } else { cut }
+}
+
+/// `text` with nothing invisible in it and nothing that turns it round, on one line of `most` characters.
+fn one_line(text: &str, most: usize) -> String {
     let hidden = |c: char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
     };
-    let spaced: String = title.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !hidden(*c)).collect();
+    let spaced: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !hidden(*c)).collect();
     let words: Vec<&str> = spaced.split(' ').filter(|word| !word.is_empty()).collect();
-    let mut cut: String = words.join(" ").chars().take(TITLE_LENGTH).collect();
+    let mut cut: String = words.join(" ").chars().take(most).collect();
     cut.truncate(cut.trim_end().len());
-    if cut.is_empty() { "A part".to_string() } else { cut }
+    cut
 }
 
 /// The readable half of a link: the title's Latin letters and digits, in words.
@@ -777,7 +790,10 @@ pub fn take_down(tenants: &Path, link: &str, why: Option<&str>) -> Result<String
             let down = TakenDown { on: crate::limits::unix_now(), why: why.trim().to_string() };
             put(&at, &serde_json::to_string(&down).map_err(|e| format!("encoding the reason: {e}"))?)?;
         }
-        None if at.exists() => std::fs::remove_file(&at).map_err(|e| format!("putting the link back: {e}"))?,
+        // Remembered first: the check may be about to close it a second time.
+        None if at.exists() => std::fs::write(put_back_at(&root, &record.id), "")
+            .and_then(|()| std::fs::remove_file(&at))
+            .map_err(|e| format!("putting the link back: {e}"))?,
         None => {}
     }
     Ok(record.slug())

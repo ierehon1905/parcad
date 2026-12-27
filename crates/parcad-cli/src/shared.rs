@@ -6,13 +6,17 @@ use std::path::PathBuf;
 const USAGE: &str = "usage: parcad shared list DIR [--json]             # DIR is the server's --tenants-dir\n\
      \x20      parcad shared take-down DIR LINK --why TEXT    # close a link; its owner reads why, and cannot open it again\n\
      \x20      parcad shared put-back DIR LINK                # undo that\n\
+    \x20      parcad shared check DIR --tell URL             # have Claude look at what is shared; --help says more\n\
      LINK is the page's address, or its last 12 letters. A running server needs no restart.";
 
 pub(crate) fn shared(args: impl Iterator<Item = String>) -> Result<()> {
     let mut words = Vec::new();
     let mut why = None;
     let mut json = false;
-    let mut args = args;
+    let mut args = args.peekable();
+    if args.next_if(|word| word == "check").is_some() {
+        return check(args);
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--why" => why = args.next(),
@@ -43,6 +47,14 @@ pub(crate) fn shared(args: impl Iterator<Item = String>) -> Result<()> {
         }
         _ => anyhow::bail!(USAGE),
     }
+}
+
+#[cfg(feature = "check-shares")]
+use crate::shared_check::check;
+
+#[cfg(not(feature = "check-shares"))]
+fn check(_: impl Iterator<Item = String>) -> Result<()> {
+    anyhow::bail!("this parcad was built without the check of shared parts, which only a server needs. Its image has it; a build of your own takes --features check-shares")
 }
 
 fn list(tenants: &std::path::Path, json: bool) -> Result<()> {

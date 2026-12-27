@@ -1462,7 +1462,8 @@ from where the triangle behind it would be mirrored to. Coordinates are held to
 by face, which is what the viewport picks and colours by. The planter's whole
 reply is 159 KB against 397 KB as Draco, the bracket's 18 against 32, and no part
 measured came out heavier; it is written in about 20 ms.
-`eval/viewer-mesh.json` holds the writer and the reader to each other.
+`mesh_read.rs` reads it too, for the pictures the check of shared parts draws.
+`eval/viewer-mesh.json` holds the writer and both readers to each other.
 
 **A part too heavy for the reply goes at a glance first** (`PackedFor`
 in `viewer_pack.rs`, `MeshFor::Glance` in the worker), as Onshape shows an

@@ -9,7 +9,8 @@
  * ParCAD web signed in, and under `/mcp/api/assistant` the built-in
  * assistant's service, when the server has one. On parcad.dev it answers
  * `/counted`, where the site's pages post their daily totals, and `/p/`, where
- * parts shared by link are open to anyone.
+ * parts shared by link are open to anyone; the check of those parts leaves its
+ * messages for the developer at `/p/checked`.
  * parcad-infra's ACCOUNTS.md has the design; edge/README.md how to run it.
  */
 
@@ -17,6 +18,7 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { fingerprint } from "./access";
+import { checked, CHECKED_PATH } from "./checked";
 import { COUNT_PATH } from "./counted";
 import type { Env } from "./env";
 import { carrying, toDeveloper } from "./feedback";
@@ -114,6 +116,7 @@ export default {
   async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
     if (path === COUNT_PATH) return countPage(request, env);
+    if (path === CHECKED_PATH) return checked(request, env);
     if (isShared(path)) return sharedPart(request, env);
     if (path !== "/mcp") return provider(env).fetch(request, env, ctx);
     if (isStaticToken(request)) return carrying(request, env, (request) => untouched(request, env));

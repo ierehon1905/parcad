@@ -17,6 +17,8 @@
 
 mod call;
 mod shared;
+#[cfg(feature = "check-shares")]
+mod shared_check;
 mod stats;
 mod stdio;
 mod ui;
