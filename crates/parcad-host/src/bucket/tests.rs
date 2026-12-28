@@ -220,7 +220,7 @@ async fn a_request_that_changes_nothing_asks_storage_nothing() {
     storage.goes(How::Silent);
     one.asks("acme", || {}).await.unwrap();
     // Counts, exports, pictures and what is half written are nobody's save.
-    for left in [crate::limits::LEDGER, crate::people::PROGRESS, ".exports/knob.3mf", "knob.parcad/preview.png", "knob.parcad/part.js.partial"] {
+    for left in [crate::limits::LEDGER, crate::people::PROGRESS, crate::shared::offer::OFFERED, ".exports/knob.3mf", "knob.parcad/preview.png", "knob.parcad/part.js.partial"] {
         one.saves("acme", left, "1").await.unwrap();
     }
     assert!(!one.bucket.failing());
@@ -229,6 +229,7 @@ async fn a_request_that_changes_nothing_asks_storage_nothing() {
     let two = Server::on(&storage);
     two.bucket.arrive_all().await.unwrap();
     assert_eq!(two.read("acme", crate::limits::LEDGER).as_deref(), Some("1"), "the counts went with the look over");
+    assert_eq!(two.read("acme", crate::shared::offer::OFFERED).as_deref(), Some("1"), "a link offered here is not offered again there");
     assert_eq!(two.read("acme", ".exports/knob.3mf"), None);
     assert_eq!(two.read("acme", "knob.parcad/preview.png"), None);
 }

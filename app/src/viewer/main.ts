@@ -29,6 +29,7 @@ import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } 
 import type { DressOffer } from "../ui/photo-dress";
 import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhoto, type Photographer } from "../photo-tracer";
 import { Refused, whole } from "./pieces";
+import { shareThrough, sharePart, type PartLink } from "./share";
 import { ofThisPage } from "./sight";
 import { askedFor, wordsOf } from "./speaking";
 import { count, reportWith } from "./tally";
@@ -264,7 +265,11 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   drawnAs = reply.version ?? reply.script_sha256;
   // The finer mesh has the same faces under the same numbers: what was marked on the light one stands.
   if (why !== "finer" || drawnAs !== same) markOn(openedName(), header.faces, Math.hypot(...snapshot.bounds_max.map((hi, i) => hi - snapshot.bounds_min[i]!)));
-  if (why !== "finer") count(again ? "redrawn_live" : "drawn");
+  if (why !== "finer") {
+    count(again ? "redrawn_live" : "drawn");
+    // The project it was drawn from, and none for a script: only a saved part has a link.
+    sharePart(drawnFrom && "project" in drawnFrom ? drawnFrom.project : undefined);
+  }
   if (!again) turned = false;
   if (!again && document.body.dataset.fill === "true") count("drawn_beside");
   const unmeasured = header.measuring?.some((pending) => pending.field === "volume_mm3");
@@ -632,6 +637,23 @@ mountParts(document.getElementById("parts")!, {
       ? async (text) => !(await app.sendMessage({ role: "user", content: [{ type: "text", text }] })).isError
       : undefined,
   resize: requestMode,
+});
+shareThrough({
+  async read(project) {
+    if (!app.getHostCapabilities()?.serverTools) return undefined;
+    const answer = await app.callServerTool({ name: "parts_page", arguments: { link: project } });
+    if (answer.isError) throw undefined;
+    const reply = answer.structuredContent as { shares?: boolean; link?: PartLink | null } | undefined;
+    return reply?.shares ? (reply.link ?? null) : undefined;
+  },
+  async change(project, stop) {
+    const answer = await aheadOfTheWait(() => app.callServerTool({ name: "share_part", arguments: { project, ...(stop && { stop }) } }, { timeout: BUILD_WAIT_MS })).catch(() => undefined);
+    const reply = answer?.structuredContent as { url?: string; open?: boolean } | undefined;
+    if (answer && !answer.isError && reply?.url) return { url: reply.url, open: reply.open === true, changed_since: false };
+    const text = answer?.content?.find((block) => block.type === "text");
+    // The server's own words where it refused, and the page's where the chat did.
+    throw answer?._meta?.["parcad/refusal"] || answer?._meta?.["parcad/limit"] ? new Error(text && "text" in text ? text.text : "") : undefined;
+  },
 });
 mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, document.getElementById("marks")!, requestMode, photograph);
 app.addEventListener("hostcontextchanged", (params) => {

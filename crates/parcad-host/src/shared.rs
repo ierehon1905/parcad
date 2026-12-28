@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub mod check;
+pub(crate) mod offer;
 
 /// The owner's side, in the account's folder.
 pub const FOLDER: &str = ".shared";
@@ -830,4 +831,4 @@ pub(crate) fn sweep(tenants: &Path) -> usize {
 
 #[cfg(test)]
 #[path = "shared_tests.rs"]
-mod tests;
+pub(crate) mod tests;

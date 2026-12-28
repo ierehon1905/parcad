@@ -2,7 +2,7 @@
 # each entry may only shrink until it drops under the ceiling (650 code LOC
 # production / 900 code LOC test) and is removed. No new file may be added.
 # Run: tools/check-file-sizes.sh --update-ratchet
-  4218  crates/parcad-host/src/mcp.rs
+  4212  crates/parcad-host/src/mcp.rs
   3490  crates/parcad-host/src/service.rs
   2601  crates/parcad-core/src/graph.rs
   2298  crates/parcad-occt/src/serve.rs

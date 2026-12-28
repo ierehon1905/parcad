@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub(super) const STAYS: &[&str] = &[".exports"];
 /// Drawn again from the part where it is missing.
 const PICTURE: &str = "preview.png";
-/// Counts that change with every call, and what a client said of itself (`kept_sessions.rs`): they go with the next save, or within the minute.
-const FOLLOWS: &[&str] = &[crate::limits::LEDGER, crate::people::PROGRESS];
+/// Counts that change with every call, what a client said of itself (`kept_sessions.rs`), and which parts a link was offered for: they go with the next save, or within the minute.
+const FOLLOWS: &[&str] = &[crate::limits::LEDGER, crate::people::PROGRESS, crate::shared::offer::OFFERED];
 /// Written beside a file and moved into its place.
 const UNFINISHED: &[&str] = &[".partial", ".new"];
 /// A file changed so lately may change again within one tick of the clock its time is from.

@@ -66,13 +66,17 @@ pub(crate) fn tool_meta(tool: &str) -> Option<serde_json::Value> {
             // No page of its own: Claude's directory adds up the pages tools name, against 2 MB in all.
             Some(serde_json::json!({ "ui": { "visibility": ["app"] } }))
         }
+        // The page's Share button calls it as well as the model.
+        "share_part" => Some(serde_json::json!({ "ui": { "visibility": ["model", "app"] } })),
         _ => None,
     }
 }
 
 /// What the viewer page itself carries, on its `resources/read` content.
 pub(crate) fn resource_meta() -> serde_json::Value {
-    serde_json::json!({ "ui": { "prefersBorder": false, "preferredDisplayMode": "fullscreen" } })
+    // Copying a part's link: a client that grants nothing still shows it to select by hand.
+    let permissions = serde_json::json!({ "clipboardWrite": {} });
+    serde_json::json!({ "ui": { "prefersBorder": false, "preferredDisplayMode": "fullscreen", "permissions": permissions } })
 }
 
 /// What the viewer may report of how it was used: daily totals under these
@@ -107,6 +111,10 @@ pub(crate) const TALLIED: &[&str] = &[
     "part_picked",
     "back_to_parts",
     "request_sent",
+    // The Share button's panel opened, the part's link copied from it, and the link closed.
+    "share_opened",
+    "link_copied",
+    "link_closed",
     "theme_light",
     "theme_dark",
 ];

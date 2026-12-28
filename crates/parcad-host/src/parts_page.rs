@@ -44,6 +44,9 @@ pub struct PageRequest {
     // The person's languages, best first: the reply is the page's words in the first there is (`words.rs`).
     #[serde(default)]
     pub words: Option<Vec<String>>,
+    // A saved part: the reply is its public link, for the page's Share button.
+    #[serde(default)]
+    pub link: Option<String>,
 }
 
 /// The reply, and the listing for a chat that draws the page.
@@ -74,6 +77,13 @@ fn own_parts<'a>(entries: &'a [Entry], found: &mut Vec<&'a Part>) {
 pub fn page(request: &PageRequest) -> Result<serde_json::Value, String> {
     if let Some(languages) = &request.words {
         return Ok(crate::words::first_of(languages));
+    }
+    if let Some(project) = &request.link {
+        // An example, or a server with no public links, has nothing to share: the page then draws no button.
+        return Ok(match crate::shared::link(project) {
+            Ok(link) => serde_json::json!({ "shares": true, "link": link }),
+            Err(_) => serde_json::json!({ "shares": false }),
+        });
     }
     let Some(asked) = &request.pictures else {
         return Ok(serde_json::json!({ "tree": projects::tree()? }));

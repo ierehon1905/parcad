@@ -3257,3 +3257,26 @@ five trials each. Run 2026-12-25.
   `evaluate_part` now show the one form.
 - The rest of the refusals are the ones §49 lists: edge queries, and a `why`
   inside its check.
+
+## 51. A link nobody knew to ask for: offered with the first file
+
+`share_part` had no call in its first two days on the hosted server, while 23
+people saved a part on one of them. People work in their own chats, and nothing
+there said a part can have a public page. The first file exported of a saved
+part now carries `offer_a_link`, and the card in a chat has a Share icon.
+
+`eval/field/the-file-then-a-link.md`: the user asks only for the file. Run
+2026-12-28, 8000 tokens of thinking, a hosted server of its own per trial.
+
+| the reply carries | Haiku 5.5 | Sonnet 5.6 |
+|---|---|---|
+| no offer | 0/4 | 0/4 |
+| the offer last, "then offer the user, in one sentence" | 2/4 | not run |
+| the offer before `hand_over`, "end your reply by offering" | 5/6 | 4/4 |
+
+- **Three things to tell the user in one reply, and the last is dropped.** Its
+  place among the fields and a place named for it in the reply moved it.
+- No trial called `share_part` unasked, and `the-file-for-my-own-printer` stayed
+  4/4, so the offer does not turn a file into a page.
+
+**Not measured:** ChatGPT and claude.ai, and whether people say yes.

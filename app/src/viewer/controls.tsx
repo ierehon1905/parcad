@@ -32,6 +32,7 @@ import type { Bounds, Viewport } from "../viewport";
 import { card, type Photographer } from "../photo-tracer";
 import { leftAs, noLonger, photographing } from "./left-as";
 import { clearMarks, drawing, heard, markable, markCount, pencil, takePencil } from "./marks";
+import { ShareButton } from "./share";
 import { count } from "./tally";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
@@ -278,11 +279,14 @@ function OnView({
           }
         />
         <div class="relative z-40 flex flex-col items-end gap-2">
-          {target && onRequestDisplayMode && (
-            <Glass variant="hud" layout="pointer-events-auto p-1">
-              <IconButton icon={expanded ? "collapse" : "expand"} label={modeLabel} onClick={() => onRequestDisplayMode(target)} {...tip({ title: modeLabel })} />
-            </Glass>
-          )}
+          <div class="relative z-50 flex gap-2">
+            <ShareButton />
+            {target && onRequestDisplayMode && (
+              <Glass variant="hud" layout="pointer-events-auto p-1">
+                <IconButton icon={expanded ? "collapse" : "expand"} label={modeLabel} onClick={() => onRequestDisplayMode(target)} {...tip({ title: modeLabel })} />
+              </Glass>
+            )}
+          </div>
           {view.value !== "photo" && <Tools />}
         </div>
       </div>

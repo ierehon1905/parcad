@@ -9,13 +9,13 @@ mod check;
 const PLATE: &str = "return box(40, 20, 5);";
 
 /// A server whose accounts can share, and one of its accounts.
-struct Stand {
+pub(crate) struct Stand {
     root: PathBuf,
     shares: Arc<Shares>,
 }
 
 impl Stand {
-    fn new(label: &str) -> Stand {
+    pub(crate) fn new(label: &str) -> Stand {
         let root = fresh_root(label);
         let tenants = root.join("tenants");
         std::fs::create_dir_all(&tenants).unwrap();
@@ -29,7 +29,7 @@ impl Stand {
         Stand { root, shares: Arc::new(shares) }
     }
 
-    fn account(&self, id: &str) -> Arc<Tenant> {
+    pub(crate) fn account(&self, id: &str) -> Arc<Tenant> {
         let limits = Limits { shared_parts: Some(2), ..Limits::hosted() };
         let mut tenant = Arc::try_unwrap(hosted_with(id, &self.shares.tenants, limits, None)).unwrap_or_else(|_| panic!("one holder"));
         tenant.shares = Some(self.shares.clone());
@@ -111,6 +111,45 @@ fn a_link_is_the_same_through_every_version_and_every_stop() {
         assert!(matches!(stand.shares.find(slug_of(&first)), Found::NoLongerShared));
         assert!(stop("Desk clip").unwrap_err().contains("is not shared"));
         assert_eq!(share_unbuilt("Desk clip").unwrap().url, first.url, "sharing again brings the link back");
+    });
+}
+
+#[test]
+fn a_link_is_offered_once_and_only_for_a_part_never_shared() {
+    let stand = Stand::new("shared-offer");
+    as_build(stand.account("acme"), || {
+        projects::write("Desk clip", PLATE).unwrap();
+        projects::write("Known clip", PLATE).unwrap();
+        share_unbuilt("Known clip").unwrap();
+        assert!(!offer::due("Known clip"), "its owner has a link already");
+        assert!(!offer::due("Nothing saved"));
+        assert!(offer::due("Desk clip"));
+        assert!(!offer::due("Desk clip"), "a second file brings no second offer");
+    });
+    as_build(stand.account("other"), || {
+        projects::write("Desk clip", PLATE).unwrap();
+        assert!(offer::due("Desk clip"), "another person's part of the same name");
+    });
+    let unshared = tenant::tests::hosted_at("plain", &stand.root.join("plain"));
+    as_build(unshared, || {
+        projects::write("Desk clip", PLATE).unwrap();
+        assert!(!offer::due("Desk clip"), "a server with no public links offers none");
+    });
+}
+
+#[test]
+fn the_card_reads_the_link_of_its_part() {
+    let stand = Stand::new("shared-card");
+    let read = |project: &str| {
+        let asked = serde_json::from_value(serde_json::json!({ "link": project })).unwrap();
+        crate::parts_page::page(&asked).unwrap()
+    };
+    as_build(stand.account("acme"), || {
+        projects::write("Desk clip", PLATE).unwrap();
+        assert_eq!(read("Desk clip"), serde_json::json!({ "shares": true, "link": null }));
+        let shared = share_unbuilt("Desk clip").unwrap();
+        assert_eq!(read("Desk clip")["link"]["url"], shared.url);
+        assert_eq!(read("Nothing saved"), serde_json::json!({ "shares": false }));
     });
 }
 

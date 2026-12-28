@@ -120,6 +120,7 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
     schema
 }
 
+mod handing;
 mod share;
 #[cfg(test)]
 pub(crate) use share::builds as sharing_builds;
@@ -1168,13 +1169,8 @@ pub struct Exported {
     /// of your own, where `path` is the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
-    /// With `url`: how to hand the file to the person, read at the moment of
-    /// delivery by any client, which server instructions may not reach.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hand_over: Option<&'static str>,
-    /// Where `send_feedback` is listed: a print is the one result no tool measures.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    after_printing: Option<&'static str>,
+    #[serde(flatten)]
+    handing: handing::Handing,
     bytes: usize,
     format: String,
     /// The part in the file, measured off the build that wrote it: size,
@@ -1757,6 +1753,7 @@ impl Parcad {
             }
 
             let kept = service::keep_export(&filename, &export.bytes)?;
+            let as_saved = source.project.as_deref().filter(|_| source.edits_applied == 0 && passed.allow_failing.is_none());
             let file = kept.file.to_string_lossy();
             // A tab has no application to open a file in; it hands every
             // export to the browser, which is the user's copy.
@@ -1774,8 +1771,7 @@ impl Parcad {
                     open_error,
                     downloaded,
                     path: kept.path,
-                    hand_over: kept.url.is_some().then_some(HAND_OVER),
-                    after_printing: (hears_back && kept.url.is_some()).then_some(AFTER_PRINTING),
+                    handing: handing::Handing::of(as_saved, kept.url.is_some(), hears_back),
                     url: kept.url,
                     verdicts: door.verdicts,
                     allow_failing: passed.allow_failing,
@@ -2342,13 +2338,6 @@ const PEOPLE: &str = "Most people here are new to CAD: ask one thing at a time, 
 you, choose and say you chose it, rather than wait for it; once the key sizes are known, build and show it; before \
 exporting, ask how files reach their printer.";
 
-const HAND_OVER: &str = "Give the user this one file and say which earlier ones it replaces. If you don't \
-know how files reach their printer, ask: a phone app may not open a downloaded file. Print settings only \
-if asked, as a short note for whoever prints.";
-
-const AFTER_PRINTING: &str = "Ask the user to come back and say how the print came out: send_feedback passes \
-their words to parcad's developer.";
-
 /// Only where a view is a file the user can open.
 const PICTURES: &str = " The user may not see a tool's pictures: to show one, paste its \
 `markdown` line.";
@@ -2435,7 +2424,8 @@ impl ServerHandler for Parcad {
         let draws = renders_the_viewer(&context);
         // The viewer's counts ride on view_part and build nothing: a light call, never one the loop guard counts.
         let alone = |tool: &str, field| request.name == tool && request.arguments.as_ref().is_some_and(|a| a.len() == 1 && a.contains_key(field));
-        let (counting, drawing, speaking) = (alone("view_part", "tally"), alone("view_part", "draw"), alone("parts_page", "words"));
+        let (counting, drawing) = (alone("view_part", "tally"), alone("view_part", "draw"));
+        let speaking = alone("parts_page", "words") || alone("parts_page", "link");
         stats::asked_again(&tenant, stats::Asked::Tool(&request.name), &request.name, &arguments, client);
         // A viewer waiting for its part to change holds a call open the whole time and costs nothing: no slot, no rate, no totals.
         if request.name == "watch_part" {
@@ -2493,7 +2483,7 @@ impl ServerHandler for Parcad {
                 (outcome_of(&replied), replied)
             }
         };
-        // The counts, the page's words, and pictures for the cards on screen, are what the page did, not a call the person made: no activity, no streak, no time.
+        // The counts, the page's words, its part's link, and pictures for the cards on screen, are what the page did, not a call the person made: no activity, no streak, no time.
         if counting || drawing || speaking {
             return replied;
         }
@@ -4992,14 +4982,14 @@ mod tests {
         let on_b = tenant::tests::as_build(b.clone(), export);
         let folder = on_a.path.strip_prefix(".exports/").and_then(|rest| rest.strip_suffix("/part.stl")).expect("under a folder of its own");
         assert_eq!(folder.len(), 12, "shown relative to the account's root, under its bytes' folder: {}", on_a.path);
-        assert_eq!(on_a.after_printing, None, "no edge, no word about send_feedback");
+        assert_eq!(on_a.handing.asks_for(), (false, true, false), "no edge, no word about send_feedback");
         let behind_an_edge = tenant::tests::as_build(a.clone(), || {
             let request: Args<ExportRequest> =
                 serde_json::from_value(serde_json::json!({ "script": "return box(10, 20, 30);", "format": "stl" })).unwrap();
             let parcad = Parcad::new().with_capability(service::capability(true).with_courier(true));
             run(parcad.export_part(Parameters(request))).expect("exported").0.measured
         });
-        assert_eq!(behind_an_edge.after_printing, Some(AFTER_PRINTING));
+        assert_eq!(behind_an_edge.handing.asks_for(), (false, true, true), "a script has no part to link to");
         assert_eq!(on_b.path, on_a.path, "the same bytes are the same name, each under its own root");
         assert!(a.root.join(&on_a.path).is_file());
         assert!(b.root.join(&on_b.path).is_file());

@@ -29,6 +29,9 @@ export type Tallied =
   | "part_picked"
   | "back_to_parts"
   | "request_sent"
+  | "share_opened"
+  | "link_copied"
+  | "link_closed"
   | "theme_light"
   | "theme_dark";
 

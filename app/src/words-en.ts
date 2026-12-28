@@ -80,6 +80,15 @@ export const EN = {
   flip: "Flip the cut",
   flipText: "Keep the other half.",
 
+  // The part's public link.
+  share: "Share",
+  sharedText: "Anyone with the link can open, download and copy this part.",
+  copyLink: "Copy link",
+  makingLink: "Making the link…",
+  linkCopied: "Copied",
+  stopSharing: "Stop sharing",
+  linkNotPassed: "This chat did not pass the request on. Ask the assistant for a link.",
+
   // A photo of the part.
   photoSetup: "Setting up the photo…",
   photoLoading: (percent: number) => `Loading the photo… ${percent}%`,
