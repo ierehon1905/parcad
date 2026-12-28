@@ -355,6 +355,10 @@ p95; the first sending took 25 s; an empty server had every account in 7.8 s; no
 file, time or folder differed. Of 29 saves told of before the server was killed,
 none was missing on the next one.
 
+On mcp.parcad.dev the same day, with one write to R2 taking 150 ms: a save waits
+400 ms at the median and 580 ms at most, of the 1.9 s that `save_project` takes; an
+empty disk has all 235 accounts in 3.3 s.
+
 ## Shared parts
 
 `--shared-at https://parcad.dev/p` (`PARCAD_SHARED_AT` in the container) lets
