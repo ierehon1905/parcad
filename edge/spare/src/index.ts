@@ -52,6 +52,8 @@ export class Spare extends DurableObject<Env> {
   private up: Promise<void> | undefined;
   private asked = Date.now();
   private briefly = false;
+  /** The server on its way out, which nobody is to be sent to. */
+  private leaving: Promise<void> | undefined;
 
   private get container(): Container {
     if (!this.ctx.container) throw new Error("this object has no container: spare/wrangler.toml names one");
@@ -67,7 +69,7 @@ export class Spare extends DurableObject<Env> {
 
   private awake(): Promise<void> {
     if (!this.container.running) this.up = undefined;
-    this.up ??= this.wake().catch((failure) => {
+    this.up ??= (this.leaving ?? Promise.resolve()).then(() => this.wake()).catch((failure) => {
       this.up = undefined;
       throw failure;
     });
@@ -76,7 +78,7 @@ export class Spare extends DurableObject<Env> {
 
   private async wake(): Promise<void> {
     const { container, image } = this;
-    if (container.running && (await container.inspect())?.labels.image !== image.label) await this.stop();
+    if (container.running && (await container.inspect())?.labels.image !== image.label) await this.leave();
     let died: string | undefined;
     if (!container.running) {
       container.start({
@@ -109,8 +111,13 @@ export class Spare extends DurableObject<Env> {
     throw new Error(`the spare did not start: ${died ?? `no answer in ${READY_WITHIN_MS / 1000} s`}`);
   }
 
-  private async stop(): Promise<void> {
+  private stop(): Promise<void> {
     this.up = undefined;
+    this.leaving ??= this.leave().finally(() => (this.leaving = undefined));
+    return this.leaving;
+  }
+
+  private async leave(): Promise<void> {
     const stopped = this.container.monitor().catch(() => undefined);
     this.container.signal(SIGTERM);
     await Promise.race([stopped, scheduler.wait(STOPS_WITHIN_MS)]);

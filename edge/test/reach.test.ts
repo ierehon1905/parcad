@@ -24,7 +24,7 @@ const at = (one: { port?: number }) => `http://127.0.0.1:${one.port}`;
 /** The host as `handler` has it, healthy unless it says otherwise, and a spare that repeats what it is asked. */
 function pair(handler: Handler, healthy = () => true) {
   const seen: string[] = [];
-  const host = server((request) => (new URL(request.url).pathname === "/api/health" ? (healthy() ? says("ok") : new Response("gone", { status: 530 })) : handler(request)));
+  const host = server((request) => (new URL(request.url).pathname === "/api/health" ? (healthy() ? Response.json({ version: "0.0.94" }) : new Response("gone", { status: 530 })) : handler(request)));
   const spare = server(async (request) => {
     seen.push(`${request.method} ${new URL(request.url).pathname}${new URL(request.url).search} ${request.headers.get("authorization")} ${await request.text()}`);
     return says("the spare");

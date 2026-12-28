@@ -385,7 +385,8 @@ another version, does not wake or fails: then the line is as it was.
 **Two servers on one storage** (`crates/parcad-host/src/bucket/beside.rs`) see each
 other's work: before a request, a server asks storage whether the account's head is the
 one it knows (an answer is good for 2 s), and fetches what is newer. Both cannot write
-over each other, as said above. A spare deletes nothing: the hourly sweep and the daily
+over each other, as said above. An account deleted from storage goes from a spare's disk
+too. A spare deletes nothing in storage: the hourly sweep and the daily
 look through the bucket are the host's.
 
 What the spare does without: links to files exported on the host open again once the
@@ -398,11 +399,13 @@ kept, and the built-in assistant is a service of the host's own box.
 | `PARCAD_FAR` | on the host: where the spare is reached, the edge's own address (`https://mcp.example.com`); unset, builds wait here |
 | `PARCAD_FAR_KEY` | on both: any long random text. The edge's `/far/` opens to it and to nothing else |
 | `PARCAD_FAR_BUILDS` | how many builds the host sends at once, 8 unless set |
-| `PARCAD_TOKENS`, `PARCAD_LINK_SECRET` | in the container: the text of the tokens file, and the link secret in base64, where no file can be mounted |
+| `PARCAD_LINK_SECRET` | in the container: the link secret in base64, where no file can be mounted |
 
-The Worker's one secret, `SETTINGS`, is the host's environment as JSON with those two
-in it; the spare's own differences are in `edge/spare/src/index.ts`. Change a setting or a token on the host,
-and put `SETTINGS` again. `release.yml` puts each version to sleep there; the token it
+The Worker's one secret, `SETTINGS`, is the host's environment as JSON with the link
+secret in it; the spare's own differences are in `edge/spare/src/index.ts`. Change a setting
+on the host, and put `SETTINGS` again. Tokens and revoked accounts need no such step: the host
+puts them in storage (sealed, `server/doors`) as it starts, and a spare opens to those alone,
+stopping within a minute when they change. `release.yml` puts each version to sleep there; the token it
 deploys with needs *Containers: Edit* beside *Workers Scripts: Edit*. Once a day the
 Worker wakes the spare, has it build and measure a part (`/api/ready`), compares its
 version with the host's, and writes to the developer's chat if anything is wrong.

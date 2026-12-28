@@ -629,3 +629,58 @@ async fn a_chat_begun_a_moment_ago_goes_on_at_the_spare() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+#[tokio::test]
+async fn a_call_that_changed_nothing_keeps_its_answer_when_the_account_is_replaced() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    one.saves("acme", "a.js", "1").await.unwrap();
+    let spare = Server::spare(&storage);
+    spare.bucket.arrive_all().await.unwrap();
+    let slow = before(&one.tenant("acme")).await;
+    spare.saves("acme", "b.js", "2").await.unwrap();
+    assert_eq!(one.finds("acme", "b.js").await.as_deref(), Some("2"));
+    slow.settled().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_deleted_account_goes_from_the_spare_and_is_not_sent_again() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    one.saves("acme", "a.js", "1").await.unwrap();
+    one.saves("bolt", "a.js", "1").await.unwrap();
+    let spare = Server::spare(&storage);
+    spare.bucket.arrive_all().await.unwrap();
+    for id in ["acme", "bolt"] {
+        assert!(one.bucket.delete(&TenantId::new(id).unwrap()).await.unwrap());
+    }
+    assert_eq!(spare.finds("bolt", "a.js").await, None, "by a request of its own");
+    one.saves("other", "a.js", "1").await.unwrap();
+    one.bucket.keep_up_once().await;
+    spare.bucket.keep_up_once().await;
+    spare.bucket.keep_up_once().await;
+    assert_eq!(spare.read("acme", "a.js"), None);
+    assert_eq!(spare.bucket.accounts_there().await.unwrap().iter().map(|id| id.as_str()).collect::<Vec<_>>(), ["other"]);
+}
+
+#[tokio::test]
+async fn a_spare_opens_to_whom_the_server_does_and_stops_when_that_changes() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    let spare = Server::spare(&storage);
+    assert!(spare.bucket.doors().await.unwrap_err().contains("who may come in"));
+    one.bucket.opens_to(Doors::new("acme aa\n".into(), &[]));
+    one.bucket.keep_up_once().await;
+    let doors = spare.bucket.doors().await.unwrap();
+    assert_eq!(doors.tokens, "acme aa\n");
+    spare.bucket.opens_to(doors);
+    spare.bucket.keep_up_once().await;
+    let moved = || tokio::time::timeout(Duration::from_millis(50), spare.bucket.doors_moved());
+    assert!(moved().await.is_err(), "the same ones");
+
+    one.bucket.opens_to(Doors::new(String::new(), &[TenantId::new("acme").unwrap()]));
+    one.bucket.keep_up_once().await;
+    spare.bucket.keep_up_once().await;
+    moved().await.expect("told");
+    assert_eq!(spare.bucket.doors().await.unwrap().revoked, ["acme"], "and it wrote nothing over them");
+}

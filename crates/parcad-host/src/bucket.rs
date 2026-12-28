@@ -14,6 +14,7 @@
 
 mod arrive;
 mod beside;
+mod doors;
 mod folder;
 mod keep;
 mod seal;
@@ -23,6 +24,7 @@ mod tidy;
 
 use crate::tenant::{Mode, Tenant, TenantId};
 pub use beside::{caught_up, send_soon};
+pub use doors::Doors;
 use folder::{Entry, Known, Seen};
 use object_store::path::Path as At;
 use object_store::{ObjectStore, ObjectStoreExt};
@@ -179,7 +181,10 @@ pub struct Bucket {
     others: Mutex<beside::Said>,
     /// Whether this server wrote a head since it last said so.
     changed: std::sync::atomic::AtomicBool,
-    /// How many times each place was replaced by what another server made of it.
+    /// What this server opens to, once it is known.
+    doors: Mutex<Option<Doors>>,
+    doors_moved: tokio::sync::Notify,
+    /// How many times each place was replaced with something in it that storage never had.
     replaced: Mutex<HashMap<String, u64>>,
 }
 
@@ -255,6 +260,8 @@ impl Bucket {
             asked: Mutex::default(),
             others: Mutex::default(),
             changed: std::sync::atomic::AtomicBool::new(false),
+            doors: Mutex::default(),
+            doors_moved: tokio::sync::Notify::new(),
             replaced: Mutex::default(),
         }))
     }
@@ -316,6 +323,10 @@ impl Bucket {
 
     fn times_replaced(&self, place: &Place) -> u64 {
         self.replaced.lock().unwrap_or_else(|e| e.into_inner()).get(&place.name).copied().unwrap_or(0)
+    }
+
+    fn is_spare(&self) -> bool {
+        self.name == "spare"
     }
 
     fn failing(&self) -> bool {
@@ -389,7 +400,7 @@ impl Before {
         if !changed {
             return Ok(());
         }
-        // What this request wrote went aside with the folder it wrote in.
+        // What this request wrote may have gone aside with the folder it wrote in.
         if bucket.times_replaced(&place) != replaced {
             return Err(Unkept::Elsewhere.told());
         }

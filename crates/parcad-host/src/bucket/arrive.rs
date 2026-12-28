@@ -101,7 +101,16 @@ impl Bucket {
         let read = place.clone();
         let (notes, here) = blocking(move || Ok((read.read_notes(), read.folder.is_dir()))).await?;
         let Some((head, version)) = self.head(place).await? else {
-            if notes.version.is_some() {
+            // All a spare has came from storage: what is there no more was deleted, and is not sent again.
+            if notes.version.is_some() && self.is_spare() {
+                let gone = place.clone();
+                blocking(move || {
+                    std::fs::remove_dir_all(&gone.folder).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| Unkept::Broken(format!("deleting {}: {e}", gone.folder.display())))?;
+                    gone.write_notes(&Notes::default())
+                })
+                .await?;
+                self.count_replaced(place);
+            } else if notes.version.is_some() {
                 eprintln!("parcad: {} was in storage and is not any more; it is sent again from this disk", place.name);
                 let place = place.clone();
                 blocking(move || place.write_notes(&Notes::default())).await?;
@@ -119,14 +128,19 @@ impl Bucket {
         }
         let arriving = place.notes.join("arriving");
         self.fetch(place, &head, &arriving).await?;
-        let (name, place, tenants) = (place.name.clone(), place.clone(), self.tenants.clone());
-        blocking(move || {
+        let (at, tenants, bucket) = (place.clone(), self.tenants.clone(), self.clone());
+        let lost = blocking(move || {
+            let place = at;
             let moved = |from: &Path, to: &Path| std::fs::rename(from, to).map_err(|e| Unkept::Broken(format!("moving {} to {}: {e}", from.display(), to.display())));
             let put_aside = place.folder.exists().then(|| aside(&place.notes));
             if let Some(aside) = &put_aside {
                 eprintln!("parcad: {} is newer in storage; what was on this disk is in {}", place.name, aside.display());
                 moved(&place.folder, aside)?;
             }
+            // Only what storage never had is lost to whoever is changing the account now.
+            let lost = put_aside.as_ref().is_some_and(|aside| {
+                folder::difference(aside, &place.name, &bucket.seal, &notes.head.files, &notes.head.folders, &notes.known).map_or(true, |unsent| unsent.weighty)
+            });
             moved(&arriving, &place.folder)?;
             for stays in put_aside.iter().flat_map(|aside| folder::STAYS.iter().map(move |name| (aside.join(name), name))).filter(|(from, _)| from.exists()) {
                 moved(&stays.0, &place.folder.join(stays.1))?;
@@ -134,11 +148,17 @@ impl Bucket {
             if let Some(id) = place.name.strip_prefix("accounts/").and_then(|id| TenantId::new(id).ok()) {
                 crate::shared::point_again(&tenants, &id).map_err(Unkept::Broken)?;
             }
-            place.write_notes(&Notes { version: Some(version), head, ..Notes::default() })
+            place.write_notes(&Notes { version: Some(version), head, ..Notes::default() }).map(|()| lost)
         })
         .await?;
-        *self.replaced.lock().unwrap_or_else(|e| e.into_inner()).entry(name).or_default() += 1;
+        if lost {
+            self.count_replaced(place);
+        }
         Ok(Came::Fetched)
+    }
+
+    fn count_replaced(&self, place: &Place) {
+        *self.replaced.lock().unwrap_or_else(|e| e.into_inner()).entry(place.name.clone()).or_default() += 1;
     }
 
     /// Bring the chats begun on another server to a folder that is otherwise as storage has it.

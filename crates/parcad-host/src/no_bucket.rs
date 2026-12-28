@@ -7,6 +7,10 @@ use crate::tenant::Tenant;
 pub enum Bucket {}
 
 impl Bucket {
+    pub async fn doors_moved(&self) {
+        match *self {}
+    }
+
     pub fn takes_saves(&self) -> Result<(), String> {
         match *self {}
     }

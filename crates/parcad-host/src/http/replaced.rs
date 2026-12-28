@@ -114,8 +114,16 @@ async fn watched(State((serving, mut ended)): State<(Arc<Serving>, watch::Receiv
 }
 
 /// What `docker stop` sends. The first process of a container is not stopped by it unless it listens,
-/// and was killed ten seconds later with its calls.
-pub(super) async fn told_to_stop() {
+/// and was killed ten seconds later with its calls. A spare also stops once who may come in has changed.
+pub(super) async fn told_to_stop(bucket: Option<Arc<crate::bucket::Bucket>>) {
+    let Some(bucket) = bucket else { return signalled().await };
+    tokio::select! {
+        () = signalled() => {}
+        () = bucket.doors_moved() => {}
+    }
+}
+
+async fn signalled() {
     #[cfg(unix)]
     if let Ok(mut told) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
         told.recv().await;

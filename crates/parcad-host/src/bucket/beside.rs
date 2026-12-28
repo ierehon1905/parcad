@@ -66,7 +66,9 @@ impl Bucket {
         let known = version.is_some();
         match self.store.get_opts(&place.head(), GetOptions { if_none_match: version, head: !known, ..Default::default() }).await {
             Ok(_) => Ok(true),
-            Err(object_store::Error::NotModified { .. } | object_store::Error::NotFound { .. }) => Ok(false),
+            Err(object_store::Error::NotModified { .. }) => Ok(false),
+            // Deleted by the server a spare stands in for.
+            Err(object_store::Error::NotFound { .. }) => Ok(known && self.is_spare()),
             Err(e) => Err(silent(e)),
         }
     }

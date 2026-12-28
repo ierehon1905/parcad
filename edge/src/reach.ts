@@ -27,8 +27,8 @@ const goneUntil = new Map<string, number>();
 async function alive(env: Env): Promise<boolean> {
   try {
     const answer = await fetch(new URL("/api/health", env.ORIGIN), { redirect: "manual", signal: AbortSignal.timeout(ALIVE_WITHIN_MS) });
-    await answer.body?.cancel();
-    return answer.ok && answer.headers.has(ANSWERED);
+    // By what it says and not by ANSWERED: a host gone back to an older version is there too.
+    return answer.ok && typeof ((await answer.json()) as { version?: unknown }).version === "string";
   } catch {
     return false;
   }

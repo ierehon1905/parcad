@@ -26,8 +26,8 @@ dockerfile = "./Dockerfile"
 # Which the spare asks whether it is back, and whether both run one version.
 HOST = "https://origin.parcad.dev"
 
-# The secret SETTINGS holds what the host itself runs with, as JSON of its environment, with two of its files:
-# PARCAD_TOKENS and PARCAD_LINK_SECRET (packaging/docker/entrypoint.sh).
+# The secret SETTINGS holds what the host itself runs with, as JSON of its environment, with one of its files:
+# PARCAD_LINK_SECRET (packaging/docker/entrypoint.sh). Who may come in it reads from storage.
 
 # The developer's chat, for the daily check alone.
 [[services]]

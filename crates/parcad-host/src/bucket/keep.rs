@@ -198,13 +198,14 @@ impl Bucket {
         }
         if done.is_ok() {
             done = self.hear_the_others().await.and(done);
+            done = self.mind_the_doors().await.and(done);
         }
         if !matches!(done, Err(Unkept::Silent(_))) {
             if let Some((since, _)) = self.health.lock().unwrap_or_else(|e| e.into_inner()).failing.take() {
                 eprintln!("parcad: storage takes parts again, after {} s", crate::limits::unix_now().saturating_sub(since));
             }
             // A spare's disk is new at every start, and the server it stands in for tidies.
-            if self.name != "spare" {
+            if !self.is_spare() {
                 self.tidy_when_due().await;
             }
         }

@@ -556,7 +556,7 @@ fn secret_beside(tokens: &std::path::Path) -> PathBuf {
 /// is one server for many accounts instead: no UI, every request a bearer's.
 fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     let options = serve_options(args)?;
-    let Some(flags) = options.hosted else {
+    let Some(mut flags) = options.hosted else {
         parcad_host::service::cap_builds(options.builds).map_err(anyhow::Error::msg)?;
         return host(options.address.port());
     };
@@ -566,7 +566,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
     let mut runtime = None;
     let bucket = accounts_bucket(&flags, &mut runtime)?;
-    let spare = spare::spare(&mut runtime)?;
+    let spare = spare::spare(&mut flags, bucket.as_deref(), &mut runtime)?;
     let people = match &flags.stats {
         Some(dir) => Some(std::sync::Arc::new(parcad_host::people::People::open(dir).map_err(anyhow::Error::msg)?)),
         None => None,

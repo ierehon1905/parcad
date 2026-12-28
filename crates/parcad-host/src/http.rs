@@ -102,7 +102,6 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
     if let Some(accounts) = accounts.as_ref().filter(|accounts| !accounts.policy().spare.stands_in) {
         crate::storage::sweep_every_hour(accounts.tenants().to_path_buf(), accounts.links().lifetime(), accounts.policy().limits);
     }
-    #[cfg(feature = "bucket")]
     let bucket = accounts.as_ref().and_then(|accounts| accounts.policy().bucket.clone());
     #[cfg(feature = "bucket")]
     if let Some(bucket) = &bucket {
@@ -119,7 +118,7 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
     })?;
     eprintln!("{announcement}");
     let stopped = match serving {
-        Some(serving) => replaced::serve(listener, router, serving, replaced::told_to_stop()).await,
+        Some(serving) => replaced::serve(listener, router, serving, replaced::told_to_stop(bucket.clone())).await,
         None => axum::serve(listener, router).await,
     };
     #[cfg(feature = "bucket")]
