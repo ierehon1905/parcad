@@ -309,7 +309,7 @@ host_lane() {
   (cd relay && bun x tsc --noEmit && bun test test)
 
   lane_step "edge"
-  (cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/iterate/parcad" bun test test)
+  (cd edge && bun x tsc --noEmit && bun x tsc --noEmit -p spare && PARCAD_BIN="$PWD/../target/iterate/parcad" bun test test)
 
   kernel_worker --with-workspace
   host_tests_with_the_kernel
@@ -353,7 +353,7 @@ release_lane() {
 
   # In front of the release `parcad serve` just built, as `--hosted` with a pass.
   lane_step "edge"
-  (cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/release/parcad" bun test test)
+  (cd edge && bun x tsc --noEmit && bun x tsc --noEmit -p spare && PARCAD_BIN="$PWD/../target/release/parcad" bun test test)
 
   # After `cargo build`, which builds parcad-occt without its binary target and
   # so deletes a worker it finds beside it. See docs/DEV_GOTCHAS.md.

@@ -299,7 +299,7 @@ jobs:
         working-directory: edge
         env:
           PARCAD_BIN: ${{ github.workspace }}/parcad-server-x86_64-unknown-linux-gnu/parcad
-        run: bun install --frozen-lockfile && bun x tsc --noEmit && bun test test
+        run: bun install --frozen-lockfile && bun x tsc --noEmit && bun x tsc --noEmit -p spare && bun test test
 
   # The archive a release carries and the image made from it (packaging/docker),
   # put through every hosted path once while the corpus and the tests still run.
