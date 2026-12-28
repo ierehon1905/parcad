@@ -51,7 +51,11 @@ impl Seen {
 
 /// Whether nobody waits for `path`.
 pub(super) fn follows(path: &str) -> bool {
-    FOLLOWS.contains(&path) || path.strip_prefix(crate::kept_sessions::FOLDER).is_some_and(|session| session.starts_with('/'))
+    FOLLOWS.contains(&path) || is_session(path)
+}
+
+pub(super) fn is_session(path: &str) -> bool {
+    path.strip_prefix(crate::kept_sessions::FOLDER).is_some_and(|session| session.starts_with('/'))
 }
 
 pub(super) fn nanos(at: SystemTime) -> u64 {

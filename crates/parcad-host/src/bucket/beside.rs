@@ -31,6 +31,14 @@ pub async fn caught_up(tenant: &Tenant) {
     }
 }
 
+/// Send what `tenant`'s account has now, which nobody waits for and another server may be asked for in the next second.
+pub fn send_soon(tenant: &Tenant) {
+    let Some(bucket) = tenant.bucket.clone().filter(|_| tenant.mode == Mode::Hosted && !tenant.id.is_visitor()) else { return };
+    let place = bucket.account(&tenant.id);
+    // What does not get there now goes with the minute's look over everything.
+    tokio::spawn(async move { bucket.keep(&place, super::keep::What::Everything).await });
+}
+
 impl Bucket {
     pub(super) async fn catch_up(self: &Arc<Self>, place: &Place) {
         let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner()).entry(place.name.clone()).or_default().clone();

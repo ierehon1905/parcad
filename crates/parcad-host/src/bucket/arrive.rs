@@ -112,6 +112,7 @@ impl Bucket {
             return Ok(Came::Here);
         }
         if here && (notes.begun.as_ref() == Some(&head.write) || self.holds(place, &head).await?) {
+            self.bring_sessions(place, &head).await?;
             let place = place.clone();
             blocking(move || place.write_notes(&Notes { version: Some(version), head, ..Notes::default() })).await?;
             return Ok(Came::Here);
@@ -138,6 +139,24 @@ impl Bucket {
         .await?;
         *self.replaced.lock().unwrap_or_else(|e| e.into_inner()).entry(name).or_default() += 1;
         Ok(Came::Fetched)
+    }
+
+    /// Bring the chats begun on another server to a folder that is otherwise as storage has it.
+    async fn bring_sessions(self: &Arc<Self>, place: &Place, head: &Head) -> Result<(), Unkept> {
+        for (path, entry) in head.files.iter().filter(|(path, _)| folder::is_session(path)) {
+            let at = inside(&place.folder, path)?;
+            if at.exists() {
+                continue;
+            }
+            let (bytes, modified) = (self.blob(place, entry).await?, entry.modified);
+            blocking(move || {
+                let partial = at.with_extension("partial");
+                let written = std::fs::create_dir_all(at.with_file_name("")).and_then(|()| write_file(&partial, &bytes, modified)).and_then(|()| std::fs::rename(&partial, &at));
+                written.map_err(|e| Unkept::Broken(format!("writing {}: {e}", at.display())))
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     /// Whether the folder has just what `head` names, counts aside.

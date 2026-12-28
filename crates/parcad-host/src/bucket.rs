@@ -22,7 +22,7 @@ pub(crate) mod tests;
 mod tidy;
 
 use crate::tenant::{Mode, Tenant, TenantId};
-pub use beside::caught_up;
+pub use beside::{caught_up, send_soon};
 use folder::{Entry, Known, Seen};
 use object_store::path::Path as At;
 use object_store::{ObjectStore, ObjectStoreExt};

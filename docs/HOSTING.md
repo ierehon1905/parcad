@@ -640,6 +640,7 @@ A message names no account, address or part, because the counters name none.
 | alert | sound | begins | where to look |
 |---|---|---|---|
 | `down` | yes | `/api/health` has not answered for 3 minutes | the box silent too: the provider's panel. The box alive: the container, then the tunnel (`curl 127.0.0.1:20241/ready`) |
+| `spare` | no | the server's spare has answered for it for 2 minutes (`x-parcad-spare`); `down` takes its place if the spare falls too | as `down`: people work, and the server is still to be brought back ("A spare") |
 | `site` | yes | parcad.dev or its `/app/` the same | the last run of `web.yml` |
 | `signin` | yes | 3 sign-ins failed in an hour through one way in, and more than went through | that provider's status and keys; `edge/src/providers.ts`. `failed_email` is the mail service, `failed_server` our own page throwing: `edge/src/signin.ts` |
 | `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed` or `other`; or the box's own test part, a new one each hour, failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |

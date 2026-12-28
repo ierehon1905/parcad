@@ -57,6 +57,8 @@ impl SessionStore for KeptSessions {
         std::fs::write(&partial, said)?;
         std::fs::rename(&partial, &file)?;
         drop_oldest(&folder);
+        // The chat's next call may be answered by the spare.
+        crate::bucket::send_soon(&tenant::current());
         Ok(())
     }
 

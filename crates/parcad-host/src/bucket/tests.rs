@@ -613,3 +613,19 @@ async fn what_belongs_to_nobodys_request_follows_and_a_session_with_it() {
     spare.bucket.keep_up_once().await;
     assert_eq!(storage.puts.load(Ordering::Relaxed), puts);
 }
+
+#[tokio::test]
+async fn a_chat_begun_a_moment_ago_goes_on_at_the_spare() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    let spare = Server::spare(&storage);
+    spare.bucket.arrive_all().await.unwrap();
+    one.write("acme", ".sessions/0f.json", "{}");
+    send_soon(&one.tenant("acme"));
+    let began = std::time::Instant::now();
+    while spare.finds("acme", ".sessions/0f.json").await.is_none() {
+        assert!(began.elapsed() < Duration::from_secs(10), "it was never sent");
+        spare.bucket.asked.lock().unwrap().clear();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

@@ -20,6 +20,8 @@ pub async fn before_a_call(_: &Tenant, _: &str) -> Before {
 
 pub async fn caught_up(_: &Tenant) {}
 
+pub fn send_soon(_: &Tenant) {}
+
 pub async fn before(_: &Tenant) -> Before {
     Before
 }
