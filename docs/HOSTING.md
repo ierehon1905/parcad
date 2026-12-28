@@ -419,6 +419,21 @@ Measured 2026-12-28 with 0.0.94: awake in 0.65 to 1.3 s (12 times; 6.2 s the fir
 an image is used). Everyday examples took 0.3 to 3.6 s there against 0.3 to 2.3 s on the
 host's 6 shared vCPU, and `pleated-shade`, the heaviest one, 35 to 63 s.
 
+Rehearsed the same day, 8 clients saving, building, chatting and reading back 20 times a
+second. The host killed for 20 s: 956 requests, none failed, the longest took 0.7 s. The
+host hung for 15 s with its connections open: 788 requests, none failed, the longest
+took 8.7 s. Chats begun before went on, and every save read back. A token taken away on
+the host was refused by the spare a minute later.
+
+Clients that build `wash-bottle` without a pause, each time another part, on a host with
+2 places and 3 CPUs:
+
+| Clients | Host alone | With the spare |
+|---|---|---|
+| 2 | 46 a minute, 2.6 s at the median | 50, 2.2 s |
+| 6 | 58, 6.1 s | 102, 2.8 s |
+| 12 | 52, 13.4 s | 130, 4.6 s |
+
 ## Shared parts
 
 `--shared-at https://parcad.dev/p` (`PARCAD_SHARED_AT` in the container) lets
