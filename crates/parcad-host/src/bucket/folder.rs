@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Folders that stay on the server: exports, which are made again, and what a client said of itself, which is in no backup.
-const STAYS: &[&str] = &[".exports", crate::kept_sessions::FOLDER];
+/// Stays on the server: exports, which are made again.
+pub(super) const STAYS: &[&str] = &[".exports"];
 /// Drawn again from the part where it is missing.
 const PICTURE: &str = "preview.png";
-/// Counts that change with every call: they go with the next save, or within the minute.
+/// Counts that change with every call, and what a client said of itself (`kept_sessions.rs`): they go with the next save, or within the minute.
 const FOLLOWS: &[&str] = &[crate::limits::LEDGER, crate::people::PROGRESS];
 /// Written beside a file and moved into its place.
 const UNFINISHED: &[&str] = &[".partial", ".new"];
@@ -49,9 +49,9 @@ impl Seen {
     }
 }
 
-/// Whether `path` is a count, which nobody waits for.
+/// Whether nobody waits for `path`.
 pub(super) fn follows(path: &str) -> bool {
-    FOLLOWS.contains(&path)
+    FOLLOWS.contains(&path) || path.strip_prefix(crate::kept_sessions::FOLDER).is_some_and(|session| session.starts_with('/'))
 }
 
 pub(super) fn nanos(at: SystemTime) -> u64 {

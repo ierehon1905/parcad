@@ -359,6 +359,63 @@ On mcp.parcad.dev the same day, with one write to R2 taking 150 ms: a save waits
 400 ms at the median and 580 ms at most, of the 1.9 s that `save_project` takes; an
 empty disk has all 235 accounts in 3.3 s.
 
+## A spare
+
+A second server that sleeps and costs next to nothing until it is needed: the same
+image in a Cloudflare Container (`edge/spare/`), on the same storage. It needs an edge
+(`edge/`) and "Parts in storage" with `PARCAD_BUCKET_FIRST=1`. It does two things.
+
+**It stands in for a host that cannot be reached** (`edge/src/reach.ts`).
+
+- Every answer the host itself gives carries `x-parcad-answered`, its errors too. A
+  5xx without it, a refused connection, or 5 s of silence with `/api/health` silent as
+  well, and the edge asks the same request of the spare, a save included: nobody was
+  told it is saved, and one that did reach storage is found there.
+- A host found gone is asked for its health again after 15 s, and gets people back
+  the moment it answers. A long build is waited for as before.
+- What the spare answers carries `x-parcad-spare: 1`, for whoever watches the server.
+
+**It takes builds while every place on the host is taken** (`crates/parcad-host/src/far.rs`).
+A build that has waited 1 s wakes the spare, and whichever place is free first, here or
+there, takes it. Only the request to the kernel travels, and the kernel's reply comes
+back: the script, the account and its limits stay on the host. A build that reads or
+writes a file of the host's disk stays, and so does every one while the spare runs
+another version, does not wake or fails: then the line is as it was.
+
+**Two servers on one storage** (`crates/parcad-host/src/bucket/beside.rs`) see each
+other's work: before a request, a server asks storage whether the account's head is the
+one it knows (an answer is good for 2 s), and fetches what is newer. Both cannot write
+over each other, as said above. A spare deletes nothing: the hourly sweep and the daily
+look through the bucket are the host's.
+
+What the spare does without: links to files exported on the host open again once the
+host is back (a new export gives a new link), the daily totals of that time are not
+kept, and the built-in assistant is a service of the host's own box.
+
+| Setting | |
+|---|---|
+| `PARCAD_SPARE=1` | this server is a spare |
+| `PARCAD_FAR` | on the host: where the spare is reached, the edge's own address (`https://mcp.example.com`); unset, builds wait here |
+| `PARCAD_FAR_KEY` | on both: any long random text. The edge's `/far/` opens to it and to nothing else |
+| `PARCAD_FAR_BUILDS` | how many builds the host sends at once, 8 unless set |
+| `PARCAD_TOKENS`, `PARCAD_LINK_SECRET` | in the container: the text of the tokens file, and the link secret in base64, where no file can be mounted |
+
+The Worker's one secret, `SETTINGS`, is the host's environment as JSON with those two
+in it; the spare's own differences are in `edge/spare/src/index.ts`. Change a setting or a token on the host,
+and put `SETTINGS` again. `release.yml` puts each version to sleep there; the token it
+deploys with needs *Containers: Edit* beside *Workers Scripts: Edit*. Once a day the
+Worker wakes the spare, has it build and measure a part (`/api/ready`), compares its
+version with the host's, and writes to the developer's chat if anything is wrong.
+
+One container of 8 vCPU and 16 GiB, never more, so a day of it at full load is about
+$17; asleep it costs nothing beyond the Workers plan's $5 a month. It sleeps after 10
+minutes with no request, and once the host is back it does not wait for clients that
+only hold a stream open.
+
+Measured 2026-12-28 with 0.0.94: awake in 0.65 to 1.3 s (12 times; 6.2 s the first time
+an image is used). Everyday examples took 0.3 to 3.6 s there against 0.3 to 2.3 s on the
+host's 6 shared vCPU, and `pleated-shade`, the heaviest one, 35 to 63 s.
+
 ## Shared parts
 
 `--shared-at https://parcad.dev/p` (`PARCAD_SHARED_AT` in the container) lets
@@ -1076,8 +1133,8 @@ blue-green proxy does that (Kamal, for one), and four things in the server make 
 - **What two servers both write is read again under a lock on its folder**
   (`folder_lock.rs`): the ledgers, the totals, the share records. A client on an MCP
   protocol before 2026-07-28 keeps its session: what it said at `initialize` is in its
-  account's `.sessions/` for seven days, the newest hundred and in no backup
-  (`kept_sessions.rs`).
+  account's `.sessions/` for seven days, the newest hundred, and follows the account into
+  storage where there is one (`kept_sessions.rs`).
 
 What each server still counts by itself is the pace of calls and the builds at once, so
 an account may have up to twice those while two are up. Both need room in memory for the

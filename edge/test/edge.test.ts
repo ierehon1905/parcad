@@ -830,3 +830,31 @@ test("a client that keeps its token in each browser signs in twice without endin
   // An app is told which account its token opens, and never the address.
   expect(await who(after.access_token)).toMatchObject({ account: expect.stringMatching(/^u-/), email: null });
 }, 60_000);
+
+test("while the host is gone its spare answers the same tokens, and before that it is asked nothing", async () => {
+  const port = freePort();
+  const spare = Bun.spawn(
+    [BIN, "serve", "--hosted", "--tokens", join(dir, "tokens"), "--tenants-dir", join(dir, "spare"),
+      "--public-host", EDGE, "--port", String(port), "--edge-key", join(dir, "edge.pub"), "--edge-origin", HOST],
+    { stdout: "ignore", stderr: "ignore", env: { ...process.env, PARCAD_SEED_DIR: resolve(import.meta.dir, "../../examples") } },
+  );
+  try {
+    await until(`http://127.0.0.1:${port}/api/health`, "the spare");
+    await restartEdge({ ...edgeVars, TEST_SPARE: `http://127.0.0.1:${port}` });
+    const { access_token } = await signInAs(await register(), "outage@example.test");
+    const projects = () => fetch(`${EDGE}/mcp/api/projects`, { headers: { authorization: `Bearer ${access_token}` } });
+    const calm = await projects();
+    expect([calm.status, calm.headers.get("x-parcad-spare")]).toEqual([200, null]);
+    expect((await fetch(`${EDGE}/far/awake`)).status).toBe(404);
+
+    host.kill();
+    await host.exited;
+    const stood = await projects();
+    expect([stood.status, stood.headers.get("x-parcad-spare")]).toEqual([200, "1"]);
+    expect((await callTool(access_token, "list_projects")).isError).toBeFalsy();
+    expect((await callTool(staticToken, "list_projects")).isError).toBeFalsy();
+  } finally {
+    spare.kill();
+    await spare.exited;
+  }
+}, 90_000);

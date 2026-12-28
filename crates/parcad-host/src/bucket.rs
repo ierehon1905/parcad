@@ -13,6 +13,7 @@
 //! docs/HOSTING.md, "Parts in storage".
 
 mod arrive;
+mod beside;
 mod folder;
 mod keep;
 mod seal;
@@ -21,6 +22,7 @@ pub(crate) mod tests;
 mod tidy;
 
 use crate::tenant::{Mode, Tenant, TenantId};
+pub use beside::caught_up;
 use folder::{Entry, Known, Seen};
 use object_store::path::Path as At;
 use object_store::{ObjectStore, ObjectStoreExt};
@@ -170,6 +172,15 @@ pub struct Bucket {
     arrived: std::sync::atomic::AtomicBool,
     /// Wakes the keeper once storage fails.
     failed: tokio::sync::Notify,
+    /// What this server is called among those on this storage: `server`, or `spare`.
+    name: &'static str,
+    asked: beside::Asked,
+    /// As it was before everything last came.
+    others: Mutex<beside::Said>,
+    /// Whether this server wrote a head since it last said so.
+    changed: std::sync::atomic::AtomicBool,
+    /// How many times each place was replaced by what another server made of it.
+    replaced: Mutex<HashMap<String, u64>>,
 }
 
 /// Where storage is and how to open it, as the environment says.
@@ -182,6 +193,8 @@ pub struct Settings {
     pub secret: String,
     pub seal: String,
     pub first: bool,
+    /// Whether this server only stands in for another on the same storage (`PARCAD_SPARE`).
+    pub spare: bool,
 }
 
 impl Settings {
@@ -202,6 +215,7 @@ impl Settings {
                 Some("1") => true,
                 Some(other) => return Err(format!("PARCAD_BUCKET_FIRST is 1 (refuse a save that did not reach the bucket) or 0, not {other:?}")),
             },
+            spare: var("PARCAD_SPARE").as_deref() == Some("1"),
         }))
     }
 }
@@ -223,10 +237,10 @@ impl Bucket {
             builder = builder.with_endpoint(endpoint).with_allow_http(endpoint.starts_with("http://"));
         }
         let store = builder.build().map_err(|e| format!("the bucket's settings do not hold: {e}"))?;
-        Bucket::over(Arc::new(store), &settings.seal, tenants, totals, settings.first)
+        Bucket::over(Arc::new(store), &settings.seal, tenants, totals, settings.first, settings.spare)
     }
 
-    fn over(store: Arc<dyn ObjectStore>, seal: &str, tenants: &Path, totals: Option<&Path>, first: bool) -> Result<Arc<Bucket>, String> {
+    fn over(store: Arc<dyn ObjectStore>, seal: &str, tenants: &Path, totals: Option<&Path>, first: bool, spare: bool) -> Result<Arc<Bucket>, String> {
         Ok(Arc::new(Bucket {
             store: Arc::new(object_store::limit::LimitStore::new(store, IN_ALL)),
             seal: Seal::new(seal)?,
@@ -237,6 +251,11 @@ impl Bucket {
             health: Mutex::default(),
             arrived: std::sync::atomic::AtomicBool::new(false),
             failed: tokio::sync::Notify::new(),
+            name: if spare { "spare" } else { "server" },
+            asked: Mutex::default(),
+            others: Mutex::default(),
+            changed: std::sync::atomic::AtomicBool::new(false),
+            replaced: Mutex::default(),
         }))
     }
 
@@ -295,6 +314,10 @@ impl Bucket {
         Ok(Some((head, version)))
     }
 
+    fn times_replaced(&self, place: &Place) -> u64 {
+        self.replaced.lock().unwrap_or_else(|e| e.into_inner()).get(&place.name).copied().unwrap_or(0)
+    }
+
     fn failing(&self) -> bool {
         self.health.lock().unwrap_or_else(|e| e.into_inner()).failing.is_some()
     }
@@ -337,7 +360,7 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, Unkept> + 
 }
 
 /// An account's folder as it was before a request.
-pub struct Before(Option<(Arc<Bucket>, Place, Seen)>);
+pub struct Before(Option<(Arc<Bucket>, Place, Seen, u64)>);
 
 /// The same before a tool's call. A viewer's wait only watches what others change, and answers for none of it.
 pub async fn before_a_call(tenant: &Tenant, tool: &str) -> Before {
@@ -351,19 +374,24 @@ pub async fn before(tenant: &Tenant) -> Before {
     };
     let place = bucket.account(&tenant.id);
     let folder = place.folder.clone();
+    let replaced = bucket.times_replaced(&place);
     // A folder that cannot be read now is judged after, against nothing.
     let seen = blocking(move || folder::look(&folder).map_err(Unkept::Broken)).await.unwrap_or_default();
-    Before(Some((bucket, place, seen)))
+    Before(Some((bucket, place, seen, replaced)))
 }
 
 impl Before {
     /// Once the request has run: what it changed is in storage, or why it is not, said for whoever made the change.
     pub async fn settled(self) -> Result<(), String> {
-        let Some((bucket, place, before)) = self.0 else { return Ok(()) };
+        let Some((bucket, place, before, replaced)) = self.0 else { return Ok(()) };
         let folder = place.folder.clone();
         let changed = blocking(move || folder::look(&folder).map_err(Unkept::Broken)).await.map_or(true, |after| after.may_differ(&before));
         if !changed {
             return Ok(());
+        }
+        // What this request wrote went aside with the folder it wrote in.
+        if bucket.times_replaced(&place) != replaced {
+            return Err(Unkept::Elsewhere.told());
         }
         let began = std::time::Instant::now();
         // On a task of its own: a client that hangs up does not stop it halfway.

@@ -36,6 +36,8 @@ pub(super) enum Came {
 impl Bucket {
     /// Make this disk whole before anybody is served: every account storage holds is on it, as storage has it.
     pub async fn arrive_all(self: &Arc<Self>) -> Result<Arrived, Unkept> {
+        // Read first: what is said while everything comes is heard next time.
+        let said = self.others_say().await?;
         let mut places: BTreeMap<String, Place> = self.places()?.into_iter().map(|place| (place.name.clone(), place)).collect();
         for id in self.accounts_there().await? {
             let place = self.account(&id);
@@ -76,6 +78,7 @@ impl Bucket {
             move || std::fs::create_dir_all(&notes).map_err(|e| Unkept::Broken(format!("creating {}: {e}", notes.display()))).and_then(|()| super::write_whole(&notes.join(WHOLE), b""))
         })
         .await?;
+        *self.others.lock().unwrap_or_else(|e| e.into_inner()) = said;
         self.arrived.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(arrived)
     }
@@ -115,21 +118,25 @@ impl Bucket {
         }
         let arriving = place.notes.join("arriving");
         self.fetch(place, &head, &arriving).await?;
-        let (place, tenants) = (place.clone(), self.tenants.clone());
+        let (name, place, tenants) = (place.name.clone(), place.clone(), self.tenants.clone());
         blocking(move || {
             let moved = |from: &Path, to: &Path| std::fs::rename(from, to).map_err(|e| Unkept::Broken(format!("moving {} to {}: {e}", from.display(), to.display())));
-            if place.folder.exists() {
-                let aside = aside(&place.notes);
+            let put_aside = place.folder.exists().then(|| aside(&place.notes));
+            if let Some(aside) = &put_aside {
                 eprintln!("parcad: {} is newer in storage; what was on this disk is in {}", place.name, aside.display());
-                moved(&place.folder, &aside)?;
+                moved(&place.folder, aside)?;
             }
             moved(&arriving, &place.folder)?;
+            for stays in put_aside.iter().flat_map(|aside| folder::STAYS.iter().map(move |name| (aside.join(name), name))).filter(|(from, _)| from.exists()) {
+                moved(&stays.0, &place.folder.join(stays.1))?;
+            }
             if let Some(id) = place.name.strip_prefix("accounts/").and_then(|id| TenantId::new(id).ok()) {
                 crate::shared::point_again(&tenants, &id).map_err(Unkept::Broken)?;
             }
             place.write_notes(&Notes { version: Some(version), head, ..Notes::default() })
         })
         .await?;
+        *self.replaced.lock().unwrap_or_else(|e| e.into_inner()).entry(name).or_default() += 1;
         Ok(Came::Fetched)
     }
 

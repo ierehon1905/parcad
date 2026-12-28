@@ -22,6 +22,7 @@ mod call;
 mod shared;
 #[cfg(feature = "check-shares")]
 mod shared_check;
+mod spare;
 mod stats;
 mod stdio;
 mod ui;
@@ -565,13 +566,15 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
     let mut runtime = None;
     let bucket = accounts_bucket(&flags, &mut runtime)?;
+    let spare = spare::spare(&mut runtime)?;
     let people = match &flags.stats {
         Some(dir) => Some(std::sync::Arc::new(parcad_host::people::People::open(dir).map_err(anyhow::Error::msg)?)),
         None => None,
     };
     let policy = parcad_host::tenant::Policy {
         limits: flags.limits,
-        server: std::sync::Arc::new(parcad_host::limits::Gate::new(Some(options.builds))),
+        server: std::sync::Arc::new(parcad_host::limits::Gate::new(Some(options.builds)).beside(spare.far.clone())),
+        spare,
         shipped: parcad_host::projects::shipped_dir(),
         stats: match &flags.stats {
             Some(dir) => Some(std::sync::Arc::new(parcad_host::stats::Stats::open(dir).map_err(anyhow::Error::msg)?)),
@@ -651,7 +654,7 @@ fn bucket(_: impl Iterator<Item = String>) -> Result<()> {
 }
 
 #[cfg(not(feature = "bucket"))]
-const WITHOUT_BUCKET: &str = "this parcad was built without storage for accounts, which only a server needs. Its image has it; a build of your own takes --features bucket";
+const WITHOUT_BUCKET: &str = "this parcad was built without storage for accounts and without a spare, which only a server needs. Its image has it; a build of your own takes --features bucket";
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread().enable_all().build().context("starting the async runtime")

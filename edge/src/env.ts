@@ -5,6 +5,10 @@ export interface Env {
   PUBLIC_HOST: string;
   /** Where the edge reaches the host: `https://origin.parcad.dev`. */
   ORIGIN: string;
+  /** The Worker that stands in for the host while it cannot be reached (`spare/`); unset, a host that is gone is an error. */
+  SPARE?: Fetcher;
+  /** Where the test's spare runs in place of SPARE; read on a loopback PUBLIC_HOST only. */
+  TEST_SPARE?: string;
   MAIL_FROM: string;
   /** The Ed25519 private key the passes are signed with, PKCS#8 base64. A secret. */
   EDGE_KEY: string;

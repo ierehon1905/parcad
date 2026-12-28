@@ -1,7 +1,7 @@
 //! Sending: a folder's new contents, then the head that names them.
 
 use super::folder::{self, Difference};
-use super::{blocking, silent, Bucket, Head, Notes, Place, Unkept};
+use super::{blocking, silent, Bucket, Head, Notes, Place, Unkept, PATIENCE};
 use object_store::{ObjectStoreExt, PutMode, PutOptions, UpdateVersion};
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,6 +98,7 @@ impl Bucket {
         };
         let version = version.ok_or_else(|| Unkept::Broken("storage names no version (ETag) of what it took, and one is needed".to_string()))?;
         self.write_notes(place, Notes { version: Some(version), head, known, begun: None }).await?;
+        self.changed.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(Some(true))
     }
 
@@ -195,11 +196,17 @@ impl Bucket {
             let at = object_store::path::Path::from("server/heard");
             done = self.store.put(&at, crate::limits::unix_now().to_string().into()).await.map(|_| 0).map_err(silent);
         }
+        if done.is_ok() {
+            done = self.hear_the_others().await.and(done);
+        }
         if !matches!(done, Err(Unkept::Silent(_))) {
             if let Some((since, _)) = self.health.lock().unwrap_or_else(|e| e.into_inner()).failing.take() {
                 eprintln!("parcad: storage takes parts again, after {} s", crate::limits::unix_now().saturating_sub(since));
             }
-            self.tidy_when_due().await;
+            // A spare's disk is new at every start, and the server it stands in for tidies.
+            if self.name != "spare" {
+                self.tidy_when_due().await;
+            }
         }
         self.health.lock().unwrap_or_else(|e| e.into_inner()).broken = None;
         self.heard(&done.map(|_| true));
@@ -209,7 +216,7 @@ impl Bucket {
     /// The last look before the server stops.
     pub async fn finish(self: &Arc<Self>) {
         match tokio::time::timeout(LAST, self.look_over()).await {
-            Ok(Ok(_)) => {}
+            Ok(Ok(_)) => drop(tokio::time::timeout(PATIENCE, self.hear_the_others()).await),
             Ok(Err(e)) => eprintln!("parcad: stopping with something not in storage: {e}. The next server on this disk sends it"),
             Err(_) => eprintln!("parcad: stopping with something not in storage after {} s. The next server on this disk sends it", LAST.as_secs()),
         }

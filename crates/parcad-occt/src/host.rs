@@ -41,7 +41,7 @@ pub use installed::{worker_file, WorkerFile};
 use reply::{decode_reply, describe_exit};
 use trail::Trail;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OcctError {
     /// The kernel understood the request and refused it. Actionable.
     Rejected { stage: String, message: String },
@@ -552,11 +552,16 @@ pub fn with_kernel<T>(kernel: Rc<Kernel>, work: impl FnOnce() -> T) -> T {
 fn run_worker(request: Request, opts: &Options) -> Result<Response, OcctError> {
     match KERNEL.with(|slot| slot.borrow().clone()) {
         Some(kernel) => kernel(request, opts),
-        #[cfg(not(target_os = "emscripten"))]
-        None => ask::run_process(request, opts),
-        #[cfg(target_os = "emscripten")]
-        None => run_process(request, opts),
+        None => run(request, opts),
     }
+}
+
+/// Send `request` to a worker process of this machine, whatever [`with_kernel`] arranged.
+pub fn run(request: Request, opts: &Options) -> Result<Response, OcctError> {
+    #[cfg(not(target_os = "emscripten"))]
+    return ask::run_process(request, opts);
+    #[cfg(target_os = "emscripten")]
+    return run_process(request, opts);
 }
 
 #[cfg(target_os = "emscripten")]

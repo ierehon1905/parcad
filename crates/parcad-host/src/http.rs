@@ -98,7 +98,8 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
             crate::signing::shown(accounts.links().lifetime())
         ),
     };
-    if let Some(accounts) = &accounts {
+    // One server tidies the accounts of a storage, and a spare is awake for minutes.
+    if let Some(accounts) = accounts.as_ref().filter(|accounts| !accounts.policy().spare.stands_in) {
         crate::storage::sweep_every_hour(accounts.tenants().to_path_buf(), accounts.links().lifetime(), accounts.policy().limits);
     }
     #[cfg(feature = "bucket")]
@@ -152,6 +153,10 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
     // Every `/api` route too, not `/mcp` alone: an agent service builds and
     // exports a part over them. No frontend, which could carry no bearer.
     let page = front_page(accounts.links().host(), accounts.edge().is_some(), accounts.policy().limits.part_lifetime);
+    #[cfg(feature = "bucket")]
+    let builds = accounts.policy().spare.takes_builds.clone().map_or_else(Router::new, |key| crate::far::routes(key, accounts.policy().server.clone()));
+    #[cfg(not(feature = "bucket"))]
+    let builds = Router::new();
     let shared_pages = accounts.shares().map_or_else(Router::new, |shares| shared::pages(shares, assets.clone()));
     let front = move || std::future::ready(Html(page.clone()));
     let around = mcp::Around { courier: accounts.edge().is_some(), window: accounts.window(), sharing: accounts.shares().is_some() };
@@ -177,9 +182,17 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
         .route("/fonts/geist-mono.woff2", get(icon))
         .with_state(assets)
         .merge(shared_pages)
+        .merge(builds)
         .merge(guarded)
         .fallback(no_route)
+        .layer(axum::middleware::map_response(|mut response: Response| async {
+            response.headers_mut().insert(ANSWERED, header::HeaderValue::from_static("1"));
+            response
+        }))
 }
+
+/// On everything a hosted server says, so that the edge tells its refusals from those of what stands between them (`edge/src/reach.ts`).
+const ANSWERED: header::HeaderName = header::HeaderName::from_static("x-parcad-answered");
 
 /// What a hosted host is and how to connect to it, for whoever opens its
 /// address: signing in, behind an edge, or a token otherwise. Its icon links
@@ -438,6 +451,7 @@ async fn authenticate(
         Err(refused) => return refused.into_response(),
     };
     request.extensions_mut().insert(tenant.clone());
+    crate::bucket::caught_up(&tenant).await;
     // A tool call answers for its own saves (`mcp.rs`), on a task of its own.
     // A read answers for no save, not even one that runs beside it.
     if request.uri().path() == "/mcp" || request.method().is_safe() {

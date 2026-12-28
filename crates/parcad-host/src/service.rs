@@ -1475,13 +1475,17 @@ fn kernel<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     tests::record_kernel_call();
     let tenant = tenant::current();
     if tenant.mode == Mode::Hosted {
-        if !crate::limits::current().is_some_and(|call| call.builds()) {
+        let call = crate::limits::current();
+        if !call.as_ref().is_some_and(|call| call.builds()) {
             return Err("this route reached the kernel without a build slot, which is a bug in parcad: \
                         the route must be admitted as a build (limits::BUILD_TOOLS, http::admitted)"
                 .to_string());
         }
         crate::limits::kernel_ran();
-        return work();
+        return match call.as_ref().and_then(|call| call.far()) {
+            Some((far, here)) => far.running(here.clone(), work),
+            None => work(),
+        };
     }
     let Some(host) = crate::limits::local_builds() else {
         return work();

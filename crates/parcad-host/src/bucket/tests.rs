@@ -70,7 +70,7 @@ impl Storage {
 
 /// A bucket over `storage`, for a server in another test.
 pub(crate) fn over(storage: &Arc<Storage>, tenants: &Path, first: bool) -> Arc<Bucket> {
-    Bucket::over(storage.clone(), SEAL, tenants, None, first).unwrap()
+    Bucket::over(storage.clone(), SEAL, tenants, None, first, false).unwrap()
 }
 
 fn lost(why: &str) -> object_store::Error {
@@ -137,9 +137,23 @@ impl Server {
         Server { root, bucket }
     }
 
+    /// The one that stands in for another, on a disk of its own.
+    fn spare(storage: &Arc<Storage>) -> Server {
+        let mut spare = Server::on(storage);
+        spare.bucket = Bucket::over(storage.clone(), SEAL, &spare.root.join("tenants"), None, true, true).unwrap();
+        spare
+    }
+
+    /// `account` comes with a request that reads `path`.
+    async fn finds(&self, account: &str, path: &str) -> Option<String> {
+        self.bucket.asked.lock().unwrap().clear();
+        caught_up(&self.tenant(account)).await;
+        self.read(account, path)
+    }
+
     /// The server that takes this one's place on the same disk.
     fn again(root: &Path, storage: &Arc<Storage>) -> Arc<Bucket> {
-        Bucket::over(storage.clone(), SEAL, &root.join("tenants"), Some(&root.join("stats")), true).unwrap()
+        Bucket::over(storage.clone(), SEAL, &root.join("tenants"), Some(&root.join("stats")), true, false).unwrap()
     }
 
     fn at(&self, account: &str) -> PathBuf {
@@ -518,4 +532,84 @@ fn the_settings_name_what_is_missing() {
     let wrong = Settings { seal: "short".to_string(), ..settings.clone() };
     assert!(Bucket::open(&wrong, Path::new("/nowhere"), None).unwrap_err().contains("openssl rand -base64 32"));
     Bucket::open(&settings, Path::new("/nowhere"), None).unwrap();
+}
+
+#[tokio::test]
+async fn whoever_answers_next_has_what_the_other_server_saved() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    one.saves("acme", "a.js", "1").await.unwrap();
+    one.write("acme", ".exports/a.3mf", "a file somebody has a link to");
+    let spare = Server::spare(&storage);
+    spare.bucket.arrive_all().await.unwrap();
+
+    spare.saves("acme", "a.js", "2").await.unwrap();
+    spare.saves("newcomer", "b.js", "3").await.unwrap();
+    assert_eq!(one.finds("acme", "a.js").await.as_deref(), Some("2"));
+    assert_eq!(one.finds("newcomer", "b.js").await.as_deref(), Some("3"));
+    assert_eq!(one.read("acme", ".exports/a.3mf").as_deref(), Some("a file somebody has a link to"));
+    one.saves("acme", "a.js", "4").await.unwrap();
+    assert_eq!(spare.finds("acme", "a.js").await.as_deref(), Some("4"));
+
+    // Nothing new, nobody known, and no answer: the disk is as it was, and the request goes on.
+    assert_eq!(one.finds("acme", "a.js").await.as_deref(), Some("4"));
+    assert_eq!(one.finds("nobody", "a.js").await, None);
+    storage.goes(How::Silent);
+    assert_eq!(one.finds("acme", "a.js").await.as_deref(), Some("4"));
+}
+
+#[tokio::test]
+async fn one_answer_does_for_all_a_window_asks_at_once() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    one.saves("acme", "a.js", "1").await.unwrap();
+    caught_up(&one.tenant("acme")).await;
+    let spare = Server::spare(&storage);
+    spare.bucket.arrive_all().await.unwrap();
+    spare.saves("acme", "a.js", "2").await.unwrap();
+    caught_up(&one.tenant("acme")).await;
+    assert_eq!(one.read("acme", "a.js").as_deref(), Some("1"));
+    // A save on what it had two seconds ago does not write over the newer one.
+    assert!(one.saves("acme", "a.js", "one's").await.unwrap_err().contains("changed through another server"));
+    assert_eq!(one.read("acme", "a.js").as_deref(), Some("2"));
+}
+
+#[tokio::test]
+async fn a_change_that_went_aside_with_its_folder_is_not_told_of_as_saved() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    one.saves("acme", "a.js", "1").await.unwrap();
+    let spare = Server::spare(&storage);
+    spare.bucket.arrive_all().await.unwrap();
+    let slow = before(&one.tenant("acme")).await;
+    one.write("acme", "a.js", "the slow one's");
+    spare.saves("acme", "b.js", "2").await.unwrap();
+    assert_eq!(one.finds("acme", "b.js").await.as_deref(), Some("2"));
+    assert!(slow.settled().await.unwrap_err().contains("changed through another server"));
+}
+
+#[tokio::test]
+async fn what_belongs_to_nobodys_request_follows_and_a_session_with_it() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    one.saves("acme", "a.js", "1").await.unwrap();
+    one.bucket.keep_up_once().await;
+    let spare = Server::spare(&storage);
+    spare.bucket.arrive_all().await.unwrap();
+    spare.bucket.keep_up_once().await;
+
+    let record = serde_json::json!({ "id": "by8wg247q6zh", "name": "knob", "project": "knob", "version": null });
+    spare.write("acme", ".shared/by8wg247q6zh.json", &record.to_string());
+    spare.write("acme", ".sessions/0f.json", "{}");
+    spare.bucket.keep_up_once().await;
+    one.bucket.keep_up_once().await;
+    assert_eq!(std::fs::read_to_string(one.root.join("tenants/.shares/by8wg247q6zh")).unwrap(), "acme");
+    assert_eq!(one.read("acme", ".sessions/0f.json").as_deref(), Some("{}"));
+    assert!(!spare.root.join("stored/tidied").exists() && one.root.join("stored/tidied").exists());
+
+    // Its own word is no news to a server, nor is one it has heard.
+    let puts = storage.puts.load(Ordering::Relaxed);
+    one.bucket.keep_up_once().await;
+    spare.bucket.keep_up_once().await;
+    assert_eq!(storage.puts.load(Ordering::Relaxed), puts);
 }

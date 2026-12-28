@@ -298,6 +298,8 @@ pub fn help(limits: &Limits) -> String {
 pub struct Gate {
     cap: Option<usize>,
     slots: Arc<Semaphore>,
+    /// The spare that takes a build while every slot here is taken.
+    far: Option<Arc<crate::far::Far>>,
 }
 
 /// A slot taken, given back when dropped; `None` from a gate with no cap.
@@ -308,7 +310,13 @@ impl Gate {
         Gate {
             cap,
             slots: Arc::new(Semaphore::new(cap.unwrap_or(0))),
+            far: None,
         }
+    }
+
+    /// The same gate on a server that has a spare.
+    pub fn beside(self, far: Option<Arc<crate::far::Far>>) -> Gate {
+        Gate { far, ..self }
     }
 
     pub fn cap(&self) -> Option<usize> {
@@ -322,6 +330,14 @@ impl Gate {
         }
         let waited = tokio::time::timeout_at(deadline.into(), self.slots.clone().acquire_owned()).await;
         waited.ok()?.ok().map(Some)
+    }
+
+    /// A slot here or, where there is a spare and the line does not move, on it; and whether it is there.
+    async fn place(&self, deadline: Instant) -> Option<(Slot, bool)> {
+        match &self.far {
+            Some(far) => far.or_here(self, deadline).await,
+            None => self.take(deadline).await.map(|slot| (slot, false)),
+        }
     }
 
     /// The same line, from a thread with no runtime to wait on.
@@ -413,19 +429,22 @@ pub struct Call {
     purse: Purse,
     started: Instant,
     _slots: Vec<OwnedSemaphorePermit>,
+    /// Whether its place among the server's builds is on the spare.
+    far: bool,
     fresh: AtomicU32,
     reused: AtomicU32,
     limited: Mutex<Option<Limited>>,
 }
 
 impl Call {
-    fn new(tenant: &Arc<Tenant>, kind: Kind, purse: Purse, slots: Vec<OwnedSemaphorePermit>) -> Arc<Call> {
+    fn new(tenant: &Arc<Tenant>, kind: Kind, purse: Purse, slots: Vec<OwnedSemaphorePermit>, far: bool) -> Arc<Call> {
         Arc::new(Call {
             tenant: tenant.clone(),
             kind,
             purse,
             started: Instant::now(),
             _slots: slots,
+            far,
             fresh: AtomicU32::new(0),
             reused: AtomicU32::new(0),
             limited: Mutex::new(None),
@@ -435,6 +454,12 @@ impl Call {
     /// Whether this call holds build slots, which a hosted kernel call needs.
     pub fn builds(&self) -> bool {
         self.kind == Kind::Build
+    }
+
+    /// The spare this call builds on, where it does.
+    pub fn far(&self) -> Option<(&Arc<crate::far::Far>, &Arc<Gate>)> {
+        let here = self.tenant.server.as_ref().filter(|_| self.far)?;
+        Some((here.far.as_ref()?, here))
     }
 
     /// The refusal a limit made inside the call, for the transport to attach.
@@ -558,7 +583,7 @@ pub fn refuse(limited: Limited) -> String {
 pub async fn admit(tenant: &Arc<Tenant>, ask: &Ask<'_>) -> Result<Arc<Call>, Limited> {
     let purse = Purse::of(ask.tool);
     if tenant.mode != Mode::Hosted {
-        return Ok(Call::new(tenant, ask.kind, purse, Vec::new()));
+        return Ok(Call::new(tenant, ask.kind, purse, Vec::new(), false));
     }
     let limits = &tenant.limits;
     let account = &tenant.account;
@@ -573,6 +598,7 @@ pub async fn admit(tenant: &Arc<Tenant>, ask: &Ask<'_>) -> Result<Arc<Call>, Lim
     }
 
     let mut slots = Vec::new();
+    let mut on_the_spare = false;
     slots.extend(account.calls.take(deadline).await.ok_or_else(|| Limited::calls_at_once(limits))?);
     let cells = if ask.kind == Kind::Build { CALL_CELLS } else { 1 };
     pace(account.call_rate.as_ref(), cells, deadline, |wait| Limited::calls_per_minute(limits, wait)).await?;
@@ -580,11 +606,13 @@ pub async fn admit(tenant: &Arc<Tenant>, ask: &Ask<'_>) -> Result<Arc<Call>, Lim
         pace(account.build_rate.as_ref(), 1, deadline, |wait| Limited::builds_per_minute(limits, wait)).await?;
         slots.extend(account.builds.take(deadline).await.ok_or_else(|| Limited::builds_at_once(limits))?);
         if let Some(server) = &tenant.server {
-            slots.extend(server.take(deadline).await.ok_or_else(|| Limited::server_builds(server, limits))?);
+            let (slot, far) = server.place(deadline).await.ok_or_else(|| Limited::server_builds(server, limits))?;
+            slots.extend(slot);
+            on_the_spare = far;
         }
     }
     account.remember(print, Instant::now(), limits);
-    Ok(Call::new(tenant, ask.kind, purse, slots))
+    Ok(Call::new(tenant, ask.kind, purse, slots, on_the_spare))
 }
 
 /// A whole call in a rate's cells: a light call is one of them.
@@ -1167,7 +1195,7 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 /// rather than through a transport.
 #[cfg(test)]
 pub(crate) fn build_call(tenant: &Arc<Tenant>) -> Arc<Call> {
-    Call::new(tenant, Kind::Build, Purse::Own, Vec::new())
+    Call::new(tenant, Kind::Build, Purse::Own, Vec::new(), false)
 }
 
 #[cfg(test)]

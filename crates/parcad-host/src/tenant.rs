@@ -184,6 +184,7 @@ pub struct Policy {
     pub limits: Limits,
     /// The server's cap on builds in flight, `--builds N`.
     pub server: Arc<crate::limits::Gate>,
+    pub spare: crate::spare::Spare,
     /// The shipped parts, `PARCAD_SEED_DIR` or where the binary finds them.
     pub shipped: Option<PathBuf>,
     /// Where the daily totals go, `--stats-dir DIR`; none counted without it.
@@ -204,6 +205,7 @@ impl Policy {
         Policy {
             limits: Limits::hosted(),
             server: Arc::new(crate::limits::Gate::new(Some(cores))),
+            spare: Default::default(),
             shipped: crate::projects::shipped_dir(),
             stats: None,
             people: None,

@@ -126,6 +126,7 @@ there `release.yml` runs by itself:
 | `linux`, `macos`, `windows` | `plan` | build what is missing |
 | `hosted` | `plan` | `hosted.yml`: the server's image, every piece of it built on a machine of its own, the corpus dealt over eight, put through every hosted path once and pushed under no name anyone follows |
 | `live` | `hosted` | names that image `<version>` and `hosted`, which the server takes within seconds |
+| `spare` | `live` | puts the image to sleep in the server's spare (docs/HOSTING.md, "A spare"); nothing waits for it |
 | `server` | `live` | watches mcp.parcad.dev take that image by itself (`hetzner/README.md`, "Upgrading") and keep it; fails if it went back |
 | `web` | `live` | builds the site if `main` has not |
 | `release` | every platform and `server` | signs the updater bundles, uploads to a draft, compares it with what was built, publishes |

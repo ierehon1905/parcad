@@ -20,6 +20,12 @@ pub mod bucket;
 #[cfg(not(feature = "bucket"))]
 #[path = "no_bucket.rs"]
 pub mod bucket;
+#[cfg(feature = "bucket")]
+pub mod far;
+#[cfg(not(feature = "bucket"))]
+#[path = "no_far.rs"]
+pub mod far;
+pub mod spare;
 mod chat_viewer;
 pub mod close_up;
 #[cfg(not(target_os = "emscripten"))]

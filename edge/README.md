@@ -77,6 +77,10 @@ and forwards their requests to `parcad serve --hosted` behind it.
     leaves out what an assistant sends and counts.
   - A static token (no colon) goes through untouched.
   - So do signed export links, the host's front page and `/api/health`.
+  - While the host cannot be reached, all of these go to its spare
+    (`src/reach.ts`, `spare/`; docs/HOSTING.md, "A spare") when the binding
+    `SPARE` is there. `/far/` is where the host has a build done on the spare,
+    and opens to the host's key alone.
   - `GET /assistant` answers anyone, from any origin, with
     `{ "assistant": true }` or `false`: whether `ASSISTANT` is set. A page
     nobody is signed in to reads it to know whether to offer the assistant.
@@ -109,7 +113,8 @@ loopback `PUBLIC_HOST` only: the test sends `send_feedback` through the edge
 and reads what the bot was told to say. `ASSISTANT` points the edge at a
 stand-in for the assistant's service, and `TEST_COUNTRY` (`RU`, `UA-43`), read
 on a loopback `PUBLIC_HOST` only, is the country every request is taken to
-come from. The invite switch and the assistant's route are also tested on
+come from. `TEST_SPARE`, read on a loopback `PUBLIC_HOST` only, is a second
+host standing in for the spare: the last test kills the first one. The invite switch and the assistant's route are also tested on
 their own, without a Worker.
 
 ## To deploy
@@ -158,7 +163,11 @@ Each of these steps belongs to the operator:
    parcad-infra.
 5. **The host.** Start it with
    `--edge-key FILE --edge-origin https://origin.parcad.dev`.
-6. **Deploy.** `bun x wrangler deploy --env production`.
+6. **The spare**, if there is one, before the edge that binds it:
+   `bun x wrangler deploy -c spare/wrangler.toml`, with Docker running, then its
+   secret `SETTINGS` (docs/HOSTING.md, "A spare"). Without one, take
+   `services` out of `[env.production]`.
+7. **Deploy.** `bun x wrangler deploy --env production`.
 
 ## Parts shared by link
 

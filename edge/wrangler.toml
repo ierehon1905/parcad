@@ -49,6 +49,8 @@ kv_namespaces = [
   { binding = "ACCOUNTS", id = "37d929c6c31840fbb4f35883b7bd158b" },
 ]
 d1_databases = [{ binding = "COUNTS", database_name = "parcad-counts", database_id = "05147ec9-418e-4c06-b107-a9fd32a00450" }]
+# Who answers while the host cannot be reached, and takes builds it has no place for (spare/, src/reach.ts).
+services = [{ binding = "SPARE", service = "parcad-spare" }]
 # The tunnel still names mcp.parcad.dev too (parcad-infra), so taking this route
 # away puts clients straight on the host again, with static tokens only.
 # The others go ahead of the site's own parcad.dev/* (site/wrangler.toml): where its pages post their counts, and the parts shared by link.

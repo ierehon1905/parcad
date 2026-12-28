@@ -14,8 +14,18 @@ if [ -z "${PARCAD_PUBLIC_HOST:-}" ]; then
     echo "parcad-entrypoint: PARCAD_PUBLIC_HOST is unset. Set it to the name clients reach this server by (-e PARCAD_PUBLIC_HOST=cad.example.com); without it every request through the proxy is a 403" >&2
     exit 64
 fi
+# Where nothing can be mounted (edge/spare), the two files come in the environment, which no worker is to inherit.
+if [ -n "${PARCAD_TOKENS:-}" ]; then
+    tokens=/tmp/parcad-tokens
+    (umask 077 && printf '%s\n' "$PARCAD_TOKENS" > "$tokens")
+fi
+if [ -n "${PARCAD_LINK_SECRET:-}" ]; then
+    (umask 077 && printf '%s' "$PARCAD_LINK_SECRET" | base64 -d > /data/link-secret)
+fi
+unset PARCAD_TOKENS PARCAD_LINK_SECRET
+
 if [ ! -r "$tokens" ]; then
-    echo "parcad-entrypoint: no tokens file at $tokens. Mount one read-only (-v /srv/parcad/tokens:$tokens:ro), written by 'parcad token new <tenant-id> --tokens <file>'" >&2
+    echo "parcad-entrypoint: no tokens file at $tokens. Mount one read-only (-v /srv/parcad/tokens:$tokens:ro), or give its text as PARCAD_TOKENS; it is written by 'parcad token new <tenant-id> --tokens <file>'" >&2
     exit 64
 fi
 

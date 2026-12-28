@@ -8,6 +8,7 @@
 
 import type { Env } from "./env";
 import { toDeveloper } from "./feedback";
+import { reach } from "./reach";
 
 const SHARED = "/p/";
 /** `/p/<slug>/report`; a slug goes into a command the developer pastes, so nothing else is let through. */
@@ -28,7 +29,7 @@ export const REASONS: Record<string, string> = {
 
 export const isShared = (path: string): boolean => path.startsWith(SHARED);
 
-const host = (env: Env, path: string, init: RequestInit = {}) => fetch(new Request(new URL(path, env.ORIGIN), { redirect: "manual", ...init }));
+const host = (env: Env, path: string, init: RequestInit = {}) => reach(new Request(new URL(path, env.ORIGIN), { redirect: "manual", ...init }), env);
 
 export async function sharedPart(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);

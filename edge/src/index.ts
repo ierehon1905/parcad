@@ -10,7 +10,9 @@
  * assistant's service, when the server has one. On parcad.dev it answers
  * `/counted`, where the site's pages post their daily totals, and `/p/`, where
  * parts shared by link are open to anyone; the check of those parts leaves its
- * messages for the developer at `/p/checked`.
+ * messages for the developer at `/p/checked`. While the host cannot be reached,
+ * its spare answers for it (reach.ts); `/far/` is where the host has a build
+ * done on the spare.
  * parcad-infra's ACCOUNTS.md has the design; edge/README.md how to run it.
  */
 
@@ -24,6 +26,7 @@ import type { Env } from "./env";
 import { carrying, type Telling, toDeveloper } from "./feedback";
 import { asAccount, assistantRoute, asVisitor, isStaticToken, toAssistant, untouched, windowRoute } from "./forward";
 import { countPage } from "./page-counts";
+import { toSpare } from "./reach";
 import { isShared, sharedPart } from "./reports";
 import { pages } from "./signin";
 
@@ -118,6 +121,7 @@ export default {
     if (path === COUNT_PATH) return countPage(request, env);
     if (path === CHECKED_PATH) return checked(request, env);
     if (isShared(path)) return sharedPart(request, env);
+    if (path.startsWith("/far/")) return toSpare(request, env);
     if (path !== "/mcp") return provider(env).fetch(request, env, ctx);
     if (isStaticToken(request)) return carrying(request, env, (request) => untouched(request, env));
     if (env.LIST_WITHOUT_SIGN_IN === "1" && !request.headers.has("authorization") && VISITING.has(request.method)) {
