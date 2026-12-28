@@ -411,8 +411,8 @@ Worker wakes the spare, has it build and measure a part (`/api/ready`), compares
 version with the host's, and writes to the developer's chat if anything is wrong.
 
 One container of 8 vCPU and 16 GiB, never more, so a day of it at full load is about
-$17; asleep it costs nothing beyond the Workers plan's $5 a month. It sleeps after 10
-minutes with no request, and once the host is back it does not wait for clients that
+$17; asleep it costs nothing beyond the Workers plan's $5 a month. It sleeps 10 to
+15 minutes after the last request, and once the host is back it does not wait for clients that
 only hold a stream open.
 
 Measured 2026-12-28 with 0.0.94: awake in 0.65 to 1.3 s (12 times; 6.2 s the first time

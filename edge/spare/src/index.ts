@@ -50,10 +50,18 @@ async function atHome(env: Env): Promise<string | null> {
 export class Spare extends DurableObject<Env> {
   /** The server on its way to answering, or answering. */
   private up: Promise<void> | undefined;
-  private asked = Date.now();
+  /** When work last came. Unknown in an object that restarted beside its running server, until somebody asks. */
+  private asked: number | undefined;
   private briefly = false;
   /** The server on its way out, which nobody is to be sent to. */
   private leaving: Promise<void> | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const { container } = ctx;
+    // The time a server may stay awake is this object's own: after a restart it is none, and the server would stop within seconds.
+    if (container?.running) void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(AWAKE_FOR_MS));
+  }
 
   private get container(): Container {
     if (!this.ctx.container) throw new Error("this object has no container: spare/wrangler.toml names one");
@@ -94,6 +102,7 @@ export class Spare extends DurableObject<Env> {
       (failure: unknown) => (died = String(failure)),
     );
     await container.setInactivityTimeout(AWAKE_FOR_MS);
+    this.asked = Date.now();
     await this.ctx.storage.setAlarm(Date.now() + LOOKS_EVERY_MS);
     const until = Date.now() + READY_WITHIN_MS;
     while (Date.now() < until && died === undefined) {
@@ -138,7 +147,8 @@ export class Spare extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    if (!this.container.running) return;
+    // Nobody holds a stream to an object that restarted: its server falls asleep by itself, unless looking keeps it up.
+    if (!this.container.running || this.asked === undefined) return;
     if (Date.now() - this.asked > AWAKE_FOR_MS && (await atHome(this.env)) !== null) return this.stop();
     await this.ctx.storage.setAlarm(Date.now() + LOOKS_EVERY_MS);
   }

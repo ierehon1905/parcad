@@ -1,16 +1,15 @@
 /** What the operator's own Workers send through this one, and the sign-ins an alert is read from. */
 
 import { Database } from "bun:sqlite";
-import { afterAll, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import { countSignIn } from "../src/counts";
 import type { Env } from "../src/env";
 import { toDeveloper } from "../src/feedback";
 import { NoAddress, verifiedEmail } from "../src/providers";
+import "./workers";
 
-// The Workers runtime's own module, which the sign-in's library extends a class of.
-mock.module("cloudflare:workers", () => ({ WorkerEntrypoint: class {} }));
 const { pages } = await import("../src/signin");
 
 const arrived: Record<string, unknown>[] = [];
