@@ -125,6 +125,11 @@ fn a_link_is_offered_once_and_only_for_a_part_never_shared() {
         assert!(!offer::due("Nothing saved"));
         assert!(offer::due("Desk clip"));
         assert!(!offer::due("Desk clip"), "a second file brings no second offer");
+        projects::rename("Desk clip", "Mounts/clip").unwrap();
+        assert!(!offer::due("Mounts/clip"), "it is the same part under another name");
+        projects::remove("Mounts/clip").unwrap();
+        projects::write("Mounts/clip", PLATE).unwrap();
+        assert!(offer::due("Mounts/clip"), "a new part under a name that was free");
     });
     as_build(stand.account("other"), || {
         projects::write("Desk clip", PLATE).unwrap();

@@ -418,6 +418,7 @@ pub(crate) fn moved(from: Went, to: &str) {
             eprintln!("parcad: a link did not follow its part: {e}");
         }
     }
+    offer::follow(&tenant.root, &from, Some(to));
 }
 
 /// A part or a folder of them was deleted: its links close for good, so that a new part of the name gets a link of its own.
@@ -433,6 +434,7 @@ pub(crate) fn removed(went: Went) {
             eprintln!("parcad: a deleted part's link did not close: {e}");
         }
     }
+    offer::follow(&tenant.root, &went, None);
 }
 
 // ------------------------------------------------------------ what is shared

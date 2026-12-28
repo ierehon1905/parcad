@@ -71,6 +71,12 @@ function copySelected(shown: HTMLElement | null): boolean {
 }
 
 export function ShareButton() {
+  const of = project.value;
+  // A part of its own state: what one part's panel was doing is not the next one's.
+  return of === undefined || link.value === undefined ? null : <ShareOf key={of} of={of} />;
+}
+
+function ShareOf({ of }: { of: string }) {
   const open = useSignal(false);
   const busy = useSignal(false);
   const copied = useSignal(false);
@@ -83,27 +89,29 @@ export function ShareButton() {
     event.stopPropagation();
     open.value = false;
   });
-  if (link.value === undefined) return null;
 
-  const change = async (what: Promise<PartLink>) => {
-    const of = project.value;
+  /** Whether the server made the change, and this part is still the one on screen. */
+  const change = async (what: Promise<PartLink>): Promise<boolean> => {
     busy.value = true;
     failed.value = undefined;
     try {
       const now = await what;
-      if (of === project.value) link.value = now;
+      if (of !== project.value) return false;
+      link.value = now;
+      return true;
     } catch (e) {
       failed.value = e instanceof Error ? e.message : ({ linkNotPassed }) => linkNotPassed;
+      return false;
     } finally {
       busy.value = false;
     }
   };
   const copy = () => {
     const known = link.value;
-    const coming = known?.open && !known.changed_since ? Promise.resolve(known) : sharing!.change(project.value!, false);
+    const coming = known?.open && !known.changed_since ? Promise.resolve(known) : sharing!.change(of, false);
     const copying = copyOnceItComes(coming.then(({ url }) => url));
-    void change(coming).then(async () => {
-      if (!(await copying) && !copySelected(address.current)) return;
+    void change(coming).then(async (made) => {
+      if (!made || (!(await copying) && !copySelected(address.current))) return;
       count("link_copied");
       sayCopied(copied);
     });
@@ -111,7 +119,7 @@ export function ShareButton() {
   const stop = () => {
     count("link_closed");
     copied.value = false;
-    void change(sharing!.change(project.value!, true));
+    void change(sharing!.change(of, true));
   };
   const { share, sharedText, copyLink, makingLink, linkCopied, stopSharing } = words.value;
   const known = link.value;
