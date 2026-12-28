@@ -528,6 +528,7 @@ A message names no account, address or part, because the counters name none.
 | `door` | no | no new account for 14 hours. The longest ordinary gap is 12 | sign in yourself, then look for ParCAD in the directories |
 | `crowd` | no | 15 new accounts in an hour. The most in an ordinary one is 5 | whether `load` holds, and where they come from |
 | `disk`, `backup`, `cert` | no | 80 % full; the last copy 26 hours old or failed; 14 days left | `docker system df`; `journalctl -u parcad-backup`; the DNS provider |
+| `outside` | no | no encrypted copy has left the box for an hour; one leaves every 15 minutes | `journalctl -u parcad-copy` |
 | `money`, `assistant` | no | the built-in assistant spent 80 % of its day's or month's cap; its container is down | the provider's usage page; `docker logs parcad-assistant` |
 | `silent` | no | the box has sent no counters for 5 minutes and ParCAD answers | the program on the box that sends them |
 

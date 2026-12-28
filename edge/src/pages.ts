@@ -302,7 +302,7 @@ const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
 const EFFECTIVE = "27 December 2026";
-const PRIVACY_EFFECTIVE = "27 December 2026";
+const PRIVACY_EFFECTIVE = "28 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -322,9 +322,9 @@ export function privacy(assistant: AssistantProviders = "none"): string {
 <p>Effective ${PRIVACY_EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev and the site parcad.dev are run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
 <h2>What we keep</h2>
 <ul>
-<li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted.</li>
+<li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted, and in encrypted backups for up to 14 days more.</li>
 <li><strong>Sign-in records</strong>: which AI client you connected, where it asked to be sent back to, and hashes of its tokens. A sign-in from ParCAD web also holds your address, encrypted, so that the page can show which account is open. An access token lasts 7 days and a refresh token 30. For an older AI client we also keep its name, version and features for 7 days, so that your chat goes on when we update the server. While you sign in by email, the address you typed is held for up to an hour after the last code, with a hash of the code for 10 minutes.</li>
-<li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted, unless you share it by link. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night and each backup is kept for 14 days, so a deleted part can outlive its deletion by that long.</li>
+<li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted, unless you share it by link. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night. An encrypted copy also goes to storage in the EU every 15 minutes, so that little is lost if the server breaks, and only we hold the key to it. Each backup is kept for up to 14 days, so a deleted part can outlive its deletion by that long.</li>
 <li><strong>Parts you share by link</strong>: when you share a part, anyone with its link can see it in 3D with its name, size and picture, download its files and take a copy with its script. The page does not say who made it. Search engines may list it only if you turn that on. A part is not deleted for being unused while you share it. When you stop sharing it or delete it, we delete the files behind the page. What people already downloaded or copied stays with them, and a backup can keep the files for up to 14 days more.</li>
 <li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it. When someone reports a shared part, we receive its link, what they wrote and the contact they chose to give, and deal with it the same way.</li>
 ${
@@ -345,7 +345,7 @@ ${
 <p>Signing in sets two short cookies, one after the other, each gone within 10 minutes, that hold one sign-in together. They are strictly necessary, so they need no consent. There are no other cookies, and these pages load nothing from other sites.</p>
 <h2>Who else handles it</h2>
 <ul>
-<li><strong>A network and edge provider</strong> (USA) runs the sign-in, stores the address table and the sign-in records, and carries all traffic.</li>
+<li><strong>A network and edge provider</strong> (USA) runs the sign-in, stores the address table, the sign-in records and the encrypted backups, and carries all traffic.</li>
 <li><strong>A hosting provider</strong> (Germany) hosts the server.</li>
 <li><strong>An email delivery provider</strong> (USA) delivers sign-in codes, when you sign in by email, and keeps a delivery log.</li>
 <li><strong>A messaging service</strong> (outside the EEA) carries a message you have your AI client send to the developer, or a report about a shared part.</li>${
