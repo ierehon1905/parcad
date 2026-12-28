@@ -3272,10 +3272,12 @@ part now carries `offer_a_link`, and the card in a chat has a Share icon.
 |---|---|---|
 | no offer | 0/4 | 0/4 |
 | the offer last, "then offer the user, in one sentence" | 2/4 | not run |
-| the offer before `hand_over`, "end your reply by offering" | 5/6 | 4/4 |
+| the offer before `hand_over`, "end your reply by offering" | 8/10 | 4/4 |
 
 - **Three things to tell the user in one reply, and the last is dropped.** Its
   place among the fields and a place named for it in the reply moved it.
+- One of the two Haiku trials without it asked how the file would travel and
+  wrote none, so there was nothing for the offer to come with.
 - No trial called `share_part` unasked, and `the-file-for-my-own-printer` stayed
   4/4, so the offer does not turn a file into a page.
 
