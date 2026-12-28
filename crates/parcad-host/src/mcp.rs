@@ -1209,8 +1209,8 @@ pub struct ProjectList {
     #[serde(skip_serializing_if = "Option::is_none")]
     shipped: Option<Vec<String>>,
     /// On a hosted server: each of your own projects and the day (UTC) it is
-    /// deleted unless something reads, builds or saves it first. Nothing is
-    /// backed up: export what the user wants to keep.
+    /// deleted unless something reads, builds or saves it first: export what
+    /// the user wants to keep.
     #[serde(skip_serializing_if = "Option::is_none")]
     expires: Option<std::collections::BTreeMap<String, String>>,
     /// On a hosted server: the projects shared by link, each with its page.
@@ -2476,12 +2476,16 @@ impl ServerHandler for Parcad {
             }
         };
         let tool = request.name.clone();
+        let before = crate::bucket::before_a_call(&tenant, &tool).await;
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let replied = limits::within(
             admitted.clone(),
             CONNECTION.scope(connection, PAGE_READS.scope(MeshFormat::inline_for(client), DRAWS_THE_PART.scope(draws, tenant::scoped(tenant.clone(), self.tool_router.call(call))))),
         )
         .await;
+        // What the call saved is in storage before the call says so.
+        let kept = before.settled().await.map_err(|unsafe_yet| ErrorData::internal_error(unsafe_yet, None));
+        let replied = replied.and_then(|reply| kept.map(|()| reply));
         let (outcome, replied) = match (replied, admitted.limited()) {
             (Err(_), Some(limited)) => (stats::Outcome::Limited(limited.name), Ok(limited_in_the_result(&limited))),
             (replied, _) => {

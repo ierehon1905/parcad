@@ -12,6 +12,8 @@ serde_json.workspace = true
 # Photos on this machine's graphics card and the live photo in the window: for
 # hosts on somebody's own computer. A hosted server is built without it.
 gpu-photo = ["parcad-photo/gpu"]
+# Parts in object storage (`bucket.rs`), for a hosted server alone.
+bucket = ["dep:object_store", "dep:reqwest", "dep:rustls"]
 
 [dependencies]
 parcad-core = { path = "../parcad-core" }
@@ -79,3 +81,8 @@ governor = { version = "0.10", default-features = false, features = ["std"] }
 # The Ed25519 signature on an edge's pass (`edge.rs`). Already in the lock
 # through rustls.
 ring = "0.17"
+# The accounts in an S3 bucket. `aws-base` with `ring` is `aws` without a second TLS provider; reqwest is named to
+# give the client it brings its TLS.
+object_store = { version = "0.14.3", default-features = false, features = ["aws-base", "reqwest", "ring"], optional = true }
+reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

@@ -1077,12 +1077,12 @@ impl Limited {
         };
         let lifetime = limits
             .part_lifetime
-            .map_or_else(String::new, |d| format!(", and a part unused for {} days is deleted", d.as_secs() / 86_400));
+            .map_or_else(String::new, |d| format!(" A part unused for {} days is deleted.", d.as_secs() / 86_400));
         Limited {
             refusal: Refusal::StorageFull,
             sentence: format!(
                 "Not saved: this account's parts already hold {held} this server keeps for it, and this \
-                 would add {}. Tell the user: nothing here is backed up{lifetime}. evaluate_part and \
+                 would add {}. Tell the user to keep a copy of what they need.{lifetime} evaluate_part and \
                  export_part still take the script inline.",
                 size(adding)
             ),

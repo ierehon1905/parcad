@@ -282,15 +282,77 @@ do locally, but an account's folder is a cache with a quota, not a vault
   Reading, building and `importPart` treat one as a part; saving under its name
   makes the account a copy of its own, which then expires like any other, and
   removing that copy shows the shipped part again;
-- the server keeps no copy of its own, and its instructions tell a model that
-  parts expire and the user keeps their own copy; `list_projects` carries
-  `storage`, what the account holds of what it may. An operator's backups are
-  the operator's: the Hetzner kit's `parcad-backup` tars every account nightly
-  and keeps 14, which a hosted privacy notice has to say (mcp.parcad.dev's does).
+- its instructions tell a model that parts expire and the user keeps their own
+  copy; `list_projects` carries `storage`, what the account holds of what it may.
+  By itself the server keeps no second copy: that is "Parts in storage" below.
+  An operator's backups are the operator's: the Hetzner kit's `parcad-backup`
+  tars every account nightly and keeps 14, which a hosted privacy notice has to
+  say (mcp.parcad.dev's does).
 
 The sweep runs on start and then every hour, over every account folder under
 `--tenants-dir`, and logs what it removed. An account's folder is deleted on
-request by hand.
+request by hand; on a server with a bucket by `parcad bucket delete`, since a
+starting server fetches back a folder that is only missing here.
+
+## Parts in storage
+
+With `PARCAD_BUCKET` set, every account is kept in an S3 bucket too, and the
+server's disk is a whole copy of it that can be lost
+(`crates/parcad-host/src/bucket.rs`, cargo feature `bucket`, in the server's own
+build). The server works on its disk as before: opening, building and exporting
+ask storage nothing.
+
+- **A save is told of once it is in storage** (`PARCAD_BUCKET_FIRST=1`). The
+  account's folder is looked at before and after each request, and what differs is
+  sent before the answer. Without it storage follows the disk and no save waits:
+  how to begin on a server that has accounts already.
+- **While storage does not answer**, the save that found out says the change is on
+  the server and not safe yet, the ones after it are refused before they write, and
+  everything else works. The server asks again every 5 s and sends what is missing
+  by itself.
+- **An account is one head and its contents**: `accounts/<id>/head` lists the
+  files, `accounts/<id>/blobs/<name>` holds each content once. The head is written
+  last and only over the one this server knows (`If-Match`), so a server that dies
+  halfway leaves the state before, and two servers cannot write over each other.
+  The storage has to support that condition: R2, AWS and MinIO do.
+- **Everything is closed before it leaves**, with a key only the operator has.
+  Whoever runs the storage sees account ids, sizes and times. **Without the key the
+  bucket is worth nothing**: keep a copy away from the server.
+- **Counts and times follow within a minute**: an account's allowance spent, how it
+  gets on, the day a part was last used. The daily totals are kept the same way.
+- **Exports, renders and `preview.png` stay on the server**, and are made again.
+- **A starting server holds its disk against storage first** and fetches what is
+  missing or newer there, with every time as it was. A folder it replaces is kept
+  7 days under `stored/<id>/aside-…`. On an empty disk with silent storage it does
+  not start: it would show everyone an empty account.
+- **What no account names any more is deleted** daily, once it is a day old.
+
+| Setting | |
+|---|---|
+| `PARCAD_BUCKET` | the bucket's name; unset, accounts are on the disk alone |
+| `PARCAD_BUCKET_ENDPOINT` | the S3 address without the bucket: `https://<account>.eu.r2.cloudflarestorage.com`. Not needed at AWS |
+| `PARCAD_BUCKET_REGION` | `auto` unless set, which is R2's |
+| `PARCAD_BUCKET_KEY_ID`, `PARCAD_BUCKET_SECRET` | a key that reads and writes this bucket and nothing else |
+| `PARCAD_BUCKET_SEAL` | 32 random bytes in base64, `openssl rand -base64 32`. Never changed: another key opens nothing that is there |
+| `PARCAD_BUCKET_FIRST` | `1`: a save waits for storage, and is refused without it |
+
+```bash
+parcad bucket check --tenants-dir /data/tenants --stats-dir /data/stats   # read it all back and compare
+parcad bucket fetch --tenants-dir DIR --stats-dir DIR                     # onto another disk
+parcad bucket delete ACCOUNT --tenants-dir /data/tenants                  # for good, here and there
+```
+
+`stored/health.json` beside the accounts says, every minute, whether storage
+answers (`failing_since`), whether one account is in trouble (`broken`) and how long
+saves waited. **Turning it on:** set it without `PARCAD_BUCKET_FIRST`, wait for
+`check` to find no difference, then add it. **Turning it off:** unset
+`PARCAD_BUCKET`; the disk has everything.
+
+Measured 2026-12-28 on a copy of 235 accounts, 1,806 files and 18.6 MB closed, on
+an M4 Pro with storage 30 ms away: a save waits 100 ms at the median and 113 ms at
+p95; the first sending took 25 s; an empty server had every account in 7.8 s; no
+file, time or folder differed. Of 29 saves told of before the server was killed,
+none was missing on the next one.
 
 ## Shared parts
 

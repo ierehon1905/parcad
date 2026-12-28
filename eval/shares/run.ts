@@ -9,7 +9,7 @@
  *
  * It needs a parcad with the check in it and the worker beside it:
  *   tools/build-worker.sh --with-workspace
- *   cargo build --locked --profile iterate --workspace --exclude occt-sys --features parcad-cli/check-shares --bin parcad
+ *   cargo build --locked --profile iterate --workspace --exclude occt-sys --features parcad-cli/check-shares,parcad-cli/bucket --bin parcad
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";

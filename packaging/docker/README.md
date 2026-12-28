@@ -152,8 +152,9 @@ than copied into every account: a save under an example's name makes the
 account a copy of its own. To ship none, run with
 `-e PARCAD_SEED_DIR=/opt/parcad/no-seed`, an empty folder the image carries.
 An account seeded by 0.0.16 or earlier keeps its copies, which expire like
-any part once unused for 30 days. Nothing here is backed up: the volume is a
-workspace, and the front page says so.
+any part once unused for 30 days. The volume is the only copy unless you make
+another: the front page tells people to keep their own, and `PARCAD_BUCKET`
+keeps every account in S3 storage too (docs/HOSTING.md, "Parts in storage").
 
 ## Variables
 
@@ -162,6 +163,7 @@ workspace, and the front page says so.
 | `PARCAD_PUBLIC_HOST` | unset, required | where clients reach the server: a host, `https://` unless `http://host:port` is written; `--public-host` |
 | `PARCAD_LINK_LIFETIME` | `86400` | seconds a reply's `url` fetches its file with no bearer; `--link-lifetime` |
 | `PARCAD_BUILDS` | unset (the container's cores) | builds in flight across every account; `--builds`. 2 on a 2 vCPU / 4 GB box |
+| `PARCAD_BUCKET` and the names beside it | unset | an S3 bucket that keeps every account too, closed with a key of yours: docs/HOSTING.md, "Parts in storage" |
 | `PARCAD_EDGE_KEY` | unset | the sign-in edge's Ed25519 public key, base64 (edge/README.md); with `PARCAD_EDGE_ORIGIN`, a pass it signs opens its account. `--edge-key` |
 | `PARCAD_EDGE_ORIGIN` | unset | the name the edge forwards to, which its passes are addressed to: `origin.example.com`; `--edge-origin`. Set both or neither |
 | `PARCAD_WINDOW` | unset | The page where an account's user opens and edits their parts, signed in to this server: ParCAD web, `https://parcad.dev/app`. A model is told it, so it can say where the user sees what it built; `--window` |

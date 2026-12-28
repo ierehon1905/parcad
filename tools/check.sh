@@ -46,8 +46,8 @@ occt_cache_resolve || true
 
 started=$(date +%s)
 # Every step that compiles the workspace selects this and only this: docs/DEV_GOTCHAS.md.
-# `check-shares` is off in every build but the server's, so it is tested here or nowhere.
-workspace=(--workspace --exclude occt-sys --features parcad-cli/check-shares)
+# `check-shares` and `bucket` are off in every build but the server's, so they are tested here or nowhere.
+workspace=(--workspace --exclude occt-sys --features parcad-cli/check-shares,parcad-cli/bucket)
 step() { printf '\n\033[1m== %s\033[0m \033[2m(%ss)\033[0m\n' "$1" "$(($(date +%s) - started))"; }
 
 # Use cargo-nextest when installed (parallel test binaries, skips empty doctest

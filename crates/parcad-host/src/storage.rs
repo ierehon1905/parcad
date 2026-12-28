@@ -4,8 +4,8 @@
 //! works as it does locally, but the folder is bounded: a save that would
 //! take the account past its bytes or its files is refused naming the fix,
 //! a part nobody has read, built or saved for `part_lifetime` is deleted,
-//! and an export or a render goes when its signed link expires. Nothing is
-//! backed up, and the front page and the server's instructions say so.
+//! and an export or a render goes when its signed link expires. The front page
+//! and the server's instructions say to keep a copy.
 //!
 //! A part's last use is its own modification time: a bundle folder's, which
 //! saving `part.js` in place never moves, so [`touch`] sets it on every read
@@ -66,6 +66,9 @@ pub fn usage(root: &Path) -> Usage {
 pub fn room_for(path: &Path, bytes: u64) -> Result<(), String> {
     let tenant = tenant::current();
     let limits = &tenant.limits;
+    if let Some(bucket) = &tenant.bucket {
+        bucket.takes_saves()?;
+    }
     if tenant.mode != Mode::Hosted || (limits.storage_bytes.is_none() && limits.storage_files.is_none()) {
         return Ok(());
     }
@@ -369,7 +372,7 @@ mod tests {
             assert!(room_for(&a.root.join("b.parcad/part.js"), 40).is_ok(), "exactly full is allowed");
             let over = room_for(&a.root.join("b.parcad/part.js"), 41).unwrap_err();
             assert!(over.starts_with("Not saved: this account's parts already hold 60 bytes of the 100 bytes"), "{over}");
-            assert!(over.contains("Tell the user: nothing here is backed up, and a part unused for 30 days is deleted"), "{over}");
+            assert!(over.contains("Tell the user to keep a copy of what they need. A part unused for 30 days is deleted."), "{over}");
             assert!(over.contains("evaluate_part and export_part still take the script inline"), "{over}");
             assert!(room_for(&a.root.join("a.parcad/part.js"), 100).is_ok(), "replacing a file counts what it adds");
             write(&a.root.join("c.js"), "");

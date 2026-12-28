@@ -447,7 +447,7 @@ at each step, after a commit's `--fast`:
 | host tests with the kernel | 63 | 0 |
 
 Every step of that lane now selects `--workspace --exclude occt-sys --features
-parcad-cli/check-shares` (`workspace` in `tools/check.sh`) and narrows
+parcad-cli/check-shares,parcad-cli/bucket` (`workspace` in `tools/check.sh`) and narrows
 with `--bin`; `tools/build-worker.sh --with-workspace` is that selection for the
 worker. The corpus had the same fault in release: `cargo run -p parcad-eval`
 after `cargo build -p parcad-cli -p parcad-eval` compiled 20 units again, so the

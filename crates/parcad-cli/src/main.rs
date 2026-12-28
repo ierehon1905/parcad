@@ -8,6 +8,7 @@
 //!     parcad serve [--port N]
 //!     parcad serve --hosted --bind ADDR --tokens FILE --tenants-dir DIR --public-host NAME
 //!     parcad token new <tenant-id> --tokens FILE
+//!     parcad bucket check|fetch|delete
 //!     parcad mcp [--port N]
 //!     parcad tools
 //!     parcad call <tool> [JSON] [--set key=value]...
@@ -15,6 +16,8 @@
 //! A `.js` script is accepted wherever a graph is: it is built in the same
 //! sandbox MCP runs scripts in, so `bun tools/run.ts` is not a prerequisite.
 
+#[cfg(feature = "bucket")]
+mod bucket;
 mod call;
 mod shared;
 #[cfg(feature = "check-shares")]
@@ -299,6 +302,8 @@ const SERVE_USAGE: &str = "usage: parcad serve [--port N] [--bind ADDR]\n\
   --stats-dir DIR    keep counts there, with no account id: daily totals of calls, builds and\n\
                      failures (`parcad stats DIR`), and how the people who sign up get on\n\
                      (`parcad people DIR`)\n\
+  PARCAD_BUCKET      in the environment: keep every account in an S3 bucket too, so that this disk can\n\
+                     be lost (docs/HOSTING.md, \"Parts in storage\"; `parcad bucket --help`)\n\
   --worker-memory-mb N  the memory each kernel worker may allocate (Linux enforces it), or off;\n\
                      PARCAD_WORKER_MEMORY_MB. By default the container's memory, less 1 GB for the\n\
                      host, shared among --builds";
@@ -555,7 +560,11 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         return host(options.address.port());
     };
     let secret = parcad_host::signing::Secret::load_or_create(&flags.link_secret).map_err(anyhow::Error::msg)?;
-    let links = parcad_host::signing::Links::new(flags.public_host, secret, flags.link_lifetime);
+    let links = parcad_host::signing::Links::new(flags.public_host.clone(), secret, flags.link_lifetime);
+    std::fs::create_dir_all(&flags.tenants)
+        .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
+    let mut runtime = None;
+    let bucket = accounts_bucket(&flags, &mut runtime)?;
     let people = match &flags.stats {
         Some(dir) => Some(std::sync::Arc::new(parcad_host::people::People::open(dir).map_err(anyhow::Error::msg)?)),
         None => None,
@@ -570,6 +579,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         },
         people: people.clone(),
         service: flags.service.clone(),
+        bucket,
     };
     let mut accounts = parcad_host::tenant::Accounts::read(&flags.tokens, &flags.tenants, links)
         .map_err(anyhow::Error::msg)?
@@ -595,8 +605,6 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         accounts = accounts.sharing(url);
         eprintln!("parcad: an account can share a part by link, open to anyone at {url}/…");
     }
-    std::fs::create_dir_all(&flags.tenants)
-        .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
     if let Some(people) = &people {
         people.enrol_existing(&flags.tenants, &flags.service).map_err(anyhow::Error::msg)?;
     }
@@ -619,7 +627,34 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         flags.service
     );
     parcad_host::tenant::require();
-    listen(options.address, Some(accounts))
+    listen(options.address, Some(accounts), runtime)
+}
+
+/// Where the accounts are kept beside this disk, if anywhere; what it needs of a runtime is left in `runtime`.
+#[cfg(feature = "bucket")]
+fn accounts_bucket(flags: &HostedFlags, runtime: &mut Option<tokio::runtime::Runtime>) -> Result<Option<std::sync::Arc<parcad_host::bucket::Bucket>>> {
+    bucket::for_a_server(&flags.tenants, flags.stats.as_deref(), || Ok(runtime.insert(self::runtime()?).handle().clone()))
+}
+
+#[cfg(not(feature = "bucket"))]
+fn accounts_bucket(_: &HostedFlags, _: &mut Option<tokio::runtime::Runtime>) -> Result<Option<std::sync::Arc<parcad_host::bucket::Bucket>>> {
+    anyhow::ensure!(std::env::var_os("PARCAD_BUCKET").is_none_or(|bucket| bucket.is_empty()), "PARCAD_BUCKET is set, and {WITHOUT_BUCKET}");
+    Ok(None)
+}
+
+#[cfg(feature = "bucket")]
+use bucket::bucket;
+
+#[cfg(not(feature = "bucket"))]
+fn bucket(_: impl Iterator<Item = String>) -> Result<()> {
+    anyhow::bail!(WITHOUT_BUCKET)
+}
+
+#[cfg(not(feature = "bucket"))]
+const WITHOUT_BUCKET: &str = "this parcad was built without storage for accounts, which only a server needs. Its image has it; a build of your own takes --features bucket";
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().context("starting the async runtime")
 }
 
 /// Seed the project folder and host the application on `port` until the
@@ -647,15 +682,12 @@ fn host(port: u16) -> Result<()> {
              cargo build --release -p parcad-cli"
         );
     }
-    listen(parcad_host::http::loopback(port), None)
+    listen(parcad_host::http::loopback(port), None, None)
 }
 
-fn listen(address: std::net::SocketAddr, accounts: Option<parcad_host::tenant::Accounts>) -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .context("starting the async runtime")?;
+fn listen(address: std::net::SocketAddr, accounts: Option<parcad_host::tenant::Accounts>, runtime: Option<tokio::runtime::Runtime>) -> Result<()> {
     runtime
+        .map_or_else(self::runtime, Ok)?
         .block_on(parcad_host::http::serve(
             address,
             std::sync::Arc::new(ui::Embedded),
@@ -790,6 +822,7 @@ fn main() -> Result<()> {
         Some("stats") => return stats::stats(args),
         Some("people") => return people(args),
         Some("shared") => return shared::shared(args),
+        Some("bucket") => return bucket(args),
         Some("draw-examples") => return draw_examples(args),
         Some("mcp") => return stdio::run(args),
         Some("tools") => return call::tools(args),

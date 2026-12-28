@@ -606,6 +606,13 @@ fn point(shares: &Shares, id: &str, owner: &TenantId) -> Result<(), String> {
         .map_err(|e| format!("keeping the link: {e}"))
 }
 
+/// The pointers to every link of an account whose folder has just come from storage, which holds none.
+#[cfg(feature = "bucket")]
+pub(crate) fn point_again(tenants: &Path, owner: &TenantId) -> Result<(), String> {
+    let shares = Shares { at: String::new(), tenants: tenants.to_path_buf(), revoked: Vec::new(), window: None, reports: false };
+    records(&tenants.join(owner.as_str())).iter().try_for_each(|record| point(&shares, &record.id, owner))
+}
+
 // --------------------------------------------------------------- the stranger
 
 /// What is at an address, for whoever opens it.

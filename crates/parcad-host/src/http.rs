@@ -101,6 +101,12 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
     if let Some(accounts) = &accounts {
         crate::storage::sweep_every_hour(accounts.tenants().to_path_buf(), accounts.links().lifetime(), accounts.policy().limits);
     }
+    #[cfg(feature = "bucket")]
+    let bucket = accounts.as_ref().and_then(|accounts| accounts.policy().bucket.clone());
+    #[cfg(feature = "bucket")]
+    if let Some(bucket) = &bucket {
+        bucket.keep_up();
+    }
     let serving = accounts.as_ref().map(|accounts| replaced::Serving::beside(accounts.tenants()));
     let router = router(assets, accounts);
     let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
@@ -115,6 +121,10 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
         Some(serving) => replaced::serve(listener, router, serving, replaced::told_to_stop()).await,
         None => axum::serve(listener, router).await,
     };
+    #[cfg(feature = "bucket")]
+    if let Some(bucket) = &bucket {
+        bucket.finish().await;
+    }
     stopped.map_err(|e| format!("the HTTP host stopped: {e}"))
 }
 
@@ -227,7 +237,7 @@ a{{color:var(--accent);text-underline-offset:3px}}
 <h1>Hosted ParCAD</h1>
 <p>{connect}</p>
 <div class="address"><input id="address" value="{public}/mcp" readonly aria-label="MCP address" onclick="this.select()"><button type="button" onclick="const a=document.getElementById('address');a.select();const done=()=>{{this.textContent='Copied'}};navigator.clipboard.writeText(a.value).then(done,()=>{{if(document.execCommand('copy'))done()}})">Copy</button></div>
-<p>Download the parts you want to keep: nothing here is backed up, {kept}, and every account has limits on builds and storage.</p>
+<p>Download the parts you want to keep: {kept}, and every account has limits on builds and storage.</p>
 <p class="small">ParCAD also runs on your own computer, free and with no account: <a href="https://parcad.dev">parcad.dev</a>.</p>
 </main></body>
 </html>
@@ -428,7 +438,16 @@ async fn authenticate(
         Err(refused) => return refused.into_response(),
     };
     request.extensions_mut().insert(tenant.clone());
-    tenant::scoped(tenant, next.run(request)).await
+    // A tool call answers for its own saves (`mcp.rs`), on a task of its own.
+    if request.uri().path() == "/mcp" {
+        return tenant::scoped(tenant, next.run(request)).await;
+    }
+    let before = crate::bucket::before(&tenant).await;
+    let response = tenant::scoped(tenant, next.run(request)).await;
+    match before.settled().await {
+        Err(unsafe_yet) if response.status().is_success() => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": unsafe_yet }))).into_response(),
+        _ => response,
+    }
 }
 
 /// The most of a visitor's request body read: an `initialize` is under 2 KB.
@@ -801,6 +820,9 @@ impl IntoResponse for Failed {
 
 #[cfg(test)]
 mod totals_tests;
+
+#[cfg(all(test, feature = "bucket"))]
+mod kept_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

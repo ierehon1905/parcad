@@ -7,7 +7,7 @@ model (`crates/parcad-host/src/shared/check/question.rs`).
 
 ```bash
 tools/build-worker.sh --with-workspace
-cargo build --locked --profile iterate --workspace --exclude occt-sys --features parcad-cli/check-shares --bin parcad
+cargo build --locked --profile iterate --workspace --exclude occt-sys --features parcad-cli/check-shares,parcad-cli/bucket --bin parcad
 bun eval/shares/run.ts --build-only                    # every part builds; asks nobody
 ANTHROPIC_API_KEY=… bun eval/shares/run.ts --usd 2.8   # judges them all, about $1.00
 ```

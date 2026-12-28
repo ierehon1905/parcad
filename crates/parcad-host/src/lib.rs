@@ -15,6 +15,11 @@
 
 pub mod arguments;
 pub mod assets;
+#[cfg(feature = "bucket")]
+pub mod bucket;
+#[cfg(not(feature = "bucket"))]
+#[path = "no_bucket.rs"]
+pub mod bucket;
 mod chat_viewer;
 pub mod close_up;
 #[cfg(not(target_os = "emscripten"))]

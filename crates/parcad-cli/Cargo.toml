@@ -14,6 +14,8 @@ default = ["gpu-photo"]
 gpu-photo = ["parcad-host/gpu-photo"]
 # `parcad shared check`, for a hosted server alone: nothing on somebody's own
 # computer asks a model anything.
+# Accounts in object storage and `parcad bucket`, for a hosted server alone.
+bucket = ["parcad-host/bucket"]
 check-shares = ["dep:anthropic", "dep:reqwest", "dep:rustls"]
 
 [dependencies]

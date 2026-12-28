@@ -34,7 +34,7 @@ use std::time::Duration;
 
 /// An account's name on disk and in every key: one to 63 characters of
 /// `a-z`, `0-9` and `-`, starting with a letter or digit.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TenantId(String);
 
 impl TenantId {
@@ -174,6 +174,8 @@ pub struct Tenant {
     /// The person whose account this is, on a server that follows how people
     /// get on (`people.rs`).
     pub person: Option<crate::people::Person>,
+    /// The storage that keeps the account, on a server that has one (`bucket.rs`).
+    pub bucket: Option<Arc<crate::bucket::Bucket>>,
 }
 
 /// What a hosted server holds every account to, set once when it starts.
@@ -190,6 +192,8 @@ pub struct Policy {
     pub people: Option<Arc<crate::people::People>>,
     /// The accounts neither count includes.
     pub service: crate::service_accounts::ServiceAccounts,
+    /// The storage every account is kept in; none on a server whose disk is all there is.
+    pub bucket: Option<Arc<crate::bucket::Bucket>>,
 }
 
 impl Policy {
@@ -204,6 +208,7 @@ impl Policy {
             stats: None,
             people: None,
             service: crate::service_accounts::ServiceAccounts::default(),
+            bucket: None,
         }
     }
 }
@@ -250,6 +255,7 @@ impl Tenant {
         tenant.shipped = policy.shipped.clone();
         tenant.stats = policy.stats.clone().filter(|_| counted);
         tenant.person = person;
+        tenant.bucket = policy.bucket.clone();
         tenant
     }
 
@@ -274,6 +280,7 @@ impl Tenant {
             shipped: None,
             stats: None,
             person: None,
+            bucket: None,
         }
     }
 
