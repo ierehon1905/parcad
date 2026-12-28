@@ -439,7 +439,8 @@ async fn authenticate(
     };
     request.extensions_mut().insert(tenant.clone());
     // A tool call answers for its own saves (`mcp.rs`), on a task of its own.
-    if request.uri().path() == "/mcp" {
+    // A read answers for no save, not even one that runs beside it.
+    if request.uri().path() == "/mcp" || request.method().is_safe() {
         return tenant::scoped(tenant, next.run(request)).await;
     }
     let before = crate::bucket::before(&tenant).await;

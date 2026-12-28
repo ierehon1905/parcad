@@ -57,6 +57,10 @@ impl Bucket {
             if notes.version.is_none() || notes.begun.is_some() {
                 continue;
             }
+            // Behind another server, what these notes do not name may be what that one has just saved.
+            if self.head(&place).await?.map(|(_, version)| version) != notes.version {
+                continue;
+            }
             let there = self.blobs_there(&place).await?;
             let named: BTreeMap<&str, &String> = notes.head.files.iter().map(|(path, entry)| (entry.blob.as_str(), path)).collect();
             for (name, _) in there.iter().filter(|(name, came)| !named.contains_key(name.as_str()) && **came + UNNAMED_FOR < now) {

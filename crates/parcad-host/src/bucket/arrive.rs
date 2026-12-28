@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+/// There once a whole arrival was finished on this disk.
+const WHOLE: &str = "whole";
+
 /// What starting a server on storage came to.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Arrived {
@@ -19,6 +22,8 @@ pub struct Arrived {
     pub fetched: usize,
     /// Places storage has nothing of yet: the first look over sends them.
     pub unsent: usize,
+    /// Places that did not come, each with why. They keep nobody else waiting.
+    pub broken: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,21 +46,36 @@ impl Bucket {
         }
         let mut arrived = Arrived::default();
         let mut going = tokio::task::JoinSet::new();
-        let mut count = |came: Came| match came {
-            Came::Here => arrived.here += 1,
-            Came::Fetched => arrived.fetched += 1,
-            Came::Nothing => arrived.unsent += 1,
+        let mut count = |came: Result<Came, Unkept>| {
+            match came {
+                Ok(Came::Here) => arrived.here += 1,
+                Ok(Came::Fetched) => arrived.fetched += 1,
+                Ok(Came::Nothing) => arrived.unsent += 1,
+                Err(Unkept::Silent(why)) => return Err(Unkept::Silent(why)),
+                Err(why) => arrived.broken.push(why.to_string()),
+            }
+            Ok(())
         };
         for place in places.into_values() {
             if going.len() >= super::AT_ONCE {
-                count(done(going.join_next().await)?);
+                count(done(going.join_next().await))?;
             }
             let bucket = self.clone();
-            going.spawn(async move { bucket.arrive(&place).await });
+            going.spawn(async move {
+                bucket.arrive(&place).await.map_err(|why| match why {
+                    Unkept::Broken(why) => Unkept::Broken(format!("{}: {why}", place.name)),
+                    why => why,
+                })
+            });
         }
         while let Some(one) = going.join_next().await {
-            count(done(Some(one))?);
+            count(done(Some(one)))?;
         }
+        blocking({
+            let notes = self.notes();
+            move || std::fs::create_dir_all(&notes).map_err(|e| Unkept::Broken(format!("creating {}: {e}", notes.display()))).and_then(|()| super::write_whole(&notes.join(WHOLE), b""))
+        })
+        .await?;
         self.arrived.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(arrived)
     }
@@ -66,9 +86,10 @@ impl Bucket {
         Ok(listed.common_prefixes.iter().filter_map(|at| TenantId::new(at.filename()?).ok()).collect())
     }
 
-    /// Whether this disk holds no account: then a server without storage would show everyone an empty one.
-    pub fn nothing_here(&self) -> bool {
-        self.places().map_or(true, |places| !places.iter().any(|place| place.name.starts_with("accounts/")))
+    /// Whether everything storage held came to this disk once, and is there. Otherwise a server that storage does
+    /// not answer would show somebody an empty account.
+    pub fn is_whole(&self) -> bool {
+        self.notes().join(WHOLE).exists() && self.places().is_ok_and(|places| places.iter().any(|place| place.name.starts_with("accounts/")))
     }
 
     /// Bring one folder to what storage has. What was here and storage does not have is put aside, not deleted.

@@ -323,8 +323,9 @@ ask storage nothing.
 - **Exports, renders and `preview.png` stay on the server**, and are made again.
 - **A starting server holds its disk against storage first** and fetches what is
   missing or newer there, with every time as it was. A folder it replaces is kept
-  7 days under `stored/<id>/aside-…`. On an empty disk with silent storage it does
-  not start: it would show everyone an empty account.
+  7 days under `stored/<id>/aside-…`. While storage is
+  silent it does not start on a disk that never had every account: it could show
+  somebody an empty one. An account that does not open is named and left out.
 - **What no account names any more is deleted** daily, once it is a day old.
 
 | Setting | |

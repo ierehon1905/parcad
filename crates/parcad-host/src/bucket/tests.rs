@@ -234,7 +234,7 @@ async fn every_file_folder_and_time_comes_back() {
     assert_eq!(one.bucket.look_over().await.unwrap(), 2);
 
     let two = Server::on(&storage);
-    assert_eq!(two.bucket.arrive_all().await.unwrap(), arrive::Arrived { here: 0, fetched: 2, unsent: 0 });
+    assert_eq!(two.bucket.arrive_all().await.unwrap(), arrive::Arrived { fetched: 2, ..Default::default() });
     let look = |server: &Server| {
         let seen = folder::look(&server.at("acme")).unwrap();
         let files: Vec<_> = seen.files.keys().map(|path| (path.clone(), std::fs::read(server.at("acme").join(path)).unwrap(), modified(&server.at("acme").join(path)))).collect();
@@ -339,7 +339,7 @@ async fn a_head_whose_answer_was_lost_is_known_as_this_servers_own() {
     notes.version = Some("an older one".to_string());
     place.write_notes(&notes).unwrap();
     let next = Server::again(&one.root, &storage);
-    assert_eq!(next.arrive_all().await.unwrap(), arrive::Arrived { here: 1, fetched: 0, unsent: 1 });
+    assert_eq!(next.arrive_all().await.unwrap(), arrive::Arrived { here: 1, unsent: 1, ..Default::default() });
 }
 
 #[tokio::test]
@@ -410,8 +410,38 @@ async fn a_content_put_in_anothers_place_or_changed_does_not_open() {
     let head = storage.bytes("accounts/bolt/head").await;
     storage.within.put(&At::from("accounts/acme/head"), head.into()).await.unwrap();
     let two = Server::on(&storage);
-    let Err(Unkept::Broken(why)) = two.bucket.arrive_all().await else { panic!("another's account was taken") };
-    assert!(why.contains("does not open"), "{why}");
+    let arrived = two.bucket.arrive_all().await.unwrap();
+    assert!(arrived.broken.len() == 1 && arrived.broken[0].contains("accounts/acme") && arrived.broken[0].contains("does not open"), "{arrived:?}");
+    assert!(!two.at("acme").exists());
+    assert_eq!((arrived.fetched, two.read("bolt", "a.js").as_deref()), (1, Some("1")), "the others came");
+}
+
+#[tokio::test]
+async fn a_disk_is_whole_only_after_everything_came() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    one.saves("acme", "a.js", "1").await.unwrap();
+    assert!(!one.bucket.is_whole(), "never held against storage");
+    let two = Server::on(&storage);
+    storage.goes(How::Silent);
+    two.write("bolt", "a.js", "one of many that came before the silence");
+    two.bucket.arrive_all().await.unwrap_err();
+    assert!(!two.bucket.is_whole());
+    storage.goes(How::Well);
+    two.bucket.arrive_all().await.unwrap();
+    assert!(Server::again(&two.root, &storage).is_whole());
+}
+
+#[tokio::test]
+async fn a_server_that_is_behind_tidies_nothing_of_the_newer_one() {
+    let storage = Storage::new();
+    let one = Server::on(&storage);
+    one.saves("acme", "a.js", "1").await.unwrap();
+    let two = Server::on(&storage);
+    two.bucket.arrive_all().await.unwrap();
+    two.saves("acme", "a.js", "2").await.unwrap();
+    assert_eq!(one.bucket.tidy(crate::limits::unix_now() + 90_000).await.unwrap(), (0, 0));
+    assert_eq!(two.bucket.compare().await.unwrap().different, Vec::<String>::new());
 }
 
 #[tokio::test]

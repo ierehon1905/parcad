@@ -28,16 +28,21 @@ pub(crate) fn for_a_server(tenants: &Path, stats: Option<&Path>, runtime: impl F
     let how = if settings.first { "a save is told of once it is there" } else { "a save does not wait for it (PARCAD_BUCKET_FIRST=1 makes it)" };
     let began = std::time::Instant::now();
     match runtime()?.block_on(bucket.arrive_all()) {
-        Ok(arrived) => eprintln!(
-            "parcad: accounts are kept in the bucket {}: {} on this disk already, {} fetched, {} not sent yet, looked over in {} ms; {how}",
-            settings.bucket,
-            arrived.here,
-            arrived.fetched,
-            arrived.unsent,
-            began.elapsed().as_millis()
-        ),
-        Err(e) if bucket.nothing_here() => {
-            anyhow::bail!("this disk holds no account and storage does not say whether it does: {e}. Serving now would show everyone an empty account, so this server does not start")
+        Ok(arrived) => {
+            eprintln!(
+                "parcad: accounts are kept in the bucket {}: {} on this disk already, {} fetched, {} not sent yet, looked over in {} ms; {how}",
+                settings.bucket,
+                arrived.here,
+                arrived.fetched,
+                arrived.unsent,
+                began.elapsed().as_millis()
+            );
+            for broken in &arrived.broken {
+                eprintln!("parcad: did not come from storage: {broken}");
+            }
+        }
+        Err(e) if !bucket.is_whole() => {
+            anyhow::bail!("this disk was never held against the bucket as a whole, and storage does not answer: {e}. Serving now could show somebody an empty account, so this server does not start")
         }
         Err(e) => eprintln!("parcad: the bucket {} was not reached, and this disk is served as it is until it is: {e}", settings.bucket),
     }
@@ -78,6 +83,10 @@ pub(crate) fn bucket(mut args: impl Iterator<Item = String>) -> Result<()> {
             std::fs::create_dir_all(&tenants).with_context(|| format!("creating {}", tenants.display()))?;
             let arrived = runtime.block_on(bucket.arrive_all()).map_err(anyhow::Error::msg)?;
             println!("{} here already, {} fetched, {} here and not in storage", arrived.here, arrived.fetched, arrived.unsent);
+            for broken in &arrived.broken {
+                println!("{broken}");
+            }
+            anyhow::ensure!(arrived.broken.is_empty(), "{} did not come", arrived.broken.len());
             Ok(())
         }
         ["delete", account] => {
