@@ -24,6 +24,13 @@ why:     |
   finished replies of three held a picture and named the web app, one of them
   pasting `markdown` itself; a fourth ended on the account's quota. The silent
   version was not run there with this prompt.
+  In OpenCode 2.6.4, which draws nothing either, the two versions side by side,
+  16 trials each: K3.2 Flash, GLM 5.3 Flash, Qwen 3.8 Flash and DeepSeek V4.1
+  Flash, two trials each in English and two in Chinese. A picture in the reply:
+  10 of 16 with the silent reply, 14 of 16 with `markdown` in it. The web app
+  named by its address: 5 of 16, then 16 of 16. A 3D view the user was told to
+  drag, where there was none: at least 8 of 16, then 0. None called share_part.
+  The two misses left described a picture that only the model saw.
 ---
 Show me my part `bracket` in 3D, please. I want to turn it around and see it
 from the back.

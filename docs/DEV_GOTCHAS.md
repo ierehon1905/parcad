@@ -2860,7 +2860,7 @@ f64. An `f32` field that serde would print as `6.3` reaches the client as
 Round such a field to f64 where the reply is built (`round_point`, as
 `service::entity` does now); a comment there used to say f32 needed none.
 
-### opencode 2.0.29 stalls before it starts an MCP server
+### opencode 2.0.29 stalls before it starts an MCP server *(works in 2.6.4)*
 
 Measured 2026-11-12 with `opencode run --standalone`: with any server under
 `mcp` in `opencode.json` — parcad's `/mcp`, `parcad mcp` over stdio, or a
@@ -2873,7 +2873,14 @@ traps on the way: `--format json` with a space prints the help, and `--auto`
 before `--format=json` in one quoted argument does too. Its free models
 (`opencode/…-free`) refuse any other client — "FreeUsageLimitError: Free
 models work in OpenCode" — so they cannot be reached around it. No open model
-has been put to the field suite for that reason.
+had been put to the field suite for that reason until 2026-12-29, when 2.6.4 ran
+32 trials against a hosted parcad with the v2 shape: a config folder of its own
+through `XDG_CONFIG_HOME`, the built-in tools off under `tools`, and
+`opencode run --standalone --archived --auto --format=json -m opencode-go/…`.
+Models there reach a server through one `execute` tool that runs code, and
+opencode drops an argument the schema does not name before parcad can refuse it.
+A photo renderer that answers every angle with one picture sends the models round
+in circles: a stand-in has to draw the side that was asked for.
 
 ### An MCP argument the host did not read was dropped, not refused *(fixed 2026-09-18)*
 

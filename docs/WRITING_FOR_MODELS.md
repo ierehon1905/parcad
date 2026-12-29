@@ -246,7 +246,9 @@ evidence for parcad.
   paste its `markdown`: haiku did in 7 of 16 trials, over two wordings, and
   otherwise told the user a picture could be made. With the picture's
   `markdown` in the reply itself, 8 of 8 replies held a picture, though 7 of
-  them pasted another view the model drew after reading it
+  them pasted another view the model drew after reading it. On four Chinese
+  models the same reply took pictures from 10 of 16 to 14 of 16, and stopped
+  them telling the user to drag a 3D view that was not there, 8 of 16 to none
   (`eval/field/show-it-where-nothing-draws.md`, 2026-12-29).
 - **Instructions are not shown to every model.** A subagent of a Claude Code
   session gets the tool names and no server instructions (0 of 4 against the
