@@ -46,6 +46,7 @@ WORKSPACE_VERSION_MANIFESTS = [
     "antigravity-plugin/plugin.json",
     "cursor-plugin/.cursor-plugin/plugin.json",
     "kimi-plugin/kimi.plugin.json",
+    "pi-plugin/package.json",
     "mcpb/manifest.json",
 ]
 
@@ -89,6 +90,7 @@ HOSTED_PLUGINS = [
     "antigravity-plugin",
     "cursor-plugin",
     "kimi-plugin",
+    "pi-plugin",
 ]
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -273,6 +275,12 @@ def check_manifests(expected: str | None, errors: list[str]) -> None:
         iface = d.get("interface", {})
         if isinstance(iface, dict):
             check_ref_exists(PACKAGING / "kimi-plugin", iface.get("locales"), "kimi-plugin/kimi.plugin.json interface.locales", errors)
+    if (d := loaded.get("pi-plugin/package.json")):
+        resources = d.get("pi", {})
+        if isinstance(resources, dict):
+            for field in ("extensions", "skills"):
+                for value in resources.get(field, []):
+                    check_ref_exists(PACKAGING / "pi-plugin", value, f"pi-plugin/package.json pi.{field}", errors)
     if (d := loaded.get("claude-plugin/.claude-plugin/plugin.json")):
         check_ref_exists(PACKAGING / "claude-plugin", d.get("icon"), "claude-plugin/.claude-plugin/plugin.json icon", errors)
     if (d := loaded.get("chatgpt-plugin/plugin.json")):

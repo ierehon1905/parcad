@@ -1,0 +1,40 @@
+{
+  "name": "pi-parcad",
+  "version": "0.0.98",
+  "description": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL.",
+  "type": "module",
+  "author": "Leon Minasian <contact@parcad.dev>",
+  "homepage": "https://parcad.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ierehon1905/parcad.git",
+    "directory": "packaging/pi-plugin"
+  },
+  "license": "AGPL-3.0-or-later",
+  "keywords": [
+    "pi-package",
+    "cad",
+    "3d-printing",
+    "3mf",
+    "step",
+    "stl",
+    "parametric",
+    "mcp"
+  ],
+  "files": [
+    "extensions",
+    "skills"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/parcad.ts"
+    ],
+    "skills": [
+      "./skills"
+    ],
+    "image": "https://parcad.dev/icon-512.png"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

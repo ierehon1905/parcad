@@ -65,5 +65,10 @@ The marketplaces that list it are at the repository root:
   server pointed at `https://mcp.parcad.dev/mcp`. Its marketplace takes a plugin
   you have already added to Kimi Work as a personal one: open it there, press ✉
   and choose "Apply for official marketplace publication".
+- **Pi**: `packaging/pi-plugin/`, the same skill and an extension that gives Pi
+  the server at `https://mcp.parcad.dev/mcp`. On npm as `pi-parcad`. Try a change
+  with `pi install ./packaging/pi-plugin`. `pi mcp add parcad --url <address>`
+  puts another server in its place, without the extension's `timeout` and hidden
+  tools.
 - **MCP Registry**: listed from the release's `.mcpb` bundle, not from this
   plugin; `packaging/mcpb/README.md` says how.
