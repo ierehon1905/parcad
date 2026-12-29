@@ -13,6 +13,7 @@ one costs something every release.
 | Claude Code / Codex plugin | `plugin/` | the repository itself; see `plugin/README.md` | none |
 | Antigravity plugin | `antigravity-plugin/` | the repository itself: `agy plugin install` takes its GitHub URL | none |
 | Cursor plugin | `cursor-plugin/`, listed by `.cursor-plugin/marketplace.json` | the repository itself, once the marketplace application is accepted; each update is reviewed | none |
+| Kimi plugin | `kimi-plugin/` | by hand: applied for from Kimi Work, on the plugin added there as a personal one | none |
 | Claude Desktop extension | `mcpb/manifest.json` | `release.yml` packs it per platform | none |
 | the desktop app's updater | `updater-manifest.py` | `release.yml`'s `release` job signs each bundle and attaches `latest.json` | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
 | the hosted server's image, `ghcr.io/ierehon1905/parcad` | `docker/` | `release.yml` builds `<version>` from the tag's server archive and pushes it once the Linux build passes, with `hosted`, the tag a following server takes; `publish.yml` points `latest` at it once the release is out | none: the workflow's own token; the package is made public once, by hand |
