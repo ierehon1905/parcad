@@ -78,8 +78,8 @@ viewer. Restart the dev server after rebuilding either module (docs/DEV_GOTCHAS.
 `prebuild.sh` evaluates the part ParCAD web opens first and writes the
 result to `target/web/`, which the build ships beside the kernel. A
 visitor then has the part on screen about 3 s after navigating, instead of
-waiting out the kernel's download *and* a build — the twisted planter is 5 s of
-geometry in a tab. Its mesh travels as Draco (`web/encode-draco.ts`, three's decoder beside
+waiting out the kernel's download *and* a build — the ruled star planter it
+opened on until 2026-12-29 took 5 s in a tab. Its mesh travels as Draco (`web/encode-draco.ts`, three's decoder beside
 it): 0.36 MB where the same triangles are 9.95 MB of JSON, so the whole
 recording is 0.6 MB against the kernel's own 6.3 MB. Draco quantises positions
 to 14 bits of the part's extent — 0.006 mm here, finer than the mesher's own

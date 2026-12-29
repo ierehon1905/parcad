@@ -410,7 +410,7 @@ export type Example = { file: string; name: string; why: string; stat: string };
 export const EXAMPLES: Example[] = [
   { file: "pleated-shade", name: "Pleated lampshade", why: "A loft surface through fitted sections, thickened into a wall", stat: "192 × 181 × 199 mm" },
   { file: "screw-top-jar", name: "Screw-top jar, M40 × 3", why: "A modelled thread on the neck and in the cap, in three heights that share one cap", stat: "0.25 mm thread clearance" },
-  { file: "twisted-planter", name: "Twisted star planter", why: "A ruled loft through nine star sections, hollowed along the same twist", stat: "2 mm wall" },
+  { file: "twisted-planter", name: "Twisted planter", why: "One smooth loft through 25 six-lobed sections, with an even wall and a floor", stat: "2 mm wall" },
   { file: "plate-stand", name: "Stand for eight plates", why: "A redesign of a print whose pegs broke: each peg is a cone blended into the base", stat: "passes the print check" },
   { file: "flange", name: "ASME B16.5 slip-on flange", why: "A bolt circle, and one cut whose provenance reaches five rims", stat: "296 023.409 mm³" },
   { file: "spur-gears", name: "Spur gear pair, module 2", why: "Involute flanks checked against the formula, meshed at their centre distance", stat: "0.094 mm flank gap" },

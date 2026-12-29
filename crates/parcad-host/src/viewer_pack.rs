@@ -551,10 +551,18 @@ mod tests {
     fn the_viewer_is_sent_a_heavy_part_at_a_glance() {
         crate::projects::tests::scoped(|_| {
             let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
-            let planter = include_str!("../../../examples/twisted-planter.js").rsplit_once("return").unwrap().0;
             // Ribs of their own on each, so that no pot packs as another's copy.
-            let script = format!("{planter}\nconst pots = {{}};\nfor (let i = 0; i < 32; i++) pots[`pot${{i}}`] = loft(levels.map((z) => star(z * (1 + i / 50), i / 40))).at(130 * i, 0, 0);\nreturn pots;");
-            let viewed = |for_whom| viewer_mesh(Some(&script), None, None, None, MeshFormat::Drawn, for_whom).expect("the part should build");
+            let script = r#"
+const star = (z, inset) => ({ z, outline: Array.from({ length: 12 }, (_, i) => {
+  const r = (i % 2 === 0 ? 1 : 0.78) * (34 + 18 * Math.sin((z / 90) * (Math.PI / 2))) - inset;
+  const angle = ((i * 30 + (z / 90) * 60) * Math.PI) / 180;
+  return [r * Math.cos(angle), r * Math.sin(angle)];
+}) });
+const levels = Array.from({ length: 9 }, (_, i) => i * 11.25);
+const pots = {};
+for (let i = 0; i < 32; i++) pots[`pot${i}`] = loft(levels.map((z) => star(z * (1 + i / 50), i / 40))).at(130 * i, 0, 0);
+return pots;"#;
+            let viewed = |for_whom| viewer_mesh(Some(script), None, None, None, MeshFormat::Drawn, for_whom).expect("the part should build");
             let whole = viewed(PackedFor::ThePage);
             assert!(json_byte_len(&whole) > VIEWER_INLINE_MAX_BYTES, "the case is too light: {}", json_byte_len(&whole));
             let glance = viewed(PackedFor::TheReply);

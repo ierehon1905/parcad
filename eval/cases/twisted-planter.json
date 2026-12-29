@@ -1,40 +1,47 @@
 {
   "name": "twisted-planter",
   "script": "examples/twisted-planter.js",
-  "why": "The part ParCAD web opens first, so it has to build, and read right, on a stranger's first visit. Two bodies. The planter: a ruled star loft twisted 60° through nine sections, cut hollow by the same star inset 3 mm at the same section heights, with six drains set between the saucer's first ring of bumps. The saucer: a revolved dish with 37 domed bumps in rings of 1, 6, 12 and 18 (six more per ring keeps neighbours equally spaced), each the cap of a 4.4 mm sphere eased into the floor by smooth(2), the curvature-continuous blend, 37 closed stripes in one treatment and 2 s of the 3.3 s build; curvature_jump_per_mm is the largest step in curvature measured where any of them meets the floor or its dome, 1e-6 being the ceiling the reply rounds a round-off number up to. between_bodies reads the planter touching the bumps and nowhere else; 282 faces is the planter's 201 plus the dish's 7, one per dome and one per blend, so no bump was lost (see GOTCHAS.md, a union that drops solids). measure_wall_thickness reads the planter's wall at 2.0 mm with its rim edge rounded; on the sharp rim it reports hundredths of a millimetre at the edge itself, where the flared facet meets the flat top at an acute angle. The planter rests on the bumps over 0.000 mm² in 0 patches: `touching` here is a tangent point where a dome's top meets the planter's floor, not a seat, which is the distinction contact_mm2 exists to draw. Printed as drawn, up +z, the planter has no unsupported face at all and the saucer one, the dish underside over its bed patch; facet_sag_mm 0.1845 is how far this ruled loft's walls lie from the smooth loft through the same sections, which is the part's shape and not a mesh artefact.",
+  "why": "The part ParCAD web opens first, so it has to build, and read right, on a stranger's first visit. Two bodies. The planter: one smooth loft through 25 fitted six-lobed sections that turn 54°, hollowed by a 2 mm wall with a closed floor (loft_wall_mm measured 1.999 to 2.002), with six drains set between the saucer's first ring of bumps. The saucer: a revolved dish with 37 domed bumps in rings of 1, 6, 12 and 18 (six more per ring keeps neighbours equally spaced), each the cap of a 4.4 mm sphere eased into the floor by smooth(2), the curvature-continuous blend, 37 closed stripes in one treatment; curvature_jump_per_mm is the largest step in curvature measured where any of them meets the floor or its dome, 1e-6 being the ceiling the reply rounds a round-off number up to. between_bodies reads the planter touching the bumps and nowhere else; 138 faces is the planter's 57 plus the dish's 7, one per dome and one per blend, so no bump was lost (see GOTCHAS.md, a union that drops solids). measure_wall_thickness reads the planter's wall at 1.998 mm. The planter rests on the bumps over 0.000 mm² in 0 patches: `touching` here is a tangent point where a dome's top meets the planter's floor, not a seat, which is the distinction contact_mm2 exists to draw. Printed as drawn, up +z, the planter has no unsupported face at all and the saucer one, the dish underside over its bed patch. The chat viewer sends ChatGPT no more than 300,000 triangles whole, so `triangles` has to stay below that. No closed form for the lofted planter, so its volume and box are recorded as measured, at the tolerance twisted-vase uses.",
   "brep": {
     "size": [
-      104.0,
-      97.809,
-      94.4
+      97.487,
+      94.448,
+      84.4
     ],
-    "volume_mm3": 88942.159,
-    "area_mm2": 73047.46,
-    "triangles": 146794,
+    "volume_mm3": 67823.687,
+    "area_mm2": 66751.226,
+    "triangles": 272876,
     "bodies": 2,
     "voids": 0,
-    "stands_on_mm2": 5280.166,
+    "stands_on_mm2": 5280.165,
     "stands_on_patches": 1,
     "watertight": true,
-    "faces": 282,
-    "edges": 1207,
-    "curves": 426,
+    "faces": 138,
+    "edges": 587,
+    "curves": 22,
+    "tangent_curves": 6,
+    "deviation_mm": 0.0188,
     "requires": [
       "part-checks",
-      "section-curves"
+      "section-curves",
+      "fitted-sections",
+      "loft-wall"
     ],
-    "facet_sag_mm": 0.1845,
+    "loft_wall_mm": [
+      1.9988,
+      2.002
+    ],
     "curvature_jump_per_mm": 1e-06,
     "named_bodies": {
       "planter": {
         "size": [
-          104.0,
-          97.809,
-          90.0
+          97.487,
+          94.448,
+          80.0
         ],
-        "volume_mm3": 69241.858,
-        "faces": 201,
-        "edges": 852,
+        "volume_mm3": 48123.386,
+        "faces": 57,
+        "edges": 232,
         "watertight": true,
         "pieces": 1,
         "voids": 0
@@ -62,6 +69,9 @@
         "contact_patches": 0
       }
     },
+    "checks": {
+      "passed": 1
+    },
     "overhang": {
       "planter": {
         "up": [
@@ -70,7 +80,7 @@
           1.0
         ],
         "unsupported_mm2": 0.0,
-        "bed_mm2": 2587.54,
+        "bed_mm2": 2819.353,
         "faces": 0,
         "bridges": 0
       },
@@ -86,8 +96,10 @@
         "bridges": 0
       }
     },
-    "checks": {
-      "passed": 1
+    "tolerance": {
+      "size_mm": 0.02,
+      "volume_pct": 0.2,
+      "triangles_pct": 5.0
     }
   }
 }
