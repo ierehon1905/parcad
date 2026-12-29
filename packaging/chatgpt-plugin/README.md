@@ -28,6 +28,10 @@ OpenAI's guide is <https://developers.openai.com/apps-sdk/deploy/submission>.
   the plugin's MCP tab after the release: each tool that passes is published
   within a minute. A tool with a finding keeps its old definition, or stays
   unpublished if it is new, until the server is fixed and scanned again.
+- `publication.translations` holds the subtitle and the description in thirteen
+  languages. OpenAI keeps them with the package and does not show them in its
+  directory yet (its guide, read 2026-12-29). Keywords take 25 at most; the last
+  eleven are how other languages write "3D printing".
 - `mcp.json` declares the OAuth sign-in under the server's
   `extensions["com.openai"]`, where OpenAI's guide puts it. The portal
   refuses a package without `authorizationUrl` and `tokenUrl`, though the server
