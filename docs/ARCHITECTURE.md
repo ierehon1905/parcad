@@ -1344,7 +1344,9 @@ client that declares the viewer's media type, `open_project` builds the part
 while it waits for the windows and puts it in the result's
 `_meta["parcad/drawn"]` (`{ error }` under `parcad/viewer` when it did not
 build), which reaches the page and not the model; `shown_in_chat` is true only
-when the part went with it, and `not_in_chat` says why it did not. A part too
+when the part went with it, and `not_in_chat` says why it did not. In a chat
+that draws no MCP Apps, with no window showing the part, `markdown` is a picture
+of it to paste in the reply, and `not_in_chat` says where the user can turn it. A part too
 large for the reply leaves its reason under `parcad/apart`, which the page shows
 if its own request for the part is lost too. The page draws that with the window's own `Viewport`. The
 page used to fetch the mesh itself, through `view_part`, and Claude's Code tab

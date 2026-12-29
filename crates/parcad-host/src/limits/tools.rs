@@ -18,6 +18,8 @@ pub const BUILD_TOOLS: &[&str] = &[
     "check_fit",
     "save_project",
     "share_part",
+    // For the 3D view a chat draws, or the picture for one that draws none.
+    "open_project",
 ];
 
 /// The tools that read or write a little text and nothing else.
@@ -27,7 +29,6 @@ pub const LIGHT_TOOLS: &[&str] = &[
     "list_projects",
     "read_project",
     "get_session",
-    "open_project",
     "my_parts",
     "parts_page",
     "watch_part",

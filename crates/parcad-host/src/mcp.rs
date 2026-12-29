@@ -122,6 +122,8 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
 
 mod handing;
 mod share;
+mod unseen;
+use unseen::chat_view;
 #[cfg(test)]
 pub(crate) use share::builds as sharing_builds;
 
@@ -891,9 +893,13 @@ pub struct OnScreen {
     /// carries the viewer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shown_in_chat: bool,
-    /// Why a chat that draws parts was sent none with the reply.
+    /// Why the user sees no 3D view beside the reply.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_in_chat: Option<String>,
+    /// The part's picture as a line of Markdown, where the client draws no 3D
+    /// view and no window shows the part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
 }
 
 /// edit_part's arguments: which text, which changes, and then evaluate_part's
@@ -2147,7 +2153,7 @@ impl Parcad {
         name = "open_project",
         annotations(title = "3D view", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = reply_schema("open_project"),
-        description = "Opens a saved project for the user to see, once: a chat's 3D view of a part stays open and redraws itself after each edit_part and save_project, so after a change call this only when that reply's `chat_view` says no view is open. It shows in the parcad app, ParCAD web, every open window, and any MCP Apps chat as a 3D view beside the reply, which is all a hosted parcad has. Takes a path from list_projects. A part that has only been built has no path until save_project writes it. Reply fields: `shown_in_chat` is true when the reply carried the part for the chat to draw; `not_in_chat` says why a chat that draws parts was sent none, and with neither the client draws nothing. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. Waits up to `wait_s` for a window to report."
+        description = "Opens a saved project for the user to see, once: a chat's 3D view of a part stays open and redraws itself after each edit_part and save_project, so after a change call this only when that reply's `chat_view` says no view is open. It shows in the parcad app, ParCAD web, every open window, and any MCP Apps chat as a 3D view beside the reply, which is all a hosted parcad has. Takes a path from list_projects. A part that has only been built has no path until save_project writes it. Reply fields: `shown_in_chat` is true when the reply carried the part for the chat to draw; `not_in_chat` says why the chat shows no 3D view, and `markdown` is the part's picture for a chat that draws none. `viewers` lists each window with its revision and whether it built; one silent for 30 s is `stale`, and for 300 s is left out. `script_chars` and `script_sha256` identify the loaded text, and `script: true` adds the text itself. Waits up to `wait_s` for a window to report."
     )]
     async fn open_project(
         &self,
@@ -2167,7 +2173,11 @@ impl Parcad {
         let (shown, packed) = tokio::join!(on_screen(opened, request.wait_s, request.script), for_the_chat);
         let told = |shown: OnScreen| serde_json::to_value(shown).map_err(|e| ErrorData::internal_error(format!("serialising the session: {e}"), None));
         let (reply, for_the_page) = match packed {
-            None => (told(shown)?, None),
+            None if crate::page::active() || shown.viewers.iter().any(|window| !window.stale) => (told(shown)?, None),
+            None => {
+                let drawn = blocking(move || unseen::picture_to_paste(&request.name)).await.map_err(|refused| refused.message.to_string());
+                (told(unseen::said(shown, self.capability, drawn))?, None)
+            }
             Some(Err(refused)) => {
                 let why = refused.message.to_string();
                 (told(OnScreen { not_in_chat: Some(why.clone()), ..shown })?, Some(serde_json::json!({ VIEWER_META: { "error": why } })))
@@ -2440,11 +2450,8 @@ impl ServerHandler for Parcad {
         let ask = limits::Ask {
             tool: &request.name,
             arguments: &arguments,
-            // open_project builds the part for a chat that draws it.
             kind: if counting {
                 limits::Kind::Light
-            } else if draws && request.name == "open_project" {
-                limits::Kind::Build
             } else if request.name == share::NAME && !tenant::scope(tenant.clone(), || share::builds(&arguments)) {
                 limits::Kind::Light
             } else {
@@ -3401,6 +3408,7 @@ fn identified(session: session::Session, viewers: Vec<session::Viewer>, with_scr
         viewers,
         shown_in_chat: false,
         not_in_chat: None,
+        markdown: None,
     }
 }
 
@@ -3435,18 +3443,6 @@ fn renders_the_viewer(context: &rmcp::service::RequestContext<rmcp::RoleServer>)
         .and_then(|ui| ui.get("mimeTypes"))
         .and_then(|types| types.as_array())
         .is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some(VIEWER_MIME)))
-}
-
-/// What a write's reply tells the model about the chat's 3D view of the part, in a chat that draws one: a view still
-/// open redraws by itself, and only a part with none open needs open_project, so a chat gains one card when it lost its view and none otherwise.
-fn chat_view(project: &str, connection: &str, draws: bool) -> Option<&'static str> {
-    draws.then(|| {
-        if crate::part_watch::watched(project, connection) {
-            "the 3D view of this part open in the chat redraws by itself with this change; do not open the part again"
-        } else {
-            "no 3D view of this part is open in the chat any more: open_project it to show this change"
-        }
-    })
 }
 
 /// Geometry is blocking and can be a whole subprocess; keep it off the reactor.
