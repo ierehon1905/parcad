@@ -235,13 +235,18 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
 
     if let Some(spec) = &request.perceive {
         breadcrumb("checking which way the solid faces");
-        let finished: Vec<(String, &opencascade::primitives::Shape)> = if part.bodies.is_empty() {
-            vec![("part".to_string(), shape)]
-        } else {
-            part.bodies.iter().map(|body| (format!("body `{}`", body.name), &body.shape)).collect()
-        };
-        for (who, body) in finished {
-            if let Err(e) = backend::check_finished(body, &who) {
+        let finished: Vec<(Option<&str>, String, &opencascade::primitives::Shape, Option<&String>)> =
+            if part.bodies.is_empty() {
+                vec![(None, "part".to_string(), shape, part.keys.first().and_then(|k| k.as_ref()))]
+            } else {
+                part.bodies
+                    .iter()
+                    .zip(&part.keys)
+                    .map(|(body, key)| (Some(body.name.as_str()), format!("body `{}`", body.name), &body.shape, key.as_ref()))
+                    .collect()
+            };
+        for (name, who, body, key) in finished {
+            if let Err(e) = cache.measures.perceive.check_finished(name, body, key, &who) {
                 return Response::Error {
                     stage: "measuring the solid".into(),
                     message: format!("{e:#}"),
@@ -251,11 +256,17 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
         breadcrumb("measuring the solid");
         let mut bodies = perceive::bodies_of(&part);
         let references = part.bodies.iter().map(|body| body.reference).chain(std::iter::repeat(false));
-        let keys = part.keys.iter().zip(references).filter(|(_, reference)| !reference);
-        for (body, (key, _)) in bodies.iter_mut().zip(keys) {
+        let keys: Vec<Option<String>> = part
+            .keys
+            .iter()
+            .zip(references)
+            .filter(|(_, reference)| !reference)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for (body, key) in bodies.iter_mut().zip(&keys) {
             cache.measures.lend(body, key);
         }
-        let answer = perceive::perceive(&bodies, spec).and_then(|mut answer| {
+        let answer = perceive::perceive_cached(&bodies, &keys, spec, &mut cache.measures.perceive).and_then(|mut answer| {
             if !spec.motions.is_empty() || !spec.mechanism.is_empty() {
                 breadcrumb("moving the bodies through their ranges");
                 let within = spec.motions_within.map(|within| motion::Within::of(arrived, within));
@@ -870,6 +881,8 @@ pub struct MeasureCache {
     /// Each pair of bodies cut along a seam, under the seam and both keys.
     joints: crate::seam::Kept,
     dropped_in: crate::dropped_in::Kept,
+    /// Per-body thickness, hole and extent measurements for `perceive`.
+    pub(crate) perceive: perceive::PerceiveCache,
     generation: u64,
     #[cfg(test)]
     measured: Vec<Option<String>>,
@@ -1149,6 +1162,7 @@ impl MeasureCache {
         self.pairs.retain(|_, kept| generation - kept.used <= keep);
         self.joints.turn(keep);
         self.dropped_in.turn(keep);
+        self.perceive.turn(keep);
         self.sweeps.retain(|_, kept| generation - kept.used <= keep);
         self.took.retain(|_, (_, used)| generation - *used <= keep);
         self.drawn.retain(|_, kept| generation - kept.used <= keep);
@@ -2649,3 +2663,7 @@ mod tests {
         assert_eq!(omitted.tag_extents.len(), full.tag_extents.len());
     }
 }
+
+#[cfg(test)]
+#[path = "serve/perceive_cache_tests.rs"]
+mod perceive_cache_tests;

@@ -23,26 +23,37 @@ const BESIDE_WALL: f64 = 0.99;
 /// [`HOLE_END_STEP_MM`], and a wall that goes straight on by nothing.
 const CLOSES_IN_MM: f64 = 1e-5;
 
-/// Every round hole in the solid bodies: rims of one radius on one axis line,
+/// Every round hole in one solid body: rims of one radius on one axis line,
 /// parted where material stands between two of them, and each end of what is
 /// left tested for material just past it.
+pub(super) fn find_holes_of_body(body: &Body) -> Result<Vec<HoleMeasure>> {
+    if body.surface {
+        return Ok(Vec::new());
+    }
+    let mut lines: Vec<RimLine> = Vec::new();
+    for rim in hole_rims(body.shape)? {
+        match lines.iter_mut().find(|line| line.takes(&rim)) {
+            Some(line) => line.push(rim),
+            None => lines.push(RimLine::from_rim(rim)),
+        }
+    }
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    let mut solid = Solid::of(body.shape);
+    for line in lines {
+        out.extend(line.holes(body.name, &mut solid)?);
+    }
+    Ok(out)
+}
+
+/// Every round hole in the solid bodies.
+#[allow(dead_code)]
 pub(super) fn find_holes(bodies: &[Body]) -> Result<Vec<HoleMeasure>> {
     let mut out = Vec::new();
-    for body in bodies.iter().filter(|b| !b.surface) {
-        let mut lines: Vec<RimLine> = Vec::new();
-        for rim in hole_rims(body.shape)? {
-            match lines.iter_mut().find(|line| line.takes(&rim)) {
-                Some(line) => line.push(rim),
-                None => lines.push(RimLine::from_rim(rim)),
-            }
-        }
-        if lines.is_empty() {
-            continue;
-        }
-        let mut solid = Solid::of(body.shape);
-        for line in lines {
-            out.extend(line.holes(body.name, &mut solid)?);
-        }
+    for body in bodies {
+        out.extend(find_holes_of_body(body)?);
     }
     Ok(out)
 }

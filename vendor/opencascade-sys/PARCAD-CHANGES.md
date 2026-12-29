@@ -527,3 +527,12 @@ its one-point constructor uses, and one `BRepGProp_Face`. `FaceNormals_at`
 projects a point with `Perform` and returns the normal there, as
 `Face::normal_at` computes it from a fresh projector, without building the
 projector's sample grid for every point.
+
+## Changed: `NearestBoundary` skips `BRepBndLib::AddOptimal` on edge/face pruning boxes
+
+In `include/wrapper.hxx`, `NearestBoundary::NearestBoundary` now bounds edges
+with `Box::loose(edge)` (`BRepBndLib::Add`) instead of `Box::of(edge)`
+(`BRepBndLib::AddOptimal`) and reuses the already-built triangle BVH root box
+enlarged by `slack + 1e-6` for meshed faces. These boxes are strictly
+conservative pruning bounds, so nearest-point results are unchanged while
+removing `AddOptimal` overhead on high-face assemblies.

@@ -14,7 +14,7 @@
 use crate::backend::{BuiltPart, NamedFaces};
 use crate::protocol::{
     FaceSummary, Perceive, Perceived, PointResult, PointWhere, RayHitResult, RayLine, RayResult,
-    TagBounds, ThicknessResult, ThicknessSample, ThicknessSpec, ThinKind, DrawnCorner, ThreadReading, CORNER_TIP_SEARCH_MM,
+    TagBounds, ThicknessSample, ThinKind, DrawnCorner, ThreadReading, CORNER_TIP_SEARCH_MM,
     Beside, CORNER_TIP_WIDTH_MM,
 };
 use anyhow::{bail, Result};
@@ -25,11 +25,12 @@ use opencascade::primitives::{ClosePair, Compound, Crossing, EdgeWedge, NearestB
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod beside;
+mod cache;
 mod corners;
 mod holes;
-use beside::mark_beside;
-use corners::{drawn_corner, drawn_tips};
-use holes::find_holes;
+mod sweep;
+pub use cache::PerceiveCache;
+use corners::drawn_corner;
 
 /// How near a point must be to a face to count as on it, and the face-boundary
 /// tolerance the ray intersector classifies hits with, in mm. A hit within this
@@ -38,8 +39,8 @@ use holes::find_holes;
 const SURFACE_TOLERANCE_MM: f64 = 1e-4;
 
 /// How many distinct thin spots to report, and how many edge readings after them.
-const MAX_THIN_SPOTS: usize = 8;
-const MAX_EDGE_SPOTS: usize = 3;
+pub(super) const MAX_THIN_SPOTS: usize = 8;
+pub(super) const MAX_EDGE_SPOTS: usize = 3;
 
 /// Faces that meet at this angle or steeper make an edge reading, not a feather:
 /// the band thinner than a reading of `t` is at most `t / tan(60°)` ≈ 0.58 t wide.
@@ -95,7 +96,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn tags_of(&self, face: usize) -> Vec<String> {
+    pub(super) fn tags_of(&self, face: usize) -> Vec<String> {
         self.face_tags.get(face).cloned().unwrap_or_default()
     }
 
@@ -277,7 +278,7 @@ pub fn deepest_inside(shape: &Shape) -> Option<(f64, DVec3)> {
     let limit = diagonal * 0.5 + 1.0;
     let meshes = [mesh];
     let finest = (diagonal / DEEPEST_SAMPLES_PER_DIAGONAL).max(1e-4);
-    let spacing = plan_spacing(&meshes, DEEPEST_MAX_SAMPLES, finest);
+    let spacing = plan_spacing(&meshes, DEEPEST_MAX_SAMPLES, finest, diagonal);
     let mut nearest = shape.nearest_boundary();
     let mut best: Option<(f64, DVec3)> = None;
     for Start { face, uv, may_be_outside, .. } in surface_samples(&meshes, &[DEFLECTION_MM], spacing) {
@@ -458,9 +459,27 @@ fn patches(shape: &Shape) -> usize {
 
 /// Answer every question in `spec` against these bodies.
 pub fn perceive(bodies: &[Body], spec: &Perceive) -> Result<Perceived> {
-    let extent = bodies
+    let keys = vec![None; bodies.len()];
+    perceive_cached(bodies, &keys, spec, &mut PerceiveCache::default())
+}
+
+/// Answer every question in `spec` against these bodies, reading and updating
+/// per-body thickness, hole and extent entries in `cache`.
+pub fn perceive_cached(
+    bodies: &[Body],
+    keys: &[Option<String>],
+    spec: &Perceive,
+    cache: &mut PerceiveCache,
+) -> Result<Perceived> {
+    let body_extents: Vec<Option<(DVec3, DVec3)>> = bodies
         .iter()
-        .filter_map(|b| b.extent.unwrap_or_else(|| b.shape.bounds_optimal()))
+        .zip(keys)
+        .map(|(b, key)| cache.extent_of(b, key.as_ref()))
+        .collect();
+    let extent = body_extents
+        .iter()
+        .copied()
+        .flatten()
         .fold(None, |acc: Option<(DVec3, DVec3)>, (lo, hi)| {
             Some(match acc {
                 None => (lo, hi),
@@ -501,7 +520,7 @@ pub fn perceive(bodies: &[Body], spec: &Perceive) -> Result<Perceived> {
         );
     }
     let thickness = spec.thickness.as_ref().map(|t| {
-        let mut result = thickness(bodies, t, (hi - lo).length());
+        let mut result = cache.thickness(bodies, keys, &body_extents, t, (hi - lo).length());
         result.surfaces_skipped = bodies
             .iter()
             .filter(|b| b.surface)
@@ -514,7 +533,7 @@ pub fn perceive(bodies: &[Body], spec: &Perceive) -> Result<Perceived> {
         points,
         rays,
         thickness,
-        holes: if spec.holes { find_holes(bodies)? } else { Vec::new() },
+        holes: if spec.holes { cache.holes(bodies, keys)? } else { Vec::new() },
         motions: Vec::new(),
         mechanism: Vec::new(),
         motions_left: None,
@@ -734,7 +753,7 @@ fn cast(bodies: &[Body], casters: &mut [RayCaster], line: &RayLine, max: f64) ->
 
 /// How far the exact surface may lie from a shape's own mesh, `Shape::mesh()`,
 /// in mm: what a sweep plans on unless [`planning_mesh`] says coarser.
-const DEFLECTION_MM: f64 = crate::protocol::SHOWN_DEFLECTION_MM;
+pub(super) const DEFLECTION_MM: f64 = crate::protocol::SHOWN_DEFLECTION_MM;
 
 /// The diagonal of the box of `shape`'s edges, read at their ends and
 /// middles: never more than the shape's own, and enough to size a mesh by.
@@ -760,7 +779,7 @@ pub fn rough_diagonal(shape: &Shape) -> Option<f64> {
 /// and on a copy what is sampled, and the mesh every search seeds from, do
 /// not depend on what an earlier request meshed the shape at.
 /// docs/DEV_GOTCHAS.md, "A part seen whole is meshed to its size".
-fn swept_copy(body: &Body) -> Option<(Shape, f64)> {
+pub(super) fn swept_copy(body: &Body) -> Option<(Shape, f64)> {
     if body.surface || body.shape.is_analytic() {
         return None;
     }
@@ -786,259 +805,23 @@ const DEEPEST_MAX_SAMPLES: usize = 4000;
 /// edge: the angle between two faces changes slowly along their edge.
 pub(crate) const EDGE_SAMPLES_PER_DIAGONAL: f64 = 400.0;
 
-/// The inscribed-ball thickness at every sampled surface point: the diameter of
-/// the largest ball inside the material that touches the surface there, which
-/// is the thickness a mould or casting check means by the word — and then the
-/// two places thin material can hide between samples, found from the exact
-/// geometry rather than hoped for (docs/PERCEPTION.md §5, "What is certain").
-///
-/// The sweep measures from points over every triangle and the tessellation's
-/// nodes, evaluated on the surface at the triangle's own parameters, at the
-/// finest spacing the budget allows: every point of every face is within that
-/// spacing of a sample on the same face. A point on a face's boundary beside a
-/// convex edge is moved a step into its face, since the neighbouring face cuts
-/// every ball tangent on the edge.
-///
-/// Then: every edge is read along its length, and one whose faces enclose
-/// less than [`EDGE_MIN_WEDGE_DEG`] of material is a feather, reported at
-/// zero on its seam. Every pair of faces that do not share an edge but come
-/// within reach of each other — reach being the threshold or the thinnest
-/// sampled wall, whichever is larger — has its least distance settled on the
-/// surfaces and the ball measured where it is attained. And the thinnest
-/// sampled walls are followed downhill on their faces.
-fn thickness(bodies: &[Body], spec: &ThicknessSpec, diagonal: f64) -> ThicknessResult {
-    let copies: Vec<Option<(Shape, f64)>> = bodies.iter().map(swept_copy).collect();
-    let swept: Vec<Body> = bodies
-        .iter()
-        .zip(&copies)
-        .map(|(body, copy)| copy.as_ref().map_or_else(|| body.on(body.shape), |(shape, _)| body.on(shape)))
-        .collect();
-    let bodies = &swept[..];
-    let mut samples: Vec<ThicknessSample> = Vec::new();
-    let mut discarded = 0usize;
-    // No ball in the part is wider than the part.
-    let limit = diagonal * 0.5 + 1.0;
-    // A surface body has no material to sample: it gets no triangles, so its
-    // index still names its body.
-    let (meshes, sags): (Vec<Mesh>, Vec<f64>) = bodies
-        .iter()
-        .zip(&copies)
-        .map(|(b, copy)| match (b.surface, copy) {
-            (true, _) => (
-                Mesh {
-                    vertices: Vec::new(),
-                    uvs: Vec::new(),
-                    face_uvs: Vec::new(),
-                    normals: Vec::new(),
-                    indices: Vec::new(),
-                    faces: Vec::new(),
-                },
-                DEFLECTION_MM,
-            ),
-            (false, Some((copy, deflection))) => (Mesh::read(copy), *deflection),
-            (false, None) => (b.shape.mesh(), DEFLECTION_MM),
-        })
-        .unzip();
-    let max = spec.max_samples.max(1);
-    // About a hundred samples across the part's diagonal at the finest.
-    let finest = (diagonal / 96.0).max(1e-3);
-    let spacing = plan_spacing(&meshes, max, finest);
-    let starts = surface_samples(&meshes, &sags, spacing);
-
-    let faces: Vec<FacesOf> = bodies.iter().map(FacesOf::new).collect();
-    // How far into its face a sample on a convex edge is moved. Beside a
-    // right-angled edge a ball there reads 1.1 times the threshold, so the
-    // edge itself is not counted, and any wall thinner than the threshold
-    // still is.
-    let step = spec.threshold_mm.map_or(0.5 * spacing, |t| 0.55 * t);
-    // A reading depends on the one before it only on its own face, so the
-    // faces are swept side by side, the largest first, and read back in order.
-    let mut by_face: Vec<Vec<(usize, Start)>> = Vec::new();
-    let mut place: HashMap<(usize, usize), usize> = HashMap::new();
-    for (i, start) in starts.into_iter().enumerate() {
-        let at = *place.entry((start.body, start.face)).or_insert(by_face.len());
-        if at == by_face.len() {
-            by_face.push(Vec::new());
-        }
-        by_face[at].push((i, start));
-    }
-    by_face.sort_by_key(|face| std::cmp::Reverse(face.len()));
-    let shared = Finished { bodies, faces: &faces, sags: &sags };
-    let count = bodies.len();
-    let swept = parcad_core::par::map_with(
-        &by_face,
-        || -> Vec<Option<NearestBoundary>> { (0..count).map(|_| None).collect() },
-        |nearest, starts| shared.sweep_face(nearest, starts, finest, step, limit),
-    );
-    let mut readings: Vec<(usize, ThicknessSample)> = Vec::new();
-    for (found, lost) in swept {
-        readings.extend(found);
-        discarded += lost;
-    }
-    readings.sort_by_key(|(i, _)| *i);
-    samples.extend(readings.into_iter().map(|(_, sample)| sample));
-    let mut nearest: Vec<NearestBoundary> = bodies.iter().map(|b| b.shape.nearest_boundary()).collect();
-
-    // Readings beside a feather run down to nothing and the seam search
-    // reports those exactly, so the reach is the thinnest sampled wall.
-    let sampled_min = samples
-        .iter()
-        .filter(|s| s.kind == ThinKind::Wall)
-        .map(|s| s.thickness_mm)
-        .fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.min(t))));
-    let reach = spec.threshold_mm.unwrap_or(0.0).max(sampled_min.unwrap_or(0.0));
-    // The thinnest sampled wall between each pair of faces, where a least
-    // distance that runs along a line is known to be reachable by a ball.
-    let mut sampled_walls: HashMap<(usize, usize, usize), (f64, DVec3, DVec3)> = HashMap::new();
-    for s in samples.iter().filter(|s| s.kind == ThinKind::Wall) {
-        let b = bodies.iter().position(|body| body.name.map(str::to_owned) == s.body).unwrap_or(0);
-        let (f, g) = s.faces;
-        let (key, at) = if f < g {
-            ((b, f, g), (DVec3::from_array(s.at), DVec3::from_array(s.opposite)))
-        } else {
-            ((b, g, f), (DVec3::from_array(s.opposite), DVec3::from_array(s.at)))
-        };
-        let entry = sampled_walls.entry(key).or_insert((f64::INFINITY, at.0, at.1));
-        if s.thickness_mm < entry.0 {
-            *entry = (s.thickness_mm, at.0, at.1);
-        }
-    }
-    let mut edges_checked = 0;
-    let mut face_pairs_checked = 0;
-    for (b, body) in bodies.iter().enumerate().filter(|(_, body)| !body.surface) {
-        let edge_spacing = (diagonal / EDGE_SAMPLES_PER_DIAGONAL).max(1e-3);
-        let (seams, edges) = feathers(body, &mut nearest[b], edge_spacing);
-        edges_checked += edges;
-        samples.extend(seams);
-        if reach <= 0.0 {
-            continue;
-        }
-        let pairs = nearest[b].close_pairs(reach);
-        face_pairs_checked += pairs.len();
-        // A least distance on a boundary is only near a wall, and stepping back
-        // from it finds a reading rather than the minimum: worth it for what a
-        // threshold asks about, and for the thinnest when nothing is asked.
-        let boundaries_below = spec.threshold_mm.unwrap_or(reach);
-        let walls: Vec<(ClosePair, Option<(DVec3, DVec3)>)> = pairs
-            .into_iter()
-            .filter(|p| p.inside || p.distance < boundaries_below)
-            .map(|pair| (pair, sampled_walls.get(&(b, pair.faces.0, pair.faces.1)).map(|w| (w.1, w.2))))
-            .collect();
-        // Each pair's wall is its own; a handful is not worth a thread's own lookup.
-        if walls.len() < SIDE_BY_SIDE {
-            for (pair, sampled) in &walls {
-                samples.extend(wall_between(body, &faces[b], &mut nearest[b], pair, *sampled, limit));
-            }
-        } else {
-            let found = parcad_core::par::map_with(
-                &walls,
-                || None,
-                |nearest, (pair, sampled)| shared.wall(b, nearest, pair, *sampled, limit),
-            );
-            samples.extend(found.into_iter().flatten());
-        }
-    }
-
-    // The thinnest walls sampled, each followed downhill on its own face: a
-    // sample lands somewhere on a wall, and the wall is thinnest nearby.
-    let mut walls: Vec<&ThicknessSample> = samples.iter().filter(|s| s.kind == ThinKind::Wall).collect();
-    walls.sort_by(|a, b| a.thickness_mm.total_cmp(&b.thickness_mm));
-    let mut seeds: Vec<ThicknessSample> = Vec::new();
-    for w in walls {
-        if seeds.len() == POLISHED_WALLS {
-            break;
-        }
-        let apart = |s: &ThicknessSample| (DVec3::from_array(s.at) - DVec3::from_array(w.at)).length() > 2.5 * spacing;
-        if seeds.iter().all(apart) {
-            seeds.push(w.clone());
-        }
-    }
-    for seed in seeds {
-        let b = bodies.iter().position(|body| body.name.map(str::to_owned) == seed.body).unwrap_or(0);
-        if let Some(better) = downhill(&bodies[b], &faces[b], &mut nearest[b], &seed, spacing, limit) {
-            samples.push(better);
-        }
-    }
-
-    // A ball reading beside a drawn corner's seam is that corner too.
-    let drawn: HashMap<(Option<String>, usize, usize), DrawnCorner> = samples
-        .iter()
-        .filter_map(|s| s.corner.map(|c| ((s.body.clone(), s.faces.0.min(s.faces.1), s.faces.0.max(s.faces.1)), c)))
-        .collect();
-    for s in samples.iter_mut().filter(|s| s.kind == ThinKind::Feather && s.corner.is_none()) {
-        s.corner = drawn.get(&(s.body.clone(), s.faces.0.min(s.faces.1), s.faces.0.max(s.faces.1))).copied();
-    }
-    drawn_tips(&bodies, &mut samples);
-    for s in samples.iter_mut().filter(|s| s.corner.is_none()) {
-        let b = bodies.iter().position(|body| body.name.map(str::to_owned) == s.body).unwrap_or(0);
-        s.thread = thread_reading(&bodies[b], &faces[b], s);
-    }
-
-    mark_beside(bodies, &mut nearest, &mut samples, spec.threshold_mm);
-
-    samples.sort_by(|a, b| a.thickness_mm.total_cmp(&b.thickness_mm));
-    let (edges, rest): (Vec<&ThicknessSample>, Vec<&ThicknessSample>) =
-        samples.iter().partition(|s| s.kind == ThinKind::Edge);
-    let (beside, bare): (Vec<&ThicknessSample>, Vec<&ThicknessSample>) = rest.iter().copied().partition(|s| s.beside.is_some());
-    let below = |group: &[&ThicknessSample]| {
-        spec.threshold_mm
-            .map(|t| group.iter().filter(|s| s.thickness_mm <= t).count())
-            .unwrap_or(0)
-    };
-    let mut thin_spots = match spec.threshold_mm {
-        Some(t) => {
-            let link = spacing * 2.5;
-            let mut found = places(&bare, t, link);
-            found.truncate(MAX_THIN_SPOTS);
-            let mut borne = places(&beside, t, link);
-            borne.truncate(MAX_THIN_SPOTS);
-            found.extend(borne);
-            let mut at_edges = places(&edges, t, link);
-            at_edges.truncate(MAX_EDGE_SPOTS);
-            found.extend(at_edges);
-            found
-        }
-        None => distinct(&rest, diagonal),
-    };
-    // The thinnest reading that is not an edge beside itself; an edge only when
-    // that is all the part has.
-    let mut min = bare.first().or(rest.first()).or(edges.first()).map(|s| (*s).clone());
-    for spot in thin_spots.iter_mut().chain(min.iter_mut()) {
-        let b = bodies.iter().position(|body| body.name.map(str::to_owned) == spot.body).unwrap_or(0);
-        spot.surface = Some(faces[b].describe(spot.faces.0));
-        spot.opposite_surface = Some(faces[b].describe(spot.faces.1));
-    }
-    ThicknessResult {
-        samples: samples.len(),
-        discarded,
-        min,
-        below_threshold: below(&rest),
-        below_threshold_at_edges: below(&edges),
-        thin_spots,
-        spacing_mm: spacing,
-        edges_checked,
-        face_pairs_checked,
-        surfaces_skipped: Vec::new(),
-    }
-}
-
 /// Finished bodies and their faces, read from every thread of a sweep.
-struct Finished<'a, 'b> {
-    bodies: &'a [Body<'b>],
-    faces: &'a [FacesOf],
+pub(super) struct Finished<'a, 'b> {
+    pub(super) bodies: &'a [Body<'b>],
+    pub(super) faces: &'a [FacesOf],
     /// How far each body's planned samples may sit inside their faces.
-    sags: &'a [f64],
+    pub(super) sags: &'a [f64],
 }
 
 // A finished shape is only read here, and OCCT reads one from many threads: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
 unsafe impl Sync for Finished<'_, '_> {}
 
 /// Face pairs below which their walls are measured on the calling thread.
-const SIDE_BY_SIDE: usize = 8;
+pub(super) const SIDE_BY_SIDE: usize = 8;
 
 impl Finished<'_, '_> {
     /// [`wall_between`] on body `b`, with this thread's own lookup.
-    fn wall(
+    pub(super) fn wall(
         &self,
         b: usize,
         nearest: &mut Option<NearestBoundary>,
@@ -1054,7 +837,7 @@ impl Finished<'_, '_> {
     /// The readings on one face from its `starts`, each with its place among
     /// all of them, and how many starts gave none. `nearest` is this thread's
     /// own, a body's built when its first face comes up.
-    fn sweep_face(
+    pub(super) fn sweep_face(
         &self,
         nearest: &mut [Option<NearestBoundary>],
         starts: &[(usize, Start)],
@@ -1113,12 +896,12 @@ impl Finished<'_, '_> {
 
 /// How many of the thinnest sampled walls, a few sample spacings apart, are
 /// followed downhill.
-const POLISHED_WALLS: usize = 4;
+pub(super) const POLISHED_WALLS: usize = 4;
 
 /// A compass search for a thinner wall on `seed`'s face, from a quarter of the
 /// sample spacing down to a micron: the thinnest reading it reaches, if it is
 /// thinner, or nothing.
-fn downhill(
+pub(super) fn downhill(
     body: &Body,
     faces: &FacesOf,
     nearest: &mut NearestBoundary,
@@ -1228,7 +1011,7 @@ fn measure_within(
 /// material anywhere along it, as one zero-thickness reading on its seam at
 /// the sharpest point, spanning the stretch that is that sharp; and how many
 /// edges were read.
-fn feathers(body: &Body, nearest: &mut NearestBoundary, spacing: f64) -> (Vec<ThicknessSample>, usize) {
+pub(super) fn feathers(body: &Body, nearest: &mut NearestBoundary, spacing: f64) -> (Vec<ThicknessSample>, usize) {
     let wedges = nearest.edge_wedges(spacing);
     let mut caster: Option<RayCaster> = None;
     let mut by_edge: BTreeMap<usize, Vec<&EdgeWedge>> = BTreeMap::new();
@@ -1292,7 +1075,7 @@ const THREAD_END_MIN_WEDGE_DEG: f64 = 20.0;
 /// What a thin reading with a thread's flank on one side is: the tooth when
 /// the other flank is the same thread's, the squared-off end when it is a
 /// plane that cuts the thread off at a slant.
-fn thread_reading(body: &Body, faces: &FacesOf, s: &ThicknessSample) -> Option<ThreadReading> {
+pub(super) fn thread_reading(body: &Body, faces: &FacesOf, s: &ThicknessSample) -> Option<ThreadReading> {
     if s.kind == ThinKind::Edge {
         return None;
     }
@@ -1321,7 +1104,7 @@ fn thread_reading(body: &Body, faces: &FacesOf, s: &ThicknessSample) -> Option<T
 /// there. A least distance only on a boundary is near a wall, not across one:
 /// see [`wall_near_boundary`]. Nothing when the faces face each other across a
 /// void or look the same way across a step.
-fn wall_between(
+pub(super) fn wall_between(
     body: &Body,
     faces: &FacesOf,
     nearest: &mut NearestBoundary,
@@ -1481,18 +1264,18 @@ fn steps_into(
 }
 
 /// A surface point to measure from.
-struct Start {
-    body: usize,
-    face: usize,
+pub(super) struct Start {
+    pub(super) body: usize,
+    pub(super) face: usize,
     /// Where on the face's surface, in its own parameters.
-    uv: DVec2,
+    pub(super) uv: DVec2,
     /// The same point on the mesh, for how far the mesh lies off the surface.
-    chord: DVec3,
+    pub(super) chord: DVec3,
     /// For a point on the face's boundary, a direction into the face.
-    into: Option<DVec3>,
+    pub(super) into: Option<DVec3>,
     /// Whether the point may lie outside the face: a lattice point in a
     /// triangle on the boundary, which a curved boundary can leave outside.
-    may_be_outside: bool,
+    pub(super) may_be_outside: bool,
 }
 
 /// Radius of the ball that tells a convex edge from a concave one, mm.
@@ -1628,7 +1411,15 @@ fn sample_count(meshes: &[Mesh], spacing: f64) -> usize {
 /// A spacing no finer than `finest` whose samples fit in `max`, and within a
 /// few percent of the finest that does: samples go as the inverse square of
 /// the spacing, so a few corrected guesses land there.
-fn plan_spacing(meshes: &[Mesh], max: usize, finest: f64) -> f64 {
+pub(super) fn plan_spacing(meshes: &[Mesh], max: usize, finest: f64, coarsest: f64) -> f64 {
+    let coarsest = coarsest.max(finest);
+    // Every non-empty face contributes at least one cell, so no spacing can
+    // reduce the count below the face count.
+    let floor: usize = meshes
+        .iter()
+        .map(|m| m.faces.iter().filter(|r| r.count > 0).count())
+        .sum();
+    let target = max.max(floor).max(1);
     // Cells a spacing / √3 across cover a surface of area A about 3A / s²
     // times, which is where to start counting.
     let area: f64 = meshes
@@ -1640,18 +1431,25 @@ fn plan_spacing(meshes: &[Mesh], max: usize, finest: f64) -> f64 {
             })
         })
         .sum();
-    let mut spacing = finest.max(0.95 * (3.0 * area / max as f64).sqrt());
+    let mut spacing = (0.95 * (3.0 * area / target as f64).sqrt()).clamp(finest, coarsest);
     for _ in 0..8 {
         let count = sample_count(meshes, spacing);
-        if count <= max && (spacing <= finest || count * 10 >= max * 9) {
+        if count <= target && (spacing <= finest || count * 10 >= target * 9) {
             return spacing;
         }
-        let next = spacing * (count as f64 / max as f64).sqrt() * if count > max { 1.02 } else { 0.99 };
-        spacing = next.max(finest);
+        let next = spacing * (count as f64 / target as f64).sqrt() * if count > target { 1.02 } else { 0.99 };
+        spacing = next.clamp(finest, coarsest);
     }
-    // Still over after the corrections: coarsen until it fits.
-    while sample_count(meshes, spacing) > max && spacing < 1e6 {
-        spacing *= 1.25;
+    // Still over after the corrections: coarsen until it fits, hits `coarsest`, or stops shrinking.
+    let mut count = sample_count(meshes, spacing);
+    while count > target && spacing < coarsest {
+        let next_spacing = (spacing * 1.25).min(coarsest);
+        let next_count = sample_count(meshes, next_spacing);
+        spacing = next_spacing;
+        if next_count >= count {
+            break;
+        }
+        count = next_count;
     }
     spacing
 }
@@ -1661,7 +1459,7 @@ fn plan_spacing(meshes: &[Mesh], max: usize, finest: f64) -> f64 {
 /// a sample on its own face. The candidates are every triangle's middle and
 /// points over it at `spacing`, then the tessellation's nodes. Each point carries its
 /// surface parameters, so it is evaluated on the face rather than projected.
-fn surface_samples(meshes: &[Mesh], sags: &[f64], spacing: f64) -> Vec<Start> {
+pub(super) fn surface_samples(meshes: &[Mesh], sags: &[f64], spacing: f64) -> Vec<Start> {
     let cell = spacing / 3f64.sqrt();
     let mut starts: Vec<Start> = Vec::new();
     for ((b, mesh), &sag) in meshes.iter().enumerate().zip(sags) {
@@ -1814,15 +1612,20 @@ fn inscribed(nearest: &mut NearestBoundary, p: DVec3, inward: DVec3, guess: f64,
 
 /// One body's faces by traversal index, for whether two of them meet and a
 /// name for one that no tag names.
-struct FacesOf {
-    summaries: Vec<FaceSummary>,
+pub(super) struct FacesOf {
+    pub(super) summaries: Vec<FaceSummary>,
 }
 
 impl FacesOf {
+    #[cfg(test)]
     fn new(body: &Body) -> Self {
         Self {
             summaries: body.described.clone().unwrap_or_else(|| describe_faces(body.shape)),
         }
+    }
+
+    pub(super) fn from_summaries(summaries: Vec<FaceSummary>) -> Self {
+        Self { summaries }
     }
 
     fn meet(&self, a: usize, b: usize) -> bool {
@@ -1860,7 +1663,7 @@ impl FacesOf {
         (kind, Some(wedge))
     }
 
-    fn describe(&self, face: usize) -> String {
+    pub(super) fn describe(&self, face: usize) -> String {
         let Some(s) = self.summaries.get(face) else {
             return "a face".to_owned();
         };
@@ -1889,7 +1692,7 @@ pub(crate) fn axis_name(d: [f64; 3]) -> String {
 /// Every sample at or below `threshold`, grouped with its neighbours within
 /// `link` in the same body and of the same kind: one entry per group, its
 /// thinnest sample carrying the group's size and extent, thinnest group first.
-fn places(sorted: &[&ThicknessSample], threshold: f64, link: f64) -> Vec<ThicknessSample> {
+pub(super) fn places(sorted: &[&ThicknessSample], threshold: f64, link: f64) -> Vec<ThicknessSample> {
     let thin: Vec<&ThicknessSample> = sorted.iter().copied().take_while(|s| s.thickness_mm <= threshold).collect();
     let cell = |p: [f64; 3]| -> [i64; 3] { p.map(|c| (c / link).floor() as i64) };
     let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
@@ -1989,7 +1792,7 @@ fn places(sorted: &[&ThicknessSample], threshold: f64, link: f64) -> Vec<Thickne
 
 /// The worst samples with near-duplicates suppressed, so the list names
 /// distinct features rather than a hundred neighbouring points of one.
-fn distinct(sorted: &[&ThicknessSample], diagonal: f64) -> Vec<ThicknessSample> {
+pub(super) fn distinct(sorted: &[&ThicknessSample], diagonal: f64) -> Vec<ThicknessSample> {
     let apart = diagonal * 0.05;
     let mut kept: Vec<ThicknessSample> = Vec::new();
     for s in sorted {
@@ -2010,6 +1813,7 @@ fn distinct(sorted: &[&ThicknessSample], diagonal: f64) -> Vec<ThicknessSample> 
 mod tests {
     use super::*;
     use crate::backend::build_part;
+    use crate::protocol::{ThicknessResult, ThicknessSpec};
     use parcad_core::graph::Doc;
 
     fn built(json: &str) -> BuiltPart {

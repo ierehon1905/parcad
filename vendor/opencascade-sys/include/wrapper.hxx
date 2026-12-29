@@ -1808,7 +1808,10 @@ public:
     for (int i = 1; i <= edge_map.Extent(); ++i) {
       auto entry = std::make_unique<EdgeEntry>();
       const TopoDS_Edge &edge = TopoDS::Edge(edge_map(i));
-      entry->box = Box::of(edge);
+      // Enclosing box from curve geometry/poles: `edge.box` only prunes in
+      // `nearest()`, so `AddOptimal` here paid numerical extrema per edge for
+      // no difference in the answer.
+      entry->box = Box::loose(edge);
       if (BRep_Tool::IsGeometric(edge) && !BRep_Tool::Degenerated(edge)) {
         entry->curve.Initialize(edge);
         double first, last;
@@ -1845,7 +1848,19 @@ public:
                           type == GeomAbs_Sphere || type == GeomAbs_Torus;
         load_mesh(*entry);
       }
-      entry->box = entry->mesh.empty() ? Box::of(entry->face) : Box::loose(entry->face);
+      if (!entry->mesh.empty()) {
+        // Every point of a meshed face lies within `slack` of its triangles, so
+        // the triangle BVH's root box enlarged by `slack` encloses the face
+        // without re-running `BRepBndLib::Add` / `UVBounds` per face.
+        const auto &root = entry->mesh.tree[0].box;
+        const double pad = entry->mesh.slack + 1e-6;
+        for (int k = 0; k < 3; ++k) {
+          entry->box.lo[k] = root.lo[k] - pad;
+          entry->box.hi[k] = root.hi[k] + pad;
+        }
+      } else {
+        entry->box = Box::of(entry->face);
+      }
       for (TopExp_Explorer it(entry->face, TopAbs_EDGE); it.More(); it.Next()) {
         const int index = edge_map.FindIndex(it.Current());
         if (index > 0) {
