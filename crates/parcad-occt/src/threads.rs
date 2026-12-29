@@ -41,6 +41,23 @@ impl Room {
         });
         Self(got)
     }
+
+    /// Room for nested work within the machine's own cores, taking nothing when
+    /// fewer than two spare threads are left so callers already saturating the
+    /// cores stay inline instead of oversubscribing them.
+    pub(crate) fn spare(wanted: usize) -> Self {
+        if wanted < 2 {
+            return Self(0);
+        }
+        let most = at_once();
+        let mut got = 0;
+        let _ = RUNNING.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |running| {
+            let free = wanted.min(most.saturating_sub(running));
+            got = if free < 2 { 0 } else { free };
+            Some(running + got)
+        });
+        Self(got)
+    }
 }
 
 impl Drop for Room {
@@ -68,6 +85,49 @@ pub(crate) fn side_by_side<T: Send, R: Send>(jobs: Vec<T>, work: impl Fn(T) -> R
         thread_waits();
         threads.into_iter().flat_map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
     })
+}
+
+/// Like [`parcad_core::par::map_with`], keeping input order and per-thread
+/// state from `init`, but bounded by [`Room::spare`] so nested work inside
+/// [`side_by_side`] does not oversubscribe the machine's cores.
+pub(crate) fn map_with<T: Sync, S, R: Send>(
+    items: &[T],
+    init: impl Fn() -> S + Sync,
+    f: impl Fn(&mut S, &T) -> R + Sync,
+) -> Vec<R> {
+    let room = Room::spare(at_once().min(items.len()));
+    if room.0 < 2 {
+        let mut state = init();
+        return items.iter().map(|item| f(&mut state, item)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let start = |_| {
+            std::thread::Builder::new()
+                .stack_size(STACK_BYTES)
+                .spawn_scoped(scope, || {
+                    let mut state = init();
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break mine };
+                        mine.push((i, f(&mut state, item)));
+                    }
+                })
+                .ok()
+        };
+        let workers: Vec<_> = (0..room.0).map_while(start).collect();
+        if workers.is_empty() {
+            let mut state = init();
+            return items.iter().enumerate().map(|(i, item)| (i, f(&mut state, item))).collect();
+        }
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, result)| result).collect()
 }
 
 /// Which of some things belong together, each set named by its first.
@@ -109,5 +169,15 @@ mod tests {
         sets.join(4, 1);
         sets.join(1, 3);
         assert_eq!((0..5).map(|at| sets.root_of(at)).collect::<Vec<_>>(), [0, 1, 2, 1, 1]);
+    }
+
+    #[test]
+    fn map_with_keeps_order_with_and_without_spare_threads() {
+        let items: Vec<usize> = (0..200).collect();
+        let expected: Vec<usize> = items.iter().map(|i| i * 3 + 1).collect();
+        assert_eq!(map_with(&items, || 0usize, |seen, i| { *seen += 1; i * 3 + 1 }), expected);
+        let _full = Room::take(usize::MAX);
+        assert_eq!(map_with(&items, || 0usize, |seen, i| { *seen += 1; i * 3 + 1 }), expected);
+        assert_eq!(map_with(&[] as &[usize], || (), |_, i| *i), Vec::<usize>::new());
     }
 }
