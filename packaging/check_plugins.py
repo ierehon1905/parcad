@@ -45,6 +45,7 @@ WORKSPACE_VERSION_MANIFESTS = [
     "claude-plugin/.claude-plugin/plugin.json",
     "antigravity-plugin/plugin.json",
     "cursor-plugin/.cursor-plugin/plugin.json",
+    "kimi-plugin/kimi.plugin.json",
     "mcpb/manifest.json",
 ]
 
@@ -58,6 +59,7 @@ COMPANION_JSON_FILES = [
     "packaging/chatgpt-plugin/mcp.json",
     "packaging/antigravity-plugin/mcp_config.json",
     "packaging/cursor-plugin/mcp.json",
+    "packaging/kimi-plugin/locales/zh-CN.json",
     ".cursor-plugin/marketplace.json",
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
@@ -77,6 +79,7 @@ PLUGIN_ICONS = [
     ("chatgpt-plugin/assets/icon.png", False),
     ("claude-plugin/.claude-plugin/icon.png", True),
     ("cursor-plugin/assets/icon.png", True),
+    ("kimi-plugin/icon.png", True),
 ]
 
 LOCAL_PLUGIN = "plugin"
@@ -85,6 +88,7 @@ HOSTED_PLUGINS = [
     "chatgpt-plugin",
     "antigravity-plugin",
     "cursor-plugin",
+    "kimi-plugin",
 ]
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -264,6 +268,11 @@ def check_manifests(expected: str | None, errors: list[str]) -> None:
     if (d := loaded.get("cursor-plugin/.cursor-plugin/plugin.json")):
         for field in ("logo", "skills", "mcpServers"):
             check_ref_exists(PACKAGING / "cursor-plugin", d.get(field), f"cursor-plugin/.cursor-plugin/plugin.json {field}", errors)
+    if (d := loaded.get("kimi-plugin/kimi.plugin.json")):
+        check_ref_exists(PACKAGING / "kimi-plugin", d.get("skills"), "kimi-plugin/kimi.plugin.json skills", errors)
+        iface = d.get("interface", {})
+        if isinstance(iface, dict):
+            check_ref_exists(PACKAGING / "kimi-plugin", iface.get("locales"), "kimi-plugin/kimi.plugin.json interface.locales", errors)
     if (d := loaded.get("claude-plugin/.claude-plugin/plugin.json")):
         check_ref_exists(PACKAGING / "claude-plugin", d.get("icon"), "claude-plugin/.claude-plugin/plugin.json icon", errors)
     if (d := loaded.get("chatgpt-plugin/plugin.json")):

@@ -536,3 +536,15 @@ with `Box::loose(edge)` (`BRepBndLib::Add`) instead of `Box::of(edge)`
 enlarged by `slack + 1e-6` for meshed faces. These boxes are strictly
 conservative pruning bounds, so nearest-point results are unchanged while
 removing `AddOptimal` overhead on high-face assemblies.
+
+## Changed: `compute_normals` and `Poly_Triangulation_Normal`
+
+`compute_normals` catches `Standard_Failure` from
+`BRepLib_ToolTriangulatedShape::ComputeNormals` — which allocates `myNormals`
+before its node loop and can throw `gp_Dir() - input vector has zero norm`
+uncaught across the FFI boundary on degenerate UVs or raw `Mesher` meshes —
+clears the half-filled normals with `RemoveNormals()`, and falls back to
+`Poly_Triangulation::ComputeNormals()`, which averages triangle normals and
+substitutes `(0, 0, 1)` for zero vectors without constructing `gp_Dir`.
+`Poly_Triangulation_Normal` likewise catches `Standard_Failure` and returns
+`(0, 0, 1)` as defence in depth.

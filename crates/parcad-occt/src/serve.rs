@@ -10,7 +10,6 @@ use parcad_core::graph::Material;
 use crate::backend::{self, BuildCache};
 use crate::backstop::{self, Backstop};
 use crate::motion;
-use crate::overhang;
 use crate::perceive;
 use crate::protocol::{
     breadcrumb, deflection_refused, note, AnchorMeasured, BodyKind, BodySpan, EdgeCurve, ExactMass,
@@ -24,8 +23,14 @@ use std::time::{Duration, Instant};
 
 mod ahead;
 mod edges;
+mod finish;
+mod overhang;
+#[cfg(test)]
+mod motion_tests;
 mod pairs;
 use edges::{edge_curves, EdgeKey, KeyedEdge};
+use finish::{edge_finishes_of, finish_cached};
+use overhang::{overhangs_of, OverhangAsk};
 use pairs::{body_pairs, Reach};
 
 /// Read a foreign STEP export and reply with its measured geometry.
@@ -304,11 +309,13 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     let bodies = perceive::bodies_of(&part);
     let materials = doc.body_materials();
     let references = doc.reference_bodies();
+    if !request.drawing {
+        finish_cached(&every_body, &part.keys, fineness, &mut cache.measures, request.one_at_a_time);
+    }
     let mut whole = Assembled::default();
-    let mut overhangs = Vec::new();
-    let mut uneven_finish = Vec::new();
-    let mut unmirrored = Vec::new();
-    let mut edge_finish = crate::protocol::EdgeFinish::default();
+    let mut measured_bodies = Vec::with_capacity(every_body.len());
+    let mut face_offsets = Vec::with_capacity(every_body.len());
+    let mut numbered_faces = 0usize;
     for ((body, material), key) in every_body.iter().zip(materials).zip(&part.keys) {
         let who = body.name.map(|name| format!("body `{name}`: ")).unwrap_or_default();
         let reference = body.name.is_some_and(|name| references.contains(&name));
@@ -318,61 +325,28 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                 for face in &mut measured.faces {
                     face.material = if reference { Some(Material::reference()) } else { material.cloned() };
                 }
-                // A reference body is never printed, nor is one made another way
-                // or bought; a surface has nothing to hold up. Each body in the
-                // orientation it declared, or as drawn.
-                let printed = body.name.is_none_or(|name| {
-                    doc.bodies().and_then(|named| named.iter().find(|n| n.name == name)).is_none_or(|n| n.printed())
-                });
-                if !request.drawing && !reference && printed && measured.kind == BodyKind::Solid {
-                    breadcrumb(&format!("{who}measuring overhang as it prints"));
-                    let declared = doc
-                        .bodies()
-                        .and_then(|named| named.iter().find(|n| Some(n.name.as_str()) == body.name))
-                        .and_then(|n| n.printed_up);
-                    let up = declared.map_or(glam::DVec3::Z, |u| glam::DVec3::new(u.x, u.y, u.z));
-                    let threshold = parcad_core::brief::OverhangAngle::of(doc.brief.as_ref()).deg;
-                    let mut found = cache.measures.overhang(body, key, &measured, up, declared.is_some(), threshold);
-                    // Kept per body, numbered from its own first face.
-                    for face in &mut found.down_faces {
-                        *face += whole.numbered_faces as u32;
-                    }
-                    overhangs.push(found);
-                }
-                // The author's own bodies, each against every other, references
-                // too: a bought part's edges are its maker's, and a seam is one
-                // whatever it runs along.
-                let bought = body.name.is_some_and(|name| {
-                    doc.bodies().and_then(|named| named.iter().find(|n| n.name == name)).is_some_and(|n| n.bought.is_some())
-                });
-                if !request.drawing && !reference && !bought && measured.kind == BodyKind::Solid {
-                    breadcrumb(&format!("{who}reading the edge finish"));
-                    let others: Vec<&Shape> =
-                        part.bodies.iter().filter(|other| Some(other.name.as_str()) != body.name).map(|other| &other.shape).collect();
-                    let census = crate::finish::census(body, &measured.faces, &measured.logical, &doc, &others);
-                    uneven_finish.extend(census.uneven);
-                    edge_finish += census.finish;
-                    let mut pairs = crate::mirror::unmirrored(body.name, &measured.faces, whole.numbered_faces);
-                    // Rims are read only for a body with a pair to name.
-                    if !pairs.is_empty() {
-                        let rims: Vec<_> = crate::backend::hole_rims(body.shape)
-                            .unwrap_or_default()
-                            .iter()
-                            .map(|rim| (rim.centre.to_array(), rim.axis.to_array(), rim.radius))
-                            .collect();
-                        for pair in &mut pairs {
-                            pair.holes = crate::mirror::bored(pair, &rims);
-                        }
-                    }
-                    unmirrored.extend(pairs);
-                }
-                whole.append(body.name, reference, measured, request.omit_mesh)
+                face_offsets.push(numbered_faces);
+                numbered_faces += measured.topology.faces;
+                measured_bodies.push((reference, measured));
             }
             Err(refusal) => {
                 let by = request.within_ms.map(|ms| arrived + Duration::from_millis(ms).mul_f64(SEARCH_SHARE));
                 return named_by_node(refusal, &doc, body, fineness, by, cache);
             }
         }
+    }
+    let overhangs = if request.drawing {
+        Vec::new()
+    } else {
+        overhangs_of(&doc, &every_body, &part.keys, &measured_bodies, &face_offsets, &mut cache.measures, request.one_at_a_time)
+    };
+    let (uneven_finish, edge_finish, unmirrored) = if request.drawing {
+        (Vec::new(), crate::protocol::EdgeFinish::default(), Vec::new())
+    } else {
+        edge_finishes_of(&doc, &part, &every_body, &measured_bodies, &face_offsets, request.one_at_a_time)
+    };
+    for (body, (reference, measured)) in every_body.iter().zip(measured_bodies) {
+        whole.append(body.name, reference, measured, request.omit_mesh);
     }
     let mesh_ms = t1.elapsed().as_millis() as u64;
     let (measured_anchors, anchors_unmeasured) = backend::anchors_to_measure(&doc, &part);
@@ -786,6 +760,13 @@ fn draw(body: &perceive::Body, who: &str, deflection: f64) -> Result<Measured, R
 /// against the solid's own volume, and the B-rep's figures. On a one-body
 /// keycap these were 1.1 s of a mesh that took 0.09 s.
 fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(), Response> {
+    measured.mass = finish_mass(measured, body, who)?;
+    measured.finished = true;
+    Ok(())
+}
+
+/// Pure read-only half of [`finish`], usable across bodies side by side.
+fn finish_mass(measured: &Measured, body: &perceive::Body, who: &str) -> Result<Option<ExactMass>, Response> {
     let (shape, mesh, kind, deflection) = (body.shape, &measured.mesh, measured.kind, measured.deflection_mm);
     // The second backstop: a closed mesh of the wrong solid. See docs/GOTCHAS.md,
     // "A correct solid can mesh as a closed fragment of itself".
@@ -824,7 +805,7 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
     // host reports the mesh's and says so — on a face they have misread. See
     // docs/DEV_GOTCHAS.md, "A part's volume is the B-rep's, except on derived surfaces".
     breadcrumb("integrating the area");
-    measured.mass = (!integral_off && !shape.has_derived_surfaces()).then(|| {
+    Ok((!integral_off && !shape.has_derived_surfaces()).then(|| {
         let (area, area_centre) = shape.surface_properties();
         let solid = kind == BodyKind::Solid;
         ExactMass {
@@ -832,9 +813,7 @@ fn finish(measured: &mut Measured, body: &perceive::Body, who: &str) -> Result<(
             area_mm2: area,
             centroid: if solid { solid_centre } else { area_centre }.to_array(),
         }
-    });
-    measured.finished = true;
-    Ok(())
+    }))
 }
 
 impl Measured {
@@ -872,9 +851,13 @@ pub struct MeasureCache {
     /// Each pair a motion check is folded from, under what else it read and
     /// the two bodies' keys: see [`motion::Pair`].
     sweeps: HashMap<(String, String, String), KeptSweep>,
-    /// What each unit took the last time it was swept, by what it reads
-    /// besides the shapes: the order the next request starts them in.
-    took: HashMap<String, (u64, u64)>,
+    /// Stopped motion-sweep frontiers kept across request deadlines, under the
+    /// same key as [`Self::sweeps`], removed once the unit completes.
+    frontiers: HashMap<(String, String, String), KeptFrontier>,
+    /// What each unit took the last time it was swept and whether it failed,
+    /// by what it reads besides the shapes: the order the next request starts
+    /// them in.
+    took: HashMap<String, LastSweep>,
     /// Each body as a motion sweep reads it, meshed afresh on a copy: under
     /// the body's name and build key, for the shape it was copied from.
     drawn: HashMap<(String, String), KeptDrawn>,
@@ -886,6 +869,8 @@ pub struct MeasureCache {
     generation: u64,
     #[cfg(test)]
     measured: Vec<Option<String>>,
+    #[cfg(test)]
+    overhangs: usize,
     #[cfg(test)]
     fitted: usize,
     #[cfg(test)]
@@ -903,15 +888,6 @@ struct KeptBody {
     used: u64,
 }
 
-/// Everything an overhang reading depends on besides the body's shape.
-#[derive(PartialEq)]
-struct OverhangAsk {
-    up: [u64; 3],
-    declared: bool,
-    threshold_deg: u64,
-    face_tags: Vec<Vec<String>>,
-}
-
 /// A pair's fit, and its press-fit seat where it has one.
 type Fitted = (FitReport, Option<crate::press_fit::Seat>);
 
@@ -919,6 +895,22 @@ type Fitted = (FitReport, Option<crate::press_fit::Seat>);
 struct KeptSweep {
     shapes: [Shape; 2],
     swept: motion::Swept,
+    used: u64,
+}
+
+/// A motion pair's paused sweep frontier, on the two shapes and freshly
+/// meshed copies its piece indices refer to.
+struct KeptFrontier {
+    shapes: [Shape; 2],
+    drawn: [Shape; 2],
+    frontier: motion::Frontier,
+    used: u64,
+}
+
+/// What a unit's last completed sweep took, and whether it failed its check.
+struct LastSweep {
+    ms: u64,
+    failed: bool,
     used: u64,
 }
 
@@ -998,19 +990,6 @@ impl MeasureCache {
         let extent = *kept.extent.get_or_insert_with(|| body.shape.bounds_optimal());
         body.described = Some(kept.measured.faces.clone());
         body.extent = Some(extent);
-    }
-
-    fn overhang(&mut self, body: &perceive::Body, key: &Option<String>, measured: &Measured, up: glam::DVec3, declared: bool, threshold_deg: f64) -> Overhang {
-        let ask = OverhangAsk { up: up.to_array().map(f64::to_bits), declared, threshold_deg: threshold_deg.to_bits(), face_tags: body.face_tags.clone() };
-        let mut kept = self.kept(body, key);
-        if let Some((_, found)) = kept.as_ref().and_then(|kept| kept.overhang.as_ref()).filter(|(asked, _)| *asked == ask) {
-            return found.clone();
-        }
-        let found = overhang::overhang(body, &measured.mesh, &measured.faces, up, declared, threshold_deg);
-        if let Some(kept) = kept.as_mut() {
-            kept.overhang = Some((ask, found.clone()));
-        }
-        found
     }
 
     /// What is kept of the pair on these very shapes, if anything is.
@@ -1103,12 +1082,12 @@ impl MeasureCache {
             })
             .collect();
         let generation = self.generation;
-        let took: Vec<Option<u64>> = contexts
+        let prior: Vec<Option<motion::Prior>> = contexts
             .iter()
             .map(|context| {
-                let (ms, used) = self.took.get_mut(context)?;
-                *used = generation;
-                Some(*ms)
+                let last = self.took.get_mut(context)?;
+                last.used = generation;
+                Some(motion::Prior { ms: last.ms, failed: last.failed })
             })
             .collect();
         let kept: Vec<Option<motion::Swept>> = held
@@ -1135,23 +1114,65 @@ impl MeasureCache {
                 drawn.insert(body.name.clone(), kept.copy.clone());
             }
         }
-        let swept = motion::sweep(part, &pairs, kept, &took, within, &mut drawn);
+        let mut frontiers: Vec<Option<motion::Frontier>> = pairs
+            .iter()
+            .zip(&held)
+            .zip(&fresh)
+            .map(|((pair, held), &is_fresh)| {
+                if !is_fresh {
+                    return None;
+                }
+                let (key, [a, b]) = held.as_ref()?;
+                let kept = self.frontiers.get_mut(key)?;
+                let [a_name, b_name] = pair.bodies();
+                let same_shapes = kept.shapes[0].is_same(a) && kept.shapes[1].is_same(b);
+                let same_drawn = drawn.get(a_name).is_some_and(|d| kept.drawn[0].is_same(d))
+                    && drawn.get(b_name).is_some_and(|d| kept.drawn[1].is_same(d));
+                (same_shapes && same_drawn).then(|| {
+                    kept.used = generation;
+                    kept.frontier.clone()
+                })
+            })
+            .collect();
+        let before_measurements: Vec<usize> = frontiers.iter().map(|f| f.as_ref().map_or(0, motion::Frontier::measurements)).collect();
+        let swept = motion::sweep(part, &pairs, kept, &mut frontiers, &prior, within, &mut drawn);
+        let mut progressed = false;
+        for (((((swept, frontier), before), held), fresh), (context, pair)) in
+            swept.iter().zip(frontiers).zip(before_measurements).zip(held).zip(fresh).zip(contexts.into_iter().zip(&pairs))
+        {
+            if !fresh {
+                continue;
+            }
+            if let Ok(swept) = swept {
+                progressed = true;
+                self.took.insert(context, LastSweep { ms: swept.ms(), failed: swept.failed(), used: generation });
+                if let Some((key, [a, b])) = held {
+                    self.frontiers.remove(&key);
+                    self.sweeps.insert(key, KeptSweep { shapes: [a.clone(), b.clone()], swept: swept.clone(), used: generation });
+                }
+            } else if let Some(frontier) = frontier {
+                if frontier.measurements() > before {
+                    progressed = true;
+                }
+                if let Some((key, [a, b])) = held {
+                    let [a_name, b_name] = pair.bodies();
+                    if let (Some(da), Some(db)) = (drawn.get(a_name), drawn.get(b_name)) {
+                        self.frontiers.insert(
+                            key,
+                            KeptFrontier { shapes: [a.clone(), b.clone()], drawn: [da.clone(), db.clone()], frontier, used: generation },
+                        );
+                    }
+                }
+            } else if let Some((key, _)) = held {
+                self.frontiers.remove(&key);
+            }
+        }
         for (body, key) in part.bodies.iter().zip(&part.keys) {
             if let (Some(key), Some(copy)) = (key, drawn.remove(&body.name)) {
                 self.drawn.insert((body.name.clone(), key.clone()), KeptDrawn { shape: body.shape.clone(), copy, used: generation });
             }
         }
-        let mut finished = false;
-        for (((swept, held), fresh), context) in swept.iter().zip(held).zip(fresh).zip(contexts) {
-            if let (Ok(swept), true) = (swept, fresh) {
-                finished = true;
-                self.took.insert(context, (swept.ms(), generation));
-                if let Some((key, [a, b])) = held {
-                    self.sweeps.insert(key, KeptSweep { shapes: [a.clone(), b.clone()], swept: swept.clone(), used: generation });
-                }
-            }
-        }
-        Ok((motion::fold(specs, mechanisms, &pairs, swept)?, finished))
+        Ok((motion::fold(specs, mechanisms, &pairs, swept)?, progressed))
     }
 
     /// One document older: what the last `keep` have not asked for is gone.
@@ -1164,7 +1185,8 @@ impl MeasureCache {
         self.dropped_in.turn(keep);
         self.perceive.turn(keep);
         self.sweeps.retain(|_, kept| generation - kept.used <= keep);
-        self.took.retain(|_, (_, used)| generation - *used <= keep);
+        self.frontiers.retain(|_, kept| generation - kept.used <= keep);
+        self.took.retain(|_, last| generation - last.used <= keep);
         self.drawn.retain(|_, kept| generation - kept.used <= keep);
     }
 }

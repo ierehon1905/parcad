@@ -61,5 +61,9 @@ The marketplaces that list it are at the repository root:
   it. The folder is MIT, because the publisher terms take no copyleft licence.
   Try it by copying the folder to `~/.cursor/plugins/local/parcad` and reloading
   Cursor.
+- **Kimi**: `packaging/kimi-plugin/`, the same skill in Kimi's manifest, with the
+  server pointed at `https://mcp.parcad.dev/mcp`. Its marketplace takes a plugin
+  you have already added to Kimi Work as a personal one: open it there, press ✉
+  and choose "Apply for official marketplace publication".
 - **MCP Registry**: listed from the release's `.mcpb` bundle, not from this
   plugin; `packaging/mcpb/README.md` says how.

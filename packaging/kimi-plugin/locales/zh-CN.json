@@ -1,0 +1,23 @@
+{
+  "displayName": "ParCAD",
+  "shortDescription": "设计用于 3D 打印和机加工的零件",
+  "longDescription": "设计用于 3D 打印和机加工的零件。ParCAD 的 CAD 内核根据一段简短的脚本构建每个零件，完成测量和检查后，再导出 3MF、STEP 或 STL。",
+  "developerName": "Leon Minasian",
+  "tryPrompts": [
+    "设计一个带铰链盖的纸牌盒",
+    "做一个让手机倾斜 60° 的支架",
+    "为 6 mm 的 D 形轴做一个 30 mm 的滚花旋钮"
+  ],
+  "mcpOverrides": {
+    "parcad": {
+      "displayName": "ParCAD",
+      "description": "在你的 ParCAD 账户中构建、测量、检查和导出零件。"
+    }
+  },
+  "skillOverrides": {
+    "parcad": {
+      "displayName": "ParCAD",
+      "description": "指导 Kimi 使用 ParCAD 设计、测量和检查零件。"
+    }
+  }
+}

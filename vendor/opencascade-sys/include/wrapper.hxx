@@ -2324,7 +2324,11 @@ inline bool write_stl(StlAPI_Writer &writer, const TopoDS_Shape &theShape, rust:
 
 inline std::unique_ptr<gp_Dir> Poly_Triangulation_Normal(const Poly_Triangulation &triangulation,
                                                          const int index) {
-  return std::unique_ptr<gp_Dir>(new gp_Dir(triangulation.Normal(index)));
+  try {
+    return std::unique_ptr<gp_Dir>(new gp_Dir(triangulation.Normal(index)));
+  } catch (const Standard_Failure &) {
+    return std::unique_ptr<gp_Dir>(new gp_Dir(0.0, 0.0, 1.0));
+  }
 }
 
 inline std::unique_ptr<gp_Pnt> Poly_Triangulation_Node(const Poly_Triangulation &triangulation,
@@ -2338,7 +2342,19 @@ inline std::unique_ptr<gp_Pnt2d> Poly_Triangulation_UV(const Poly_Triangulation 
 }
 
 inline void compute_normals(const TopoDS_Face &face, const Handle(Poly_Triangulation) & triangulation) {
-  BRepLib_ToolTriangulatedShape::ComputeNormals(face, triangulation);
+  try {
+    BRepLib_ToolTriangulatedShape::ComputeNormals(face, triangulation);
+  } catch (const Standard_Failure &) {
+    // BRepLib_ToolTriangulatedShape::ComputeNormals allocates myNormals before
+    // its node loop and can throw `gp_Dir() - input vector has zero norm`
+    // partway through, leaving the remaining entries uninitialised/zero. Clear
+    // and fall back to triangle-averaged normals, which substitute (0, 0, 1)
+    // for zero vectors without constructing gp_Dir.
+    if (!triangulation.IsNull()) {
+      triangulation->RemoveNormals();
+      triangulation->ComputeNormals();
+    }
+  }
 }
 
 // Shape Properties
