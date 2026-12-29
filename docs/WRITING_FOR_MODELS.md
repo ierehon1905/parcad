@@ -241,6 +241,12 @@ evidence for parcad.
   last sentence of `hand_over` (0 of 8, two wordings), once in 6 as the
   field `after_printing`, and 4 of 4 by sonnet from that field.
 
+- **Put the thing in the reply, rather than the call that would make it.** In a
+  chat that draws no 3D view, `open_project` said to call `photograph_part` and
+  paste its `markdown`: haiku did in 7 of 16 trials, over two wordings, and
+  otherwise told the user a picture could be made. With the picture's
+  `markdown` in the reply itself, 8 of 8 replies held a picture, several of
+  them a view from a further call (`eval/field/show-it-where-nothing-draws.md`, 2026-12-29).
 - **Instructions are not shown to every model.** A subagent of a Claude Code
   session gets the tool names and no server instructions (0 of 4 against the
   session's 4 of 4). A rule that lived only there, the request's numbers
