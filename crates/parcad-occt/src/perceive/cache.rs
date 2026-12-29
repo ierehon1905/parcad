@@ -18,10 +18,14 @@ use opencascade::mesh::Mesh;
 use opencascade::primitives::{NearestBoundary, Shape};
 use std::collections::HashMap;
 
+/// How many sweeps of one body are kept: a reply sweeps for the print check
+/// and again for each minimum its `wall` checks state.
+const KEPT_SWEEPS: usize = 3;
+
 /// Per-body cached perception results held across requests in `MeasureCache`.
 #[derive(Default)]
 pub struct PerceiveCache {
-    thickness: HashMap<(Option<String>, String), KeptThickness>,
+    thickness: HashMap<(Option<String>, String), Vec<KeptThickness>>,
     holes: HashMap<(Option<String>, String), KeptHoles>,
     meta: HashMap<(Option<String>, String), KeptMeta>,
     generation: u64,
@@ -165,7 +169,10 @@ impl PerceiveCache {
     pub(crate) fn turn(&mut self, keep: u64) {
         self.generation += 1;
         let generation = self.generation;
-        self.thickness.retain(|_, kept| generation - kept.used <= keep);
+        self.thickness.retain(|_, sweeps| {
+            sweeps.retain(|kept| generation - kept.used <= keep);
+            !sweeps.is_empty()
+        });
         self.holes.retain(|_, kept| generation - kept.used <= keep);
         self.meta.retain(|_, kept| generation - kept.used <= keep);
     }
@@ -202,29 +209,46 @@ impl PerceiveCache {
         Ok(())
     }
 
+    /// The sweep kept of `body` at this step and threshold.
+    fn sweep_of(&mut self, body: &Body, key: Option<&String>, asked: &BaseKey) -> Option<&mut KeptThickness> {
+        let sweeps = self.thickness.get_mut(&(body.name.map(str::to_owned), key?.clone()))?;
+        sweeps.iter_mut().find(|kept| kept.base.key == *asked && kept.shape.is_same(body.shape))
+    }
+
+    /// Keep `base`, in place of the sweep of this body asked for longest ago
+    /// where [`KEPT_SWEEPS`] are kept already.
+    fn keep_sweep(&mut self, body: &Body, key: Option<&String>, base: KeptBase) {
+        let Some(key) = key else { return };
+        let used = self.generation;
+        let sweeps = self.thickness.entry((body.name.map(str::to_owned), key.clone())).or_default();
+        sweeps.retain(|kept| kept.shape.is_same(body.shape) && kept.base.key != base.key);
+        if sweeps.len() >= KEPT_SWEEPS {
+            let oldest = (0..sweeps.len()).min_by_key(|&at| sweeps[at].used).unwrap_or(0);
+            sweeps.remove(oldest);
+        }
+        sweeps.push(KeptThickness { shape: body.shape.clone(), base, pairs: None, downhill: Vec::new(), used });
+    }
+
     pub(super) fn get_downhill(
-        &self,
+        &mut self,
         body: &Body,
         key: Option<&String>,
+        asked: &BaseKey,
         dkey: &DownhillKey,
     ) -> Option<Option<ThicknessSample>> {
-        let k = (body.name.map(str::to_owned), key?.clone());
-        self.thickness
-            .get(&k)
-            .filter(|kept| kept.shape.is_same(body.shape))
-            .and_then(|kept| kept.downhill.iter().find(|(dk, _)| dk == dkey).map(|(_, res)| res.clone()))
+        let kept = self.sweep_of(body, key, asked)?;
+        kept.downhill.iter().find(|(dk, _)| dk == dkey).map(|(_, found)| found.clone())
     }
 
     pub(super) fn put_downhill(
         &mut self,
         body: &Body,
         key: Option<&String>,
+        asked: &BaseKey,
         dkey: DownhillKey,
         found: Option<ThicknessSample>,
     ) {
-        let Some(key) = key else { return };
-        let k = (body.name.map(str::to_owned), key.clone());
-        if let Some(kept) = self.thickness.get_mut(&k).filter(|kept| kept.shape.is_same(body.shape)) {
+        if let Some(kept) = self.sweep_of(body, key, asked) {
             kept.downhill.push((dkey, found));
         }
     }
@@ -373,20 +397,14 @@ impl PerceiveCache {
             if bodies[b].surface {
                 continue;
             }
-            if let Some(k) = keys[b].as_ref().map(|k| (bodies[b].name.map(str::to_owned), k.clone())) {
-                if let Some(kept) = self
-                    .thickness
-                    .get_mut(&k)
-                    .filter(|k| k.shape.is_same(bodies[b].shape) && k.base.key == base_key)
+            if let Some(kept) = self.sweep_of(&bodies[b], keys[b].as_ref(), &base_key) {
+                kept.used = generation;
+                bases[b] = Some(kept.base.clone());
+                #[cfg(test)]
                 {
-                    kept.used = generation;
-                    bases[b] = Some(kept.base.clone());
-                    #[cfg(test)]
-                    {
-                        self.thickness_hits += 1;
-                    }
-                    continue;
+                    self.thickness_hits += 1;
                 }
+                continue;
             }
             uncached_base.push(b);
         }
@@ -426,20 +444,8 @@ impl PerceiveCache {
         for &b in &uncached_base {
             #[cfg(test)]
             self.thickness_sweeps.push(bodies[b].name.map(str::to_owned));
-            if let (Some(k), Some(base)) = (
-                keys[b].as_ref().map(|k| (bodies[b].name.map(str::to_owned), k.clone())),
-                bases[b].as_ref(),
-            ) {
-                self.thickness.insert(
-                    k,
-                    KeptThickness {
-                        shape: bodies[b].shape.clone(),
-                        base: base.clone(),
-                        pairs: None,
-                        downhill: Vec::new(),
-                        used: generation,
-                    },
-                );
+            if let Some(base) = bases[b].clone() {
+                self.keep_sweep(&bodies[b], keys[b].as_ref(), base);
             }
         }
 
@@ -457,17 +463,10 @@ impl PerceiveCache {
             if bodies[b].surface {
                 continue;
             }
-            if let Some(k) = keys[b].as_ref().map(|k| (bodies[b].name.map(str::to_owned), k.clone())) {
-                if let Some(kept) = self
-                    .thickness
-                    .get_mut(&k)
-                    .filter(|k| k.shape.is_same(bodies[b].shape) && k.base.key == base_key)
-                {
-                    if let Some(kept_pairs) = kept.pairs.as_ref().filter(|p| p.reach_bits == reach_bits) {
-                        kept.used = generation;
-                        pairs_out[b] = Some(kept_pairs.clone());
-                        continue;
-                    }
+            if let Some(kept) = self.sweep_of(&bodies[b], keys[b].as_ref(), &base_key) {
+                if let Some(kept_pairs) = kept.pairs.as_ref().filter(|p| p.reach_bits == reach_bits) {
+                    pairs_out[b] = Some(kept_pairs.clone());
+                    continue;
                 }
             }
             uncached_pairs.push(b);
@@ -511,14 +510,8 @@ impl PerceiveCache {
         for &b in &uncached_pairs {
             #[cfg(test)]
             self.pair_sweeps.push(bodies[b].name.map(str::to_owned));
-            if let (Some(k), Some(kept_pairs)) = (
-                keys[b].as_ref().map(|k| (bodies[b].name.map(str::to_owned), k.clone())),
-                pairs_out[b].as_ref(),
-            ) {
-                if let Some(kept) = self.thickness.get_mut(&k).filter(|k| k.shape.is_same(bodies[b].shape)) {
-                    kept.pairs = Some(kept_pairs.clone());
-                    kept.used = generation;
-                }
+            if let Some(kept) = self.sweep_of(&bodies[b], keys[b].as_ref(), &base_key) {
+                kept.pairs = pairs_out[b].clone();
             }
         }
 

@@ -255,7 +255,7 @@ pub(super) fn assemble(
             spacing_bits: base.spacing.to_bits(),
             limit_bits: base.limit.to_bits(),
         };
-        let better = match cache.get_downhill(&bodies[b], keys[b].as_ref(), &dkey) {
+        let better = match cache.get_downhill(&bodies[b], keys[b].as_ref(), &base.key, &dkey) {
             Some(hit) => hit,
             None => {
                 if copies[b].is_none() && live_nearest[b].is_none() {
@@ -266,7 +266,7 @@ pub(super) fn assemble(
                     .map_or_else(|| bodies[b].on(bodies[b].shape), |(shape, _)| bodies[b].on(shape));
                 let nearest = live_nearest[b].get_or_insert_with(|| swept_body.shape.nearest_boundary());
                 let found = downhill(&swept_body, &faces[b], nearest, &seed, base.spacing, base.limit);
-                cache.put_downhill(&bodies[b], keys[b].as_ref(), dkey, found.clone());
+                cache.put_downhill(&bodies[b], keys[b].as_ref(), &base.key, dkey, found.clone());
                 found
             }
         };
