@@ -21,6 +21,7 @@ import { assistantOffer, untouched } from "./forward";
 import { count, countSignIn, holdReturn, wayOn } from "./counts";
 import { accessCode, appOf, enterCode, inviteOnly, privacy, problem, signedInAlready, signIn, terms, welcome } from "./pages";
 import { NoAddress, type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
+import { languageOf } from "./words";
 
 const HOST_PATHS = new Set(["/", "/api/health", "/favicon.ico", "/favicon.svg", "/favicon-32.png", "/apple-touch-icon.png"]);
 
@@ -68,7 +69,7 @@ async function showSignIn(request: Request, env: Env): Promise<Response> {
     email: Boolean(env.RESEND_API_KEY) || testSignIn(env),
     access: offered(env),
     test: testSignIn(env),
-  });
+  }, languageOf(request));
   return html(page, 200, consent.headers);
 }
 
@@ -76,6 +77,8 @@ async function showSignIn(request: Request, env: Env): Promise<Response> {
 const NO_FORM = () => html(problem("This sign-in cannot go on", "Go back to your app and start it again."), 400);
 
 async function startSignIn(request: Request, env: Env): Promise<Response> {
+  const language = languageOf(request);
+  const say = language.words;
   const form = await request.formData().catch(() => undefined);
   if (!form) return NO_FORM();
   const handle = String(form.get("handle") ?? "");
@@ -88,11 +91,11 @@ async function startSignIn(request: Request, env: Env): Promise<Response> {
   if (method === "access-code" && offered(env)) return await withAccessCode(request, env, form, handle, back);
   const email = normal(String(form.get("email") ?? ""));
   if ((method === "email" || method === "test") && !looksLikeEmail(email)) {
-    return html(problem("That is not an email address", "Go back and type the address you sign in with."), 400);
+    return html(problem(say.notAddress, say.notAddressWhy, language), 400);
   }
   if (method === "email") {
-    const refusal = await sendRefusal(env, email);
-    if (refusal) return html(problem("No code sent", refusal), 429);
+    const refusal = await sendRefusal(env, email, language);
+    if (refusal) return html(problem(say.noCode, refusal, language), 429);
   }
   if (method === "test" && !testSignIn(env)) return html(problem("Not available", "The test sign-in runs locally only."), 404);
   if (isProvider(method) && !configured(env, method)) {
@@ -116,13 +119,13 @@ async function startSignIn(request: Request, env: Env): Promise<Response> {
   const upstream = await env.OAUTH_PROVIDER.beginUpstream(approved.request, { data, headers: approved.headers });
   if (method === "test") return redirect(`/callback/test?state=${encodeURIComponent(upstream.state)}`, upstream.headers);
   try {
-    await sendCode(env, email, upstream.state, back, siteOf(approved.request.redirectUri));
+    await sendCode(env, email, upstream.state, back, siteOf(approved.request.redirectUri), language);
   } catch (error) {
-    if (error instanceof BadAddress) return html(problem("No code sent", "Our mail service does not take that address. Go back and check it."), 400, upstream.headers);
+    if (error instanceof BadAddress) return html(problem(say.noCode, say.addressRefused, language), 400, upstream.headers);
     await countSignIn(env, "email", "failed");
-    return html(problem("No code sent", "Our mail service did not answer. Try again in a minute, or go back and sign in another way."), 502, upstream.headers);
+    return html(problem(say.noCode, say.mailSilent, language), 502, upstream.headers);
   }
-  return html(enterCode(upstream.state, email, back), 200, upstream.headers);
+  return html(enterCode(upstream.state, email, back, language), 200, upstream.headers);
 }
 
 /** The site a client sends people back to; "" for an app on the person's own machine. */
@@ -156,15 +159,17 @@ async function withAccessCode(request: Request, env: Env, form: FormData, handle
 /** The last step of every way in: an address, then an account and a code for the client. */
 async function finish(request: Request, env: Env, way: string): Promise<Response> {
   const url = new URL(request.url);
+  const language = languageOf(request);
+  const say = language.words;
   if (way === "email") {
     const state = url.searchParams.get("state") ?? "";
     const verdict = await checkCode(env, state, url.searchParams.get("code") ?? "");
     if (verdict === "wrong") {
       const pending = await pendingCode(env, state);
-      if (pending) return html(enterCode(state, pending.email, pending.back, "That code is not right. Check it and try again."), 400);
+      if (pending) return html(enterCode(state, pending.email, pending.back, language, say.wrongCode), 400);
     }
-    if (typeof verdict === "object") return html(signedInAlready(verdict.site), 200, new Headers(UNFRAMED));
-    if (verdict !== "ok") return html(problem("That code has run out", "Ask for a new one by starting the sign-in again."), 400);
+    if (typeof verdict === "object") return html(signedInAlready(verdict.site, language), 200, new Headers(UNFRAMED));
+    if (verdict !== "ok") return html(problem(say.codeOver, say.codeOverWhy, language), 400);
   }
   const resumed = await env.OAUTH_PROVIDER.finishUpstream<Upstream>(request);
   const data = resumed.data;
@@ -178,7 +183,7 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
       await countSignIn(env, data.way, "failed");
       return html(problem("Sign-in did not go through", refused), 400, resumed.headers);
     }
-    if (!code) return html(problem("Sign-in was cancelled", refused ?? "No code came back."), 400, resumed.headers);
+    if (!code) return html(problem(say.cancelled, "", language), 400, resumed.headers);
     try {
       email = normal(await verifiedEmail(env, data.way, code, data.verifier));
     } catch (error) {
@@ -208,7 +213,7 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
   // A new account is offered a first request on the way back; the pick is counted and not kept with the account.
   const headers = new Headers(resumed.headers);
   for (const [name, value] of Object.entries(UNFRAMED)) headers.set(name, value);
-  return html(welcome(await holdReturn(env, redirectTo), app), 200, headers);
+  return html(welcome(await holdReturn(env, redirectTo), app, language), 200, headers);
 }
 
 /** The first request a new account picked, counted; then on to the client the sign-in was for. */
@@ -216,7 +221,10 @@ async function pickedFirst(request: Request, env: Env): Promise<Response> {
   const form = await request.formData().catch(() => undefined);
   if (!form) return NO_FORM();
   const next = await wayOn(env, String(form.get("t") ?? ""), String(form.get("a") ?? ""));
-  if (!next) return html(problem("This page has run out", "Your sign-in went through. Go back to your app."), 400);
+  if (!next) {
+    const language = languageOf(request);
+    return html(problem(language.words.pageOver, language.words.pageOverWhy, language), 400);
+  }
   return redirect(next);
 }
 

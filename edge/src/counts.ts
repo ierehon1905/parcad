@@ -11,7 +11,7 @@ import { FIRST_REQUESTS } from "./pages";
 import type { Provider } from "./providers";
 
 /** What a new account took from the page: one of its requests, or none. */
-export const FIRST = [...FIRST_REQUESTS.map((first) => first.picture), "none"];
+export const FIRST = [...FIRST_REQUESTS, "none"];
 
 /** How long a day's totals are kept. */
 const KEPT_S = 400 * 86_400;

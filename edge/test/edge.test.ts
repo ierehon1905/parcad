@@ -23,6 +23,7 @@ import { allowed } from "../src/accounts";
 import type { Env } from "../src/env";
 import { escape } from "../src/pages";
 import { configured } from "../src/providers";
+import { LANGUAGES } from "../src/words";
 import { mockOpenAI } from "./openai-mock";
 
 /** A port the system says is free: one picked at random can belong to another checkout's server, and the tests then talk to that. */
@@ -186,8 +187,9 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A browser's cookies across one sign-in. */
+/** A browser's cookies across one sign-in, and the languages it asks for. */
 class Jar {
+  constructor(readonly languages = "en") {}
   private cookies = new Map<string, string>();
   take(response: Response) {
     for (const line of response.headers.getSetCookie()) {
@@ -202,7 +204,7 @@ class Jar {
 }
 
 async function go(jar: Jar, url: string, init: RequestInit = {}) {
-  const response = await fetch(url, { ...init, redirect: "manual", headers: { ...(init.headers as object), cookie: jar.header() } });
+  const response = await fetch(url, { ...init, redirect: "manual", headers: { "accept-language": jar.languages, ...(init.headers as object), cookie: jar.header() } });
   jar.take(response);
   return response;
 }
@@ -228,8 +230,8 @@ async function register(): Promise<string> {
 }
 
 /** Open the sign-in page; its consent handle, and the jar that is bound to it. */
-async function openSignIn(client: string) {
-  const jar = new Jar();
+async function openSignIn(client: string, languages?: string) {
+  const jar = new Jar(languages);
   const query = new URLSearchParams({
     response_type: "code", client_id: client, redirect_uri: REDIRECT, state: "client-state",
     code_challenge: await challenge(), code_challenge_method: "S256", scope: "mcp offline_access", resource: `${EDGE}/mcp`,
@@ -600,6 +602,23 @@ test("a sign-in by email takes the code it sent, after a wrong one", async () =>
   const guessed = await go(jar, `${EDGE}/callback/email?${new URLSearchParams({ state, code: wrong })}`);
   expect(guessed.status).toBe(400);
   expect(await guessed.text()).toContain("That code has run out");
+});
+
+test("a sign-in is in the browser's language from its first page to the new account's first request", async () => {
+  const { words: say, first } = LANGUAGES.find(({ tag }) => tag === "ja")!;
+  const client = await register();
+  const { jar, handle, back, html } = await openSignIn(client, "ja,en-US;q=0.9");
+  expect(html).toContain(`<h1>${say.signIn}</h1>`);
+  const refused = await go(jar, `${EDGE}/authorize`, form({ handle, back, method: "email", email: "no address" }));
+  expect(await refused.text()).toContain(say.notAddress);
+  const asked = await go(jar, `${EDGE}/authorize`, form({ handle, back, method: "email", email: "ja@example.test" }));
+  expect(await asked.text()).toContain(say.checkEmail);
+  const again = await openSignIn(client, "ja,en-US;q=0.9");
+  const started = await go(again.jar, `${EDGE}/authorize`, form({ handle: again.handle, method: "test", email: "ja@example.test" }));
+  const offer = await go(again.jar, new URL(started.headers.get("location")!, EDGE).href);
+  const page = await offer.text();
+  expect(page).toContain(`<h1>${say.makeFirst}</h1>`);
+  expect(page).toContain(first.request.replace("{0}", first.requests["knurled-knob"]));
 });
 
 test("the code page leads back to a sign-in page for the same client, and nowhere else", async () => {

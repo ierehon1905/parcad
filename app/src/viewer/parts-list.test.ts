@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { FIRST_REQUESTS as ON_SIGN_IN } from "../../../edge/src/pages";
+import { ENGLISH } from "../../../edge/src/words";
 import type { ProjectEntry, ProjectPart } from "../project-list";
 import { FIRST_REQUESTS } from "./first-requests";
 import { coverOf, EXAMPLES, listingOf, openedFolder } from "../listing";
@@ -69,7 +70,8 @@ test("a newcomer sees examples laid out, then the rest of them", () => {
 });
 
 test("the requests are the ones the sign-in offers", () => {
-  expect(FIRST_REQUESTS.map((example) => ({ picture: example, part: EN.requests[example] }))).toEqual(ON_SIGN_IN as never);
+  expect(FIRST_REQUESTS).toEqual(ON_SIGN_IN);
+  expect(EN.requests).toEqual(ENGLISH.first.requests);
 });
 
 test("a search finds one's own parts before the examples, by title, path and folder", () => {

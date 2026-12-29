@@ -1,12 +1,16 @@
-/** The few pages a person sees while signing in. Every client-given string is escaped. */
+/**
+ * The few pages a person sees while signing in, in the language of their browser (words.ts); the
+ * notice and the terms are in English alone. Every client-given string is escaped.
+ */
 
+import { ENGLISH, filled, type Language } from "./words";
 
 export const escape = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-function page(title: string, body: string, wide = false): string {
+function page(title: string, body: string, wide = false, lang = "en"): string {
   return `<!doctype html>
-<html lang="en">
+<html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -55,20 +59,22 @@ button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:col
 button.ask:hover{border-color:var(--accent);background:var(--field)}
 .ask img{width:100%;height:auto;display:block;margin-bottom:10px}
 .ask span{padding:0 14px}
-@media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{flex-direction:row;align-items:center;padding:0}.ask img{width:96px;margin:0}}
+@media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{display:grid;grid-template-columns:96px 1fr;align-items:center;padding:0}.ask img{grid-row:1/3;width:96px;margin:0}}
 .step{display:flex;align-items:center;gap:10px;font-size:16px;margin:20px 0 12px}
-.step b{display:grid;place-items:center;width:26px;height:26px;background:var(--accent);color:#000;font:13px var(--mono)}
+.step b{flex:none;display:grid;place-items:center;width:26px;height:26px;background:var(--accent);color:#000;font:13px var(--mono)}
 .ask .said{margin-top:auto;padding:10px 14px 0;font:12.5px var(--mono);color:var(--dim)}
 .ask img+span{margin-bottom:12px}
 .ask[aria-pressed=true]{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
 .ask[aria-pressed=true] .said{color:var(--accent)}
 button.back{height:48px;margin:0;font-size:13px}
-@media(max-width:560px){.ask img+span{margin:8px 0;flex:1}.ask .said{margin:0;padding:0 14px 0 0}}
+@media(max-width:560px){.ask img+span{align-self:end;margin:8px 0 4px}.ask img+span:last-child{grid-row:1/3;align-self:center;margin:8px 0}.ask .said{align-self:start;margin:0;padding:0 14px 8px}}
 select{min-width:0;font:13px var(--sans);height:32px;color:var(--dim);background:var(--field);border:1px solid var(--line);padding:0 8px}
 @media(max-width:560px){select{font-size:16px;max-width:55%}}
 .bad{color:var(--bad)}
 .small{font-size:13px;margin:18px 0 0}
 a{color:var(--accent);text-underline-offset:3px}
+:lang(ko){word-break:keep-all}
+:lang(ja){word-break:auto-phrase}
 </style>
 </head>
 <body><main${wide ? ' class="wide"' : ""}>
@@ -102,11 +108,15 @@ const signInPage = (back: string | undefined): string | undefined => (back?.star
 const startOver = (back: string | undefined, label: string): string =>
   signInPage(back) ? `<p class="small"><a href="${escape(back!)}">${label}</a></p>` : "";
 
-export function signIn(c: SignInChoices): string {
+/** Our own words with their `[links](/to)` drawn. */
+const linked = (text: string): string => text.replace(/\[([^\]]+)\]\((\/\w+)\)/g, '<a href="$2">$1</a>');
+
+export function signIn(c: SignInChoices, { tag, words: say }: Language = ENGLISH): string {
   const hidden = (method: string) =>
     `<input type="hidden" name="handle" value="${escape(c.handle)}"><input type="hidden" name="back" value="${escape(c.back)}"><input type="hidden" name="method" value="${method}">`;
+  // English, or Turkish makes the capitals of GitHub `GİTHUB`.
   const provider = (method: string, label: string) =>
-    `<form method="post" action="/authorize">${hidden(method)}<button class="primary" type="submit">${label}</button></form>`;
+    `<form method="post" action="/authorize">${hidden(method)}<button class="primary" type="submit" lang="en">${label}</button></form>`;
   const who = c.domain ? `${escape(c.client)} (${escape(c.domain)})` : escape(c.client);
   const providers = [
     c.google ? provider("google", "Google") : "",
@@ -114,36 +124,38 @@ export function signIn(c: SignInChoices): string {
     c.chatgpt ? provider("chatgpt", "ChatGPT") : "",
   ].join("");
   return page(
-    "Sign in to ParCAD",
-    `<h1>Sign in</h1>
-<p>${who} wants to build parts in your ParCAD account.</p>
+    say.signInTo,
+    `<h1>${say.signIn}</h1>
+<p>${filled(say.wants, { app: who })}</p>
 ${c.error ? `<p class="bad">${escape(c.error)}</p>` : ""}
-${providers ? `<span class="lead">Continue with</span><div class="row">${providers}</div>` : ""}
-${providers && c.email ? `<div class="or">or by email</div>` : ""}
+${providers ? `<span class="lead">${say.continueWith}</span><div class="row">${providers}</div>` : ""}
+${providers && c.email ? `<div class="or">${say.orByEmail}</div>` : ""}
 ${c.email ? `<form method="post" action="/authorize">${hidden("email")}
-<label for="email">Email address</label>
+<label for="email">${say.address}</label>
 <input id="email" type="email" name="email" required autocomplete="email">
-<button type="submit">Email me a code</button></form>` : ""}
+<button type="submit">${say.sendCode}</button></form>` : ""}
 ${providers || c.email || c.test ? "" : `<p class="bad">No way in is set up on this server yet. Ask its operator.</p>`}
 ${c.test ? `<div class="or">test sign-in, local only</div><form method="post" action="/authorize">${hidden("test")}<label for="test-email">Any address</label><input id="test-email" type="email" name="email" required><button type="submit">Sign in as this address</button></form>` : ""}
-<form method="post" action="/authorize">${hidden("deny")}<button class="quiet" type="submit">Cancel</button></form>
+<form method="post" action="/authorize">${hidden("deny")}<button class="quiet" type="submit">${say.cancel}</button></form>
 ${c.access ? `<form class="small" method="post" action="/authorize">${hidden("access-code")}<button class="link" type="submit">Have an access code?</button></form>` : ""}
-<p class="small">By continuing you agree to the <a href="/terms">terms</a> and have read the <a href="/privacy">privacy notice</a>.</p>`,
+<p class="small">${linked(say.agree)}</p>`,
+    false,
+    tag,
   );
 }
 
-export function enterCode(state: string, email: string, back: string | undefined, error?: string): string {
+export function enterCode(state: string, email: string, back: string | undefined, { tag, words: say }: Language = ENGLISH, error?: string): string {
   return page(
-    "Enter your code",
-    `<h1>Check your email</h1>
-<p>We sent a six-digit code to ${escape(email)}. It works for 10 minutes.</p>
+    say.enterCode,
+    `<h1>${say.checkEmail}</h1>
+<p>${filled(say.codeSent, { email: escape(email) })}</p>
 ${error ? `<p class="bad">${escape(error)}</p>` : ""}
 <form method="get" action="/callback/email" id="code-form">
 <input type="hidden" name="state" value="${escape(state)}">
-<label for="code">Code</label>
+<label for="code">${say.code}</label>
 <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code">
-<button class="primary" type="submit">Sign in</button></form>
-${startOver(back, "Use another address")}
+<button class="primary" type="submit">${say.signIn}</button></form>
+${startOver(back, say.otherAddress)}
 <script>
 // A second press would replace the answer to the first, which carries the sign-in.
 let sent = false;
@@ -153,16 +165,20 @@ document.getElementById("code-form").addEventListener("submit", (event) => {
 });
 addEventListener("pageshow", () => { sent = false; });
 </script>`,
+    false,
+    tag,
   );
 }
 
 /** For a code sent a second time, by Back or a reload: the first one went through. */
-export function signedInAlready(site: string): string {
+export function signedInAlready(site: string, { tag, words: say }: Language = ENGLISH): string {
   return page(
-    "You're signed in",
-    `<h1>You're signed in</h1>
-<p>This code has done its job. ${site ? "You can close this page." : "Go back to your app."}</p>
-${site ? `<form method="get" action="${escape(site)}"><button class="primary" type="submit">Open ${escape(new URL(site).host)}</button></form>` : ""}`,
+    say.signedIn,
+    `<h1>${say.signedIn}</h1>
+<p>${say.codeUsed} ${site ? say.closePage : say.goBack}</p>
+${site ? `<form method="get" action="${escape(site)}"><button class="primary" type="submit">${filled(say.open, { site: escape(new URL(site).host) })}</button></form>` : ""}`,
+    false,
+    tag,
   );
 }
 
@@ -192,17 +208,15 @@ ${startOver(back, "Sign in with another address")}`,
   );
 }
 
-/** First requests a new account can take back to its app: a part ParCAD has built, and the words for one like it. The copied request names ParCAD, or the app may answer with a tool of its own. */
-export const FIRST_REQUESTS = [
-  { picture: "twisted-planter", part: "a twisted planter for a small succulent, about 80 mm tall, with a saucer" },
-  { picture: "screw-top-jar", part: "a little jar with a screw-on lid for my spare screws, 40 mm across" },
-  { picture: "knurled-knob", part: "a new volume knob for my amp, 30 mm wide, the shaft is 6 mm with one flat side" },
-];
+/** First requests a new account can take back to its app, each a part ParCAD has built. Their words are `first` of words.ts; the copied one names ParCAD, or the app may answer with a tool of its own. */
+export const FIRST_REQUESTS = ["twisted-planter", "screw-top-jar", "knurled-knob"] as const;
 
 /** The AI app a sign-in was for: what people call it, and where a copied request goes. */
 interface App {
-  name: string;
-  paste: string;
+  /** Null for an app we do not know. */
+  name: string | null;
+  /** The request goes in a new chat of it. */
+  chats: boolean;
   /** An address that opens a new chat with what follows it typed in, for an app that has one. */
   typed?: string;
 }
@@ -213,40 +227,49 @@ export function appOf(clientId: string): App | null {
   if (clientId.startsWith("https://claude.ai/")) {
     // Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content.
     return clientId.includes("claude-code")
-      ? { name: "Claude Code", paste: "Paste it in Claude Code" }
-      : { name: "Claude", paste: "Paste it in a new Claude chat" };
+      ? { name: "Claude Code", chats: false }
+      : { name: "Claude", chats: true };
   }
   if (clientId.startsWith("https://chatgpt.com/")) {
     return clientId.includes("codex")
-      ? { name: "Codex", paste: "Paste it in Codex" }
-      : { name: "ChatGPT", paste: "Paste it in a new ChatGPT chat", typed: "https://chatgpt.com/?q=" };
+      ? { name: "Codex", chats: false }
+      : { name: "ChatGPT", chats: true, typed: "https://chatgpt.com/?q=" };
   }
-  return { name: "your app", paste: "Paste it in your app" };
+  return { name: null, chats: false };
 }
 
 /** A new account's one stop on the way back to its app: something to ask for first. Going back is what finishes the connection. */
-export function welcome(token: string, app: App): string {
-  return app.typed ? opensAChat(token, app.name, app.typed) : copiesARequest(token, app);
+export function welcome(token: string, app: App, language: Language = ENGLISH): string {
+  return app.typed && app.name ? opensAChat(token, app.name, app.typed, language) : copiesARequest(token, app, language);
 }
 
 const wayBack = (token: string) => `<form method="post" action="/welcome"><input type="hidden" name="t" value="${escape(token)}">`;
 
-const asked = (part: string) => escape(`With ParCAD, make ${part}`);
+type First = (typeof FIRST_REQUESTS)[number];
 
-const picturedPart = ({ picture, part }: (typeof FIRST_REQUESTS)[number]) =>
-  `<img src="/first/${picture}.webp" alt="" width="200" height="200"><span>${escape(part[0].toUpperCase() + part.slice(1))}</span>`;
+/** A size kept on one line: `30 mm`, Russian's `30 мм` and German's `6-mm-Achse`. */
+const withItsUnit = (text: string): string => text.replace(/(\d) (mm|мм)/g, "$1&nbsp;$2").replace(/(\d)-mm/g, "$1&#8209;mm");
 
-function opensAChat(token: string, name: string, chat: string): string {
+const asked = (first: First, { first: { requests, request } }: Language) => escape(filled(request, { 0: requests[first] }));
+
+const picturedPart = (first: First, { tag, first: { requests } }: Language) => {
+  const part = requests[first];
+  const shown = escape(part.charAt(0).toLocaleUpperCase(tag) + part.slice(1));
+  return `<img src="/first/${first}.webp" alt="" width="200" height="200"><span>${withItsUnit(shown)}</span>`;
+};
+
+function opensAChat(token: string, name: string, chat: string, language: Language): string {
+  const say = language.words;
   const requests = FIRST_REQUESTS.map(
-    (first) => `<button class="ask" type="submit" name="a" value="${first.picture}" data-ask="${asked(first.part)}">${picturedPart(first)}</button>`,
+    (first) => `<button class="ask" type="submit" name="a" value="${first}" data-ask="${asked(first, language)}">${picturedPart(first, language)}</button>`,
   ).join("\n");
   return page(
-    "You're in",
-    `<h1>You're in. What should we make first?</h1>
+    say.youreIn,
+    `<h1>${say.makeWhat}</h1>
 ${wayBack(token)}
-<p>Tap one. It opens in a new ${escape(name)} chat, ready to send.</p>
+<p>${filled(say.tapOpens, { app: escape(name) })}</p>
 <div class="asks">${requests}</div>
-<button class="quiet" type="submit">I have my own idea</button></form>
+<button class="quiet" type="submit">${say.ownIdea}</button></form>
 <script>
 const chat = ${JSON.stringify(chat)};
 for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", () => {
@@ -254,21 +277,25 @@ for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click
 });
 </script>`,
     true,
+    language.tag,
   );
 }
 
-function copiesARequest(token: string, app: App): string {
+function copiesARequest(token: string, app: App, language: Language): string {
+  const say = language.words;
+  const named = { app: escape(app.name ?? "") };
+  const paste = !app.name ? say.pasteInYours : filled(app.chats ? say.pasteInChat : say.pasteInApp, named);
   const requests = FIRST_REQUESTS.map(
-    (first) => `<button class="ask" type="button" aria-pressed="false" data-first="${first.picture}" data-ask="${asked(first.part)}">${picturedPart(first)}<span class="said" aria-live="polite">Copy</span></button>`,
+    (first) => `<button class="ask" type="button" aria-pressed="false" data-first="${first}" data-ask="${asked(first, language)}">${picturedPart(first, language)}<span class="said" aria-live="polite">${say.copy}</span></button>`,
   ).join("\n");
   return page(
-    "You're in",
-    `<h1>You're in. Make your first part</h1>
+    say.youreIn,
+    `<h1>${say.makeFirst}</h1>
 ${wayBack(token)}<input type="hidden" name="a" value="">
-<h2 class="step"><b>1</b>Tap one to copy it</h2>
+<h2 class="step"><b>1</b>${say.tapCopies}</h2>
 <div class="asks">${requests}</div>
-<h2 class="step"><b>2</b>${escape(app.paste)}</h2>
-<button class="primary back" type="submit">Back to ${escape(app.name)}</button></form>
+<h2 class="step"><b>2</b>${paste}</h2>
+<button class="primary back" type="submit">${app.name ? filled(say.backTo, named) : say.backToYours}</button></form>
 <script>
 const copy = (text) => {
   const held = document.body.appendChild(document.createElement("textarea"));
@@ -284,17 +311,18 @@ for (const ask of asks) ask.addEventListener("click", () => {
   for (const other of asks) {
     const taken = copied && other === ask;
     other.setAttribute("aria-pressed", String(taken));
-    other.querySelector(".said").textContent = taken ? "Copied" : "Copy";
+    other.querySelector(".said").textContent = taken ? ${JSON.stringify(say.copied)} : ${JSON.stringify(say.copy)};
   }
   document.querySelector("[name=a]").value = copied ? ask.dataset.first : "";
 });
 </script>`,
     true,
+    language.tag,
   );
 }
 
-export function problem(title: string, detail: string): string {
-  return page(title, `<h1>${escape(title)}</h1><p>${escape(detail)}</p><p class="small">Start again from your app.</p>`);
+export function problem(title: string, detail: string, { tag, words: say }: Language = ENGLISH): string {
+  return page(title, `<h1>${escape(title)}</h1>${detail ? `<p>${escape(detail)}</p>` : ""}<p class="small">${say.startAgain}</p>`, false, tag);
 }
 
 /** Who runs the hosted service, as the privacy notice and the terms both name it. */

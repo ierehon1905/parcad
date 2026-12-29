@@ -19,6 +19,13 @@ and forwards their requests to `parcad serve --hosted` behind it.
     offer Claude.ai login
     ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance),
     "Authentication and credential use").
+- **Its language.** The sign-in, the email with the code and the first requests
+  are in the first language of the browser's list there are words in
+  (`src/words.ts`, `src/languages/`); nothing is kept of the list. A language
+  added to the chat's page (`app/src/viewer/languages/`) is added here too: the
+  first requests are read from its file. The notice, the terms, the reviewer's form,
+  a refusal by Google, GitHub or ChatGPT and what only an operator or a client's
+  author meets are in English.
 - **The invite switch.** `INVITE_ONLY=1` turns sign-up into a list, for a box
   under load or abuse. An address is then listed in `ALLOW_EMAILS` or as
   `allow:<address>` in the `ACCOUNTS` namespace, and any other address gets

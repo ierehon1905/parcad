@@ -137,13 +137,13 @@
   "backTo": "Torna a {0}",
   "until": "fino al {0}",
   "justNow": "adesso",
-  "whatFirst": "Cosa facciamo per primo?",
+  "whatFirst": "Cosa creiamo per iniziare?",
   "ask": "Chiedi nella chat",
   "sending": "Invio…",
   "notTaken": "La chat non l’ha accettato. Scrivilo nella chat.",
   "requests": {
     "twisted-planter": "un vaso a spirale per una piccola succulenta, alto circa 80 mm, con sottovaso",
-    "screw-top-jar": "un barattolino con tappo a vite per le mie viti di scorta, da 40 mm di diametro",
+    "screw-top-jar": "un barattolino da 40 mm di diametro con tappo a vite per le mie viti di scorta",
     "knurled-knob": "una nuova manopola del volume per il mio amplificatore, larga 30 mm, per un albero da 6 mm con un lato piatto"
   },
   "request": "Con ParCAD, crea {0}."

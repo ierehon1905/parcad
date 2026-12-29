@@ -130,9 +130,9 @@
   "sending": "보내는 중…",
   "notTaken": "채팅이 받지 않았습니다. 채팅에 직접 입력하세요.",
   "requests": {
-    "twisted-planter": "작은 다육식물용 비틀린 화분, 높이 약 80 mm, 받침 접시 포함",
+    "twisted-planter": "작은 다육식물용 나선형 화분, 높이 약 80 mm, 물받침 포함",
     "screw-top-jar": "여분의 나사를 담을 작은 통, 돌려 닫는 뚜껑, 지름 40 mm",
-    "knurled-knob": "앰프용 새 볼륨 노브, 너비 30 mm, 한쪽이 평평한 6 mm 축에 맞게"
+    "knurled-knob": "앰프용 새 볼륨 노브, 지름 30 mm, 한쪽이 평평한 6 mm 축에 맞게"
   },
-  "request": "ParCAD로 만들어 줘: {0}."
+  "request": "ParCAD로 다음 부품을 만들어 줘: {0}"
 }

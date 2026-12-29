@@ -132,7 +132,7 @@
   "requests": {
     "twisted-planter": "高さ約80 mmで受け皿付きの、小さな多肉植物用のねじれた植木鉢",
     "screw-top-jar": "予備のねじを入れる、直径40 mmのねじ式ふた付きの小さな容器",
-    "knurled-knob": "幅30 mmで、平らな面が1つある6 mmの軸に合う、アンプ用の新しい音量つまみ"
+    "knurled-knob": "直径30 mmで、平らな面が1つある6 mmの軸に合う、アンプ用の新しいボリュームつまみ"
   },
-  "request": "ParCADで{0}を作って。"
+  "request": "ParCADを使って、{0}を作って。"
 }

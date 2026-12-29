@@ -143,8 +143,8 @@
   "notTaken": "O chat não aceitou. Digite o pedido no chat.",
   "requests": {
     "twisted-planter": "um vaso torcido para uma suculenta pequena, com cerca de 80 mm de altura e pratinho",
-    "screw-top-jar": "um potinho com tampa de rosca para meus parafusos de reserva, com 40 mm de diâmetro",
-    "knurled-knob": "um novo botão de volume para meu amplificador, com 30 mm de largura e eixo de 6 mm com um lado plano"
+    "screw-top-jar": "um potinho com tampa de rosca para meus parafusos extras, com 40 mm de diâmetro",
+    "knurled-knob": "um novo botão de volume para meu amplificador, com 30 mm de diâmetro, para um eixo de 6 mm com um lado plano"
   },
   "request": "Com o ParCAD, faça {0}."
 }

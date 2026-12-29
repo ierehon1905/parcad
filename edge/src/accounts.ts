@@ -14,6 +14,7 @@
 import type { Env } from "./env";
 import { testSignIn } from "./env";
 import { codeMail } from "./mail";
+import { ENGLISH, type Language } from "./words";
 
 const CODE_TTL_S = 600;
 const CODE_TRIES = 5;
@@ -51,12 +52,12 @@ async function sha256(text: string): Promise<string> {
 }
 
 /** Why a code cannot be sent to `email` now, or null when one can. */
-export async function sendRefusal(env: Env, email: string): Promise<string | null> {
+export async function sendRefusal(env: Env, email: string, { words: say }: Language = ENGLISH): Promise<string | null> {
   if (await env.ACCOUNTS.get(`sent-minute:${email}`)) {
-    return "A code went to this address less than a minute ago. Check your inbox, or ask again in a minute.";
+    return say.codeJustSent;
   }
   if (Number((await env.ACCOUNTS.get(`sent-hour:${email}`)) ?? "0") >= SENDS_PER_HOUR) {
-    return "This address has had ten codes in the last hour. Try again later.";
+    return say.codesSpent;
   }
   if (!env.RESEND_API_KEY && !testSignIn(env)) {
     return "Sign-in by email is not set up on this server yet. Use another way in.";
@@ -80,7 +81,7 @@ interface Pending {
 export class BadAddress extends Error {}
 
 /** Send a six-digit code for the sign-in waiting under `state`; `back` is its sign-in page. */
-export async function sendCode(env: Env, email: string, state: string, back: string, site: string): Promise<void> {
+export async function sendCode(env: Env, email: string, state: string, back: string, site: string, language: Language = ENGLISH): Promise<void> {
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
   const pending: Pending = { hash: await sha256(code), tries: 0, email, back, site };
   await env.ACCOUNTS.put(`code:${state}`, JSON.stringify(pending), { expirationTtl: CODE_TTL_S });
@@ -97,7 +98,7 @@ export async function sendCode(env: Env, email: string, state: string, back: str
     body: JSON.stringify({
       from: env.MAIL_FROM,
       to: [email],
-      ...codeMail(code, env.PUBLIC_HOST),
+      ...codeMail(code, env.PUBLIC_HOST, language),
     }),
   });
   if (sentMail.status === 422) throw new BadAddress("the mail service does not take this address");

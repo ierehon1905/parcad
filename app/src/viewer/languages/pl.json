@@ -147,7 +147,7 @@
   "requests": {
     "twisted-planter": "skręconą doniczkę na małego sukulenta, wysoką na około 80 mm, z podstawką",
     "screw-top-jar": "mały słoiczek z zakręcaną pokrywką na zapasowe śrubki, o średnicy 40 mm",
-    "knurled-knob": "nowe pokrętło głośności do wzmacniacza, szerokie na 30 mm, na wałek 6 mm z jedną płaską stroną"
+    "knurled-knob": "nowe pokrętło głośności do wzmacniacza, o średnicy 30 mm, na wałek 6 mm spłaszczony z jednej strony"
   },
   "request": "Zrób w ParCAD {0}."
 }

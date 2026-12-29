@@ -1615,7 +1615,7 @@ window's alone. The examples of a hosted server belong to no account and have
 nowhere to keep one: the release draws them once (`parcad draw-examples`) into
 `.previews/` beside the parts.
 
-The page, a part in it and the controls over the part are in eleven languages,
+The page, a part in it and the controls over the part are in fourteen languages,
 and the page carries only English. `words-en.ts` is the list of what they say and
 the measure of the others: files of `viewer/languages/`, compiled into the host
 (`words.rs`). The page asks for the person's once it knows them

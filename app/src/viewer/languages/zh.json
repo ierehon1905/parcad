@@ -130,9 +130,9 @@
   "sending": "正在发送…",
   "notTaken": "聊天没有接收。请在聊天中输入。",
   "requests": {
-    "twisted-planter": "一个给小多肉用的扭纹花盆，高约 80 mm，带托盘",
-    "screw-top-jar": "一个带螺旋盖的小罐子，用来装备用螺丝，直径 40 mm",
-    "knurled-knob": "一个新的功放音量旋钮，宽 30 mm，配 6 mm、一侧为平面的轴"
+    "twisted-planter": "一个给小多肉用的扭转造型花盆，高约 80 mm，带托盘",
+    "screw-top-jar": "一个带螺纹盖的小罐子，用来放备用螺丝，直径 40 mm",
+    "knurled-knob": "一个新的功放音量旋钮，直径 30 mm，适配 6 mm 的 D 形轴"
   },
   "request": "用 ParCAD 做{0}。"
 }
