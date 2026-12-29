@@ -25,6 +25,8 @@ mod ahead;
 mod edges;
 mod finish;
 mod overhang;
+#[cfg(test)]
+mod motion_tests;
 mod pairs;
 use edges::{edge_curves, EdgeKey, KeyedEdge};
 use finish::{edge_finishes_of, finish_cached};
@@ -838,9 +840,13 @@ pub struct MeasureCache {
     /// Each pair a motion check is folded from, under what else it read and
     /// the two bodies' keys: see [`motion::Pair`].
     sweeps: HashMap<(String, String, String), KeptSweep>,
-    /// What each unit took the last time it was swept, by what it reads
-    /// besides the shapes: the order the next request starts them in.
-    took: HashMap<String, (u64, u64)>,
+    /// Stopped motion-sweep frontiers kept across request deadlines, under the
+    /// same key as [`Self::sweeps`], removed once the unit completes.
+    frontiers: HashMap<(String, String, String), KeptFrontier>,
+    /// What each unit took the last time it was swept and whether it failed,
+    /// by what it reads besides the shapes: the order the next request starts
+    /// them in.
+    took: HashMap<String, LastSweep>,
     /// Each body as a motion sweep reads it, meshed afresh on a copy: under
     /// the body's name and build key, for the shape it was copied from.
     drawn: HashMap<(String, String), KeptDrawn>,
@@ -876,6 +882,22 @@ type Fitted = (FitReport, Option<crate::press_fit::Seat>);
 struct KeptSweep {
     shapes: [Shape; 2],
     swept: motion::Swept,
+    used: u64,
+}
+
+/// A motion pair's paused sweep frontier, on the two shapes and freshly
+/// meshed copies its piece indices refer to.
+struct KeptFrontier {
+    shapes: [Shape; 2],
+    drawn: [Shape; 2],
+    frontier: motion::Frontier,
+    used: u64,
+}
+
+/// What a unit's last completed sweep took, and whether it failed its check.
+struct LastSweep {
+    ms: u64,
+    failed: bool,
     used: u64,
 }
 
@@ -1047,12 +1069,12 @@ impl MeasureCache {
             })
             .collect();
         let generation = self.generation;
-        let took: Vec<Option<u64>> = contexts
+        let prior: Vec<Option<motion::Prior>> = contexts
             .iter()
             .map(|context| {
-                let (ms, used) = self.took.get_mut(context)?;
-                *used = generation;
-                Some(*ms)
+                let last = self.took.get_mut(context)?;
+                last.used = generation;
+                Some(motion::Prior { ms: last.ms, failed: last.failed })
             })
             .collect();
         let kept: Vec<Option<motion::Swept>> = held
@@ -1079,23 +1101,65 @@ impl MeasureCache {
                 drawn.insert(body.name.clone(), kept.copy.clone());
             }
         }
-        let swept = motion::sweep(part, &pairs, kept, &took, within, &mut drawn);
+        let mut frontiers: Vec<Option<motion::Frontier>> = pairs
+            .iter()
+            .zip(&held)
+            .zip(&fresh)
+            .map(|((pair, held), &is_fresh)| {
+                if !is_fresh {
+                    return None;
+                }
+                let (key, [a, b]) = held.as_ref()?;
+                let kept = self.frontiers.get_mut(key)?;
+                let [a_name, b_name] = pair.bodies();
+                let same_shapes = kept.shapes[0].is_same(a) && kept.shapes[1].is_same(b);
+                let same_drawn = drawn.get(a_name).is_some_and(|d| kept.drawn[0].is_same(d))
+                    && drawn.get(b_name).is_some_and(|d| kept.drawn[1].is_same(d));
+                (same_shapes && same_drawn).then(|| {
+                    kept.used = generation;
+                    kept.frontier.clone()
+                })
+            })
+            .collect();
+        let before_measurements: Vec<usize> = frontiers.iter().map(|f| f.as_ref().map_or(0, motion::Frontier::measurements)).collect();
+        let swept = motion::sweep(part, &pairs, kept, &mut frontiers, &prior, within, &mut drawn);
+        let mut progressed = false;
+        for (((((swept, frontier), before), held), fresh), (context, pair)) in
+            swept.iter().zip(frontiers).zip(before_measurements).zip(held).zip(fresh).zip(contexts.into_iter().zip(&pairs))
+        {
+            if !fresh {
+                continue;
+            }
+            if let Ok(swept) = swept {
+                progressed = true;
+                self.took.insert(context, LastSweep { ms: swept.ms(), failed: swept.failed(), used: generation });
+                if let Some((key, [a, b])) = held {
+                    self.frontiers.remove(&key);
+                    self.sweeps.insert(key, KeptSweep { shapes: [a.clone(), b.clone()], swept: swept.clone(), used: generation });
+                }
+            } else if let Some(frontier) = frontier {
+                if frontier.measurements() > before {
+                    progressed = true;
+                }
+                if let Some((key, [a, b])) = held {
+                    let [a_name, b_name] = pair.bodies();
+                    if let (Some(da), Some(db)) = (drawn.get(a_name), drawn.get(b_name)) {
+                        self.frontiers.insert(
+                            key,
+                            KeptFrontier { shapes: [a.clone(), b.clone()], drawn: [da.clone(), db.clone()], frontier, used: generation },
+                        );
+                    }
+                }
+            } else if let Some((key, _)) = held {
+                self.frontiers.remove(&key);
+            }
+        }
         for (body, key) in part.bodies.iter().zip(&part.keys) {
             if let (Some(key), Some(copy)) = (key, drawn.remove(&body.name)) {
                 self.drawn.insert((body.name.clone(), key.clone()), KeptDrawn { shape: body.shape.clone(), copy, used: generation });
             }
         }
-        let mut finished = false;
-        for (((swept, held), fresh), context) in swept.iter().zip(held).zip(fresh).zip(contexts) {
-            if let (Ok(swept), true) = (swept, fresh) {
-                finished = true;
-                self.took.insert(context, (swept.ms(), generation));
-                if let Some((key, [a, b])) = held {
-                    self.sweeps.insert(key, KeptSweep { shapes: [a.clone(), b.clone()], swept: swept.clone(), used: generation });
-                }
-            }
-        }
-        Ok((motion::fold(specs, mechanisms, &pairs, swept)?, finished))
+        Ok((motion::fold(specs, mechanisms, &pairs, swept)?, progressed))
     }
 
     /// One document older: what the last `keep` have not asked for is gone.
@@ -1107,7 +1171,8 @@ impl MeasureCache {
         self.joints.turn(keep);
         self.dropped_in.turn(keep);
         self.sweeps.retain(|_, kept| generation - kept.used <= keep);
-        self.took.retain(|_, (_, used)| generation - *used <= keep);
+        self.frontiers.retain(|_, kept| generation - kept.used <= keep);
+        self.took.retain(|_, last| generation - last.used <= keep);
         self.drawn.retain(|_, kept| generation - kept.used <= keep);
     }
 }

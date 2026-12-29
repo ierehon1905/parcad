@@ -371,7 +371,7 @@ fn the_pieces_the_meshes_leave_in_hold_the_nearest() {
     let moving = Body::new("knob", &drawn("knob"), &relative, Side::Moving).unwrap();
     let fixed = Body::new("plate", &drawn("plate"), &relative, Side::Fixed).unwrap();
     let all: Vec<usize> = (0..fixed.pieces.len()).collect();
-    let mut sweep = Sweep { moving, relative, range: [0.0, 360.0], unit: Unit::Degrees, measurements: 0, spent: 0, stop: None };
+    let mut sweep = Sweep { moving, relative, range: [0.0, 360.0], unit: Unit::Degrees, measurements: 0, spent: 0, slice_measurements: 0, stop: None };
     let mut left_out = 0;
     for piece in 0..sweep.moving.pieces.len() {
         for t in [0.0, 11.0, 47.5, 180.0] {
@@ -417,7 +417,8 @@ fn a_long_turn_swept_in_spans_finds_what_one_sweep_finds() {
         assert_eq!(in_spans.len(), 2, "60 mm from the axis through 90° is 94 mm, two spans of at most 60");
         let whole = [Pair { span: Span::WHOLE, ..in_spans[0] }];
         let fold_of = |units: &[Pair]| {
-            let swept = sweep(&part, units, vec![None; units.len()], &vec![None; units.len()], None, &mut HashMap::new());
+            let mut frontiers = vec![None; units.len()];
+            let swept = sweep(&part, units, vec![None; units.len()], &mut frontiers, &vec![None; units.len()], None, &mut HashMap::new());
             match fold(std::slice::from_ref(&spec), &[], units, swept).unwrap() {
                 Folded::Measured(mut motions, _) => motions.remove(0),
                 Folded::Waiting { .. } => unreachable!(),
@@ -470,4 +471,265 @@ fn a_one_joint_mechanism_measures_what_a_turns_check_does() {
     assert!((one.at / SWING - both.at_drive).abs() < 1e-9);
     assert_eq!(single.certified_above_mm, as_mechanism.certified_above_mm);
     assert_eq!(single.measurements, as_mechanism.measurements);
+}
+
+/// Sweep `specs` / `mechanisms` across repeated slices capped at `limit`
+/// measurements per slice, preserving `drawn` and `frontiers` between slices.
+/// Returns the folded result and how many slices were needed.
+fn sweep_in_slices(
+    part: &BuiltPart,
+    specs: &[MotionSpec],
+    mechanisms: &[MechanismSpec],
+    limit: usize,
+) -> (Vec<MotionMeasure>, Vec<MechanismMeasure>, usize) {
+    let units = pairs(part, specs, mechanisms);
+    let mut kept: Vec<Option<Swept>> = vec![None; units.len()];
+    let mut frontiers: Vec<Option<Frontier>> = vec![None; units.len()];
+    let mut drawn: HashMap<String, Shape> = HashMap::new();
+    let prior = vec![None; units.len()];
+    let mut slices = 0usize;
+    loop {
+        slices += 1;
+        assert!(slices < 2000, "resumed sweep did not converge in 2000 slices");
+        let before: Vec<usize> = frontiers.iter().map(|f| f.as_ref().map_or(0, Frontier::measurements)).collect();
+        let results = sweep(part, &units, kept.clone(), &mut frontiers, &prior, Some(Within::after_measurements(limit)), &mut drawn);
+        let mut advanced = false;
+        for i in 0..units.len() {
+            if kept[i].is_some() {
+                continue;
+            }
+            match &results[i] {
+                Ok(s) => {
+                    kept[i] = Some(s.clone());
+                    assert!(frontiers[i].is_none(), "completed unit {i} must clear its frontier");
+                    advanced = true;
+                }
+                Err(e) if is_out_of_time(e) => {
+                    if let Some(f) = &frontiers[i] {
+                        assert!(f.measurements() >= before[i], "frontier measurements must not regress");
+                        if f.measurements() > before[i] {
+                            advanced = true;
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        match fold(specs, mechanisms, &units, results).unwrap() {
+            Folded::Measured(motions, mech) => {
+                assert!(frontiers.iter().all(Option::is_none), "every finished unit cleared its frontier");
+                return (motions, mech, slices);
+            }
+            Folded::Waiting { .. } => {
+                assert!(advanced, "a slice with limit={limit} must make progress");
+            }
+        }
+    }
+}
+
+fn assert_motion_eq(got: &MotionMeasure, expected: &MotionMeasure, label: &str) {
+    assert_eq!(got.body, expected.body, "{label}: body");
+    assert_eq!(got.measurements, expected.measurements, "{label}: measurements");
+    assert_eq!(got.certified_above_mm, expected.certified_above_mm, "{label}: certified_above_mm");
+    assert_eq!(got.certified_below_mm, expected.certified_below_mm, "{label}: certified_below_mm");
+    assert_eq!(got.uncertified, expected.uncertified, "{label}: uncertified");
+    assert_eq!(serde_json::to_value(&got.least).unwrap(), serde_json::to_value(&expected.least).unwrap(), "{label}: least");
+    assert_eq!(serde_json::to_value(&got.deepest).unwrap(), serde_json::to_value(&expected.deepest).unwrap(), "{label}: deepest");
+}
+
+fn assert_mechanism_eq(got: &MechanismMeasure, expected: &MechanismMeasure, label: &str) {
+    assert_eq!(got.measurements, expected.measurements, "{label}: measurements");
+    assert_eq!(got.certified_above_mm, expected.certified_above_mm, "{label}: certified_above_mm");
+    assert_eq!(got.certified_gap_below_mm, expected.certified_gap_below_mm, "{label}: certified_gap_below_mm");
+    assert_eq!(got.certified_depth_below_mm, expected.certified_depth_below_mm, "{label}: certified_depth_below_mm");
+    assert_eq!(got.uncertified, expected.uncertified, "{label}: uncertified");
+    assert_eq!(serde_json::to_value(&got.least).unwrap(), serde_json::to_value(&expected.least).unwrap(), "{label}: least");
+    assert_eq!(serde_json::to_value(&got.widest_gap).unwrap(), serde_json::to_value(&expected.widest_gap).unwrap(), "{label}: widest_gap");
+    assert_eq!(serde_json::to_value(&got.deepest).unwrap(), serde_json::to_value(&expected.deepest).unwrap(), "{label}: deepest");
+}
+
+/// Pausing and resuming a `clear` sweep at every single measurement (`limit = 1`)
+/// and at intermediate limits produces the exact same `MotionMeasure` as an
+/// uninterrupted sweep — for a passing clearance, a clearance violation without
+/// contact, and an interference with climb + contact bisection.
+#[test]
+fn a_paused_clear_sweep_resumes_to_the_exact_same_answer() {
+    let knob = knob_over_a_plate();
+    for (name, spec) in [("knob_clear", knob_turn(0.3)), ("knob_violation", knob_turn(0.7))] {
+        let expected = &measure(&knob, std::slice::from_ref(&spec)).unwrap()[0];
+        for limit in [1, 7] {
+            let (got, _, slices) = sweep_in_slices(&knob, std::slice::from_ref(&spec), &[], limit);
+            assert!(slices >= 3, "{name} limit={limit} should span multiple slices, got {slices}");
+            assert_motion_eq(&got[0], expected, &format!("{name} limit={limit}"));
+        }
+    }
+
+    let hit_part = backend::build_part(&lever_and_pusher(-20.0, serde_json::json!([]))).unwrap();
+    let hit_spec = lever_turn(&["stop"]);
+    let expected_hit = &measure(&hit_part, std::slice::from_ref(&hit_spec)).unwrap()[0];
+    assert!(expected_hit.deepest.is_some());
+    for limit in [1, 5] {
+        let (got, _, slices) = sweep_in_slices(&hit_part, std::slice::from_ref(&hit_spec), &[], limit);
+        assert!(slices >= 3, "hit limit={limit} should span multiple slices, got {slices}");
+        assert_motion_eq(&got[0], expected_hit, &format!("hit limit={limit}"));
+    }
+}
+
+/// Pausing and resuming `catches` and mechanism `moves` / `pushes` sweeps
+/// produces the exact same measurements and verdicts as uninterrupted sweeps.
+#[test]
+fn paused_catches_and_mechanism_sweeps_resume_to_the_exact_same_answer() {
+    let hit_part = backend::build_part(&lever_and_pusher(-20.0, serde_json::json!([]))).unwrap();
+    let catch_spec = MotionSpec {
+        reading: MotionReading::Catches { deeper_than_mm: 0.05 },
+        ..lever_turn(&["stop"])
+    };
+    let expected_catch = &measure(&hit_part, std::slice::from_ref(&catch_spec)).unwrap()[0];
+    assert!(expected_catch.deepest.is_some());
+    let (got_catch, _, slices) = sweep_in_slices(&hit_part, std::slice::from_ref(&catch_spec), &[], 1);
+    assert!(slices >= 3, "catches should span multiple slices, got {slices}");
+    assert_motion_eq(&got_catch[0], expected_catch, "catches limit=1");
+
+    let doc = lever_and_pusher(
+        -21.0,
+        serde_json::json!([
+            { "moves": ["stop"], "atLeast": 0.3 },
+            { "pushes": ["lever", "pusher"], "within": 0.15 },
+            { "pushes": ["lever", "pusher"], "within": 0.03 }
+        ]),
+    );
+    let part = backend::build_part(&doc).unwrap();
+    let linkage = doc.mechanism.as_ref().unwrap().resolve().unwrap();
+    let mech_spec = MechanismSpec {
+        linkage,
+        checks: vec![
+            MechanismCheck::Moves { pairs: vec![["lever".into(), "stop".into()]], at_least_mm: 0.3 },
+            MechanismCheck::Pushes { pair: ["lever".into(), "pusher".into()], within_mm: 0.15 },
+            MechanismCheck::Pushes { pair: ["lever".into(), "pusher".into()], within_mm: 0.03 },
+        ],
+    };
+    let expected = measure_mechanisms(&part, std::slice::from_ref(&mech_spec)).unwrap();
+    let (_, got, slices) = sweep_in_slices(&part, &[], std::slice::from_ref(&mech_spec), 3);
+    assert!(slices >= 3, "mechanism checks should span multiple slices, got {slices}");
+    for (i, (g, e)) in got.iter().zip(&expected).enumerate() {
+        assert_mechanism_eq(g, e, &format!("mechanism[{i}]"));
+    }
+}
+
+/// A frontier whose piece count or sweep kind no longer matches the bodies
+/// being swept falls back cleanly to a fresh sweep instead of panicking.
+#[test]
+fn a_mismatched_frontier_falls_back_to_a_fresh_sweep() {
+    let knob = knob_over_a_plate();
+    let knob_spec = knob_turn(0.3);
+    let knob_pairs = pairs(&knob, std::slice::from_ref(&knob_spec), &[]);
+    let mut knob_frontiers = vec![None; knob_pairs.len()];
+    let _ = sweep(
+        &knob,
+        &knob_pairs,
+        vec![None; knob_pairs.len()],
+        &mut knob_frontiers,
+        &vec![None; knob_pairs.len()],
+        Some(Within::after_measurements(2)),
+        &mut HashMap::new(),
+    );
+    let foreign_frontier = knob_frontiers.into_iter().find_map(|f| f).expect("knob sweep paused with a frontier");
+
+    let lever_part = backend::build_part(&lever_and_pusher(-21.0, serde_json::json!([]))).unwrap();
+    let lever_spec = lever_turn(&["stop"]);
+    let lever_pairs = pairs(&lever_part, std::slice::from_ref(&lever_spec), &[]);
+    let mut mismatched = vec![Some(foreign_frontier)];
+    let results = sweep(
+        &lever_part,
+        &lever_pairs,
+        vec![None],
+        &mut mismatched,
+        &vec![None],
+        None,
+        &mut HashMap::new(),
+    );
+    let Folded::Measured(got, _) = fold(std::slice::from_ref(&lever_spec), &[], &lever_pairs, results).unwrap() else {
+        panic!("expected completed sweep");
+    };
+    let expected = measure(&lever_part, std::slice::from_ref(&lever_spec)).unwrap();
+    assert_motion_eq(&got[0], &expected[0], "mismatched frontier fallback");
+}
+
+/// A unit marked `failed: true` in `prior` is scheduled ahead of passing units
+/// (even slower ones), and when all units finish the folded result is identical.
+#[test]
+fn previously_failing_units_are_scheduled_first_without_changing_the_result() {
+    let part = backend::build_part(&lever_and_pusher(-21.0, serde_json::json!([]))).unwrap();
+    let spec = lever_turn(&["base", "pusher", "stop"]);
+    let units = pairs(&part, std::slice::from_ref(&spec), &[]);
+    assert_eq!(units.len(), 3);
+    let prior = vec![
+        Some(Prior { ms: 500, failed: false }),
+        Some(Prior { ms: 400, failed: false }),
+        Some(Prior { ms: 1, failed: true }),
+    ];
+    let mut frontiers = vec![None; 3];
+    let mut drawn = HashMap::new();
+    // soft_ms = 0 lets only the highest-priority (`first`) unit run.
+    let one_unit = Within::of(Instant::now(), MotionsWithin { soft_ms: 0, hard_ms: 600_000 });
+    let slice1 = sweep(&part, &units, vec![None; 3], &mut frontiers, &prior, Some(one_unit), &mut drawn);
+    assert!(slice1[2].is_ok(), "previously failing unit 2 must run first");
+    assert!(slice1[0].as_ref().is_err_and(is_out_of_time), "unit 0 waits behind failing unit 2");
+    assert!(slice1[1].as_ref().is_err_and(is_out_of_time), "unit 1 waits behind failing unit 2");
+
+    // Finish the remaining units and verify the folded check equals a cold sweep.
+    let kept = vec![None, None, slice1[2].as_ref().ok().cloned()];
+    let slice2 = sweep(&part, &units, kept, &mut frontiers, &prior, None, &mut drawn);
+    let Folded::Measured(got, _) = fold(std::slice::from_ref(&spec), &[], &units, slice2).unwrap() else {
+        panic!("expected completed fold");
+    };
+    let expected = measure(&part, std::slice::from_ref(&spec)).unwrap();
+    assert_motion_eq(&got[0], &expected[0], "failing-first folded result");
+}
+
+/// An `OutOfTime` on an earlier pair in the same check does not decide the
+/// check and must not abort a later pair that runs as `first`.
+#[test]
+fn out_of_time_on_an_earlier_pair_does_not_abort_later_pairs() {
+    let part = backend::build_part(&lever_and_pusher(-21.0, serde_json::json!([]))).unwrap();
+    let spec = lever_turn(&["base", "stop"]);
+    let units = pairs(&part, std::slice::from_ref(&spec), &[]);
+    assert_eq!(units.len(), 2);
+    // Mark pair 1 as previously failing so it is `first` (runs to hard_ms) while
+    // pair 0 (index 0 in the same check) immediately hits soft_ms = 0.
+    let prior = vec![Some(Prior { ms: 100, failed: false }), Some(Prior { ms: 10, failed: true })];
+    let mut frontiers = vec![None; 2];
+    let mut drawn = HashMap::new();
+    let one = Within::of(Instant::now(), MotionsWithin { soft_ms: 0, hard_ms: 600_000 });
+    let results = sweep(&part, &units, vec![None; 2], &mut frontiers, &prior, Some(one), &mut drawn);
+    assert!(results[0].as_ref().is_err_and(is_out_of_time), "pair 0 hit soft deadline");
+    assert!(results[1].is_ok(), "pair 1 (`first`) must finish even though pair 0 hit OutOfTime: {:?}", results[1].as_ref().err());
+}
+
+/// `Mesh::read` and `Mesher::mesh` do not abort on degenerate-pole surfaces
+/// (a revolved cone with a zero-radius tip, a sphere with UV poles) and return
+/// finite unit normals for every vertex.
+#[test]
+fn mesh_read_guards_compute_normals_on_degenerate_poles() {
+    let doc = parcad_core::envelope::parse_doc(serde_json::json!({
+        "units": "mm",
+        "root": 2,
+        "nodes": [
+            { "op": "revolve", "profile": [[0.0, -5.0], [4.0, -5.0], [0.0, 5.0]] },
+            { "op": "sphere", "r": 6.0 },
+            { "op": "bodies", "bodies": [{ "name": "cone", "child": 0 }, { "name": "sphere", "child": 1 }] }
+        ]
+    }))
+    .unwrap();
+    let part = backend::build_part(&doc).unwrap();
+    for body in &part.bodies {
+        let copy = body.shape.bare_copy().unwrap();
+        let mesh = opencascade::mesh::Mesher::new(&copy).mesh();
+        assert!(!mesh.vertices.is_empty() && !mesh.indices.is_empty());
+        assert_eq!(mesh.normals.len(), mesh.vertices.len());
+        for n in &mesh.normals {
+            assert!(n.is_finite(), "non-finite normal on {}: {n}", body.name);
+            assert!((n.length() - 1.0).abs() < 1e-4, "non-unit normal on {}: {n}", body.name);
+        }
+    }
 }

@@ -527,3 +527,15 @@ its one-point constructor uses, and one `BRepGProp_Face`. `FaceNormals_at`
 projects a point with `Perform` and returns the normal there, as
 `Face::normal_at` computes it from a fresh projector, without building the
 projector's sample grid for every point.
+
+## Changed: `compute_normals` and `Poly_Triangulation_Normal`
+
+`compute_normals` catches `Standard_Failure` from
+`BRepLib_ToolTriangulatedShape::ComputeNormals` — which allocates `myNormals`
+before its node loop and can throw `gp_Dir() - input vector has zero norm`
+uncaught across the FFI boundary on degenerate UVs or raw `Mesher` meshes —
+clears the half-filled normals with `RemoveNormals()`, and falls back to
+`Poly_Triangulation::ComputeNormals()`, which averages triangle normals and
+substitutes `(0, 0, 1)` for zero vectors without constructing `gp_Dir`.
+`Poly_Triangulation_Normal` likewise catches `Standard_Failure` and returns
+`(0, 0, 1)` as defence in depth.
