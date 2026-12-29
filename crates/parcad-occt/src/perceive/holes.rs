@@ -48,16 +48,6 @@ pub(super) fn find_holes_of_body(body: &Body) -> Result<Vec<HoleMeasure>> {
     Ok(out)
 }
 
-/// Every round hole in the solid bodies.
-#[allow(dead_code)]
-pub(super) fn find_holes(bodies: &[Body]) -> Result<Vec<HoleMeasure>> {
-    let mut out = Vec::new();
-    for body in bodies {
-        out.extend(find_holes_of_body(body)?);
-    }
-    Ok(out)
-}
-
 /// A body held ready for the questions its holes ask. Each asked of the bare
 /// shape loads every face again: 3 ms a point on a box of 200 holes, 0.2 here.
 struct Solid<'a> {

@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 /// How many sweeps of one body are kept: a reply sweeps for the print check
 /// and again for each minimum its `wall` checks state.
-const KEPT_SWEEPS: usize = 3;
+const KEPT_SWEEPS: usize = 5;
 
 /// Per-body cached perception results held across requests in `MeasureCache`.
 #[derive(Default)]
@@ -216,14 +216,15 @@ impl PerceiveCache {
     }
 
     /// Keep `base`, in place of the sweep of this body asked for longest ago
-    /// where [`KEPT_SWEEPS`] are kept already.
+    /// where [`KEPT_SWEEPS`] are kept already. Of those asked for by one part
+    /// the last made goes: asked for in turn again, the others are still there.
     fn keep_sweep(&mut self, body: &Body, key: Option<&String>, base: KeptBase) {
         let Some(key) = key else { return };
         let used = self.generation;
         let sweeps = self.thickness.entry((body.name.map(str::to_owned), key.clone())).or_default();
         sweeps.retain(|kept| kept.shape.is_same(body.shape) && kept.base.key != base.key);
         if sweeps.len() >= KEPT_SWEEPS {
-            let oldest = (0..sweeps.len()).min_by_key(|&at| sweeps[at].used).unwrap_or(0);
+            let oldest = (0..sweeps.len()).min_by_key(|&at| (sweeps[at].used, std::cmp::Reverse(at))).unwrap_or(0);
             sweeps.remove(oldest);
         }
         sweeps.push(KeptThickness { shape: body.shape.clone(), base, pairs: None, downhill: Vec::new(), used });

@@ -274,7 +274,8 @@ fn a_kept_sweep_is_read_only_at_the_spacing_the_part_has_now() {
 }
 
 /// The print check and a `wall` check sweep one part at two thresholds: each
-/// finds its own sweep again, and a fourth threshold drops the oldest alone.
+/// finds its own sweep again, and with more thresholds than are kept, asked for
+/// in turn, most still do.
 #[test]
 fn sweeps_at_several_thresholds_are_kept_side_by_side() {
     let part = three_bodies_with_holes(2.0, "block", 0);
@@ -285,6 +286,7 @@ fn sweeps_at_several_thresholds_are_kept_side_by_side() {
         assert_eq!(warm, perceive_reply(&part, &mut BuildCache::default(), Some(threshold)), "at {threshold}");
         cache.measures.perceive.thickness_sweeps.len() - before
     };
-    assert_eq!([1.2, 1.5, 1.2, 1.5].map(&mut swept), [3, 3, 0, 0]);
-    assert_eq!([2.0, 1.2, 1.5, 2.5, 1.5].map(&mut swept), [3, 0, 0, 3, 0]);
+    let six = [1.2, 1.5, 2.0, 2.5, 3.0, 3.5];
+    assert_eq!(six.map(&mut swept), [3; 6]);
+    assert_eq!(six.map(&mut swept), [0, 0, 0, 0, 3, 3]);
 }
