@@ -538,6 +538,8 @@ pub fn perceive_cached(
         motions: Vec::new(),
         mechanism: Vec::new(),
         motions_left: None,
+        motions_so_far: Vec::new(),
+        mechanism_so_far: Vec::new(),
     })
 }
 

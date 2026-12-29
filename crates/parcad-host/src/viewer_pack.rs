@@ -121,11 +121,13 @@ pub(crate) fn viewer_mesh(
 /// A built part packed as `for_whom` can be sent it: whole, or at a glance where the whole is too heavy.
 pub(crate) fn packed(
     doc: &Doc,
-    evaluated: service::Evaluated,
+    mut evaluated: service::Evaluated,
     budget: std::time::Duration,
     format: MeshFormat,
     for_whom: PackedFor,
 ) -> Result<serde_json::Value, String> {
+    // Its sliders are the motions a report judged: one that fails before all are in would take the others away.
+    evaluated.snapshot.verdicts.checks.take_if(|checks| checks.so_far.is_some());
     let whole = (evaluated.indices.len() / 3 <= format.most_triangles()).then(|| viewed(doc, &evaluated, format)).transpose()?;
     match whole {
         // Only today's page is sent a light one while the whole can be had: an older one would keep it for good.

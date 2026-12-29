@@ -62,6 +62,7 @@ fn sample_checks() -> ChecksReport {
             opposite_surface_of: Some("lid".into()),
             why: Some("needs clearance".into()),
         }],
+        so_far: None,
         motions: vec![
             MotionReport {
                 check: "turns arm 0..90".into(),

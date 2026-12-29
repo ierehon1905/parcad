@@ -3728,11 +3728,13 @@ mod tests {
                 opposite_surface_of: None,
                 why: None,
             }],
+            so_far: None,
             motions: Vec::new(),
             mechanism: Vec::new(),
         };
-        let door = |measuring| service::Door {
-            verdicts: parcad_evaluation::Verdicts { checks: Some(failing.clone()), brief: None, print_check: None, form: None, joints: None, symmetry: None, press_fit: None },
+        let so_far = "found with 3 of 40 motion pairs measured: one of the others may come nearer or go deeper; 2 other checks have no verdict yet";
+        let door = |measuring: Vec<parcad_evaluation::Pending>| service::Door {
+            verdicts: parcad_evaluation::Verdicts { checks: Some(parcad_evaluation::ChecksReport { so_far: (!measuring.is_empty()).then(|| so_far.into()), ..failing.clone() }), brief: None, print_check: None, form: None, joints: None, symmetry: None, press_fit: None },
             measuring,
         };
         assert_eq!(counted(door(Vec::new()).pass(None, "save_project").unwrap_err()), failed("own_checks"));
@@ -3744,7 +3746,9 @@ mod tests {
         assert_eq!(counted(shut("in variant \"tall\", the part does not build — the script threw at line 3")), failed("variant_unbuilt"));
         assert_eq!(counted(shut("1 of the part's own check fails — size; and print_check fails — base is 2 pieces")), failed("checks_and_print"));
         let waiting = vec![parcad_evaluation::Pending::checks()];
-        assert_eq!(counted(door(waiting).pass(None, "export_part").unwrap_err()), failed("not_judged"));
+        assert_eq!(counted(door(waiting.clone()).pass(None, "export_part").unwrap_err()), failed("own_checks"), "it fails already");
+        let unjudged = service::Door { verdicts: Default::default(), measuring: waiting };
+        assert_eq!(counted(unjudged.pass(None, "export_part").unwrap_err()), failed("not_judged"));
 
         let missing = projects::read("a-folder-nobody-made/no-such-part").unwrap_err();
         assert_eq!(counted(missing), failed("not_found"));

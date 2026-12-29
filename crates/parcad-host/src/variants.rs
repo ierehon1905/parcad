@@ -241,6 +241,8 @@ fn judge(ready: &Ready, budget: Duration) -> Standing {
             keep(ready.key.clone(), judged.clone());
             Standing::Judged(judged)
         }
+        // It fails whatever is still to measure, and is not kept: the next call measures on.
+        Ok(evaluated) if !Door::of(&evaluated).named_failures().is_empty() => Standing::Judged(Arc::new(Judged::of(&evaluated, &ready.bodies))),
         Ok(evaluated) if all_there_is && evaluated.measuring.iter().any(|pending| pending.needs_more_than_s.is_some()) => stuck(how_far(&evaluated.measuring, true)),
         Ok(evaluated) => Standing::Pending(how_far(&evaluated.measuring, false)),
         Err(e) if of_the_part(&e) => Standing::Refused(ready.script.locate(e)),
@@ -727,6 +729,9 @@ fn verdict_lines(verdicts: &Verdicts, out: &mut Map<String, Value>) {
     if let Some(checks) = &verdicts.checks {
         let failed = checks.failed.len();
         out.insert("checks".into(), json!(if failed == 0 { format!("{} passed", checks.passed) } else { format!("{failed} failed, {} passed", checks.passed) }));
+        if let Some(so_far) = &checks.so_far {
+            out.insert("so_far".into(), json!(so_far));
+        }
     }
     let checks = verdicts.checks.iter().flat_map(|checks| checks.failed.iter().map(|failed| failed.sentence()));
     let print = verdicts.print_check.iter().flat_map(|print| print.failed.iter().map(|failed| failed.what.clone()));
@@ -1080,6 +1085,8 @@ mod tests {
     use super::*;
     use crate::{projects, session};
 
+    mod door;
+
     fn board_box() -> String {
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval/scripts/board-box.js")).unwrap()
     }
@@ -1132,74 +1139,6 @@ mod tests {
         assert_eq!(refused(source.clone(), "Narrow"), "this part has no variant \"Narrow\"; write \"narrow\"; its variants are \"usual\", \"open\" and \"narrow\"");
         assert!(refused(source, "all").contains("evaluate_part with variant: \"all\""));
         assert!(refused(sent("return box(1, 1, 1);"), "narrow").starts_with("variant \"narrow\" was asked for, and this part declares no variants"));
-    }
-
-    /// Out of time is not judged, and what is not judged never leaves as a
-    /// file, whatever reason comes with it. The text is kept, naming it.
-    #[test]
-    fn a_variant_there_was_no_time_for_is_named_and_lets_no_file_be_written() {
-        // A width of its own, so no other test has judged these graphs.
-        let source = sent(&board_box().replace("width: 80", "width: 83.7").replace("width: 65", "width: 66.1"));
-        let declared = declared(&source, script::BACKSTOP).unwrap().unwrap();
-        let swept = sweep(&source, declared.clone(), &Which::Every, no_builds()).unwrap();
-        assert_eq!(swept.pending(), ["usual", "open", "narrow"]);
-        let report = swept.report();
-        assert_eq!((&report["verdict"], &report["judged"]), (&json!("unfinished"), &json!("0 of 3")));
-        assert_eq!(report["rows"][1]["verdict"], "not judged");
-        assert!(report["next"].as_str().unwrap().contains("call evaluate_part again with the same arguments"), "{report}");
-        let kept = swept.keep(None, "save_project").unwrap();
-        assert_eq!(kept.waiting, ["3 of the part's 3 variants are not judged yet: \"usual\" (not built), \"open\" (not built), \"narrow\" (not built)"]);
-        assert!(kept.not_measured.is_empty(), "another call measures all of it: {kept:?}");
-        let mut many = sweep(&source, declared.clone(), &Which::Every, no_builds()).unwrap();
-        while many.rows.len() < 32 {
-            many.rows.append(&mut sweep(&source, declared.clone(), &Which::Every, no_builds()).unwrap().rows);
-        }
-        many.rows.truncate(32);
-        many.rows.iter_mut().for_each(|row| row.standing = Standing::Pending("the geometry kernel was stopped ".repeat(20)));
-        let said = many.keep(None, "edit_part").unwrap().waiting.remove(0);
-        assert!(said.len() < 1200 && said.ends_with("and 24 more"), "{said}");
-        let refused = swept.pass(Some("the user accepts it"), "export_part").unwrap_err();
-        assert!(refused.starts_with("export_part refused: 3 of the part's 3 variants are not judged yet: \"usual\" (not built), "), "{refused}");
-
-        // The scripts are on the same clock.
-        let unrun = sweep(&source, declared, &Which::Every, Within { scripts: Duration::ZERO, ..no_builds() }).unwrap();
-        assert_eq!(unrun.report()["rows"][2]["so_far"], "its script was not run");
-        assert_eq!(unrun.report()["same_in_every"], json!(null), "nobody knows what those state");
-    }
-
-    /// One motion pair longer than the host gives any call leaves a variant
-    /// unjudged however often it is asked. That shuts no part in for good: the
-    /// user's reason writes it, and what is written says "not measured".
-    #[test]
-    fn a_variant_no_call_can_judge_is_the_users_to_accept_and_is_never_called_passed() {
-        let source = sent(&board_box().replace("width: 80", "width: 84.1").replace("width: 65", "width: 66.3"));
-        let declared = declared(&source, script::BACKSTOP).unwrap().unwrap();
-        let within = no_builds();
-        let mut rows = rows_of(&source, &declared, &declared.names(), within);
-        for (row, stuck) in rows.iter_mut().zip([false, true, false]) {
-            let ready = row.ready.as_ref().unwrap();
-            if stuck {
-                let stopped = parcad_evaluation::Pending::motion_pairs(parcad_occt::protocol::MotionsLeft { swept: 3, of: 40, stalled: true }, 600);
-                held(&STUCK).put(ready.key.clone(), Arc::new(how_far(&[stopped], true)), 0);
-            } else {
-                let door = Door { verdicts: Default::default(), measuring: Vec::new() };
-                keep(ready.key.clone(), Arc::new(Judged { door, shapes: Vec::new(), bodies: 4, size: [84.1, 40.0, 22.2], volume_mm3: None }));
-            }
-        }
-        judge_rows(&mut rows, within);
-        let swept = finish(declared, rows);
-        let report = swept.report();
-        assert_eq!((&report["verdict"], &report["pending"]), (&json!("unfinished"), &json!(["open"])));
-        assert_eq!(report["rows"][1]["so_far"], "3 of 40 motion pairs swept; the next takes more than 600 s, all this host gives a call");
-        assert!(report["next"].as_str().unwrap().contains("another call gets no further"), "{report}");
-
-        let refused = swept.pass(None, "export_part").unwrap_err();
-        assert!(refused.starts_with("export_part refused: not measured, so neither passed nor failed: variant \"open\": 3 of 40 motion pairs swept"), "{refused}");
-        assert!(refused.contains("pass allow_failing only with the reason they give you"), "{refused}");
-        let passed = swept.pass(Some("it turned freely on the last print"), "export_part").unwrap();
-        assert_eq!(passed.allow_failing.as_deref(), Some("it turned freely on the last print"));
-        assert!(passed.not_measured[0].starts_with("variant \"open\": 3 of 40 motion pairs swept"), "{passed:?}");
-        assert!(swept.lines()[1].starts_with("open: not measured, 3 of 40"), "{:?}", swept.lines());
     }
 
     #[test]

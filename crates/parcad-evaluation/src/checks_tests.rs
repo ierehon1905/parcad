@@ -157,7 +157,7 @@ fn a_part_whose_checks_hold_says_so_in_four_words() {
     assert_eq!(report.failed[0].check, "touching stacks↔top");
     assert_eq!(report.failed[0].measured, Some(serde_json::json!("interfering")));
     assert_eq!(report.failed[0].measured_mm3, Some(1.23));
-    let text = serde_json::to_string(&ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), motions: Vec::new(), mechanism: Vec::new() }).unwrap();
+    let text = serde_json::to_string(&ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), so_far: None, motions: Vec::new(), mechanism: Vec::new() }).unwrap();
     assert_eq!(text, "{\"verdict\":\"passed\",\"passed\":5}");
 }
 
@@ -598,4 +598,43 @@ fn a_check_on_a_group_fails_once_at_its_worst_pair() {
 
     let bites = judged(&doc, &snapshot(vec![fit("cable", "red", "interfering", 3.0, None), clear("black", "cable", 0.4)]), &mut no_wall).unwrap();
     assert_eq!(bites.failed[0].between, Some(["cable".to_string(), "red".to_string()]), "an overlap is worse than any gap");
+}
+
+/// While pairs are still to sweep, a check they cannot save is told at once
+/// with the others that are known, and nothing is told while nothing fails:
+/// what has no verdict yet is counted apart and never as passed.
+#[test]
+fn a_check_that_fails_already_is_told_before_every_pair_is_in() {
+    let turning = |at_least: f64| serde_json::json!({ "turns": { "body": "top", "about": "z", "degrees": [0, 90] }, "clearOf": ["stacks"], "atLeast": at_least });
+    let doc = doc(serde_json::json!([turning(2.0), turning(1.0), { "wall": { "min": 1 } }, { "bodies": 2 }, { "size": { "max": [115, 65, 30] } }]));
+    let left = parcad_occt::protocol::MotionsLeft { swept: 30, of: 112, stalled: false };
+    let measured = |clearance_mm: f64| MotionMeasure {
+        body: "top".into(),
+        motion: Motion::Turn { axis: [0.0, 0.0, 1.0], at: [0.0; 3], degrees: [0.0, 90.0] },
+        least: Some(parcad_occt::protocol::MotionClearance { against: "stacks".into(), clearance_mm, at: 40.0, closest_mm: [[0.0; 3]; 2] }),
+        certified_above_mm: None,
+        deepest: None,
+        certified_below_mm: None,
+        uncertified: None,
+        measurements: 10,
+    };
+    let now = |motions: Vec<Option<MotionMeasure>>| {
+        let mut moving = |_: &[MotionSpec], _: &[MechanismSpec]| Ok(Moved::Waiting { left, motions: motions.clone(), mechanism: Vec::new() });
+        let measures = Measures { wall: &mut |_| panic!("the wall waits for the motions"), holes: &mut || panic!("no holes check here"), moving: &mut moving };
+        match judge(&doc, &snapshot(Vec::new()), measures).unwrap() {
+            Judged::Waiting { left: told, failing } => {
+                assert_eq!(told, left);
+                failing
+            }
+            Judged::Done(report) => panic!("82 pairs are out: {report:?}"),
+        }
+    };
+    assert!(now(vec![None, None]).is_none(), "nothing fails yet");
+    let report = now(vec![Some(measured(1.413)), None]).expect("1.413 is under 2, whatever the others are");
+    assert_eq!((report.verdict, report.passed, report.failed.len(), report.motions.len()), ("failed", 2, 1, 1));
+    assert!(report.failed[0].sentence().contains("1.413 mm from stacks at 40°, under 2"), "{}", report.failed[0].sentence());
+    assert_eq!(
+        report.so_far.as_deref(),
+        Some("found with 30 of 112 motion pairs measured: one of the others may come nearer or go deeper; 2 other checks have no verdict yet")
+    );
 }

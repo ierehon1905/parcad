@@ -1080,7 +1080,7 @@ fn judged(doc: &Doc, built: &Built, budget: Option<Duration>) -> Result<Evaluate
     let (checks, waiting) = match pairs {
         None => match judged_checks(doc, built, &evaluated.snapshot, budget, MotionTime::of_call(budget))? {
             Some(ChecksNow::Judged(report)) => (Some(report), None),
-            Some(ChecksNow::Waiting(pending)) => (None, Some(pending)),
+            Some(ChecksNow::Waiting(pending, failing)) => (failing, Some(pending)),
             None => (None, None),
         },
         Some(_) => (None, (!doc.checks.is_empty()).then(parcad_evaluation::Pending::checks)),
@@ -1167,7 +1167,7 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     let mut waiting = None;
     if !stepped {
         if !doc.checks.is_empty() && cached_checks(&built.key).is_none() {
-            if let Some(ChecksNow::Waiting(pending)) = judged_checks(doc, &built, &snapshot, None, MotionTime::for_window())? {
+            if let Some(ChecksNow::Waiting(pending, _)) = judged_checks(doc, &built, &snapshot, None, MotionTime::for_window())? {
                 if let Some(seconds) = pending.needs_more_than_s {
                     return Err(format!(
                         "the part's checks were not judged: one motion pair takes longer than {seconds} s, the most \
@@ -1249,10 +1249,11 @@ fn thickness_sweep(doc: &Doc, budget: Option<Duration>, min: f64, samples: usize
 }
 
 /// The author's checks on a build: judged, or waiting on motion pairs a
-/// request's time left, which the next request sweeps.
+/// request left, which the next request sweeps, with what fails already.
+/// That is never kept with the build, so asking again measures on.
 enum ChecksNow {
     Judged(parcad_evaluation::checks::ChecksReport),
-    Waiting(parcad_evaluation::Pending),
+    Waiting(parcad_evaluation::Pending, Option<parcad_evaluation::checks::ChecksReport>),
 }
 
 /// How long a request of motion pairs has: pairs started until `soft`, the
@@ -1324,7 +1325,7 @@ fn judged_checks(
         };
         let moved = perceive(doc, &spec, Some(time.timeout))?;
         Ok(match moved.motions_left {
-            Some(left) => parcad_evaluation::checks::Moved::Waiting(left),
+            Some(left) => parcad_evaluation::checks::Moved::Waiting { left, motions: moved.motions_so_far, mechanism: moved.mechanism_so_far },
             None => parcad_evaluation::checks::Moved::Measured { motions: moved.motions, mechanism: moved.mechanism },
         })
     };
@@ -1334,8 +1335,8 @@ fn judged_checks(
             keep_checks(&built.key, &judged);
             Ok(Some(ChecksNow::Judged(judged)))
         }
-        parcad_evaluation::checks::Judged::Waiting(left) => {
-            Ok(Some(ChecksNow::Waiting(parcad_evaluation::Pending::motion_pairs(left, time.timeout.as_secs()))))
+        parcad_evaluation::checks::Judged::Waiting { left, failing } => {
+            Ok(Some(ChecksNow::Waiting(parcad_evaluation::Pending::motion_pairs(left, time.timeout.as_secs()), failing)))
         }
     }
 }
@@ -3018,6 +3019,7 @@ pub(crate) mod tests {
                 opposite_surface_of: None,
                 why: Some("coins must not bind on the plate".into()),
             }],
+            so_far: None,
             motions: Vec::new(),
             mechanism: Vec::new(),
         };
@@ -3032,7 +3034,7 @@ pub(crate) mod tests {
         );
         assert!(door.pass(Some("  "), "save_project").unwrap_err().starts_with("save_project refused"));
         assert_eq!(door.pass(Some("the user accepts the binding"), "save_project").unwrap().allow_failing, Some("the user accepts the binding".into()));
-        let passed = parcad_evaluation::ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), motions: Vec::new(), mechanism: Vec::new() };
+        let passed = parcad_evaluation::ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), so_far: None, motions: Vec::new(), mechanism: Vec::new() };
         let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None, form: None, joints: None, symmetry: None, press_fit: None }, measuring: Vec::new() };
         assert_eq!(open.pass(None, "export_part").unwrap().allow_failing, None);
         assert_eq!(open.pass(Some("unneeded"), "export_part").unwrap().allow_failing, None, "a reason nothing needs is not echoed");
@@ -3121,6 +3123,23 @@ pub(crate) mod tests {
         assert_eq!(Door::default().pass(None, "save_project").unwrap(), Passed::default());
     }
 
+    fn failed_check() -> parcad_evaluation::FailedCheck {
+        parcad_evaluation::FailedCheck {
+            check: String::new(),
+            measured_mm: None,
+            measured_mm3: None,
+            measured_mm2: None,
+            measured: None,
+            mismatch: None,
+            between: None,
+            also_failing: None,
+            at: None,
+            surface_of: None,
+            opposite_surface_of: None,
+            why: None,
+        }
+    }
+
     /// A text prints nothing, so it is kept while a verdict waits for more
     /// calls, and says so; what is judged and fails refuses it all the same,
     /// and the file export_part writes waits for every verdict.
@@ -3135,6 +3154,25 @@ pub(crate) mod tests {
         }
         assert!(unfinished.pass(None, "export_part").unwrap_err().contains("Call export_part again with the same arguments"));
         assert!(unfinished.failing().is_empty() && unfinished.unjudged_so_far()[0].contains("not judged yet: 36 of the 112"), "a shared part says so");
+
+        // One that fails already refuses both, naming what was measured and what it is based on.
+        let near = parcad_evaluation::FailedCheck { check: "turns dial clearOf post".into(), measured_mm: Some(1.413), ..failed_check() };
+        let checks = parcad_evaluation::ChecksReport {
+            verdict: "failed",
+            passed: 0,
+            failed: vec![near],
+            so_far: Some("found with 36 of 112 motion pairs measured".into()),
+            motions: Vec::new(),
+            mechanism: Vec::new(),
+        };
+        let fails_already = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(checks), ..Default::default() }, measuring: waiting.clone() };
+        for refused in [fails_already.keep(None, "edit_part").unwrap_err(), fails_already.pass(None, "export_part").unwrap_err()] {
+            assert!(refused.contains("1 of the part's own check fails — turns dial clearOf post measured 1.413 mm (found with 36 of 112 motion pairs measured). Fix"), "{refused}");
+        }
+        // The user's reason keeps the text, and no file until the rest is measured: it may be worse.
+        let kept = fails_already.keep(Some("it is a mock-up"), "edit_part").unwrap();
+        assert!(kept.allow_failing.is_some() && kept.waiting.len() == 1, "{kept:?}");
+        assert!(fails_already.pass(Some("it is a mock-up"), "export_part").unwrap_err().contains("not judged yet: 36 of the 112"));
 
         let pieces = parcad_evaluation::PrintFinding {
             kind: "pieces",

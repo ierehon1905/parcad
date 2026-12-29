@@ -75,7 +75,7 @@ use opencascade::primitives::{Compound, Edge, Face, Shape, Wire};
 use parcad_core::mechanism::{JointKind, Linkage, Pose};
 use std::cell::OnceCell;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::collections::{BinaryHeap, HashMap};
 
@@ -292,6 +292,29 @@ struct Stop {
     within: Option<Within>,
     /// The request's first pair not yet in, which goes on to the hard deadline.
     first: bool,
+    failing: Arc<Failing>,
+}
+
+/// How long a request with a deadline sweeps on, at the least, once a pair
+/// has failed its check: a check of a few seconds is still read whole.
+const ON_AFTER_FAILING: Duration = Duration::from_secs(2);
+
+/// When the first pair to fail its check in this request did: the part fails
+/// whatever the others find, so the caller waits for them only as long again.
+struct Failing {
+    started: Instant,
+    stops: OnceLock<Instant>,
+}
+
+impl Failing {
+    fn found(&self) {
+        let found = Instant::now();
+        let _ = self.stops.set(found + (found - self.started).max(ON_AFTER_FAILING));
+    }
+
+    fn reached(&self) -> bool {
+        self.stops.get().is_some_and(|stops| Instant::now() >= *stops)
+    }
 }
 
 impl Stop {
@@ -304,7 +327,7 @@ impl Stop {
             if within.stop_after.is_some_and(|limit| slice_measurements >= limit) {
                 return Err(OutOfTime.into());
             }
-            if Instant::now() >= if self.first { within.hard } else { within.soft } {
+            if self.failing.reached() || Instant::now() >= if self.first { within.hard } else { within.soft } {
                 return Err(OutOfTime.into());
             }
         }
@@ -521,6 +544,9 @@ pub fn sweep(
             if decides {
                 stop.decide();
             }
+            if swept.as_ref().is_ok_and(Swept::failed) {
+                stop.failing.found();
+            }
             swept
         }
     }
@@ -530,6 +556,7 @@ pub fn sweep(
         .iter()
         .find(|(_, pair)| decided[pair.check].load(std::sync::atomic::Ordering::Relaxed) >= pair.index)
         .map(|(unit, _)| *unit);
+    let failing = Arc::new(Failing { started: Instant::now(), stops: OnceLock::new() });
     let work: Vec<(usize, &Pair, Mutex<Option<Frontier>>)> =
         todo.into_iter().map(|(unit, pair)| (unit, pair, Mutex::new(frontiers[unit].take()))).collect();
     let swept = parcad_core::par::map_with(&work, || (), |_, (unit, pair, slot)| {
@@ -538,10 +565,11 @@ pub fn sweep(
         // Past the soft deadline already, non-first units return without copying
         // shapes and keep any prior frontier untouched. Before it, every unit
         // runs and saves its frontier on `OutOfTime` so parallel progress is kept.
-        if !first && within.is_some_and(|within| Instant::now() >= within.soft) {
+        if within.is_some_and(|within| failing.reached() || (!first && Instant::now() >= within.soft)) {
             return (Err(OutOfTime.into()), frontier);
         }
-        let result = part.sweep(pair, Stop { decided: decided.clone(), check: pair.check, index: pair.index, within, first }, &mut frontier);
+        let stop = Stop { decided: decided.clone(), check: pair.check, index: pair.index, within, first, failing: failing.clone() };
+        let result = part.sweep(pair, stop, &mut frontier);
         (result, frontier)
     });
     let mut fresh: Vec<Option<Result<Swept>>> = (0..pairs.len()).map(|_| None).collect();
@@ -676,8 +704,10 @@ pub enum Folded {
     /// Every check's measure, motion checks first, in the order asked.
     Measured(Vec<MotionMeasure>, Vec<MechanismMeasure>),
     /// A pair some check reads was not in: of the pairs the checks read, as
-    /// far as the fold could tell, `swept` were.
-    Waiting { swept: usize, of: usize },
+    /// far as the fold could tell, `swept` were. A slot per check holds the
+    /// measure of one whose pairs were all in, or in which a pair that was in
+    /// fails the check; that one is read off the pairs that were in alone.
+    Waiting { swept: usize, of: usize, motions: Vec<Option<MotionMeasure>>, mechanism: Vec<Option<MechanismMeasure>> },
 }
 
 /// How far a fold got through the pairs the checks read.
@@ -717,11 +747,23 @@ impl Tally {
     }
 }
 
+/// The pairs of one check that were in, where the check waits for others and
+/// one of these fails it already: each as a whole range of its own, so one
+/// read after a gap keeps nothing of the span before it.
+fn failing_so_far(units: &[(Span, Result<Swept>)]) -> Option<Vec<(Span, Result<Swept>)>> {
+    let swept = || units.iter().filter_map(|(_, found)| found.as_ref().ok());
+    let waits = units.iter().find_map(|(_, found)| match found {
+        Ok(swept) => swept.decides().then_some(false),
+        Err(e) => is_out_of_time(e).then_some(true),
+    });
+    (waits == Some(true) && swept().any(Swept::failed)).then(|| swept().map(|swept| (Span { at: 0, of: 1 }, Ok(swept.clone()))).collect())
+}
+
 /// Each motion check's and mechanism check's measure, from its pairs' sweeps
 /// in the order [`pairs`] gave them: a check's pairs are read in the order it
 /// names its bodies, and the first that hits or cannot be held decides it —
 /// the pairs after it are not read, nor anything they failed with. A check
-/// whose pairs are not all in has no measure yet, and then neither has any.
+/// whose pairs are not all in has no measure yet, unless one that is in fails it.
 pub fn fold(specs: &[MotionSpec], mechanisms: &[MechanismSpec], pairs: &[Pair], swept: Vec<Result<Swept>>) -> Result<Folded> {
     let mechanism_checks: Vec<&MechanismCheck> = mechanisms.iter().flat_map(|spec| &spec.checks).collect();
     let mut units = vec![0; specs.len() + mechanism_checks.len()];
@@ -733,118 +775,147 @@ pub fn fold(specs: &[MotionSpec], mechanisms: &[MechanismSpec], pairs: &[Pair], 
     let mut tally = Tally::default();
     let mut motions = Vec::new();
     for (check, spec) in specs.iter().enumerate() {
-        let mut out = MotionMeasure {
-            body: spec.body.clone(),
-            motion: spec.motion.clone(),
-            least: None,
-            certified_above_mm: None,
-            deepest: None,
-            certified_below_mm: None,
-            uncertified: None,
-            measurements: 0,
-        };
         if matches!(spec.reading, MotionReading::Catches { .. }) && spec.against.len() != 1 {
             bail!("a catches reading names one body to catch, not {}", spec.against.len());
         }
-        let mut certified: Option<f64> = None;
-        // The least clearance of the pair whose spans are being read, put
-        // with the check's at its last span: a pair that hits reports no
-        // clearance of its own, as one sweep of its whole range does not.
-        let mut pair_least: Option<MotionClearance> = None;
-        let nearer = |least: &mut Option<MotionClearance>, found: Option<MotionClearance>| {
-            if let Some(found) = found {
-                if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
-                    *least = Some(found);
-                }
-            }
-        };
-        let complete = tally.read(take(check), |found, span| match found {
-            Found::Clear(clear, measurements) => {
-                out.measurements += measurements;
-                if span.at == 0 {
-                    pair_least = None;
-                }
-                nearer(&mut pair_least, clear.least);
-                if clear.deepest.is_some() || clear.uncertified.is_some() {
-                    if clear.deepest.is_some() {
-                        pair_least = None;
-                    }
-                    nearer(&mut out.least, pair_least.take());
-                    out.deepest = clear.deepest;
-                    out.uncertified = clear.uncertified;
-                    certified = None;
-                    return true;
-                }
-                if span.at + 1 == span.of {
-                    nearer(&mut out.least, pair_least.take());
-                }
-                certified = Some(certified.map_or(clear.certified_above_mm, |c: f64| c.min(clear.certified_above_mm)));
-                false
-            }
-            Found::Caught(caught, measurements) => {
-                out.measurements += measurements;
-                out.deepest = caught.deepest;
-                out.certified_below_mm = caught.certified_below_mm;
-                out.uncertified = caught.uncertified;
-                false
-            }
-            Found::Moves { .. } | Found::Pushes(_) => unreachable!("a motion check's pairs are motion sweeps"),
-        })?;
-        out.certified_above_mm = certified;
-        if complete {
-            motions.push(out);
-        }
+        let found = take(check);
+        let so_far = failing_so_far(&found);
+        motions.push(match motion_measure(spec, &mut tally, found)? {
+            None => so_far
+                .map(|found| motion_measure(spec, &mut Tally::default(), found))
+                .transpose()?
+                .flatten()
+                // Nothing holds over a range some of whose pairs are not in.
+                .map(|measure| MotionMeasure { certified_above_mm: None, ..measure }),
+            whole => whole,
+        });
     }
-    let mut measured = Vec::new();
+    let mut mechanism = Vec::new();
     for (offset, check) in mechanism_checks.iter().enumerate() {
-        let mut out = MechanismMeasure::default();
-        let mut certified: Option<f64> = None;
-        // As for a turns check: a pair that hits reports no clearance of its own.
-        let mut pair_least: Option<PairClearance> = None;
-        let nearer = |least: &mut Option<PairClearance>, found: Option<PairClearance>| {
-            if let Some(found) = found {
-                if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
-                    *least = Some(found);
-                }
+        let found = take(specs.len() + offset);
+        let so_far = failing_so_far(&found);
+        mechanism.push(match mechanism_measure(check, &mut tally, found)? {
+            None => so_far
+                .map(|found| mechanism_measure(check, &mut Tally::default(), found))
+                .transpose()?
+                .flatten()
+                .map(|measure| MechanismMeasure { certified_above_mm: None, ..measure }),
+            whole => whole,
+        });
+    }
+    Ok(if tally.waiting {
+        Folded::Waiting { swept: tally.swept, of: tally.of, motions, mechanism }
+    } else {
+        Folded::Measured(motions.into_iter().flatten().collect(), mechanism.into_iter().flatten().collect())
+    })
+}
+
+/// One motion check's measure from what its pairs found, `None` while one it reads was not in.
+fn motion_measure(spec: &MotionSpec, tally: &mut Tally, found: Vec<(Span, Result<Swept>)>) -> Result<Option<MotionMeasure>> {
+    let mut out = MotionMeasure {
+        body: spec.body.clone(),
+        motion: spec.motion.clone(),
+        least: None,
+        certified_above_mm: None,
+        deepest: None,
+        certified_below_mm: None,
+        uncertified: None,
+        measurements: 0,
+    };
+    let mut certified: Option<f64> = None;
+    // The least clearance of the pair whose spans are being read, put
+    // with the check's at its last span: a pair that hits reports no
+    // clearance of its own, as one sweep of its whole range does not.
+    let mut pair_least: Option<MotionClearance> = None;
+    let nearer = |least: &mut Option<MotionClearance>, found: Option<MotionClearance>| {
+        if let Some(found) = found {
+            if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
+                *least = Some(found);
             }
-        };
-        let complete = tally.read(take(specs.len() + offset), |found, span| match found {
-            Found::Moves { least, certified_above_mm, deepest, uncertified, measurements } => {
-                out.measurements += measurements;
-                if span.at == 0 {
+        }
+    };
+    let complete = tally.read(found, |found, span| match found {
+        Found::Clear(clear, measurements) => {
+            out.measurements += measurements;
+            if span.at == 0 {
+                pair_least = None;
+            }
+            nearer(&mut pair_least, clear.least);
+            if clear.deepest.is_some() || clear.uncertified.is_some() {
+                if clear.deepest.is_some() {
                     pair_least = None;
                 }
-                nearer(&mut pair_least, least);
-                if deepest.is_some() || uncertified.is_some() {
-                    if deepest.is_some() {
-                        pair_least = None;
-                    }
-                    nearer(&mut out.least, pair_least.take());
-                    out.deepest = deepest;
-                    out.uncertified = uncertified;
-                    certified = None;
-                    return true;
-                }
-                if span.at + 1 == span.of {
-                    nearer(&mut out.least, pair_least.take());
-                }
-                certified = Some(certified.map_or(certified_above_mm, |c: f64| c.min(certified_above_mm)));
-                false
+                nearer(&mut out.least, pair_least.take());
+                out.deepest = clear.deepest;
+                out.uncertified = clear.uncertified;
+                certified = None;
+                return true;
             }
-            Found::Pushes(pushed) => {
-                out = pushed;
-                false
+            if span.at + 1 == span.of {
+                nearer(&mut out.least, pair_least.take());
             }
-            Found::Clear(..) | Found::Caught(..) => unreachable!("a mechanism check's pairs are mechanism sweeps"),
-        })?;
-        if let MechanismCheck::Moves { .. } = check {
-            out.certified_above_mm = certified;
+            certified = Some(certified.map_or(clear.certified_above_mm, |c: f64| c.min(clear.certified_above_mm)));
+            false
         }
-        if complete {
-            measured.push(out);
+        Found::Caught(caught, measurements) => {
+            out.measurements += measurements;
+            out.deepest = caught.deepest;
+            out.certified_below_mm = caught.certified_below_mm;
+            out.uncertified = caught.uncertified;
+            false
         }
+        Found::Moves { .. } | Found::Pushes(_) => unreachable!("a motion check's pairs are motion sweeps"),
+    })?;
+    out.certified_above_mm = certified;
+    Ok(complete.then_some(out))
+}
+
+/// [`motion_measure`] for one check of a mechanism.
+fn mechanism_measure(check: &MechanismCheck, tally: &mut Tally, found: Vec<(Span, Result<Swept>)>) -> Result<Option<MechanismMeasure>> {
+    let mut out = MechanismMeasure::default();
+    let mut certified: Option<f64> = None;
+    // As for a turns check: a pair that hits reports no clearance of its own.
+    let mut pair_least: Option<PairClearance> = None;
+    let nearer = |least: &mut Option<PairClearance>, found: Option<PairClearance>| {
+        if let Some(found) = found {
+            if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
+                *least = Some(found);
+            }
+        }
+    };
+    let complete = tally.read(found, |found, span| match found {
+        Found::Moves { least, certified_above_mm, deepest, uncertified, measurements } => {
+            out.measurements += measurements;
+            if span.at == 0 {
+                pair_least = None;
+            }
+            nearer(&mut pair_least, least);
+            if deepest.is_some() || uncertified.is_some() {
+                if deepest.is_some() {
+                    pair_least = None;
+                }
+                nearer(&mut out.least, pair_least.take());
+                out.deepest = deepest;
+                out.uncertified = uncertified;
+                certified = None;
+                return true;
+            }
+            if span.at + 1 == span.of {
+                nearer(&mut out.least, pair_least.take());
+            }
+            certified = Some(certified.map_or(certified_above_mm, |c: f64| c.min(certified_above_mm)));
+            false
+        }
+        Found::Pushes(pushed) => {
+            out = pushed;
+            false
+        }
+        Found::Clear(..) | Found::Caught(..) => unreachable!("a mechanism check's pairs are mechanism sweeps"),
+    })?;
+    if let MechanismCheck::Moves { .. } = check {
+        out.certified_above_mm = certified;
     }
-    Ok(if tally.waiting { Folded::Waiting { swept: tally.swept, of: tally.of } } else { Folded::Measured(motions, measured) })
+    Ok(complete.then_some(out))
 }
 
 /// Measure every motion in `specs` on the part's finished bodies, keeping

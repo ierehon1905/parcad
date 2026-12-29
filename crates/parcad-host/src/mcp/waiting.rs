@@ -9,10 +9,11 @@ pub(super) fn not_judged_yet(passed: &service::Passed, project: &str, in_variant
         return None;
     }
     let every = if in_variants { ", variant: \"all\"" } else { "" };
+    let until_then = if passed.allow_failing.is_some() { "" } else { "it has neither passed nor failed, and " };
     Some(format!(
         "Saved, but {}. Call evaluate_part with {{ project: {project:?}{every} }} until the reply has the \
-         verdict: each call keeps what it measured and measures more, a larger timeout_s more at a time. Until then it \
-         has neither passed nor failed, and export_part refuses.",
+         verdict: each call keeps what it measured and measures more, a larger timeout_s more at a time. Until then \
+         {until_then}export_part refuses.",
         passed.waiting.join("; ")
     ))
 }
@@ -47,6 +48,9 @@ pub(super) fn still_to_measure(measured: &mut serde_json::Value, measuring: &[pa
     } else if let Some(motions) = measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some()) {
         let (done, of) = (motions.done.unwrap_or(0), motions.of.unwrap_or(0));
         let next = match motions.needs_more_than_s {
+            _ if measured["checks"]["verdict"] == "failed" => format!(
+                "a check fails whatever these measure: change the part. To know how near the others come first, {again}: it keeps these"
+            ),
             Some(seconds) if service::all_a_call_has(Duration::from_secs(seconds)) => format!(
                 "the checks are not judged, and another call gets no further: the next motion pair takes longer than \
                  {seconds} s, all this host gives a call. Narrow that motion's range, or turn or slide a simpler body for the check"

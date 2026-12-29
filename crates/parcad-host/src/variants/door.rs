@@ -8,12 +8,13 @@ const NAMED_AT_THE_DOOR: usize = 8;
 const WAITING_CHARS: usize = 100;
 
 impl Sweep {
-    /// The variants another call would judge, each with how far it is.
+    /// The variants another call would judge, or judge the rest of, each with how far it is.
     pub(super) fn waiting(&self) -> Vec<String> {
         self.rows
             .iter()
             .filter_map(|row| match &row.standing {
                 Standing::Pending(how_far) => Some(format!("{:?} ({how_far})", row.name)),
+                Standing::Judged(judged) => judged.door.waiting().map(|_| format!("{:?} (fails, with {})", row.name, how_far(&judged.door.measuring, false))),
                 _ => None,
             })
             .collect()
@@ -45,6 +46,7 @@ impl Sweep {
             .iter()
             .filter_map(|row| match &row.standing {
                 Standing::Stuck(how_far) => Some(format!("variant {:?}: {how_far}", row.name)),
+                Standing::Judged(judged) => judged.door.not_measured().map(|what| format!("variant {:?}: {what}", row.name)),
                 _ => None,
             })
             .collect();
@@ -90,6 +92,8 @@ impl Sweep {
     /// host's can judge is the user's to accept, and is returned as not measured.
     pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
         let waiting = self.waiting();
+        let not_measured = if waiting.is_empty() { self.not_measured() } else { Vec::new() };
+        let passed = service::pass_or_refuse(self.named_failures(), not_measured, allow_failing, action)?;
         if !waiting.is_empty() {
             return Err(format!(
                 "{action} refused: {} of the part's {} variants {} not judged yet: {}. Call {action} again with the same \
@@ -100,7 +104,7 @@ impl Sweep {
                 waiting.join(", ")
             ));
         }
-        service::pass_or_refuse(self.named_failures(), self.not_measured(), allow_failing, action)
+        Ok(passed)
     }
 
     /// Whether `action` may keep the part's text, as [`service::Door::keep`] says:

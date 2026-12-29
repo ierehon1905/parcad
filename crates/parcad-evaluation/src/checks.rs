@@ -13,13 +13,16 @@ use parcad_core::graph::Doc;
 use parcad_core::view::Axis;
 use parcad_occt::protocol::{
     HoleMeasure, MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionMeasure, MotionReading, MotionSpec,
-    MotionsLeft, ThicknessResult, ThicknessSample, ThinKind,
+    ThicknessResult, ThicknessSample, ThinKind,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
+mod asked;
 mod mechanism;
 mod wall;
+use asked::so_far;
+pub use asked::{Judged, Measures, Moved};
 use mechanism::{judge_movements, mechanism_check};
 pub use mechanism::{JointPath, MechanismPath, MechanismReport};
 use wall::judge_wall;
@@ -56,6 +59,11 @@ pub struct ChecksReport {
     /// The ones that do not, worst first in the script's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<FailedCheck>,
+    /// On a report that fails before everything is measured: how much was, and what has no verdict.
+    /// Out of the schema, which is held to a budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub so_far: Option<String>,
     /// Every `turns` and `slides` check, measured, whether it held or not:
     /// the motion and the pose it came nearest at, which is what a viewer
     /// needs to show it moving.
@@ -251,41 +259,6 @@ impl FailedCheck {
     }
 }
 
-/// What a check asks the worker that made the build, and only when one asks.
-pub struct Measures<'a> {
-    /// The thickness sweep at a threshold: once per `wall` check.
-    pub wall: &'a mut dyn FnMut(f64) -> Result<ThicknessResult, String>,
-    /// Every round hole: once, for any number of `holes` checks.
-    pub holes: &'a mut dyn FnMut() -> Result<Vec<HoleMeasure>, String>,
-    /// Every motion swept and each mechanism driven through its range, in one
-    /// request: once, for any number of `turns`, `slides`, `moves` and
-    /// `pushes` checks, one answer per spec and per mechanism check in order.
-    pub moving: &'a mut dyn FnMut(&[MotionSpec], &[MechanismSpec]) -> Result<Moved, String>,
-}
-
-/// What the worker answers for the checks that move a body.
-pub enum Moved {
-    Measured { motions: Vec<MotionMeasure>, mechanism: Vec<MechanismMeasure> },
-    /// Its time ran out first: no check that moves a body is judged yet.
-    Waiting(MotionsLeft),
-}
-
-/// Every check judged, or what the checks that move a body are still waiting on.
-pub enum Judged {
-    Done(ChecksReport),
-    Waiting(MotionsLeft),
-}
-
-impl Judged {
-    /// The report, for a caller that gave the worker all the time it needed.
-    pub fn done(self) -> Result<ChecksReport, String> {
-        match self {
-            Judged::Done(report) => Ok(report),
-            Judged::Waiting(left) => Err(format!("{} of {} motion pairs are still to sweep, with no time limit given", left.of - left.swept, left.of)),
-        }
-    }
-}
-
 /// Judge every check in `doc` against `snapshot`, asking `measure` for what
 /// the snapshot does not carry.
 pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Result<Judged, String> {
@@ -301,12 +274,12 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
             MechanismSpec { linkage: linkage.clone(), checks }
         })
         .collect();
-    let (motions, mechanism) = if specs.is_empty() && mechanism_specs.is_empty() {
-        (Vec::new(), Vec::new())
+    let (motions, mechanism, left) = if specs.is_empty() && mechanism_specs.is_empty() {
+        (Vec::new(), Vec::new(), None)
     } else {
         match moving(&specs, &mechanism_specs)? {
-            Moved::Measured { motions, mechanism } => (motions, mechanism),
-            Moved::Waiting(left) => return Ok(Judged::Waiting(left)),
+            Moved::Measured { motions, mechanism } => (motions.into_iter().map(Some).collect(), mechanism.into_iter().map(Some).collect(), None),
+            Moved::Waiting { left, motions, mechanism } => (motions, mechanism, Some(left)),
         }
     };
     let mut measured_motions = motions.into_iter();
@@ -314,25 +287,35 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
     // The worker answers movement by movement; the checks below are read the other way round.
     let mut measured_movements: Vec<_> =
         mechanism_specs.iter().map(|spec| answers.by_ref().take(spec.checks.len()).collect::<Vec<_>>().into_iter()).collect();
-    let found_holes = if doc.checks.iter().any(|check| check.holes.is_some()) { holes()? } else { Vec::new() };
+    // What asks the kernel for more waits until the motions are in, so an unfinished answer costs no more than they did.
+    let found_holes = if left.is_none() && doc.checks.iter().any(|check| check.holes.is_some()) { holes()? } else { Vec::new() };
     let mut reports = Vec::new();
     let mut mechanism_reports = Vec::new();
     let mut failed = Vec::new();
+    let mut not_judged = 0;
     for check in &doc.checks {
         let kind = check.kind().map_err(|why| format!("check {}: {why}", check.sentence()))?;
         let failure = match kind {
+            CheckKind::Wall | CheckKind::Holes if left.is_some() => {
+                not_judged += 1;
+                None
+            }
             CheckKind::Clear | CheckKind::Interferes | CheckKind::Touching => judge_pairs(check, kind, &names, snapshot),
             CheckKind::Turns | CheckKind::Slides => {
                 let measured = measured_motions
                     .next()
                     .ok_or_else(|| format!("the kernel answered fewer motions than were asked; none for {}", check.sentence()))?;
-                let (report, failure) = judge_motion(check, &measured);
-                reports.push(report);
-                failure
+                let judged = measured.map(|measured| judge_motion(check, &measured));
+                not_judged += usize::from(judged.is_none());
+                judged.and_then(|(report, failure)| {
+                    reports.push(report);
+                    failure
+                })
             }
             CheckKind::Moves | CheckKind::Pushes => {
-                let (reports, failure) = judge_movements(check, &linkages, &mut measured_movements, &names, &doc.checks)?;
+                let (reports, failure, whole) = judge_movements(check, &linkages, &mut measured_movements, &names, &doc.checks)?;
                 mechanism_reports.extend(reports);
+                not_judged += usize::from(!whole && failure.is_none());
                 failure
             }
             CheckKind::Wall => judge_wall(check, wall)?,
@@ -370,13 +353,18 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
         };
         failed.extend(failure);
     }
-    Ok(Judged::Done(ChecksReport {
+    let report = ChecksReport {
         verdict: if failed.is_empty() { "passed" } else { "failed" },
-        passed: doc.checks.len() - failed.len(),
+        passed: doc.checks.len() - failed.len() - not_judged,
         failed,
+        so_far: left.map(|left| so_far(left, not_judged)),
         motions: reports,
         mechanism: mechanism_reports,
-    }))
+    };
+    Ok(match left {
+        None => Judged::Done(report),
+        Some(left) => Judged::Waiting { left, failing: report.failing().then_some(report) },
+    })
 }
 
 /// What the kernel is asked to sweep for a motion check: the motion with

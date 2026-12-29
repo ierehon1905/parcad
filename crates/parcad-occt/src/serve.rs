@@ -277,8 +277,9 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
                 let within = spec.motions_within.map(|within| motion::Within::of(arrived, within));
                 match cache.measures.motions(&part, &backend::resolve_motion_specs(&doc, &spec.motions)?, &spec.mechanism, within)? {
                     (motion::Folded::Measured(motions, mechanism), _) => (answer.motions, answer.mechanism) = (motions, mechanism),
-                    (motion::Folded::Waiting { swept, of }, finished) => {
+                    (motion::Folded::Waiting { swept, of, motions, mechanism }, finished) => {
                         answer.motions_left = Some(MotionsLeft { swept, of, stalled: !finished });
+                        (answer.motions_so_far, answer.mechanism_so_far) = (motions, mechanism);
                     }
                 }
             }
