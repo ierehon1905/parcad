@@ -3,7 +3,7 @@
 use super::{Fitted, MeasureCache};
 use crate::backend;
 use crate::protocol::{about, breadcrumb, BodyFit, Exactly, Response};
-use crate::threads::{at_once, side_by_side};
+use crate::threads::{alone_and_beside, side_by_side};
 use anyhow::{anyhow, Result};
 use opencascade::primitives::Shape;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -186,13 +186,11 @@ fn fit_each(pairs: &[Pair], starts: impl Fn(usize) -> bool, starts_beside: impl 
         }
     }
     let read = Read(pairs);
-    let cores = at_once();
-    let whole: usize = pairs.iter().map(|pair| pair.weight).sum();
-    let heavy = |at: &usize| pairs[*at].weight * cores > whole;
-    let (mut first, mut rest): (Vec<_>, Vec<_>) = (0..pairs.len()).partition(heavy);
-    if one_at_a_time || rest.len() < cores.max(2) {
-        (first, rest) = ((0..pairs.len()).collect(), Vec::new());
-    }
+    let (first, rest) = if one_at_a_time {
+        ((0..pairs.len()).collect(), Vec::new())
+    } else {
+        alone_and_beside(&pairs.iter().map(|pair| pair.weight).collect::<Vec<_>>())
+    };
     in_order(first, rest, starts, starts_beside, |at| read.fit(at))
 }
 

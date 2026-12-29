@@ -70,6 +70,20 @@ pub(crate) fn side_by_side<T: Send, R: Send>(jobs: Vec<T>, work: impl Fn(T) -> R
     })
 }
 
+/// Which jobs to do one at a time, each split over every core, and which side
+/// by side after them, by their places among `weights`. A job heavier than a
+/// core's share of them all would end long after the rest, and fewer jobs than
+/// cores would leave some idle: those are done alone.
+pub(crate) fn alone_and_beside(weights: &[usize]) -> (Vec<usize>, Vec<usize>) {
+    let cores = at_once();
+    let whole: usize = weights.iter().sum();
+    let (alone, beside): (Vec<_>, Vec<_>) = (0..weights.len()).partition(|&at| weights[at] * cores > whole);
+    if beside.len() < cores.max(2) {
+        return ((0..weights.len()).collect(), Vec::new());
+    }
+    (alone, beside)
+}
+
 /// Which of some things belong together, each set named by its first.
 pub(crate) struct Sets(Vec<usize>);
 

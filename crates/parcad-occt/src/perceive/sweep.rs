@@ -4,7 +4,7 @@ use super::beside::mark_beside;
 use super::cache::{BaseKey, DownhillKey, KeptBase, KeptPairs, PerceiveCache};
 use super::corners::drawn_tips;
 use super::{
-    distinct, downhill, feathers, places, plan_spacing, surface_samples, swept_copy,
+    distinct, downhill, feathers, places, surface_samples, swept_copy,
     thread_reading, wall_between, Body, FacesOf, Finished, Start, DEFLECTION_MM,
     EDGE_SAMPLES_PER_DIAGONAL, MAX_EDGE_SPOTS, MAX_THIN_SPOTS, POLISHED_WALLS, SIDE_BY_SIDE,
 };
@@ -34,6 +34,7 @@ pub(super) fn sweep_body_base(
     mesh: &Mesh,
     sag: f64,
     body_diagonal: f64,
+    spacing: f64,
     key: &BaseKey,
     threshold_mm: Option<f64>,
     parallel_faces: bool,
@@ -42,7 +43,6 @@ pub(super) fn sweep_body_base(
     let finest = (body_diagonal / 96.0).max(1e-3);
     let meshes = std::slice::from_ref(mesh);
     let sags = [sag];
-    let spacing = plan_spacing(meshes, key.body_max, finest, body_diagonal);
     let starts = surface_samples(meshes, &sags, spacing);
     let step = threshold_mm.map_or(0.5 * spacing, |t| 0.55 * t);
 

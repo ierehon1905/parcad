@@ -1,14 +1,17 @@
 //! Per-body caching for `perceive::thickness` and `perceive::holes`.
 //!
-//! Each solid body is swept against its own extent, sample share and edge
-//! spacing so an edit to one body of an assembly re-sweeps only that body.
-//! Tags are applied on read from the current `Body`, so tag renames hit cache
-//! and always report the new names.
+//! Each solid body is swept against its own extent and edge spacing, at the one
+//! sample spacing the whole part has (`spacing.rs`), so an edit to one body of
+//! an assembly re-sweeps only that body unless it moves the part to another
+//! step of the ladder. Tags are applied on read from the current `Body`, so tag
+//! renames hit cache and always report the new names.
 
 use super::holes::find_holes_of_body;
+use super::spacing::{count_at, finest_step, spacing_at, Share};
 use super::sweep::{assemble, sweep_body_base, sweep_body_pairs};
 use super::{describe_faces, swept_copy, Body, FacesOf, DEFLECTION_MM};
 use crate::protocol::{FaceSummary, HoleMeasure, ThicknessResult, ThicknessSample, ThicknessSpec};
+use crate::threads::{alone_and_beside, side_by_side};
 use anyhow::Result;
 use glam::DVec3;
 use opencascade::mesh::Mesh;
@@ -36,7 +39,8 @@ pub struct PerceiveCache {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct BaseKey {
-    pub(super) body_max: usize,
+    /// The step of the spacing ladder it was swept at.
+    pub(super) step: i32,
     pub(super) threshold_bits: Option<u64>,
 }
 
@@ -90,6 +94,7 @@ struct KeptMeta {
     shape: Shape,
     extent: Option<Option<(DVec3, DVec3)>>,
     described: Option<Vec<FaceSummary>>,
+    share: Option<Share>,
     checked_ok: bool,
     used: u64,
 }
@@ -110,6 +115,51 @@ impl<T> SyncRef<'_, T> {
     }
 }
 
+/// What each body is swept on, made when first asked for: a copy where its own
+/// mesh is finer than a sweep needs, and the mesh of whichever it is.
+struct SweptOn {
+    copies: Vec<Option<(Shape, f64)>>,
+    meshes: Vec<Option<(Mesh, f64)>>,
+}
+
+impl SweptOn {
+    fn of(count: usize) -> Self {
+        Self { copies: (0..count).map(|_| None).collect(), meshes: (0..count).map(|_| None).collect() }
+    }
+
+    /// The mesh body `b` is sampled on, and how far its face may lie from it.
+    fn mesh(&mut self, bodies: &[Body], b: usize) -> &(Mesh, f64) {
+        let copies = &mut self.copies;
+        self.meshes[b].get_or_insert_with(|| {
+            copies[b] = swept_copy(&bodies[b]);
+            match &copies[b] {
+                Some((copy, deflection)) => (Mesh::read(copy), *deflection),
+                None => (bodies[b].shape.mesh(), DEFLECTION_MM),
+            }
+        })
+    }
+
+    /// The bodies as they are swept: on their copies, where they have one.
+    fn bodies<'a>(&'a self, bodies: &'a [Body<'a>]) -> Vec<Body<'a>> {
+        bodies
+            .iter()
+            .zip(&self.copies)
+            .map(|(body, copy)| copy.as_ref().map_or_else(|| body.on(body.shape), |(shape, _)| body.on(shape)))
+            .collect()
+    }
+}
+
+/// `work` on each of `of`, told whether it has every core to itself: the
+/// heaviest first and alone, the light ones side by side after them.
+fn each_body<R: Send>(of: &[usize], weights: &[usize], work: impl Fn(usize, bool) -> R + Sync) -> Vec<(usize, R)> {
+    let (alone, mut beside) = alone_and_beside(&of.iter().map(|&b| weights[b]).collect::<Vec<_>>());
+    let mut done: Vec<(usize, R)> = alone.iter().map(|&at| (of[at], work(of[at], true))).collect();
+    // `side_by_side` takes the last job first.
+    beside.sort_by_key(|&at| weights[of[at]]);
+    done.extend(side_by_side(beside, |at| (of[at], work(of[at], false))));
+    done
+}
+
 impl PerceiveCache {
     /// One document older: drop entries not asked for in the last `keep` documents.
     pub(crate) fn turn(&mut self, keep: u64) {
@@ -120,6 +170,19 @@ impl PerceiveCache {
         self.meta.retain(|_, kept| generation - kept.used <= keep);
     }
 
+    /// What is kept of the body `name` built as `key`, started afresh where it
+    /// is another shape than the one kept. Nothing for a body without a key.
+    fn meta_of(&mut self, name: Option<&str>, shape: &Shape, key: Option<&String>) -> Option<&mut KeptMeta> {
+        let used = self.generation;
+        let fresh = || KeptMeta { shape: shape.clone(), extent: None, described: None, share: None, checked_ok: false, used };
+        let kept = self.meta.entry((name.map(str::to_owned), key?.clone())).or_insert_with(fresh);
+        if !kept.shape.is_same(shape) {
+            *kept = fresh();
+        }
+        kept.used = used;
+        Some(kept)
+    }
+
     /// Run `backend::check_finished` once per unique `(name, key, shape)`.
     pub(crate) fn check_finished(
         &mut self,
@@ -128,31 +191,15 @@ impl PerceiveCache {
         key: Option<&String>,
         who: &str,
     ) -> Result<()> {
-        if let Some(key) = key {
-            let map_key = (name.map(str::to_owned), key.clone());
-            if let Some(kept) = self.meta.get_mut(&map_key).filter(|k| k.shape.is_same(shape)) {
-                kept.used = self.generation;
-                if kept.checked_ok {
-                    return Ok(());
-                }
-                crate::backend::check_finished(shape, who)?;
-                kept.checked_ok = true;
-                return Ok(());
-            }
-            crate::backend::check_finished(shape, who)?;
-            self.meta.insert(
-                map_key,
-                KeptMeta {
-                    shape: shape.clone(),
-                    extent: None,
-                    described: None,
-                    checked_ok: true,
-                    used: self.generation,
-                },
-            );
+        let mut kept = self.meta_of(name, shape, key);
+        if kept.as_ref().is_some_and(|kept| kept.checked_ok) {
             return Ok(());
         }
-        crate::backend::check_finished(shape, who)
+        crate::backend::check_finished(shape, who)?;
+        if let Some(kept) = &mut kept {
+            kept.checked_ok = true;
+        }
+        Ok(())
     }
 
     pub(super) fn get_downhill(
@@ -187,62 +234,69 @@ impl PerceiveCache {
         if let Some(extent) = body.extent {
             return extent;
         }
-        if let Some(key) = key {
-            let map_key = (body.name.map(str::to_owned), key.clone());
-            if let Some(kept) = self.meta.get_mut(&map_key).filter(|k| k.shape.is_same(body.shape)) {
-                kept.used = self.generation;
-                if let Some(extent) = kept.extent {
-                    return extent;
-                }
-                let extent = body.shape.bounds_optimal();
-                kept.extent = Some(extent);
-                return extent;
-            }
-            let extent = body.shape.bounds_optimal();
-            self.meta.insert(
-                map_key,
-                KeptMeta {
-                    shape: body.shape.clone(),
-                    extent: Some(extent),
-                    described: None,
-                    checked_ok: false,
-                    used: self.generation,
-                },
-            );
-            return extent;
+        match self.meta_of(body.name, body.shape, key) {
+            Some(kept) => *kept.extent.get_or_insert_with(|| body.shape.bounds_optimal()),
+            None => body.shape.bounds_optimal(),
         }
-        body.shape.bounds_optimal()
     }
 
     fn described_of(&mut self, body: &Body, key: Option<&String>) -> Vec<FaceSummary> {
         if let Some(described) = &body.described {
             return described.clone();
         }
-        if let Some(key) = key {
-            let map_key = (body.name.map(str::to_owned), key.clone());
-            if let Some(kept) = self.meta.get_mut(&map_key).filter(|k| k.shape.is_same(body.shape)) {
-                kept.used = self.generation;
-                if let Some(described) = &kept.described {
-                    return described.clone();
-                }
-                let described = describe_faces(body.shape);
-                kept.described = Some(described.clone());
-                return described;
-            }
-            let described = describe_faces(body.shape);
-            self.meta.insert(
-                map_key,
-                KeptMeta {
-                    shape: body.shape.clone(),
-                    extent: None,
-                    described: Some(described.clone()),
-                    checked_ok: false,
-                    used: self.generation,
-                },
-            );
-            return described;
+        match self.meta_of(body.name, body.shape, key) {
+            Some(kept) => kept.described.get_or_insert_with(|| describe_faces(body.shape)).clone(),
+            None => describe_faces(body.shape),
         }
-        describe_faces(body.shape)
+    }
+
+    /// The step of the spacing ladder the whole part is swept at, and what each
+    /// of its solid bodies takes there. A body kept from an earlier request is
+    /// meshed again only for a step it was never counted at.
+    fn plan(
+        &mut self,
+        bodies: &[Body],
+        keys: &[Option<String>],
+        max: usize,
+        diagonal: f64,
+        swept_on: &mut SweptOn,
+    ) -> (i32, Vec<usize>) {
+        let solids: Vec<usize> = (0..bodies.len()).filter(|&b| !bodies[b].surface).collect();
+        let mut shares: Vec<Share> = Vec::with_capacity(solids.len());
+        for &b in &solids {
+            let held = self.meta_of(bodies[b].name, bodies[b].shape, keys[b].as_ref()).and_then(|kept| kept.share.take());
+            shares.push(held.unwrap_or_else(|| Share::of(&swept_on.mesh(bodies, b).0)));
+        }
+        // About a hundred samples across the part's diagonal at the finest.
+        let finest = (diagonal / 96.0).max(1e-3);
+        let mut counts: Vec<(usize, i32, usize)> = Vec::new();
+        let step = finest_step(&shares.iter().collect::<Vec<_>>(), max, finest, diagonal, |step| {
+            let uncounted: Vec<usize> = (0..solids.len()).filter(|&at| shares[at].count(step).is_none()).collect();
+            for &at in &uncounted {
+                swept_on.mesh(bodies, solids[at]);
+            }
+            let meshes = &swept_on.meshes;
+            let counted = parcad_core::par::map_with(
+                &uncounted,
+                || (),
+                |(), &at| meshes[solids[at]].as_ref().map_or(0, |(mesh, _)| count_at(mesh, step)),
+            );
+            let known: usize = shares.iter().filter_map(|share| share.count(step)).sum();
+            let total = known + counted.iter().sum::<usize>();
+            counts.extend(uncounted.into_iter().zip(counted).map(|(at, samples)| (at, step, samples)));
+            total
+        });
+        for (at, step, samples) in counts {
+            shares[at].set_count(step, samples);
+        }
+        let mut weights = vec![0; bodies.len()];
+        for (&b, share) in solids.iter().zip(shares) {
+            weights[b] = share.weight(step);
+            if let Some(kept) = self.meta_of(bodies[b].name, bodies[b].shape, keys[b].as_ref()) {
+                kept.share = Some(share);
+            }
+        }
+        (step, weights)
     }
 
     /// Round holes across all solid bodies, reading unchanged bodies from cache.
@@ -292,10 +346,10 @@ impl PerceiveCache {
         diagonal: f64,
     ) -> ThicknessResult {
         let n = bodies.len();
-        let solid_count = bodies.iter().filter(|b| !b.surface).count().max(1);
-        let body_max = (spec.max_samples.max(1) / solid_count).max(1);
+        let mut swept_on = SweptOn::of(n);
+        let (step, weights) = self.plan(bodies, keys, spec.max_samples.max(1), diagonal, &mut swept_on);
         let base_key = BaseKey {
-            body_max,
+            step,
             threshold_bits: spec.threshold_mm.map(f64::to_bits),
         };
         let generation = self.generation;
@@ -337,71 +391,36 @@ impl PerceiveCache {
             uncached_base.push(b);
         }
 
-        let mut copies: Vec<Option<(Shape, f64)>> = (0..n).map(|_| None).collect();
-        let mut meshes_for: Vec<Option<(Mesh, f64)>> = (0..n).map(|_| None).collect();
-        let mut body_diags: Vec<f64> = vec![diagonal; n];
         for &b in &uncached_base {
-            let d = body_extents[b].map_or(diagonal, |(lo, hi)| (hi - lo).length());
-            body_diags[b] = if d.is_finite() && d > 0.0 { d } else { diagonal };
-            copies[b] = swept_copy(&bodies[b]);
-            meshes_for[b] = Some(match &copies[b] {
-                Some((copy, deflection)) => (Mesh::read(copy), *deflection),
-                None => (bodies[b].shape.mesh(), DEFLECTION_MM),
-            });
+            swept_on.mesh(bodies, b);
         }
-
         let mut live_nearest: Vec<Option<NearestBoundary>> = (0..n).map(|_| None).collect();
-        if uncached_base.len() > 1 {
-            let mut order = uncached_base.clone();
-            order.sort_by_key(|&b| std::cmp::Reverse(faces[b].summaries.len()));
-            let swept_bodies: Vec<Body> = bodies
-                .iter()
-                .zip(&copies)
-                .map(|(body, copy)| copy.as_ref().map_or_else(|| body.on(body.shape), |(shape, _)| body.on(shape)))
-                .collect();
+        {
+            let swept_bodies = swept_on.bodies(bodies);
             let bodies_ref = &SyncRef(&swept_bodies);
             let faces_ref = &SyncRef(&faces);
-            let meshes_ref = &SyncRef(&meshes_for);
-            let diags_ref = &body_diags;
-            let results: Vec<(usize, KeptBase, SendNearest)> = parcad_core::par::map_with(
-                &order,
-                || (),
-                |(), &b| {
-                    let (mesh, sag) = meshes_ref.get(b).as_ref().expect("mesh prepared for uncached body");
-                    let (base, nearest) = sweep_body_base(
-                        bodies_ref.get(b),
-                        faces_ref.get(b),
-                        mesh,
-                        *sag,
-                        diags_ref[b],
-                        &base_key,
-                        spec.threshold_mm,
-                        false,
-                    );
-                    (b, base, SendNearest(nearest))
-                },
-            );
-            for (b, base, SendNearest(nearest)) in results {
+            let meshes_ref = &SyncRef(&swept_on.meshes);
+            let swept = each_body(&uncached_base, &weights, |b, alone| {
+                let (mesh, sag) = meshes_ref.get(b).as_ref().expect("mesh prepared for uncached body");
+                let own = body_extents[b].map_or(diagonal, |(lo, hi)| (hi - lo).length());
+                let body_diagonal = if own.is_finite() && own > 0.0 { own } else { diagonal };
+                let (base, nearest) = sweep_body_base(
+                    bodies_ref.get(b),
+                    faces_ref.get(b),
+                    mesh,
+                    *sag,
+                    body_diagonal,
+                    spacing_at(step),
+                    &base_key,
+                    spec.threshold_mm,
+                    alone,
+                );
+                (base, SendNearest(nearest))
+            });
+            for (b, (base, SendNearest(nearest))) in swept {
                 bases[b] = Some(base);
                 live_nearest[b] = Some(nearest);
             }
-        } else if let Some(&b) = uncached_base.first() {
-            let swept_body = copies[b]
-                .as_ref()
-                .map_or_else(|| bodies[b].on(bodies[b].shape), |(shape, _)| bodies[b].on(shape));
-            let (mesh, sag) = meshes_for[b].as_ref().expect("mesh prepared for uncached body");
-            let (base, nearest) = sweep_body_base(
-                &swept_body,
-                &faces[b],
-                mesh,
-                *sag,
-                body_diags[b],
-                &base_key,
-                spec.threshold_mm,
-                true,
-            );
-            bases[b] = Some(base);
-            live_nearest[b] = Some(nearest);
         }
 
         for &b in &uncached_base {
@@ -455,65 +474,38 @@ impl PerceiveCache {
         }
 
         for &b in &uncached_pairs {
-            if copies[b].is_none() && live_nearest[b].is_none() {
-                copies[b] = swept_copy(&bodies[b]);
+            if swept_on.copies[b].is_none() && live_nearest[b].is_none() {
+                swept_on.copies[b] = swept_copy(&bodies[b]);
             }
         }
-
-        if uncached_pairs.len() > 1 {
-            let mut order = uncached_pairs.clone();
-            order.sort_by_key(|&b| std::cmp::Reverse(faces[b].summaries.len()));
-            let swept_bodies: Vec<Body> = bodies
-                .iter()
-                .zip(&copies)
-                .map(|(body, copy)| copy.as_ref().map_or_else(|| body.on(body.shape), |(shape, _)| body.on(shape)))
-                .collect();
-            let taken: Vec<std::sync::Mutex<Option<SendNearest>>> = order
-                .iter()
-                .map(|&b| std::sync::Mutex::new(live_nearest[b].take().map(SendNearest)))
+        {
+            let swept_bodies = swept_on.bodies(bodies);
+            let taken: Vec<std::sync::Mutex<Option<SendNearest>>> = live_nearest
+                .iter_mut()
+                .map(|nearest| std::sync::Mutex::new(nearest.take().map(SendNearest)))
                 .collect();
             let bodies_ref = &SyncRef(&swept_bodies);
             let faces_ref = &SyncRef(&faces);
             let bases_ref = &bases;
-            let indices: Vec<usize> = (0..order.len()).collect();
-            let results: Vec<(usize, KeptPairs, Option<SendNearest>)> = parcad_core::par::map_with(
-                &indices,
-                || (),
-                |(), &idx| {
-                    let b = order[idx];
-                    let mut nearest = taken[idx].lock().unwrap().take().map(|s| s.0);
-                    let base = bases_ref[b].as_ref().expect("solid body has base");
-                    let kept_pairs = sweep_body_pairs(
-                        bodies_ref.get(b),
-                        faces_ref.get(b),
-                        base,
-                        &mut nearest,
-                        reach,
-                        spec.threshold_mm,
-                        false,
-                    );
-                    (b, kept_pairs, nearest.map(SendNearest))
-                },
-            );
-            for (b, kept_pairs, nearest) in results {
+            let by_faces: Vec<usize> = faces.iter().map(|faces| faces.summaries.len()).collect();
+            let paired = each_body(&uncached_pairs, &by_faces, |b, alone| {
+                let mut nearest = taken[b].lock().unwrap().take().map(|s| s.0);
+                let base = bases_ref[b].as_ref().expect("solid body has base");
+                let kept_pairs = sweep_body_pairs(
+                    bodies_ref.get(b),
+                    faces_ref.get(b),
+                    base,
+                    &mut nearest,
+                    reach,
+                    spec.threshold_mm,
+                    alone,
+                );
+                (kept_pairs, nearest.map(SendNearest))
+            });
+            for (b, (kept_pairs, nearest)) in paired {
                 pairs_out[b] = Some(kept_pairs);
                 live_nearest[b] = nearest.map(|s| s.0);
             }
-        } else if let Some(&b) = uncached_pairs.first() {
-            let swept_body = copies[b]
-                .as_ref()
-                .map_or_else(|| bodies[b].on(bodies[b].shape), |(shape, _)| bodies[b].on(shape));
-            let base = bases[b].as_ref().expect("solid body has base");
-            let kept_pairs = sweep_body_pairs(
-                &swept_body,
-                &faces[b],
-                base,
-                &mut live_nearest[b],
-                reach,
-                spec.threshold_mm,
-                true,
-            );
-            pairs_out[b] = Some(kept_pairs);
         }
 
         for &b in &uncached_pairs {
@@ -537,7 +529,7 @@ impl PerceiveCache {
             &faces,
             &bases,
             &pairs_out,
-            &mut copies,
+            &mut swept_on.copies,
             &mut live_nearest,
             spec,
             diagonal,

@@ -468,8 +468,14 @@ along a ray fired inward from the point.
   gets one row), then the tessellation's nodes — the first of those in each
   cell `spacing / √3` across, per face, so every point of every face is within
   the spacing of a sample on it (`sample_spacing_mm` in the reply). The
-  spacing is the finest, down to a hundredth of the diagonal, whose samples
-  fit `max_samples`. Each is evaluated on its face at the triangle's own
+  spacing is one for the whole part: the finest step of a ladder, each step 5 %
+  above the last, down to a hundredth of the diagonal, whose samples fit
+  `max_samples`. The ladder is for the worker's cache: a body's sweep is kept
+  across edits and can be read again only at its own spacing, and an edit to
+  one body rarely moves the part to another step. Sharing the samples out by
+  the body instead, so many each, kept every sweep but left a handle beside 12
+  washers so few that a smooth 3.2 mm waist in it was missed 12 times of 12.
+  Each is evaluated on its face at the triangle's own
   interpolated parameters, for the exact point and normal — the ball must be
   tangent to the surface, not to a chord. Until the thin-detect work the
   candidates were decimated with a stride, which left a screw thread's faces 8

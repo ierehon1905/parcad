@@ -4,8 +4,8 @@ use super::*;
 use crate::protocol::{Perceive, ThicknessSpec};
 use serde_json::{json, Value};
 
-/// Three bodies with bores and tags: a drilled block, a peg, and a drilled
-/// plate. `peg_r` edits only the peg; `block_tag` renames the block's tag;
+/// Three bodies with bores and tags: a drilled block, a peg in its bore, and a
+/// drilled plate. `peg_r` edits only the peg, and leaves the part its size; `block_tag` renames the block's tag;
 /// `padding` inserts unused nodes ahead of everything to renumber nodes.
 fn three_bodies_with_holes(peg_r: f64, block_tag: &str, padding: usize) -> Value {
     let mut nodes: Vec<Value> = (0..padding).map(|_| json!({"op": "sphere", "r": 1})).collect();
@@ -15,7 +15,7 @@ fn three_bodies_with_holes(peg_r: f64, block_tag: &str, padding: usize) -> Value
         json!({"op": "cylinder", "r": 3, "h": 16, "tag": "bore"}),
         json!({"op": "difference", "base": at(0), "tools": [at(1)], "blend": 0}),
         json!({"op": "cylinder", "r": peg_r, "h": 12, "tag": "peg"}),
-        json!({"op": "translate", "child": at(3), "by": {"x": 25, "y": 0, "z": 0}}),
+        json!({"op": "translate", "child": at(3), "by": {"x": 0, "y": 0, "z": 0}}),
         json!({"op": "cuboid", "size": {"x": 16, "y": 16, "z": 2}, "tag": "plate"}),
         json!({"op": "cylinder", "r": 2, "h": 10, "tag": "slot_bore"}),
         json!({"op": "difference", "base": at(5), "tools": [at(6)], "blend": 0}),
@@ -71,8 +71,8 @@ fn per_body_thickness_and_holes_cache_re_sweeps_only_the_edited_body() {
     assert_eq!(cache.measures.perceive.hole_hits, 3);
     assert_eq!(repeat, cold);
 
-    // 1-body geometry edit (peg radius 2.0 -> 2.5): only `peg` re-sweeps thickness & holes!
-    let edited = three_bodies_with_holes(2.5, "block", 0);
+    // 1-body geometry edit (peg radius 2.0 -> 2.4): only `peg` re-sweeps thickness & holes!
+    let edited = three_bodies_with_holes(2.4, "block", 0);
     let warm_edit = perceive_reply(&edited, &mut cache, Some(1.2));
     assert_eq!(
         cache.measures.perceive.thickness_sweeps[3..],
@@ -90,7 +90,7 @@ fn per_body_thickness_and_holes_cache_re_sweeps_only_the_edited_body() {
     assert_eq!(warm_edit, fresh_edit, "warm 1-body edit must match fresh worker identically");
 
     // Node renumbering (padding = 3): 0 new sweeps, all 3 bodies hit cache, byte-for-byte identical.
-    let renumbered = three_bodies_with_holes(2.5, "block", 3);
+    let renumbered = three_bodies_with_holes(2.4, "block", 3);
     let warm_renumbered = perceive_reply(&renumbered, &mut cache, Some(1.2));
     assert_eq!(cache.measures.perceive.thickness_sweeps.len(), 4, "renumbering must not re-sweep");
     assert_eq!(cache.measures.perceive.thickness_hits, 8);
@@ -101,7 +101,7 @@ fn per_body_thickness_and_holes_cache_re_sweeps_only_the_edited_body() {
     // Tag-rename edit (`block` -> `housing`): `BuildCache` rebuilds `block` because
     // the node tag is part of `build_key`, while `peg` and `plate` hit cache, and
     // the warm reply is byte-for-byte identical to a fresh worker.
-    let renamed = three_bodies_with_holes(2.5, "housing", 3);
+    let renamed = three_bodies_with_holes(2.4, "housing", 3);
     let warm_renamed = perceive_reply(&renamed, &mut cache, Some(1.2));
     assert_eq!(cache.measures.perceive.thickness_sweeps[4..], [Some("block".to_owned())]);
     assert_eq!(cache.measures.perceive.thickness_hits, 10, "peg and plate hit cache");
@@ -214,4 +214,61 @@ fn perceive_cache_entries_evict_with_measure_cache_turns() {
     perceive_reply(&three_bodies_with_holes(2.0, "block", 0), &mut cache, Some(1.2));
     assert_eq!(cache.measures.perceive.thickness_hits, hits_before, "evicted entries must not hit");
     assert_eq!(cache.measures.perceive.hole_hits, hole_hits_before, "evicted hole entries must not hit");
+}
+
+/// A 120 mm turned handle whose smooth waist, `at` mm up, is 3.2 mm thick, and
+/// `washers` beside it. One curved face faces itself across the waist, so only
+/// samples find it: no search between two faces does.
+fn waisted_handle(at: f64, washers: usize) -> Value {
+    let mut nodes = vec![json!({"op": "revolve", "tag": "handle", "profile": [
+        [0, 0], [12, 0],
+        {"spline": [[9, at - 15.0], [4, at - 6.0], [1.6, at], [4, at + 6.0], [9, at + 15.0], [12, 120]]},
+        [0, 120],
+    ]})];
+    let mut bodies = vec![json!({"name": "handle", "child": 0})];
+    for i in 0..washers {
+        let first = nodes.len();
+        nodes.extend([
+            json!({"op": "cylinder", "r": 4, "h": 2}),
+            json!({"op": "cylinder", "r": 2, "h": 6}),
+            json!({"op": "difference", "base": first, "tools": [first + 1], "blend": 0}),
+            json!({"op": "translate", "child": first + 2, "by": {"x": 40 + 12 * (i % 10), "y": 12 * (i / 10), "z": 1}}),
+        ]);
+        bodies.push(json!({"name": format!("washer{i}"), "child": first + 3}));
+    }
+    nodes.push(json!({"op": "bodies", "bodies": bodies}));
+    json!({"units": "mm", "root": nodes.len() - 1, "nodes": nodes})
+}
+
+/// A body is sampled as finely as the part it belongs to allows, whatever
+/// number of small bodies stand beside it: shared out by the body, the samples
+/// left the handle so few that its waist was missed among 13 bodies.
+#[test]
+fn a_thin_waist_is_found_among_a_dozen_small_bodies() {
+    let reply = perceive_reply(&waisted_handle(60.0, 12), &mut BuildCache::default(), Some(3.5));
+    let spots = reply["thickness"]["thin_spots"].as_array().unwrap();
+    let waist = spots.iter().find(|spot| spot["body"] == "handle" && spot["kind"] != "edge");
+    let measured = waist.unwrap_or_else(|| panic!("{spots:?}"))["thickness_mm"].as_f64().unwrap();
+    assert!((3.0..3.5).contains(&measured), "{measured}");
+}
+
+/// An edit that moves the part to another step of the spacing ladder sweeps
+/// every body again, and one that does not sweeps only its own: either way the
+/// reply is a fresh worker's.
+#[test]
+fn a_kept_sweep_is_read_only_at_the_spacing_the_part_has_now() {
+    let mut cache = BuildCache::default();
+    let mut reply = |peg_r: f64| {
+        let part = three_bodies_with_holes(peg_r, "block", 0);
+        let swept_before = cache.measures.perceive.thickness_sweeps.len();
+        let warm = perceive_reply(&part, &mut cache, Some(1.2));
+        assert_eq!(warm, perceive_reply(&part, &mut BuildCache::default(), Some(1.2)), "peg {peg_r}");
+        let swept = cache.measures.perceive.thickness_sweeps.len() - swept_before;
+        (warm["thickness"]["spacing_mm"].as_f64().unwrap(), swept)
+    };
+    let (first, _) = reply(2.0);
+    assert_eq!(reply(2.4), (first, 1), "the peg alone");
+    let (coarser, swept) = reply(2.5);
+    assert!(coarser > first, "a thicker peg takes samples from the rest");
+    assert_eq!(swept, 3, "nothing kept is at {coarser} mm");
 }

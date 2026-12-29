@@ -28,6 +28,7 @@ mod beside;
 mod cache;
 mod corners;
 mod holes;
+mod spacing;
 mod sweep;
 pub use cache::PerceiveCache;
 use corners::drawn_corner;
