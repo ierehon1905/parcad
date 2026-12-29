@@ -210,16 +210,17 @@ pub struct Perceive {
 /// worker: a pair not in by `soft_ms` is left for the next request, except
 /// the first one not yet in, which goes on to `hard_ms`, so every request
 /// that can finish a pair finishes one. Both stop the sweep at its next
-/// measurement, which is how a worker answers before its host stops it.
+/// measurement, which is how a worker answers before its host stops it. A pair
+/// that fails its check brings the end closer than either (`motion::Failing`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MotionsWithin {
     pub soft_ms: u64,
     pub hard_ms: u64,
 }
 
-/// The motion pairs a request's time left unswept: no motion or mechanism
-/// answer comes back until every pair they read is in, and the next request
-/// sweeps the rest, keeping what this one swept.
+/// The motion pairs a request left unswept, its time being out or a pair
+/// having failed its check: what is known by then is in `motions_so_far`, and
+/// the next request sweeps the rest, keeping what this one swept.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MotionsLeft {
     /// The pairs the checks read that are in, of `of`.
@@ -478,6 +479,13 @@ pub struct Perceived {
     /// `motions` and `mechanism` are empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motions_left: Option<MotionsLeft>,
+    /// Beside `motions_left`, a slot per motion asked: its measure where its
+    /// own pairs were all in, or where the pairs that were in fail it already.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motions_so_far: Vec<Option<MotionMeasure>>,
+    /// `motions_so_far` for the mechanism checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mechanism_so_far: Vec<Option<MechanismMeasure>>,
 }
 
 /// One round hole of the finished part, found by its circular rims: the

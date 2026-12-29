@@ -25,7 +25,7 @@ impl Door {
     /// Which verdict of the part is not judged yet and how far it is, waiting
     /// for pairs this build has not measured, then the kernel seconds its next
     /// one takes more than, where another call needs a larger timeout_s.
-    fn waiting(&self) -> Option<(String, Option<u64>)> {
+    pub(crate) fn waiting(&self) -> Option<(String, Option<u64>)> {
         let waits = |field: &str| self.measuring.iter().any(|pending| pending.field == field);
         if self.not_measured().is_some() || (!waits("checks") && !waits("print_check")) {
             return None;
@@ -87,13 +87,12 @@ impl Door {
     /// reason, which is returned to be echoed in the reply. A refusal names
     /// every failing verdict with its measurement and the one argument that
     /// opens the door for both. The same argument opens it over what this host
-    /// cannot measure, which would otherwise shut it for good.
+    /// cannot measure, which would otherwise shut it for good, and never over
+    /// what another call would measure: nobody has a reason for that yet.
     pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
-        if let Some(unjudged) = self.unjudged(action) {
-            return Err(unjudged);
-        }
         // The brief is a verdict but never a door: a part over its envelope still saves.
-        pass_or_refuse(self.named_failures(), self.not_measured().into_iter().collect(), allow_failing, action)
+        let passed = pass_or_refuse(self.named_failures(), self.not_measured().into_iter().collect(), allow_failing, action)?;
+        self.unjudged(action).map_or(Ok(passed), Err)
     }
 
     /// Whether `action` may keep the part's text, which prints nothing: only
@@ -111,7 +110,8 @@ impl Door {
             let count = checks.failed.len();
             let fail = if count == 1 { "check fails" } else { "checks fail" };
             let sentences: Vec<String> = checks.failed.iter().map(|f| f.sentence()).collect();
-            named.push(format!("{count} of the part's own {fail} — {}", sentences.join("; ")));
+            let so_far = checks.so_far.as_ref().map(|so_far| format!(" ({so_far})")).unwrap_or_default();
+            named.push(format!("{count} of the part's own {fail} — {}{so_far}", sentences.join("; ")));
         }
         if let Some(print) = self.verdicts.print_check.as_ref().filter(|p| !p.failed.is_empty()) {
             let sentences: Vec<String> = print.failed.iter().map(|f| f.what.clone()).collect();

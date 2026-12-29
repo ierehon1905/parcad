@@ -63,7 +63,7 @@ fn a_slow_unit_advances_its_frontier_without_stalling_and_matches_unpaused() {
             .motions(&part, std::slice::from_ref(&spec), &[], Some(motion::Within::after_measurements(2)))
             .unwrap();
         match folded {
-            motion::Folded::Waiting { swept, of } => {
+            motion::Folded::Waiting { swept, of, .. } => {
                 assert_eq!((swept, of), (0, 1));
                 assert!(progressed, "slice {slices} advanced the frontier, so stalled must be false");
                 assert_eq!(cache.measures.frontiers.len(), 1, "paused frontier persisted");
@@ -78,7 +78,7 @@ fn a_slow_unit_advances_its_frontier_without_stalling_and_matches_unpaused() {
                         .measures
                         .motions(&part, std::slice::from_ref(&spec), &[], Some(motion::Within::after_measurements(0)))
                         .unwrap();
-                    assert!(matches!(zero_folded, motion::Folded::Waiting { swept: 0, of: 1 }));
+                    assert!(matches!(zero_folded, motion::Folded::Waiting { swept: 0, of: 1, .. }));
                     assert!(!zero_progressed, "zero-measurement slice made no progress");
                     assert_eq!(cache.measures.frontiers.values().next().unwrap().frontier.measurements(), prev_measurements);
                 }
@@ -153,6 +153,10 @@ fn a_previously_failing_unit_is_swept_first_after_an_edit() {
     let before_keys: std::collections::HashSet<_> = cache.measures.sweeps.keys().cloned().collect();
     let step1 = run_perceive(&edited, &mut cache, one_each.clone());
     assert_eq!(step1["motions_left"], serde_json::json!({"swept": 1, "of": 3, "stalled": false}));
+    // It fails the check whatever `a` and `b` find, so the answer says so before they are in.
+    let so_far = &step1["motions_so_far"][0];
+    assert_eq!(so_far["deepest"]["against"], "c", "{step1}");
+    assert!(so_far["certified_above_mm"].is_null(), "nothing holds with two pairs out: {step1}");
     let added: Vec<String> = cache
         .measures
         .sweeps

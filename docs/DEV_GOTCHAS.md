@@ -2960,6 +2960,11 @@ them, without the edits, which would no longer be found in the text.
 unjudged. `parcad stats` counts the texts kept so (`waiting:`), since they are no
 longer among the failures. `eval/field/a-bigger-dial-in-the-ring.md` has the trials.
 
+A change that fails its check was still kept, and told only when every pair named
+before the failing one was in: the fold reads a check's pairs in order. Since
+2026-12-30 the first pair to fail is the answer (`motion::Failing` in
+docs/ARCHITECTURE.md).
+
 ### ChatGPT shows a model a refused tool call as an exception
 
 An `isError` result reaches a model in ChatGPT as `Script error:

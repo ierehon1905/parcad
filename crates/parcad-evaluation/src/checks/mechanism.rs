@@ -147,15 +147,17 @@ pub(super) fn mechanism_check(check: &Check, linkage: &Linkage, names: &Names, c
 }
 
 /// One check over every movement that moves a pair it reads: a report each,
-/// and the one failure they come to. `measured` is what the worker answered,
-/// movement by movement, each read in the script's order.
+/// the one failure they come to, and whether every movement was measured.
+/// `measured` is what the worker answered, movement by movement, each read in
+/// the script's order, with none for one still to sweep.
 pub(super) fn judge_movements(
     check: &Check,
     linkages: &[Linkage],
-    measured: &mut [std::vec::IntoIter<MechanismMeasure>],
+    measured: &mut [std::vec::IntoIter<Option<MechanismMeasure>>],
     names: &Names,
     checks: &[Check],
-) -> Result<(Vec<MechanismReport>, Option<FailedCheck>), String> {
+) -> Result<(Vec<MechanismReport>, Option<FailedCheck>, bool), String> {
+    let mut whole = true;
     let mut reports = Vec::new();
     let mut failures = Vec::new();
     for (linkage, measured) in linkages.iter().zip(measured) {
@@ -165,6 +167,10 @@ pub(super) fn judge_movements(
         let measured = measured
             .next()
             .ok_or_else(|| format!("the kernel answered fewer mechanism checks than were asked; none for {}", check.sentence()))?;
+        let Some(measured) = measured else {
+            whole = false;
+            continue;
+        };
         let (report, failure) = judge_mechanism(check, linkage, &measured);
         // A bite outranks any gap, and a deeper or narrower one a lesser.
         let badness = report.deepest_mm.unwrap_or_else(|| -report.least_clearance_mm.unwrap_or(f64::INFINITY));
@@ -172,7 +178,7 @@ pub(super) fn judge_movements(
         reports.push(report);
     }
     let failure = worst_movement(failures, reports.len());
-    Ok((reports, failure))
+    Ok((reports, failure, whole))
 }
 
 /// The one failure a check over several movements is: the worst, the first

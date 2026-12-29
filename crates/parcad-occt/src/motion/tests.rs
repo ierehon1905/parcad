@@ -733,3 +733,52 @@ fn mesh_read_guards_compute_normals_on_degenerate_poles() {
         }
     }
 }
+
+fn finished(clearance_mm: f64, failed: bool) -> Result<Swept> {
+    let least = MotionClearance { against: "post".into(), clearance_mm, at: 10.0, closest_mm: [[0.0; 3]; 2] };
+    let clear = Clear { least: Some(least), certified_above_mm: clearance_mm.min(0.3), deepest: None, uncertified: None };
+    Ok(Swept { found: Found::Clear(clear, 5), ms: 1, failed })
+}
+
+/// A check waiting for a pair has a measure only when one that is in fails
+/// it, and that measure is of the pairs that are in: a span read after a gap
+/// neither loses its clearance nor proves the range it is part of.
+#[test]
+fn a_check_still_waiting_reports_only_what_fails_it() {
+    let spec = lever_turn(&["base", "stop"]);
+    let specs = std::slice::from_ref(&spec);
+    let unit = |index: usize, against: usize, at: usize| Pair { check: 0, index, of: Of::Motion { spec: &spec, against: &spec.against[against] }, span: Span { at, of: 2 } };
+    let units = [unit(0, 0, 0), unit(1, 0, 1), unit(2, 1, 0), unit(3, 1, 1)];
+    let out = || Err(OutOfTime.into());
+    let so_far = |swept: Vec<Result<Swept>>| match fold(specs, &[], &units, swept).unwrap() {
+        Folded::Waiting { motions, .. } => motions.into_iter().next().unwrap(),
+        Folded::Measured(..) => panic!("a pair is out"),
+    };
+    assert!(so_far(vec![out(), finished(2.0, false), finished(1.0, false), out()]).is_none(), "nothing fails yet");
+    let failing = so_far(vec![out(), finished(0.1, true), out(), finished(1.0, false)]).expect("0.1 is under 0.3 already");
+    assert_eq!(failing.least.unwrap().clearance_mm, 0.1);
+    assert_eq!((failing.certified_above_mm, failing.measurements), (None, 10));
+}
+
+/// A pair that fails ends the request after as long again, and never in less
+/// than the grace a short check finishes in; the first to fail sets it.
+#[test]
+fn a_failing_pair_ends_the_request_soon_after() {
+    let took = |seconds: u64| {
+        let failing = Failing { started: Instant::now() - Duration::from_secs(seconds), stops: OnceLock::new() };
+        assert!(!failing.reached(), "nothing failed");
+        failing.found();
+        let first = *failing.stops.get().unwrap();
+        failing.found();
+        assert_eq!(*failing.stops.get().unwrap(), first);
+        (first - Instant::now()).as_secs_f64()
+    };
+    assert!((took(0) - ON_AFTER_FAILING.as_secs_f64()).abs() < 0.5);
+    assert!((took(9) - 9.0).abs() < 0.5);
+
+    let over = Arc::new(Failing { started: Instant::now(), stops: Instant::now().into() });
+    let far = Instant::now() + Duration::from_secs(600);
+    let stop = |within: Option<Within>| Stop { decided: vec![AtomicUsize::new(usize::MAX)].into(), check: 0, index: 0, within, first: true, failing: over.clone() };
+    assert!(is_out_of_time(&stop(Some(Within { soft: far, hard: far, stop_after: None })).reached(1).unwrap_err()), "even the pair that has until the hard deadline");
+    stop(None).reached(1).expect("a sweep nobody waits for is read whole");
+}

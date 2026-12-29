@@ -695,11 +695,24 @@ A request of motion units has a soft deadline and a hard one
 (`MotionsWithin`): units not in by the soft one are left for the next request,
 except the first one not yet in, which goes on to the hard one, nine tenths of
 the request's time, so the worker answers before its host stops it and keeps
-what it swept. Until every unit is in, no check that moves a body is judged:
+what it swept. Until every unit is in, no check that moves a body passes:
 the snapshot says so in `measuring`, the MCP reply opens with
 `still_to_measure` (`motion_pairs_left`, and to call again, or to raise
 `timeout_s` when a request finished no unit), and the door refuses an export as it
-does for body pairs. A tool call starts its units in three quarters of its kernel
+does for body pairs.
+
+A check fails as soon as one unit does, though, since nothing the others measure
+could save it. A unit that fails its check ends the request after as long again as it
+took to find, two seconds at the least (`motion::Failing`), so a check of a few
+seconds is still read whole and always names the same pair. What the units that were
+in say is folded into `motions_so_far`, and the judge makes a failing
+`ChecksReport` of it whose `so_far` says how many units it rests on and how many
+checks have no verdict: the door refuses with it, a variant counts as failing by it.
+It is never kept with the build, so the next request measures on and can only make
+it worse; a corpus run, which has no deadline, reads every unit. The window, which
+shows its last checks until the new ones are whole, does not show it yet.
+
+A tool call starts its units in three quarters of its kernel
 time; the window steps two seconds at a time, giving the one unit it always
 finishes the most this host allows. On a 56-body desk controller with 22
 motion checks (iterate worker under `taskpolicy -c utility`, load 13 to 19),
