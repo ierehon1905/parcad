@@ -123,7 +123,9 @@ fn without_property(schema: &rmcp::model::JsonObject, name: &str) -> rmcp::model
 mod handing;
 mod share;
 mod unseen;
+mod waiting;
 use unseen::chat_view;
+use waiting::{not_judged_yet, open_with_what_waits, still_to_measure};
 #[cfg(test)]
 pub(crate) use share::builds as sharing_builds;
 
@@ -916,8 +918,8 @@ pub struct EditRequest {
     /// The file `edits` change: `part.js` by default, or a module like `lib.js`.
     #[serde(default)]
     pub file: Option<String>,
-    /// The variant the reply measures whole; every one the part declares is
-    /// judged before the edit is saved.
+    /// The variant the reply measures whole; one that fails, of every one the
+    /// part declares, refuses the edit.
     #[serde(default)]
     pub variant: Option<String>,
     /// Refuse unless the part's text still hashes to this, the
@@ -1270,6 +1272,9 @@ pub struct Project {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct Saved {
+    /// Which verdict is still to come and the call that brings it; absent once every one is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_judged_yet: Option<String>,
     /// The verdicts the part was saved under, first: its own `checks` and
     /// the `print_check`. A failing one refuses the save unless
     /// `allow_failing` gave a reason; absent for a script that does not build.
@@ -1278,7 +1283,7 @@ pub struct Saved {
     /// The reason the part was saved over a failing verdict, as given.
     #[serde(skip_serializing_if = "Option::is_none")]
     allow_failing: Option<String>,
-    /// What that reason also accepts without a verdict, as export_part's says it.
+    /// What was saved without a verdict, since no call here can measure it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     not_measured: Vec<String>,
     /// Each variant the part declares and its verdict, `compact: passed`; the
@@ -1287,8 +1292,9 @@ pub struct Saved {
     variants: Vec<String>,
     name: String,
     path: String,
-    /// Whether the saved script builds in the exact kernel.
-    built: bool,
+    /// Whether the saved script builds in the exact kernel; absent where its time ran out first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    built: Option<bool>,
     /// Out of the schema, which is held to a budget; a model reads it in the reply, where it appears only when it applies.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
@@ -1381,7 +1387,7 @@ impl Parcad {
     #[tool(
         name = "edit_part",
         annotations(title = "Edit a part in place", read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false),
-        description = "Change part of a script without sending the whole thing: each edit replaces `old` with `new`, once, and the part is rebuilt and measured exactly as evaluate_part does — same reply, same views — then saved. `project` names the part to edit, or \"@session\" for the script on the user's screen. An `old` that appears twice, or not at all, is refused naming how many times it was found and where, or the nearest line, and nothing is written: give more surrounding lines. An `old` found nowhere exactly but once with its spacing and quotes read loosely is applied, and the reply's `matched_loosely` names it. The edited text is built before anything is written, in every variant the part declares, so a change that does not build is refused and the part is left as it was. The previous text is kept as a snapshot (list_snapshots, restore_snapshot), so an edit is undoable, and an edit to the open part lands in the window's own undo history: the reply then carries `on_screen` with the revision and `viewers`, as set_script's does. A saved part that is also open on screen is put on screen too. It changes a saved part after the first build — a fillet radius, a dimension, one function — without 10 KB of unchanged script being sent to change two lines, the most common way a session runs out of room. evaluate_part with the same `project` and `edits` tries a change without saving it. The reply adds `edits_applied`, the new `script_sha256`, and for a saved part the `path` written and the `snapshot` kept; a reply's `script_sha256` passed back as `expect_sha256` refuses the edit if the text has changed since. An edit that writes part.js is refused when the edited text fails its `print_check` (material under 0.3 mm) or one of the part's own `checks`, naming the finding or the check and its measurement, unless `allow_failing` carries the user's words accepting that it fails; an edit to \"@session\" changes only the screen and is never refused for a verdict — the window shows it red."
+        description = "Change part of a script without sending the whole thing: each edit replaces `old` with `new`, once, and the part is rebuilt and measured exactly as evaluate_part does — same reply, same views — then saved. `project` names the part to edit, or \"@session\" for the script on the user's screen. An `old` that appears twice, or not at all, is refused naming how many times it was found and where, or the nearest line, and nothing is written: give more surrounding lines. An `old` found nowhere exactly but once with its spacing and quotes read loosely is applied, and the reply's `matched_loosely` names it. The edited text is built before anything is written, so a change that does not build is refused and the part is left as it was. A change is saved while a check or a variant still needs more than this call's time: `not_judged_yet` then opens the reply and names the evaluate_part call that finishes it. The previous text is kept as a snapshot (list_snapshots, restore_snapshot), so an edit is undoable, and an edit to the open part lands in the window's own undo history: the reply then carries `on_screen` with the revision and `viewers`, as set_script's does. A saved part that is also open on screen is put on screen too. It changes a saved part after the first build — a fillet radius, a dimension, one function — without 10 KB of unchanged script being sent to change two lines, the most common way a session runs out of room. evaluate_part with the same `project` and `edits` tries a change without saving it. The reply adds `edits_applied`, the new `script_sha256`, and for a saved part the `path` written and the `snapshot` kept; a reply's `script_sha256` passed back as `expect_sha256` refuses the edit if the text has changed since. An edit that writes part.js is refused when the edited text fails its `print_check` (material under 0.3 mm) or one of the part's own `checks`, naming the finding or the check and its measurement, unless `allow_failing` carries the user's words accepting that it fails; an edit to \"@session\" changes only the screen and is never refused for a verdict — the window shows it red."
     )]
     async fn edit_part(
         &self,
@@ -1441,10 +1447,10 @@ impl Parcad {
             // Every variant the part declares stands at the door with the one measured.
             let passed = match declared {
                 _ if is_screen => service::Passed::default(),
-                None => door.pass(request.allow_failing.as_deref(), "edit_part")?,
+                None => door.keep(request.allow_failing.as_deref(), "edit_part")?,
                 Some(declared) => {
                     let swept = variants::sweep(&source, declared, &variants::Which::Every, within)?;
-                    let passed = swept.pass(request.allow_failing.as_deref(), "edit_part")?;
+                    let passed = swept.keep(request.allow_failing.as_deref(), "edit_part")?;
                     put_first(&mut measured, "variants", swept.report());
                     passed
                 }
@@ -1469,11 +1475,16 @@ impl Parcad {
         })
         .await?;
         measured["edits_applied"] = serde_json::json!(edits_applied);
+        let not_judged_yet = not_judged_yet(&passed, &edited_project, measured.get("variants").is_some());
         if let Some(reason) = passed.allow_failing {
             measured["allow_failing"] = serde_json::json!(reason);
         }
         if !passed.not_measured.is_empty() {
             measured["not_measured"] = serde_json::json!(passed.not_measured);
+        }
+        if let Some(not_judged_yet) = not_judged_yet {
+            stats::kept_unjudged(&tenant::current());
+            open_with_what_waits(&mut measured, not_judged_yet);
         }
         if let Some((path, snapshot)) = written {
             measured["path"] = serde_json::json!(path);
@@ -1997,7 +2008,7 @@ impl Parcad {
     #[tool(
         name = "save_project",
         annotations(title = "Save project", read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false),
-        description = "Writes a new part to parcad's project folder, where the user can open it; open_project then puts it on their screen. For a part already saved, edit_part changes the lines it names, rebuilds and saves in one call, without the whole script being sent again. A script that does not build is saved regardless, as a broken file; evaluate_part builds a script without saving it. Saving replaces an existing project at the same path; a new one is created as a '<name>.parcad' folder, and a path like 'Mounts/bracket' files it under a folder, creating the folder if needed. The reply says whether the script `built` (the `error` if not) and the `snapshot` of the version it replaced, which list_snapshots and restore_snapshot can bring back. A part that builds and fails its `print_check` (material under 0.3 mm, where nothing prints) or one of its own `checks`, in any variant it declares, is not saved: the refusal names the finding or the check and its measurement. `allow_failing` carries the user's words accepting that it fails, for keeping such a part, and the reply keeps it beside the verdicts it opens with."
+        description = "Writes a new part to parcad's project folder, where the user can open it; open_project then puts it on their screen. For a part already saved, edit_part changes the lines it names, rebuilds and saves in one call, without the whole script being sent again. A script that does not build is saved regardless, as a broken file; evaluate_part builds a script without saving it. Saving replaces an existing project at the same path; a new one is created as a '<name>.parcad' folder, and a path like 'Mounts/bracket' files it under a folder, creating the folder if needed. The reply says whether the script `built` (the `error` if not) and the `snapshot` of the version it replaced, which list_snapshots and restore_snapshot can bring back. A part that builds and fails its `print_check` (material under 0.3 mm, where nothing prints) or one of its own `checks`, in any variant it declares, is not saved: the refusal names the finding or the check and its measurement. `allow_failing` carries the user's words accepting that it fails, for keeping such a part, and the reply keeps it beside the verdicts it opens with. A check that needs more than this call's time does not hold the save: `not_judged_yet` names the evaluate_part call that finishes it."
     )]
     async fn save_project(
         &self,
@@ -2025,8 +2036,8 @@ impl Parcad {
             let saving::Judged { built, swept, opens } = saving::judged(&source, request.timeout_s)?;
             let door = built.as_ref().map(|door| door.clone()).unwrap_or_default();
             let passed = match &swept {
-                Some(swept) => swept.pass(request.allow_failing.as_deref(), "save_project")?,
-                None => door.pass(request.allow_failing.as_deref(), "save_project")?,
+                Some(swept) => swept.keep(request.allow_failing.as_deref(), "save_project")?,
+                None => door.keep(request.allow_failing.as_deref(), "save_project")?,
             };
             let snapshot = crate::versions::snapshot(&request.name, crate::versions::By::Model)?;
             let path = projects::write_file(&request.name, &file, &request.script)?;
@@ -2034,13 +2045,20 @@ impl Parcad {
                 crate::parts_page::picture_saved(&request.name, opens);
             }
             let (built, error) = match built {
-                Ok(_) => (true, None),
-                Err(e) => (false, Some(e)),
+                Ok(_) => (Some(true), None),
+                // Swept all the same: it ran out of time, and `not_judged_yet` or `not_measured` says so.
+                Err(_) if swept.is_some() => (swept.as_ref().filter(|swept| swept.pending().is_empty()).map(|_| true), None),
+                Err(e) => (Some(false), Some(e)),
             };
-            if let Some(person) = tenant::current().person.as_ref().filter(|_| built) {
+            if let Some(person) = tenant::current().person.as_ref().filter(|_| built == Some(true)) {
                 person.saved_a_built_part();
             }
+            let not_judged_yet = not_judged_yet(&passed, &request.name, swept.is_some());
+            if not_judged_yet.is_some() {
+                stats::kept_unjudged(&tenant::current());
+            }
             Ok(Saved {
+                not_judged_yet,
                 chat_view: chat_view(&request.name, &connection, draws),
                 name: request.name,
                 path,
@@ -3196,44 +3214,6 @@ fn put_first(reply: &mut serde_json::Value, key: &str, value: serde_json::Value)
     fields.extend(rest);
 }
 
-/// What a reply whose kernel time ran out before its body pairs or its
-/// motion pairs did leaves out, put first, so a model reads that the reply is
-/// unfinished before it reads a part with no `between_bodies` and no `checks`.
-fn still_to_measure(measured: &mut serde_json::Value, measuring: &[parcad_evaluation::Pending]) {
-    let left_out: Vec<&str> = measuring.iter().map(|pending| pending.field).collect();
-    let again = "call evaluate_part again on the same part (the same script, or project and edits)";
-    let record = if let Some(pairs) = measuring.iter().find(|pending| pending.field == "between_bodies") {
-        let (done, of) = (pairs.done.unwrap_or(0), pairs.of.unwrap_or(0));
-        let then = if left_out.contains(&"checks") { ", then judges the checks" } else { "" };
-        serde_json::json!({
-            "pairs_left": of - done,
-            "pairs_measured": done,
-            "left_out": left_out,
-            "next": format!("{again}: it measures the pairs left, keeping these{then}"),
-        })
-    } else if let Some(motions) = measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some()) {
-        let (done, of) = (motions.done.unwrap_or(0), motions.of.unwrap_or(0));
-        let next = match motions.needs_more_than_s {
-            Some(seconds) if service::all_a_call_has(Duration::from_secs(seconds)) => format!(
-                "the checks are not judged, and another call gets no further: the next motion pair takes longer than \
-                 {seconds} s, all this host gives a call. Narrow that motion's range, or turn or slide a simpler body for the check"
-            ),
-            Some(seconds) => format!(
-                "{again} with timeout_s above {seconds}: the next motion pair takes longer than that, and is swept \
-                 from its start each call"
-            ),
-            None => format!("{again}: it sweeps the motion pairs left, keeping these, then judges the checks"),
-        };
-        serde_json::json!({ "motion_pairs_left": of - done, "motion_pairs_swept": done, "left_out": left_out, "next": next })
-    } else {
-        return;
-    };
-    let Some(fields) = measured.as_object_mut() else { return };
-    let rest = std::mem::take(fields);
-    fields.insert("still_to_measure".into(), record);
-    fields.extend(rest);
-}
-
 /// The measurements as both text and structured content — a client that
 /// understands the schema gets the typed object, and one that does not still
 /// shows the caller its numbers rather than an empty reply — then the views.
@@ -3460,6 +3440,8 @@ where
         return crate::page::inline(work).map_err(invalid);
     }
     let handoff = tenant::handoff();
+    #[cfg(test)]
+    let work = service::tests::with_this_share(work);
     match tokio::task::spawn_blocking(move || handoff.run(work)).await {
         Ok(result) => result.map_err(invalid),
         Err(e) => Err(ErrorData::internal_error(
@@ -3714,6 +3696,7 @@ mod tests {
     use super::*;
 
     mod every_reply;
+    mod waiting;
 
     /// A failure's cause is read from this host's own wording, so each cause is
     /// held here to the function that writes it: a reworded refusal turns this
@@ -4872,7 +4855,7 @@ mod tests {
                     allow_failing: None,
                 }))))
                 .expect("saved");
-                assert!(saved.0.built);
+                assert_eq!(saved.0.built, Some(true));
                 let request: Args<EvaluateRequest> =
                     serde_json::from_value(serde_json::json!({ "project": "block" })).unwrap();
                 let reply = run(Parcad::new().evaluate_part(Parameters(request))).expect("built");
@@ -4912,7 +4895,7 @@ mod tests {
                 // Without the entries that say what it was drawn from, equal bytes are equal pixels.
                 let pixels = |name: &str| crate::png_text::with_text(&projects::preview(name).unwrap(), &[]).unwrap();
 
-                assert!(save("block", "return box(10, 20, 30);").built);
+                assert_eq!(save("block", "return box(10, 20, 30);").built, Some(true));
                 assert_eq!(drawn("block"), current("block"));
                 let first = pixels("block");
                 edit(serde_json::json!({ "project": "block", "edits": [{ "old": "30", "new": "4" }] }));
@@ -4927,10 +4910,10 @@ mod tests {
                 assert_eq!(drawn("sizes"), current("sizes"));
                 assert_eq!(pixels("sizes"), pixels("usual"));
 
-                assert!(!save("broken", "return box(").built);
+                assert_eq!(save("broken", "return box(").built, Some(false));
                 assert_eq!(drawn("broken"), None);
                 std::fs::write(root.join("loose.js"), "return box(1, 1, 1);").unwrap();
-                assert!(save("loose", "return box(2, 2, 2);").built);
+                assert_eq!(save("loose", "return box(2, 2, 2);").built, Some(true));
                 assert!(projects::preview("loose").is_err());
             })
         })

@@ -62,6 +62,9 @@ pub struct SharedPart {
     /// What the part's own checks and the print check find wrong with what was shared.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failing: Vec<String>,
+    /// Which of those have no verdict yet, so nothing is known of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    not_judged: Vec<String>,
 }
 
 const OPEN_TO_ANYONE: &str = "Anyone with the link can view this version, download it and copy it with its script. A later save is not on the page until the part is shared again.";
@@ -98,8 +101,8 @@ impl Parcad {
                 (true, Some(_)) => OPEN_WITHOUT_A_COPY,
             };
             // Shared either way: what it cannot measure in time is not a reason to call the link a failure.
-            let failing = if matches!(change, Change::Share(_)) { crate::shared::failing(project).unwrap_or_default() } else { Vec::new() };
-            Ok(SharedPart { url: link.url, open: link.open, in_search: link.in_search && link.open, says, no_copy: link.not_copied, variant: link.variant, failing })
+            let (failing, not_judged) = if matches!(change, Change::Share(_)) { crate::shared::failing(project).unwrap_or_default() } else { Default::default() };
+            Ok(SharedPart { url: link.url, open: link.open, in_search: link.in_search && link.open, says, no_copy: link.not_copied, variant: link.variant, failing, not_judged })
         })
         .await?;
         let reply = serde_json::to_value(reply).map_err(|e| ErrorData::internal_error(format!("serialising the link: {e}"), None))?;

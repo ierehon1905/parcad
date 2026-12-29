@@ -455,11 +455,11 @@ fn a_part_is_shared_as_the_kernel_measures_it() {
             let bytes = page.file(file).unwrap_or_else(|| panic!("{file} is missing")).bytes;
             assert!(!bytes.windows(4).any(|four| four == b"acme"), "{file} names the account");
         }
-        assert!(failing("clip").unwrap().is_empty());
+        assert!(failing("clip").unwrap().0.is_empty());
 
         projects::write("sheet", "return box(30, 30, 0.1);").unwrap();
         share("sheet", None).unwrap();
-        assert!(!failing("sheet").unwrap().is_empty(), "a wall no printer lays is named to the assistant");
+        assert!(!failing("sheet").unwrap().0.is_empty(), "a wall no printer lays is named to the assistant");
 
         projects::write("broken", "return box(1, 1);").unwrap();
         stop("sheet").unwrap();

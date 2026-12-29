@@ -10,6 +10,8 @@
 //!
 //! docs/ARCHITECTURE.md, "A part in several variants".
 
+mod door;
+
 use crate::script::Script;
 #[cfg(test)]
 use crate::script;
@@ -579,68 +581,6 @@ impl Sweep {
         })
     }
 
-    /// Whether `action` may write the part: every variant it declares judged
-    /// and none failing, or `allow_failing` the user's reason, returned to be
-    /// kept. A variant another call would judge refuses whatever the reason:
-    /// nobody knows yet what it would be a reason for. One that no call of this
-    /// host's can judge is the user's to accept, and is returned as not measured.
-    pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
-        let pending: Vec<String> = self
-            .rows
-            .iter()
-            .filter_map(|row| match &row.standing {
-                Standing::Pending(how_far) => Some(format!("{:?} ({how_far})", row.name)),
-                _ => None,
-            })
-            .collect();
-        if !pending.is_empty() {
-            return Err(format!(
-                "{action} refused: {} of the part's {} variants {} not judged yet: {}. Call {action} again with the same \
-                 arguments: each call judges more of them and keeps what it has; a larger timeout_s judges more at a time.",
-                pending.len(),
-                self.rows.len(),
-                if pending.len() == 1 { "is" } else { "are" },
-                pending.join(", ")
-            ));
-        }
-        let mut not_measured: Vec<String> = self
-            .rows
-            .iter()
-            .filter_map(|row| match &row.standing {
-                Standing::Stuck(how_far) => Some(format!("variant {:?}: {how_far}", row.name)),
-                _ => None,
-            })
-            .collect();
-        if self.same.waiting > 0 {
-            not_measured.push("what sameInEvery states of those".to_string());
-        }
-        // One failure in several variants is one thing to fix, said once.
-        let mut failures: Vec<(String, Vec<&str>)> = Vec::new();
-        for row in &self.rows {
-            let said = match &row.standing {
-                Standing::Judged(judged) => judged.door.named_failures().join("; and "),
-                Standing::Refused(why) => format!("the part does not build — {why}"),
-                Standing::Pending(_) | Standing::Stuck(_) => continue,
-            };
-            match failures.iter_mut().find(|(known, _)| *known == said) {
-                _ if said.is_empty() => {}
-                Some((_, variants)) => variants.push(&row.name),
-                None => failures.push((said, vec![&row.name])),
-            }
-        }
-        let mut named: Vec<String> = failures
-            .into_iter()
-            .map(|(said, variants)| format!("in variant{} {}, {said}", if variants.len() == 1 { "" } else { "s" }, quoted(&variants)))
-            .collect();
-        named.extend(self.same.unequal.iter().cloned());
-        if named.len() > NAMED_AT_THE_DOOR {
-            let left = named.len() - NAMED_AT_THE_DOOR;
-            named.truncate(NAMED_AT_THE_DOOR);
-            named.push(format!("{left} more, which evaluate_part with variant: \"all\" lists"));
-        }
-        service::pass_or_refuse(named, not_measured, allow_failing, action)
-    }
-
     /// Every verdict in a line each, for a reply whose schema has no room for the rows.
     pub fn lines(&self) -> Vec<String> {
         self.rows
@@ -777,9 +717,6 @@ impl Sweep {
         Value::Object(out)
     }
 }
-
-/// How many things a refusal over several variants says before it counts the rest.
-const NAMED_AT_THE_DOOR: usize = 8;
 
 /// A few names spelled out in a sentence; more than that, how many.
 fn named_or_counted(names: &[&str]) -> String {
@@ -1197,10 +1134,10 @@ mod tests {
         assert!(refused(sent("return box(1, 1, 1);"), "narrow").starts_with("variant \"narrow\" was asked for, and this part declares no variants"));
     }
 
-    /// Out of time is not judged, and what is not judged never passes a door,
-    /// whatever reason comes with it.
+    /// Out of time is not judged, and what is not judged never leaves as a
+    /// file, whatever reason comes with it. The text is kept, naming it.
     #[test]
-    fn a_variant_there_was_no_time_for_is_named_and_lets_nothing_be_written() {
+    fn a_variant_there_was_no_time_for_is_named_and_lets_no_file_be_written() {
         // A width of its own, so no other test has judged these graphs.
         let source = sent(&board_box().replace("width: 80", "width: 83.7").replace("width: 65", "width: 66.1"));
         let declared = declared(&source, script::BACKSTOP).unwrap().unwrap();
@@ -1210,8 +1147,19 @@ mod tests {
         assert_eq!((&report["verdict"], &report["judged"]), (&json!("unfinished"), &json!("0 of 3")));
         assert_eq!(report["rows"][1]["verdict"], "not judged");
         assert!(report["next"].as_str().unwrap().contains("call evaluate_part again with the same arguments"), "{report}");
-        let refused = swept.pass(Some("the user accepts it"), "save_project").unwrap_err();
-        assert!(refused.starts_with("save_project refused: 3 of the part's 3 variants are not judged yet: \"usual\" (not built), "), "{refused}");
+        let kept = swept.keep(None, "save_project").unwrap();
+        assert_eq!(kept.waiting, ["3 of the part's 3 variants are not judged yet: \"usual\" (not built), \"open\" (not built), \"narrow\" (not built)"]);
+        assert!(kept.not_measured.is_empty(), "another call measures all of it: {kept:?}");
+        let mut many = sweep(&source, declared.clone(), &Which::Every, no_builds()).unwrap();
+        while many.rows.len() < 32 {
+            many.rows.append(&mut sweep(&source, declared.clone(), &Which::Every, no_builds()).unwrap().rows);
+        }
+        many.rows.truncate(32);
+        many.rows.iter_mut().for_each(|row| row.standing = Standing::Pending("the geometry kernel was stopped ".repeat(20)));
+        let said = many.keep(None, "edit_part").unwrap().waiting.remove(0);
+        assert!(said.len() < 1200 && said.ends_with("and 24 more"), "{said}");
+        let refused = swept.pass(Some("the user accepts it"), "export_part").unwrap_err();
+        assert!(refused.starts_with("export_part refused: 3 of the part's 3 variants are not judged yet: \"usual\" (not built), "), "{refused}");
 
         // The scripts are on the same clock.
         let unrun = sweep(&source, declared, &Which::Every, Within { scripts: Duration::ZERO, ..no_builds() }).unwrap();

@@ -2938,6 +2938,28 @@ its text blocks, where it shows every block of an error. The offer to write to
 the developer (`stuck`) is a block of its own, so a reply that opens with one
 carries no `structuredContent`. docs/PERCEPTION.md §44 has the trials.
 
+### An edit refused until it was judged was an error on every call but the last *(fixed 2026-12-29)*
+
+OpenAI's dashboard put `edit_part` at 58 % errors: 68 of 117 calls it could
+grade from 1 to 28 December. 39 of the 68 came on the 26th, 95 % of that day's calls, with a median answer of 45.0 s: three quarters of the 60 s a
+hosted call has, which is where a call stops starting motion pairs. The totals of
+that day hold 21 `edit_part` refusals under `not_judged`.
+
+An edit to a part whose motion checks need several calls was refused by each of
+them with "call again with the same arguments", and saved by the last. On a local
+host with the cap scaled down, one edit of a dial turning past sixteen posts (112
+motion pairs) took 3 to 6 calls, all but one of them errors, alone or with
+neighbours building at the same time. What was swept is kept between calls, so it
+does end; a server restart begins it again.
+
+`edit_part` and `save_project` now refuse only a verdict that is in and fails
+(`Door::keep`). They keep the text otherwise, and the reply opens with
+`not_judged_yet`: how far the checks are and the evaluate_part call that finishes
+them, without the edits, which would no longer be found in the text.
+`export_part` waits for every verdict as before (`Door::pass`), so no file leaves
+unjudged. `parcad stats` counts the texts kept so (`waiting:`), since they are no
+longer among the failures. `eval/field/a-bigger-dial-in-the-ring.md` has the trials.
+
 ### ChatGPT shows a model a refused tool call as an exception
 
 An `isError` result reaches a model in ChatGPT as `Script error:
@@ -3188,9 +3210,9 @@ with `still_to_measure`, which says what is left out and to call again. The
 next evaluate of the same graph finds the build in the host's cache and asks
 only for more pairs, telling the worker which it already holds
 (`FitPairs::known`), so a worker that lost the part carries on rather than
-starting over. The door (save, export, a writing edit) refuses while the
-checks are unjudged, with the count and "call again with the same
-arguments". The chat viewer draws first (`service::evaluate_to_view`) unless
+starting over. The door refuses an export while the checks are unjudged, with
+the count and "call again with the same arguments"; a save and an edit did too
+until 2026-12-29 (above, "An edit refused until it was judged"). The chat viewer draws first (`service::evaluate_to_view`) unless
 a motion check (`turns`, `slides`, `moves`, `pushes`) gives it a slider or a
 fail mark that reads judged checks, and asks for 60 s, since nobody can pass
 open_project a `timeout_s`. A part drawn first has its mesh's volume, which

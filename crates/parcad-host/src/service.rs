@@ -33,6 +33,7 @@ pub use parcad_occt::MeshFor;
 mod alone;
 pub mod arriving;
 mod builds;
+mod door;
 pub use builds::patience_of_a_window;
 mod card;
 pub use card::{card, card_of_kept, link_pictures};
@@ -44,6 +45,7 @@ mod viewed;
 pub use viewed::{evaluate_at_a_glance, evaluate_to_play};
 mod warm;
 pub use thickness::{wall_thickness, ThicknessReport, ThinKind, ThinSpot};
+pub use door::*;
 use builds::{cached_checks, cached_print_check, keep_checks, keep_print_check, Built};
 use thickness::DEFAULT_THICKNESS_SAMPLES;
 
@@ -1500,163 +1502,6 @@ fn kernel<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     work()
 }
 
-// ------------------------------------------------------------------ the door
-//
-// What stands between a built part and a file. Every verdict a build carries
-// is judged on the way to `export_part`, `save_project` and a writing
-// `edit_part`, and a failing one refuses the write unless the caller gives a
-// reason. One door, with a slot per verdict: today the author's `checks`;
-// `print_check` (docs/PERCEPTION.md, "The print-check round") slots in beside it without a second
-// argument or a second refusal. evaluate_part never refuses over any of
-// them: a model exploring a change needs the picture of the part that failed.
-
-/// Every verdict a build carries, read off its snapshot: the author's
-/// `checks` and the `print_check`, in the one slot each, and what the build
-/// has not measured yet that one of them reads.
-#[derive(Debug, Clone, Default)]
-pub struct Door {
-    pub verdicts: parcad_evaluation::Verdicts,
-    pub measuring: Vec<parcad_evaluation::Pending>,
-}
-
-impl Door {
-    pub fn of(evaluated: &Evaluated) -> Self {
-        Self { verdicts: evaluated.snapshot.verdicts.clone().unlit(), measuring: evaluated.measuring.clone() }
-    }
-
-    /// Why `action` cannot judge the part yet: a verdict it stands on waits
-    /// for body pairs this build has not measured, which another call adds to.
-    fn unjudged(&self, action: &str) -> Option<String> {
-        let waiting = |field: &str| self.measuring.iter().any(|pending| pending.field == field);
-        if self.not_measured().is_some() || (!waiting("checks") && !waiting("print_check")) {
-            return None;
-        }
-        let motions = self.measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some());
-        if let Some(motions) = motions {
-            let (done, of) = (motions.done.unwrap_or(0), motions.of.unwrap_or(0));
-            return Some(match motions.needs_more_than_s {
-                Some(seconds) => format!(
-                    "{action} refused: the part's own checks are not judged yet: {done} of the {of} motion pairs they \
-                     sweep are in, and the next takes longer than this call's {seconds} s. Build the part with \
-                     evaluate_part and a larger timeout_s, then call {action} again."
-                ),
-                None => format!(
-                    "{action} refused: the part's own checks are not judged yet: {done} of the {of} motion pairs they \
-                     sweep were in within this call's time. Call {action} again with the same arguments: each call \
-                     sweeps more pairs and keeps them, and the checks are judged once every pair is in."
-                ),
-            });
-        }
-        let pairs = self.measuring.iter().find(|pending| pending.field == "between_bodies");
-        let so_far = match pairs.and_then(|p| p.done.zip(p.of)) {
-            Some((done, of)) => format!(", and {done} of its {of} body pairs were measured in this call's time"),
-            None => String::new(),
-        };
-        Some(format!(
-            "{action} refused: the part's own checks are not judged yet: they read the body pairs{so_far}. \
-             Call {action} again with the same arguments: each call measures more pairs and keeps them, \
-             and the checks are judged once every pair is in."
-        ))
-    }
-
-    /// What no call of this host's can judge, where the part is that: one
-    /// motion pair needs more time than it gives any, and is swept from its
-    /// start each time. Not a failure and never a pass, so it is said and not counted.
-    pub fn not_measured(&self) -> Option<String> {
-        let motions = self.measuring.iter().find(|pending| pending.field == "checks")?;
-        let seconds = motions.needs_more_than_s.filter(|&seconds| all_a_call_has(Duration::from_secs(seconds)))?;
-        Some(format!(
-            "the part's own checks: {} of the {} motion pairs they sweep are in, and the next takes more than {seconds} s, all this host gives a call",
-            motions.done.unwrap_or(0),
-            motions.of.unwrap_or(0)
-        ))
-    }
-
-    /// Each verdict that fails, as one sentence naming the check and what
-    /// was measured, or the print finding and where.
-    pub fn failing(&self) -> Vec<String> {
-        self.verdicts.failing()
-    }
-
-    /// Whether `action` may write: nothing fails, or `allow_failing` gives a
-    /// reason, which is returned to be echoed in the reply. A refusal names
-    /// every failing verdict with its measurement and the one argument that
-    /// opens the door for both. The same argument opens it over what this host
-    /// cannot measure, which would otherwise shut it for good.
-    pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
-        if let Some(unjudged) = self.unjudged(action) {
-            return Err(unjudged);
-        }
-        // The brief is a verdict but never a door: a part over its envelope still saves.
-        pass_or_refuse(self.named_failures(), self.not_measured().into_iter().collect(), allow_failing, action)
-    }
-
-    /// Each verdict that shuts the door, named with what was measured.
-    pub fn named_failures(&self) -> Vec<String> {
-        let mut named = Vec::new();
-        if let Some(checks) = self.verdicts.checks.as_ref().filter(|c| c.failing()) {
-            let count = checks.failed.len();
-            let fail = if count == 1 { "check fails" } else { "checks fail" };
-            let sentences: Vec<String> = checks.failed.iter().map(|f| f.sentence()).collect();
-            named.push(format!("{count} of the part's own {fail} — {}", sentences.join("; ")));
-        }
-        if let Some(print) = self.verdicts.print_check.as_ref().filter(|p| !p.failed.is_empty()) {
-            let sentences: Vec<String> = print.failed.iter().map(|f| f.what.clone()).collect();
-            // The floor is the rule behind a thin finding; a part in pieces has none.
-            let floor = if print.failed[0].kind == "thin" { format!(", nothing prints under {} mm", print.floor_mm) } else { String::new() };
-            named.push(format!("print_check fails{floor} — {}", sentences.join("; ")));
-        }
-        named
-    }
-}
-
-/// What a write went through the door with.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Passed {
-    /// The user's reason, where something had to be accepted.
-    pub allow_failing: Option<String>,
-    /// What was accepted unmeasured, which the reply says in those words.
-    pub not_measured: Vec<String>,
-}
-
-/// Whether `budget` is about all the kernel time this host gives any call, so
-/// what did not finish in it will not finish here.
-pub fn all_a_call_has(budget: Duration) -> bool {
-    budget >= tenant::current().limits.kernel_timeout_max.mul_f64(0.9)
-}
-
-/// Whether `action` may write over `failures` and what is `not_measured`:
-/// there is neither, or `allow_failing` gives the user's reason, which is
-/// returned to be kept.
-pub(crate) fn pass_or_refuse(failures: Vec<String>, not_measured: Vec<String>, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
-    if failures.is_empty() && not_measured.is_empty() {
-        return Ok(Passed::default());
-    }
-    if let Some(reason) = allow_failing.map(str::trim).filter(|r| !r.is_empty()) {
-        return Ok(Passed { allow_failing: Some(reason.to_string()), not_measured });
-    }
-    let unmeasured = format!("not measured, so neither passed nor failed: {}", not_measured.join("; "));
-    if failures.is_empty() {
-        return Err(format!(
-            "{action} refused: {unmeasured}. Calling again gets no further: narrow the range of the motion it stops at, \
-             or turn or slide a simpler body for the check. Writing it unmeasured is the user's decision, not yours: \
-             tell them what was not measured, and pass allow_failing only with the reason they give you."
-        ));
-    }
-    // Phrased so a model reads it as a question for the user: told only how to
-    // open the door, three models on the competitor bench wrote their own reason.
-    let mut named = failures;
-    if !not_measured.is_empty() {
-        named.push(unmeasured);
-    }
-    Err(format!(
-        "{action} refused: {}. Fix the part and call again. Writing it anyway is the user's \
-         decision, not yours: tell them what fails, and pass allow_failing only with the reason \
-         they give you.",
-        named.join("; and ")
-    ))
-}
-
 // ------------------------------------------------------------- build cache
 
 /// How much of a build a caller reads.
@@ -2876,6 +2721,21 @@ pub(crate) mod tests {
         static KERNEL_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
+    /// `work` with this thread's [`PAIRS_SHARE_HERE`], for the thread it is handed to.
+    pub(crate) fn with_this_share<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+        let share = PAIRS_SHARE_HERE.get();
+        move || {
+            PAIRS_SHARE_HERE.set(share);
+            let done = work();
+            PAIRS_SHARE_HERE.set(None);
+            done
+        }
+    }
+
+    pub(crate) fn share_for_pairs(share: Option<f64>) {
+        PAIRS_SHARE_HERE.set(share);
+    }
+
     pub(super) fn record_kernel_call() {
         KERNEL_CALLS.with(|c| c.set(c.get() + 1));
     }
@@ -3252,13 +3112,72 @@ pub(crate) mod tests {
             let refused = door(unfinished).pass(Some("the user is in a hurry"), "export_part").unwrap_err();
             assert!(refused.contains("not judged yet"), "{refused}");
         }
-        let refused = door(Some(600)).pass(None, "save_project").unwrap_err();
-        assert!(refused.starts_with("save_project refused: not measured, so neither passed nor failed: the part's own checks: 12 of the 40 motion pairs"), "{refused}");
+        let refused = door(Some(600)).pass(None, "export_part").unwrap_err();
+        assert!(refused.starts_with("export_part refused: not measured, so neither passed nor failed: the part's own checks: 12 of the 40 motion pairs"), "{refused}");
         assert!(refused.contains("Calling again gets no further") && !refused.contains("Fix the part"), "{refused}");
-        let passed = door(Some(600)).pass(Some("it turned on the last print"), "save_project").unwrap();
+        let passed = door(Some(600)).pass(Some("it turned on the last print"), "export_part").unwrap();
         assert_eq!(passed.allow_failing.as_deref(), Some("it turned on the last print"));
         assert!(passed.not_measured[0].contains("takes more than 600 s, all this host gives a call"), "{passed:?}");
         assert_eq!(Door::default().pass(None, "save_project").unwrap(), Passed::default());
+    }
+
+    /// A text prints nothing, so it is kept while a verdict waits for more
+    /// calls, and says so; what is judged and fails refuses it all the same,
+    /// and the file export_part writes waits for every verdict.
+    #[test]
+    fn a_text_is_kept_while_a_check_waits_and_never_over_one_that_fails() {
+        let waiting = vec![parcad_evaluation::Pending { field: "checks", done: Some(36), of: Some(112), needs_more_than_s: None }];
+        let unfinished = Door { verdicts: Default::default(), measuring: waiting.clone() };
+        for action in ["edit_part", "save_project"] {
+            let kept = unfinished.keep(None, action).expect("nothing of it fails");
+            assert_eq!(kept.waiting, ["the part's own checks are not judged yet: 36 of the 112 motion pairs they sweep were in within this call's time"]);
+            assert!(kept.not_measured.is_empty() && kept.allow_failing.is_none(), "{kept:?}");
+        }
+        assert!(unfinished.pass(None, "export_part").unwrap_err().contains("Call export_part again with the same arguments"));
+        assert!(unfinished.failing().is_empty() && unfinished.unjudged_so_far()[0].contains("not judged yet: 36 of the 112"), "a shared part says so");
+
+        let pieces = parcad_evaluation::PrintFinding {
+            kind: "pieces",
+            what: "the part is 9 separate pieces, not one".into(),
+            fix: String::new(),
+            body: None,
+            thickness_mm: None,
+            thin_kind: None,
+            removed_mm3: None,
+            unsupported_mm2: None,
+            at: None,
+            opposite: None,
+            between: None,
+            pieces: Vec::new(),
+            faces: Vec::new(),
+        };
+        let print_check = parcad_evaluation::PrintCheck {
+            verdict: "failed",
+            failed: vec![pieces],
+            flagged: Vec::new(),
+            tricks: Vec::new(),
+            supports: None,
+            unlisted: 0,
+            thinnest: None,
+            bodies: Vec::new(),
+            not_printed: None,
+            floor_mm: parcad_evaluation::print::FLOOR_MM,
+            minimum_mm: parcad_evaluation::print::MINIMUM_MM,
+            overhang_deg: 45.0,
+            overhang_deg_from: "the default, the slicers' usual",
+            samples: 1,
+            note: "",
+        };
+        let failing = Door { verdicts: parcad_evaluation::Verdicts { print_check: Some(print_check), ..Default::default() }, measuring: waiting };
+        let refused = failing.keep(None, "edit_part").unwrap_err();
+        assert!(refused.starts_with("edit_part refused: print_check fails — the part is 9 separate pieces"), "{refused}");
+        let kept = failing.keep(Some("a set of nine"), "edit_part").unwrap();
+        assert_eq!((kept.allow_failing.as_deref(), kept.waiting.len()), (Some("a set of nine"), 1), "accepted, and still said to be waiting");
+
+        // What no call here can judge is said too, and only a file asks the user about it.
+        let stuck = Door { verdicts: Default::default(), measuring: vec![parcad_evaluation::Pending { field: "checks", done: Some(12), of: Some(40), needs_more_than_s: Some(600) }] };
+        let kept = stuck.keep(None, "save_project").unwrap();
+        assert!(kept.waiting.is_empty() && kept.not_measured[0].contains("takes more than 600 s, all this host gives a call"), "{kept:?}");
     }
 
     /// Documents are built from JSON rather than from `Op` values: this is the

@@ -698,8 +698,8 @@ the request's time, so the worker answers before its host stops it and keeps
 what it swept. Until every unit is in, no check that moves a body is judged:
 the snapshot says so in `measuring`, the MCP reply opens with
 `still_to_measure` (`motion_pairs_left`, and to call again, or to raise
-`timeout_s` when a request finished no unit), and the door refuses as it does
-for body pairs. A tool call starts its units in three quarters of its kernel
+`timeout_s` when a request finished no unit), and the door refuses an export as it
+does for body pairs. A tool call starts its units in three quarters of its kernel
 time; the window steps two seconds at a time, giving the one unit it always
 finishes the most this host allows. On a 56-body desk controller with 22
 motion checks (iterate worker under `taskpolicy -c utility`, load 13 to 19),
@@ -2261,13 +2261,16 @@ and an ordinary evaluation; the sweep adds an order, a clock and a memory:
   calls. Every account on a host shares them, so they are bounded by weight.
 
 The door reads the sweep. `save_project`, `edit_part` and `export_part` refuse
-while any declared variant fails, and while any is pending whatever reason is
-given: nobody knows yet what it would be a reason for. One motion pair longer
+while any declared variant fails. `export_part` (`pass`) also refuses while any
+is pending, whatever reason is given: nobody knows yet what it would be a reason
+for. A save and an edit keep a text that prints nothing (`keep`), so they go
+through and open with `not_judged_yet` and the evaluate_part call that finishes;
+docs/DEV_GOTCHAS.md, "An edit refused until it was judged", has why. One motion pair longer
 than the most a host gives any call (60 s hosted) would leave a variant pending
 for good, and one variant would then shut in the whole part. So a variant that
 had such a call and did not finish is known as that (`Standing::Stuck`): the
 others are judged before it is tried again, `allow_failing` with the user's
-reason lets the write through, and the reply, and an exported file, say "not
+reason lets the export through, and the reply, and the file, say "not
 measured" and what. A part made in one is let through the same way
 (`Door::not_measured`); before, it could not be written at all.
 

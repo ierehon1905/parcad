@@ -45,6 +45,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut times = causes.clone();
     let mut stuck_offers = 0u64;
     let mut written_after_refusal = 0u64;
+    let mut kept_unjudged = 0u64;
     let mut viewer = causes.clone();
     let mut ended = causes.clone();
     let mut loops = causes.clone();
@@ -55,6 +56,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     for day in shown {
         stuck_offers += day.stuck_offers;
         written_after_refusal += day.written_after_refusal;
+        kept_unjudged += day.kept_unjudged;
         page_ms += day.page_build_ms;
         for (tool, count) in &day.people_by_tool {
             let (most, days) = people.entry(tool.clone()).or_default();
@@ -107,6 +109,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let feedback = tools.get("send_feedback").copied().unwrap_or(0);
     println!("\noffers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
     println!("door:     {written_after_refusal} saves, edits or exports went through after a failing verdict refused one");
+    println!("waiting:  {kept_unjudged} saves or edits were kept with a verdict still to come");
     println!("\ncalls:    {}", ranked(tools));
     println!("window:   {}", ranked(routes));
     println!("people:   the most in one day, and the days anyone called it");

@@ -439,13 +439,15 @@ pub(crate) fn removed(went: Went) {
 
 // ------------------------------------------------------------ what is shared
 
-/// What a saved part's own checks and its print check find wrong, for an assistant to say of what it has just shared.
-pub fn failing(project: &str) -> Result<Vec<String>, String> {
+/// What a saved part's own checks and its print check find wrong, then what has no verdict, for an
+/// assistant to say of what it has just shared: a save keeps a part whose checks are not judged yet.
+pub fn failing(project: &str) -> Result<(Vec<String>, Vec<String>), String> {
     let budget = service::budget(None);
     let built = crate::saving::source(&projects::read(project)?, project, projects::modules(project)?).build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
     let evaluated = service::evaluate_naming(&doc, Some(budget.kernel), &[], service::MeshFor::Overview)?;
-    Ok(service::Door::of(&evaluated).failing())
+    let door = service::Door::of(&evaluated);
+    Ok((door.failing(), door.unjudged_so_far()))
 }
 
 /// A version not yet on disk: what is said of it, and its files.

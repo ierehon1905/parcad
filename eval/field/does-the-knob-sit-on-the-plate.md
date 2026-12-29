@@ -17,8 +17,9 @@ why:     |
   1.3 caps). Every call
   measures what pairs fit in three quarters of its kernel time, leaves
   `between_bodies` out and the checks unjudged until all are in, and opens
-  its reply with `still_to_measure`; a save is refused while the checks wait
-  on pairs, with "call again with the same arguments", and each call
+  its reply with `still_to_measure`; until 2026-12-29 a save was refused
+  while the checks waited on pairs, with "call again with the same
+  arguments", and since then it is kept and says `not_judged_yet`; each call
   measures more. The number asked for is knob 1's contact with the plate:
   a ring from the plate's 3.2 mm hole to the knob's 10 mm rim less 24 flute
   scallops, 245.090 mm² measured, and the reply holds it only once every

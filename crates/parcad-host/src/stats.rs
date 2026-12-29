@@ -76,6 +76,8 @@ pub struct Day {
     pub stuck_offers: u64,
     /// Saves, edits and exports that went through after the verdicts had refused the account's last one.
     pub written_after_refusal: u64,
+    /// Saves and edits kept with a verdict still to come, which export_part waits for.
+    pub kept_unjudged: u64,
     /// Tool calls by how long each took to answer, admission included, in [`took`]'s bands.
     pub seconds_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
     /// What people did in the chat viewer, by `chat_viewer::TALLIED`'s name, then by the chat it was in.
@@ -237,6 +239,13 @@ pub fn took(tenant: &crate::tenant::Tenant, tool: &str, elapsed: std::time::Dura
         _ => "over_60s",
     };
     stats.change(unix_now(), |day| *day.seconds_by_tool.entry(tool.to_string()).or_default().entry(band.to_string()).or_default() += 1);
+}
+
+/// Count a save or an edit kept before every verdict on it was in, when `tenant`'s server keeps totals.
+pub(crate) fn kept_unjudged(tenant: &crate::tenant::Tenant) {
+    if let Some(stats) = &tenant.stats {
+        stats.change(unix_now(), |day| day.kept_unjudged += 1);
+    }
 }
 
 /// Count a mistake of `tenant`'s, a name from [`crate::mistakes::of`]'s closed
