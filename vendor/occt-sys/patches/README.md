@@ -25,6 +25,8 @@ nobody can diff against upstream any more.
    and its upstream status — issue number if reported, "not yet reported" if
    not. A patch nobody offered upstream is a patch we carry forever.
 4. Record it in `../PARCAD-CHANGES.md`.
+5. Run `tools/gcc-check-patches.sh`. clang on a Mac takes code that GCC 11 refuses,
+   and the hosted server is built with GCC 11.
 
 ## Upgrading OCCT
 

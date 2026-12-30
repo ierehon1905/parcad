@@ -70,7 +70,7 @@ Upstream status: not yet reported.
 +  double aUMin, aUMax, aVMin, aVMax, aU1, aU2, aV1, aV2;
 +  BRepTools::UVBounds(theFace, aUMin, aUMax, aVMin, aVMax);
 +  aSpline->Bounds(aU1, aU2, aV1, aV2);
-+  const occ::handle<Geom_BSplineSurface> aUsed =
++  occ::handle<Geom_BSplineSurface> aUsed =
 +    occ::down_cast<Geom_BSplineSurface>(aSpline->Copy());
 +  aUsed->Segment(std::max(aU1, aUMin),
 +                 std::min(aU2, aUMax),
