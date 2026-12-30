@@ -517,7 +517,7 @@ async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<
         if let Some((guest, body)) = crate::guests::admitted(folder, &bytes) {
             let mut parts = parts;
             parts.headers.remove(header::CONTENT_LENGTH);
-            let guest = accounts.guest(guest, folder);
+            let guest = accounts.guest(guest, folder, &body);
             crate::guests::settle(&guest, &body);
             return Ok((guest, Request::from_parts(parts, axum::body::Body::from(body))));
         }

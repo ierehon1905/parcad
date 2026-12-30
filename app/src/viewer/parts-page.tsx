@@ -41,6 +41,8 @@ export interface Chat {
 }
 
 const tree = signal<ProjectEntry[] | undefined>(undefined);
+/** The person has not signed in: the parts they may have are not in the listing. */
+const guest = signal(false);
 const listing = computed(() => listingOf(tree.value ?? []));
 const query = signal("");
 /** The folder shown; undefined on the front page. */
@@ -55,8 +57,9 @@ export function mountParts(root: HTMLElement, around: Chat) {
 }
 
 /** Show this listing; read again, it keeps the folder, the search and the place in the list. */
-export function showListing(entries: ProjectEntry[]) {
+export function showListing(entries: ProjectEntry[], notSignedIn = false) {
   tree.value = entries;
+  guest.value = notSignedIn;
   if (folder.peek() && !openedFolder(listing.peek(), folder.peek()!)) folder.value = undefined;
 }
 
@@ -112,6 +115,7 @@ function PartsPage() {
           <Tiles entries={opened.children} empty={words.value.emptyFolder} onFolder={go} />
         ) : (
           <>
+            {guest.value && <SignIn />}
             {!hasParts(listing.value) && <FirstRequests />}
             {frontPage(listing.value).map((section, i) => (
               <section key={section.title ?? i} class="flex flex-col gap-2">
@@ -367,6 +371,24 @@ function Picture({ part, small = false }: { part: ProjectPart; small?: boolean }
 }
 
 // ------------------------------------------------------- with no parts yet
+
+/** Only a call of the model's has the chat ask for a sign-in, so the press says it in the chat. */
+function SignIn() {
+  const send = chat.send();
+  const taken = useSignal(true);
+  return (
+    <p class="m-0 text-body text-ink-dim">
+      {words.value.haveParts}{" "}
+      {!send ? undefined : taken.value ? (
+        <button type="button" class="cursor-pointer text-accent" onClick={async () => (taken.value = await send(words.value.showMine).catch(() => false))}>
+          {words.value.showMine}
+        </button>
+      ) : (
+        words.value.notTaken
+      )}
+    </p>
+  );
+}
 
 function FirstRequests() {
   const send = chat.send();

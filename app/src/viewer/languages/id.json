@@ -125,6 +125,8 @@
   "backTo": "Kembali ke {0}",
   "until": "sampai {0}",
   "justNow": "baru saja",
+  "haveParts": "Sudah punya part di sini? Part akan muncul setelah masuk.",
+  "showMine": "Tampilkan part ParCAD saya",
   "whatFirst": "Apa yang mau kita buat dulu?",
   "ask": "Minta di chat",
   "sending": "Mengirim…",

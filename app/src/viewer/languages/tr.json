@@ -125,6 +125,8 @@
   "backTo": "Geri dön: {0}",
   "until": "{0} tarihine kadar",
   "justNow": "az önce",
+  "haveParts": "Burada parçaların var mı? Giriş yapınca görünürler.",
+  "showMine": "ParCAD parçalarımı göster",
   "whatFirst": "Önce ne yapalım?",
   "ask": "Sohbette iste",
   "sending": "Gönderiliyor…",

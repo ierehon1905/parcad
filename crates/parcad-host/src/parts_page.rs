@@ -33,6 +33,10 @@ pub struct MyParts {
     /// True when the chat drew the page.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     shown_in_chat: bool,
+    // Left out of the schema: `tools/list` is one answer for everybody, and only a guest is told this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    not_signed_in: Option<&'static str>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -59,8 +63,12 @@ pub fn my_parts(draws: bool) -> Result<(MyParts, Option<serde_json::Value>), Str
         parts: own.len(),
         recent: own.iter().take(NAMED).map(|part| part.path.clone()).collect(),
         shown_in_chat: draws,
+        not_signed_in: crate::guests::told("my_parts"),
     };
-    let page = draws.then(|| serde_json::json!({ "tree": tree }));
+    let page = draws.then(|| match crate::guests::served() {
+        true => serde_json::json!({ "tree": tree, "guest": true }),
+        false => serde_json::json!({ "tree": tree }),
+    });
     Ok((reply, page))
 }
 
@@ -79,6 +87,10 @@ pub fn page(request: &PageRequest) -> Result<serde_json::Value, String> {
         return Ok(crate::words::first_of(languages));
     }
     if let Some(project) = &request.link {
+        // A link and a list are an account's: the page draws a guest neither button, for each would end in a 401.
+        if crate::guests::served() {
+            return Ok(serde_json::json!({ "shares": false, "guest": true }));
+        }
         // An example, or a server with no public links, has nothing to share: the page then draws no button.
         return Ok(match crate::shared::link(project) {
             Ok(link) => serde_json::json!({ "shares": true, "link": link }),

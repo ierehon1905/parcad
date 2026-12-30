@@ -180,7 +180,7 @@ pub struct Manifest {
 /// own, and on a hosted server each shipped part it has no part of the same
 /// name for.
 pub fn tree() -> Result<Vec<Entry>, String> {
-    let mut entries = walk(&dir(), "", 0)?;
+    let mut entries = if crate::guests::has_no_folder() { Vec::new() } else { walk(&dir(), "", 0)? };
     let links = crate::shared::open_links();
     if !links.is_empty() {
         mark_shared(&mut entries, &links);
@@ -497,6 +497,11 @@ fn locate(path: &str) -> Result<Located, String> {
     Err(format!(
         "no project at {path:?}. Use the project list to see what exists."
     ))
+}
+
+/// Whether `path` is a part the server ships and this account has none of that name.
+pub(crate) fn ships(path: &str) -> bool {
+    locate(path).is_ok_and(|located| located.shipped)
 }
 
 /// Refuse to move, remove or restructure a shipped part, naming what does
@@ -1288,7 +1293,8 @@ pub(crate) fn not_a_name(segment: &str) -> Option<&'static str> {
 /// found under it, since the name alone never carries the suffix.
 fn confined(path: PathBuf) -> Result<PathBuf, String> {
     let tenant = tenant::current();
-    if tenant.mode == Mode::Hosted {
+    // A guest's folder that is not there holds no link to follow, and `confine` cannot read it.
+    if tenant.mode == Mode::Hosted && !crate::guests::has_no_folder() {
         tenant.confine(&path)?;
     }
     Ok(path)

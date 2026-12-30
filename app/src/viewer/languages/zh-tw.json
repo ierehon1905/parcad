@@ -125,6 +125,8 @@
   "backTo": "返回{0}",
   "until": "保留至 {0}",
   "justNow": "剛剛",
+  "haveParts": "已有零件？登入後即可看到。",
+  "showMine": "顯示我的 ParCAD 零件",
   "whatFirst": "先做點什麼？",
   "ask": "在對話中提問",
   "sending": "正在傳送…",

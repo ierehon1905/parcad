@@ -911,10 +911,17 @@ sign in when they want the file. `crates/parcad-host/src/guests.rs` is all of it
   `DIR` lies outside the accounts' folder, so nothing that walks accounts meets a guest.
 - **What asks for sign-in.** `export_part` and `share_part` of a keyed part, `my_parts`,
   and `save_project` of a keyed part as it already is, which is a wish to keep it: a 401
-  naming the sign-in, which Claude answers with a Connect card and the same call again.
+  naming the sign-in, which Claude answers with a Connect card. Its documentation promises the
+  same call again; on 2026-12-30 claude.ai waited for the person to write one more message.
 - **What does not.** `list_projects`, and any name without a key, are answered in words.
   Models list the parts, or open one by its plain name, before the first part is seen; a
   401 there ended 3 of 4 trial chats with no part made.
+- **What a person's own press gets.** Claude shows "Not available" and no Connect card for a
+  401 to a call its page or library made, so those never meet one. `my_parts` opened from the
+  library is the page with what to ask for first, the examples, and a line for whoever has
+  parts already: it says "Show my ParCAD parts" in the chat, and the model's call asks for the
+  sign-in. The 3D page draws a guest no Share button and no way to the list. `by_the_page`
+  tells the two apart by the client name Claude sends: `claude-ai` for a press.
 - **What signing in does.** The first call an account makes with the keyed name moves the
   part into the account under its plain name, and the old name goes on finding it there.
 - **What bounds it.** All guests share one build line, a slot shorter than the server's,

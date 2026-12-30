@@ -131,6 +131,8 @@
   "backTo": "Zurück zu {0}",
   "until": "bis {0}",
   "justNow": "gerade eben",
+  "haveParts": "Hast du hier schon Teile? Nach dem Anmelden siehst du sie.",
+  "showMine": "Zeig mir meine ParCAD-Teile",
   "whatFirst": "Was machen wir zuerst?",
   "ask": "Im Chat fragen",
   "sending": "Wird gesendet…",

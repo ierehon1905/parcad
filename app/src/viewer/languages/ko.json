@@ -125,6 +125,8 @@
   "backTo": "돌아가기: {0}",
   "until": "{0}까지",
   "justNow": "방금",
+  "haveParts": "이미 만든 부품이 있나요? 로그인하면 표시됩니다.",
+  "showMine": "내 ParCAD 부품을 보여 줘",
   "whatFirst": "무엇부터 만들까요?",
   "ask": "채팅에서 요청하기",
   "sending": "보내는 중…",

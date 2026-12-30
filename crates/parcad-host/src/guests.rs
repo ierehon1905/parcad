@@ -44,12 +44,13 @@ impl Accounts {
     }
 
     /// The folder a guest's part is kept in, under limits of its own and in no bucket and no count of people.
-    pub(crate) fn guest(&self, id: TenantId, folder: &Path) -> Arc<Tenant> {
+    pub(crate) fn guest(&self, id: TenantId, folder: &Path, body: &[u8]) -> Arc<Tenant> {
         let mut policy = self.policy().clone();
         policy.limits = limits(policy.limits);
         policy.bucket = None;
         policy.people = None;
-        policy.shipped = None;
+        // A model that opens the guest's bracket by its plain name would be shown the example of that name.
+        policy.shipped = policy.shipped.filter(|_| serde_json::from_slice(body).is_ok_and(|call| by_the_page(&call)));
         let mut guest = Tenant::hosted(id, folder, &self.links, &policy);
         // One line for all guests, a slot shorter than the server's: an account never waits for guests alone.
         static LINE: OnceLock<Gate> = OnceLock::new();
@@ -163,6 +164,9 @@ pub(crate) fn admitted(guests: &Path, body: &[u8]) -> Option<(TenantId, Vec<u8>)
     if tool == "parts_page" {
         return the_page_asks(&call).map(|id| (id, body.to_vec()));
     }
+    if tool == "my_parts" {
+        return by_the_page(&call).then(|| (id(&new_key()), body.to_vec()));
+    }
     let named = call.pointer(&format!("/params/arguments/{}", naming(&tool))).and_then(Value::as_str).map(str::to_string);
     if !OPEN.contains(&tool.as_str()) {
         // Asked for by a name with no key, the call would find no part once the person had signed in: `gone` answers.
@@ -217,11 +221,15 @@ pub(crate) fn may_only_list(tenant: &Tenant) -> Result<(), rmcp::ErrorData> {
 }
 
 /// Why a guest's call cannot go on: no part of theirs has that name.
-pub(crate) fn gone(guest: &Tenant, tool: &str, arguments: Option<&serde_json::Map<String, Value>>) -> Option<String> {
+pub(crate) fn gone(guest: &Arc<Tenant>, tool: &str, arguments: Option<&serde_json::Map<String, Value>>) -> Option<String> {
     if !is_guest(&guest.id) || guest.root.is_dir() {
         return None;
     }
     let named = arguments?.get(naming(tool))?.as_str()?;
+    // The page lists the examples to everyone, and draws the one pressed.
+    if matches!(tool, "view_part" | "watch_part") && guest.shipped.is_some() && tenant::scope(guest.clone(), || projects::ships(named)) {
+        return None;
+    }
     Some(format!(
         "no part {named:?} here, and the user is not signed in. A part saved in this chat goes by exactly the name \
          save_project's reply gives it, and is kept for one day: use that name, or save the script again. Only for a \
@@ -236,8 +244,24 @@ fn the_page_asks(call: &Value) -> Option<TenantId> {
     let only = |field: &str| asked.get(field).filter(|_| asked.len() == 1);
     match only("link") {
         Some(part) => Some(keyed(part.as_str()?).map_or_else(|| id(&new_key()), |(_, key)| id(key))),
-        None => only("words").map(|_| id(&new_key())),
+        None => only("words").or_else(|| only("pictures")).map(|_| id(&new_key())),
     }
+}
+
+/// Whether the person's own press in Claude made the call, on the page or in the library, and the model did not.
+/// A 401 to it shows "Not available" and no Connect card.
+fn by_the_page(call: &Value) -> bool {
+    call.pointer("/params/_meta/io.modelcontextprotocol~1clientInfo/name").and_then(Value::as_str) == Some("claude-ai")
+}
+
+/// Whether the work in progress is for a person who has not signed in.
+pub(crate) fn served() -> bool {
+    is_guest(&tenant::current().id)
+}
+
+/// Whether the call is a guest's with no part saved: their folder is not there to be read.
+pub(crate) fn has_no_folder() -> bool {
+    served() && !tenant::current().root.is_dir()
 }
 
 /// A signed-in account's call that names a guest's part: the part is moved into the account under its
@@ -292,13 +316,18 @@ fn recalled(account: &Tenant, key: &str) -> Option<String> {
 
 /// What a guest's reply adds for the model: what is kept, for how long, and which call asks for the sign-in.
 pub(crate) fn told(tool: &str) -> Option<&'static str> {
-    if !is_guest(&tenant::current().id) {
+    if !served() {
         return None;
     }
     Some(match tool {
         "list_projects" => {
             "The user is not signed in, so nothing of theirs is listed. Make a new part as usual: that needs no \
              sign-in. Only for a part they made before, call my_parts, and their chat asks them to sign in."
+        }
+        "my_parts" => {
+            "The user is not signed in, so the page shows them what to ask for first, and none of the parts they may \
+             have. Once they ask for those, call my_parts: their chat then asks them to sign in. Make a new part as \
+             usual: that needs no sign-in."
         }
         _ => {
             "The user is not signed in, so this part is kept for one day, under exactly this name: use it in calls, \
@@ -326,7 +355,7 @@ fn sweep(guests: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tenant::tests::{fresh_root, hosted_at};
+    use crate::tenant::tests::{fresh_root, hosted_at, hosted_shipping};
 
     fn call(tool: &str, arguments: Value) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments } })).unwrap()
@@ -393,12 +422,52 @@ mod tests {
         for (tool, arguments) in [
             ("parts_page", serde_json::json!({ "words": ["ru"] })),
             ("parts_page", serde_json::json!({ "link": "bracket-abcdefghjk" })),
+            ("parts_page", serde_json::json!({ "pictures": ["twisted-planter"] })),
             ("view_part", serde_json::json!({ "tally": { "host": "Claude", "counts": {} } })),
             ("view_part", serde_json::json!({ "project": "bracket-abcdefghjk", "format": "drawn" })),
             ("watch_part", serde_json::json!({ "project": "bracket-abcdefghjk", "after": "x" })),
         ] {
             assert!(admitted(Path::new("nowhere"), &call(tool, arguments.clone())).is_some(), "{tool} {arguments}");
         }
+    }
+
+    #[test]
+    fn the_parts_page_opens_for_the_person_and_asks_the_model_for_a_sign_in() {
+        let by = |client: &str| {
+            let mut asked: Value = serde_json::from_slice(&call("my_parts", serde_json::json!({}))).unwrap();
+            asked["params"]["_meta"] = serde_json::json!({ "io.modelcontextprotocol/clientInfo": { "name": client } });
+            admitted(Path::new("nowhere"), &serde_json::to_vec(&asked).unwrap())
+        };
+        assert!(by("claude-code").is_none());
+        let accounts = fresh_root("guests-page");
+        let guest = hosted_at(by("claude-ai").expect("let in").0.as_str(), &accounts);
+        let _ = std::fs::remove_dir_all(&guest.root);
+        tenant::scope(guest, || assert!(projects::tree().expect("a guest with no folder has a list").iter().all(|entry| !matches!(entry, projects::Entry::Part(part) if !part.shipped))));
+        let _ = std::fs::remove_dir_all(&accounts);
+    }
+
+    #[test]
+    fn the_page_draws_an_example_and_a_model_is_never_shown_one_for_a_part() {
+        let accounts = fresh_root("guests-examples");
+        let examples = fresh_root("guests-examples-shipped");
+        std::fs::create_dir_all(&examples).unwrap();
+        std::fs::write(examples.join("bracket.js"), "return box(1,2,3);").unwrap();
+        let guest = |shipped: Option<PathBuf>| {
+            let guest = hosted_shipping("g-abcdefghjk", &accounts, Limits::hosted(), None, shipped);
+            let _ = std::fs::remove_dir_all(&guest.root);
+            guest
+        };
+        let named = |field: &str| serde_json::json!({ field: "bracket" }).as_object().unwrap().clone();
+        let on_the_page = guest(Some(examples.clone()));
+        assert!(gone(&on_the_page, "view_part", Some(&named("project"))).is_none());
+        assert!(gone(&on_the_page, "open_project", Some(&named("name"))).is_some());
+        assert!(gone(&guest(None), "view_part", Some(&named("project"))).is_some());
+        for (client, by_page) in [("claude-ai", true), ("claude-code", false)] {
+            let call = serde_json::json!({ "params": { "_meta": { "io.modelcontextprotocol/clientInfo": { "name": client } } } });
+            assert_eq!(by_the_page(&call), by_page);
+        }
+        let _ = std::fs::remove_dir_all(&accounts);
+        let _ = std::fs::remove_dir_all(&examples);
     }
 
     #[test]

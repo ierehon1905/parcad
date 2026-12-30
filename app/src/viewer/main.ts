@@ -488,6 +488,7 @@ let modeRequestSeq = 0;
 const PARTS_META = "parcad/parts";
 interface Listed {
   tree?: ProjectEntry[];
+  guest?: boolean;
 }
 /** The title of the part opened from the list, for the line under it. */
 let partTitle: string | undefined;
@@ -538,13 +539,13 @@ async function listFromPart() {
   await openList(entries);
 }
 
-async function openList(entries: ProjectEntry[] | undefined) {
+async function openList(entries: ProjectEntry[] | undefined, guest = false) {
   if (!entries) progress(({ readingParts }) => readingParts);
   const tree = entries ?? (await readParts());
   await speaking;
   if (!tree) return note(({ listNotPassed }) => listNotPassed);
   loading.hidden = true;
-  showListing(tree);
+  showListing(tree, guest);
   showParts();
   count("parts_listed");
 }
@@ -643,7 +644,9 @@ shareThrough({
     if (!app.getHostCapabilities()?.serverTools) return undefined;
     const answer = await app.callServerTool({ name: "parts_page", arguments: { link: project } });
     if (answer.isError) throw undefined;
-    const reply = answer.structuredContent as { shares?: boolean; link?: PartLink | null } | undefined;
+    const reply = answer.structuredContent as { shares?: boolean; link?: PartLink | null; guest?: boolean } | undefined;
+    // Someone who has not signed in has no list of parts to go to; the examples they came from stay.
+    if (reply?.guest && !wayBack.value?.fromList) wayBack.value = undefined;
     return reply?.shares ? (reply.link ?? null) : undefined;
   },
   async change(project, stop) {
@@ -673,7 +676,7 @@ app.addEventListener("toolresult", (result) => {
   const reply = (result.structuredContent ?? replyText(result.content)) as (Opened & { recent?: unknown }) | undefined;
   const listed = result._meta?.[PARTS_META] as Listed | undefined;
   if (listed || Array.isArray(reply?.recent)) {
-    void openList(listed?.tree);
+    void openList(listed?.tree, listed?.guest);
     return;
   }
   named = typeof reply?.name === "string" ? reply.name : requested;

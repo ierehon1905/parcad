@@ -139,6 +139,9 @@ export const EN = {
   day: (date: Date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
   justNow: "just now",
   ago: (n: number, unit: Unit) => (unit === "day" && n === 1 ? "yesterday" : `${n} ${{ minute: "min", hour: "h", day: "days" }[unit]} ago`),
+  /** To a person not signed in, over what to make first; `showMine` is the press and what it says in the chat. */
+  haveParts: "Already have parts here? They show once you sign in.",
+  showMine: "Show my ParCAD parts",
   whatFirst: "What should we make first?",
   ask: "Ask in the chat",
   sending: "Sending…",

@@ -137,6 +137,8 @@
   "backTo": "Volver a {0}",
   "until": "hasta el {0}",
   "justNow": "ahora mismo",
+  "haveParts": "¿Ya tienes piezas aquí? Aparecerán cuando inicies sesión.",
+  "showMine": "Muéstrame mis piezas de ParCAD",
   "whatFirst": "¿Qué hacemos primero?",
   "ask": "Pedirlo en el chat",
   "sending": "Enviando…",

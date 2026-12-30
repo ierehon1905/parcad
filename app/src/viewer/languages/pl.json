@@ -140,6 +140,8 @@
   "backTo": "Wróć: {0}",
   "until": "do {0}",
   "justNow": "przed chwilą",
+  "haveParts": "Masz tu już części? Zobaczysz je po zalogowaniu.",
+  "showMine": "Pokaż moje części z ParCAD",
   "whatFirst": "Co zrobimy najpierw?",
   "ask": "Poproś na czacie",
   "sending": "Wysyłanie…",

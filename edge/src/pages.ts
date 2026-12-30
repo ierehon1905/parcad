@@ -111,6 +111,16 @@ const startOver = (back: string | undefined, label: string): string =>
 /** Our own words with their `[links](/to)` drawn. */
 const linked = (text: string): string => text.replace(/\[([^\]]+)\]\((\/\w+)\)/g, '<a href="$2">$1</a>');
 
+/** A second press would replace the answer to the first, which carries the sign-in and is given once. */
+const ONE_PRESS = `<script>
+let pressed = -Infinity;
+addEventListener("submit", (event) => {
+  if (event.timeStamp - pressed < 10_000) event.preventDefault();
+  else pressed = event.timeStamp;
+});
+addEventListener("pageshow", () => { pressed = -Infinity; });
+</script>`;
+
 export function signIn(c: SignInChoices, { tag, words: say }: Language = ENGLISH): string {
   const hidden = (method: string) =>
     `<input type="hidden" name="handle" value="${escape(c.handle)}"><input type="hidden" name="back" value="${escape(c.back)}"><input type="hidden" name="method" value="${method}">`;
@@ -138,7 +148,8 @@ ${providers || c.email || c.test ? "" : `<p class="bad">No way in is set up on t
 ${c.test ? `<div class="or">test sign-in, local only</div><form method="post" action="/authorize">${hidden("test")}<label for="test-email">Any address</label><input id="test-email" type="email" name="email" required><button type="submit">Sign in as this address</button></form>` : ""}
 <form method="post" action="/authorize">${hidden("deny")}<button class="quiet" type="submit">${say.cancel}</button></form>
 ${c.access ? `<form class="small" method="post" action="/authorize">${hidden("access-code")}<button class="link" type="submit">Have an access code?</button></form>` : ""}
-<p class="small">${linked(say.agree)}</p>`,
+<p class="small">${linked(say.agree)}</p>
+${ONE_PRESS}`,
     false,
     tag,
   );
@@ -150,21 +161,13 @@ export function enterCode(state: string, email: string, back: string | undefined
     `<h1>${say.checkEmail}</h1>
 <p>${filled(say.codeSent, { email: escape(email) })}</p>
 ${error ? `<p class="bad">${escape(error)}</p>` : ""}
-<form method="get" action="/callback/email" id="code-form">
+<form method="get" action="/callback/email">
 <input type="hidden" name="state" value="${escape(state)}">
 <label for="code">${say.code}</label>
 <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code">
 <button class="primary" type="submit">${say.signIn}</button></form>
 ${startOver(back, say.otherAddress)}
-<script>
-// A second press would replace the answer to the first, which carries the sign-in.
-let sent = false;
-document.getElementById("code-form").addEventListener("submit", (event) => {
-  if (sent) event.preventDefault();
-  sent = true;
-});
-addEventListener("pageshow", () => { sent = false; });
-</script>`,
+${ONE_PRESS}`,
     false,
     tag,
   );
@@ -194,7 +197,8 @@ ${error ? `<p class="bad">${escape(error)}</p>` : ""}
 <label for="code">Access code</label>
 <input id="code" name="code" required autocomplete="off" autocapitalize="off" spellcheck="false">
 <button class="primary" type="submit">Sign in</button></form>
-${startOver(back, "Other ways to sign in")}`,
+${startOver(back, "Other ways to sign in")}
+${ONE_PRESS}`,
   );
 }
 
