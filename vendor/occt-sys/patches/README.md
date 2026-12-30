@@ -218,3 +218,7 @@ dropping it.
   begins a face that goes all the way round at its seam, where it took the bounds of
   its edges, which a blend can carry a hair past the seam. Header inside the patch,
   with the measurements; not yet reported upstream.
+- `0035-meet-where-a-crossing-crosses-itself.patch` — `IntPatch_Intersection` ends the
+  arcs of a crossing on the exact point where two surfaces are tangent and the crossing
+  crosses itself, and walks the arcs nobody walked. Header inside the patch, with the
+  measurements; not yet reported upstream.

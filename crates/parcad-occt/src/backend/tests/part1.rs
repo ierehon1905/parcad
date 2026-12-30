@@ -690,6 +690,25 @@ fn only_a_point_off_the_result_is_left_to_classify() {
     assert_eq!(first.face_grid_off(&cube(5.0), KEPT_GRID).0.len(), 54);
 }
 
+/// Two solids of a union's result may stand apart or touch, and may not
+/// share material: that is a boolean that cut nothing.
+#[test]
+fn pieces_that_run_through_each_other_are_refused() {
+    let cube = |at: f64| AdHocShape::make_box_point_point(DVec3::splat(at - 5.0), DVec3::splat(at + 5.0)).0;
+    let check = |other: f64| {
+        let (first, second) = (cube(0.0), cube(other));
+        let both = compound_of([&first, &second].into_iter());
+        let doc: Doc = serde_json::from_value(serde_json::json!({"units":"mm","root":2,"nodes":[
+            {"op":"sphere","r":1},{"op":"sphere","r":1},{"op":"union","children":[0,1],"blend":0}]}))
+        .unwrap();
+        require_inputs_kept(&doc, 2, "pair", &[0, 1], &[first, second], &both, &[])
+    };
+    check(30.0).expect("standing apart");
+    check(10.0).expect("touching at a corner");
+    let said = check(5.0).expect_err("overlapping").to_string();
+    assert!(said.contains("run through each other"), "{said}");
+}
+
 /// A curved extrusion placed twice and then moved by an edit is built
 /// once, at the origin, and moved: each build answers what a fresh worker
 /// builds, face for face, and its tag still names its own faces.

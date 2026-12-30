@@ -532,3 +532,11 @@ came of trying other bodies: on a cone the offset began beside its seam (0034, 3
 32 places where 2 did), and a surface that closes to a point stopped the process now
 and then when several threads read it (0033). 0027 is upstream's pull requests 1718
 and 1600; the others are not yet reported upstream.
+
+`patches/0035`: a union of equal shapes that mirror each other. Two such ellipsoids are
+tangent where they cross, at two points, and four arcs of the crossing meet at each. The
+arcs stopped up to 0.0006 mm short of one another, or one of them was missing, so the
+faces were never cut and an operand was dropped, or both came back whole. The arcs now
+end on the exact point. Where that point is a pole, as for shapes turned about their own
+middle, the walk threw and nothing was cut; and a closed crossing lost the piece between
+two seams that lie close together. Both are walked now. Not yet reported upstream.

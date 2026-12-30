@@ -326,6 +326,27 @@ one. Classifying a buried point against the other inputs instead would be
 cheap and is not the same check: a void the kernel left where two inputs
 overlap is inside both.
 
+### A union that leaves two pieces inside each other *(fixed 2026-12-30)*
+
+Two equal ellipsoids that mirror each other, as equal ones turned about one point
+do, touch at two points on the line where they cross, and that line crosses
+itself there. The kernel lost the line at those points. Of 65 such pairs 31 were
+refused, and 21 came back as two whole solids inside each other: watertight, with the
+overlap counted twice, 2 to 14% too much volume, and reported as 2 separate pieces.
+Two turned a quarter about their own middle came back as one body 17% too heavy.
+
+The kernel now ends every arc on the exact point (`vendor/occt-sys/patches/0035`), and
+783 of 785 pairs are right to 0.002%. `union-ellipsoids-round-a-point`,
+`union-two-equal-ellipsoids` and `union-crossed-ellipsoids` in `eval/cases/` hold them.
+
+A small squashed sphere on a large one, their seams 0.25 mm apart, came back uncut
+the same way: the piece of the crossing between the two seams was never walked. It is
+now, and `union-ellipsoid-on-an-ellipsoid` holds it.
+
+A union whose separate solids still share material is refused, naming a point in both.
+Turn one of the two by a degree, make it a few percent larger, or stop them short of
+each other inside a third body.
+
 ### A correct solid can mesh as a closed fragment of itself
 
 A model building a unicorn over MCP (2026-09-14) reported that "unions lost the
