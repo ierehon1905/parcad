@@ -218,3 +218,15 @@ dropping it.
   begins a face that goes all the way round at its seam, where it took the bounds of
   its edges, which a blend can carry a hair past the seam. Header inside the patch,
   with the measurements; not yet reported upstream.
+- `0035-evaluate-a-grid-patch-by-patch.patch` — `GeomGridEval_BSplineSurface` walks a
+  grid patch by patch and works each patch out once, where it did so once for every
+  row. The same bits in half the time. Header inside the patch; not yet reported
+  upstream.
+- `0036-keep-the-patches-on-both-sides-of-a-knot-line.patch` — `GeomAdaptor_Surface`
+  keeps the last four patches it was asked about, so an intersection along a knot
+  line does not work its two sides out again at every step. The same bits. Header
+  inside the patch, with the measurements; not yet reported upstream.
+- `0037-mesh-an-offset-from-the-surface-itself.patch` — `BRepMesh_NURBSRangeSplitter`
+  reads an offset surface's points from the surface, where it fitted a B-spline to
+  every iso line first. Header inside the patch, with the measurements; not yet
+  reported upstream.

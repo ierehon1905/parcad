@@ -1,0 +1,152 @@
+Mesh an offset surface from the surface itself.
+
+What it changes
+  BRepMesh_NURBSRangeSplitter thins its rows and columns by a few points read along
+  each iso line. An offset surface has no iso line to give: Geom_OffsetSurface fits a
+  B-spline to one, up to degree 14, for every row and column. The points now come from
+  the surface, which is exact where the fit was within 1e-7. Where the surface has no
+  normal to offset along, as at a pole, the fitted line serves as before.
+
+Measured
+  The part of 0035, 37 faces: meshed in 0.24 s where it took 0.67, the same 66538
+  triangles, volume and area.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_NURBSRangeSplitter.cxx
++++ b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_NURBSRangeSplitter.cxx
+@@ -13,6 +13,9 @@
+ // Alternatively, this file may be used under the terms of Open CASCADE
+ // commercial license or contractual agreement.
+ 
++#include <GeomAdaptor_Surface.hxx>
++#include <Standard_Failure.hxx>
++#include <Standard_ErrorHandler.hxx>
+ #include <BRepMesh_NURBSRangeSplitter.hxx>
+ 
+ #include <algorithm>
+@@ -48,6 +51,11 @@
+         myCurrControlParam(0.0),
+         myPrevControlParam(0.0)
+   {
++    const occ::handle<GeomAdaptor_Surface> aSurface = new GeomAdaptor_Surface(mySurface);
++    if (aSurface->GetType() == GeomAbs_OffsetSurface)
++    {
++      myOffset = aSurface;
++    }
+   }
+ 
+   //! Returns map of parameters supposed to be removed.
+@@ -71,11 +79,14 @@
+     for (int i = aStartIndex; i <= aEndIndex; ++i)
+     {
+       myCurrParam = myParams->Value(i);
+-      myIso =
+-        new GeomAdaptor_Curve(myIsoU ? mySurface->UIso(myCurrParam) : mySurface->VIso(myCurrParam));
++      myIso.Nullify();
++      if (myOffset.IsNull())
++      {
++        extractIso();
++      }
+ 
+       myPrevControlParam = myControlParams->Value(1);
+-      myIso->D1(myPrevControlParam, myPrevControlPnt, myPrevControlVec);
++      isoD1(myPrevControlParam, myPrevControlPnt, myPrevControlVec);
+       for (int j = 2; j <= myControlParams->Length();)
+       {
+         j += checkControlPointAndMoveOn(j);
+@@ -86,16 +97,71 @@
+   }
+ 
+ private:
++  //! Extracts the current iso line as a curve.
++  void extractIso()
++  {
++    myIso =
++      new GeomAdaptor_Curve(myIsoU ? mySurface->UIso(myCurrParam) : mySurface->VIso(myCurrParam));
++  }
++
++  //! Point of the current iso line. An offset surface has no iso line of its own to give and
++  //! fits a B-spline to one, so its points are taken from the surface itself, and the fitted
++  //! line serves only where the surface has no normal to offset along.
++  gp_Pnt isoD0(const double theParam)
++  {
++    if (myIso.IsNull())
++    {
++      try
++      {
++        OCC_CATCH_SIGNALS
++        return myIsoU ? myOffset->Value(myCurrParam, theParam)
++                      : myOffset->Value(theParam, myCurrParam);
++      }
++      catch (Standard_Failure const&)
++      {
++        extractIso();
++      }
++    }
++    return myIso->Value(theParam);
++  }
++
++  //! Point and first derivative of the current iso line, taken as isoD0() takes them.
++  void isoD1(const double theParam, gp_Pnt& thePnt, gp_Vec& theVec)
++  {
++    if (myIso.IsNull())
++    {
++      try
++      {
++        OCC_CATCH_SIGNALS
++        gp_Vec anAcross;
++        if (myIsoU)
++        {
++          myOffset->D1(myCurrParam, theParam, thePnt, anAcross, theVec);
++        }
++        else
++        {
++          myOffset->D1(theParam, myCurrParam, thePnt, theVec, anAcross);
++        }
++        return;
++      }
++      catch (Standard_Failure const&)
++      {
++        extractIso();
++      }
++    }
++    myIso->D1(theParam, thePnt, theVec);
++  }
++
+   //! Checks the given control point for deviation.
+   //! Returns number of steps to be used to move point iterator.
+   int checkControlPointAndMoveOn(const int theIndex)
+   {
+     int aMoveSteps     = 0;
+     myCurrControlParam = myControlParams->Value(theIndex);
+-    myIso->D1(myCurrControlParam, myCurrControlPnt, myCurrControlVec);
++    isoD1(myCurrControlParam, myCurrControlPnt, myCurrControlVec);
+ 
+     const double aMidParam = 0.5 * (myPrevControlParam + myCurrControlParam);
+-    const gp_Pnt aMidPnt   = myIso->Value(aMidParam);
++    const gp_Pnt aMidPnt   = isoD0(aMidParam);
+ 
+     const double aSqDist =
+       BRepMesh_GeomTool::SquareDeflectionOfSegment(myPrevControlPnt, myCurrControlPnt, aMidPnt);
+@@ -149,10 +215,10 @@
+   {
+     gp_Pnt aTmpPnt;
+     gp_Vec aTmpVec;
+-    myIso->D1(theParam, aTmpPnt, aTmpVec);
++    isoD1(theParam, aTmpPnt, aTmpVec);
+ 
+     const double aTmpMidParam = 0.5 * (myPrevControlParam + theParam);
+-    const gp_Pnt aTmpMidPnt   = myIso->Value(aTmpMidParam);
++    const gp_Pnt aTmpMidPnt   = isoD0(aTmpMidParam);
+ 
+     // Lets check next parameter.
+     // If it also fits deflection, we can remove previous parameter.
+@@ -200,6 +266,7 @@
+ 
+   IMeshTools_Parameters                 myParameters;
+   NCollection_Handle<GeomAdaptor_Curve> myIso;
++  occ::handle<GeomAdaptor_Surface>      myOffset; //!< the surface, where it is an offset one
+ 
+   double myCurrParam;
+ 

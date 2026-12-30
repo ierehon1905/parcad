@@ -532,3 +532,10 @@ came of trying other bodies: on a cone the offset began beside its seam (0034, 3
 32 places where 2 did), and a surface that closes to a point stopped the process now
 and then when several threads read it (0033). 0027 is upstream's pull requests 1718
 and 1600; the others are not yet reported upstream.
+
+`patches/0035` to `0037`: the same part hollowed in less time. A steam top of three
+tubes blended to a bell took 5.9 s, and much of it worked the same patches of its
+B-spline faces out again: once for every row of a grid (0035), once for every step
+along a knot line (0036), and once more while a B-spline was fitted to every line the
+mesher looked at (0037). 0035 and 0036 return the same bits; 0037 reads the exact
+point where it read one within 1e-7. None is reported upstream yet.

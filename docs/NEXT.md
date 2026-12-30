@@ -269,6 +269,12 @@ mouth: Fusion's Revolve, Sweep, Shell with faces picked.
   274 corpus and example shells that do not, most are too, and eight passed 60 s that
   had answered in 0.4 to 33 s: walled lofts of splines, and `motor-mount` with sharp
   corners, where four pairs of cones take 9 s each in `IntTools_EdgeEdge`.
+- **What is left of `shell`'s time.** The steam top takes 3 s of a Mac where it took
+  5.9 (`vendor/occt-sys/patches`, 0035 to 0037, 2026-12-30). The most of the rest is
+  crossing every two of its 37 faces, twice: in the offset, and again to see that the
+  wall does not cross itself. In that, `IntCurveSurface_HInter` lays a net over the
+  part of a face near an edge and throws it away for the next edge, and
+  `GeomLib_CheckCurveOnSurface` looks for the widest gap with a swarm of particles.
 - **A cut through a hollow bell's pole.** A turned bell whose crown closes to a point,
   hollowed to 1 mm and cut in half exactly through its axis, is refused as sealing a
   void it does not have. With three tubes blended in, the same cut 0.5 or 1 mm off the
