@@ -29,9 +29,10 @@ export async function count(env: Env, what: string, now = Date.now()): Promise<v
 /**
  * Counts how a sign-in ended, beside the pages' totals and not in KV, whose writes a sign-in needs: `failed` where
  * Google, GitHub, ChatGPT or this server did not manage it, never where the person gave up or typed a wrong code.
+ * `resent` is a code that Cloudflare would not send and Resend was given, whatever came of the sign-in.
  * An alert is read from it (docs/HOSTING.md, "Alerts"). No count is worth a sign-in, so one that fails is let go.
  */
-export async function countSignIn(env: Env, way: Provider | "email" | "test" | "server", ended: "done" | "failed", now = Date.now()): Promise<void> {
+export async function countSignIn(env: Env, way: Provider | "email" | "test" | "server", ended: "done" | "failed" | "resent", now = Date.now()): Promise<void> {
   await adding(env, "sign_in", `${ended}_${way}`, now)?.run().catch(() => undefined);
 }
 

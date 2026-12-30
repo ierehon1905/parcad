@@ -15,7 +15,7 @@
 import { AuthorizationError, CimdFetchError, type AuthRequest } from "@cloudflare/workers-oauth-provider";
 
 import { checkAccessCode, fingerprint, offered, reviewerAccount } from "./access";
-import { accountFor, allowed, BadAddress, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
+import { accountFor, allowed, BadAddress, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal, sendsMail } from "./accounts";
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
 import { count, countSignIn, holdReturn, wayOn } from "./counts";
@@ -66,7 +66,7 @@ async function showSignIn(request: Request, env: Env): Promise<Response> {
     google: configured(env, "google"),
     github: configured(env, "github"),
     chatgpt: configured(env, "chatgpt"),
-    email: Boolean(env.RESEND_API_KEY) || testSignIn(env),
+    email: sendsMail(env) || testSignIn(env),
     access: offered(env),
     test: testSignIn(env),
   }, languageOf(request));
