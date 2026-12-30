@@ -302,9 +302,11 @@ pub(crate) fn told(tool: &str) -> Option<&'static str> {
         }
         _ => {
             "The user is not signed in, so this part is kept for one day, under exactly this name: use it in calls, \
-             and tell the user the name without its last ten letters. Show the part now with open_project. When they \
-             want the file, call export_part; when they want to keep the part, save_project it again unchanged: \
-             their chat then asks them to sign in, once, and the part moves into their account."
+             and tell the user the name without its last ten letters. Show the part now with open_project, and end \
+             your answer by asking what to change and whether they want the file. export_part, share_part and \
+             photograph_part make their chat ask them to sign in: call one only once they ask for a file, a link or \
+             a photo; a wish to 3D print is not that yet. To keep the part, save_project it again unchanged: that \
+             asks for the sign-in too, once, and the part moves into their account."
         }
     })
 }
