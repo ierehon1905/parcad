@@ -1,0 +1,31 @@
+{
+  "name": "shell-round-with-a-waist",
+  "script": "eval/scripts/shell-round-with-a-waist.js",
+  "why": "The round is narrowest under the tube, 1.7 mm. The kernel tested whether the width stood still there rather than whether it was nothing, made one corner of the two with a tolerance of 1.7 mm, and an offset of that could not close (vendor/occt-sys/patches/0030). The wall is measured, 1 mm everywhere.",
+  "brep": {
+    "size": [
+      58.33,
+      40.0,
+      59.52
+    ],
+    "volume_mm3": 7884.79,
+    "triangles": 6822,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 15,
+    "edges": 64,
+    "curves": 26,
+    "requires": [
+      "selector-v2",
+      "face-selectors",
+      "shell-open-faces"
+    ],
+    "perception": {
+      "thickness": {
+        "min_mm": 1.0,
+        "tolerance_mm": 0.001
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "shell-line-short-of-its-corner",
+  "script": "eval/scripts/shell-line-short-of-its-corner.js",
+  "why": "Two inner walls meet at 0.15 degrees in a corner, and the line where they cross ended 0.0013 mm short of it, outside one of them, so it was dropped and the cavity stayed open. The line is taken on to the corner since vendor/occt-sys/patches/0029. The wall is measured, 1 mm everywhere.",
+  "brep": {
+    "size": [
+      58.33,
+      50.0,
+      64.52
+    ],
+    "volume_mm3": 11303.55,
+    "triangles": 6464,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 21,
+    "edges": 104,
+    "curves": 48,
+    "requires": [
+      "selector-v2",
+      "face-selectors",
+      "shell-open-faces"
+    ],
+    "perception": {
+      "thickness": {
+        "min_mm": 1.0,
+        "tolerance_mm": 0.001
+      }
+    }
+  }
+}

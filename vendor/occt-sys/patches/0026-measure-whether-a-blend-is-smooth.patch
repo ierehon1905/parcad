@@ -1,0 +1,105 @@
+Measure whether a blend is smooth before writing down that it is.
+
+What it fixes
+  ChFi3d_evalconti codes the regularity of every edge a fillet or a chamfer leaves.
+  For two different faces it returned GeomAbs_G1 without looking at them. A ball that
+  runs out of face rests on the sharp edge instead, and there its blend meets the
+  face beyond the edge at an angle: a crease, written down as a smooth join.
+
+  ChFi3d::IsTangentFaces trusts that note, so BRepOffset_Analyse calls the edge
+  tangential. An offset then never intersects the two faces, leaves both untrimmed,
+  and the thick solid or the cavity does not close.
+
+  The normals either side are now compared at eleven points between the ends, and
+  an edge where they part by more than 0.01 rad is coded GeomAbs_C0.
+
+Measured
+  A 6 mm tube leaving a cylinder, a box and a flat plate at 50 degrees, blended with
+  r = 1, 2 and 3 mm at 243 positions. Over every edge of the 226 blends that built:
+    creases noted as smooth   75 -> 0
+    joins noted as creased     0 -> 0
+  Every join read under 1e-4 rad and every crease over 0.03, so the limit of 0.01
+  stands in empty ground. Hollowed to 1 mm with every pair of faces intersected,
+  178 of the 243 built and 18 of those were wrong; now 217 build and none is.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
+@@ -46,6 +46,7 @@
+ #include <Geom2d_BezierCurve.hxx>
+ #include <Geom2d_BSplineCurve.hxx>
+ #include <Geom2d_Circle.hxx>
++#include <Geom2d_Curve.hxx>
+ #include <Geom2d_Ellipse.hxx>
+ #include <Geom2d_Hyperbola.hxx>
+ #include <Geom2d_Line.hxx>
+@@ -586,18 +587,62 @@
+ }
+ 
+ //=======================================================================
++// function : isSmoothAcross
++// purpose  : Whether the faces share a tangent plane all along the edge. The
++//           ball that rests on a sharp edge leaves its blend at an angle to
++//           the face beyond that edge.
++//=======================================================================
++static bool isSmoothAcross(const TopoDS_Edge& E, const TopoDS_Face& F1, const TopoDS_Face& F2)
++{
++  // Blends that touch a face read under 1e-4 rad and creases over 0.03.
++  constexpr double THE_ANGLE_TOL  = 0.01;
++  constexpr int    THE_NB_SAMPLES = 11;
++
++  double                          aFirst1, aLast1, aFirst2, aLast2;
++  const occ::handle<Geom2d_Curve> aC1 = BRep_Tool::CurveOnSurface(E, F1, aFirst1, aLast1);
++  const occ::handle<Geom2d_Curve> aC2 = BRep_Tool::CurveOnSurface(E, F2, aFirst2, aLast2);
++  if (aC1.IsNull() || aC2.IsNull())
++  {
++    return false;
++  }
++  const BRepAdaptor_Surface aS1(F1, false);
++  const BRepAdaptor_Surface aS2(F2, false);
++  for (int i = 0; i < THE_NB_SAMPLES; ++i)
++  {
++    // Between the ends: a blend's normal can vanish at a vertex.
++    const double   aRatio = (i + 0.5) / THE_NB_SAMPLES;
++    const gp_Pnt2d aUV1   = aC1->Value(aFirst1 + (aLast1 - aFirst1) * aRatio);
++    const gp_Pnt2d aUV2   = aC2->Value(aFirst2 + (aLast2 - aFirst2) * aRatio);
++    gp_Pnt         aPnt;
++    gp_Vec         aDU1, aDV1, aDU2, aDV2;
++    aS1.D1(aUV1.X(), aUV1.Y(), aPnt, aDU1, aDV1);
++    aS2.D1(aUV2.X(), aUV2.Y(), aPnt, aDU2, aDV2);
++    const gp_Vec aN1 = aDU1 ^ aDV1;
++    const gp_Vec aN2 = aDU2 ^ aDV2;
++    if (aN1.Magnitude() < gp::Resolution() || aN2.Magnitude() < gp::Resolution())
++    {
++      continue;
++    }
++    // The faces are not turned outward yet: a smooth join can read as half a turn.
++    const double anAngle = aN1.Angle(aN2);
++    if (std::min(anAngle, M_PI - anAngle) > THE_ANGLE_TOL)
++    {
++      return false;
++    }
++  }
++  return true;
++}
++
++//=======================================================================
+ // function : evalconti
+-// purpose  : Method very fast to code regularities CN. It is necessary to
+-//           refine the processing.
++// purpose  : The regularity to code on an edge of the result.
+ //=======================================================================
+-GeomAbs_Shape ChFi3d_evalconti(const TopoDS_Edge& /*E*/,
+-                               const TopoDS_Face& F1,
+-                               const TopoDS_Face& F2)
++GeomAbs_Shape ChFi3d_evalconti(const TopoDS_Edge& E, const TopoDS_Face& F1, const TopoDS_Face& F2)
+ {
+   GeomAbs_Shape cont = GeomAbs_G1;
+   if (!F1.IsSame(F2))
+   {
+-    return cont;
++    return isSmoothAcross(E, F1, F2) ? cont : GeomAbs_C0;
+   }
+   TopoDS_Face F = F1;
+   F.Orientation(TopAbs_FORWARD);

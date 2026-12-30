@@ -514,7 +514,7 @@ above 0.05° or 1 % of 1/R; the number is the reply's `curvature_jump_per_mm`.
 A G2 corner patch, an n-sided patch with curvature constraints, is the open
 item in docs/NEXT.md.
 
-### A sharp shell builds three corpus parts a round one cannot, and loses nine
+### A sharp shell loses parts a round one builds, and builds a few it cannot
 
 `shell(t, { corners: "sharp" })` shrinks the part with `GeomAbs_Intersection`
 joins instead of `GeomAbs_Arc`, so an inside corner of the cavity stays square,
@@ -522,31 +522,22 @@ as Fusion's Shell leaves it. Where it builds it is exact: the L block of
 `eval/cases/shell-sharp-corners.json` holds 958.000 mm³ to the digit, where the
 round default leaves 956.283, 0.18 % apart, which is more than the corpus
 tolerates, so a Fusion shell recreated here needs the sharp join to hit its
-volume. Measured over every corpus and seed part shelled by 1 mm on 2026-11-09
+volume. Measured over every corpus and seed part shelled by 1 mm on 2026-12-30
 (`crates/parcad-occt/examples/shell_corners.rs`, one process per part and
-join, after a
-wall check replaced the volume identity): of 246
-scripts, 31 are several bodies and 45 do not build unshelled; of the 170 left,
-51 shell both ways, 9 only round (`fillet-spans-seam-and-rim`, `rounded-plate`,
-`smooth-uprights`, `stadium-extrude`, `tangent-blend`,
-`tangent-blend-retainer`, `thickness-under-a-fillet`, `pipe-tee`,
-`shaft-coupler`), 3 only sharp (`fillet-past-a-hole`, `smooth-bar-root`,
-`plate-stand`), 95 neither, and 12 abort the kernel with either join, the
-five shells of a shell among them (on those the offset builder throws
-`StdFail_NotDone` through the binding, which the worker's crash handling
-reports as a kernel crash; the same with either join).
+join): of 380 scripts, 81 are several bodies and 59 do not build unshelled; of
+the 240 left, 82 shell both ways, 37 only round, 5 only sharp (`clevis`,
+`doll-chair`, `fillet-past-a-hole`, `slot-nicks-boss`, `smooth-bar-root`), 107
+neither, and 9 stop the kernel or run past 60 s with one join or the other,
+the walled lofts of splines among them. Nearly all of the 37 have a fillet or a
+chamfer that ends on another edge: crossing every pair of offset faces, which
+the kernel does since that day, gave round 32 parts and sharp 8.
 Where both build, sharp leaves up to 0.71 % more material, the square inside
-corners, and takes the same time (medians 135 against 159 ms). Where only one
+corners, and takes the same time (medians 63 against 77 ms). Where only one
 builds, the other's offset mostly fails to close: a round of the wall's radius
 has no room on a fillet or a step narrower than the wall, and an intersection
 join runs two faces past each other where a round would have turned. So round
 stays the default; a step or fillet narrower than the wall takes
-`corners: "sharp"`, a turned wall is `revolve`'s `wall`, and a bell blended to
-tubes is its outside minus a cavity built the same way (docs/DSL_GAPS.md,
-"hollowing a part with faces left open"). In September, over 144 parts, sharp
-built none that round could not and lost 5; two of today's three are parts the
-corpus gained in October, and `plate-stand`'s round offset aborts the kernel
-today.
+`corners: "sharp"`, and a turned wall is `revolve`'s `wall`.
 
 ## Selecting edges
 

@@ -1,0 +1,31 @@
+{
+  "name": "shell-tube-on-a-cone-seam",
+  "script": "eval/scripts/shell-tube-on-a-cone-seam.js",
+  "why": "A tube blended to a cone over its seam. The round's edge ends 6e-7 of a radian past the seam, the enlarged cone began there instead of at the seam, and the circle where it meets the floor was cut in two that could not be joined: every shell with a blend over the seam of a cone was refused, 30 of 32 tried. It begins at the seam since vendor/occt-sys/patches/0034. The wall is measured, 1 mm everywhere.",
+  "brep": {
+    "size": [
+      64.0,
+      47.99,
+      30.0
+    ],
+    "volume_mm3": 5717.27,
+    "triangles": 11156,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 13,
+    "edges": 48,
+    "curves": 14,
+    "requires": [
+      "selector-v2",
+      "face-selectors",
+      "shell-open-faces"
+    ],
+    "perception": {
+      "thickness": {
+        "min_mm": 1.0,
+        "tolerance_mm": 0.001
+      }
+    }
+  }
+}

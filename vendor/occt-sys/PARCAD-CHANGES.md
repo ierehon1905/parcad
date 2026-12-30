@@ -514,3 +514,21 @@ broken geometry for fillet failures outside this configuration — the open
 #900, #1177, #1371, #1427, #1430). parcad's own gates (`check_blend`, the
 worker's watertight backstop) stay, because they do not depend on knowing why a
 shape is wrong. The patch has not yet been offered upstream; it should be.
+
+`patches/0026` to `0034`: hollowing a part that has a blend across a sharp edge. The
+ball that makes the blend rests on the edge for a while and leaves a crease there, and
+five separate steps took such a part wrong: the crease was recorded as smooth (0026);
+the offset faces were taken in the order of their addresses, so one part built or
+failed from run to run (0027); a crease past the end of a face refused the face
+(0028); a line that ends where two faces turn tangent stopped short of its corner
+(0029); and a blend was pinched at its waist (0030). A sixth was in the question
+whether a point is inside the solid, which one sound part answered wrong (0031). With
+`MakeThickSolidByJoinSharp` crossing every pair of faces that can meet
+(`../opencascade-sys/PARCAD-CHANGES.md`, 0032), 222 of 243 positions of a tube on a
+cylinder or a box hollow to 1 mm through every check ParCAD makes, where 95 did.
+16 have no blend to begin with, one has a blend that is not a valid solid, and the
+last 4 fold over themselves, the blend being tighter than the wall is thick. Two more
+came of trying other bodies: on a cone the offset began beside its seam (0034, 32 of
+32 places where 2 did), and a surface that closes to a point stopped the process now
+and then when several threads read it (0033). 0027 is upstream's pull requests 1718
+and 1600; the others are not yet reported upstream.

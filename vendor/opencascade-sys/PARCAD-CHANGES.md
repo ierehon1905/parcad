@@ -504,9 +504,12 @@ local names were renamed as well. 0.0.7's first Windows build failed on this.
 
 `MakeThickSolidByJoin` with the join chosen (`include/wrapper.hxx`, declared
 in `src/lib.rs`): `sharp` passes `GeomAbs_Intersection`, extending offset faces
-until they meet, instead of the default `GeomAbs_Arc`. Every other argument is
-the default. Measured against `GeomAbs_Arc` over the corpus in docs/GOTCHAS.md,
-"A sharp shell builds three corpus parts a round one cannot, and loses nine".
+until they meet, instead of the default `GeomAbs_Arc`. `Intersection` is `true`
+since 2026-12-30: every pair of offset faces is crossed, where the default crosses
+those that were neighbours. Two faces that did not touch can meet once moved, and
+then nothing trimmed them. Measured on the 243 positions of
+`../occt-sys/PARCAD-CHANGES.md`, patches 0026 to 0034. The joins are measured against
+`GeomAbs_Arc` over the corpus in docs/GOTCHAS.md, "A sharp shell loses parts a round one builds, and builds a few it cannot".
 
 ## Not changed
 

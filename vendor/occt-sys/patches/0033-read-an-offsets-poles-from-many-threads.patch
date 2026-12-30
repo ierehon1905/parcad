@@ -1,0 +1,175 @@
+Keep the osculating surfaces of an offset where many threads can read them.
+
+What it changes
+  Geom_OsculatingSurface, which an offset surface asks near a point where its basis
+  closes to a point, keeps its surfaces in std::vector. It kept them in
+  NCollection_Sequence, whose Value(), const as it is, writes down which node it read
+  last and starts from there the next time. BOPAlgo_PaveFiller evaluates one offset
+  surface from many threads, so one thread followed the index another had just written
+  from the node of a third, and ran off the end of the list.
+  No other class of TKG3d, TKG2d or TKBRep keeps a sequence as a member.
+
+Measured
+  A turned bell with a round crown, one tube blended to its side, hollowed to 1 mm:
+  24 runs, 3 stopped by SIGSEGV in UOsculatingSurface; with three tubes 24 runs, 3
+  stopped, and 40 runs, 6 stopped. Without the patches before this one 1 and 4 of 24.
+  With it 60 runs of each, none stopped.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingData/TKG3d/Geom/Geom_OsculatingSurface.cxx
++++ b/src/ModelingData/TKG3d/Geom/Geom_OsculatingSurface.cxx
+@@ -109,9 +109,9 @@
+   double TolMin    = 0.; // consider all singularities below Tol, not just above 1.e-12
+   bool   OsculSurf = true;
+   myBasisSurf      = occ::down_cast<Geom_Surface>(theBS->Copy());
+-  myOsculSurf1.Clear();
+-  myOsculSurf2.Clear();
+-  myKdeg.Clear();
++  myOsculSurf1.clear();
++  myOsculSurf2.clear();
++  myKdeg.clear();
+ 
+   if ((theBS->IsKind(STANDARD_TYPE(Geom_BSplineSurface)))
+       || (theBS->IsKind(STANDARD_TYPE(Geom_BezierSurface))))
+@@ -205,7 +205,7 @@
+               }
+               if (OsculSurf)
+               {
+-                myOsculSurf1.Append(L);
++                myOsculSurf1.push_back(L);
+               }
+               else
+               {
+@@ -237,8 +237,8 @@
+                 }
+                 if (OsculSurf)
+                 {
+-                  myOsculSurf2.Append(L);
+-                  myKdeg.Append(k);
++                  myOsculSurf2.push_back(L);
++                  myKdeg.push_back(k);
+                 }
+               }
+             }
+@@ -267,8 +267,8 @@
+               }
+               if (OsculSurf)
+               {
+-                myOsculSurf2.Append(L);
+-                myKdeg.Append(k);
++                myOsculSurf2.push_back(L);
++                myKdeg.push_back(k);
+               }
+               else
+               {
+@@ -306,7 +306,7 @@
+               }
+               if (OsculSurf)
+               {
+-                myOsculSurf1.Append(L);
++                myOsculSurf1.push_back(L);
+               }
+               else
+               {
+@@ -337,8 +337,8 @@
+                 }
+                 if (OsculSurf)
+                 {
+-                  myOsculSurf2.Append(L);
+-                  myKdeg.Append(k);
++                  myOsculSurf2.push_back(L);
++                  myKdeg.push_back(k);
+                 }
+               }
+             }
+@@ -367,8 +367,8 @@
+               }
+               if (OsculSurf)
+               {
+-                myOsculSurf2.Append(L);
+-                myKdeg.Append(k);
++                myOsculSurf2.push_back(L);
++                myKdeg.push_back(k);
+               }
+               else
+               {
+@@ -441,7 +441,7 @@
+ 
+     if (myAlong[0] && NV == 1)
+     {
+-      theL  = myOsculSurf1.Value(NU);
++      theL  = myOsculSurf1[NU - 1];
+       along = true;
+     }
+     if (myAlong[1] && (NV == NbVK - 1) && !isToSkipSecond)
+@@ -449,11 +449,11 @@
+       // theT means that derivative vector of osculating surface is opposite
+       // to the original. This happens when (v-t)^k is negative, i.e.
+       // difference between degrees (k) is odd and t is the last parameter
+-      if (myKdeg.Value(NU) % 2)
++      if (myKdeg[NU - 1] % 2)
+       {
+         theT = true;
+       }
+-      theL  = myOsculSurf2.Value(NU);
++      theL  = myOsculSurf2[NU - 1];
+       along = true;
+     }
+   }
+@@ -511,16 +511,16 @@
+ 
+     if (myAlong[2] && NU == 1)
+     {
+-      theL  = myOsculSurf1.Value(NV);
++      theL  = myOsculSurf1[NV - 1];
+       along = true;
+     }
+     if (myAlong[3] && (NU == NbUK - 1) && !isToSkipSecond)
+     {
+-      if (myKdeg.Value(NV) % 2)
++      if (myKdeg[NV - 1] % 2)
+       {
+         theT = true;
+       }
+-      theL  = myOsculSurf2.Value(NV);
++      theL  = myOsculSurf2[NV - 1];
+       along = true;
+     }
+   }
+--- a/src/ModelingData/TKG3d/Geom/Geom_OsculatingSurface.pxx
++++ b/src/ModelingData/TKG3d/Geom/Geom_OsculatingSurface.pxx
+@@ -19,12 +19,12 @@
+ 
+ #include <GeomAbs_IsoType.hxx>
+ #include <Geom_BSplineSurface.hxx>
+-#include <NCollection_Sequence.hxx>
+ #include <Standard_Integer.hxx>
+ #include <Standard_Real.hxx>
+ #include <NCollection_Array1.hxx>
+ 
+ #include <array>
++#include <vector>
+ 
+ class Geom_Surface;
+ class Geom_BSplineSurface;
+@@ -121,12 +121,13 @@
+   void clearOsculFlags();
+ 
+ private:
+-  occ::handle<Geom_Surface>                              myBasisSurf;
+-  double                                                 myTol;
+-  NCollection_Sequence<occ::handle<Geom_BSplineSurface>> myOsculSurf1;
+-  NCollection_Sequence<occ::handle<Geom_BSplineSurface>> myOsculSurf2;
+-  NCollection_Sequence<int>                              myKdeg;
+-  std::array<bool, 4>                                    myAlong;
++  // One surface is read by many threads, and a NCollection_Sequence writes where it was last read.
++  occ::handle<Geom_Surface>                     myBasisSurf;
++  double                                        myTol;
++  std::vector<occ::handle<Geom_BSplineSurface>> myOsculSurf1;
++  std::vector<occ::handle<Geom_BSplineSurface>> myOsculSurf2;
++  std::vector<int>                              myKdeg;
++  std::array<bool, 4>                           myAlong;
+ };
+ 
+ #endif // _Geom_OsculatingSurface_HeaderFile

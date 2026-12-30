@@ -691,7 +691,7 @@ shape. Three things came with it in `history.hxx`:
 `offset_surface` already did; `OffsetJoin::Intersection` extends the offset
 faces until they meet, over `opencascade-sys`'s `MakeThickSolidByJoinSharp`.
 It is what `shell(t, { corners: "sharp" })` shrinks the part with. Measured
-against `Arc` over every corpus and seed part in docs/GOTCHAS.md, "A sharp shell builds three corpus parts a round one cannot, and loses nine".
+against `Arc` over every corpus and seed part in docs/GOTCHAS.md, "A sharp shell loses parts a round one builds, and builds a few it cannot".
 
 ## `Shape::bounds_enclosing`
 

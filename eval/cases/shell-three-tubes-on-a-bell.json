@@ -1,0 +1,31 @@
+{
+  "name": "shell-three-tubes-on-a-bell",
+  "script": "eval/scripts/shell-three-tubes-on-a-bell.js",
+  "why": "A bell whose crown closes to a point, three tubes blended into it, hollowed with four openings: the shape of the steam top's recreation. One offset surface is read by many threads, and the list it reads wrote down where it was last read, so the worker stopped with a segmentation fault about once in eight builds. Fixed in vendor/occt-sys/patches/0033; one run here cannot show it, the header has the counts. The wall is measured, 1 mm everywhere.",
+  "brep": {
+    "size": [
+      57.86,
+      60.55,
+      39.54
+    ],
+    "volume_mm3": 5466.0,
+    "triangles": 57348,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 20,
+    "edges": 86,
+    "curves": 25,
+    "requires": [
+      "section-curves",
+      "face-selectors",
+      "shell-open-faces"
+    ],
+    "perception": {
+      "thickness": {
+        "min_mm": 1.0,
+        "tolerance_mm": 0.001
+      }
+    }
+  }
+}

@@ -1,0 +1,223 @@
+Offset faces in the order they were made, not by where they sit in memory.
+
+What it fixes
+  BRepOffset_MakeOffset::BuildOffsetByArc walked a map hashed on addresses. The order
+  of the faces decided which of two was the first argument of an intersection, and
+  an intersection does not always answer both ways round alike, so one part built on
+  some runs and was refused on others. The faces are now taken in the order they
+  were bound. A cap's splits are turned against the offset faces beside them, which
+  the first change needs: their orientation had followed the order too.
+
+Measured
+  A 6 mm tube through the edge of a box, r = 2 mm, hollowed to 1 mm: built on about
+  one run in ten before. It is refused on every run now, for a line that stops short
+  of its corner, which 0029 mends.
+
+Upstream status: https://github.com/Open-Cascade-SAS/OCCT/pull/1718 and
+https://github.com/Open-Cascade-SAS/OCCT/pull/1600, both open on 2026-12-30, taken as
+they stand without their tests. Drop this patch once a release carries both.
+
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_MakeLoops.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_MakeLoops.cxx
+@@ -18,6 +18,7 @@
+ #include <BRep_Tool.hxx>
+ #include <BRep_TVertex.hxx>
+ #include <BRepAlgo_AsDes.hxx>
++#include <BRepAlgo_Image.hxx>
+ #include <BRepAlgo_Loop.hxx>
+ #include <BRepOffset_Analyse.hxx>
+ #include <BRepOffset_MakeLoops.hxx>
+@@ -30,6 +31,7 @@
+ #include <TopoDS_Vertex.hxx>
+ #include <TopoDS_Shape.hxx>
+ #include <TopTools_ShapeMapHasher.hxx>
++#include <NCollection_DataMap.hxx>
+ #include <NCollection_Map.hxx>
+ 
+ #include <cstdio>
+@@ -213,6 +215,87 @@
+ 
+ //=================================================================================================
+ 
++// Reverses a split of a cap whose edges shared with the offset faces run the same way as in them,
++// so that the orientation of the split does not depend on which face BRepTools_Quilt visits first.
++static void orientSplitsAgainstOffsetFaces(NCollection_List<TopoDS_Shape>&       theSplits,
++                                           const TopoDS_Shape&                   theCap,
++                                           const NCollection_List<TopoDS_Shape>& theCaps,
++                                           const occ::handle<BRepAlgo_AsDes>&    theAsDes,
++                                           const BRepAlgo_Image&                 theImage)
++{
++  // Orientation of every edge in the offset faces bordering the cap.
++  NCollection_DataMap<TopoDS_Shape, TopAbs_Orientation, TopTools_ShapeMapHasher> anOffsetEdges;
++  NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>                         aSeen;
++  for (NCollection_List<TopoDS_Shape>::Iterator anEdgeIt(theAsDes->Descendant(theCap));
++       anEdgeIt.More();
++       anEdgeIt.Next())
++  {
++    if (!theAsDes->HasAscendant(anEdgeIt.Value()))
++    {
++      continue;
++    }
++    for (NCollection_List<TopoDS_Shape>::Iterator aFaceIt(theAsDes->Ascendant(anEdgeIt.Value()));
++         aFaceIt.More();
++         aFaceIt.Next())
++    {
++      const TopoDS_Shape& aFace = aFaceIt.Value();
++      bool                isCap = false;
++      for (NCollection_List<TopoDS_Shape>::Iterator aCapIt(theCaps); aCapIt.More(); aCapIt.Next())
++      {
++        isCap = isCap || aCapIt.Value().IsSame(aFace);
++      }
++      if (isCap || !aSeen.Add(aFace))
++      {
++        continue;
++      }
++      NCollection_List<TopoDS_Shape> aSplits;
++      theImage.LastImage(aFace, aSplits);
++      for (NCollection_List<TopoDS_Shape>::Iterator aSplitIt(aSplits); aSplitIt.More();
++           aSplitIt.Next())
++      {
++        for (TopExp_Explorer anExp(aSplitIt.Value(), TopAbs_EDGE); anExp.More(); anExp.Next())
++        {
++          anOffsetEdges.Bind(anExp.Current(), anExp.Current().Orientation());
++        }
++      }
++    }
++  }
++  for (NCollection_List<TopoDS_Shape>::Iterator aSplitIt(theSplits); aSplitIt.More();
++       aSplitIt.Next())
++  {
++    NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher> aCount;
++    for (TopExp_Explorer anExp(aSplitIt.Value(), TopAbs_EDGE); anExp.More(); anExp.Next())
++    {
++      int* aN = aCount.ChangeSeek(anExp.Current());
++      if (aN != nullptr)
++      {
++        ++*aN;
++      }
++      else
++      {
++        aCount.Bind(anExp.Current(), 1);
++      }
++    }
++    int aSame     = 0;
++    int aOpposite = 0;
++    for (TopExp_Explorer anExp(aSplitIt.Value(), TopAbs_EDGE); anExp.More(); anExp.Next())
++    {
++      const TopAbs_Orientation* anOri = anOffsetEdges.Seek(anExp.Current());
++      if (anOri == nullptr || aCount.Find(anExp.Current()) != 1)
++      {
++        continue;
++      }
++      (*anOri == anExp.Current().Orientation() ? aSame : aOpposite)++;
++    }
++    if (aSame > aOpposite)
++    {
++      aSplitIt.ChangeValue().Reverse();
++    }
++  }
++}
++
++//=================================================================================================
++
+ void BRepOffset_MakeLoops::BuildOnContext(const NCollection_List<TopoDS_Shape>& LContext,
+                                           const BRepOffset_Analyse&             Analyse,
+                                           const occ::handle<BRepAlgo_AsDes>&    AsDes,
+@@ -377,7 +460,8 @@
+     //------------------------
+     // MAJ SD.
+     //------------------------
+-    const NCollection_List<TopoDS_Shape>& NF = Loops.NewFaces();
++    NCollection_List<TopoDS_Shape> NF = Loops.NewFaces();
++    orientSplitsAgainstOffsetFaces(NF, F, LContext, AsDes, Image);
+     //-----------------------
+     // F => New faces;
+     //-----------------------
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_MakeOffset.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_MakeOffset.cxx
+@@ -1914,6 +1914,23 @@
+   {
+     return;
+   }
++  // MapSF is hashed on TShape addresses. Visit its entries in the order they were bound,
++  // otherwise the roots of myImageOffset, and so the faces of the result, change from run to run.
++  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> aBindOrder;
++  {
++    // The order MakeOffsetFaces binds the faces in.
++    NCollection_List<TopoDS_Shape> aSortedFaces;
++    BRepLib::SortFaces(myFaceComp, aSortedFaces);
++    for (NCollection_List<TopoDS_Shape>::Iterator anIt(aSortedFaces); anIt.More(); anIt.Next())
++    {
++      aBindOrder.Add(anIt.Value());
++    }
++    for (NCollection_List<TopoDS_Shape>::Iterator anIt(myAnalyse.NewFaces()); anIt.More();
++         anIt.Next())
++    {
++      aBindOrder.Add(anIt.Value());
++    }
++  }
+   //--------------------------------------------------------
+   // Construction of tubes on edge.
+   //--------------------------------------------------------
+@@ -1987,6 +2004,7 @@
+           }
+           BRepOffset_Offset OF(E, EOn1, EOn2, CurOffset, E1f, E1l);
+           MapSF.Bind(E, OF);
++          aBindOrder.Add(E);
+         }
+       }
+       else
+@@ -2046,6 +2064,7 @@
+ 
+         BRepOffset_Offset OF(V, LOE, CurOffset);
+         MapSF.Bind(V, OF);
++        aBindOrder.Add(V);
+       }
+       //--------------------------------------------------------------
+       // Particular processing if V is at least a free border.
+@@ -2089,17 +2108,22 @@
+   {
+     RT = ChFiDS_Convex;
+   }
+-  NCollection_DataMap<TopoDS_Shape, BRepOffset_Offset, TopTools_ShapeMapHasher>::Iterator It(MapSF);
+-  Message_ProgressScope aPS3(aPSOuter.Next(), nullptr, MapSF.Length());
+-  for (; It.More(); It.Next(), aPS3.Next())
++  Message_ProgressScope aPS3(aPSOuter.Next(), nullptr, aBindOrder.Extent());
++  for (int anIdx = 1; anIdx <= aBindOrder.Extent(); ++anIdx, aPS3.Next())
+   {
+     if (!aPS3.More())
+     {
+       myError = BRepOffset_UserBreak;
+       return;
+     }
+-    const TopoDS_Shape&      SI = It.Key();
+-    const BRepOffset_Offset& SF = It.Value();
++    const TopoDS_Shape&      SI     = aBindOrder(anIdx);
++    const BRepOffset_Offset* aSFPtr = MapSF.Seek(SI);
++    if (aSFPtr == nullptr)
++    {
++      // Unbound by ToContext.
++      continue;
++    }
++    const BRepOffset_Offset& SF = *aSFPtr;
+     if (SF.Status() == BRepOffset_Reversed || SF.Status() == BRepOffset_Degenerated)
+     {
+       //------------------------------------------------
+@@ -2108,7 +2132,7 @@
+       continue;
+     }
+ 
+-    const TopoDS_Face& OF = It.Value().Face();
++    const TopoDS_Face& OF = SF.Face();
+     myInitOffsetFace.Bind(SI, OF);
+     myInitOffsetFace.SetRoot(SI); // Initial<-> Offset
+     myImageOffset.SetRoot(OF);    // FaceOffset root of images
+@@ -2127,7 +2151,7 @@
+         if (!L.IsEmpty() && L.First().Type() != RT)
+         {
+           TopAbs_Orientation OO          = E.Orientation();
+-          TopoDS_Shape       aLocalShape = It.Value().Generated(E);
++          TopoDS_Shape       aLocalShape = SF.Generated(E);
+           TopoDS_Edge        OE          = TopoDS::Edge(aLocalShape);
+           //          TopoDS_Edge        OE  = TopoDS::Edge(It.Value().Generated(E));
+           myAsDes->Add(OF, OE.Oriented(OO));

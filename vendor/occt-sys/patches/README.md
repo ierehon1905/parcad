@@ -175,3 +175,44 @@ dropping it.
   allocator of its own. Every collection counts a reference on it, and the
   threads of one boolean waited for each other at that count. Header inside the
   patch, with the measurements; not yet offered upstream.
+- `0026-measure-whether-a-blend-is-smooth.patch` — `ChFi3d_evalconti` measures the
+  angle between the two faces along an edge a blend made before it calls the edge
+  smooth. It wrote "smooth" on every one, and a crease the ball had really made was
+  then never offset as one. Header inside the patch, with the measurements; not yet
+  reported upstream.
+- `0027-offset-faces-in-the-order-they-were-made.patch` — `BRepOffset_MakeOffset`
+  walks its faces in the order they were made instead of by their address in memory,
+  so a part is built or refused the same way on every run. Upstream's pull requests
+  1718 and 1600 as they stand, without their tests.
+- `0028-judge-an-offset-by-the-part-a-face-uses.patch` — the check that refuses a
+  creased surface, and the offset surface built after it, read the part of the surface
+  the face uses, not what runs on past its ends. Header inside the patch; not yet
+  reported upstream.
+- `0029-end-an-offset-crossing-at-the-shared-corner.patch` —
+  `BRepOffset_Tool::Inter3D` takes a line that ends a hair short of a corner both
+  faces have on to it. Faces that turn tangent at a corner leave the end of their line
+  loose, and the line was thrown away or kept short, and the offset stayed open or
+  folded over beside the corner. Header inside the patch, with the measurements; not
+  yet reported upstream.
+- `0030-split-a-blend-only-where-it-has-no-width.patch` —
+  `ChFi3d_FilBuilder::SplitSurf` tests the width of a blend, not the slope of the
+  width, before it cuts the blend at a point. An ordinary waist had its two corners
+  made one vertex with a tolerance of 1.7 mm. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0031-ask-another-ray-where-one-grazes.patch` — `BRepClass3d_SClassifier` does not
+  read inside or outside off a ray that only grazes the face it meets first. Such a
+  ray passes a rounded face twice, one crossing can be missed, and a point inside
+  read outside. Header inside the patch, with the measurements; not yet reported
+  upstream.
+- `0032-cross-only-the-offsets-that-can-meet.patch` — `BRepOffset_Inter3d::CompletInt`,
+  which crosses every pair of offset faces, leaves out the pairs whose offsets proper
+  are too far apart to meet. Header inside the patch, with the measurements; not yet
+  reported upstream.
+- `0033-read-an-offsets-poles-from-many-threads.patch` — `Geom_OsculatingSurface`
+  keeps its surfaces in a vector. A `NCollection_Sequence` writes down where it was
+  last read, and several threads reading one offset surface stopped the process.
+  Header inside the patch, with the counts; not yet reported upstream.
+- `0034-begin-an-enlarged-face-at-its-seam.patch` — `BRepOffset_Tool::EnLargeFace`
+  begins a face that goes all the way round at its seam, where it took the bounds of
+  its edges, which a blend can carry a hair past the seam. Header inside the patch,
+  with the measurements; not yet reported upstream.

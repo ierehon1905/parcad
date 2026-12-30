@@ -1,0 +1,31 @@
+{
+  "name": "shell-crease-past-its-face",
+  "script": "eval/scripts/shell-crease-past-its-face.js",
+  "why": "The round's surface has a crease past the end of its own face. The kernel read the whole surface and refused the part; it reads the part of it the face uses since vendor/occt-sys/patches/0028. The wall is measured, 1 mm everywhere.",
+  "brep": {
+    "size": [
+      58.32,
+      40.0,
+      59.52
+    ],
+    "volume_mm3": 7884.55,
+    "triangles": 7046,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 15,
+    "edges": 64,
+    "curves": 26,
+    "requires": [
+      "selector-v2",
+      "face-selectors",
+      "shell-open-faces"
+    ],
+    "perception": {
+      "thickness": {
+        "min_mm": 1.0,
+        "tolerance_mm": 0.001
+      }
+    }
+  }
+}

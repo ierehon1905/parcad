@@ -253,12 +253,31 @@ are worth. Leon's read is in brackets.
 The part is a 1 mm turned bell blended to three bent tubes, open at every
 mouth: Fusion's Revolve, Sweep, Shell with faces picked.
 
-- **`shell` with faces left open, on a blended union.** `shell(t, { open })`
-  landed 2026-12-20 and takes a plain part. A cylinder blended to a tilted tube
-  is still refused, "the inner wall lies more than 1.10 mm inside the part"
-  (0.0.77, 2026-12-26). One measured route is the steam top's own: offset
-  each solid before the union and blend the cavity `t` larger, exact for the
-  turned wall (`revolve`'s `wall`) and for a `pipe`, measured at the seams.
+- **`shell` on a round tighter than the wall.** A tube blended to a drum or a box
+  hollows since 2026-12-30 wherever its wall has room (`vendor/occt-sys/patches`,
+  0026 to 0034). Where the round bends tighter than the wall is thick, the inner
+  side folds over itself and the part is refused: 4 of 226 places at 1 mm, 57 of 678
+  at 0.5, 2 and 3 mm. The exact inside is the folded sheet cut where it crosses
+  itself, and OCCT's offset never crosses a face with itself or with the smooth
+  neighbour it folds into.
+- **A round that is not built, near a rim.** The same 243 places hold 14 where the
+  3 mm, 2 mm or 1 mm blend is refused or comes out broken, and 3 where `ChFi3d` stops
+  the process (`PerformMoreThreeCorner`, a missing pcurve; upstream's pull request
+  1850 names one like it, not tried here).
+- **A `shell` that is refused can take a minute to say so.** Since 2026-12-30 it
+  crosses every two faces that can meet. Parts that build are as quick as before; of
+  274 corpus and example shells that do not, most are too, and eight passed 60 s that
+  had answered in 0.4 to 33 s: walled lofts of splines, and `motor-mount` with sharp
+  corners, where four pairs of cones take 9 s each in `IntTools_EdgeEdge`.
+- **A cut through a hollow bell's pole.** A turned bell whose crown closes to a point,
+  hollowed to 1 mm and cut in half exactly through its axis, is refused as sealing a
+  void it does not have. With three tubes blended in, the same cut 0.5 or 1 mm off the
+  axis stops the process while merging the cut's faces. Cuts elsewhere build, and both
+  were so before patches 0026 to 0034 (2026-12-30).
+- **A round up to 0.065 mm off its ball.** A 3 mm round of a tube on a drum of
+  radius 20, 3 mm under its middle, leaves the surface the ball sweeps by that much
+  where the side's patch meets the rim's, and by under 0.0075 mm elsewhere. The
+  swept surface itself is sound there. Cause unknown.
 - **The inner blend is 2.5 where theory says 3.** A 2 mm fillet on the
   outside offset 1 mm inward is a 3 mm round; measured, the wall at the three
   bores' seams read 0.85 mm at 3 and 1.00 at 2.5. The seams run into each
