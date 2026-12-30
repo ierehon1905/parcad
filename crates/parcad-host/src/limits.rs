@@ -323,6 +323,11 @@ impl Gate {
         self.cap
     }
 
+    /// This line for one more account to stand in.
+    pub(crate) fn same_line(&self) -> Gate {
+        Gate { cap: self.cap, slots: self.slots.clone(), far: self.far.clone() }
+    }
+
     /// A slot, waiting in line until `deadline`; `None` when none came.
     pub async fn take(&self, deadline: Instant) -> Option<Slot> {
         if self.cap.is_none() {
@@ -722,6 +727,11 @@ impl Account {
             refused_in_a_row: AtomicU64::new(0),
             door_shut: AtomicBool::new(false),
         }
+    }
+
+    /// Take build slots from a line shared with others.
+    pub(crate) fn build_in(&mut self, line: Gate) {
+        self.builds = line;
     }
 
     /// A save, edit or export was refused over a failing verdict.

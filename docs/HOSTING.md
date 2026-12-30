@@ -898,22 +898,30 @@ when losing that client is the accepted price of the listing. That is
 
 ### A first part before sign-in
 
-A trial, off in production: `--guests` on the host and `GUESTS=1` at the edge.
+A trial, off in production: `--guests DIR` on the host and `GUESTS=1` at the edge.
 A person in Claude makes, sees and changes a part with no account, and is asked to
 sign in when they want the file. `crates/parcad-host/src/guests.rs` is all of it.
 
 - **Who is a guest.** A call with no bearer from the addresses Anthropic publishes for
-  its connectors, which the edge checks. Everyone else meets the 401 they meet today.
+  its connectors, which the edge checks. A request that carries any bearer, live or dead,
+  and everyone elsewhere, meets what they meet without the flag.
 - **What finds the part.** Claude's calls carry no session, so nothing tells one guest
-  from another. `save_project` ends the name with a key of 12 random letters, and that
-  name alone finds the part. Each key is a folder of its own, kept for a day.
-- **What asks for sign-in.** `export_part`, `share_part`, every list, and any part whose
-  name has no key: a 401 naming the sign-in, which Claude answers with a Connect card
-  and the same call again.
+  from another. `save_project` ends the name with a key of 10 random letters, and that
+  name alone finds the part. Each key is a folder of its own in `DIR`, kept for a day.
+  `DIR` lies outside the accounts' folder, so nothing that walks accounts meets a guest.
+- **What asks for sign-in.** `export_part` and `share_part` of a keyed part, `my_parts`,
+  and `save_project` of a keyed part as it already is, which is a wish to keep it: a 401
+  naming the sign-in, which Claude answers with a Connect card and the same call again.
+- **What does not.** `list_projects`, and any name without a key, are answered in words.
+  Models list the parts, or open one by its plain name, before the first part is seen; a
+  401 there ended 3 of 4 trial chats with no part made.
 - **What signing in does.** The first call an account makes with the keyed name moves the
   part into the account under its plain name, and the old name goes on finding it there.
-- **What bounds it.** A total of builds a day for all guests together, in memory; past it
-  a guest is asked to sign in.
+- **What bounds it.** All guests share one build line, a slot shorter than the server's,
+  so an account never waits for guests alone; and a total of builds a day, in memory, past
+  which a guest is asked to sign in.
+
+`tools/list` is one public answer for everybody, so guests change no tool and no argument.
 
 Before it is switched on: a part's old names are kept in `.claimed` on the box only, so
 they must reach the bucket too, and the privacy page must say a guest's part is kept a day.

@@ -6,48 +6,56 @@
 //! The first call an account makes with that name moves the part into the account.
 //! docs/HOSTING.md, "A first part before sign-in".
 
-use crate::limits::{unix_now, Limits};
+use crate::limits::{unix_now, Gate, Limits};
 use crate::projects;
 use crate::tenant::{self, Accounts, Tenant, TenantId};
 use serde_json::Value;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// What a request with no bearer may do on a host behind an edge.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Visitors {
     #[default]
     Refused,
     /// Read what `/mcp` offers (docs/HOSTING.md, "Listing before sign-in").
     Listed,
-    /// That, and make a first part.
-    Welcome,
+    /// That, and make a first part, kept in this folder: outside the accounts', so nothing that walks them meets it.
+    Welcome(PathBuf),
 }
 
 impl Accounts {
     /// Build a first part for a person with no account, besides listing the tools to them.
-    pub fn welcoming_guests(mut self) -> Accounts {
-        self.visitors = Visitors::Welcome;
-        let tenants = self.tenants().to_path_buf();
+    pub fn welcoming_guests(mut self, folder: PathBuf) -> Accounts {
+        self.visitors = Visitors::Welcome(folder.clone());
         std::thread::spawn(move || loop {
-            sweep(&tenants);
+            sweep(&folder);
             std::thread::sleep(Duration::from_secs(3_600));
         });
         self
     }
 
-    pub(crate) fn welcomes_guests(&self) -> bool {
-        self.visitors == Visitors::Welcome
+    pub(crate) fn guests(&self) -> Option<&Path> {
+        match &self.visitors {
+            Visitors::Welcome(folder) => Some(folder),
+            _ => None,
+        }
     }
 
     /// The folder a guest's part is kept in, under limits of its own and in no bucket and no count of people.
-    pub(crate) fn guest(&self, id: TenantId) -> Arc<Tenant> {
+    pub(crate) fn guest(&self, id: TenantId, folder: &Path) -> Arc<Tenant> {
         let mut policy = self.policy().clone();
         policy.limits = limits(policy.limits);
         policy.bucket = None;
         policy.people = None;
-        Arc::new(Tenant::hosted(id, self.tenants(), &self.links, &policy))
+        policy.shipped = None;
+        let mut guest = Tenant::hosted(id, folder, &self.links, &policy);
+        // One line for all guests, a slot shorter than the server's: an account never waits for guests alone.
+        static LINE: OnceLock<Gate> = OnceLock::new();
+        let line = LINE.get_or_init(|| Gate::new(policy.server.cap().map(|cap| cap.saturating_sub(1).max(1))));
+        guest.account.build_in(line.same_line());
+        Arc::new(guest)
     }
 }
 
@@ -56,8 +64,8 @@ fn is_guest(id: &TenantId) -> bool {
     id.as_str().starts_with(PREFIX)
 }
 
-/// 32 letters to the power of this is 2^60 names.
-const KEY_LETTERS: usize = 12;
+/// 32 letters to the power of this is 2^50 names, each gone in a day.
+const KEY_LETTERS: usize = 10;
 const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
 const PREFIX: &str = "g-";
 const BUNDLE: &str = "parcad";
@@ -71,6 +79,8 @@ const BUILDS_A_DAY: u32 = 2_000;
 /// What a guest may call. Every other tool is the 401 that Claude answers with its Connect card.
 const OPEN: &[&str] = &[
     "read_docs",
+    "list_projects",
+    "get_session",
     "check_selector",
     "evaluate_part",
     "edit_part",
@@ -83,12 +93,18 @@ const OPEN: &[&str] = &[
     "check_fit",
     "save_project",
     "open_project",
+    "read_project",
+    "list_snapshots",
+    "restore_snapshot",
 ];
+
+/// What a guest's own part is signed in for.
+const SIGNS_IN: &[&str] = &["export_part", "share_part"];
 
 /// The argument that names a saved part.
 fn naming(tool: &str) -> &'static str {
     match tool {
-        "save_project" | "open_project" => "name",
+        "save_project" | "open_project" | "read_project" => "name",
         _ => "project",
     }
 }
@@ -114,7 +130,6 @@ fn id(key: &str) -> TenantId {
 fn limits(account: Limits) -> Limits {
     Limits {
         calls_at_once: Some(3),
-        builds_at_once: Some(1),
         build_seconds_per_day: Some(300),
         build_seconds_per_month: Some(300),
         exports_per_day: Some(0),
@@ -139,32 +154,49 @@ fn within_the_day() -> bool {
 
 /// Whose folder a guest's call works in, and the call as it goes on: a part they save gets its key here.
 /// `None` is a call that needs an account.
-pub(crate) fn admitted(body: &[u8]) -> Option<(TenantId, Vec<u8>)> {
+pub(crate) fn admitted(guests: &Path, body: &[u8]) -> Option<(TenantId, Vec<u8>)> {
     let mut call: Value = serde_json::from_slice(body).ok()?;
     if call.get("method")?.as_str()? != "tools/call" {
         return None;
     }
     let tool = call.pointer("/params/name")?.as_str()?.to_string();
+    if tool == "parts_page" {
+        return the_page_asks(&call).map(|id| (id, body.to_vec()));
+    }
+    let named = call.pointer(&format!("/params/arguments/{}", naming(&tool))).and_then(Value::as_str).map(str::to_string);
     if !OPEN.contains(&tool.as_str()) {
-        return None;
+        // Asked for by a name with no key, the call would find no part once the person had signed in: `gone` answers.
+        let misnamed = SIGNS_IN.contains(&tool.as_str()) && named.is_some_and(|named| keyed(&named).is_none());
+        return misnamed.then(|| (id(&new_key()), body.to_vec()));
     }
     if crate::limits::kind(&tool) == crate::limits::Kind::Build && !within_the_day() {
         return None;
     }
-    let named = call.pointer(&format!("/params/arguments/{}", naming(&tool))).and_then(Value::as_str).map(str::to_string);
     let Some(named) = named else {
         return Some((id(&new_key()), body.to_vec()));
     };
     if let Some((_, key)) = keyed(&named) {
+        // Saved again as it is: the person wants to keep it.
+        let kept = guests.join(id(key).as_str()).join(format!("{named}.{BUNDLE}")).join("part.js");
+        let script = call.pointer("/params/arguments/script").and_then(Value::as_str).filter(|_| tool == "save_project");
+        if script.is_some_and(|script| std::fs::read_to_string(kept).is_ok_and(|kept| kept.trim() == script.trim())) {
+            return None;
+        }
         return Some((id(key), body.to_vec()));
     }
-    // A name with no key is a part in somebody's account, except where it is being made.
+    // No key: `gone` answers. A model opens a part by its plain name beside the very call that saves it, and a 401
+    // there would ask for the sign-in before the part was seen.
     if tool != "save_project" {
-        return None;
+        return Some((id(&new_key()), body.to_vec()));
     }
     let key = new_key();
     call["params"]["arguments"]["name"] = Value::String(format!("{named}-{key}"));
     Some((id(&key), serde_json::to_vec(&call).ok()?))
+}
+
+/// Whether a POST body reads the page a chat draws a part with, the one resource there is.
+pub(crate) fn reads_the_viewer(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body).is_ok_and(|message| message["method"] == "resources/read")
 }
 
 /// Ready a guest's folder for the part being saved; no other call makes one.
@@ -175,42 +207,77 @@ pub(crate) fn settle(guest: &Tenant, body: &[u8]) {
     }
 }
 
-/// Why a guest's call cannot go on: the part it names has had its day, or the name was changed on the way.
+/// Refuse a call from a request that was let in to list the tools and nothing more.
+pub(crate) fn may_only_list(tenant: &Tenant) -> Result<(), rmcp::ErrorData> {
+    if !tenant.id.is_visitor() {
+        return Ok(());
+    }
+    let why = "sign in first: this server lists its tools to anyone and runs them for an account";
+    Err(rmcp::ErrorData::invalid_request(why, None))
+}
+
+/// Why a guest's call cannot go on: no part of theirs has that name.
 pub(crate) fn gone(guest: &Tenant, tool: &str, arguments: Option<&serde_json::Map<String, Value>>) -> Option<String> {
     if !is_guest(&guest.id) || guest.root.is_dir() {
         return None;
     }
     let named = arguments?.get(naming(tool))?.as_str()?;
     Some(format!(
-        "no part {named:?}: a part made before signing in is kept for one day, under exactly the name save_project gave back. \
-         Save the script again with save_project, or call list_projects, which asks the user to sign in to their own parts."
+        "no part {named:?} here, and the user is not signed in. A part saved in this chat goes by exactly the name \
+         save_project's reply gives it, and is kept for one day: use that name, or save the script again. Only for a \
+         part the user made before, call my_parts, and their chat asks them to sign in."
     ))
+}
+
+/// What the 3D page asks by itself as it opens: its words, and whether the part it draws has a link. Its list of
+/// parts is an account's.
+fn the_page_asks(call: &Value) -> Option<TenantId> {
+    let asked = call.pointer("/params/arguments")?.as_object()?;
+    let only = |field: &str| asked.get(field).filter(|_| asked.len() == 1);
+    match only("link") {
+        Some(part) => Some(keyed(part.as_str()?).map_or_else(|| id(&new_key()), |(_, key)| id(key))),
+        None => only("words").map(|_| id(&new_key())),
+    }
 }
 
 /// A signed-in account's call that names a guest's part: the part is moved into the account under its
 /// plain name, and the call goes on with that name. Runs as the account.
-pub(crate) fn claimed(tenants: &Path, body: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn claimed(guests: &Path, body: &[u8]) -> Option<Vec<u8>> {
     let mut call: Value = serde_json::from_slice(body).ok()?;
     let tool = call.pointer("/params/name")?.as_str()?.to_string();
     let field = naming(&tool);
     let named = call.pointer(&format!("/params/arguments/{field}"))?.as_str()?.to_string();
     let (plain, key) = keyed(&named)?;
     let account = tenant::current();
-    let waiting = tenants.join(id(key).as_str()).join(format!("{named}.{BUNDLE}"));
+    let waiting = guests.join(id(key).as_str()).join(format!("{named}.{BUNDLE}"));
     if waiting.is_dir() {
         let to = (1..100)
             .map(|n| if n == 1 { plain.to_string() } else { format!("{plain}-{n}") })
             .find(|name| !projects::taken(name).unwrap_or(true))?;
         let folder = account.root.join(format!("{to}.{BUNDLE}"));
-        std::fs::create_dir_all(folder.parent()?).ok()?;
-        std::fs::rename(&waiting, &folder).ok()?;
-        let _ = std::fs::remove_dir_all(tenants.join(id(key).as_str()));
+        copy(&waiting, &folder).ok()?;
+        let _ = std::fs::remove_dir_all(guests.join(id(key).as_str()));
         remember(&account, key, &to);
         crate::bucket::send_soon(&account);
     }
     let now = recalled(&account, key)?;
     call["params"]["arguments"][field] = Value::String(now);
     serde_json::to_vec(&call).ok()
+}
+
+/// Copied, since the two folders may be on different disks.
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let there = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy(&entry.path(), &there)?;
+        } else {
+            std::fs::copy(entry.path(), there)?;
+        }
+    }
+    Ok(())
 }
 
 /// The chat goes on calling the part by the name it had, so the account keeps what that name became.
@@ -223,24 +290,35 @@ fn recalled(account: &Tenant, key: &str) -> Option<String> {
     std::fs::read_to_string(account.root.join(".claimed").join(key)).ok()
 }
 
-/// What save_project tells the model about a guest's part.
-pub(crate) fn told(tenant: &Tenant) -> Option<&'static str> {
-    is_guest(&tenant.id).then_some(
-        "The user is not signed in, so this part is kept for one day under exactly this name. Show it now \
-         with open_project. When they want the file, call export_part with this name: their chat then asks \
-         them to sign in, once, and the part moves into their account.",
-    )
+/// What a guest's reply adds for the model: what is kept, for how long, and which call asks for the sign-in.
+pub(crate) fn told(tool: &str) -> Option<&'static str> {
+    if !is_guest(&tenant::current().id) {
+        return None;
+    }
+    Some(match tool {
+        "list_projects" => {
+            "The user is not signed in, so nothing of theirs is listed. Make a new part as usual: that needs no \
+             sign-in. Only for a part they made before, call my_parts, and their chat asks them to sign in."
+        }
+        _ => {
+            "The user is not signed in, so this part is kept for one day, under exactly this name: use it in calls, \
+             and tell the user the name without its last ten letters. Show the part now with open_project. When they \
+             want the file, call export_part; when they want to keep the part, save_project it again unchanged: \
+             their chat then asks them to sign in, once, and the part moves into their account."
+        }
+    })
 }
 
 /// Guests' folders past their day.
-fn sweep(tenants: &Path) {
-    for entry in std::fs::read_dir(tenants).into_iter().flatten().filter_map(Result::ok) {
+fn sweep(guests: &Path) {
+    for entry in std::fs::read_dir(guests).into_iter().flatten().filter_map(Result::ok) {
         let guest = entry.file_name().to_str().is_some_and(|name| name.starts_with(PREFIX));
         let old = || entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > LIFETIME));
         if guest && old() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+    crate::session::forget(|id| is_guest(id) && !guests.join(id.as_str()).is_dir());
 }
 
 #[cfg(test)]
@@ -258,49 +336,89 @@ mod tests {
 
     #[test]
     fn a_guest_saves_under_a_key_and_comes_back_by_it() {
-        let (made, body) = admitted(&call("save_project", serde_json::json!({ "name": "Mounts/bracket", "script": "return box(1,1,1);" }))).unwrap();
+        let (made, body) = admitted(Path::new("nowhere"), &call("save_project", serde_json::json!({ "name": "Mounts/bracket", "script": "return box(1,1,1);" }))).unwrap();
         let name = argument(&body, "name");
         assert!(name.starts_with("Mounts/bracket-"), "{name}");
-        let (again, same) = admitted(&call("edit_part", serde_json::json!({ "project": name, "edits": [] }))).unwrap();
+        let (again, same) = admitted(Path::new("nowhere"), &call("edit_part", serde_json::json!({ "project": name, "edits": [] }))).unwrap();
         assert_eq!(made, again);
         assert_eq!(argument(&same, "project"), name);
-        let (other, _) = admitted(&call("save_project", serde_json::json!({ "name": "Mounts/bracket", "script": "" }))).unwrap();
+        let (other, _) = admitted(Path::new("nowhere"), &call("save_project", serde_json::json!({ "name": "Mounts/bracket", "script": "" }))).unwrap();
         assert_ne!(made, other, "two guests never share a folder");
     }
 
     #[test]
     fn what_belongs_to_an_account_asks_for_one() {
         for (tool, arguments) in [
-            ("export_part", serde_json::json!({ "project": "bracket-abcdefghijkm", "format": "3mf" })),
-            ("share_part", serde_json::json!({ "project": "bracket-abcdefghijkm" })),
-            ("list_projects", serde_json::json!({})),
-            ("get_session", serde_json::json!({})),
-            ("open_project", serde_json::json!({ "name": "bracket" })),
-            ("evaluate_part", serde_json::json!({ "project": "@session" })),
+            ("export_part", serde_json::json!({ "project": "bracket-abcdefghjk", "format": "3mf" })),
+            ("share_part", serde_json::json!({ "project": "bracket-abcdefghjk" })),
+            ("my_parts", serde_json::json!({})),
+            ("parts_page", serde_json::json!({})),
         ] {
-            assert!(admitted(&call(tool, arguments.clone())).is_none(), "{tool} {arguments}");
+            assert!(admitted(Path::new("nowhere"), &call(tool, arguments.clone())).is_none(), "{tool} {arguments}");
+        }
+    }
+
+    #[test]
+    fn a_plain_name_is_answered_in_words_and_never_with_a_sign_in() {
+        let accounts = fresh_root("guests-plain");
+        for (tool, field) in [("open_project", "name"), ("edit_part", "project"), ("evaluate_part", "project"), ("export_part", "project")] {
+            let body = call(tool, serde_json::json!({ field: "bracket" }));
+            let (whose, _) = admitted(&accounts, &body).expect("let in");
+            let guest = hosted_at(whose.as_str(), &accounts);
+            let _ = std::fs::remove_dir_all(&guest.root);
+            let arguments = serde_json::from_slice::<Value>(&body).unwrap()["params"]["arguments"].as_object().unwrap().clone();
+            let said = gone(&guest, tool, Some(&arguments)).expect("refused in words");
+            assert!(said.contains("my_parts"), "{said}");
+        }
+        let _ = std::fs::remove_dir_all(&accounts);
+    }
+
+    #[test]
+    fn saving_the_same_part_again_asks_for_an_account() {
+        let guests = fresh_root("guests-again");
+        let name = "bracket-abcdefghjk";
+        let kept = guests.join("g-abcdefghjk").join(format!("{name}.parcad"));
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("part.js"), "return box(1,2,3);\n").unwrap();
+        let save = |script: &str| admitted(&guests, &call("save_project", serde_json::json!({ "name": name, "script": script })));
+        assert!(save("return box(1,2,4);").is_some(), "a changed part is a change");
+        assert!(save("return box(1,2,3);").is_none(), "the same one is a wish to keep it");
+        let _ = std::fs::remove_dir_all(&guests);
+    }
+
+    #[test]
+    fn the_3d_page_opens_without_asking_for_an_account() {
+        for (tool, arguments) in [
+            ("parts_page", serde_json::json!({ "words": ["ru"] })),
+            ("parts_page", serde_json::json!({ "link": "bracket-abcdefghjk" })),
+            ("view_part", serde_json::json!({ "tally": { "host": "Claude", "counts": {} } })),
+            ("view_part", serde_json::json!({ "project": "bracket-abcdefghjk", "format": "drawn" })),
+            ("watch_part", serde_json::json!({ "project": "bracket-abcdefghjk", "after": "x" })),
+        ] {
+            assert!(admitted(Path::new("nowhere"), &call(tool, arguments.clone())).is_some(), "{tool} {arguments}");
         }
     }
 
     #[test]
     fn signing_in_moves_the_part_and_its_old_name_still_finds_it() {
         let tenants = fresh_root("guests");
-        let name = "bracket-abcdefghijkm";
-        let left = tenants.join("g-abcdefghijkm").join(format!("{name}.parcad"));
+        let guests = fresh_root("guests-apart");
+        let name = "bracket-abcdefghjk";
+        let left = guests.join("g-abcdefghjk").join(format!("{name}.parcad"));
         std::fs::create_dir_all(&left).unwrap();
         std::fs::write(left.join("part.js"), "return box(1,2,3);").unwrap();
         let acme = hosted_at("acme", &tenants);
         tenant::scope(acme, || {
             projects::write("bracket", "return box(9,9,9);").unwrap();
-            let body = claimed(&tenants, &call("export_part", serde_json::json!({ "project": name, "format": "3mf" }))).unwrap();
+            let body = claimed(&guests, &call("export_part", serde_json::json!({ "project": name, "format": "3mf" }))).unwrap();
             assert_eq!(argument(&body, "project"), "bracket-2", "the account's own bracket is not replaced");
             assert_eq!(projects::read("bracket-2").unwrap(), "return box(1,2,3);");
-            let later = claimed(&tenants, &call("open_project", serde_json::json!({ "name": name }))).unwrap();
+            let later = claimed(&guests, &call("open_project", serde_json::json!({ "name": name }))).unwrap();
             assert_eq!(argument(&later, "name"), "bracket-2");
         });
-        assert!(!tenants.join("g-abcdefghijkm").exists());
+        assert!(!guests.join("g-abcdefghjk").exists());
         tenant::scope(hosted_at("bolt", &tenants), || {
-            assert!(claimed(&tenants, &call("open_project", serde_json::json!({ "name": name }))).is_none(), "another account finds nothing");
+            assert!(claimed(&guests, &call("open_project", serde_json::json!({ "name": name }))).is_none(), "another account finds nothing");
         });
         let _ = std::fs::remove_dir_all(&tenants);
     }
@@ -308,12 +426,13 @@ mod tests {
     #[test]
     fn a_name_cannot_reach_another_account() {
         let tenants = fresh_root("guests-reach");
-        std::fs::create_dir_all(tenants.join("g-abcdefghijkm")).unwrap();
-        let theirs = tenants.join("bolt").join("lid-abcdefghijkm.parcad");
+        let guests = tenants.join("guests");
+        std::fs::create_dir_all(guests.join("g-abcdefghjk")).unwrap();
+        let theirs = tenants.join("bolt").join("lid-abcdefghjk.parcad");
         std::fs::create_dir_all(&theirs).unwrap();
         tenant::scope(hosted_at("acme", &tenants), || {
-            let body = call("open_project", serde_json::json!({ "name": "../bolt/lid-abcdefghijkm" }));
-            assert!(claimed(&tenants, &body).is_none());
+            let body = call("open_project", serde_json::json!({ "name": "../../bolt/lid-abcdefghjk" }));
+            assert!(claimed(&guests, &body).is_none());
         });
         assert!(theirs.is_dir(), "the other account's part stays where it was");
         let _ = std::fs::remove_dir_all(&tenants);

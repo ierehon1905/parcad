@@ -375,12 +375,6 @@ pub(crate) fn only_listing(body: &[u8]) -> bool {
         })
 }
 
-/// Whether a POST body reads the page a chat draws a part with, the one resource there is.
-#[cfg(not(target_os = "emscripten"))]
-pub(crate) fn reads_the_viewer(body: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|message| message["method"] == "resources/read")
-}
-
 /// What stands around a hosted server that a model can be told of; nothing around one person's own.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Around {
@@ -1206,8 +1200,12 @@ pub struct Exported {
     downloaded: Option<bool>,
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Default, Serialize, schemars::JsonSchema)]
 pub struct ProjectList {
+    /// Set for a user who has not signed in: what this list leaves out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    not_signed_in: Option<&'static str>,
     /// Every project in the shared folder, as slash-separated paths — a part
     /// in a folder reads `Mounts/bracket`. Includes the parts parcad seeded on
     /// first run, or on a hosted server the parts it ships.
@@ -1957,11 +1955,15 @@ impl Parcad {
     async fn list_projects(
         &self,
     ) -> Result<rmcp::handler::server::wrapper::Json<ProjectList>, ErrorData> {
+        if let not_signed_in @ Some(_) = crate::guests::told("list_projects") {
+            return Ok(rmcp::handler::server::wrapper::Json(ProjectList { not_signed_in, ..Default::default() }));
+        }
         let projects = projects::list().map_err(invalid)?;
         let kept = projects::kept().map_err(invalid)?;
         let limits = tenant::current().limits;
         let megabytes = |bytes: u64| (bytes as f64 / (1024.0 * 1024.0) * 100.0).ceil() / 100.0;
         Ok(rmcp::handler::server::wrapper::Json(ProjectList {
+            not_signed_in: None,
             projects,
             directory: tenant::shown(&projects::dir()),
             shipped: kept.as_ref().map(|kept| kept.shipped.clone()),
@@ -2071,7 +2073,7 @@ impl Parcad {
                 not_judged_yet,
                 chat_view: chat_view(&request.name, &connection, draws),
                 name: request.name,
-                not_signed_in: crate::guests::told(&tenant::current()),
+                not_signed_in: crate::guests::told("save_project"),
                 path,
                 built,
                 error,
@@ -2441,13 +2443,7 @@ impl ServerHandler for Parcad {
         let connection = conversation
             .or(session)
             .map_or_else(|| format!("{}|{}", named.as_deref().unwrap_or_default(), agent.as_deref().unwrap_or_default()), str::to_string);
-        if tenant.id.is_visitor() {
-            return Err(ErrorData::invalid_request(
-                "sign in first: this server lists its tools to anyone and runs them for an account",
-                None,
-            ));
-        }
-        #[cfg(not(target_os = "emscripten"))]
+        crate::guests::may_only_list(&tenant)?;
         if let Some(gone) = crate::guests::gone(&tenant, &request.name, request.arguments.as_ref()) {
             return Ok(rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(gone)]).into());
         }

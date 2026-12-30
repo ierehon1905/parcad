@@ -395,7 +395,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
             "--revoked" => revoked_file = Some(PathBuf::from(value("a file")?)),
             "--service-accounts" => service_file = Some(PathBuf::from(value("a file")?)),
             "--list-without-sign-in" => visitors = Visitors::Listed,
-            "--guests" => visitors = Visitors::Welcome,
+            "--guests" => visitors = Visitors::Welcome(PathBuf::from(value("a folder outside --tenants-dir")?)),
             "--window" => {
                 let url = value("a URL")?;
                 if !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(char::is_whitespace) {
@@ -601,8 +601,8 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     if flags.visitors == Visitors::Listed {
         accounts = accounts.listing_without_sign_in();
         eprintln!("parcad: /mcp lists its tools to a request with no bearer; every call still signs in");
-    } else if flags.visitors == Visitors::Welcome {
-        accounts = accounts.welcoming_guests();
+    } else if let Visitors::Welcome(folder) = flags.visitors.clone() {
+        accounts = accounts.welcoming_guests(folder);
         eprintln!("parcad: a person with no account may make a first part, kept for a day");
     }
     if let Some(url) = &flags.window {

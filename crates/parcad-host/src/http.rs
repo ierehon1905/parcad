@@ -442,7 +442,7 @@ async fn authenticate(
         }
     };
     let (tenant, mut request) = match resolved {
-        Ok(tenant) if accounts.welcomes_guests() && request.uri().path() == "/mcp" && request.method() == axum::http::Method::POST => {
+        Ok(tenant) if accounts.guests().is_some() && request.uri().path() == "/mcp" && request.method() == axum::http::Method::POST => {
             match claiming(&accounts, &tenant, request).await {
                 Ok(request) => (tenant, request),
                 Err(refused) => return refused,
@@ -476,7 +476,7 @@ async fn claiming(accounts: &tenant::Accounts, tenant: &Arc<tenant::Tenant>, req
     let Ok(bytes) = axum::body::to_bytes(body, tenant.limits.body_bytes).await else {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, "the MCP request body is larger than this server reads").into_response());
     };
-    let moved = tenant::scope(tenant.clone(), || crate::guests::claimed(accounts.tenants(), &bytes));
+    let moved = tenant::scope(tenant.clone(), || accounts.guests().and_then(|guests| crate::guests::claimed(guests, &bytes)));
     if moved.is_some() {
         parts.headers.remove(header::CONTENT_LENGTH);
     }
@@ -513,16 +513,16 @@ async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<
     let Ok(bytes) = axum::body::to_bytes(body, VISITOR_BODY_BYTES).await else {
         return Err(refused());
     };
-    if accounts.welcomes_guests() {
-        if let Some((guest, body)) = crate::guests::admitted(&bytes) {
+    if let Some(folder) = accounts.guests() {
+        if let Some((guest, body)) = crate::guests::admitted(folder, &bytes) {
             let mut parts = parts;
             parts.headers.remove(header::CONTENT_LENGTH);
-            let guest = accounts.guest(guest);
+            let guest = accounts.guest(guest, folder);
             crate::guests::settle(&guest, &body);
             return Ok((guest, Request::from_parts(parts, axum::body::Body::from(body))));
         }
     }
-    if !(mcp::only_listing(&bytes) || accounts.welcomes_guests() && mcp::reads_the_viewer(&bytes)) {
+    if !(mcp::only_listing(&bytes) || accounts.guests().is_some() && crate::guests::reads_the_viewer(&bytes)) {
         return Err(refused());
     }
     Ok((visitor, Request::from_parts(parts, axum::body::Body::from(bytes))))
