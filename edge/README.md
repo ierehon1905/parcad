@@ -147,7 +147,9 @@ Each of these steps belongs to the operator:
      [OpenAI's terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)
      allow the "ChatGPT" name on the button only with OpenAI's permission, so
      it stays hidden until OpenAI issues the client;
-   - `RESEND_API_KEY`, with a sending domain verified for `MAIL_FROM`;
+   - `RESEND_API_KEY`, with a sending domain verified for `MAIL_FROM`: sends a
+     sign-in code when Cloudflare Email Sending (`EMAIL` in `wrangler.toml`,
+     `bun x wrangler email sending enable parcad.dev`) would not;
    - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`: a bot and the developer's
      chat with it, where a `send_feedback` message is delivered. Without
      them none is (docs/HOSTING.md, "A message to the developer");

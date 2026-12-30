@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
+import { BadAddress, sendCode } from "../src/accounts";
 import { countSignIn } from "../src/counts";
 import type { Env } from "../src/env";
 import { toDeveloper } from "../src/feedback";
@@ -110,4 +111,32 @@ test("a mail service that is down is counted as the way in it is, and an address
   expect(counted()).toEqual({});
   expect((await asks("three@example.test", 503)).status).toBe(502);
   expect(counted()).toEqual({ failed_email: 1 });
+});
+
+test("a code goes through Cloudflare, and through Resend only when Cloudflare would not take it", async () => {
+  const sent: { from: unknown; to: unknown; subject: string }[] = [];
+  let refusal: string | null = null;
+  const EMAIL = {
+    send: async (mail: (typeof sent)[number]) => {
+      if (refusal) throw Object.assign(new Error("no"), { code: refusal });
+      sent.push(mail);
+      return { messageId: "m" };
+    },
+  };
+  const signing = { ...env, EMAIL, MAIL_FROM: "ParCAD <sign-in@example.test>", ACCOUNTS: { get: async () => null, put: async () => undefined } } as unknown as Env;
+  let resent = 0;
+  const code = (to: Env) =>
+    outside({ "https://api.resend.com/emails": () => (resent++, new Response(null, { status: 200 })) }, () =>
+      sendCode(to, "one@example.test", "s", "/", "").then(() => null, (error: Error) => error));
+  const both = { ...signing, RESEND_API_KEY: "re" } as Env;
+  expect(await code(both)).toBeNull();
+  expect(sent.map(({ from, to }) => ({ from, to }))).toEqual([{ from: { name: "ParCAD", email: "sign-in@example.test" }, to: "one@example.test" }]);
+  expect(resent).toBe(0);
+  refusal = "E_DAILY_LIMIT_EXCEEDED";
+  expect(await code(both)).toBeNull();
+  expect(resent).toBe(1);
+  expect(await code(signing)).not.toBeInstanceOf(BadAddress);
+  expect(await code(signing)).toBeInstanceOf(Error);
+  refusal = "E_RECIPIENT_SUPPRESSED";
+  expect(await code(signing)).toBeInstanceOf(BadAddress);
 });

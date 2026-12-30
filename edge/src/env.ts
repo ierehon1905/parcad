@@ -41,7 +41,9 @@ export interface Env {
   CHATGPT_CLIENT_SECRET?: string;
   /** Where the test's mock of OpenAI's sign-in runs; read on a loopback PUBLIC_HOST only. */
   TEST_CHATGPT_ISSUER?: string;
-  /** Sends the email codes; without it a local run prints them. */
+  /** Sends the email codes: Cloudflare Email Sending. */
+  EMAIL?: SendEmail;
+  /** Sends a code when EMAIL would not. With neither, a local run prints them. */
   RESEND_API_KEY?: string;
   /** A bot and the developer's chat with it, where a `send_feedback` message is delivered. Secrets. */
   TELEGRAM_BOT_TOKEN?: string;
