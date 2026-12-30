@@ -11,6 +11,7 @@
  * same account id again.
  */
 
+import { countSignIn } from "./counts";
 import type { Env } from "./env";
 import { testSignIn } from "./env";
 import { codeMail } from "./mail";
@@ -113,6 +114,7 @@ export async function sendCode(env: Env, email: string, state: string, back: str
       if (ADDRESS_REFUSED.has(refused)) throw new BadAddress("the mail service does not take this address");
       throw new Error(`the mail service answered ${refused}`);
     }
+    if (!ADDRESS_REFUSED.has(refused)) await countSignIn(env, "email", "resent");
   }
   const sentMail = await fetch("https://api.resend.com/emails", {
     method: "POST",

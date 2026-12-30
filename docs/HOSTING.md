@@ -661,6 +661,7 @@ A message names no account, address or part, because the counters name none.
 | `spare` | no | the server's spare has answered for it for 2 minutes (`x-parcad-spare`); `down` takes its place if the spare falls too | as `down`: people work, and the server is still to be brought back ("A spare") |
 | `site` | yes | parcad.dev or its `/app/` the same | the last run of `web.yml` |
 | `signin` | yes | 3 sign-ins failed in an hour through one way in, and more than went through | that provider's status and keys; `edge/src/providers.ts`. `failed_email` is the mail service, `failed_server` our own page throwing: `edge/src/signin.ts` |
+| `mail` | no | Cloudflare would not send 2 sign-in codes in an hour, and Resend was given them: it takes 100 a day | Cloudflare → Email Sending: the day's quota, the reputation, a suspended account. `edge/src/accounts.ts`, `sendCode` |
 | `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed` or `other`; or the box's own test part, a new one each hour, failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |
 | `limit.day`, `.month`, `.page`, `.exports`, `.storage` | yes | someone was refused for a day's or month's build time, the page's, a day's exports or storage; over when that limit is whole again | `loops` and `page_build_ms` first: ours or theirs? A person who truly builds that much wants a higher limit |
 | `loop` | yes | `loops` grew | a tool of `PAGE_TOOLS`: `app/src/viewer/`, what made the page ask again. Any other: what the reply told the model, "What a small model does with one" above |
@@ -681,7 +682,8 @@ before it is over, so a day of it is a handful of messages. An hour is compared
 across midnight, and a watcher that slept compares nothing older than an hour.
 
 A sign-in is counted by its way and how it ended, `done_google` or `failed_google`,
-beside the page counts (`countSignIn` in `edge/src/counts.ts`). Giving up at the
+beside the page counts (`countSignIn` in `edge/src/counts.ts`), and a code Resend had
+to send as `resent_email`. Giving up at the
 provider, a wrong code, and an address the provider will not vouch for or the mail
 service does not take are no failures.
 

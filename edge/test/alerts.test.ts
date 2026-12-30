@@ -113,7 +113,8 @@ test("a mail service that is down is counted as the way in it is, and an address
   expect(counted()).toEqual({ failed_email: 1 });
 });
 
-test("a code goes through Cloudflare, and through Resend only when Cloudflare would not take it", async () => {
+test("a code goes through Cloudflare, and through Resend only when Cloudflare would not take it, which is counted", async () => {
+  const { COUNTS, counted } = totals();
   const sent: { from: unknown; to: unknown; subject: string }[] = [];
   let refusal: string | null = null;
   const EMAIL = {
@@ -123,7 +124,7 @@ test("a code goes through Cloudflare, and through Resend only when Cloudflare wo
       return { messageId: "m" };
     },
   };
-  const signing = { ...env, EMAIL, MAIL_FROM: "ParCAD <sign-in@example.test>", ACCOUNTS: { get: async () => null, put: async () => undefined } } as unknown as Env;
+  const signing = { ...env, COUNTS, EMAIL, MAIL_FROM: "ParCAD <sign-in@example.test>", ACCOUNTS: { get: async () => null, put: async () => undefined } } as unknown as Env;
   let resent = 0;
   const code = (to: Env) =>
     outside({ "https://api.resend.com/emails": () => (resent++, new Response(null, { status: 200 })) }, () =>
@@ -135,8 +136,11 @@ test("a code goes through Cloudflare, and through Resend only when Cloudflare wo
   refusal = "E_DAILY_LIMIT_EXCEEDED";
   expect(await code(both)).toBeNull();
   expect(resent).toBe(1);
+  expect(counted()).toEqual({ resent_email: 1 });
   expect(await code(signing)).not.toBeInstanceOf(BadAddress);
   expect(await code(signing)).toBeInstanceOf(Error);
   refusal = "E_RECIPIENT_SUPPRESSED";
+  expect(await code(both)).toBeNull();
+  expect(counted()).toEqual({ resent_email: 1 });
   expect(await code(signing)).toBeInstanceOf(BadAddress);
 });
