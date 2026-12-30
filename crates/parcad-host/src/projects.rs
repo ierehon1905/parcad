@@ -1246,6 +1246,11 @@ pub(crate) fn write_file_at(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| format!("writing {}: {e}", tenant::shown(path)))
 }
 
+/// Whether `path` is made of plain names, and so leads nowhere else.
+pub(crate) fn names(path: &str) -> bool {
+    path.split('/').all(|part| not_a_name(part).is_none())
+}
+
 /// Resolve a project path to a location on disk, refusing anything that is not
 /// a name.
 ///

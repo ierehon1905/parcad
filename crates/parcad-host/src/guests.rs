@@ -2,7 +2,8 @@
 //!
 //! Claude speaks a protocol with no session: each call arrives by itself, and nothing in it tells one
 //! guest from another. So what a guest makes is found by its own name, which ends in a key nobody can
-//! guess. Each key is a folder of its own, never shared with another guest, and it is kept for a day.
+//! guess. Only this host gives a key out, and each is a folder of its own, kept for a day: ten letters
+//! that name no folder are part of what a person called their part, as in `cable-management`.
 //! The first call an account makes with that name moves the part into the account.
 //! docs/HOSTING.md, "A first part before sign-in".
 
@@ -11,6 +12,7 @@ use crate::projects;
 use crate::stats::{self, Stats};
 use crate::tenant::{self, Policy, Tenant, TenantId};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,7 +20,7 @@ use std::time::Duration;
 /// How long a guest's part waits for its owner to sign in.
 pub const LIFETIME: Duration = Duration::from_secs(86_400);
 
-/// Calls that build, for all guests together, in a UTC day. Past it a guest is asked to sign in.
+/// Calls of the tools that build, for all guests together, in a UTC day. Past it a guest is asked to sign in.
 const BUILDS_A_DAY: u32 = 2_000;
 
 /// What a guest may call. Every other tool is the 401 that Claude answers with its Connect card.
@@ -56,7 +58,8 @@ fn new_key() -> String {
     bytes.iter().map(|byte| LETTERS[usize::from(*byte) % LETTERS.len()] as char).collect()
 }
 
-/// A part's name without its key, and the key: `Mounts/bracket-k3f9x2a7wq`.
+/// A part's name without its key, and the key: `Mounts/bracket-k3f9x2a7wq`. Whether those ten letters are a key
+/// at all, only the guests' folder says: one English word in five of that length is made of these letters.
 fn keyed(name: &str) -> Option<(&str, &str)> {
     let (plain, key) = name.rsplit_once('-')?;
     let is_key = key.len() == KEY_LETTERS && key.bytes().all(|b| LETTERS.contains(&b));
@@ -85,7 +88,7 @@ pub(crate) struct Visit {
 #[derive(Debug)]
 pub(crate) struct Guests {
     folder: PathBuf,
-    /// The builds of all guests together, a place fewer than the server's: an account never waits for guests alone.
+    /// The builds of all guests together, half of the server's: the other half is never theirs.
     line: Gate,
     /// The UTC day, and the calls that built in it.
     built: Mutex<(u64, u32)>,
@@ -105,7 +108,7 @@ impl Guests {
         if !on_one_disk(&folder, tenants) {
             return Err(format!("{} and {} are on different disks, and a guest's part is moved from one to the other: name a folder on the accounts' disk", folder.display(), tenants.display()));
         }
-        let line = Gate::new(policy.server.cap().map(|cap| cap.saturating_sub(1).max(1)));
+        let line = Gate::new(policy.server.cap().map(|cap| (cap / 2).max(1)));
         Ok(Guests { folder, line, built: Mutex::default(), stats: policy.stats.clone() })
     }
 
@@ -121,7 +124,13 @@ impl Guests {
         self.folder.join(guest.as_str()).is_dir()
     }
 
-    /// What the call of `visit` is held to: enough for a first part and its changes.
+    /// The key `name` ends in, when this host gave it out.
+    fn key_in<'n>(&self, name: &'n str) -> Option<&'n str> {
+        keyed(name).map(|(_, key)| key).filter(|key| self.has(&TenantId::guest(key)))
+    }
+
+    /// What the call of `visit` is held to: enough for a first part and its changes. Each call comes by itself, so
+    /// only what is read from the part's folder adds up; the line and `BUILDS_A_DAY` hold all guests together.
     pub(crate) fn policy(&self, account: &Policy, visit: &Visit) -> Policy {
         let mut policy = account.clone();
         policy.limits = Limits {
@@ -157,13 +166,13 @@ impl Guests {
         let no_arguments = Map::new();
         let arguments = call.pointer("/params/arguments").and_then(Value::as_object).unwrap_or(&no_arguments);
         let named = arguments.get(naming(tool)).and_then(Value::as_str);
-        let key = named.and_then(keyed).map(|(_, key)| key.to_string());
+        let key = named.and_then(|name| self.key_in(name)).map(str::to_string);
         let let_in = match tool {
             "my_parts" => pressed(call),
             // The page's words, its pictures, and whether its part has a link; its list of parts is an account's.
             "parts_page" => arguments.len() == 1 && ["words", "pictures", "link"].iter().any(|asked| arguments.contains_key(*asked)),
             // The very script the part has: the person wants to keep it.
-            "save_project" if key.is_some() && self.has_already(arguments) => false,
+            "save_project" if self.has_already(arguments) => false,
             // Asked for by a name with no key, the call would find no part once the person had signed in: `gone` answers.
             tool if SIGNS_IN.contains(&tool) => named.is_some() && key.is_none(),
             tool => OPEN.contains(&tool) && (kind(tool) != Kind::Build || self.within_the_day()),
@@ -175,7 +184,7 @@ impl Guests {
     fn has_already(&self, saved: &Map<String, Value>) -> bool {
         let text = |field: &str| saved.get(field).and_then(Value::as_str);
         let (Some(name), Some(script)) = (text("name"), text("script")) else { return false };
-        let Some((_, key)) = keyed(name) else { return false };
+        let Some(key) = self.key_in(name).filter(|_| projects::names(name)) else { return false };
         let kept = self.folder.join(TenantId::guest(key).as_str()).join(format!("{name}.{}/{}", projects::BUNDLE, projects::SOURCE));
         std::fs::read_to_string(kept).is_ok_and(|kept| kept.trim() == script.trim())
     }
@@ -266,21 +275,27 @@ pub(crate) fn name_as_kept(tenant: &Arc<Tenant>, tool: &str, arguments: &mut Map
     if tool == "save_project" {
         // No other call of a guest's makes their folder.
         let _ = std::fs::create_dir_all(&tenant.root);
-        if keyed(named).is_none() {
+        if keyed(named).is_none_or(|(_, theirs)| theirs != key) {
             *named = format!("{named}-{key}");
         }
     }
 }
 
-/// Where an account keeps what the old names of its parts became: the chat goes on calling a part by the name it had.
+/// Where an account keeps what the old names of its parts became, a file for each key: the chat goes on calling a part
+/// by the name it had.
 const BROUGHT_IN: &str = ".claimed";
 
 /// What the account in scope calls the part a guest knew as `named`, which is moved into it the first time.
 fn brought_in(named: &str) -> Option<String> {
     let (plain, key) = keyed(named)?;
+    // A part of the account's own is what its name means.
+    if projects::taken(named).unwrap_or(true) {
+        return None;
+    }
     let account = tenant::current();
     let names = account.root.join(BROUGHT_IN);
-    let known = || std::fs::read_to_string(names.join(key)).ok();
+    let became = || -> BTreeMap<String, String> { std::fs::read(names.join(key)).ok().and_then(|kept| serde_json::from_slice(&kept).ok()).unwrap_or_default() };
+    let known = || became().remove(named);
     if let Some(name) = known() {
         return Some(name);
     }
@@ -300,7 +315,13 @@ fn brought_in(named: &str) -> Option<String> {
         eprintln!("parcad: a part made before signing in did not come into its account: {e}");
         return None;
     }
-    if let Err(e) = std::fs::create_dir_all(&names).and_then(|()| std::fs::write(names.join(key), &name)) {
+    let mut all = became();
+    all.insert(named.to_string(), name.clone());
+    let partial = names.join(format!("{key}.partial"));
+    let kept = std::fs::create_dir_all(&names)
+        .and_then(|()| std::fs::write(&partial, serde_json::json!(all).to_string()))
+        .and_then(|()| std::fs::rename(&partial, names.join(key)));
+    if let Err(e) = kept {
         eprintln!("parcad: keeping what the name of a part became: {e}");
     }
     stats::guest_part_kept(&account);
@@ -344,8 +365,12 @@ pub(crate) fn sweep_every_hour(guests: PathBuf) {
 
 fn sweep(guests: &Path) {
     for entry in std::fs::read_dir(guests).into_iter().flatten().filter_map(Result::ok) {
-        let old = || entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > LIFETIME));
-        if entry.file_name().to_str().is_some_and(TenantId::names_a_guest) && old() {
+        if !entry.file_name().to_str().is_some_and(TenantId::names_a_guest) {
+            continue;
+        }
+        // Nobody brings a part into their account out of a folder half deleted.
+        let _held = crate::folder_lock::hold(&entry.path());
+        if entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > LIFETIME)) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -459,10 +484,11 @@ mod tests {
     #[test]
     fn what_belongs_to_an_account_asks_for_one() {
         let host = Host::new("guests-asks");
+        let (_, kept) = host.saves("bracket", "return box(1,2,3);");
         let asking = [
-            ("export_part", json!({ "project": "bracket-abcdefghjk", "format": "3mf" })),
-            ("share_part", json!({ "project": "bracket-abcdefghjk" })),
-            ("photograph_part", json!({ "project": "bracket-abcdefghjk" })),
+            ("export_part", json!({ "project": kept, "format": "3mf" })),
+            ("share_part", json!({ "project": kept })),
+            ("photograph_part", json!({ "project": kept })),
             ("my_parts", json!({})),
             ("parts_page", json!({})),
         ];
@@ -497,13 +523,14 @@ mod tests {
     #[test]
     fn the_3d_page_opens_without_asking_for_an_account() {
         let host = Host::new("guests-page");
+        let (_, kept) = host.saves("hook", "return box(1,2,3);");
         for (tool, arguments) in [
             ("parts_page", json!({ "words": ["ru"] })),
-            ("parts_page", json!({ "link": "bracket-abcdefghjk" })),
+            ("parts_page", json!({ "link": kept })),
             ("parts_page", json!({ "pictures": ["twisted-planter"] })),
             ("view_part", json!({ "tally": { "host": "Claude", "counts": {} } })),
-            ("view_part", json!({ "project": "bracket-abcdefghjk", "format": "drawn" })),
-            ("watch_part", json!({ "project": "bracket-abcdefghjk", "after": "x" })),
+            ("view_part", json!({ "project": kept, "format": "drawn" })),
+            ("watch_part", json!({ "project": kept, "after": "x" })),
             ("my_parts", json!({})),
         ] {
             assert!(host.visit("claude-ai", tool, arguments.clone()).is_some(), "{tool} {arguments}");
@@ -552,6 +579,37 @@ mod tests {
         assert!(gone(&guest, "open_project", Some(json!({ "name": name }).as_object().unwrap())).is_some(), "and neither does the guest it was");
         let elsewhere = hosted_at("acme", &host.dir.join("tenants"));
         assert_eq!(named_by(&elsewhere, "open_project", &name), "bracket-2", "a server that has no guests knows the name too");
+    }
+
+    #[test]
+    fn a_word_of_ten_letters_is_no_key() {
+        let host = Host::new("guests-words");
+        let (guest, kept) = host.saves("cable-management", "return box(6,6,6);");
+        assert!(kept.starts_with("cable-management-") && guest.id != TenantId::guest("management"), "{kept}");
+        let (other, _) = host.saves("wire-management", "return box(7,7,7);");
+        assert_ne!(guest.id, other.id);
+
+        let acme = host.account("acme");
+        tenant::scope(acme.clone(), || projects::write("cable-management", "return box(9,9,9);")).unwrap();
+        // Were such a folder there all the same, the account's own part is still the one its name means.
+        let theirs = host.guests().folder().join(TenantId::guest("management").as_str()).join("cable-management.parcad");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("part.js"), "return box(6,6,6);").unwrap();
+        for tool in ["open_project", "save_project", "export_part", "edit_part"] {
+            assert_eq!(named_by(&acme, tool, "cable-management"), "cable-management");
+            assert_eq!(named_by(&acme, tool, "wire-management"), "wire-management");
+        }
+        assert!(theirs.is_dir());
+    }
+
+    #[test]
+    fn two_parts_of_one_guest_keep_their_own_names() {
+        let host = Host::new("guests-two");
+        let (_, hook) = host.saves("hook", "return box(1,1,1);");
+        let (_, key) = keyed(&hook).unwrap();
+        let (_, lid) = host.saves(&format!("lid-{key}"), "return box(2,2,2);");
+        let acme = host.account("acme");
+        assert_eq!([named_by(&acme, "open_project", &hook), named_by(&acme, "open_project", &lid), named_by(&acme, "open_project", &hook)], ["hook", "lid", "hook"]);
     }
 
     #[test]

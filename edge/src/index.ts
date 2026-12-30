@@ -4,7 +4,8 @@
  * and the edge in front of `/mcp`: a request with one of its tokens goes on to
  * the host with a pass naming the account; a request with the host's own
  * static token goes on untouched, for the host to check; one with no token
- * goes on as a visitor, whose listing the host answers and nothing else.
+ * goes on as a visitor, whose listing the host answers, and from Claude the
+ * making of a first part.
  * Under `/mcp/api/` the same tokens open the routes behind the window, for
  * ParCAD web signed in, and under `/mcp/api/assistant` the built-in
  * assistant's service, when the server has one. On parcad.dev it answers

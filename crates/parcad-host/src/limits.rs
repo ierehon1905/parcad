@@ -609,9 +609,10 @@ pub async fn admit(tenant: &Arc<Tenant>, ask: &Ask<'_>) -> Result<Arc<Call>, Lim
     pace(account.call_rate.as_ref(), cells, deadline, |wait| Limited::calls_per_minute(limits, wait)).await?;
     if ask.kind == Kind::Build {
         pace(account.build_rate.as_ref(), 1, deadline, |wait| Limited::builds_per_minute(limits, wait)).await?;
-        slots.extend(account.builds.take(deadline).await.ok_or_else(|| Limited::builds_at_once(limits))?);
+        let full = || if tenant.id.is_account() { Limited::builds_at_once(limits) } else { Limited::server_builds(&account.builds, limits, "everyone who has not signed in") };
+        slots.extend(account.builds.take(deadline).await.ok_or_else(full)?);
         if let Some(server) = &tenant.server {
-            let (slot, far) = server.place(deadline).await.ok_or_else(|| Limited::server_builds(server, limits))?;
+            let (slot, far) = server.place(deadline).await.ok_or_else(|| Limited::server_builds(server, limits, "all its accounts"))?;
             slots.extend(slot);
             on_the_spare = far;
         }
@@ -918,11 +919,11 @@ impl Limited {
         )
     }
 
-    fn server_builds(server: &Gate, limits: &Limits) -> Limited {
+    fn server_builds(server: &Gate, limits: &Limits, whose: &str) -> Limited {
         let n = server.cap().unwrap_or(0);
         Limited::rate(
             format!(
-                "Not run: the server is busy. It runs {n} builds at once for all its accounts, and none \
+                "Not run: the server is busy. It runs {n} builds at once for {whose}, and none \
                  finished in the {} this call already waited. Do not call again now, which only waits \
                  again: tell the user the server is busy and the same request should work in about {}. \
                  Nothing from this call ran.",

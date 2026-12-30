@@ -898,8 +898,8 @@ when losing that client is the accepted price of the listing. That is
 
 ### A first part before sign-in
 
-`--guests DIR` on the host (`PARCAD_GUESTS=1` in the container) and `GUESTS=1` at the edge,
-where each does nothing without the other. A person in Claude makes, sees and changes a part
+`--guests DIR` on the host (`PARCAD_GUESTS=1` in the container) and `GUESTS=1` at the edge.
+Nobody is a guest without both. A person in Claude makes, sees and changes a part
 with no account, and is asked to sign in when they want the file.
 `crates/parcad-host/src/guests.rs` is all of it.
 
@@ -910,7 +910,10 @@ with no account, and is asked to sign in when they want the file.
   switch.
 - **What finds the part.** Claude's calls carry no session, so nothing tells one guest
   from another. `save_project` ends the name with a key of 10 random letters, and that
-  name alone finds the part. Each key is a folder of its own in `DIR`, kept for a day.
+  name alone finds the part. Each key is a folder of its own in `DIR`, kept for a day, and only the
+  host makes one: ten letters with no folder are part of the name, since one English word in five of
+  that length could be a key, as in `cable-management`. A name an account has a part under always
+  means that part.
   `DIR` lies outside the accounts' folder, so nothing that walks accounts meets a guest, and on
   its disk, since the part is moved from one to the other. Leave it out of every backup: the
   privacy notice says a guest's part is deleted after about a day. A guest's id begins with a dash,
@@ -936,9 +939,9 @@ with no account, and is asked to sign in when they want the file.
   part and its earlier versions into the account under its plain name. What the old name became
   is kept in the account's `.claimed`, in storage with the rest of it, so the chat goes on
   finding the part by it, on a server with no guests too.
-- **What bounds it.** All guests share one build line, a slot shorter than the server's,
-  so an account never waits for guests alone; and a total of builds a day, in memory, past
-  which a guest is asked to sign in.
+- **What bounds it.** All guests share one build line, half of the server's, so the other
+  half is always the accounts'; and a total of builds a day, in memory, past which a guest is asked
+  to sign in. Calls come with nothing that tells people apart, so no guest has a rate of their own.
 - **Whether it helps.** `parcad stats` has a line of guests: their calls by tool, how often they
   were asked to sign in, and how many of their parts came into an account. They are in no count
   of people. `save_project` among their calls, beside the new accounts that built
