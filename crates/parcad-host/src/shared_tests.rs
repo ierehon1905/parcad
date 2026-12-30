@@ -156,7 +156,9 @@ fn the_card_reads_the_link_of_its_part() {
         assert_eq!(read("Desk clip")["link"]["url"], shared.url);
         assert_eq!(read("Nothing saved"), serde_json::json!({ "shares": false }));
     });
-    as_build(stand.account("g-abcdefghjk"), || {
+    let mut guest = Arc::try_unwrap(stand.account("bolt")).unwrap_or_else(|_| panic!("one holder"));
+    guest.id = TenantId::guest("abcdefghjk");
+    as_build(Arc::new(guest), || {
         projects::write("Desk clip-abcdefghjk", PLATE).unwrap();
         assert_eq!(read("Desk clip-abcdefghjk"), serde_json::json!({ "shares": true, "guest": true }), "told what a sign-in gives");
     });

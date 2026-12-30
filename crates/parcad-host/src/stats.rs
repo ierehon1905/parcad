@@ -82,6 +82,12 @@ pub struct Day {
     pub seconds_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
     /// What people did in the chat viewer, by `chat_viewer::TALLIED`'s name, then by the chat it was in.
     pub viewer: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Of `calls`, the ones answered to people who have not signed in (`guests.rs`), by tool. They are in no count of people.
+    pub guest_calls: BTreeMap<String, u64>,
+    /// Calls of theirs answered with the sign-in.
+    pub guest_sign_ins_asked: u64,
+    /// Parts made before signing in that came into an account.
+    pub guest_parts_kept: u64,
 }
 
 impl Day {
@@ -195,6 +201,9 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
     stats.call(asked, outcome);
     if let Asked::Tool(tool) = asked {
         stats.used_by(tool, &tenant.id, now);
+        if !tenant.id.is_account() && outcome == Outcome::Answered {
+            stats.change(now, |day| *day.guest_calls.entry(tool.to_string()).or_default() += 1);
+        }
         stats.ended(client, outcome, now);
     }
     if let Outcome::Failed { kind: trouble, .. } | Outcome::Limited(trouble) = outcome {
@@ -272,6 +281,13 @@ pub fn viewer_used(tenant: &crate::tenant::Tenant, host: &'static str, counts: &
             *day.viewer.entry(name.to_string()).or_default().entry(host.to_string()).or_default() += count;
         }
     });
+}
+
+/// Count a part made before signing in that came into `account`, when its server keeps totals.
+pub(crate) fn guest_part_kept(account: &crate::tenant::Tenant) {
+    if let Some(stats) = &account.stats {
+        stats.change(unix_now(), |day| day.guest_parts_kept += 1);
+    }
 }
 
 /// Count a refused build that carried the offer to tell the developer, when
@@ -385,8 +401,16 @@ impl Stats {
         });
     }
 
-    /// Whether `account` had not done this yet on `now`'s day.
+    pub(crate) fn guest_asked_to_sign_in(&self) {
+        self.change(unix_now(), |day| day.guest_sign_ins_asked += 1);
+    }
+
+    /// Whether `account` had not done this yet on `now`'s day. Whoever has none yet is no person to count: each new
+    /// part of theirs would be another.
     fn first_today(&self, did: Did, name: &str, account: &crate::tenant::TenantId, now: u64) -> bool {
+        if !account.is_account() {
+            return false;
+        }
         let today = date_of(now);
         let mut callers = self.callers.lock().unwrap_or_else(|e| e.into_inner());
         if callers.day != today {

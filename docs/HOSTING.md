@@ -898,17 +898,23 @@ when losing that client is the accepted price of the listing. That is
 
 ### A first part before sign-in
 
-A trial, off in production: `--guests DIR` on the host and `GUESTS=1` at the edge.
-A person in Claude makes, sees and changes a part with no account, and is asked to
-sign in when they want the file. `crates/parcad-host/src/guests.rs` is all of it.
+`--guests DIR` on the host (`PARCAD_GUESTS=1` in the container) and `GUESTS=1` at the edge,
+where each does nothing without the other. A person in Claude makes, sees and changes a part
+with no account, and is asked to sign in when they want the file.
+`crates/parcad-host/src/guests.rs` is all of it.
 
 - **Who is a guest.** A call with no bearer from the addresses Anthropic publishes for
-  its connectors, which the edge checks. A request that carries any bearer, live or dead,
-  and everyone elsewhere, meets what they meet without the flag.
+  its connectors, which the edge checks (`fromClaude`). A request that carries any bearer, live
+  or dead, and everyone elsewhere, meets what they meet without the switch. Beside
+  `LIST_WITHOUT_SIGN_IN` every client's first call would be a guest's: never set both.
 - **What finds the part.** Claude's calls carry no session, so nothing tells one guest
   from another. `save_project` ends the name with a key of 10 random letters, and that
   name alone finds the part. Each key is a folder of its own in `DIR`, kept for a day.
-  `DIR` lies outside the accounts' folder, so nothing that walks accounts meets a guest.
+  `DIR` lies outside the accounts' folder, so nothing that walks accounts meets a guest, and on
+  its disk, since the part is moved from one to the other. Leave it out of every backup: the
+  privacy notice says a guest's part is deleted after about a day. A guest's id begins with a dash,
+  which no account's can, so what is an account's alone (storage, sessions, counts of people)
+  asks `TenantId::is_account`.
 - **What asks for sign-in.** `export_part` and `share_part` of a keyed part, `my_parts`,
   and `save_project` of a keyed part as it already is, which is a wish to keep it: a 401
   naming the sign-in, which Claude answers with a Connect card. Its documentation promises the
@@ -922,18 +928,23 @@ sign in when they want the file. `crates/parcad-host/src/guests.rs` is all of it
   parts already: it says "Show my ParCAD parts" in the chat, and the model's call asks for the
   sign-in. On the 3D page Share and My parts open a panel that says what signing in gives, and
   its button says in the chat what the person wants: a link, or the part kept. The page has no
-  way to open the sign-in itself. `by_the_page` tells the two apart by the client name Claude
-  sends: `claude-ai` for a press.
+  way to open the sign-in itself. `pressed` tells the two apart by the client name Claude
+  sends: `claude-ai` for a press. Were that name to change, a guest's library would say
+  "Not available", and nobody signed in would notice.
 - **What signing in does.** The first call an account makes with the keyed name moves the
-  part into the account under its plain name and title, and the old name goes on finding it there.
+  part and its earlier versions into the account under its plain name. What the old name became
+  is kept in the account's `.claimed`, in storage with the rest of it, so the chat goes on
+  finding the part by it, on a server with no guests too.
 - **What bounds it.** All guests share one build line, a slot shorter than the server's,
   so an account never waits for guests alone; and a total of builds a day, in memory, past
   which a guest is asked to sign in.
+- **Whether it helps.** `parcad stats` has a line of guests: their calls by tool, how often they
+  were asked to sign in, and how many of their parts came into an account. They are in no count
+  of people. `save_project` among their calls, beside the new accounts that built
+  (`parcad people`), is how many more people a day made a part.
+- **While a spare stands in** it knows no guests: a person with no account is asked to sign in.
 
 `tools/list` is one public answer for everybody, so guests change no tool and no argument.
-
-Before it is switched on: a part's old names are kept in `.claimed` on the box only, so
-they must reach the bucket too, and the privacy page must say a guest's part is kept a day.
 
 ## Where to run it
 

@@ -296,6 +296,14 @@ pub fn read_snapshot(path: &str, id: &str) -> Result<String, String> {
         .map_err(|e| format!("reading {}: {e}", found.path))
 }
 
+/// Take over the versions that `from` keeps of `named`, for the part come from there as `to`. One that stays behind
+/// costs the history, never the part.
+pub(crate) fn brought_in(from: &Path, named: &str, to: &str) {
+    let Ok(target) = history_dir(to) else { return };
+    let _ = target.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::rename(from.join(HISTORY).join(named), target);
+}
+
 /// The versions of a removed part go with it, beside it in the trash: left
 /// behind, they would be the past of the next part given its name. Best effort,
 /// since the part itself is already there.

@@ -26,14 +26,14 @@ pub(super) type Said = BTreeMap<String, String>;
 
 /// Have the account as storage has it before `tenant`'s request runs.
 pub async fn caught_up(tenant: &Tenant) {
-    if let Some(bucket) = tenant.bucket.as_ref().filter(|_| tenant.mode == Mode::Hosted && !tenant.id.is_visitor()) {
+    if let Some(bucket) = tenant.bucket.as_ref().filter(|_| tenant.mode == Mode::Hosted && tenant.id.is_account()) {
         bucket.catch_up(&bucket.account(&tenant.id)).await;
     }
 }
 
 /// Send what `tenant`'s account has now, which nobody waits for and another server may be asked for in the next second.
 pub fn send_soon(tenant: &Tenant) {
-    let Some(bucket) = tenant.bucket.clone().filter(|_| tenant.mode == Mode::Hosted && !tenant.id.is_visitor()) else { return };
+    let Some(bucket) = tenant.bucket.clone().filter(|_| tenant.mode == Mode::Hosted && tenant.id.is_account()) else { return };
     let place = bucket.account(&tenant.id);
     // What does not get there now goes with the minute's look over everything.
     tokio::spawn(async move { bucket.keep(&place, super::keep::What::Everything).await });

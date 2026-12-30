@@ -100,6 +100,10 @@ and forwards their requests to `parcad serve --hosted` behind it.
     Whatever the host refuses gets the library's 401 here, the one that
     starts a client's sign-in. The switch is off by default
     (docs/HOSTING.md, "Listing before sign-in").
+  - With `GUESTS=1`, the same for a request from the addresses Claude calls
+    connectors from, and from nowhere else: a host started with `--guests`
+    lets a person make a first part before they sign in
+    (docs/HOSTING.md, "A first part before sign-in").
 
 ```bash
 bun install --frozen-lockfile

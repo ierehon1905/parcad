@@ -65,7 +65,7 @@ const PREVIEW: &str = "preview.png";
 /// Dotted, so no listing takes it for a folder of parts.
 const SHIPPED_PREVIEWS: &str = ".previews";
 /// The suffix that makes a folder a project.
-const BUNDLE: &str = "parcad";
+pub(crate) const BUNDLE: &str = "parcad";
 /// Removed parts are moved here rather than unlinked. A project folder is the
 /// user's own files; losing one to a mis-click in a list is not recoverable,
 /// and a hidden folder they can rummage through is.
@@ -1114,6 +1114,19 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
     })?;
     crate::shared::moved(went, to);
     Ok(tenant::shown(&target))
+}
+
+/// Move the part another folder on this disk keeps as `named` into this account as `to`, its versions with it.
+pub(crate) fn bring_in(from: &Path, named: &str, to: &str) -> Result<(), String> {
+    safe(named)?;
+    let source = from.join(format!("{named}.{BUNDLE}"));
+    let target = suffixed(&safe(to)?, BUNDLE);
+    create_dir(target.parent().unwrap_or(&target))?;
+    std::fs::rename(&source, &target).map_err(|e| format!("moving a part to {}: {e}", tenant::shown(&target)))?;
+    crate::versions::brought_in(from, named, to);
+    // Its title was made of the name it had; one that cannot be written costs the title, never the part.
+    let _ = set_title(to, &readable(to.rsplit('/').next().unwrap_or(to)));
+    Ok(())
 }
 
 /// Move a part or folder to `.trash`, where a person can get it back.

@@ -102,6 +102,9 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
     if let Some(accounts) = accounts.as_ref().filter(|accounts| !accounts.policy().spare.stands_in) {
         crate::storage::sweep_every_hour(accounts.tenants().to_path_buf(), accounts.links().lifetime(), accounts.policy().limits);
     }
+    if let Some(guests) = accounts.as_ref().and_then(tenant::Accounts::guests) {
+        crate::guests::sweep_every_hour(guests.folder().to_path_buf());
+    }
     let bucket = accounts.as_ref().and_then(|accounts| accounts.policy().bucket.clone());
     #[cfg(feature = "bucket")]
     if let Some(bucket) = &bucket {
@@ -442,12 +445,6 @@ async fn authenticate(
         }
     };
     let (tenant, mut request) = match resolved {
-        Ok(tenant) if accounts.guests().is_some() && request.uri().path() == "/mcp" && request.method() == axum::http::Method::POST => {
-            match claiming(&accounts, &tenant, request).await {
-                Ok(request) => (tenant, request),
-                Err(refused) => return refused,
-            }
-        }
         Ok(tenant) => (tenant, request),
         Err(tenant::Refused::NoToken) => match visiting(&accounts, request).await {
             Ok(visit) => visit,
@@ -470,25 +467,13 @@ async fn authenticate(
     }
 }
 
-/// A part made before signing in moves to the account at the first call that names it (`guests.rs`).
-async fn claiming(accounts: &tenant::Accounts, tenant: &Arc<tenant::Tenant>, request: Request) -> Result<Request, Response> {
-    let (mut parts, body) = request.into_parts();
-    let Ok(bytes) = axum::body::to_bytes(body, tenant.limits.body_bytes).await else {
-        return Err((StatusCode::PAYLOAD_TOO_LARGE, "the MCP request body is larger than this server reads").into_response());
-    };
-    let moved = tenant::scope(tenant.clone(), || accounts.guests().and_then(|guests| crate::guests::claimed(guests, &bytes)));
-    if moved.is_some() {
-        parts.headers.remove(header::CONTENT_LENGTH);
-    }
-    Ok(Request::from_parts(parts, moved.map_or_else(|| axum::body::Body::from(bytes), axum::body::Body::from)))
-}
-
 /// The most of a visitor's request body read: an `initialize` is under 2 KB, and a guest's call carries a script.
 const VISITOR_BODY_BYTES: usize = 300 * 1024;
 
 /// Let a request with no bearer list what `/mcp` offers, on a host behind an
 /// edge that lists without sign-in, and answer anything else with the 401
-/// that starts a client's sign-in there. A session it opens is the account's from the first request that
+/// that starts a client's sign-in there. Where a first part may be made before
+/// sign-in, a call for it goes on as a guest's (`guests.rs`). A session it opens is the account's from the first request that
 /// carries one. GET, the stream a session may open, is 405: a visitor has
 /// nothing to be sent.
 async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<tenant::Tenant>, Request), Response> {
@@ -513,13 +498,9 @@ async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<
     let Ok(bytes) = axum::body::to_bytes(body, VISITOR_BODY_BYTES).await else {
         return Err(refused());
     };
-    if let Some(folder) = accounts.guests() {
-        if let Some((guest, body)) = crate::guests::admitted(folder, &bytes) {
-            let mut parts = parts;
-            parts.headers.remove(header::CONTENT_LENGTH);
-            let guest = accounts.guest(guest, folder, &body);
-            crate::guests::settle(&guest, &body);
-            return Ok((guest, Request::from_parts(parts, axum::body::Body::from(body))));
+    if let Some(guests) = accounts.guests() {
+        if let Some(visit) = guests.admitted(&bytes) {
+            return Ok((accounts.guest(guests, visit), Request::from_parts(parts, axum::body::Body::from(bytes))));
         }
     }
     if !(mcp::only_listing(&bytes) || accounts.guests().is_some() && crate::guests::reads_the_viewer(&bytes)) {

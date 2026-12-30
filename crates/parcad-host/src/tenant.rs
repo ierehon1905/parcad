@@ -23,6 +23,10 @@
 //! falling through to `local`, which would put one account's files in the
 //! operator's own folder.
 
+mod id;
+
+pub use id::TenantId;
+
 use crate::signing::{LinkQuery, Links};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,53 +35,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-/// An account's name on disk and in every key: one to 63 characters of
-/// `a-z`, `0-9` and `-`, starting with a letter or digit.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TenantId(String);
-
-impl TenantId {
-    pub fn new(id: &str) -> Result<TenantId, String> {
-        let shaped = (1..=63).contains(&id.len())
-            && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !id.starts_with('-');
-        if !shaped {
-            return Err(format!(
-                "{id:?} is not a tenant id: one to 63 characters of a-z, 0-9 and '-', \
-                 starting with a letter or digit"
-            ));
-        }
-        Ok(TenantId(id.to_string()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Whether a person made this account by signing up: the edge names those
-    /// `u-` and ten letters (`edge/src/accounts.ts`). Any other name was given
-    /// by whoever runs the server, to a token, a test or a reviewer.
-    pub fn signed_up(&self) -> bool {
-        self.0.starts_with("u-")
-    }
-
-    /// Whoever reaches a host behind an edge without signing in. No account
-    /// is named this: [`TenantId::new`] refuses a leading `-`.
-    pub fn visitor() -> TenantId {
-        TenantId("-visitor".to_string())
-    }
-
-    pub fn is_visitor(&self) -> bool {
-        self.0 == "-visitor"
-    }
-}
-
-impl std::fmt::Display for TenantId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// Whether this tenant is the machine's own user or one account of many on a
 /// server. Everything hosted mode refuses asks this, at the capability.
@@ -176,6 +133,9 @@ pub struct Tenant {
     pub person: Option<crate::people::Person>,
     /// The storage that keeps the account, on a server that has one (`bucket.rs`).
     pub bucket: Option<Arc<crate::bucket::Bucket>>,
+    /// Where a part made before signing in waits for its account, on a
+    /// server that has guests (`guests.rs`).
+    pub guests: Option<PathBuf>,
 }
 
 /// What a hosted server holds every account to, set once when it starts.
@@ -221,7 +181,7 @@ impl Tenant {
     /// of its own; nothing else reads either variable.
     pub fn local() -> Tenant {
         Tenant::new(
-            TenantId("local".to_string()),
+            TenantId::local(),
             std::env::var_os("PARCAD_PROJECTS_DIR").map_or_else(
                 // The platform's application-data folder rather than Documents:
                 // macOS guards Documents per app, so an editor the user never
@@ -283,6 +243,7 @@ impl Tenant {
             stats: None,
             person: None,
             bucket: None,
+            guests: None,
         }
     }
 
@@ -437,7 +398,7 @@ pub fn issue(tenant: TenantId, tokens: &Path) -> Result<String, String> {
 #[derive(Debug)]
 pub struct Accounts {
     tenants: PathBuf,
-    pub(crate) links: Arc<Links>,
+    links: Arc<Links>,
     tokens: Vec<TokenLine>,
     policy: Policy,
     /// The edge whose passes open accounts no token names; none on a server
@@ -447,7 +408,9 @@ pub struct Accounts {
     /// edge account's links before they expire.
     revoked: Vec<TenantId>,
     /// Whether a request with no bearer may list what `/mcp` offers.
-    pub(crate) visitors: crate::guests::Visitors,
+    lists_to_visitors: bool,
+    /// People who make a first part before they sign in.
+    guests: Option<crate::guests::Guests>,
     /// The page where an account's user opens their parts, `--window URL`.
     window: Option<&'static str>,
     /// Where a shared part's page is reached, `--shared-at URL`; no part is shared without it.
@@ -489,7 +452,8 @@ impl Accounts {
             policy: Policy::hosted(),
             edge: None,
             revoked: Vec::new(),
-            visitors: Default::default(),
+            lists_to_visitors: false,
+            guests: None,
             window: None,
             shared_at: None,
             shares: std::sync::OnceLock::new(),
@@ -509,8 +473,30 @@ impl Accounts {
     /// signs in only when `initialize` is refused never signs in with it on
     /// (docs/HOSTING.md, "Listing before sign-in").
     pub fn listing_without_sign_in(mut self) -> Accounts {
-        self.visitors = crate::guests::Visitors::Listed;
+        self.lists_to_visitors = true;
         self
+    }
+
+    /// Let a person make a first part before they sign in, kept in `folder`
+    /// (docs/HOSTING.md, "A first part before sign-in"). After
+    /// [`Accounts::governed`], whose policy it reads.
+    pub fn welcoming_guests(mut self, folder: PathBuf) -> Result<Accounts, String> {
+        self.guests = Some(crate::guests::Guests::open(folder, &self.tenants, &self.policy)?);
+        Ok(self)
+    }
+
+    pub(crate) fn guests(&self) -> Option<&crate::guests::Guests> {
+        self.guests.as_ref()
+    }
+
+    /// Whoever made `visit`, in a folder apart from the accounts'.
+    pub(crate) fn guest(&self, guests: &crate::guests::Guests, visit: crate::guests::Visit) -> Arc<Tenant> {
+        let policy = guests.policy(&self.policy, &visit);
+        let mut guest = Tenant::hosted(visit.id, guests.folder(), &self.links, &policy);
+        guest.account.build_in(guests.line());
+        // `share_part` asks them to sign in; the page says beforehand what that gives.
+        guest.shares = self.shares();
+        Arc::new(guest)
     }
 
     /// Tell each account's model where its user opens and edits their parts:
@@ -568,7 +554,7 @@ impl Accounts {
     /// lets it list what `/mcp` offers and nothing else. It owns no folder,
     /// and none is made for it.
     pub fn visitor(&self) -> Option<Arc<Tenant>> {
-        if self.visitors == crate::guests::Visitors::Refused {
+        if !self.lists_to_visitors && self.guests.is_none() {
             return None;
         }
         self.edge.as_ref()?;
@@ -638,6 +624,10 @@ impl Accounts {
             good_for: self.links.lifetime(),
         };
         let named = self.links.verify(path, query, now).ok_or_else(stale)?;
+        if named.guest_key().is_some() {
+            let guests = self.guests().filter(|guests| guests.has(&named)).ok_or_else(stale)?;
+            return Ok(self.guest(guests, crate::guests::Visit { id: named, pressed: false }));
+        }
         let by_token = self.tokens.iter().any(|line| line.tenant == named);
         let by_edge = self.edge.is_some() && self.tenants.join(named.as_str()).is_dir();
         if self.revoked.contains(&named) || !(by_token || by_edge) {
@@ -654,6 +644,7 @@ impl Accounts {
         }
         let mut tenant = Tenant::hosted(id.clone(), &self.tenants, &self.links, &self.policy);
         tenant.shares = self.shares();
+        tenant.guests = self.guests().map(|guests| guests.folder().to_path_buf());
         let tenant = Arc::new(tenant);
         let new = !tenant.root.exists();
         scope(tenant.clone(), crate::projects::seed).map_err(|e| {
@@ -871,18 +862,6 @@ pub(crate) mod tests {
         let tenant = Tenant::hosted(TenantId::new(id).expect("a test id"), tenants, &Arc::new(links()), &policy);
         std::fs::create_dir_all(&tenant.root).expect("the tenant's folder");
         Arc::new(tenant)
-    }
-
-    #[test]
-    fn an_id_is_a_folder_name_and_a_key_and_nothing_else() {
-        for id in ["a", "local", "acme-42", "7up", &"x".repeat(63)] {
-            assert_eq!(TenantId::new(id).expect(id).as_str(), id);
-        }
-        for id in ["", "-a", "A", "a_b", "a.b", "a/b", "../b", "a b", &"x".repeat(64), "é"] {
-            let error = TenantId::new(id).expect_err(id);
-            assert!(error.contains("not a tenant id"), "{error}");
-            assert!(error.contains("a-z, 0-9 and '-'"), "the refusal names the rule: {error}");
-        }
     }
 
     #[test]

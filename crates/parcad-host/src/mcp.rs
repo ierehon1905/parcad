@@ -2453,6 +2453,9 @@ impl ServerHandler for Parcad {
                 None,
             ));
         }
+        if let Some(arguments) = request.arguments.as_mut() {
+            crate::guests::name_as_kept(&tenant, &request.name, arguments);
+        }
         // A page from before 0.0.89 waits through view_part.
         if request.name == "view_part" && request.arguments.as_ref().is_some_and(|sent| sent.contains_key("after")) {
             request.name = "watch_part".into();
@@ -2761,7 +2764,7 @@ pub(crate) fn note_request(
     // Nothing a visitor does is kept: anyone can make sessions, and the one a
     // client opened before signing in is its account's from the first
     // request that carries one.
-    if me.is_visitor() {
+    if !me.is_account() {
         return Ok(client);
     }
     let calls = activity.calls.entry(me.clone()).or_default();
@@ -2803,7 +2806,7 @@ pub(crate) fn note_request(
 /// `initialize`, so a handshake is the one request that cannot name its own
 /// session on the way in.
 pub(crate) fn note_session(id: &str, client: Option<String>) {
-    if tenant::current().id.is_visitor() {
+    if !tenant::current().id.is_account() {
         return;
     }
     let mut activity = ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());

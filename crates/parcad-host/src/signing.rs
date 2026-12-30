@@ -157,13 +157,13 @@ impl Links {
     /// the signature is checked whole and in constant time, the expiry beside
     /// it, and nothing says which was wrong.
     pub fn verify(&self, path: &str, query: &LinkQuery<'_>, now: u64) -> Option<TenantId> {
-        let tenant = TenantId::new(query.tenant?).ok()?;
+        let named = query.tenant?;
         let exp: u64 = query.exp?.parse().ok()?;
         let presented =
             base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, query.sig?).ok()?;
-        let expected = self.signature(tenant.as_str(), path, exp);
+        let expected = self.signature(named, path, exp);
         let signed = bool::from(subtle::ConstantTimeEq::ct_eq(&expected[..], &presented[..]));
-        (signed && now <= exp).then_some(tenant)
+        (signed && now <= exp).then(|| TenantId::of_a_signed_link(named))
     }
 
     fn signature(&self, tenant: &str, path: &str, exp: u64) -> [u8; 32] {
@@ -201,6 +201,12 @@ pub(crate) mod tests {
     /// account the query verifies for right now under `links`, or `None` when
     /// it does not. What a test asserts about a signed url.
     pub(crate) fn verified(links: &Links, url: &str) -> (String, Option<TenantId>) {
+        let (path, presented) = taken_apart(links, url);
+        (format!("{}{path}", links.host()), links.verify(path, &presented, unix_now()))
+    }
+
+    /// The path a signed url asks for, and what its query presents.
+    pub(crate) fn taken_apart<'u>(links: &Links, url: &'u str) -> (&'u str, LinkQuery<'u>) {
         let (bare, query) = url.split_once('?').expect("a signed url carries a query");
         let value = |key: &str| {
             query
@@ -213,7 +219,7 @@ pub(crate) mod tests {
             sig: value("sig"),
         };
         let path = bare.strip_prefix(&links.host().to_string()).expect("the url starts with the public host");
-        (bare.to_string(), links.verify(path, &presented, unix_now()))
+        (path, presented)
     }
 
     fn hex(bytes: &[u8]) -> String {
