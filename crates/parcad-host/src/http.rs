@@ -442,6 +442,12 @@ async fn authenticate(
         }
     };
     let (tenant, mut request) = match resolved {
+        Ok(tenant) if accounts.welcomes_guests() && request.uri().path() == "/mcp" && request.method() == axum::http::Method::POST => {
+            match claiming(&accounts, &tenant, request).await {
+                Ok(request) => (tenant, request),
+                Err(refused) => return refused,
+            }
+        }
         Ok(tenant) => (tenant, request),
         Err(tenant::Refused::NoToken) => match visiting(&accounts, request).await {
             Ok(visit) => visit,
@@ -464,8 +470,21 @@ async fn authenticate(
     }
 }
 
-/// The most of a visitor's request body read: an `initialize` is under 2 KB.
-const VISITOR_BODY_BYTES: usize = 64 * 1024;
+/// A part made before signing in moves to the account at the first call that names it (`guests.rs`).
+async fn claiming(accounts: &tenant::Accounts, tenant: &Arc<tenant::Tenant>, request: Request) -> Result<Request, Response> {
+    let (mut parts, body) = request.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, tenant.limits.body_bytes).await else {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, "the MCP request body is larger than this server reads").into_response());
+    };
+    let moved = tenant::scope(tenant.clone(), || crate::guests::claimed(accounts.tenants(), &bytes));
+    if moved.is_some() {
+        parts.headers.remove(header::CONTENT_LENGTH);
+    }
+    Ok(Request::from_parts(parts, moved.map_or_else(|| axum::body::Body::from(bytes), axum::body::Body::from)))
+}
+
+/// The most of a visitor's request body read: an `initialize` is under 2 KB, and a guest's call carries a script.
+const VISITOR_BODY_BYTES: usize = 300 * 1024;
 
 /// Let a request with no bearer list what `/mcp` offers, on a host behind an
 /// edge that lists without sign-in, and answer anything else with the 401
@@ -494,7 +513,16 @@ async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<
     let Ok(bytes) = axum::body::to_bytes(body, VISITOR_BODY_BYTES).await else {
         return Err(refused());
     };
-    if !mcp::only_listing(&bytes) {
+    if accounts.welcomes_guests() {
+        if let Some((guest, body)) = crate::guests::admitted(&bytes) {
+            let mut parts = parts;
+            parts.headers.remove(header::CONTENT_LENGTH);
+            let guest = accounts.guest(guest);
+            crate::guests::settle(&guest, &body);
+            return Ok((guest, Request::from_parts(parts, axum::body::Body::from(body))));
+        }
+    }
+    if !(mcp::only_listing(&bytes) || accounts.welcomes_guests() && mcp::reads_the_viewer(&bytes)) {
         return Err(refused());
     }
     Ok((visitor, Request::from_parts(parts, axum::body::Body::from(bytes))))

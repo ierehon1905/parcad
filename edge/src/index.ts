@@ -108,6 +108,16 @@ function explained(response: Response): Response {
 /** What a request with no bearer may be: a listing, a session's stream, the session's end. The host decides which it answers. */
 const VISITING = new Set(["GET", "POST", "DELETE"]);
 
+/**
+ * Whether a request comes from where Claude calls connectors, as Anthropic publishes it
+ * (platform.claude.com/docs/en/api/ip-addresses): 160.79.104.0/21 and 153.61.216.0/21.
+ * It says the call came through Claude, never whose it is.
+ */
+export function fromClaude(request: Request): boolean {
+  const [a, b, c] = (request.headers.get("cf-connecting-ip") ?? "").split(".").map(Number);
+  return (a === 160 && b === 79 && c >= 104 && c <= 111) || (a === 153 && b === 61 && c >= 216 && c <= 223);
+}
+
 /** The developer's chat for the operator's other Workers: a named entrypoint answers a service binding and no request from outside. */
 export class Developer extends WorkerEntrypoint<Env> {
   tell(text: string, how?: Telling): Promise<boolean> {
@@ -124,7 +134,7 @@ export default {
     if (path.startsWith("/far/")) return toSpare(request, env);
     if (path !== "/mcp") return provider(env).fetch(request, env, ctx);
     if (isStaticToken(request)) return carrying(request, env, (request) => untouched(request, env));
-    if (env.LIST_WITHOUT_SIGN_IN === "1" && !request.headers.has("authorization") && VISITING.has(request.method)) {
+    if ((env.LIST_WITHOUT_SIGN_IN === "1" || (env.GUESTS === "1" && fromClaude(request))) && !request.headers.has("authorization") && VISITING.has(request.method)) {
       // The host lists its tools to anyone. What it refuses gets the library's
       // challenge instead of the host's, since that one names the metadata a
       // client signs in from.

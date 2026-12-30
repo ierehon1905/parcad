@@ -437,7 +437,7 @@ pub fn issue(tenant: TenantId, tokens: &Path) -> Result<String, String> {
 #[derive(Debug)]
 pub struct Accounts {
     tenants: PathBuf,
-    links: Arc<Links>,
+    pub(crate) links: Arc<Links>,
     tokens: Vec<TokenLine>,
     policy: Policy,
     /// The edge whose passes open accounts no token names; none on a server
@@ -447,7 +447,7 @@ pub struct Accounts {
     /// edge account's links before they expire.
     revoked: Vec<TenantId>,
     /// Whether a request with no bearer may list what `/mcp` offers.
-    lists_to_visitors: bool,
+    pub(crate) visitors: crate::guests::Visitors,
     /// The page where an account's user opens their parts, `--window URL`.
     window: Option<&'static str>,
     /// Where a shared part's page is reached, `--shared-at URL`; no part is shared without it.
@@ -489,7 +489,7 @@ impl Accounts {
             policy: Policy::hosted(),
             edge: None,
             revoked: Vec::new(),
-            lists_to_visitors: false,
+            visitors: Default::default(),
             window: None,
             shared_at: None,
             shares: std::sync::OnceLock::new(),
@@ -509,7 +509,7 @@ impl Accounts {
     /// signs in only when `initialize` is refused never signs in with it on
     /// (docs/HOSTING.md, "Listing before sign-in").
     pub fn listing_without_sign_in(mut self) -> Accounts {
-        self.lists_to_visitors = true;
+        self.visitors = crate::guests::Visitors::Listed;
         self
     }
 
@@ -568,7 +568,7 @@ impl Accounts {
     /// lets it list what `/mcp` offers and nothing else. It owns no folder,
     /// and none is made for it.
     pub fn visitor(&self) -> Option<Arc<Tenant>> {
-        if !self.lists_to_visitors {
+        if self.visitors == crate::guests::Visitors::Refused {
             return None;
         }
         self.edge.as_ref()?;

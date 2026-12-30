@@ -23,6 +23,8 @@ export interface Env {
   TEST_COUNTRY?: string;
   /** "1" forwards a tokenless `/mcp` request to the host as a visitor; unset, the edge answers 401 itself. */
   LIST_WITHOUT_SIGN_IN?: string;
+  /** "1" lets a person in Claude make a first part before signing in: only calls from Anthropic's own addresses. */
+  GUESTS?: string;
   /**
    * Comma-separated client ids whose tokens each browser keeps for itself: ParCAD web's
    * metadata document. A sign-in through one leaves the same account's other sign-ins standing.

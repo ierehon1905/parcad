@@ -103,7 +103,9 @@ impl Account {
         ledger.roll(now);
         let before = ledger.clone();
         let out = change(ledger);
-        if *ledger != before {
+        // A guest who has saved nothing has no folder, and what they spend is counted for all guests together (`guests.rs`).
+        let passing = !root.is_dir() && root.file_name().is_some_and(|name| name.to_string_lossy().starts_with("g-"));
+        if *ledger != before && !passing {
             if let Err(e) = ledger.write(root) {
                 eprintln!("parcad: keeping the account's usage at {}: {e}", root.display());
             }

@@ -896,6 +896,28 @@ when losing that client is the accepted price of the listing. That is
 `PARCAD_LIST_WITHOUT_SIGN_IN=1` in parcad-infra's deploy and
 `LIST_WITHOUT_SIGN_IN = "1"` in the edge's production vars, not a code change.
 
+### A first part before sign-in
+
+A trial, off in production: `--guests` on the host and `GUESTS=1` at the edge.
+A person in Claude makes, sees and changes a part with no account, and is asked to
+sign in when they want the file. `crates/parcad-host/src/guests.rs` is all of it.
+
+- **Who is a guest.** A call with no bearer from the addresses Anthropic publishes for
+  its connectors, which the edge checks. Everyone else meets the 401 they meet today.
+- **What finds the part.** Claude's calls carry no session, so nothing tells one guest
+  from another. `save_project` ends the name with a key of 12 random letters, and that
+  name alone finds the part. Each key is a folder of its own, kept for a day.
+- **What asks for sign-in.** `export_part`, `share_part`, every list, and any part whose
+  name has no key: a 401 naming the sign-in, which Claude answers with a Connect card
+  and the same call again.
+- **What signing in does.** The first call an account makes with the keyed name moves the
+  part into the account under its plain name, and the old name goes on finding it there.
+- **What bounds it.** A total of builds a day for all guests together, in memory; past it
+  a guest is asked to sign in.
+
+Before it is switched on: a part's old names are kept in `.claimed` on the box only, so
+they must reach the bucket too, and the privacy page must say a guest's part is kept a day.
+
 ## Where to run it
 
 Prices fetched from each provider's own pages on 2026-11-04. A build of a

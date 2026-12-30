@@ -375,6 +375,12 @@ pub(crate) fn only_listing(body: &[u8]) -> bool {
         })
 }
 
+/// Whether a POST body reads the page a chat draws a part with, the one resource there is.
+#[cfg(not(target_os = "emscripten"))]
+pub(crate) fn reads_the_viewer(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|message| message["method"] == "resources/read")
+}
+
 /// What stands around a hosted server that a model can be told of; nothing around one person's own.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Around {
@@ -1291,6 +1297,10 @@ pub struct Saved {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     variants: Vec<String>,
     name: String,
+    /// Set for a user who has not signed in: how long this part is kept, and how it becomes theirs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    not_signed_in: Option<&'static str>,
     path: String,
     /// Whether the saved script builds in the exact kernel; absent where its time ran out first.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2061,6 +2071,7 @@ impl Parcad {
                 not_judged_yet,
                 chat_view: chat_view(&request.name, &connection, draws),
                 name: request.name,
+                not_signed_in: crate::guests::told(&tenant::current()),
                 path,
                 built,
                 error,
@@ -2435,6 +2446,10 @@ impl ServerHandler for Parcad {
                 "sign in first: this server lists its tools to anyone and runs them for an account",
                 None,
             ));
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        if let Some(gone) = crate::guests::gone(&tenant, &request.name, request.arguments.as_ref()) {
+            return Ok(rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(gone)]).into());
         }
         if !self.tool_router.has_route(&request.name) {
             return Err(ErrorData::invalid_params(

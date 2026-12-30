@@ -209,7 +209,8 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
   if (!created) return redirect(redirectTo, resumed.headers);
   await count(env, `signup:${way}`);
   const app = appOf(resumed.request.clientId);
-  if (!app) return redirect(redirectTo, resumed.headers);
+  // Someone who made a part before signing in is in the middle of a chat about it: straight back.
+  if (!app || (env.GUESTS === "1" && app.name === "Claude")) return redirect(redirectTo, resumed.headers);
   // A new account is offered a first request on the way back; the pick is counted and not kept with the account.
   const headers = new Headers(resumed.headers);
   for (const [name, value] of Object.entries(UNFRAMED)) headers.set(name, value);

@@ -521,7 +521,7 @@ fn own_copy(base: &Path) -> Result<PathBuf, String> {
 
 /// Whether anything already occupies that path — either form, a folder, or
 /// a part the server ships under that name.
-fn taken(path: &str) -> Result<bool, String> {
+pub(crate) fn taken(path: &str) -> Result<bool, String> {
     Ok(occupied(path)? || locate(path).is_ok())
 }
 

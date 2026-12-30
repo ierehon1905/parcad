@@ -28,6 +28,7 @@ mod stdio;
 mod ui;
 
 use anyhow::{Context, Result};
+use parcad_host::guests::Visitors;
 use parcad_core::{
     graph::Doc,
     render,
@@ -333,8 +334,8 @@ struct HostedFlags {
     revoked: Vec<parcad_host::tenant::TenantId>,
     /// Accounts left out of every count.
     service: parcad_host::service_accounts::ServiceAccounts,
-    /// Whether `/mcp` lists its tools to a request with no bearer.
-    list_without_sign_in: bool,
+    /// What `/mcp` does for a request with no bearer.
+    visitors: Visitors,
     /// The page where an account's user opens their parts, which a model is told.
     window: Option<String>,
     /// Where a shared part's page is reached; no part can be shared without it.
@@ -360,7 +361,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
     let mut edge_origin = None;
     let mut revoked_file = None;
     let mut service_file = None;
-    let mut list_without_sign_in = false;
+    let mut visitors = Visitors::Refused;
     let mut window = None;
     let mut shared_at = None;
     let mut stats = None;
@@ -393,7 +394,8 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
             }
             "--revoked" => revoked_file = Some(PathBuf::from(value("a file")?)),
             "--service-accounts" => service_file = Some(PathBuf::from(value("a file")?)),
-            "--list-without-sign-in" => list_without_sign_in = true,
+            "--list-without-sign-in" => visitors = Visitors::Listed,
+            "--guests" => visitors = Visitors::Welcome,
             "--window" => {
                 let url = value("a URL")?;
                 if !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(char::is_whitespace) {
@@ -434,9 +436,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
         if tokens.is_some() || tenants.is_some() || public_host.is_some() || link_secret.is_some() || link_lifetime.is_some() {
             anyhow::bail!("--tokens, --tenants-dir, --public-host, --link-secret and --link-lifetime are read only with --hosted");
         }
-        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || service_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() || shared_at.is_some() {
+        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || service_file.is_some() || stats.is_some() || visitors != Visitors::Refused || window.is_some() || shared_at.is_some() {
             anyhow::bail!(
-                "--edge-key, --edge-origin, --revoked, --service-accounts, --list-without-sign-in, --window, --shared-at and --stats-dir are read only with --hosted"
+                "--edge-key, --edge-origin, --revoked, --service-accounts, --list-without-sign-in, --guests, --window, --shared-at and --stats-dir are read only with --hosted"
             );
         }
         if !limit_flags.is_empty() {
@@ -462,9 +464,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
     };
     let revoked = revoked_file.as_deref().map(read_revoked).transpose()?.unwrap_or_default();
     let service = service_file.as_deref().map(read_service_accounts).transpose()?.unwrap_or_default();
-    if list_without_sign_in && edge_key.is_none() {
+    if visitors != Visitors::Refused && edge_key.is_none() {
         anyhow::bail!(
-            "--list-without-sign-in needs --edge-key: without an edge there is no sign-in for a client to start, \
+            "--list-without-sign-in needs --edge-key, and so does --guests: without an edge there is no sign-in for a client to start, \
              only a token from whoever runs the server"
         );
     }
@@ -494,7 +496,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                 },
                 revoked,
                 service,
-                list_without_sign_in,
+                visitors,
                 window,
                 shared_at,
                 tokens,
@@ -596,9 +598,12 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
             key.display()
         );
     }
-    if flags.list_without_sign_in {
+    if flags.visitors == Visitors::Listed {
         accounts = accounts.listing_without_sign_in();
         eprintln!("parcad: /mcp lists its tools to a request with no bearer; every call still signs in");
+    } else if flags.visitors == Visitors::Welcome {
+        accounts = accounts.welcoming_guests();
+        eprintln!("parcad: a person with no account may make a first part, kept for a day");
     }
     if let Some(url) = &flags.window {
         accounts = accounts.with_window(url);
@@ -1307,9 +1312,9 @@ mod tests {
         std::fs::write(dir.join("service"), "acme\nreview-*\n").unwrap();
         let service = with(&["--service-accounts", dir.join("service").to_str().unwrap()]).unwrap();
         assert_eq!(service.hosted.expect("hosted").service.to_string(), "acme, review-*");
-        assert!(!flags.list_without_sign_in, "a visitor is refused unless the operator says otherwise");
+        assert_eq!(flags.visitors, Visitors::Refused, "a visitor is refused unless the operator says otherwise");
         let listing = with(&["--edge-key", key, "--edge-origin", "origin.example.test", "--list-without-sign-in"]).unwrap();
-        assert!(listing.hosted.expect("hosted").list_without_sign_in);
+        assert_eq!(listing.hosted.expect("hosted").visitors, Visitors::Listed);
         let windowed = with(&["--window", "https://parts.example.test/app"]).unwrap();
         assert_eq!(windowed.hosted.expect("hosted").window.as_deref(), Some("https://parts.example.test/app"));
         let no_page = with(&["--window", "parts.example.test"]).err().expect("refused").to_string();
