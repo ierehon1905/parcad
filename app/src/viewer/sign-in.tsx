@@ -12,6 +12,7 @@ import { useRef } from "preact/hooks";
 import { Button } from "../ui/components/Button";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
+import { PanelWait } from "../ui/components/WaitBar";
 import { tip } from "../ui/tooltip";
 import { useDismiss } from "../ui/use-dismiss";
 import { words } from "../words";
@@ -49,12 +50,16 @@ export function AsksToSignIn({ to, from, recheck, go }: { to: keyof typeof WHY; 
   const open = useSignal(false);
   const host = useRef<HTMLDivElement>(null);
   const { said, press } = useAsk(() => request);
+  // Known from before, the person may have signed in since: nothing is offered until the server says who is there.
+  const asking = useSignal(false);
   const toggle = async () => {
     open.value = !open.value;
     said.value = undefined;
     if (!open.value) return;
+    asking.value = true;
     await recheck();
-    if (!guest.value) go();
+    asking.value = false;
+    if (open.value && !guest.value) go();
   };
   useDismiss(host, (event) => {
     if (!open.value) return;
@@ -78,13 +83,19 @@ export function AsksToSignIn({ to, from, recheck, go }: { to: keyof typeof WHY; 
           variant="menu"
           layout={`pointer-events-auto absolute top-full mt-1.5 flex w-[min(300px,calc(100vw-1rem))] flex-col gap-3 p-3.5 text-small leading-[1.5] text-ink-dim ${from === "left" ? "left-0" : "right-0"}`}
         >
-          <p class="m-0 text-pretty" aria-live="polite">
-            {said.value === "asked" ? words.value.signInInChat : said.value === "refused" ? words.value.notTaken : why}
-          </p>
-          {!said.value && (
-            <Button variant="primary" onClick={press}>
-              {words.value.signIn}
-            </Button>
+          {asking.value ? (
+            <PanelWait label={label} />
+          ) : (
+            <>
+              <p class="m-0 text-pretty" aria-live="polite">
+                {said.value === "asked" ? words.value.signInInChat : said.value === "refused" ? words.value.notTaken : why}
+              </p>
+              {!said.value && (
+                <Button variant="primary" onClick={press}>
+                  {words.value.signIn}
+                </Button>
+              )}
+            </>
           )}
         </Glass>
       )}

@@ -326,6 +326,8 @@ const PHOTOS_KEPT = 3;
 
 /** A piece is made already and only has to be brought: one not here by then was lost. */
 const PIECE_WAIT_MS = 30_000;
+/** A panel waits this long for the part's link, then offers what was known of it. */
+const LINK_WAIT_MS = 10_000;
 
 function photoOf(source: Source, dress: Dress, says: (share: number) => void): Promise<PackedPhoto> {
   const key = `${drawnAs}|${JSON.stringify(dress)}`;
@@ -647,7 +649,7 @@ askThrough(async (text) => {
 shareThrough({
   async read(project) {
     if (!app.getHostCapabilities()?.serverTools) return undefined;
-    const answer = await app.callServerTool({ name: "parts_page", arguments: { link: project } });
+    const answer = await aheadOfTheWait(() => app.callServerTool({ name: "parts_page", arguments: { link: project } }, { timeout: LINK_WAIT_MS }));
     if (answer.isError) throw undefined;
     const reply = answer.structuredContent as { shares?: boolean; link?: PartLink | null; guest?: boolean } | undefined;
     guest.value = reply?.guest === true;

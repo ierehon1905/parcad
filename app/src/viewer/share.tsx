@@ -16,6 +16,7 @@ import { Button } from "../ui/components/Button";
 import { sayCopied } from "../ui/components/Copyable";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
+import { PanelWait } from "../ui/components/WaitBar";
 import { tip } from "../ui/tooltip";
 import { useDismiss } from "../ui/use-dismiss";
 import { said, words, type Said } from "../words";
@@ -86,6 +87,8 @@ export function ShareButton() {
 
 function ShareOf({ of }: { of: string }) {
   const open = opened;
+  // The model may have made or closed the link since: the panel waits for the server rather than change under the cursor.
+  const asking = useSignal(false);
   const busy = useSignal(false);
   const copied = useSignal(false);
   const failed = useSignal<Said | undefined>(undefined);
@@ -140,19 +143,23 @@ function ShareOf({ of }: { of: string }) {
           label={share}
           pressed={open.value || known?.open === true}
           aria-expanded={open.value}
-          onClick={() => {
+          onClick={async () => {
             open.value = !open.value;
             if (!open.value) return;
             count("share_opened");
             failed.value = undefined;
-            void readLink();
+            asking.value = true;
+            await readLink();
+            asking.value = false;
           }}
           {...(open.value ? {} : tip({ title: share, text: sharedText }))}
         />
       </Glass>
       {open.value && (
         <Glass variant="menu" layout="pointer-events-auto absolute top-full right-0 mt-1.5 flex w-[min(300px,calc(100vw-1rem))] flex-col gap-3 p-3.5 text-small leading-[1.5] text-ink-dim">
-          {known?.taken_down ? (
+          {asking.value ? (
+            <PanelWait label={share} />
+          ) : known?.taken_down ? (
             <p class="m-0 text-pretty">{known.taken_down.why}</p>
           ) : (
             <>
