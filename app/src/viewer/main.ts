@@ -22,7 +22,7 @@ import { OutOfFocus } from "../ui/components/OutOfFocus";
 import { EN, measured, said, words as spoken, type Said, type Words } from "../words";
 import { startClock, stopClock } from "./build-clock";
 import type { Drawn } from "./card-drawing";
-import { frameResized, hidePart, mountControls, narrow, setDisplayMode, showPart, wayBack } from "./controls";
+import { frameResized, hidePart, mountControls, narrow, setDisplayMode, showPart, toList } from "./controls";
 import { heard, markOn, mountMarks } from "./marks";
 import { MESH_FORMAT, unpacked } from "./packed";
 import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
@@ -466,14 +466,11 @@ function openPart(part: ProjectPart) {
   drawing.hold();
   pictured(pictureOf(part));
   document.body.dataset.page = "part";
-  wayBack.value = {
-    fromList: true,
-    go: () => {
-      count("back_to_parts");
-      showParts();
-      // The part may have been saved meanwhile, and has its picture now.
-      void readParts().then((now) => now?.tree && showListing(now.tree, now.guest));
-    },
+  toList.value = () => {
+    count("back_to_parts");
+    showParts();
+    // The part may have been saved meanwhile, and has its picture now.
+    void readParts().then((now) => now?.tree && showListing(now.tree, now.guest));
   };
   const source = { project: part.path };
   drawnFrom = source;
@@ -632,7 +629,7 @@ app.addEventListener("toolresult", (result) => {
   named = typeof reply?.name === "string" ? reply.name : requested;
   ofTheChat = named;
   apart = (result._meta?.["parcad/apart"] as { why?: string } | undefined)?.why;
-  if (app.getHostCapabilities()?.serverTools) wayBack.value = { fromList: false, go: () => void listFromPart() };
+  if (app.getHostCapabilities()?.serverTools) toList.value = () => void listFromPart();
   // "parcad/viewer" is also where a page from before this format finds its mesh.
   const other = result._meta?.["parcad/viewer"] as Packed | undefined;
   const packed = (result._meta?.["parcad/drawn"] as Packed | undefined) ?? (other?.error !== undefined ? other : undefined);
