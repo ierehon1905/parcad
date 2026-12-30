@@ -298,7 +298,7 @@ pub(in crate::backend) fn require_inputs_kept(
         }
     }
     let Some(at) = first else {
-        return Ok(());
+        return require_pieces_apart(id, label, children.len(), result);
     };
     const NAMED: usize = 4;
     let named = if lost.len() > NAMED {
@@ -323,6 +323,68 @@ pub(in crate::backend) fn require_inputs_kept(
         at.y,
         at.z
     );
+}
+
+/// Points a side each face of a piece is sampled at to find one piece inside another.
+const APART_GRID: usize = 12;
+
+/// Points that must read inside before two pieces count as overlapping: a classifier's ray can be wrong about one.
+const APART_POINTS: usize = 3;
+
+/// Refuse a union whose separate solids share material; see docs/GOTCHAS.md, "A union that leaves two pieces inside each other".
+fn require_pieces_apart(id: NodeId, label: &str, inputs: usize, result: &Shape) -> Result<()> {
+    let pieces: Vec<(Shape, DVec3, DVec3)> = result
+        .solids()
+        .into_iter()
+        .filter_map(|solid| solid.bounds_enclosing().map(|(low, high)| (solid, low, high)))
+        .collect();
+    let margin = DVec3::splat(KEPT_TOLERANCE_MM);
+    let reach_into = |a: usize, b: usize| {
+        let ((_, low, high), (_, other_low, other_high)) = (&pieces[a], &pieces[b]);
+        a != b && (low.max(*other_low) + margin).cmplt(high.min(*other_high) - margin).all()
+    };
+    // Sampled once a piece, and only a piece whose box another's reaches into.
+    let grids: Vec<Vec<DVec3>> = (0..pieces.len())
+        .map(|a| if (0..pieces.len()).any(|b| reach_into(a, b)) { pieces[a].0.face_grid(APART_GRID) } else { Vec::new() })
+        .collect();
+    for (b, (holder, low, high)) in pieces.iter().enumerate() {
+        let mut near: Vec<(usize, DVec3)> = Vec::new();
+        for (a, grid) in grids.iter().enumerate().filter(|&(a, _)| reach_into(a, b)) {
+            let within = grid.iter().filter(|p| p.cmpgt(*low + margin).all() && p.cmplt(*high - margin).all());
+            near.extend(within.map(|p| (a, *p)));
+        }
+        if near.is_empty() {
+            continue;
+        }
+        // One classifier for every piece near this one: loading the solid is most of the cost.
+        let points: Vec<DVec3> = near.iter().map(|(_, p)| *p).collect();
+        let states = holder.classify_points(&points, KEPT_TOLERANCE_MM);
+        let mut inside: Vec<Vec<DVec3>> = vec![Vec::new(); pieces.len()];
+        for ((a, p), state) in near.into_iter().zip(states) {
+            let clear_of_faces = || {
+                holder.faces().all(|face| {
+                    Shape::from(face).distance_to_point(p).is_some_and(|(gap, _)| gap > KEPT_TOLERANCE_MM)
+                })
+            };
+            if state == PointState::Inside && inside[a].len() < APART_POINTS && clear_of_faces() {
+                inside[a].push(p);
+            }
+        }
+        if let Some(at) = inside.iter().find(|held| held.len() >= APART_POINTS).map(|held| held[APART_POINTS / 2]) {
+            bail!(
+                "node {id} ({label}) unions {inputs} inputs, and OpenCASCADE left two of them as \
+                 separate solids that run through each other, both holding the point \
+                 [{:.3}, {:.3}, {:.3}], so the volume would count that material twice. It leaves \
+                 them uncut where their surfaces touch along the line they cross on. Turn one of \
+                 the two by a degree, make it a few percent larger, or stop them short of each \
+                 other inside a third body",
+                at.x,
+                at.y,
+                at.z
+            );
+        }
+    }
+    Ok(())
 }
 
 /// "node 3 (bore)", "node 3 (bore) and node 4 (untagged)": each in the form

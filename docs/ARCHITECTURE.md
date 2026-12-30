@@ -1401,9 +1401,8 @@ its Model and Print switch, and its section control, which is one component for
 both (`ui/view-tools-panel.tsx`), so the two cannot drift. Bodies float on glass
 over the part where the frame is 40rem wide, as a CAD program's browser does,
 and sit in a row under it below that. A card of 26rem or less that the chat can
-expand is for looking: it shows a menu button and the full screen one, and the
-views, the pencil and the section wait in the menu (`MoreMenu` in
-`viewer/controls.tsx`) until one is taken. Expanded, or in a chat with no full
+expand is for looking: the views, the pencil and the section wait in a menu
+(`MoreMenu` in `viewer/controls.tsx`) until one is taken. Expanded, or in a chat with no full
 screen, every control is out. The strips around the part wear the
 chat's own colours from `hostContext.styles` (`wearHostColours` in `main.ts`);
 the scene and the glass over it keep ours, or a light chat would put dark text
@@ -1593,10 +1592,9 @@ own folders. A folder shows up to four of its parts' pictures on a tray
 (`FolderCover`). An example folder's path starts with `:examples/`, since a copy
 of an example is saved under the example's own path. Recent comes first, then
 folders and parts; a person with no parts yet gets the sign-in's three requests,
-ready to send, and a few examples laid out. The way back from a part is over the
-view in the place of a home button, and finds the list as it was left. A part
-the assistant opened has it only expanded: in a card in the chat, the chat is
-where one goes back to.
+ready to send, and a few examples laid out. The button to the list is over
+every part in the place of a home button, small in the chat and expanded alike,
+and finds the list as it was left.
 
 The page reads what it needs through `parts_page`, kept to pages by
 `visibility: ["app"]`: the listing again on the way back, and pictures twelve at a time as

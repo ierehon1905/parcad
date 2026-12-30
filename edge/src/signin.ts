@@ -15,7 +15,7 @@
 import { AuthorizationError, CimdFetchError, type AuthRequest } from "@cloudflare/workers-oauth-provider";
 
 import { checkAccessCode, fingerprint, offered, reviewerAccount } from "./access";
-import { accountFor, allowed, BadAddress, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal } from "./accounts";
+import { accountFor, allowed, BadAddress, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal, sendsMail } from "./accounts";
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
 import { count, countSignIn, holdReturn, wayOn } from "./counts";
@@ -66,7 +66,7 @@ async function showSignIn(request: Request, env: Env): Promise<Response> {
     google: configured(env, "google"),
     github: configured(env, "github"),
     chatgpt: configured(env, "chatgpt"),
-    email: Boolean(env.RESEND_API_KEY) || testSignIn(env),
+    email: sendsMail(env) || testSignIn(env),
     access: offered(env),
     test: testSignIn(env),
   }, languageOf(request));
@@ -209,7 +209,8 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
   if (!created) return redirect(redirectTo, resumed.headers);
   await count(env, `signup:${way}`);
   const app = appOf(resumed.request.clientId);
-  if (!app) return redirect(redirectTo, resumed.headers);
+  // Where a first part comes before the account, Claude asks for the sign-in in the middle of a chat: straight back to it.
+  if (!app || (env.GUESTS === "1" && app.name === "Claude")) return redirect(redirectTo, resumed.headers);
   // A new account is offered a first request on the way back; the pick is counted and not kept with the account.
   const headers = new Headers(resumed.headers);
   for (const [name, value] of Object.entries(UNFRAMED)) headers.set(name, value);

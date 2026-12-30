@@ -443,15 +443,6 @@ pub struct ViewRequest {
     pub piece: Option<crate::in_pieces::Asked>,
 }
 
-// Both required, so that a chat which drops one is refused rather than taken to ask for something else.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WatchRequest {
-    pub project: String,
-    // The `version` the viewer drew.
-    pub after: String,
-}
-
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluateRequest {
@@ -1200,8 +1191,12 @@ pub struct Exported {
     downloaded: Option<bool>,
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Default, Serialize, schemars::JsonSchema)]
 pub struct ProjectList {
+    /// Set for a user who has not signed in: what this list leaves out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    not_signed_in: Option<&'static str>,
     /// Every project in the shared folder, as slash-separated paths — a part
     /// in a folder reads `Mounts/bracket`. Includes the parts parcad seeded on
     /// first run, or on a hosted server the parts it ships.
@@ -1291,6 +1286,10 @@ pub struct Saved {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     variants: Vec<String>,
     name: String,
+    /// Set for a user who has not signed in: how long this part is kept, and how it becomes theirs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    not_signed_in: Option<&'static str>,
     path: String,
     /// Whether the saved script builds in the exact kernel; absent where its time ran out first.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1510,7 +1509,7 @@ impl Parcad {
     #[tool(
         name = "view_part",
         annotations(title = "Draw a part in the chat", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "Only for parcad's in-chat 3D viewer, which calls it itself: it returns a mesh, no use to read. To build, measure or look at a part, call evaluate_part."
+        description = "Only for parcad's in-chat 3D viewer. To build, measure or look at a part, call evaluate_part."
     )]
     async fn view_part(
         &self,
@@ -1547,18 +1546,21 @@ impl Parcad {
         .map(crate::parts_page::for_the_page)
     }
 
-    /// Answers once the part the viewer drew is saved again, or a little later that it was not. Builds nothing.
+    /// Answers once the part the viewer drew is saved again, its link has changed or the person has signed in, or a
+    /// little later that nothing did. Builds nothing.
     #[tool(
         name = "watch_part",
         annotations(title = "Wait for a part to change", read_only_hint = true, destructive_hint = false, open_world_hint = false),
         description = "Only for parcad's in-chat 3D viewer."
     )]
-    async fn watch_part(&self, Parameters(Args(request)): Parameters<Args<WatchRequest>>) -> Result<rmcp::model::CallToolResult, ErrorData> {
+    async fn watch_part(&self, Parameters(Args(request)): Parameters<Args<crate::part_watch::WatchRequest>>) -> Result<rmcp::model::CallToolResult, ErrorData> {
         // A browser tab's host has no clock to wait on: it answers at once, and the viewer asks again a little later.
         let within = if crate::page::active() { std::time::Duration::ZERO } else { crate::part_watch::WAIT };
-        let now = crate::part_watch::changed(&request.project, &connection(), &request.after, within).await.map_err(invalid)?;
+        let sharing = || crate::parts_page::sharing(&request.project);
+        let told = || request.known.as_ref().is_some_and(|known| *known != sharing());
+        let now = crate::part_watch::changed(&request.project, &connection(), &request.after, told, within).await.map_err(invalid)?;
         let mut result = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(if now.is_some() { "Changed." } else { "Unchanged." })]);
-        result.structured_content = Some(serde_json::json!({ "version": now.as_deref().unwrap_or(&request.after), "changed": now.is_some() }));
+        result.structured_content = Some(serde_json::json!({ "version": now.as_deref().unwrap_or(&request.after), "changed": now.is_some(), "sharing": sharing() }));
         Ok(result)
     }
 
@@ -1947,11 +1949,15 @@ impl Parcad {
     async fn list_projects(
         &self,
     ) -> Result<rmcp::handler::server::wrapper::Json<ProjectList>, ErrorData> {
+        if let not_signed_in @ Some(_) = crate::guests::told("list_projects") {
+            return Ok(rmcp::handler::server::wrapper::Json(ProjectList { not_signed_in, ..Default::default() }));
+        }
         let projects = projects::list().map_err(invalid)?;
         let kept = projects::kept().map_err(invalid)?;
         let limits = tenant::current().limits;
         let megabytes = |bytes: u64| (bytes as f64 / (1024.0 * 1024.0) * 100.0).ceil() / 100.0;
         Ok(rmcp::handler::server::wrapper::Json(ProjectList {
+            not_signed_in: None,
             projects,
             directory: tenant::shown(&projects::dir()),
             shipped: kept.as_ref().map(|kept| kept.shipped.clone()),
@@ -1985,7 +1991,7 @@ impl Parcad {
     #[tool(
         name = "parts_page",
         annotations(title = "Parts page", read_only_hint = true, destructive_hint = false, open_world_hint = false),
-        description = "For parcad's My parts page only; for names, call list_projects."
+        description = "Only for parcad's My parts page. Names: list_projects."
     )]
     async fn parts_page(&self, Parameters(Args(request)): Parameters<Args<crate::parts_page::PageRequest>>) -> Result<rmcp::model::CallToolResult, ErrorData> {
         blocking(move || crate::parts_page::page(&request)).await.map(crate::parts_page::for_the_page)
@@ -2061,6 +2067,7 @@ impl Parcad {
                 not_judged_yet,
                 chat_view: chat_view(&request.name, &connection, draws),
                 name: request.name,
+                not_signed_in: crate::guests::told("save_project"),
                 path,
                 built,
                 error,
@@ -2430,17 +2437,18 @@ impl ServerHandler for Parcad {
         let connection = conversation
             .or(session)
             .map_or_else(|| format!("{}|{}", named.as_deref().unwrap_or_default(), agent.as_deref().unwrap_or_default()), str::to_string);
-        if tenant.id.is_visitor() {
-            return Err(ErrorData::invalid_request(
-                "sign in first: this server lists its tools to anyone and runs them for an account",
-                None,
-            ));
+        crate::guests::may_only_list(&tenant)?;
+        if let Some(gone) = crate::guests::gone(&tenant, &request.name, request.arguments.as_ref()) {
+            return Ok(rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(gone)]).into());
         }
         if !self.tool_router.has_route(&request.name) {
             return Err(ErrorData::invalid_params(
                 format!("no tool {:?}; tools/list names every tool this parcad has", request.name),
                 None,
             ));
+        }
+        if let Some(arguments) = request.arguments.as_mut() {
+            crate::guests::name_as_kept(&tenant, &request.name, arguments);
         }
         // A page from before 0.0.89 waits through view_part.
         if request.name == "view_part" && request.arguments.as_ref().is_some_and(|sent| sent.contains_key("after")) {
@@ -2750,7 +2758,7 @@ pub(crate) fn note_request(
     // Nothing a visitor does is kept: anyone can make sessions, and the one a
     // client opened before signing in is its account's from the first
     // request that carries one.
-    if me.is_visitor() {
+    if !me.is_account() {
         return Ok(client);
     }
     let calls = activity.calls.entry(me.clone()).or_default();
@@ -2792,7 +2800,7 @@ pub(crate) fn note_request(
 /// `initialize`, so a handshake is the one request that cannot name its own
 /// session on the way in.
 pub(crate) fn note_session(id: &str, client: Option<String>) {
-    if tenant::current().id.is_visitor() {
+    if !tenant::current().id.is_account() {
         return;
     }
     let mut activity = ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());
@@ -4315,7 +4323,7 @@ mod tests {
         let tools = Parcad::new().tool_router.list_all();
         for (tool, reads) in [
             ("view_part", read::<ViewRequest>()),
-            ("watch_part", read::<WatchRequest>()),
+            ("watch_part", read::<crate::part_watch::WatchRequest>()),
             ("parts_page", read::<crate::parts_page::PageRequest>()),
         ] {
             let listed = tools.iter().find(|t| t.name == tool).unwrap().input_schema["properties"].as_object().unwrap().keys().cloned().collect();
@@ -4543,7 +4551,7 @@ mod tests {
             refuses_bogus::<SetScriptRequest>(), refuses_bogus::<RestoreRequest>(), refuses_bogus::<OpenRequest>(),
             refuses_bogus::<SaveRequest>(), refuses_bogus::<EditRequest>(),
             refuses_bogus::<FeedbackRequest>(), refuses_bogus::<PhotographRequest>(), refuses_bogus::<share::ShareRequest>(),
-            refuses_bogus::<WatchRequest>(), refuses_bogus::<crate::parts_page::PageRequest>(),
+            refuses_bogus::<crate::part_watch::WatchRequest>(), refuses_bogus::<crate::parts_page::PageRequest>(),
         ];
         assert!(refusals.iter().all(|r| *r), "{refusals:?}");
         let with_arguments = Parcad::new()

@@ -23,6 +23,8 @@ export interface Env {
   TEST_COUNTRY?: string;
   /** "1" forwards a tokenless `/mcp` request to the host as a visitor; unset, the edge answers 401 itself. */
   LIST_WITHOUT_SIGN_IN?: string;
+  /** "1" lets a person in Claude make a first part before signing in: only calls from Anthropic's own addresses. */
+  GUESTS?: string;
   /**
    * Comma-separated client ids whose tokens each browser keeps for itself: ParCAD web's
    * metadata document. A sign-in through one leaves the same account's other sign-ins standing.
@@ -41,7 +43,9 @@ export interface Env {
   CHATGPT_CLIENT_SECRET?: string;
   /** Where the test's mock of OpenAI's sign-in runs; read on a loopback PUBLIC_HOST only. */
   TEST_CHATGPT_ISSUER?: string;
-  /** Sends the email codes; without it a local run prints them. */
+  /** Sends the email codes: Cloudflare Email Sending. */
+  EMAIL?: SendEmail;
+  /** Sends a code when EMAIL would not. With neither, a local run prints them. */
   RESEND_API_KEY?: string;
   /** A bot and the developer's chat with it, where a `send_feedback` message is delivered. Secrets. */
   TELEGRAM_BOT_TOKEN?: string;

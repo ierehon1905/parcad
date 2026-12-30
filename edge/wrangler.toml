@@ -41,14 +41,17 @@ enabled = false
 # Local runs leave it off so the edge can reach a host on 127.0.0.1.
 # ASSISTANT is where the edge reaches the built-in assistant's service (the tunnel's third name, parcad-infra);
 # set ASSISTANT_ELSEWHERE = "1" in the same deploy that gives that service a second provider, so /privacy names it.
+# GUESTS lets a person in Claude make a first part before they sign in (docs/HOSTING.md); PARCAD_GUESTS is the host's half.
 [env.production]
 compatibility_flags = ["global_fetch_strictly_public"]
-vars = { PUBLIC_HOST = "https://mcp.parcad.dev", ORIGIN = "https://origin.parcad.dev", MAIL_FROM = "ParCAD <sign-in@parcad.dev>", BROWSER_CLIENTS = "https://parcad.dev/app/oauth-client.json", ASSISTANT = "https://assistant-origin.parcad.dev" }
+vars = { PUBLIC_HOST = "https://mcp.parcad.dev", ORIGIN = "https://origin.parcad.dev", MAIL_FROM = "ParCAD <sign-in@parcad.dev>", BROWSER_CLIENTS = "https://parcad.dev/app/oauth-client.json", ASSISTANT = "https://assistant-origin.parcad.dev", GUESTS = "1" }
 kv_namespaces = [
   { binding = "OAUTH_KV", id = "5d88b81ea33345afa711f9025ca93959" },
   { binding = "ACCOUNTS", id = "37d929c6c31840fbb4f35883b7bd158b" },
 ]
 d1_databases = [{ binding = "COUNTS", database_name = "parcad-counts", database_id = "05147ec9-418e-4c06-b107-a9fd32a00450" }]
+# Sends the sign-in codes: 1000 messages a day for the whole account, a notice to account holders included (README.md).
+send_email = [{ name = "EMAIL", allowed_sender_addresses = ["sign-in@parcad.dev"] }]
 # Who answers while the host cannot be reached, and takes builds it has no place for (spare/, src/reach.ts).
 services = [{ binding = "SPARE", service = "parcad-spare" }]
 # The tunnel still names mcp.parcad.dev too (parcad-infra), so taking this route

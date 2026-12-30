@@ -102,6 +102,9 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
     if let Some(accounts) = accounts.as_ref().filter(|accounts| !accounts.policy().spare.stands_in) {
         crate::storage::sweep_every_hour(accounts.tenants().to_path_buf(), accounts.links().lifetime(), accounts.policy().limits);
     }
+    if let Some(guests) = accounts.as_ref().and_then(tenant::Accounts::guests) {
+        crate::guests::sweep_every_hour(guests.folder().to_path_buf());
+    }
     let bucket = accounts.as_ref().and_then(|accounts| accounts.policy().bucket.clone());
     #[cfg(feature = "bucket")]
     if let Some(bucket) = &bucket {
@@ -443,7 +446,7 @@ async fn authenticate(
     };
     let (tenant, mut request) = match resolved {
         Ok(tenant) => (tenant, request),
-        Err(tenant::Refused::NoToken) => match visiting(&accounts, request).await {
+        Err(why @ (tenant::Refused::NoToken | tenant::Refused::NotSignedIn)) => match visiting(&accounts, request, why).await {
             Ok(visit) => visit,
             Err(refused) => return refused,
         },
@@ -464,17 +467,18 @@ async fn authenticate(
     }
 }
 
-/// The most of a visitor's request body read: an `initialize` is under 2 KB.
-const VISITOR_BODY_BYTES: usize = 64 * 1024;
+/// The most of a visitor's request body read: an `initialize` is under 2 KB, and a guest's call carries a script.
+const VISITOR_BODY_BYTES: usize = 300 * 1024;
 
-/// Let a request with no bearer list what `/mcp` offers, on a host behind an
-/// edge that lists without sign-in, and answer anything else with the 401
-/// that starts a client's sign-in there. A session it opens is the account's from the first request that
-/// carries one. GET, the stream a session may open, is 405: a visitor has
-/// nothing to be sent.
-async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<tenant::Tenant>, Request), Response> {
-    let refused = || tenant::Refused::NoToken.into_response();
-    let Some(visitor) = accounts.visitor().filter(|_| request.uri().path() == "/mcp") else {
+/// Let a request nobody has signed in for list what `/mcp` offers, on a host
+/// behind an edge that lists without sign-in, and answer anything else with
+/// the 401 that starts a client's sign-in there. Where the edge says it may
+/// make a first part, a call for it goes on as a guest's (`guests.rs`). A
+/// session it opens is the account's from the first request that carries one.
+/// GET, the stream a session may open, is 405: a visitor has nothing to be sent.
+async fn visiting(accounts: &tenant::Accounts, request: Request, why: tenant::Refused) -> Result<(Arc<tenant::Tenant>, Request), Response> {
+    let refused = || why.clone().into_response();
+    let Some(visitor) = accounts.visitor(&why).filter(|_| request.uri().path() == "/mcp") else {
         return Err(refused());
     };
     match *request.method() {
@@ -494,7 +498,11 @@ async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<
     let Ok(bytes) = axum::body::to_bytes(body, VISITOR_BODY_BYTES).await else {
         return Err(refused());
     };
-    if !mcp::only_listing(&bytes) {
+    let guests = accounts.guests_for(&why);
+    if let Some((guests, visit)) = guests.and_then(|guests| Some((guests, guests.admitted(&bytes)?))) {
+        return Ok((accounts.guest(guests, visit), Request::from_parts(parts, axum::body::Body::from(bytes))));
+    }
+    if !(mcp::only_listing(&bytes) || guests.is_some() && crate::guests::reads_the_viewer(&bytes)) {
         return Err(refused());
     }
     Ok((visitor, Request::from_parts(parts, axum::body::Body::from(bytes))))
@@ -521,7 +529,7 @@ fn signed_link(request: &Request) -> Option<crate::signing::LinkQuery<'_>> {
 impl IntoResponse for tenant::Refused {
     fn into_response(self) -> Response {
         let (status, challenge) = match &self {
-            tenant::Refused::NoToken => (StatusCode::UNAUTHORIZED, Some("Bearer realm=\"parcad\"")),
+            tenant::Refused::NoToken | tenant::Refused::NotSignedIn => (StatusCode::UNAUTHORIZED, Some("Bearer realm=\"parcad\"")),
             tenant::Refused::Unknown => (
                 StatusCode::UNAUTHORIZED,
                 Some("Bearer realm=\"parcad\", error=\"invalid_token\""),

@@ -65,7 +65,7 @@ const PREVIEW: &str = "preview.png";
 /// Dotted, so no listing takes it for a folder of parts.
 const SHIPPED_PREVIEWS: &str = ".previews";
 /// The suffix that makes a folder a project.
-const BUNDLE: &str = "parcad";
+pub(crate) const BUNDLE: &str = "parcad";
 /// Removed parts are moved here rather than unlinked. A project folder is the
 /// user's own files; losing one to a mis-click in a list is not recoverable,
 /// and a hidden folder they can rummage through is.
@@ -180,7 +180,7 @@ pub struct Manifest {
 /// own, and on a hosted server each shipped part it has no part of the same
 /// name for.
 pub fn tree() -> Result<Vec<Entry>, String> {
-    let mut entries = walk(&dir(), "", 0)?;
+    let mut entries = if crate::guests::has_no_folder() { Vec::new() } else { walk(&dir(), "", 0)? };
     let links = crate::shared::open_links();
     if !links.is_empty() {
         mark_shared(&mut entries, &links);
@@ -499,6 +499,11 @@ fn locate(path: &str) -> Result<Located, String> {
     ))
 }
 
+/// Whether `path` is a part the server ships and this account has none of that name.
+pub(crate) fn ships(path: &str) -> bool {
+    locate(path).is_ok_and(|located| located.shipped)
+}
+
 /// Refuse to move, remove or restructure a shipped part, naming what does
 /// change it.
 fn own(path: &str, located: &Located) -> Result<(), String> {
@@ -521,7 +526,7 @@ fn own_copy(base: &Path) -> Result<PathBuf, String> {
 
 /// Whether anything already occupies that path — either form, a folder, or
 /// a part the server ships under that name.
-fn taken(path: &str) -> Result<bool, String> {
+pub(crate) fn taken(path: &str) -> Result<bool, String> {
     Ok(occupied(path)? || locate(path).is_ok())
 }
 
@@ -1111,6 +1116,19 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
     Ok(tenant::shown(&target))
 }
 
+/// Move the part another folder on this disk keeps as `named` into this account as `to`, its versions with it.
+pub(crate) fn bring_in(from: &Path, named: &str, to: &str) -> Result<(), String> {
+    safe(named)?;
+    let source = from.join(format!("{named}.{BUNDLE}"));
+    let target = suffixed(&safe(to)?, BUNDLE);
+    create_dir(target.parent().unwrap_or(&target))?;
+    std::fs::rename(&source, &target).map_err(|e| format!("moving a part to {}: {e}", tenant::shown(&target)))?;
+    crate::versions::brought_in(from, named, to);
+    // Its title was made of the name it had; one that cannot be written costs the title, never the part.
+    let _ = set_title(to, &readable(to.rsplit('/').next().unwrap_or(to)));
+    Ok(())
+}
+
 /// Move a part or folder to `.trash`, where a person can get it back.
 ///
 /// Not an unlink. These are the user's own files and the only thing standing
@@ -1228,6 +1246,11 @@ pub(crate) fn write_file_at(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| format!("writing {}: {e}", tenant::shown(path)))
 }
 
+/// Whether `path` is made of plain names, and so leads nowhere else.
+pub(crate) fn names(path: &str) -> bool {
+    path.split('/').all(|part| not_a_name(part).is_none())
+}
+
 /// Resolve a project path to a location on disk, refusing anything that is not
 /// a name.
 ///
@@ -1288,7 +1311,8 @@ pub(crate) fn not_a_name(segment: &str) -> Option<&'static str> {
 /// found under it, since the name alone never carries the suffix.
 fn confined(path: PathBuf) -> Result<PathBuf, String> {
     let tenant = tenant::current();
-    if tenant.mode == Mode::Hosted {
+    // A guest's folder that is not there holds no link to follow, and `confine` cannot read it.
+    if tenant.mode == Mode::Hosted && !crate::guests::has_no_folder() {
         tenant.confine(&path)?;
     }
     Ok(path)

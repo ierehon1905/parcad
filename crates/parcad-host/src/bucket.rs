@@ -380,7 +380,7 @@ pub async fn before_a_call(tenant: &Tenant, tool: &str) -> Before {
 
 /// Look at the account's folder before `tenant`'s request runs. Nothing to look at without a bucket.
 pub async fn before(tenant: &Tenant) -> Before {
-    let Some(bucket) = tenant.bucket.clone().filter(|_| tenant.mode == Mode::Hosted && !tenant.id.is_visitor()) else {
+    let Some(bucket) = tenant.bucket.clone().filter(|_| tenant.mode == Mode::Hosted && tenant.id.is_account()) else {
         return Before(None);
     };
     let place = bucket.account(&tenant.id);

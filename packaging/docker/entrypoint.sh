@@ -44,6 +44,10 @@ fi
 if [ "${PARCAD_LIST_WITHOUT_SIGN_IN:-}" = 1 ]; then
     edge+=(--list-without-sign-in)
 fi
+# PARCAD_GUESTS=1: a person with no account makes a first part before signing in, kept for a day beside the accounts (docs/HOSTING.md).
+if [ "${PARCAD_GUESTS:-}" = 1 ]; then
+    edge+=(--guests /data/guests)
+fi
 # PARCAD_WINDOW: the page where an account's user opens their parts, which a model is told (docs/HOSTING.md).
 if [ -n "${PARCAD_WINDOW:-}" ]; then
     edge+=(--window "$PARCAD_WINDOW")

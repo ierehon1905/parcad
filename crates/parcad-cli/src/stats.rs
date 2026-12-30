@@ -46,6 +46,9 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     let mut stuck_offers = 0u64;
     let mut written_after_refusal = 0u64;
     let mut kept_unjudged = 0u64;
+    let mut guests = std::collections::BTreeMap::<String, u64>::new();
+    let mut guests_asked = 0u64;
+    let mut guests_kept = 0u64;
     let mut viewer = causes.clone();
     let mut ended = causes.clone();
     let mut loops = causes.clone();
@@ -57,6 +60,8 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
         stuck_offers += day.stuck_offers;
         written_after_refusal += day.written_after_refusal;
         kept_unjudged += day.kept_unjudged;
+        guests_asked += day.guest_sign_ins_asked;
+        guests_kept += day.guest_parts_kept;
         page_ms += day.page_build_ms;
         for (tool, count) in &day.people_by_tool {
             let (most, days) = people.entry(tool.clone()).or_default();
@@ -79,7 +84,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
             sum(&day.limited),
             day.starts
         );
-        for (into, from) in [(&mut tools, &day.calls), (&mut routes, &day.calls_by_route), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited), (&mut trouble, &day.people_by_trouble)] {
+        for (into, from) in [(&mut tools, &day.calls), (&mut routes, &day.calls_by_route), (&mut failures, &day.failed), (&mut refused, &day.refused_by_op), (&mut timed_out, &day.timed_out_at), (&mut limits, &day.limited), (&mut trouble, &day.people_by_trouble), (&mut guests, &day.guest_calls)] {
             for (name, count) in from {
                 *into.entry(name.clone()).or_default() += count;
             }
@@ -110,6 +115,7 @@ pub(crate) fn stats(args: impl Iterator<Item = String>) -> Result<()> {
     println!("\noffers:   {stuck_offers} refusals offered send_feedback; {feedback} messages sent");
     println!("door:     {written_after_refusal} saves, edits or exports went through after a failing verdict refused one");
     println!("waiting:  {kept_unjudged} saves or edits were kept with a verdict still to come");
+    println!("guests:   asked to sign in {guests_asked} times, {guests_kept} parts came into an account; their calls: {}", ranked(guests));
     println!("\ncalls:    {}", ranked(tools));
     println!("window:   {}", ranked(routes));
     println!("people:   the most in one day, and the days anyone called it");

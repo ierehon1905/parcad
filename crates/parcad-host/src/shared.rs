@@ -308,6 +308,7 @@ fn post(tenant: &Tenant, shares: &Shares, project: &str, made: Made, in_search: 
     keep(&tenant.root, &record)?;
     point(shares, &record.id, &tenant.id)?;
     drop_other_versions(&tenant.root, &record);
+    crate::part_watch::saved(project);
     Ok(shown(shares, &record))
 }
 
@@ -329,6 +330,7 @@ pub fn stop(project: &str) -> Result<Link, String> {
         .filter(|record| record.version.is_some())
         .ok_or_else(|| format!("{project:?} is not shared, so there is no link to stop"))?;
     close(&tenant.root, &mut record)?;
+    crate::part_watch::saved(project);
     // The link kept the part however long nobody opened it; without one its days count from now.
     if let Some(part) = on_disk(&tenant.root, project) {
         crate::storage::touch(&part);

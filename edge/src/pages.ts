@@ -111,6 +111,16 @@ const startOver = (back: string | undefined, label: string): string =>
 /** Our own words with their `[links](/to)` drawn. */
 const linked = (text: string): string => text.replace(/\[([^\]]+)\]\((\/\w+)\)/g, '<a href="$2">$1</a>');
 
+/** A second press would replace the answer to the first, which carries the sign-in and is given once. */
+const ONE_PRESS = `<script>
+let pressed = -Infinity;
+addEventListener("submit", (event) => {
+  if (event.timeStamp - pressed < 10_000) event.preventDefault();
+  else pressed = event.timeStamp;
+});
+addEventListener("pageshow", () => { pressed = -Infinity; });
+</script>`;
+
 export function signIn(c: SignInChoices, { tag, words: say }: Language = ENGLISH): string {
   const hidden = (method: string) =>
     `<input type="hidden" name="handle" value="${escape(c.handle)}"><input type="hidden" name="back" value="${escape(c.back)}"><input type="hidden" name="method" value="${method}">`;
@@ -138,7 +148,8 @@ ${providers || c.email || c.test ? "" : `<p class="bad">No way in is set up on t
 ${c.test ? `<div class="or">test sign-in, local only</div><form method="post" action="/authorize">${hidden("test")}<label for="test-email">Any address</label><input id="test-email" type="email" name="email" required><button type="submit">Sign in as this address</button></form>` : ""}
 <form method="post" action="/authorize">${hidden("deny")}<button class="quiet" type="submit">${say.cancel}</button></form>
 ${c.access ? `<form class="small" method="post" action="/authorize">${hidden("access-code")}<button class="link" type="submit">Have an access code?</button></form>` : ""}
-<p class="small">${linked(say.agree)}</p>`,
+<p class="small">${linked(say.agree)}</p>
+${ONE_PRESS}`,
     false,
     tag,
   );
@@ -150,21 +161,13 @@ export function enterCode(state: string, email: string, back: string | undefined
     `<h1>${say.checkEmail}</h1>
 <p>${filled(say.codeSent, { email: escape(email) })}</p>
 ${error ? `<p class="bad">${escape(error)}</p>` : ""}
-<form method="get" action="/callback/email" id="code-form">
+<form method="get" action="/callback/email">
 <input type="hidden" name="state" value="${escape(state)}">
 <label for="code">${say.code}</label>
 <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code">
 <button class="primary" type="submit">${say.signIn}</button></form>
 ${startOver(back, say.otherAddress)}
-<script>
-// A second press would replace the answer to the first, which carries the sign-in.
-let sent = false;
-document.getElementById("code-form").addEventListener("submit", (event) => {
-  if (sent) event.preventDefault();
-  sent = true;
-});
-addEventListener("pageshow", () => { sent = false; });
-</script>`,
+${ONE_PRESS}`,
     false,
     tag,
   );
@@ -194,7 +197,8 @@ ${error ? `<p class="bad">${escape(error)}</p>` : ""}
 <label for="code">Access code</label>
 <input id="code" name="code" required autocomplete="off" autocapitalize="off" spellcheck="false">
 <button class="primary" type="submit">Sign in</button></form>
-${startOver(back, "Other ways to sign in")}`,
+${startOver(back, "Other ways to sign in")}
+${ONE_PRESS}`,
   );
 }
 
@@ -330,7 +334,7 @@ const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
 const EFFECTIVE = "27 December 2026";
-const PRIVACY_EFFECTIVE = "28 December 2026";
+const PRIVACY_EFFECTIVE = "30 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -352,7 +356,7 @@ export function privacy(assistant: AssistantProviders = "none"): string {
 <ul>
 <li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted, and in encrypted backups for up to 14 days more.</li>
 <li><strong>Sign-in records</strong>: which AI client you connected, where it asked to be sent back to, and hashes of its tokens. A sign-in from ParCAD web also holds your address, encrypted, so that the page can show which account is open. An access token lasts 7 days and a refresh token 30. For an older AI client we also keep its name, version and features for about a week, so that your chat goes on when we update the server. While you sign in by email, the address you typed is held for up to an hour after the last code, with a hash of the code for 10 minutes.</li>
-<li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted, unless you share it by link. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night. An encrypted copy also goes to storage in the EU with every change, so that little is lost if the server breaks. The key to it is kept on our server and its spare. Each backup is kept for up to 14 days, so a deleted part can outlive its deletion by that long.</li>
+<li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted, unless you share it by link. A part you make before signing in is kept for about a day, then deleted. If you sign in, it moves to your account. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night. An encrypted copy also goes to storage in the EU with every change, so that little is lost if the server breaks. The key to it is kept on our server and its spare. Each backup is kept for up to 14 days, so a deleted part can outlive its deletion by that long.</li>
 <li><strong>Parts you share by link</strong>: when you share a part, anyone with its link can see it in 3D with its name, size and picture, download its files and take a copy with its script. The page does not say who made it. Search engines may list it only if you turn that on. A part is not deleted for being unused while you share it. When you stop sharing it or delete it, we delete the files behind the page. What people already downloaded or copied stays with them, and a backup can keep the files for up to 14 days more.</li>
 <li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it. When someone reports a shared part, we receive its link, what they wrote and the contact they chose to give, and deal with it the same way.</li>
 ${

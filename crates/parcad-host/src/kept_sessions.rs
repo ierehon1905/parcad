@@ -3,7 +3,7 @@
 //! rmcp keeps a session in memory, so a new server knows none of the old one's and a client in the
 //! middle of a chat was told its session is gone. What the client said of itself at `initialize` is
 //! kept in its account's folder, and rmcp opens the session again from that. Another account naming
-//! the same id finds nothing in its own folder. A visitor has no folder, and its session is not kept.
+//! the same id finds nothing in its own folder. Nobody who has yet to sign in has a session kept.
 
 use crate::tenant::{self, Mode};
 use rmcp::transport::streamable_http_server::session::{SessionState, SessionStore, SessionStoreError};
@@ -26,7 +26,7 @@ pub(crate) struct KeptSessions;
 fn file(id: &str) -> Option<PathBuf> {
     let tenant = tenant::current();
     let named = (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    (named && tenant.mode == Mode::Hosted && !tenant.id.is_visitor()).then(|| tenant.root.join(FOLDER).join(format!("{id}.json")))
+    (named && tenant.mode == Mode::Hosted && tenant.id.is_account()).then(|| tenant.root.join(FOLDER).join(format!("{id}.json")))
 }
 
 fn drop_oldest(folder: &Path) {

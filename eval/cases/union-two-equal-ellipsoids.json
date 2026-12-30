@@ -1,0 +1,37 @@
+{
+  "name": "union-two-equal-ellipsoids",
+  "script": "eval/scripts/union-two-equal-ellipsoids.js",
+  "why": "Two equal flat ellipsoids turned about one point, 60 degrees apart. They came back uncut, two solids inside each other, watertight and 304.107 mm3, 6% over. Exact volume by integration, 286.157 mm3.",
+  "brep": {
+    "size": [
+      21.999,
+      19.173,
+      3.0
+    ],
+    "volume_mm3": 286.158,
+    "area_mm2": 371.123,
+    "triangles": 13506,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 0.822,
+    "stands_on_patches": 2,
+    "watertight": true,
+    "faces": 4,
+    "edges": 16,
+    "curves": 4,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 125.935,
+        "bed_mm2": 0.822,
+        "faces": 4,
+        "bridges": 0
+      }
+    }
+  }
+}

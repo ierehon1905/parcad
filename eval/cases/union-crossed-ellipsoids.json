@@ -1,0 +1,37 @@
+{
+  "name": "union-crossed-ellipsoids",
+  "script": "eval/scripts/union-crossed-ellipsoids.js",
+  "why": "A flat ellipsoid and the same one turned a quarter about its middle, so they touch at the poles of both. The walk along the crossing divided by zero there and threw, no line was left, and the union was one body of 212.150 mm3 with walls of 0 mm. Exact volume by integration, 181.372 mm3.",
+  "brep": {
+    "size": [
+      22.94,
+      22.94,
+      1.66
+    ],
+    "volume_mm3": 181.372,
+    "area_mm2": 359.088,
+    "triangles": 8296,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 0.981,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 4,
+    "edges": 16,
+    "curves": 4,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 162.846,
+        "bed_mm2": 0.981,
+        "faces": 4,
+        "bridges": 0
+      }
+    }
+  }
+}

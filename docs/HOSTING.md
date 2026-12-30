@@ -661,6 +661,7 @@ A message names no account, address or part, because the counters name none.
 | `spare` | no | the server's spare has answered for it for 2 minutes (`x-parcad-spare`); `down` takes its place if the spare falls too | as `down`: people work, and the server is still to be brought back ("A spare") |
 | `site` | yes | parcad.dev or its `/app/` the same | the last run of `web.yml` |
 | `signin` | yes | 3 sign-ins failed in an hour through one way in, and more than went through | that provider's status and keys; `edge/src/providers.ts`. `failed_email` is the mail service, `failed_server` our own page throwing: `edge/src/signin.ts` |
+| `mail` | no | Cloudflare would not send 2 sign-in codes in an hour, and Resend was given them: it takes 100 a day | Cloudflare → Email Sending: the day's quota, the reputation, a suspended account. `edge/src/accounts.ts`, `sendCode` |
 | `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed` or `other`; or the box's own test part, a new one each hour, failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |
 | `limit.day`, `.month`, `.page`, `.exports`, `.storage` | yes | someone was refused for a day's or month's build time, the page's, a day's exports or storage; over when that limit is whole again | `loops` and `page_build_ms` first: ours or theirs? A person who truly builds that much wants a higher limit |
 | `loop` | yes | `loops` grew | a tool of `PAGE_TOOLS`: `app/src/viewer/`, what made the page ask again. Any other: what the reply told the model, "What a small model does with one" above |
@@ -681,7 +682,8 @@ before it is over, so a day of it is a handful of messages. An hour is compared
 across midnight, and a watcher that slept compares nothing older than an hour.
 
 A sign-in is counted by its way and how it ended, `done_google` or `failed_google`,
-beside the page counts (`countSignIn` in `edge/src/counts.ts`). Giving up at the
+beside the page counts (`countSignIn` in `edge/src/counts.ts`), and a code Resend had
+to send as `resent_email`. Giving up at the
 provider, a wrong code, and an address the provider will not vouch for or the mail
 service does not take are no failures.
 
@@ -895,6 +897,69 @@ edge's KV, so the next request is a 401 `invalid_token`.
 when losing that client is the accepted price of the listing. That is
 `PARCAD_LIST_WITHOUT_SIGN_IN=1` in parcad-infra's deploy and
 `LIST_WITHOUT_SIGN_IN = "1"` in the edge's production vars, not a code change.
+
+### A first part before sign-in
+
+`--guests DIR` on the host (`PARCAD_GUESTS=1` in the container) and `GUESTS=1` at the edge.
+Nobody is a guest without both. A person in Claude makes, sees and changes a part
+with no account, and is asked to sign in when they want the file.
+`crates/parcad-host/src/guests.rs` is all of it.
+
+- **Who is a guest.** A call with no bearer from the addresses Anthropic publishes for
+  its connectors, which the edge checks (`fromClaude`) and tells the host in a signed pass: the
+  host answers whoever finds its own address, and takes nobody else's word. A request that
+  carries any bearer, live or dead, and everyone elsewhere, meets what they meet without the
+  switch.
+- **What finds the part.** Claude's calls carry no session, so nothing tells one guest
+  from another. `save_project` ends the name with a key of 10 random letters, and that
+  name alone finds the part. Each key is a folder of its own in `DIR`, kept for a day, and only the
+  host makes one: ten letters with no folder are part of the name, since one English word in five of
+  that length could be a key, as in `cable-management`. A name an account has a part under always
+  means that part.
+  `DIR` lies outside the accounts' folder, so nothing that walks accounts meets a guest, and on
+  its disk, since the part is moved from one to the other. Leave it out of every backup: the
+  privacy notice says a guest's part is deleted after about a day. A guest's id begins with a dash,
+  which no account's can, so what is an account's alone (storage, sessions, counts of people)
+  asks `TenantId::is_account`.
+- **What asks for sign-in.** `export_part` and `share_part` of a keyed part, `photograph_part`, `my_parts`,
+  and `save_project` of a keyed part as it already is, which is a wish to keep it: a 401
+  naming the sign-in, which Claude answers with a Connect card. Its documentation promises the
+  same call again; on 2026-12-30 claude.ai waited for the person to write one more message.
+  A model asked to keep the part calls `my_parts`, which sends no script, and `open_project`
+  after the sign-in.
+- **What does not.** `list_projects`, and in every other tool a name without a key, are answered in words.
+  Models list the parts, or open one by its plain name, before the first part is seen; a
+  401 there ended 3 of 4 trial chats with no part made.
+- **What a person's own press gets.** Claude shows "Not available" and no Connect card for a
+  401 to a call its page or library made, so those never meet one. `my_parts` opened from the
+  library is the page with what to ask for first, the examples, and a line for whoever has
+  parts already: it says "Show my ParCAD parts" in the chat, and the model's call asks for the
+  sign-in. On the 3D page My parts opens the list, which for a guest is the part they made and
+  the examples, and Share opens its panel; each says what signing in gives. The page has no way
+  to open the sign-in itself, so the press on Sign in says in the chat "Save this part to my
+  ParCAD account", whatever the person came for: asked by a page for a public link, a model stops
+  to ask whether it may. `pressed` tells the two apart by the client name Claude
+  sends: `claude-ai` for a press. Were that name to change, a guest's library would say
+  "Not available", and nobody signed in would notice.
+- **How the page knows who is there.** The server says it with every answer to the page's wait
+  (`watch_part`, `sharing`), and answers at once where it is not what the page knew. So a panel
+  opens with what is true and has nothing to load: after a sign-in it turns to the link by
+  itself, at once on coming back to the page and within 12 s while it is on screen. The list has
+  no wait, and is read again every 15 s until the person has signed in.
+- **What signing in does.** The first call an account makes with the keyed name moves the
+  part and its earlier versions into the account under its plain name. What the old name became
+  is kept in the account's `.claimed`, in storage with the rest of it, so the chat goes on
+  finding the part by it, on a server with no guests too.
+- **What bounds it.** All guests share one build line, half of the server's and at least one, so the other
+  half is always the accounts'; and a total of builds a day, in memory, past which a guest is asked
+  to sign in. Calls come with nothing that tells people apart, so no guest has a rate of their own.
+- **Whether it helps.** `parcad stats` has a line of guests: their calls by tool, how often they
+  were asked to sign in, and how many of their parts came into an account. They are in no count
+  of people. `save_project` among their calls, beside the new accounts that built
+  (`parcad people`), is how many more people a day made a part.
+- **While a spare stands in** it knows no guests: a person with no account is asked to sign in.
+
+`tools/list` is one public answer for everybody, so guests change no tool and no argument.
 
 ## Where to run it
 

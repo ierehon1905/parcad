@@ -32,6 +32,7 @@ export type Tallied =
   | "share_opened"
   | "link_copied"
   | "link_closed"
+  | "sign_in_asked"
   | "theme_light"
   | "theme_dark";
 

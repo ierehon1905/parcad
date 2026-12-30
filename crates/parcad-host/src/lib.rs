@@ -42,6 +42,7 @@ pub mod editor_types;
 mod folder_lock;
 pub mod fonts;
 pub mod generative;
+pub mod guests;
 pub mod journal;
 pub mod limits;
 #[cfg(not(target_os = "emscripten"))]

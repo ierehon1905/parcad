@@ -86,7 +86,7 @@ const NARROW = matchMedia("(max-width: 26rem)");
 export const narrow = signal(NARROW.matches);
 NARROW.addEventListener("change", () => (narrow.value = NARROW.matches));
 export const availableDisplayModes = signal<readonly McpUiDisplayMode[]>([]);
-/** A small card that can be expanded is for looking: the work is done where it expands to, so it shows two buttons and whatever tool is in use. */
+/** A small card that can be expanded is for looking: the work is done where it expands to, so the views and the tools wait in a menu until one is in use. */
 const small = computed(() => narrow.value && displayMode.value !== "fullscreen" && availableDisplayModes.value.includes("fullscreen"));
 
 /** Draw the controls: the ones that sit on the view, and the panel under it. */
@@ -198,9 +198,8 @@ export function hidePart() {
   partShown.value = false;
 }
 
-/** To the list of parts. A part the assistant opened offers it only expanded: in a card in the chat, the chat is where one goes back to. */
-export const wayBack = signal<{ fromList: boolean; go: () => void } | undefined>(undefined);
-const listOffered = computed(() => wayBack.value && (wayBack.value.fromList || displayMode.value === "fullscreen"));
+/** To the list of parts, at every size of the view: a button that comes and goes with the size is looked for where it was last seen. */
+export const toList = signal<(() => void) | undefined>(undefined);
 
 let containerHeightFixed = false;
 let framed: Viewport | undefined;
@@ -243,7 +242,7 @@ function OnView({
   onRequestDisplayMode?: (mode: McpUiDisplayMode) => void;
 }) {
   // Over the "building" screen too, which has no way out of its own.
-  if (!partShown.value) return listOffered.value ? <><div class="absolute top-2 left-2 z-10"><BackToList /></div><TooltipLayer /></> : null;
+  if (!partShown.value) return toList.value ? <><div class="absolute top-2 left-2 z-10"><ToList /></div><TooltipLayer /></> : null;
   const expanded = displayMode.value !== "inline";
   const target: McpUiDisplayMode | undefined = expanded
     ? availableDisplayModes.value.includes("inline")
@@ -262,7 +261,7 @@ function OnView({
           shown={
             <>
               <div class="flex items-start gap-2">
-                <BackToList />
+                <ToList />
                 {small.value ? <MoreMenu viewport={viewport} /> : <ViewSwitch viewport={viewport} />}
               </div>
               <PhotoTools />
@@ -295,11 +294,12 @@ function OnView({
   );
 }
 
-function BackToList() {
-  if (!listOffered.value) return null;
+function ToList() {
+  const open = toList.value;
+  if (!open) return null;
   return (
     <Glass variant="hud" layout="pointer-events-auto p-1">
-      <IconButton icon="parts" label={words.value.myParts} onClick={() => wayBack.value?.go()} {...tip({ title: words.value.myParts })} />
+      <IconButton icon="parts" label={words.value.myParts} onClick={open} {...tip({ title: words.value.myParts })} />
     </Glass>
   );
 }

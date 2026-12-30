@@ -115,6 +115,8 @@ pub(crate) const TALLIED: &[&str] = &[
     "share_opened",
     "link_copied",
     "link_closed",
+    // Sign in pressed by a person who has not, which asks the chat for it.
+    "sign_in_asked",
     "theme_light",
     "theme_dark",
 ];

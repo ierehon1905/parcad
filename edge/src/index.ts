@@ -4,7 +4,8 @@
  * and the edge in front of `/mcp`: a request with one of its tokens goes on to
  * the host with a pass naming the account; a request with the host's own
  * static token goes on untouched, for the host to check; one with no token
- * goes on as a visitor, whose listing the host answers and nothing else.
+ * goes on as a visitor, whose listing the host answers, and from Claude the
+ * making of a first part.
  * Under `/mcp/api/` the same tokens open the routes behind the window, for
  * ParCAD web signed in, and under `/mcp/api/assistant` the built-in
  * assistant's service, when the server has one. On parcad.dev it answers
@@ -108,6 +109,16 @@ function explained(response: Response): Response {
 /** What a request with no bearer may be: a listing, a session's stream, the session's end. The host decides which it answers. */
 const VISITING = new Set(["GET", "POST", "DELETE"]);
 
+/**
+ * Whether a request comes from where Claude calls connectors, as Anthropic publishes it
+ * (platform.claude.com/docs/en/api/ip-addresses): 160.79.104.0/21 and 153.61.216.0/21.
+ * It says the call came through Claude, never whose it is.
+ */
+export function fromClaude(request: Request): boolean {
+  const [a, b, c] = (request.headers.get("cf-connecting-ip") ?? "").split(".").map(Number);
+  return (a === 160 && b === 79 && c >= 104 && c <= 111) || (a === 153 && b === 61 && c >= 216 && c <= 223);
+}
+
 /** The developer's chat for the operator's other Workers: a named entrypoint answers a service binding and no request from outside. */
 export class Developer extends WorkerEntrypoint<Env> {
   tell(text: string, how?: Telling): Promise<boolean> {
@@ -124,11 +135,12 @@ export default {
     if (path.startsWith("/far/")) return toSpare(request, env);
     if (path !== "/mcp") return provider(env).fetch(request, env, ctx);
     if (isStaticToken(request)) return carrying(request, env, (request) => untouched(request, env));
-    if (env.LIST_WITHOUT_SIGN_IN === "1" && !request.headers.has("authorization") && VISITING.has(request.method)) {
+    const guest = env.GUESTS === "1" && fromClaude(request);
+    if ((guest || env.LIST_WITHOUT_SIGN_IN === "1") && !request.headers.has("authorization") && VISITING.has(request.method)) {
       // The host lists its tools to anyone. What it refuses gets the library's
       // challenge instead of the host's, since that one names the metadata a
       // client signs in from.
-      const visit = await asVisitor(request.clone(), env);
+      const visit = await asVisitor(request.clone(), env, guest);
       if (visit.status !== 401) return visit;
     }
     return explained(await provider(env).fetch(request, env, ctx));
