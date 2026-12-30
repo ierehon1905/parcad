@@ -148,6 +148,16 @@ test("everybody but Claude is asked to sign in at the first request, as without 
   asksToSignIn(await send("tools/list", {}, { token: "u-nobody:nogrant:notasecret" }));
 });
 
+test("the host itself lets nobody in without the edge's word", async () => {
+  const save = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "save_project", arguments: { name: "hook", script: SCRIPT } } };
+  for (const said of [{}, { "cf-connecting-ip": CLAUDE }]) {
+    for (const body of [save, { jsonrpc: "2.0", id: 1, method: "tools/list" }]) {
+      const reply = await fetch(`${HOST}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...said }, body: JSON.stringify(body) });
+      expect(reply.status).toBe(401);
+    }
+  }
+});
+
 test("a person in Claude makes a part with no account, signs in for its file, and has it in the account", async () => {
   expect((await send("tools/list")).status).toBe(200);
   const saved = await call("save_project", { name: "hook", script: SCRIPT });

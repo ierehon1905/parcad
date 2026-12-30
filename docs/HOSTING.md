@@ -904,9 +904,10 @@ with no account, and is asked to sign in when they want the file.
 `crates/parcad-host/src/guests.rs` is all of it.
 
 - **Who is a guest.** A call with no bearer from the addresses Anthropic publishes for
-  its connectors, which the edge checks (`fromClaude`). A request that carries any bearer, live
-  or dead, and everyone elsewhere, meets what they meet without the switch. Beside
-  `LIST_WITHOUT_SIGN_IN` every client's first call would be a guest's: never set both.
+  its connectors, which the edge checks (`fromClaude`) and tells the host in a signed pass: the
+  host answers whoever finds its own address, and takes nobody else's word. A request that
+  carries any bearer, live or dead, and everyone elsewhere, meets what they meet without the
+  switch.
 - **What finds the part.** Claude's calls carry no session, so nothing tells one guest
   from another. `save_project` ends the name with a key of 10 random letters, and that
   name alone finds the part. Each key is a folder of its own in `DIR`, kept for a day.

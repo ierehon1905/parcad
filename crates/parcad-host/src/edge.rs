@@ -5,7 +5,8 @@
 //!
 //! A pass is `typ` `parcad-edge+jwt`, `alg` `EdDSA`, and its claims are
 //! `iss` (the public host, where the edge answers), `aud` (the origin the
-//! edge forwards to), `sub` (the account id), and `iat` and `exp` no more than
+//! edge forwards to), `sub` (the account id, or `-visitor` for somebody the edge
+//! lets make a first part before they sign in), and `iat` and `exp` no more than
 //! [`MAX_LIFETIME_S`] apart. A static bearer token has no dots, so a bearer
 //! with two is a pass.
 
@@ -101,6 +102,9 @@ impl Edge {
             return Err(format!("the pass is good from {iat} to {exp}, and it is {now}"));
         }
         let sub = claims["sub"].as_str().ok_or("sub is not a string")?;
+        if sub == TenantId::visitor().as_str() {
+            return Ok(TenantId::visitor());
+        }
         TenantId::new(sub)
     }
 
@@ -184,6 +188,7 @@ pub(crate) mod tests {
             ("another origin", with("aud", "https://elsewhere.example.test".into())),
             ("another issuer", with("iss", "https://edge.example.test".into())),
             ("an account id that is not one", with("sub", "Not An Id".into())),
+            ("a guest's own id, which only the host gives", with("sub", "-guest-abcdefghjk".into())),
             ("good for an hour", with("exp", (now + 3600).into())),
             ("expired", with("exp", (now - 31).into())),
             ("issued in the future", with("iat", (now + 31).into())),

@@ -134,11 +134,12 @@ export default {
     if (path.startsWith("/far/")) return toSpare(request, env);
     if (path !== "/mcp") return provider(env).fetch(request, env, ctx);
     if (isStaticToken(request)) return carrying(request, env, (request) => untouched(request, env));
-    if ((env.LIST_WITHOUT_SIGN_IN === "1" || (env.GUESTS === "1" && fromClaude(request))) && !request.headers.has("authorization") && VISITING.has(request.method)) {
+    const guest = env.GUESTS === "1" && fromClaude(request);
+    if ((guest || env.LIST_WITHOUT_SIGN_IN === "1") && !request.headers.has("authorization") && VISITING.has(request.method)) {
       // The host lists its tools to anyone. What it refuses gets the library's
       // challenge instead of the host's, since that one names the metadata a
       // client signs in from.
-      const visit = await asVisitor(request.clone(), env);
+      const visit = await asVisitor(request.clone(), env, guest);
       if (visit.status !== 401) return visit;
     }
     return explained(await provider(env).fetch(request, env, ctx));

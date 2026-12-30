@@ -113,13 +113,19 @@ export function untouched(request: Request, env: Env): Promise<Response> {
   return reach(toOrigin(request, env, request.headers.get("authorization")), env);
 }
 
+/** Who a pass names for somebody who may make a first part before they sign in: no account has this name. */
+const GUEST = "-visitor";
+
 /**
  * A request to `/mcp` with no bearer: the host answers a listing for anyone
- * and anything else with 401. Its reply wears the CORS headers the library
- * puts on every reply it forwards, so a browser client reads both alike.
+ * and anything else with 401. A `guest`'s goes with a pass that says so, since
+ * the host answers whoever finds its own address. The reply wears the CORS
+ * headers the library puts on every reply it forwards, so a browser client
+ * reads both alike.
  */
-export async function asVisitor(request: Request, env: Env): Promise<Response> {
-  const response = await reach(toOrigin(request, env, null), env);
+export async function asVisitor(request: Request, env: Env, guest: boolean): Promise<Response> {
+  const pass = guest ? `Bearer ${await sign(env.EDGE_KEY, env.PUBLIC_HOST, env.ORIGIN, GUEST)}` : null;
+  const response = await reach(toOrigin(request, env, pass), env);
   const origin = request.headers.get("origin");
   if (!origin) return response;
   const cors = new Response(response.body, response);

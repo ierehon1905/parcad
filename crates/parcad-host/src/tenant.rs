@@ -285,6 +285,9 @@ impl Tenant {
 pub enum Refused {
     /// The request carried no `Authorization` header.
     NoToken,
+    /// It carries the edge's word that nobody has signed in yet, and may make a
+    /// first part (`guests.rs`).
+    NotSignedIn,
     /// It carried one, and the token matches no line of the tokens file.
     Unknown,
     /// It carried a signed link whose signature, expiry, path or account is
@@ -297,7 +300,7 @@ pub enum Refused {
 impl Refused {
     pub fn message(&self) -> String {
         match self {
-            Refused::NoToken => "this parcad is hosted, and every request needs \
+            Refused::NoToken | Refused::NotSignedIn => "this parcad is hosted, and every request needs \
                  `Authorization: Bearer <token>`. Ask whoever runs this server for a token, or run \
                  parcad on your own machine (brew install parcad), which needs none."
                 .to_string(),
@@ -489,6 +492,12 @@ impl Accounts {
         self.guests.as_ref()
     }
 
+    /// The guests a request turned away for `why` may be one of: the edge says
+    /// whose calls may come without a sign-in, and nobody else's word counts.
+    pub(crate) fn guests_for(&self, why: &Refused) -> Option<&crate::guests::Guests> {
+        self.guests().filter(|_| *why == Refused::NotSignedIn)
+    }
+
     /// Whoever made `visit`, in a folder apart from the accounts'.
     pub(crate) fn guest(&self, guests: &crate::guests::Guests, visit: crate::guests::Visit) -> Arc<Tenant> {
         let policy = guests.policy(&self.policy, &visit);
@@ -549,15 +558,20 @@ impl Accounts {
         self.edge.as_ref()
     }
 
-    /// The tenant a request with no bearer runs as, on a host behind an edge
-    /// that lists without sign-in, where signing in is one 401 away: `http.rs`
-    /// lets it list what `/mcp` offers and nothing else. It owns no folder,
-    /// and none is made for it.
-    pub fn visitor(&self) -> Option<Arc<Tenant>> {
-        if !self.lists_to_visitors && self.guests.is_none() {
+    /// The tenant a request nobody has signed in for runs as, behind an edge,
+    /// where signing in is one 401 away: `http.rs` lets it list what `/mcp`
+    /// offers. It owns no folder, and none is made for it. `None` where the
+    /// server lists to nobody, and `why` is not the edge's word for a guest.
+    pub fn visitor(&self, why: &Refused) -> Option<Arc<Tenant>> {
+        self.edge.as_ref()?;
+        let let_in = match why {
+            Refused::NoToken => self.lists_to_visitors,
+            Refused::NotSignedIn => self.lists_to_visitors || self.guests.is_some(),
+            _ => false,
+        };
+        if !let_in {
             return None;
         }
-        self.edge.as_ref()?;
         Some(Arc::new(Tenant::hosted(TenantId::visitor(), &self.tenants, &self.links, &self.policy)))
     }
 
@@ -599,6 +613,9 @@ impl Accounts {
                 eprintln!("parcad: refused a pass from the edge: {why}");
                 Refused::Unknown
             })?;
+            if id.is_visitor() {
+                return Err(Refused::NotSignedIn);
+            }
             if self.revoked.contains(&id) {
                 return Err(Refused::Unknown);
             }

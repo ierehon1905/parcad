@@ -102,7 +102,8 @@ and forwards their requests to `parcad serve --hosted` behind it.
     (docs/HOSTING.md, "Listing before sign-in").
   - With `GUESTS=1`, the same for a request from the addresses Claude calls
     connectors from, and from nowhere else: a host started with `--guests`
-    lets a person make a first part before they sign in
+    lets a person make a first part before they sign in, on the word of the
+    pass such a request goes with
     (docs/HOSTING.md, "A first part before sign-in").
 
 ```bash

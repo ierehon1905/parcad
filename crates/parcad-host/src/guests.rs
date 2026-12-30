@@ -363,6 +363,8 @@ mod tests {
     struct Host {
         dir: PathBuf,
         accounts: Accounts,
+        /// What the edge in front signs with.
+        pair: ring::signature::Ed25519KeyPair,
     }
 
     impl Host {
@@ -375,8 +377,9 @@ mod tests {
             std::fs::write(dir.join("tokens"), "").unwrap();
             let policy = Policy { shipped: Some(dir.join("shipped")), stats: Some(Arc::new(Stats::open(&dir.join("stats")).unwrap())), ..Policy::hosted() };
             let links = crate::signing::tests::links(crate::tenant::PublicHost::parse("parcad.example.com").unwrap());
-            let accounts = Accounts::read(&dir.join("tokens"), &dir.join("tenants"), links).unwrap().governed(policy).welcoming_guests(dir.join("guests")).unwrap();
-            Host { dir, accounts }
+            let (pair, edge) = crate::edge::tests::edge();
+            let accounts = Accounts::read(&dir.join("tokens"), &dir.join("tenants"), links).unwrap().trusting(edge).governed(policy);
+            Host { accounts: accounts.welcoming_guests(dir.join("guests")).unwrap(), dir, pair }
         }
 
         fn guests(&self) -> &Guests {
@@ -427,6 +430,18 @@ mod tests {
         let mut arguments = json!({ naming(tool): named }).as_object().unwrap().clone();
         name_as_kept(account, tool, &mut arguments);
         arguments[naming(tool)].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn only_the_edges_word_lets_a_guest_in() {
+        let host = Host::new("guests-word");
+        let refused = |authorization: Option<&str>| host.accounts.resolve(authorization).expect_err("nobody has signed in");
+        let straight = refused(None);
+        assert!(host.accounts.visitor(&straight).is_none() && host.accounts.guests_for(&straight).is_none(), "the host answers whoever finds its address");
+        let vouched = refused(Some(&format!("Bearer {}", crate::edge::tests::pass(&host.pair, "-visitor", unix_now()))));
+        assert!(host.accounts.visitor(&vouched).is_some() && host.accounts.guests_for(&vouched).is_some());
+        let named = refused(Some(&format!("Bearer {}", crate::edge::tests::pass(&host.pair, "-guest-abcdefghjk", unix_now()))));
+        assert!(host.accounts.visitor(&named).is_none(), "and a guest's own id is given by the host alone");
     }
 
     #[test]
