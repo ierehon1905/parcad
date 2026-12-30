@@ -147,7 +147,7 @@ export const EN = {
   askToShare: "Give me a link to share this ParCAD part",
   signInToKeep: "Without an account this part is kept for about a day. Sign in to keep it.",
   askToKeep: "Save this part to my ParCAD account",
-  signInInChat: "The assistant will ask you to sign in, in the chat.",
+  signInInChat: "Allow the message in the chat, and the assistant will ask you to sign in.",
   whatFirst: "What should we make first?",
   ask: "Ask in the chat",
   sending: "Sending…",

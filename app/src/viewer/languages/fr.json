@@ -141,7 +141,7 @@
   "askToShare": "Donne-moi un lien pour partager cette pièce ParCAD",
   "signInToKeep": "Sans connexion, cette pièce est gardée environ un jour. Connectez-vous pour la conserver.",
   "askToKeep": "Enregistre cette pièce dans mon compte ParCAD",
-  "signInInChat": "L’assistant vous demandera de vous connecter dans le chat.",
+  "signInInChat": "Autorisez le message dans le chat, et l’assistant vous demandera de vous connecter.",
   "whatFirst": "Que fait-on en premier ?",
   "ask": "Demander dans le chat",
   "sending": "Envoi…",

@@ -132,7 +132,7 @@
   "askToShare": "给我一个分享此 ParCAD 零件的链接",
   "signInToKeep": "不登录时，此零件只保留约一天。登录即可长期保存。",
   "askToKeep": "把此零件保存到我的 ParCAD 账户",
-  "signInInChat": "助手会在聊天中请你登录。",
+  "signInInChat": "在聊天中允许发送这条消息，助手就会请你登录。",
   "whatFirst": "先做点什么？",
   "ask": "在聊天中提出",
   "sending": "正在发送…",

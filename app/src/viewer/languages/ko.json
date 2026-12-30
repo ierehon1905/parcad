@@ -132,7 +132,7 @@
   "askToShare": "이 ParCAD 부품을 공유할 링크를 줘",
   "signInToKeep": "로그인하지 않으면 이 부품은 약 하루 동안만 보관됩니다. 계속 보관하려면 로그인하세요.",
   "askToKeep": "이 부품을 내 ParCAD 계정에 저장해 줘",
-  "signInInChat": "어시스턴트가 채팅에서 로그인을 요청합니다.",
+  "signInInChat": "채팅에서 메시지를 허용하면 어시스턴트가 로그인을 요청합니다.",
   "whatFirst": "무엇부터 만들까요?",
   "ask": "채팅에서 요청하기",
   "sending": "보내는 중…",
