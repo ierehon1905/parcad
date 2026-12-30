@@ -128,7 +128,12 @@ occt_cache_save() {
     tmp="$root/.staging-$$-$(date +%s)"
     rm -rf "$tmp"
     mkdir -p "$tmp"
-    cp -R "$out"/lib* "$out/include" "$tmp/"
+    # A copy cut short, as on a full disk, must not be marked ready.
+    if ! cp -R "$out"/lib* "$out/include" "$tmp/"; then
+      echo "occt-cache: could not copy $out; not cached" >&2
+      rm -rf "$tmp"
+      return 1
+    fi
     if [ -d "$out/build" ]; then
       (cd "$out" && find build -name flags.make -path '*TKBO*') | while IFS= read -r f; do
         mkdir -p "$tmp/$(dirname "$f")"
