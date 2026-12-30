@@ -19,6 +19,7 @@ import { IconButton } from "../ui/components/IconButton";
 import { tip } from "../ui/tooltip";
 import { useDismiss } from "../ui/use-dismiss";
 import { said, words, type Said } from "../words";
+import { AsksToSignIn, guest } from "./sign-in";
 import { count } from "./tally";
 
 /** As the server tells an owner of a link (`shared.rs`, `Link`), as much of it as this reads. */
@@ -40,6 +41,7 @@ export interface Sharing {
 let sharing: Sharing | undefined;
 const project = signal<string | undefined>(undefined);
 const link = signal<PartLink | null | undefined>(undefined);
+const opened = signal(false);
 
 export function shareThrough(server: Sharing) {
   sharing = server;
@@ -47,12 +49,17 @@ export function shareThrough(server: Sharing) {
 
 /** The part on screen, by the name it is saved under; none for one that has no name. */
 export function sharePart(name: string | undefined) {
-  if (name !== project.value) link.value = undefined;
+  if (name !== project.value) {
+    link.value = undefined;
+    // What one part's panel was doing is not the next one's.
+    opened.value = false;
+  }
   project.value = name;
   void readLink();
 }
 
-async function readLink() {
+/** Read the part's link again, and with it whether the person has signed in. */
+export async function readLink() {
   const asked = project.value;
   if (asked === undefined) return;
   try {
@@ -72,12 +79,13 @@ function copySelected(shown: HTMLElement | null): boolean {
 
 export function ShareButton() {
   const of = project.value;
+  if (of === undefined || link.value === undefined) return null;
   // A part of its own state: what one part's panel was doing is not the next one's.
-  return of === undefined || link.value === undefined ? null : <ShareOf key={of} of={of} />;
+  return guest.value ? <AsksToSignIn key={of} to="share" from="right" recheck={readLink} go={() => (opened.value = true)} /> : <ShareOf key={of} of={of} />;
 }
 
 function ShareOf({ of }: { of: string }) {
-  const open = useSignal(false);
+  const open = opened;
   const busy = useSignal(false);
   const copied = useSignal(false);
   const failed = useSignal<Said | undefined>(undefined);

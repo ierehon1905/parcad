@@ -87,9 +87,9 @@ pub fn page(request: &PageRequest) -> Result<serde_json::Value, String> {
         return Ok(crate::words::first_of(languages));
     }
     if let Some(project) = &request.link {
-        // A link and a list are an account's: the page draws a guest neither button, for each would end in a 401.
+        // A guest is told what signing in would give, and their own part is what there is to share.
         if crate::guests::served() {
-            return Ok(serde_json::json!({ "shares": false, "guest": true }));
+            return Ok(serde_json::json!({ "shares": crate::shared::offered() && !projects::ships(project), "guest": true }));
         }
         // An example, or a server with no public links, has nothing to share: the page then draws no button.
         return Ok(match crate::shared::link(project) {

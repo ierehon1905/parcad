@@ -139,9 +139,15 @@ export const EN = {
   day: (date: Date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
   justNow: "just now",
   ago: (n: number, unit: Unit) => (unit === "day" && n === 1 ? "yesterday" : `${n} ${{ minute: "min", hour: "h", day: "days" }[unit]} ago`),
-  /** To a person not signed in, over what to make first; `showMine` is the press and what it says in the chat. */
+  // To a person not signed in. A press on `signIn` says the ask in the chat, where the assistant's call gets the sign-in.
   haveParts: "Already have parts here? They show once you sign in.",
   showMine: "Show my ParCAD parts",
+  signIn: "Sign in",
+  signInToShare: "Sign in to get a link to this part. Anyone who has it can open the part.",
+  askToShare: "Give me a link to share this ParCAD part",
+  signInToKeep: "Without an account this part is kept for about a day. Sign in to keep it.",
+  askToKeep: "Save this part to my ParCAD account",
+  signInInChat: "The assistant will ask you to sign in, in the chat.",
   whatFirst: "What should we make first?",
   ask: "Ask in the chat",
   sending: "Sending…",

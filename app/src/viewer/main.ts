@@ -31,6 +31,7 @@ import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhot
 import { Refused, whole } from "./pieces";
 import { shareThrough, sharePart, type PartLink } from "./share";
 import { ofThisPage } from "./sight";
+import { askThrough, guest } from "./sign-in";
 import { askedFor, wordsOf } from "./speaking";
 import { count, reportWith } from "./tally";
 
@@ -639,14 +640,17 @@ mountParts(document.getElementById("parts")!, {
       : undefined,
   resize: requestMode,
 });
+askThrough(async (text) => {
+  if (!app.getHostCapabilities()?.message) return false;
+  return !(await app.sendMessage({ role: "user", content: [{ type: "text", text }] })).isError;
+});
 shareThrough({
   async read(project) {
     if (!app.getHostCapabilities()?.serverTools) return undefined;
     const answer = await app.callServerTool({ name: "parts_page", arguments: { link: project } });
     if (answer.isError) throw undefined;
     const reply = answer.structuredContent as { shares?: boolean; link?: PartLink | null; guest?: boolean } | undefined;
-    // Someone who has not signed in has no list of parts to go to; the examples they came from stay.
-    if (reply?.guest && !wayBack.value?.fromList) wayBack.value = undefined;
+    guest.value = reply?.guest === true;
     return reply?.shares ? (reply.link ?? null) : undefined;
   },
   async change(project, stop) {

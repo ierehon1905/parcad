@@ -920,10 +920,12 @@ sign in when they want the file. `crates/parcad-host/src/guests.rs` is all of it
   401 to a call its page or library made, so those never meet one. `my_parts` opened from the
   library is the page with what to ask for first, the examples, and a line for whoever has
   parts already: it says "Show my ParCAD parts" in the chat, and the model's call asks for the
-  sign-in. The 3D page draws a guest no Share button and no way to the list. `by_the_page`
-  tells the two apart by the client name Claude sends: `claude-ai` for a press.
+  sign-in. On the 3D page Share and My parts open a panel that says what signing in gives, and
+  its button says in the chat what the person wants: a link, or the part kept. The page has no
+  way to open the sign-in itself. `by_the_page` tells the two apart by the client name Claude
+  sends: `claude-ai` for a press.
 - **What signing in does.** The first call an account makes with the keyed name moves the
-  part into the account under its plain name, and the old name goes on finding it there.
+  part into the account under its plain name and title, and the old name goes on finding it there.
 - **What bounds it.** All guests share one build line, a slot shorter than the server's,
   so an account never waits for guests alone; and a total of builds a day, in memory, past
   which a guest is asked to sign in.

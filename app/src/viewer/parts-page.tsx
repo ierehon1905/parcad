@@ -25,6 +25,7 @@ import { type Asking, type Card, CardDrawing } from "./card-drawing";
 import { availableDisplayModes, displayMode } from "./controls";
 import { FIRST_REQUESTS } from "./first-requests";
 import { found, frontPage, hasParts, recentIn } from "./parts-list";
+import { guest, useAsk } from "./sign-in";
 import { count } from "./tally";
 
 /** What the page needs of the chat around it. */
@@ -41,8 +42,6 @@ export interface Chat {
 }
 
 const tree = signal<ProjectEntry[] | undefined>(undefined);
-/** The person has not signed in: the parts they may have are not in the listing. */
-const guest = signal(false);
 const listing = computed(() => listingOf(tree.value ?? []));
 const query = signal("");
 /** The folder shown; undefined on the front page. */
@@ -372,19 +371,17 @@ function Picture({ part, small = false }: { part: ProjectPart; small?: boolean }
 
 // ------------------------------------------------------- with no parts yet
 
-/** Only a call of the model's has the chat ask for a sign-in, so the press says it in the chat. */
 function SignIn() {
-  const send = chat.send();
-  const taken = useSignal(true);
+  const { said, press } = useAsk(() => words.value.showMine);
   return (
-    <p class="m-0 text-body text-ink-dim">
-      {words.value.haveParts}{" "}
-      {!send ? undefined : taken.value ? (
-        <button type="button" class="cursor-pointer text-accent" onClick={async () => (taken.value = await send(words.value.showMine).catch(() => false))}>
-          {words.value.showMine}
-        </button>
-      ) : (
-        words.value.notTaken
+    <p class="m-0 text-body text-ink-dim" aria-live="polite">
+      {said.value === "asked" ? words.value.signInInChat : said.value === "refused" ? words.value.notTaken : (
+        <>
+          {words.value.haveParts}{" "}
+          <button type="button" class="cursor-pointer text-accent" onClick={press}>
+            {words.value.signIn}
+          </button>
+        </>
       )}
     </p>
   );

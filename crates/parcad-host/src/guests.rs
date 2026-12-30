@@ -56,6 +56,8 @@ impl Accounts {
         static LINE: OnceLock<Gate> = OnceLock::new();
         let line = LINE.get_or_init(|| Gate::new(policy.server.cap().map(|cap| cap.saturating_sub(1).max(1))));
         guest.account.build_in(line.same_line());
+        // Told by it that signing in gives a link; `share_part` itself is a 401 to them.
+        guest.shares = self.shares();
         Arc::new(guest)
     }
 }
@@ -269,7 +271,8 @@ pub(crate) fn has_no_folder() -> bool {
 pub(crate) fn claimed(guests: &Path, body: &[u8]) -> Option<Vec<u8>> {
     let mut call: Value = serde_json::from_slice(body).ok()?;
     let tool = call.pointer("/params/name")?.as_str()?.to_string();
-    let field = naming(&tool);
+    // The page drawn before the sign-in goes on asking for the part's link by its old name.
+    let field = if tool == "parts_page" { "link" } else { naming(&tool) };
     let named = call.pointer(&format!("/params/arguments/{field}"))?.as_str()?.to_string();
     let (plain, key) = keyed(&named)?;
     let account = tenant::current();
@@ -280,6 +283,8 @@ pub(crate) fn claimed(guests: &Path, body: &[u8]) -> Option<Vec<u8>> {
             .find(|name| !projects::taken(name).unwrap_or(true))?;
         let folder = account.root.join(format!("{to}.{BUNDLE}"));
         copy(&waiting, &folder).ok()?;
+        // Its title was made of the keyed name.
+        let _ = projects::set_title(&to, &projects::readable(to.rsplit('/').next().unwrap_or(&to)));
         let _ = std::fs::remove_dir_all(guests.join(id(key).as_str()));
         remember(&account, key, &to);
         crate::bucket::send_soon(&account);
@@ -478,14 +483,19 @@ mod tests {
         let left = guests.join("g-abcdefghjk").join(format!("{name}.parcad"));
         std::fs::create_dir_all(&left).unwrap();
         std::fs::write(left.join("part.js"), "return box(1,2,3);").unwrap();
+        std::fs::write(left.join("parcad.json"), r#"{ "title": "bracket abcdefghjk" }"#).unwrap();
         let acme = hosted_at("acme", &tenants);
         tenant::scope(acme, || {
             projects::write("bracket", "return box(9,9,9);").unwrap();
             let body = claimed(&guests, &call("export_part", serde_json::json!({ "project": name, "format": "3mf" }))).unwrap();
             assert_eq!(argument(&body, "project"), "bracket-2", "the account's own bracket is not replaced");
             assert_eq!(projects::read("bracket-2").unwrap(), "return box(1,2,3);");
+            let manifest = std::fs::read_to_string(tenants.join("acme").join("bracket-2.parcad").join("parcad.json")).unwrap();
+            assert!(manifest.contains("\"bracket 2\""), "the person reads no key: {manifest}");
             let later = claimed(&guests, &call("open_project", serde_json::json!({ "name": name }))).unwrap();
             assert_eq!(argument(&later, "name"), "bracket-2");
+            let by_the_page = claimed(&guests, &call("parts_page", serde_json::json!({ "link": name }))).unwrap();
+            assert_eq!(argument(&by_the_page, "link"), "bracket-2");
         });
         assert!(!guests.join("g-abcdefghjk").exists());
         tenant::scope(hosted_at("bolt", &tenants), || {
