@@ -8,7 +8,7 @@
  * brought up to date by the press that copies it.
  */
 
-import { signal, useSignal } from "@preact/signals";
+import { batch, signal, useSignal } from "@preact/signals";
 import { useRef } from "preact/hooks";
 
 import { copyOnceItComes } from "../clipboard";
@@ -16,11 +16,10 @@ import { Button } from "../ui/components/Button";
 import { sayCopied } from "../ui/components/Copyable";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
-import { PanelWait } from "../ui/components/WaitBar";
 import { tip } from "../ui/tooltip";
 import { useDismiss } from "../ui/use-dismiss";
 import { said, words, type Said } from "../words";
-import { AsksToSignIn, guest } from "./sign-in";
+import { guest, SignInToKeep } from "./sign-in";
 import { count } from "./tally";
 
 /** As the server tells an owner of a link (`shared.rs`, `Link`), as much of it as this reads. */
@@ -31,10 +30,19 @@ export interface PartLink {
   taken_down?: { why: string };
 }
 
+/** What the server says of a part's link and of who is looking (`parts_page.rs`, `sharing`). */
+export interface Told {
+  shares?: boolean;
+  /** None when the part never had one. */
+  link?: PartLink;
+  /** The person has not signed in. */
+  guest?: boolean;
+}
+
 /** The server, as the page reaches it through the chat. */
 export interface Sharing {
-  /** The part's link, null when it never had one, and undefined when it cannot be shared. Rejects when nobody answered. */
-  read(project: string): Promise<PartLink | null | undefined>;
+  /** Rejects when nobody answered. */
+  read(project: string): Promise<Told | undefined>;
   /** Put the saved part on its link, or close it. Rejects with what to tell the person. */
   change(project: string, stop: boolean): Promise<PartLink>;
 }
@@ -45,6 +53,7 @@ const link = signal<PartLink | null | undefined>(undefined);
 /** Nobody has said yet whether this part can be shared. */
 const awaited = signal(false);
 const opened = signal(false);
+let told: Told | undefined;
 
 export function shareThrough(server: Sharing) {
   sharing = server;
@@ -54,6 +63,7 @@ export function shareThrough(server: Sharing) {
 export function sharePart(name: string | undefined) {
   if (name !== project.value) {
     link.value = undefined;
+    told = undefined;
     awaited.value = name !== undefined;
     // What one part's panel was doing is not the next one's.
     opened.value = false;
@@ -62,13 +72,27 @@ export function sharePart(name: string | undefined) {
   void readLink();
 }
 
-/** Read the part's link again, and with it whether the person has signed in. */
-export async function readLink() {
+/** The last the server said of the part on screen, for the wait that asks what is new. */
+export const lastTold = () => told;
+
+/**
+ * The server said this of a part, asked or as an answer to the page's wait. It
+ * comes by itself, so a panel opens with what is true and nothing to wait for.
+ */
+export function serverSays(of: string, now: Told | undefined) {
+  if (of !== project.value || !now) return;
+  told = now;
+  batch(() => {
+    guest.value = now.guest === true;
+    link.value = now.shares ? (now.link ?? null) : undefined;
+  });
+}
+
+async function readLink() {
   const asked = project.value;
   if (asked === undefined) return;
   try {
-    const known = await sharing?.read(asked);
-    if (asked === project.value) link.value = known;
+    serverSays(asked, await sharing?.read(asked));
   } catch {
     // Nobody answered: what was known of the link stands.
   } finally {
@@ -89,13 +113,11 @@ export function ShareButton() {
   // Its place is kept while the server is asked, or the controls beside it would move under the cursor.
   if (link.value === undefined) return awaited.value ? <div aria-hidden="true" class="size-10 shrink-0" /> : null;
   // A part of its own state: what one part's panel was doing is not the next one's.
-  return guest.value ? <AsksToSignIn key={of} to="share" from="right" recheck={readLink} go={() => (opened.value = true)} /> : <ShareOf key={of} of={of} />;
+  return <ShareOf key={of} of={of} />;
 }
 
 function ShareOf({ of }: { of: string }) {
   const open = opened;
-  // The model may have made or closed the link since: the panel waits for the server rather than change under the cursor.
-  const asking = useSignal(false);
   const busy = useSignal(false);
   const copied = useSignal(false);
   const failed = useSignal<Said | undefined>(undefined);
@@ -139,7 +161,7 @@ function ShareOf({ of }: { of: string }) {
     copied.value = false;
     void change(sharing!.change(of, true));
   };
-  const { share, sharedText, copyLink, makingLink, linkCopied, stopSharing } = words.value;
+  const { share, sharedText, signInToShare, copyLink, makingLink, linkCopied, stopSharing } = words.value;
   const known = link.value;
 
   return (
@@ -150,22 +172,21 @@ function ShareOf({ of }: { of: string }) {
           label={share}
           pressed={open.value || known?.open === true}
           aria-expanded={open.value}
-          onClick={async () => {
+          onClick={() => {
             open.value = !open.value;
             if (!open.value) return;
             count("share_opened");
             failed.value = undefined;
-            asking.value = true;
-            await readLink();
-            asking.value = false;
+            // A chat that passes no wait on has told the page nothing since the part was drawn.
+            void readLink();
           }}
           {...(open.value ? {} : tip({ title: share, text: sharedText }))}
         />
       </Glass>
       {open.value && (
         <Glass variant="menu" layout="pointer-events-auto absolute top-full right-0 mt-1.5 flex w-[min(300px,calc(100vw-1rem))] flex-col gap-3 p-3.5 text-small leading-[1.5] text-ink-dim">
-          {asking.value ? (
-            <PanelWait label={share} />
+          {guest.value ? (
+            <SignInToKeep why={signInToShare} />
           ) : known?.taken_down ? (
             <p class="m-0 text-pretty">{known.taken_down.why}</p>
           ) : (

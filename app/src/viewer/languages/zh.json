@@ -129,7 +129,6 @@
   "showMine": "显示我的 ParCAD 零件",
   "signIn": "登录",
   "signInToShare": "登录后即可获得此零件的链接。任何拥有链接的人都可以打开它。",
-  "askToShare": "给我一个分享此 ParCAD 零件的链接",
   "signInToKeep": "不登录时，此零件只保留约一天。登录即可长期保存。",
   "askToKeep": "把此零件保存到我的 ParCAD 账户",
   "signInInChat": "在聊天中允许发送这条消息，助手就会请你登录。",

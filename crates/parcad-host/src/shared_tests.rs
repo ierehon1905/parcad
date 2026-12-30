@@ -151,7 +151,7 @@ fn the_card_reads_the_link_of_its_part() {
     };
     as_build(stand.account("acme"), || {
         projects::write("Desk clip", PLATE).unwrap();
-        assert_eq!(read("Desk clip"), serde_json::json!({ "shares": true, "link": null }));
+        assert_eq!(read("Desk clip"), serde_json::json!({ "shares": true }));
         let shared = share_unbuilt("Desk clip").unwrap();
         assert_eq!(read("Desk clip")["link"]["url"], shared.url);
         assert_eq!(read("Nothing saved"), serde_json::json!({ "shares": false }));
@@ -162,6 +162,29 @@ fn the_card_reads_the_link_of_its_part() {
         projects::write("Desk clip-abcdefghjk", PLATE).unwrap();
         assert_eq!(read("Desk clip-abcdefghjk"), serde_json::json!({ "shares": true, "guest": true }), "told what a sign-in gives");
     });
+}
+
+#[tokio::test]
+async fn the_pages_wait_is_answered_as_a_link_is_made_and_closed() {
+    let stand = Stand::new("shared-wait");
+    let acme = stand.account("acme");
+    let drawn = as_build(acme.clone(), || {
+        projects::write("clip", PLATE).unwrap();
+        projects::digest("clip").unwrap()
+    });
+    for change in [share_unbuilt, stop] {
+        let known = as_build(acme.clone(), || crate::parts_page::sharing("clip"));
+        let told = || crate::parts_page::sharing("clip") != known;
+        let wait = tenant::scoped(acme.clone(), crate::part_watch::changed("clip", "chat", &drawn, told, std::time::Duration::from_secs(20)));
+        let press = async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            as_build(acme.clone(), || change("clip")).unwrap();
+        };
+        let started = std::time::Instant::now();
+        let (answer, ()) = tokio::join!(wait, press);
+        assert_eq!(answer.unwrap(), None, "the part itself is the one drawn");
+        assert!(started.elapsed().as_secs() < 5, "answered after {:?}", started.elapsed());
+    }
 }
 
 #[test]

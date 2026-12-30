@@ -29,10 +29,11 @@ import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } 
 import type { DressOffer } from "../ui/photo-dress";
 import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhoto, type Photographer } from "../photo-tracer";
 import { Refused, whole } from "./pieces";
-import { shareThrough, sharePart, type PartLink } from "./share";
+import { lastTold, serverSays, shareThrough, sharePart, type Told } from "./share";
 import { ofThisPage } from "./sight";
 import { askThrough, guest } from "./sign-in";
 import { askedFor, wordsOf } from "./speaking";
+import { pause, Wait, type Waited } from "./wait";
 import { count, reportWith } from "./tally";
 
 const status = document.getElementById("status")!;
@@ -291,7 +292,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   });
   tell(why === "saved" ? `redrew ${partName()} after it was saved again, as the user now sees it: ${sizes(EN)}.` : `drew ${partName()} for the user: ${sizes(EN)}.`);
   if (finer) void sharpen(drawnFrom!, key, project, reply, words);
-  else if (project && reply.version) watch(project, reply.version);
+  else if (project && reply.version) void wait.on(project, reply.version);
   return "drawn";
 }
 
@@ -304,21 +305,27 @@ async function sharpen(source: Source, key: string, project: string | undefined,
   });
   if (outcome === "drawn" || shown !== key) return;
   say((language) => `${words(language)} · ${language.simplified}`);
-  if (project && light.version) watch(project, light.version);
+  if (project && light.version) void wait.on(project, light.version);
 }
 
-/** A failed wait is asked again after this long, each time longer up to the most: a server restarting or a laptop waking comes back. */
-const WAIT_RETRY_MS = 2_000;
-const WAIT_RETRY_MOST_MS = 30_000;
-/** Given up after this many in a row where none was ever answered: a chat that refuses the call refuses it every time. */
-const WAIT_GIVE_UP = 4;
-/** A wait answered "unchanged" sooner than this came from a host with no clock to wait on: ask again only after it. */
-const WAIT_FLOOR_MS = 1_500;
-let watching = 0;
-/** Whether this chat has ever passed a wait on and brought its answer back. */
-let waitAnswered = false;
-
 const sight = ofThisPage();
+const wait = new Wait(sight, {
+  async ask(project, version, signal) {
+    if (!app.getHostCapabilities()?.serverTools) return undefined;
+    const answer = await app.callServerTool({ name: "watch_part", arguments: { project, after: version, known: lastTold() } }, { signal }).catch(() => undefined);
+    const reply = answer?.structuredContent as Partial<Waited> | undefined;
+    const whole = !answer?.isError && typeof reply?.changed === "boolean" && typeof reply.version === "string";
+    return whole ? (reply as Waited) : undefined;
+  },
+  heard: serverSays,
+  redraw(project, version) {
+    const source = { project };
+    return show(`${JSON.stringify(source)}@${version}`, () => fetchPart(source, undefined, true), project, "saved").catch((e: unknown) => {
+      fail(e instanceof Error ? e.message : String(e), true);
+      return "refused" as const;
+    });
+  },
+});
 
 /** The scenes this page has, newest last: one photographed again after a look at the model is not fetched again. */
 const photos = new Map<string, Promise<PackedPhoto>>();
@@ -326,8 +333,6 @@ const PHOTOS_KEPT = 3;
 
 /** A piece is made already and only has to be brought: one not here by then was lost. */
 const PIECE_WAIT_MS = 30_000;
-/** A panel waits this long for the part's link, then offers what was known of it. */
-const LINK_WAIT_MS = 10_000;
 
 function photoOf(source: Source, dress: Dress, says: (share: number) => void): Promise<PackedPhoto> {
   const key = `${drawnAs}|${JSON.stringify(dress)}`;
@@ -340,7 +345,7 @@ function photoOf(source: Source, dress: Dress, says: (share: number) => void): P
     const said = text && "text" in text ? text.text : "the server gave no reason.";
     throw result._meta?.["parcad/refusal"] || result._meta?.["parcad/limit"] ? new Refused(said) : new Error(said);
   };
-  const asked = aheadOfTheWait(() =>
+  const asked = wait.ahead(() =>
     whole({
       async first() {
         const photo = (await send({ photo: dress }, BUILD_WAIT_MS)) as PackedPhoto | undefined;
@@ -404,82 +409,6 @@ function photograph(canvas: HTMLCanvasElement, says: (what: Said | undefined) =>
   };
 }
 
-let letGo = () => {};
-let ahead: Promise<unknown> = Promise.resolve();
-/**
- * Make a call without queueing behind the wait: a chat that relays a page's
- * calls one at a time would hold it until the wait ends. The wait is let go,
- * and asked again once this call has answered.
- */
-function aheadOfTheWait<T>(call: () => Promise<T>): Promise<T> {
-  letGo();
-  const answer = call();
-  ahead = answer.catch(() => undefined);
-  return answer;
-}
-
-/**
- * Keep the drawn project live: ask the server to answer once it is saved
- * again, which it does the moment the save lands, and redraw in place. The
- * wait is let go while the page is out of sight, so the server can tell the
- * model nobody is looking, and asked again on coming back, which catches up at
- * once on a save made meanwhile. One wait at a time, and none once another
- * part is shown.
- */
-async function watch(project: string, version: string) {
-  const run = ++watching;
-  let failed = 0;
-  const pauseAfterFailure = () => {
-    failed += 1;
-    return pause(Math.min(WAIT_RETRY_MS * 2 ** (failed - 1), WAIT_RETRY_MOST_MS));
-  };
-  while (run === watching && (waitAnswered || failed < WAIT_GIVE_UP) && app.getHostCapabilities()?.serverTools) {
-    await sight.inSight();
-    await ahead;
-    if (run !== watching) return;
-    const leave = new AbortController();
-    letGo = () => leave.abort();
-    const gone = () => {
-      if (!sight.seen) leave.abort();
-    };
-    sight.addEventListener("change", gone);
-    const asked = Date.now();
-    const answer = await app
-      .callServerTool({ name: "watch_part", arguments: { project, after: version } }, { signal: leave.signal })
-      .catch(() => undefined);
-    sight.removeEventListener("change", gone);
-    if (run !== watching) return;
-    if (leave.signal.aborted) continue;
-    const reply = answer?.structuredContent as { changed?: boolean; version?: string } | undefined;
-    if (!answer || answer.isError || typeof reply?.changed !== "boolean" || typeof reply.version !== "string") {
-      await pauseAfterFailure();
-      continue;
-    }
-    waitAnswered = true;
-    if (reply.changed) {
-      const source = { project };
-      const outcome = await show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, "saved").catch((e: unknown) => {
-        fail(e instanceof Error ? e.message : String(e), true);
-        return "refused" as const;
-      });
-      // Drawn, the part is watched by a wait of its own. A save that does not build is waited past: the next one may.
-      if (run !== watching) return;
-      if (outcome === "refused") version = reply.version;
-      if (outcome === "lost") {
-        await pauseAfterFailure();
-      }
-      continue;
-    }
-    failed = 0;
-    const quick = Date.now() - asked;
-    if (quick < WAIT_FLOOR_MS) await pause(WAIT_FLOOR_MS - quick);
-  }
-}
-
-function pause(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 const SUPPORTED_DISPLAY_MODES: McpUiDisplayMode[] = ["inline", "fullscreen"];
 function isDisplayMode(value: unknown): value is McpUiDisplayMode {
   return value === "inline" || value === "fullscreen" || value === "pip";
@@ -493,25 +422,42 @@ interface Listed {
   tree?: ProjectEntry[];
   guest?: boolean;
 }
+/** The part the assistant opened. A person who has not signed in is found by it, so every call for the list names it. */
+let ofTheChat: string | undefined;
+/** How soon a guest's list is read again: the page has no wait while it shows the list. */
+const LIST_AGAIN_MS = 15_000;
+let listShown = 0;
 /** The title of the part opened from the list, for the line under it. */
 let partTitle: string | undefined;
 
 /** The list in place of the part: nothing is built, and no save is waited for, until one is opened. */
 function showParts() {
   shown = undefined;
-  watching += 1;
-  letGo();
+  wait.stop();
   stopClock();
   drawing.resume();
   hidePart();
   markOn("", undefined, 0);
   document.body.dataset.page = "parts";
   tell("shows the user the list of their saved parts; no part is open in it.");
+  void readUntilSignedIn();
 }
 
-async function readParts(): Promise<ProjectEntry[] | undefined> {
-  const answer = await aheadOfTheWait(() => app.callServerTool({ name: "parts_page", arguments: {} })).catch(() => undefined);
-  return answer?.isError ? undefined : (answer?.structuredContent as Listed | undefined)?.tree;
+async function readParts(): Promise<Listed | undefined> {
+  const answer = await wait.ahead(() => app.callServerTool({ name: "parts_page", arguments: { link: ofTheChat, list: true } })).catch(() => undefined);
+  return answer?.isError ? undefined : (answer?.structuredContent as Listed | undefined);
+}
+
+/** A guest who signs in meanwhile finds their own list in place of this one. */
+async function readUntilSignedIn() {
+  const run = ++listShown;
+  while (guest.value) {
+    await pause(LIST_AGAIN_MS);
+    await sight.inSight();
+    if (run !== listShown || document.body.dataset.page !== "parts") return;
+    const now = await readParts();
+    if (now?.tree && !now.guest) showListing(now.tree);
+  }
 }
 
 function openPart(part: ProjectPart) {
@@ -526,7 +472,7 @@ function openPart(part: ProjectPart) {
       count("back_to_parts");
       showParts();
       // The part may have been saved meanwhile, and has its picture now.
-      void readParts().then((entries) => entries && showListing(entries));
+      void readParts().then((now) => now?.tree && showListing(now.tree, now.guest));
     },
   };
   const source = { project: part.path };
@@ -536,15 +482,15 @@ function openPart(part: ProjectPart) {
 
 /** The list from a part the assistant opened: read first, so a chat that does not pass it on keeps the part. */
 async function listFromPart() {
-  const entries = await readParts();
-  if (!entries) return say(({ listNotPassed }) => listNotPassed);
+  const listed = await readParts();
+  if (!listed?.tree) return say(({ listNotPassed }) => listNotPassed);
   count("back_to_parts");
-  await openList(entries);
+  await openList(listed);
 }
 
-async function openList(entries: ProjectEntry[] | undefined, guest = false) {
-  if (!entries) progress(({ readingParts }) => readingParts);
-  const tree = entries ?? (await readParts());
+async function openList(listed: Listed | undefined) {
+  if (!listed?.tree) progress(({ readingParts }) => readingParts);
+  const { tree, guest } = listed?.tree ? listed : ((await readParts()) ?? {});
   await speaking;
   if (!tree) return note(({ listNotPassed }) => listNotPassed);
   loading.hidden = true;
@@ -625,7 +571,7 @@ function requestMode(mode: McpUiDisplayMode) {
 mountParts(document.getElementById("parts")!, {
   open: openPart,
   pictures: async (paths) => {
-    const answer = await app.callServerTool({ name: "parts_page", arguments: { pictures: paths } });
+    const answer = await app.callServerTool({ name: "parts_page", arguments: { pictures: paths, link: ofTheChat } });
     const { pictures } = (answer.structuredContent ?? {}) as { pictures?: Record<string, string> };
     if (answer.isError || !pictures) throw new Error("no pictures came");
     return pictures;
@@ -649,14 +595,12 @@ askThrough(async (text) => {
 shareThrough({
   async read(project) {
     if (!app.getHostCapabilities()?.serverTools) return undefined;
-    const answer = await aheadOfTheWait(() => app.callServerTool({ name: "parts_page", arguments: { link: project } }, { timeout: LINK_WAIT_MS }));
+    const answer = await wait.ahead(() => app.callServerTool({ name: "parts_page", arguments: { link: project } }));
     if (answer.isError) throw undefined;
-    const reply = answer.structuredContent as { shares?: boolean; link?: PartLink | null; guest?: boolean } | undefined;
-    guest.value = reply?.guest === true;
-    return reply?.shares ? (reply.link ?? null) : undefined;
+    return answer.structuredContent as Told | undefined;
   },
   async change(project, stop) {
-    const answer = await aheadOfTheWait(() => app.callServerTool({ name: "share_part", arguments: { project, ...(stop && { stop }) } }, { timeout: BUILD_WAIT_MS })).catch(() => undefined);
+    const answer = await wait.ahead(() => app.callServerTool({ name: "share_part", arguments: { project, ...(stop && { stop }) } }, { timeout: BUILD_WAIT_MS })).catch(() => undefined);
     const reply = answer?.structuredContent as { url?: string; open?: boolean } | undefined;
     if (answer && !answer.isError && reply?.url) return { url: reply.url, open: reply.open === true, changed_since: false };
     const text = answer?.content?.find((block) => block.type === "text");
@@ -682,10 +626,11 @@ app.addEventListener("toolresult", (result) => {
   const reply = (result.structuredContent ?? replyText(result.content)) as (Opened & { recent?: unknown }) | undefined;
   const listed = result._meta?.[PARTS_META] as Listed | undefined;
   if (listed || Array.isArray(reply?.recent)) {
-    void openList(listed?.tree, listed?.guest);
+    void openList(listed);
     return;
   }
   named = typeof reply?.name === "string" ? reply.name : requested;
+  ofTheChat = named;
   apart = (result._meta?.["parcad/apart"] as { why?: string } | undefined)?.why;
   if (app.getHostCapabilities()?.serverTools) wayBack.value = { fromList: false, go: () => void listFromPart() };
   // "parcad/viewer" is also where a page from before this format finds its mesh.
@@ -734,7 +679,7 @@ mountMarks(viewport, document.getElementById("viewport")!.parentElement!, async 
   // A picture of the marks only where the chat takes pictures and can ask the host for one: the words carry the ids either way.
   if (!picture || !named || !app.getHostCapabilities()?.updateModelContext?.image || !app.getHostCapabilities()?.serverTools) return;
   const asked = { project: named, marks: { ...picture } };
-  const drawn = await aheadOfTheWait(() => app.callServerTool({ name: "view_part", arguments: asked })).catch(() => undefined);
+  const drawn = await wait.ahead(() => app.callServerTool({ name: "view_part", arguments: asked })).catch(() => undefined);
   const image = drawn?.content?.find((block) => block.type === "image");
   if (turn !== told || !image || !("data" in image)) return;
   markPicture = `data:image/png;base64,${image.data}`;

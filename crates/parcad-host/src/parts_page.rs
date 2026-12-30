@@ -48,9 +48,13 @@ pub struct PageRequest {
     // The person's languages, best first: the reply is the page's words in the first there is (`words.rs`).
     #[serde(default)]
     pub words: Option<Vec<String>>,
-    // A saved part: the reply is its public link, for the page's Share button.
+    // A saved part: the reply is its public link, for the page's Share button. Beside `list` or `pictures` it is the
+    // part the chat has open, by which a guest is found (`guests::naming`).
     #[serde(default)]
     pub link: Option<String>,
+    // The reply is the listing, as it is with no argument at all.
+    #[serde(default)]
+    pub list: bool,
 }
 
 /// The reply, and the listing for a chat that draws the page.
@@ -65,11 +69,42 @@ pub fn my_parts(draws: bool) -> Result<(MyParts, Option<serde_json::Value>), Str
         shown_in_chat: draws,
         not_signed_in: crate::guests::told("my_parts"),
     };
-    let page = draws.then(|| match crate::guests::served() {
-        true => serde_json::json!({ "tree": tree, "guest": true }),
-        false => serde_json::json!({ "tree": tree }),
-    });
+    let page = draws.then(|| listing(tree));
     Ok((reply, page))
+}
+
+/// The list as the page takes it. A guest reads their part's name without the key it is kept under.
+fn listing(mut tree: Vec<Entry>) -> serde_json::Value {
+    if !crate::guests::served() {
+        return serde_json::json!({ "tree": tree });
+    }
+    without_keys(&mut tree);
+    serde_json::json!({ "tree": tree, "guest": true })
+}
+
+fn without_keys(entries: &mut [Entry]) {
+    for entry in entries {
+        match entry {
+            Entry::Folder { children, .. } => without_keys(children),
+            Entry::Part(part) if !part.shipped => part.title = crate::guests::title_without_key(&part.path, &part.title),
+            Entry::Part(_) => {}
+        }
+    }
+}
+
+/// What the page's Share button goes by: whether the part can be shared, the link it has, and whether the person
+/// has signed in. An example, or a server with no public links, has nothing to share: the page then draws no button.
+/// Never a null: a chat that drops one on the way back would make every `WatchRequest::known` look out of date.
+pub fn sharing(project: &str) -> serde_json::Value {
+    // A guest is told what signing in would give, and their own part is what there is to share.
+    if crate::guests::served() {
+        return serde_json::json!({ "shares": crate::shared::offered() && !projects::ships(project), "guest": true });
+    }
+    match crate::shared::link(project) {
+        Ok(Some(link)) => serde_json::json!({ "shares": true, "link": link }),
+        Ok(None) => serde_json::json!({ "shares": true }),
+        Err(_) => serde_json::json!({ "shares": false }),
+    }
 }
 
 fn own_parts<'a>(entries: &'a [Entry], found: &mut Vec<&'a Part>) {
@@ -86,19 +121,11 @@ pub fn page(request: &PageRequest) -> Result<serde_json::Value, String> {
     if let Some(languages) = &request.words {
         return Ok(crate::words::first_of(languages));
     }
-    if let Some(project) = &request.link {
-        // A guest is told what signing in would give, and their own part is what there is to share.
-        if crate::guests::served() {
-            return Ok(serde_json::json!({ "shares": crate::shared::offered() && !projects::ships(project), "guest": true }));
-        }
-        // An example, or a server with no public links, has nothing to share: the page then draws no button.
-        return Ok(match crate::shared::link(project) {
-            Ok(link) => serde_json::json!({ "shares": true, "link": link }),
-            Err(_) => serde_json::json!({ "shares": false }),
-        });
-    }
     let Some(asked) = &request.pictures else {
-        return Ok(serde_json::json!({ "tree": projects::tree()? }));
+        return Ok(match &request.link {
+            Some(project) if !request.list => sharing(project),
+            _ => listing(projects::tree()?),
+        });
     };
     // A part without a picture, or one gone since the listing, is left out: its card keeps its initials.
     let pictures: serde_json::Map<String, serde_json::Value> = asked

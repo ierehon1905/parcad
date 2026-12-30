@@ -15,6 +15,19 @@ use std::time::Duration;
 
 use crate::tenant::{self, TenantId};
 
+// The first two required, so that a chat which drops one is refused rather than taken to ask for something else.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WatchRequest {
+    pub project: String,
+    // The `version` the viewer drew.
+    pub after: String,
+    // The `sharing` of the last answer: where it is something else by now, this one comes at once.
+    #[serde(default)]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
+    pub known: Option<serde_json::Value>,
+}
+
 /// How long one wait is held before it answers "unchanged" and is asked again:
 /// under the time a chat client gives a tool call it relays from a page.
 /// Short, too: a view that closes without a word is still counted as watching until its wait ends.
@@ -41,7 +54,7 @@ fn key(path: &str, connection: &str) -> Option<Key> {
     Some((tenant::current().id.clone(), connection.to_string(), crate::projects::root_of(path)?))
 }
 
-/// A project was written: wake every wait on it, through whichever connection.
+/// A project was written, or its link changed: wake every wait on it, through whichever connection.
 pub fn saved(path: &str) {
     let Some((owner, _, root)) = key(path, "") else { return };
     for ((tenant, _, folder), watch) in WATCHES.lock().unwrap_or_else(|e| e.into_inner()).iter() {
@@ -64,9 +77,9 @@ fn seen(key: &Key) {
     seen.insert(key.clone(), std::time::Instant::now());
 }
 
-/// Wait until the project's digest is no longer `drawn`, or `within` runs out.
-/// Gives the new digest, or `None` when nothing changed in time.
-pub async fn changed(path: &str, connection: &str, drawn: &str, within: Duration) -> Result<Option<String>, String> {
+/// Wait until the project's digest is no longer `drawn`, `otherwise` says that something else about it changed, or
+/// `within` runs out. Gives the new digest, or `None` when the script is the one drawn.
+pub async fn changed(path: &str, connection: &str, drawn: &str, otherwise: impl Fn() -> bool, within: Duration) -> Result<Option<String>, String> {
     let key = key(path, connection).ok_or_else(|| format!("{path:?} is not a saved project"))?;
     let watch = {
         let mut watches = WATCHES.lock().unwrap_or_else(|e| e.into_inner());
@@ -88,7 +101,7 @@ pub async fn changed(path: &str, connection: &str, drawn: &str, within: Duration
             waiting.answered = true;
             return Ok(Some(now));
         }
-        if tokio::time::timeout_at(deadline, saved).await.is_err() {
+        if otherwise() || tokio::time::timeout_at(deadline, saved).await.is_err() {
             waiting.answered = true;
             return Ok(None);
         }
@@ -146,7 +159,7 @@ mod tests {
             crate::projects::create("watched", "return box(10, 10, 10);").unwrap();
             let drawn = crate::projects::digest("watched").unwrap();
             let started = std::time::Instant::now();
-            let wait = changed("watched", "chat", &drawn, Duration::from_secs(10));
+            let wait = changed("watched", "chat", &drawn, || false, Duration::from_secs(10));
             let save = async {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 assert!(watched("watched", "chat"));
@@ -163,11 +176,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_wait_answers_when_what_else_the_page_knows_is_out_of_date() {
+        in_own_folder(|| async {
+            crate::projects::create("shared", "return box(10, 10, 10);").unwrap();
+            let drawn = crate::projects::digest("shared").unwrap();
+            let linked = std::sync::atomic::AtomicBool::new(false);
+            let started = std::time::Instant::now();
+            let wait = changed("shared", "chat", &drawn, || linked.load(Ordering::Relaxed), Duration::from_secs(10));
+            let link = async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                linked.store(true, Ordering::Relaxed);
+                saved("shared");
+            };
+            let (answer, ()) = tokio::join!(wait, link);
+            assert_eq!(answer.unwrap(), None, "the script is the one drawn");
+            assert!(started.elapsed() < Duration::from_secs(2), "answered after {:?}", started.elapsed());
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn a_wait_the_view_lets_go_of_leaves_the_part_unwatched() {
         in_own_folder(|| async {
             crate::projects::create("left", "return box(10, 10, 10);").unwrap();
             let drawn = crate::projects::digest("left").unwrap();
-            let gone = tokio::time::timeout(Duration::from_millis(100), changed("left", "chat", &drawn, Duration::from_secs(10))).await;
+            let gone = tokio::time::timeout(Duration::from_millis(100), changed("left", "chat", &drawn, || false, Duration::from_secs(10))).await;
             assert!(gone.is_err());
             assert!(!watched("left", "chat"));
         })
@@ -179,8 +212,8 @@ mod tests {
         in_own_folder(|| async {
             crate::projects::create("still", "return box(10, 10, 10);").unwrap();
             let drawn = crate::projects::digest("still").unwrap();
-            assert_eq!(changed("still", "chat", &drawn, Duration::from_millis(50)).await.unwrap(), None);
-            assert_eq!(changed("still", "chat", "an older one", Duration::from_secs(5)).await.unwrap(), Some(drawn));
+            assert_eq!(changed("still", "chat", &drawn, || false, Duration::from_millis(50)).await.unwrap(), None);
+            assert_eq!(changed("still", "chat", "an older one", || false, Duration::from_secs(5)).await.unwrap(), Some(drawn));
         })
         .await;
     }

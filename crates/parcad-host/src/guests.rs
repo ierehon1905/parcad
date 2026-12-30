@@ -70,7 +70,7 @@ fn keyed(name: &str) -> Option<(&str, &str)> {
 fn naming(tool: &str) -> &'static str {
     match tool {
         "save_project" | "open_project" | "read_project" => "name",
-        // The page drawn before the sign-in goes on asking for its part's link.
+        // The page drawn before the sign-in goes on asking for its part.
         "parts_page" => "link",
         _ => "project",
     }
@@ -168,9 +168,7 @@ impl Guests {
         let named = arguments.get(naming(tool)).and_then(Value::as_str);
         let key = named.and_then(|name| self.key_in(name)).map(str::to_string);
         let let_in = match tool {
-            "my_parts" => pressed(call),
-            // The page's words, its pictures, and whether its part has a link; its list of parts is an account's.
-            "parts_page" => arguments.len() == 1 && ["words", "pictures", "link"].iter().any(|asked| arguments.contains_key(*asked)),
+            "my_parts" | "parts_page" => pressed(call),
             // The very script the part has: the person wants to keep it.
             "save_project" if self.has_already(arguments) => false,
             // Asked for by a name with no key, the call would find no part once the person had signed in: `gone` answers.
@@ -262,6 +260,12 @@ pub(crate) fn gone(guest: &Arc<Tenant>, tool: &str, arguments: Option<&Map<Strin
     ))
 }
 
+/// A guest's part as they read it: the title a name gives, without the key at its end.
+pub(crate) fn title_without_key(path: &str, title: &str) -> String {
+    let plain = keyed(path).and_then(|(_, key)| title.strip_suffix(key));
+    plain.map_or(title, str::trim_end).to_string()
+}
+
 /// Give a call's part the name it is kept under: a guest's new part gets its key, and a part made before signing in
 /// is brought into the account that names it.
 pub(crate) fn name_as_kept(tenant: &Arc<Tenant>, tool: &str, arguments: &mut Map<String, Value>) {
@@ -349,8 +353,8 @@ pub(crate) fn told(tool: &str) -> Option<&'static str> {
              and tell the user the name without its last ten letters. Show the part now with open_project, and end \
              your answer by asking what to change and whether they want the file. export_part, share_part and \
              photograph_part make their chat ask them to sign in: call one only once they ask for a file, a link or \
-             a photo; a wish to 3D print is not that yet. To keep the part, save_project it again unchanged: that \
-             asks for the sign-in too, once, and the part moves into their account."
+             a photo; a wish to 3D print is not that yet. Asked to keep the part or to save it to their account, call \
+             my_parts: their chat asks them to sign in. Once they have, open_project with this name keeps it there."
         }
     })
 }
@@ -527,6 +531,7 @@ mod tests {
         for (tool, arguments) in [
             ("parts_page", json!({ "words": ["ru"] })),
             ("parts_page", json!({ "link": kept })),
+            ("parts_page", json!({})),
             ("parts_page", json!({ "pictures": ["twisted-planter"] })),
             ("view_part", json!({ "tally": { "host": "Claude", "counts": {} } })),
             ("view_part", json!({ "project": kept, "format": "drawn" })),
@@ -539,6 +544,23 @@ mod tests {
         assert!(gone(&guest, "view_part", Some(&example)).is_none(), "the page draws the example pressed");
         let listed = tenant::scope(guest, projects::tree).expect("a guest with no folder has a list");
         assert!(listed.iter().all(|entry| !matches!(entry, projects::Entry::Part(part) if !part.shipped)));
+    }
+
+    #[test]
+    fn a_guests_list_is_the_part_they_made() {
+        let host = Host::new("guests-list");
+        let (_, kept) = host.saves("coat-hook", "return box(1,2,3);");
+        let listed = |arguments: Value| {
+            let (guest, arguments) = host.goes_on("claude-ai", "parts_page", arguments);
+            tenant::scope(guest, || crate::parts_page::page(&serde_json::from_value(Value::Object(arguments)).unwrap())).unwrap()
+        };
+        let page = listed(json!({ "link": kept, "list": true }));
+        let own: Vec<&Value> = page["tree"].as_array().unwrap().iter().filter(|entry| entry["kind"] == "part" && entry["shipped"] != true).collect();
+        assert_eq!((page["guest"].as_bool(), own.len()), (Some(true), 1), "{page}");
+        assert_eq!((own[0]["title"].as_str(), own[0]["path"].as_str()), (Some("coat hook"), Some(kept.as_str())), "read without the key, opened by it");
+        assert_eq!(listed(json!({ "link": kept }))["guest"], true);
+        let signed_in = tenant::scope(host.account("acme"), || crate::parts_page::page(&serde_json::from_value(json!({})).unwrap())).unwrap();
+        assert!(signed_in["guest"].is_null(), "{signed_in}");
     }
 
     #[test]

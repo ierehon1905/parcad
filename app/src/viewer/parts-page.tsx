@@ -25,7 +25,7 @@ import { type Asking, type Card, CardDrawing } from "./card-drawing";
 import { availableDisplayModes, displayMode } from "./controls";
 import { FIRST_REQUESTS } from "./first-requests";
 import { found, frontPage, hasParts, recentIn } from "./parts-list";
-import { guest, useAsk } from "./sign-in";
+import { guest, SignInToKeep, useAsk } from "./sign-in";
 import { count } from "./tally";
 
 /** What the page needs of the chat around it. */
@@ -114,7 +114,7 @@ function PartsPage() {
           <Tiles entries={opened.children} empty={words.value.emptyFolder} onFolder={go} />
         ) : (
           <>
-            {guest.value && <SignIn />}
+            {guest.value && (hasParts(listing.value) ? <KeepIt /> : <SignIn />)}
             {!hasParts(listing.value) && <FirstRequests />}
             {frontPage(listing.value).map((section, i) => (
               <section key={section.title ?? i} class="flex flex-col gap-2">
@@ -370,6 +370,15 @@ function Picture({ part, small = false }: { part: ProjectPart; small?: boolean }
 }
 
 // ------------------------------------------------------- with no parts yet
+
+/** Over the part of a person who has not signed in. */
+function KeepIt() {
+  return (
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-body text-ink-dim">
+      <SignInToKeep why={words.value.signInToKeep} />
+    </div>
+  );
+}
 
 function SignIn() {
   const { said, press } = useAsk(() => words.value.showMine);

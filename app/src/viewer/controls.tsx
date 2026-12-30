@@ -32,8 +32,7 @@ import type { Bounds, Viewport } from "../viewport";
 import { card, type Photographer } from "../photo-tracer";
 import { leftAs, noLonger, photographing } from "./left-as";
 import { clearMarks, drawing, heard, markable, markCount, pencil, takePencil } from "./marks";
-import { readLink, ShareButton } from "./share";
-import { AsksToSignIn, guest } from "./sign-in";
+import { ShareButton } from "./share";
 import { count } from "./tally";
 
 import type { McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
@@ -298,8 +297,6 @@ function OnView({
 
 function BackToList() {
   if (!listOffered.value) return null;
-  // Come from the list of examples, a guest has that list to go back to.
-  if (guest.value && !wayBack.value?.fromList) return <AsksToSignIn to="parts" from="left" recheck={readLink} go={() => wayBack.value?.go()} />;
   return (
     <Glass variant="hud" layout="pointer-events-auto p-1">
       <IconButton icon="parts" label={words.value.myParts} onClick={() => wayBack.value?.go()} {...tip({ title: words.value.myParts })} />

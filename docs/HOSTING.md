@@ -923,6 +923,8 @@ with no account, and is asked to sign in when they want the file.
   and `save_project` of a keyed part as it already is, which is a wish to keep it: a 401
   naming the sign-in, which Claude answers with a Connect card. Its documentation promises the
   same call again; on 2026-12-30 claude.ai waited for the person to write one more message.
+  A model asked to keep the part calls `my_parts`, which sends no script, and `open_project`
+  after the sign-in.
 - **What does not.** `list_projects`, and in every other tool a name without a key, are answered in words.
   Models list the parts, or open one by its plain name, before the first part is seen; a
   401 there ended 3 of 4 trial chats with no part made.
@@ -930,11 +932,18 @@ with no account, and is asked to sign in when they want the file.
   401 to a call its page or library made, so those never meet one. `my_parts` opened from the
   library is the page with what to ask for first, the examples, and a line for whoever has
   parts already: it says "Show my ParCAD parts" in the chat, and the model's call asks for the
-  sign-in. On the 3D page Share and My parts open a panel that says what signing in gives, and
-  its button says in the chat what the person wants: a link, or the part kept. The page has no
-  way to open the sign-in itself. `pressed` tells the two apart by the client name Claude
+  sign-in. On the 3D page My parts opens the list, which for a guest is the part they made and
+  the examples, and Share opens its panel; each says what signing in gives. The page has no way
+  to open the sign-in itself, so the press on Sign in says in the chat "Save this part to my
+  ParCAD account", whatever the person came for: asked by a page for a public link, a model stops
+  to ask whether it may. `pressed` tells the two apart by the client name Claude
   sends: `claude-ai` for a press. Were that name to change, a guest's library would say
   "Not available", and nobody signed in would notice.
+- **How the page knows who is there.** The server says it with every answer to the page's wait
+  (`watch_part`, `sharing`), and answers at once where it is not what the page knew. So a panel
+  opens with what is true and has nothing to load: after a sign-in it turns to the link by
+  itself, at once on coming back to the page and within 12 s while it is on screen. The list has
+  no wait, and is read again every 15 s until the person has signed in.
 - **What signing in does.** The first call an account makes with the keyed name moves the
   part and its earlier versions into the account under its plain name. What the old name became
   is kept in the account's `.claimed`, in storage with the rest of it, so the chat goes on

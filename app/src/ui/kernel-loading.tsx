@@ -14,7 +14,6 @@ import * as arriving from "../arriving";
 import { fmt } from "../engine";
 import * as S from "../state";
 import { Glass } from "./components/Glass";
-import { WaitBar } from "./components/WaitBar";
 
 const mb = (bytes: number) => fmt(bytes / 1_000_000);
 
@@ -44,13 +43,11 @@ export function KernelLoading() {
     >
       <div>{text}</div>
       {(progress !== undefined || waiting) && (
-        <div class="mt-2">
+        <div class="mt-2 h-1 rounded-full bg-line overflow-hidden">
           {progress !== undefined ? (
-            <div class="h-1 rounded-full bg-line overflow-hidden">
-              <div class="h-full bg-accent" style={{ width: `${progress}%` }} />
-            </div>
+            <div class="h-full bg-accent" style={{ width: `${progress}%` }} />
           ) : (
-            <WaitBar />
+            <div class="h-full w-1/3 bg-accent rounded-full animate-slide-across motion-reduce:animate-none" />
           )}
         </div>
       )}

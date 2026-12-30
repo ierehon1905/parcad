@@ -144,7 +144,6 @@ export const EN = {
   showMine: "Show my ParCAD parts",
   signIn: "Sign in",
   signInToShare: "Sign in to get a link to this part. Anyone who has it can open the part.",
-  askToShare: "Give me a link to share this ParCAD part",
   signInToKeep: "Without an account this part is kept for about a day. Sign in to keep it.",
   askToKeep: "Save this part to my ParCAD account",
   signInInChat: "Allow the message in the chat, and the assistant will ask you to sign in.",
