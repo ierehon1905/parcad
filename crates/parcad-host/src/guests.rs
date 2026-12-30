@@ -88,7 +88,7 @@ pub(crate) struct Visit {
 #[derive(Debug)]
 pub(crate) struct Guests {
     folder: PathBuf,
-    /// The builds of all guests together, half of the server's: the other half is never theirs.
+    /// The builds of all guests together, half of the server's and at least one: the other half is never theirs.
     line: Gate,
     /// The UTC day, and the calls that built in it.
     built: Mutex<(u64, u32)>,

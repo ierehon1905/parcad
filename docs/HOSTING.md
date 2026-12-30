@@ -919,11 +919,11 @@ with no account, and is asked to sign in when they want the file.
   privacy notice says a guest's part is deleted after about a day. A guest's id begins with a dash,
   which no account's can, so what is an account's alone (storage, sessions, counts of people)
   asks `TenantId::is_account`.
-- **What asks for sign-in.** `export_part` and `share_part` of a keyed part, `my_parts`,
+- **What asks for sign-in.** `export_part` and `share_part` of a keyed part, `photograph_part`, `my_parts`,
   and `save_project` of a keyed part as it already is, which is a wish to keep it: a 401
   naming the sign-in, which Claude answers with a Connect card. Its documentation promises the
   same call again; on 2026-12-30 claude.ai waited for the person to write one more message.
-- **What does not.** `list_projects`, and any name without a key, are answered in words.
+- **What does not.** `list_projects`, and in every other tool a name without a key, are answered in words.
   Models list the parts, or open one by its plain name, before the first part is seen; a
   401 there ended 3 of 4 trial chats with no part made.
 - **What a person's own press gets.** Claude shows "Not available" and no Connect card for a
@@ -939,7 +939,7 @@ with no account, and is asked to sign in when they want the file.
   part and its earlier versions into the account under its plain name. What the old name became
   is kept in the account's `.claimed`, in storage with the rest of it, so the chat goes on
   finding the part by it, on a server with no guests too.
-- **What bounds it.** All guests share one build line, half of the server's, so the other
+- **What bounds it.** All guests share one build line, half of the server's and at least one, so the other
   half is always the accounts'; and a total of builds a day, in memory, past which a guest is asked
   to sign in. Calls come with nothing that tells people apart, so no guest has a rate of their own.
 - **Whether it helps.** `parcad stats` has a line of guests: their calls by tool, how often they
