@@ -42,6 +42,8 @@ export interface Sharing {
 let sharing: Sharing | undefined;
 const project = signal<string | undefined>(undefined);
 const link = signal<PartLink | null | undefined>(undefined);
+/** Nobody has said yet whether this part can be shared. */
+const awaited = signal(false);
 const opened = signal(false);
 
 export function shareThrough(server: Sharing) {
@@ -52,6 +54,7 @@ export function shareThrough(server: Sharing) {
 export function sharePart(name: string | undefined) {
   if (name !== project.value) {
     link.value = undefined;
+    awaited.value = name !== undefined;
     // What one part's panel was doing is not the next one's.
     opened.value = false;
   }
@@ -68,6 +71,8 @@ export async function readLink() {
     if (asked === project.value) link.value = known;
   } catch {
     // Nobody answered: what was known of the link stands.
+  } finally {
+    if (asked === project.value) awaited.value = false;
   }
 }
 
@@ -80,7 +85,9 @@ function copySelected(shown: HTMLElement | null): boolean {
 
 export function ShareButton() {
   const of = project.value;
-  if (of === undefined || link.value === undefined) return null;
+  if (of === undefined) return null;
+  // Its place is kept while the server is asked, or the controls beside it would move under the cursor.
+  if (link.value === undefined) return awaited.value ? <div aria-hidden="true" class="size-10 shrink-0" /> : null;
   // A part of its own state: what one part's panel was doing is not the next one's.
   return guest.value ? <AsksToSignIn key={of} to="share" from="right" recheck={readLink} go={() => (opened.value = true)} /> : <ShareOf key={of} of={of} />;
 }
