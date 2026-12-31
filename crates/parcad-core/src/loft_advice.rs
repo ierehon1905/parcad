@@ -138,14 +138,14 @@ fn extruded_slice(levels: &[Level], along: usize) -> Option<String> {
     let slice = up.chain([arc]).chain(down).collect::<Vec<_>>().join(", ");
 
     let (from, to) = span(levels, along);
-    let laid_along = [r#".rotate("x", 90).rotate("z", 90)"#, r#".rotate("x", 90)"#][along];
+    let plane = ["YZ", "XZ"][along];
     let middle = hundredths((from + to) / 2.0);
     let moved = match (middle == 0.0, along) {
         (true, _) => String::new(),
         (false, 0) => format!(".at({middle}, 0, 0)"),
         (false, _) => format!(".at(0, {middle}, 0)"),
     };
-    Some(format!("extrude([{slice}], {}){laid_along}{moved}", hundredths(to - from)))
+    Some(format!(r#"extrude([{slice}], {}, {{ on: "{plane}" }}){moved}"#, hundredths(to - from)))
 }
 
 /// Two decimals, and never `-0`.
@@ -173,7 +173,7 @@ mod tests {
         let x = [-50.0, 50.0];
         let chest = fix(serde_json::json!([plan(x, [-25.0, 25.0], 0.0), plan(x, [-27.0, 27.0], 48.0), plan(x, [-25.0, 25.0], 56.0)]));
         assert!(chest.starts_with("Every section is a rectangle over the same x -50 to 50, so this part is one slice, 100 mm long"), "{chest}");
-        let call = r#"`extrude([[25, 0], [27, 48], { through: [0, 56] }, [-27, 48], [-25, 0]], 100).rotate("x", 90).rotate("z", 90)`"#;
+        let call = r#"`extrude([[25, 0], [27, 48], { through: [0, 56] }, [-27, 48], [-25, 0]], 100, { on: "YZ" })`"#;
         assert!(chest.contains(call), "{chest}");
         assert!(!chest.contains("intermediate section"), "{chest}");
     }
@@ -183,7 +183,7 @@ mod tests {
         let y = [0.0, 30.0];
         let arch = fix(serde_json::json!([plan([-50.0, 50.0], y, 0.0), plan([-60.0, 60.0], y, 10.0), plan([-20.0, 20.0], y, 40.0)]));
         assert!(arch.starts_with("Every section is a rectangle over the same y 0 to 30, so this part is one slice, 30 mm long"), "{arch}");
-        assert!(arch.contains(r#"[-50, 0]], 30).rotate("x", 90).at(0, 15, 0)`"#), "{arch}");
+        assert!(arch.contains(r#"[-50, 0]], 30, { on: "XZ" }).at(0, 15, 0)`"#), "{arch}");
     }
 
     #[test]

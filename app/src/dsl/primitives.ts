@@ -1,5 +1,5 @@
 import { isObject, spelled, unknownKeys } from "../selectors";
-import { boxFaces, capFaces, capHull, extrudeFaces, outlineOf, type Arc, type HullPart, type LocalFace } from "./frames";
+import { Frame, boxFaces, capFaces, capHull, extrudeFaces, frame, outlineOf, type Arc, type HullPart, type LocalFace } from "./frames";
 import { Group, refuseGroupAsSolid } from "./group";
 import { askHole, drawnAsHole, roundPrimitive, sizeHole } from "./holes";
 import { checkSection, revolve, type SectionEntry, type SectionPoint } from "./section";
@@ -202,22 +202,28 @@ export interface ExtrudeRegion {
 }
 
 /**
- * A closed outline in XY (a `SectionEntry[]` list, or `{ outer, holes }` for a
- * 2D region with cutouts), given a thickness along Z. Like every primitive it
- * is centred on the origin in Z, from `-height / 2` to `+height / 2`; the
- * outline places it in X and Y.
+ * A closed outline in XY (a `SectionEntry[]` list, or `{ outer, holes }`) with
+ * a thickness along Z, centred on the origin in Z.
  *
- * - `holes` must each lie strictly inside `outer` and stay disjoint from each other.
- * - `draft` leans the walls in by that many degrees going up, and needs a
- *   convex polygon outline with no `holes`: fillet the vertical edges afterwards.
+ * - `on` is the plane the outline is drawn on, so nothing is turned afterwards:
+ *   `"XZ"` is seen from the front, x to the right and z up, its thickness along y;
+ *   `"YZ"` is seen from the right, y to the right and z up, its thickness along x;
+ *   a frame is any other, a slope or a part's face: `{ on: lid.face("top") }`.
+ *   The solid is centred on that plane, half each side.
+ * - `holes` lie strictly inside `outer`, apart from each other.
+ * - `draft` leans the walls in by that many degrees going up, for a convex
+ *   polygon with no `holes`; fillet after.
  *
  * @example
  *     // 60 × 40 plate with a central Ø10 circular hole cut in 2D before extruding
  *     const outer = [[-30, -20], [30, -20], [30, 20], [-30, 20]];
  *     const bore = [[5, 0], { through: [0, 5] }, [-5, 0], { through: [0, -5] }];
  *     return extrude({ outer, holes: [bore] }, 4);
+ * @example extrude([[0, 0], [20, 0], [20, 4], [4, 4], [4, 30], [0, 30]], 15, { on: "XZ" })  // an L bracket, 15 mm wide along y
  *
  * @remarks
+ * On an upright plane `draft` leans the walls in towards the viewer.
+ *
  * The drawn counterpart of `revolve`: a plate outline, a cam blank, an
  * L-bracket. Cutting holes in 2D avoids coplanar boolean imprints and keeps
  * cylindrical hole walls selectable via `faces({ surface: "cylinder" })`.
@@ -225,8 +231,17 @@ export interface ExtrudeRegion {
 export function extrude(
   profile: SectionEntry[] | ExtrudeRegion,
   height: number,
-  options: { draft?: number } = {},
+  options: { on?: "XY" | "XZ" | "YZ" | Frame; draft?: number } = {},
 ): Shape {
+  const unread = unknownKeys(options as Record<string, unknown>, ["draft", "on"], (key, value) =>
+    ["plane", "from", "side", "view"].includes(key)
+      ? spelled("on", value)
+      : ["axis", "along", "direction"].includes(key) && typeof value === "string"
+        ? spelled("on", PLANE_ACROSS[value] ?? "YZ")
+        : undefined,
+  );
+  if (unread) throw new Error(`extrude's options object ${unread}; its keys are \`on\`, the plane the outline is drawn on, and \`draft\`.`);
+  const plane = options.on === undefined ? undefined : drawingPlane(options.on);
   let outer: SectionEntry[];
   let holes: SectionEntry[][] = [];
   if (isObject(profile) && !(profile instanceof Shape)) {
@@ -258,6 +273,7 @@ export function extrude(
   } else {
     outer = profile as SectionEntry[];
   }
+  for (const outline of [outer, ...holes]) refuseNamedPoints(outline);
   const drawn = checkSection(outer, "an extrude outline", "extrude([[-5, -5], [5, -5], [5, 5], [-5, 5]], 2)");
   const drawnHoles = holes.map((hole, i) => {
     if (Array.isArray(hole) && hole.length === 2 && hole.every((n) => typeof n === "number")) {
@@ -278,7 +294,7 @@ export function extrude(
   const faces = extrudeFaces(outer, height, draft);
   const ends = draft === 0 ? faces.slice(0, 2).map((f) => f.outline) : [];
   const hull = ends.length === 2 && ends.every((o) => o) ? ends.flatMap((o) => [{ points: o!.points }, ...o!.arcs.map((arc) => ({ arc }))]) : undefined;
-  return Shape.withFaces(
+  const solid = Shape.withFaces(
     new Shape(
       () => ({
         op: "extrude",
@@ -292,6 +308,42 @@ export function extrude(
     "extrude",
     faces,
     hull,
+  );
+  return plane ? solid.in(plane) : solid;
+}
+
+const PLANE_FRAMES = {
+  XY: () => frame(),
+  XZ: () => frame().facing("front"),
+  YZ: () => frame().facing("right"),
+};
+
+/** A point written `{ y: 0, z: 40 }` names the plane it is drawn on, so the refusal gives that plane back. */
+function refuseNamedPoints(outline: unknown): void {
+  if (!Array.isArray(outline)) return;
+  const axesOf = (entry: unknown) => (isObject(entry) ? Object.keys(entry).sort().join("") : "");
+  const axes = axesOf(outline.find((entry) => ["xy", "xz", "yz"].includes(axesOf(entry))));
+  if (axes === "") return;
+  const [across, up] = axes;
+  const rewritten = outline.map((entry) => (axesOf(entry) === axes ? [entry[across], entry[up]] : entry));
+  const plane = axes.toUpperCase();
+  const fix = axes === "xy" ? "" : ` with { on: "${plane}" }, which draws the outline in ${across} and ${up}, so nothing is turned afterwards`;
+  throw new Error(`an extrude outline's point is a pair, [${across}, ${up}]. Write ${JSON.stringify(rewritten)}${fix}.`);
+}
+
+/** The plane square to an axis: an outline drawn on it is extruded along that axis. */
+const PLANE_ACROSS: Record<string, string> = { x: "YZ", y: "XZ", z: "XY" };
+
+/** The plane a side is seen on. Other CAD languages give these words other planes, so they are answered, not read. */
+const PLANE_OF_SIDE: Record<string, string> = { top: "XY", bottom: "XY", front: "XZ", back: "XZ", left: "YZ", right: "YZ", ZX: "XZ", ZY: "YZ", YX: "XY" };
+
+function drawingPlane(on: "XY" | "XZ" | "YZ" | Frame): Frame {
+  if (on instanceof Frame) return on;
+  if (typeof on === "string" && Object.hasOwn(PLANE_FRAMES, on)) return PLANE_FRAMES[on]();
+  const meant = typeof on === "string" ? (PLANE_OF_SIDE[on] ?? PLANE_OF_SIDE[on.toUpperCase()] ?? on.toUpperCase()) : "";
+  const fix = Object.hasOwn(PLANE_FRAMES, meant) ? ` Write { on: "${meant}" }.` : "";
+  throw new Error(
+    `extrude's \`on\` is the plane the outline is drawn on: "XY", "XZ" (x right, z up), "YZ" (y right, z up), or a frame such as part.face("top"); got ${describeArgument(on)}.${fix}`,
   );
 }
 

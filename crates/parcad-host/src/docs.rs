@@ -126,22 +126,6 @@ const SECTION_BUDGET_CHARS: usize = 12_000;
 /// The name under which a split topic's index is served.
 const CONTENTS: &str = "contents";
 
-/// The entries the competitor bench's models fetched one by one after reading
-/// the `dsl` contents, most first (96 trials, 2026-10-13): their signatures
-/// ride in the contents, which saves the call when a signature was all it was.
-const MOST_READ: [&str; 10] = [
-    "Shape.fillet",
-    "cylinder",
-    "box",
-    "sphere",
-    "Shape.edges",
-    "Shape.cut",
-    "Shape.union",
-    "EdgeSelection.fillet",
-    "union",
-    "EdgeSelection.expect",
-];
-
 /// Read one topic, or one section of it. No topic is the language reference,
 /// which is what a caller who has not asked for anything in particular needs
 /// first.
@@ -521,7 +505,7 @@ impl Document {
         if topic == "dsl" {
             out.push_str(&format!(
                 "\n## Signatures read most\n\nThe rules and an example for each are in its entry.\n{}\n",
-                self.signatures(&MOST_READ)
+                self.signatures(&crate::docs_most_read::MOST_READ)
             ));
         }
         for section in sections {

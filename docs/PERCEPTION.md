@@ -3319,3 +3319,42 @@ it, a round top judged from a render:
 **Not reached:** a script that never meets the refusal, 19 of 30 chests among them, and
 a detailed train carriage, which met it in none of 6. Haiku 5.5 drew the loaf right
 without it.
+
+## 53. Draw the outline where it stands: `extrude` on a plane
+
+`extrude` drew every outline flat and pushed it up z, so a gusset, a runner or a pocket
+in a side wall was drawn lying down and then turned into place, and small models turned
+it the wrong way. `on` names the plane instead: `extrude(outline, 6, { on: "YZ" })`.
+
+Four spellings were compared on 13 parts given by coordinates, written in one go and
+judged by the volume shared with the right part (2026-12-31):
+
+| the reference shows | GPT-6 Luna | Haiku 5.5 | Sonnet 5.6 |
+|---|---|---|---|
+| `.rotate()` after, as before | 39/78 | 64/65 | 65/65 |
+| `.in(frame().facing("front"))` | 26/78 | 64/65 | 65/65 |
+| `{ on: "front" }` | 39/78 | 65/65 | 65/65 |
+| `{ on: "XZ" }` | 58/78 | 63/65 | 65/65 |
+
+Then Luna worked through the server, reading what it chose, on five parts whose slice
+stands upright:
+
+| | right on the first build | right at the end |
+|---|---|---|
+| before | 1/20 | 3/20 |
+| with `on`, in its entry only | 7/20 | 10/20 |
+| and in the contents and the refusal | 10/20 | 16/20 |
+
+- **Name the axes, not the side.** "front" says where you look from and leaves which way
+  x runs to be worked out; `"XZ"` is the two axes the outline is written in.
+- **A small model reads the contents and starts.** Luna opened `extrude`'s entry in 27
+  of 60 runs, so the planes stand in the signature itself, and the signature in the
+  contents.
+- **A wrong spelling said the right thing.** Luna writes `{ y: 0, z: 40 }` for a corner,
+  which names the plane. That is still refused, with the outline rewritten as pairs and
+  its `on`.
+- **The larger models gain only length.** Haiku 5.5 and Sonnet 5.6 were right either way,
+  in about 30 % and 20 % fewer tokens.
+
+An option `extrude` does not know is now refused. `{ axis: "x" }` used to be ignored, and
+the part stood on end with nothing said.
