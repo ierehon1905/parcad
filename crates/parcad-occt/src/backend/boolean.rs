@@ -144,6 +144,8 @@ impl Reach {
 /// A union or cut of `base` with every one of `tools`, before unification.
 pub(in crate::backend) struct Combined {
     pub(in crate::backend) shape: Shape,
+    /// What the last boolean was given, for [`unified_tracked`].
+    pub(in crate::backend) inputs: Vec<Shape>,
     pub(in crate::backend) lineage: EdgeLineage,
     pub(in crate::backend) features: TreatmentFeatures,
     pub(in crate::backend) collisions: Vec<Collision>,
@@ -184,6 +186,7 @@ pub(in crate::backend) fn boolean_in_layers(base: BuiltShape, tools: Vec<BuiltSh
     }
 
     let mut shape = base.shape;
+    let mut inputs: Vec<Shape> = Vec::new();
     let mut lineage = base.lineage;
     let mut features = base.features;
     let mut collisions = base.collisions;
@@ -194,7 +197,7 @@ pub(in crate::backend) fn boolean_in_layers(base: BuiltShape, tools: Vec<BuiltSh
         // Merging split faces before the next boolean is what one boolean
         // per tool always did, and it keeps that boolean's face count down.
         if k > 0 {
-            let unification = shape.into_unified();
+            let unification = shape.into_unified(&inputs);
             seam = seam
                 .into_iter()
                 .flat_map(|edge| {
@@ -234,10 +237,12 @@ pub(in crate::backend) fn boolean_in_layers(base: BuiltShape, tools: Vec<BuiltSh
             lineages.push(member.lineage);
         }
         lineage = lineage.through_boolean_all(lineages, &result, tag, !cut);
+        inputs = result.inputs;
         shape = result.shape;
     }
     Combined {
         shape,
+        inputs,
         lineage,
         features,
         collisions,
@@ -267,15 +272,13 @@ pub(in crate::backend) fn require_inputs_kept(
     let mut lost: Vec<NodeId> = Vec::new();
     let mut first: Option<DVec3> = None;
     let mut outside = 0;
-    let mut sampled = 0;
     // A point of an input that is on a face of the result is within the
     // tolerance of it, whatever a classifier says: only the rest are classified.
     let mut points: Vec<DVec3> = Vec::new();
     let mut ends: Vec<usize> = Vec::with_capacity(inputs.len());
+    let kept = result.hold_faces();
     for input in inputs {
-        let (off, grid) = input.face_grid_off(result, KEPT_GRID);
-        sampled += grid;
-        points.extend(off);
+        points.extend(kept.grid_off(input, KEPT_GRID));
         ends.push(points.len());
     }
     // One classifier for every input: loading the result is most of a small input's cost.
@@ -300,6 +303,7 @@ pub(in crate::backend) fn require_inputs_kept(
     let Some(at) = first else {
         return require_pieces_apart(id, label, children.len(), result);
     };
+    let sampled: usize = inputs.iter().map(|input| input.face_grid(KEPT_GRID).len()).sum();
     const NAMED: usize = 4;
     let named = if lost.len() > NAMED {
         format!("{} and {} more", nodes_phrase(doc, &lost[..NAMED]), lost.len() - NAMED)
@@ -338,6 +342,9 @@ fn require_pieces_apart(id: NodeId, label: &str, inputs: usize, result: &Shape) 
         .into_iter()
         .filter_map(|solid| solid.bounds_enclosing().map(|(low, high)| (solid, low, high)))
         .collect();
+    if pieces.len() < 2 {
+        return Ok(());
+    }
     let margin = DVec3::splat(KEPT_TOLERANCE_MM);
     let reach_into = |a: usize, b: usize| {
         let ((_, low, high), (_, other_low, other_high)) = (&pieces[a], &pieces[b]);
@@ -450,6 +457,7 @@ pub(in crate::backend) fn cut_node(
     let faces_before = material.faces().count();
     let mut cut = boolean_in_layers(acc, cutters, true, tag);
     let whom = nodes_phrase(doc, tools);
+    let which = format!("node {id} ({label}) subtracts {whom}");
 
     // A cut that touches nothing. The tool made no new edge and
     // took no face, so it lies wholly outside the material — a
@@ -489,6 +497,7 @@ pub(in crate::backend) fn cut_node(
     // A cut that takes all of the material: refused at its node, where the
     // last stage could only say the part has no faces.
     if cut.shape.faces().count() == 0 {
+        require_cut_made(&which, &cut.tools, &material, &cut.shape)?;
         let span = |shape: &Shape| {
             let (lo, hi) = bbox(shape);
             format!("x {:.2}..{:.2}, y {:.2}..{:.2}, z {:.2}..{:.2}", lo.x, hi.x, lo.y, hi.y, lo.z, hi.z)
@@ -573,6 +582,7 @@ pub(in crate::backend) fn cut_node(
 
     breadcrumb(&format!("node {id} ({label}): merging the cut's faces"));
     let (shape, lineage) = if blend > 0.0 {
+        require_cut_made(&which, &cut.tools, &material, &cut.shape)?;
         breadcrumb(&format!(
             "fillet {blend} mm on edges created by cut at node {id} ({label})"
         ));
@@ -582,13 +592,15 @@ pub(in crate::backend) fn cut_node(
             &cut.seam,
             cut.lineage,
             blend,
-            &format!("node {id} ({label}) subtracts {whom}"),
+            &which,
             &format!("cut at node {id}"),
             SeamOf::Cut,
         )?;
-        unified_tracked(shape, lineage)
+        unified_tracked(shape, lineage, &cut.inputs)
     } else {
-        unified_tracked(cut.shape, cut.lineage)
+        let (shape, lineage) = unified_tracked(cut.shape, cut.lineage, &cut.inputs);
+        require_cut_made(&which, &cut.tools, &material, &shape)?;
+        (shape, lineage)
     };
     Ok(BuiltShape {
         shape,

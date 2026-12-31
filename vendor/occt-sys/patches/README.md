@@ -234,3 +234,48 @@ dropping it.
   reads an offset surface's points from the surface, where it fitted a B-spline to
   every iso line first. Header inside the patch, with the measurements; not yet
   reported upstream.
+- `0039-keep-the-ranges-of-an-edge-together.patch` — `ShapeBuild_Edge::CopyRanges`
+  leaves the range of an edge's circle where the line on its surface has one, and the
+  copy stays valid. Header inside the patch, with the measurements; not yet reported
+  upstream.
+- `0040-join-the-edges-of-a-chain-exactly.patch` — `ShapeUpgrade_UnifySameDomain` puts
+  the curves of a chain end to end, where it approximated and projected them, and keeps
+  the order of the outline. Header inside the patch; not yet reported upstream.
+- `0041-lay-the-merged-faces-side-by-side.patch` — `ShapeUpgrade_UnifySameDomain` moves
+  the faces it merges on a periodic surface by whole periods until they touch, where it
+  projected their edges and searched for the seam. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0042-load-the-faces-a-ray-can-meet.patch` — `BRepClass3d_SolidExplorer` takes a box
+  of each face and makes the rest for the faces a ray comes to. Header inside the patch,
+  with the measurements; not yet reported upstream.
+- `0043-find-by-its-poles-where-a-spline-edge-passes-a-ray.patch` —
+  `BRepClass3d_BndBoxTreeSelectorLine` halves a spline edge by its Bezier poles, in
+  place of a global search over the edge and the ray. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0044-box-a-straight-edge-by-its-ends.patch` — `BRepBndLib::Add` asks nothing but the
+  two ends of a straight edge. Header inside the patch, with the measurements; not yet
+  reported upstream.
+- `0045-keep-a-line-of-a-section-on-its-surface.patch` — `IntTools_FaceFace` puts the
+  curve of an intersection back within the bounds of its surface, which it could pass by
+  less than its tolerance, and past a pole of an offset that is the other side. Header
+  inside the patch, with the measurements; not yet reported upstream.
+- `0046-a-ray-that-touches-a-wall-has-not-crossed-it.patch` — `BRepClass3d_SClassifier`
+  asks another ray where one touches a wall, runs along it, or meets two walls in one
+  place, and no longer takes a touch for the nearest crossing. Header inside the patch,
+  with the measurements; not yet reported upstream.
+- `0047-part-an-outline-where-the-walk-began.patch` — `ShapeUpgrade_UnifySameDomain`
+  makes a wire of its own of a hole that touches the outline, also where it began to
+  follow the edges in the very corner the two share. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0048-connect-faces-by-the-edges-that-bound-them.patch` — `BOPTools_AlgoTools` leaves an
+  edge inside a face out when it puts faces into shells, so two solids that touch along a
+  line stay two and neither is turned inside out. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0049-give-one-vertex-of-a-face-one-point.patch` — `BRepMesh_ModelHealer` joins the ends
+  of all the edges that meet in a vertex of a face, whatever wires they are in, so a hole
+  that touches the outline no longer leaves the face without triangles. Header inside the
+  patch, with the measurements; not yet reported upstream.
+- `0050-box-what-a-boolean-is-given-by-its-surfaces.patch` — the boolean and the side of a
+  point ask `BRepBndLib::Add` for the box of the geometry, where they took that of the
+  triangles of a shape that had been drawn. Header inside the patch, with the measurements;
+  not yet reported upstream.

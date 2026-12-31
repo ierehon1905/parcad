@@ -21,26 +21,6 @@ use parcad_core::skin::{height_parameters, uniform_cubic_knots, Surface, CORRECT
 /// asked whether the shell encloses anything.
 const STITCH_VOLUME_EPS: f64 = 1e-3;
 
-/// What a finished shape is: faces around a volume, faces with no volume, or
-/// a solid with loose faces beside it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Solid,
-    Surface,
-    Mixed,
-}
-
-pub fn kind_of(shape: &Shape) -> Result<Kind> {
-    let census = shape.census().map_err(anyhow::Error::msg)?;
-    Ok(if census.solids == 0 {
-        Kind::Surface
-    } else if census.loose_faces == 0 {
-        Kind::Solid
-    } else {
-        Kind::Mixed
-    })
-}
-
 /// A thickness or offset read off the built shape may stray from the one
 /// asked for by this fraction, or this many mm, whichever is more: the
 /// kernel's offset surfaces are exact, so anything past it is a wrong shape.

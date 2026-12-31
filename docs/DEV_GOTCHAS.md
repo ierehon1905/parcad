@@ -874,8 +874,8 @@ closing at one and two turns and not at three:
 | a V ridge unioned onto a core, 8 turns | 1361 open edges (1043 in the original); refused | watertight |
 
 **The boolean was never wrong, and neither was the mesher.** The defect was
-parcad's own `Shape_drop_unused_seam_pcurves`, the pre-pass `clean()` runs
-before `UnifySameDomain`. A helical groove splits the cylinder's side into
+parcad's own `Shape_drop_unused_seam_pcurves`, the pre-pass `clean()` ran
+before `UnifySameDomain` until patch 0040 made it unnecessary. A helical groove splits the cylinder's side into
 strips — one more per turn — that all lie on one `Geom_CylindricalSurface`,
 and each strip's wire uses its piece of the seam line once. The pass read "used
 once" as a stale seam and dropped one of the edge's two pcurves; but pcurves
@@ -1289,6 +1289,12 @@ Two changes, each with a test that fails without it:
   way in: with them on a copy, a window drawing the jar at 0.01 mm between two
   overviews still left 283 edges open
   (`faces_kept_at_two_finenesses_are_meshed_to_meet`).
+
+A drawn part also has to be cut as one never drawn. Since 2026-12-31 a boolean works on
+the faces its tool can reach, and `BRepBndLib::Add` reads the box of a face from its
+triangles where it has any: the jar's faces came out in another order. The kernel boxes
+the surfaces now (`patches/0050`), and the result keeps the order of the part it was given
+whatever was in reach. The same two tests hold it.
 
 Warm edits cost what they did: the jar 84 ms and 85, plate-rack 2.13 s both,
 and at worst 291 ms against 301 (`board-case`, the copy). Over 3284 meshes of
@@ -1871,8 +1877,8 @@ underside can trip it.
 A point the classifier puts outside now has its exact distance to the result
 measured, and counts as on the result within the guard's 0.001 mm. Only points
 already read as outside are measured, so a union that passes pays nothing. The
-grazing domes still refuse, because their lost dome's points lie millimetres
-from anything. `eval/cases/union-inset-lip-onto-a-shelf.json` holds the shelf.
+grazing domes were still refused, because their lost dome's points lay millimetres
+from anything; both are kept since patch 0035. `eval/cases/union-inset-lip-onto-a-shelf.json` holds the shelf.
 The classifier itself is unchanged. Its other callers probe points placed off
 the surface on purpose, so their rays never start on a face.
 

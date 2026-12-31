@@ -1,0 +1,37 @@
+{
+  "name": "ring-flush-with-a-block",
+  "script": "eval/scripts/ring-flush-with-a-block.js",
+  "why": "The bottom of the block is tangent to the ring along its lowest circle, as in every part where a ring and a block stand on one plane. The circle cuts the bottom in pieces that meet in single points, and the mesher left one of them without triangles: 146 of 1927 mesh edges open, refused. By the formulas 97.79 mm³.",
+  "brep": {
+    "size": [
+      6.499,
+      6.999,
+      5.0
+    ],
+    "volume_mm3": 97.798,
+    "area_mm2": 154.872,
+    "triangles": 2782,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 19.691,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 8,
+    "edges": 44,
+    "curves": 20,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 6.1,
+        "bed_mm2": 19.691,
+        "faces": 1,
+        "bridges": 0
+      }
+    }
+  }
+}

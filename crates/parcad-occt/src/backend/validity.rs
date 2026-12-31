@@ -21,8 +21,10 @@ pub(in crate::backend) fn unified(mut shape: Shape) -> Shape {
 /// `unified`, with every name followed through the merge. The faces a fuse
 /// leaves coplanar are merged here, after the boolean whose history the
 /// lineage already read, and a tag on one of them used to end at this line.
-pub(in crate::backend) fn unified_tracked(shape: Shape, lineage: EdgeLineage) -> (Shape, EdgeLineage) {
-    let unification = shape.into_unified();
+/// `made_from` is what the boolean that made `shape` was given: only what differs
+/// from those is looked at, a blend put on since included.
+pub(in crate::backend) fn unified_tracked(shape: Shape, lineage: EdgeLineage, made_from: &[Shape]) -> (Shape, EdgeLineage) {
+    let unification = shape.into_unified(made_from);
     let lineage = lineage.through_unify(&unification);
     (unification.shape, lineage)
 }

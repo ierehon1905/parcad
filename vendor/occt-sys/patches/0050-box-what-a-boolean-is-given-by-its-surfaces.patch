@@ -1,0 +1,160 @@
+Box what a boolean is given by its surfaces, not by its triangles.
+
+What it fixes
+  BRepBndLib::Add takes the box of a face from its triangles where it has any, and of an edge
+  from its polygon. The boolean, the search for a solid's faces and the one for the side of a
+  point asked for boxes that way, so what they were given to look at depended on whether the
+  shape had been drawn before. A part changed in a worker that had just drawn it could come out
+  with other faces first, and in the end with other bits, than the same part in a fresh one.
+  They ask for the box of the geometry now, as for a shape never drawn.
+
+How it was measured
+  A threaded jar edited to six other jars in one process, each compared with the jar built in
+  a new one: the replies are the same to the last bit.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKBO/BOPDS/BOPDS_DS.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPDS/BOPDS_DS.cxx
+@@ -1678,7 +1678,7 @@
+ 
+     // Update edge bounding box with its own bounding box.
+     Bnd_Box& anEdgeBoundBox = anEdgeInfo.ChangeBox();
+-    BRepBndLib::Add(anEdge, anEdgeBoundBox);
++    BRepBndLib::Add(anEdge, anEdgeBoundBox, false);
+ 
+     // Add bounding boxes of vertices to the edge bounding box.
+     for (const auto& aVertexIndex : anEdgeInfo.SubShapes())
+@@ -1716,7 +1716,7 @@
+ 
+     // Update face bounding box with its own bounding box.
+     Bnd_Box& aFaceBoundBox = aFaceInfo.ChangeBox();
+-    BRepBndLib::Add(aFace, aFaceBoundBox);
++    BRepBndLib::Add(aFace, aFaceBoundBox, false);
+ 
+     // Container of the face sub-shape indices. Currently contains wire indices.
+     // Will be updated to contain edge and vertex indices instead.
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_BuilderSolid.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_BuilderSolid.cxx
+@@ -451,7 +451,7 @@
+       myAreas.Append(aSol);
+       // Build box
+       Bnd_Box aBox;
+-      BRepBndLib::Add(aSol, aBox);
++      BRepBndLib::Add(aSol, aBox, false);
+       myBoxes.Bind(aSol, aBox);
+     }
+     return;
+@@ -468,7 +468,7 @@
+     const TopoDS_Shape& aHShell = aHoleShells(i);
+     //
+     Bnd_Box aBox;
+-    BRepBndLib::Add(aHShell, aBox);
++    BRepBndLib::Add(aHShell, aBox, false);
+     aBBTree.Add(i, Bnd_Tools::Bnd2BVH(aBox));
+ 
+     myBoxes.Bind(aHShell, aBox);
+@@ -492,7 +492,7 @@
+ 
+     // Build box
+     Bnd_Box aBox;
+-    BRepBndLib::Add(aSolid, aBox);
++    BRepBndLib::Add(aSolid, aBox, false);
+ 
+     myBoxes.Bind(aSolid, aBox);
+ 
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_Tools.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_Tools.cxx
+@@ -1661,7 +1661,7 @@
+     {
+       // Build the bounding box
+       Bnd_Box aBox;
+-      BRepBndLib::Add(aF, aBox);
++      BRepBndLib::Add(aF, aBox, false);
+       aSB.SetBox(aBox);
+     }
+   }
+@@ -1700,7 +1700,7 @@
+     {
+       // Build the bounding box
+       Bnd_Box aBox;
+-      BRepBndLib::Add(aSolid, aBox);
++      BRepBndLib::Add(aSolid, aBox, false);
+       if (!aBox.IsWhole())
+       {
+         if (BOPTools_AlgoTools::IsInvertedSolid(aSolid))
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_BuilderFace.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_BuilderFace.cxx
+@@ -558,7 +558,7 @@
+   if (aHoleFaces.Extent() != aHoleFaceMap.Extent())
+   {
+     Bnd_Box aBoxF;
+-    BRepBndLib::Add(myFace, aBoxF);
++    BRepBndLib::Add(myFace, aBoxF, false);
+     if (aBoxF.IsOpenXmin() || aBoxF.IsOpenXmax() || aBoxF.IsOpenYmin() || aBoxF.IsOpenYmax()
+         || aBoxF.IsOpenZmin() || aBoxF.IsOpenZmax())
+     {
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_PaveFiller_7.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_PaveFiller_7.cxx
+@@ -134,7 +134,7 @@
+     }
+     myTol = BOPAlgo_Tools::ComputeToleranceOfCB(myCB, myDS, myContext);
+     BOPTools_AlgoTools::MakeSplitEdge(myE, myV1, myT1, myV2, myT2, myESp);
+-    BRepBndLib::Add(myESp, myBox);
++    BRepBndLib::Add(myESp, myBox, false);
+     myBox.SetGap(myBox.GetGap() + Precision::Confusion());
+   }
+ 
+@@ -577,7 +577,7 @@
+   aSI.SetShape(aSp);
+   //
+   Bnd_Box& aBox = aSI.ChangeBox();
+-  BRepBndLib::Add(aSp, aBox);
++  BRepBndLib::Add(aSp, aBox, false);
+   aBox.SetGap(aBox.GetGap() + Precision::Confusion());
+   //
+   nSp = myDS->Append(aSI);
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_PaveFiller_10.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_PaveFiller_10.cxx
+@@ -88,7 +88,7 @@
+   const TopoDS_Edge& aE = *(TopoDS_Edge*)&myDS->Shape(nE);
+   BRep_Builder().UpdateEdge(aE, theTol);
+   Bnd_Box& aBoxE = aSIE.ChangeBox();
+-  BRepBndLib::Add(aE, aBoxE);
++  BRepBndLib::Add(aE, aBoxE, false);
+   aBoxE.SetGap(aBoxE.GetGap() + Precision::Confusion());
+ 
+   // Update vertices
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_RemoveFeatures.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_RemoveFeatures.cxx
+@@ -582,7 +582,7 @@
+   {
+     // Get the extension value for the faces - half of the diagonal of bounding box of the feature
+     Bnd_Box aFeatureBox;
+-    BRepBndLib::Add(myFeature, aFeatureBox);
++    BRepBndLib::Add(myFeature, aFeatureBox, false);
+ 
+     const double anExtLength = sqrt(aFeatureBox.SquareExtent());
+ 
+--- a/src/ModelingAlgorithms/TKBO/IntTools/IntTools_Context.cxx
++++ b/src/ModelingAlgorithms/TKBO/IntTools/IntTools_Context.cxx
+@@ -204,7 +204,7 @@
+     new (pBox) Bnd_Box();
+     //
+     Bnd_Box& aBox = *pBox;
+-    BRepBndLib::Add(aS, aBox);
++    BRepBndLib::Add(aS, aBox, false);
+     //
+     myBndBoxDataMap.Bind(aS, pBox);
+   }
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SolidExplorer.cxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SolidExplorer.cxx
+@@ -984,7 +984,7 @@
+     if (anIndex > static_cast<int>(myBoxEV.Size()))
+     {
+       Bnd_Box aBox;
+-      BRepBndLib::Add(aFaceEV(i), aBox);
++      BRepBndLib::Add(aFaceEV(i), aBox, false);
+       myBoxEV.Append(aBox);
+       myAskedEV.Append(0);
+     }

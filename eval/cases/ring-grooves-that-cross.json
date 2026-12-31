@@ -1,0 +1,37 @@
+{
+  "name": "ring-grooves-that-cross",
+  "script": "eval/scripts/ring-grooves-that-cross.js",
+  "why": "Two equal ring grooves at one height cross on the side of a block. Tubes of one radius are tangent above and below where they cross, and the crossing goes through itself there. The kernel took the whole block away, and inside a larger part it left 79 mm³ of 1216 without a word. By the formulas alone, 32.8 million points, the block is 1145.57 mm³.",
+  "brep": {
+    "size": [
+      12.0,
+      12.0,
+      8.0
+    ],
+    "volume_mm3": 1145.557,
+    "area_mm2": 692.706,
+    "triangles": 3710,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 144.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 10,
+    "edges": 46,
+    "curves": 21,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 6.532,
+        "bed_mm2": 144.0,
+        "faces": 4,
+        "bridges": 0
+      }
+    }
+  }
+}

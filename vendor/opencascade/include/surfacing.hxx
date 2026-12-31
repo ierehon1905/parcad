@@ -138,6 +138,12 @@ inline TopoDS_Compound parcad_compound(const std::vector<TopoDS_Shape>& shapes) 
 }
 
 // An edge bordered by exactly one face, and not a seam of it.
+// Whether a shape is solids with no face beside them, told without a look
+// inside a solid: false also where that takes a count.
+inline bool parcad_is_solids(const TopoDS_Shape& shape) {
+  return TopExp_Explorer(shape, TopAbs_SOLID).More() && !TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID).More();
+}
+
 inline bool parcad_is_free(const TopoDS_Edge& edge, const NCollection_List<TopoDS_Shape>& faces) {
   if (BRep_Tool::Degenerated(edge) || faces.Extent() != 1) {
     return false;

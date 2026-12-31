@@ -547,3 +547,34 @@ B-spline faces out again: once for every row of a grid (0036), once for every st
 along a knot line (0037), and once more while a B-spline was fitted to every line the
 mesher looked at (0038). 0036 and 0037 return the same bits; 0038 reads the exact
 point where it read one within 1e-7. None is reported upstream yet.
+
+`patches/0039` to `0044`: a part built one feature at a time. The same-domain merge
+after every boolean could make a valid solid invalid or leave part of a face out, on
+round faces mostly, and it did not give the same result for the faces around a change
+as for the whole solid. 0039 to 0041 make it exact, which is what lets the wrapper
+merge only what a boolean changed (`../opencascade/PARCAD-CHANGES.md`, "A join costs
+what it touches"). 0042 to 0044 do the same for the question whether a point is inside
+the solid: nothing is prepared for a face that no ray comes to, and a ray is measured
+against a spline edge only where the poles of the edge come near it. None is reported
+upstream yet.
+
+`patches/0045` and `0046`: two wrong answers that came out while the above was compared
+with formulas. The line in which a plane met the inner wall of a bell ran past the tip of
+the wall and was 2 mm off there, so half a bell came out with both halves of its wall. And
+a ray that only touches a wall, or meets two at one place, gave a point the wrong side: a
+boolean picks what to keep by such points, and our own checks ask for them too.
+
+`patches/0047`: two holes of a merged face that touch in a corner stayed one wire where the
+merge began to follow the edges in that corner, and the mesher then left the face empty.
+Merging only what a boolean changed gives the edges in another order, which is how it came up.
+
+`patches/0048`: two upright pins that touch along a line came out as one solid with the second
+inside out, where each stands a little past the other. It came up in random parts, and was so
+before any of the above.
+
+`patches/0049`: a hole that touches the outline of its face in one point left the face without
+triangles, and the part was refused. Most of the random parts the kernel still refused were
+that: a wall tangent to the inside of a ring, or to its flat side.
+
+`patches/0050`: a boolean looked at other faces of a part that had been drawn than of one that
+had not, so an edit in a worker that keeps its parts could end in other bits than a new worker's.

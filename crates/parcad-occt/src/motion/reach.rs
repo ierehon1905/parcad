@@ -3,7 +3,7 @@
 
 use super::frontier::ClimbState;
 use super::{round, Body, Caught, Pushed, Sweep, CATCH_BUDGET, DEPTH_BUDGET, FLOOR_MM, PUSH_BUDGET, TOUCH_MM};
-use crate::backend::surfaces::{kind_of, Kind};
+use crate::backend::{kind_of, Kind};
 use crate::protocol::{MotionClearance, MotionInterference};
 use anyhow::{bail, Result};
 

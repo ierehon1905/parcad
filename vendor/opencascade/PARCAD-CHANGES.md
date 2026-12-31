@@ -58,12 +58,11 @@ out. Everything below could otherwise have lived in our own crate.
   merge exactly coincident geometry. A fillet corner rebuilt through
   approximation places its vertices only to the vertex tolerance, so two
   collinear pieces of one line come back a few 1e-7 apart and stayed split.
-  clean() also first drops the dead half of a stale seam representation
-  (`Shape_drop_unused_seam_pcurves`), which is what lets the seam-side pair
-  merge at all. Measured across the whole eval corpus: the only shape that
-  changes is the tangent-blend retainer stock, which loses exactly the two
-  spurious junctions the tangent-pinch fix leaves on the grazing
-  generators.
+  Measured across the whole eval corpus: the only shape that changes is the
+  tangent-blend retainer stock, which loses exactly the two spurious junctions
+  the tangent-pinch fix leaves on the grazing generators. Until patch 0040 a
+  pass before it dropped the unused half of a stale seam, which the unifier
+  could not join to its neighbour; it can now, and the pass is gone.
 
 - `Solid::loft_sections(wires, ruled)` — `loft` with the walls' shape made
   explicit. The bare `BRepOffsetAPI_ThruSections` ctor defaults to a smooth
@@ -297,6 +296,9 @@ boolean's own history stops at the boolean, and the coplanar faces the unify
 pass merges are new to it; this is the missing half that lets a name on a face
 survive a union whose faces it shares.
 
+`into_unified(made_from)` takes what the boolean was given, base and tools,
+which `BooleanShape::inputs` keeps. See "A join costs what it touches" below.
+
 ## `Shape::classify_point`, `distance_to_point`, `ray_caster`, `bounds_optimal`
 
 The perception primitives, over the sys crate's new bindings of the same
@@ -347,7 +349,7 @@ no longer relies on.
 
 ## `parcad_tidy_faces`, after every unify
 
-`include/history.hxx` rewrites two face representations BRepMesh cannot
+`include/unify.hxx` rewrites two face representations BRepMesh cannot
 triangulate, after `ShapeUpgrade_UnifySameDomain` in both `clean()` and
 `into_unified()` (whose history now merges the rewrite's, so a name follows
 the rebuilt face and a dropped edge reads as deleted). Geometry is untouched;
@@ -709,11 +711,49 @@ box, or `false`, which is no claim that it leaves it. parcad asks it before
 `bounds_optimal` where all it needs is that a loft has not bulged out of its
 sections' extent.
 
-## `Shape::face_grid_off`
+## `Shape::hold_faces`, `HeldFaces::grid_off`
 
-The sys crate's `Shape_face_grid_off`: the points of `face_grid` that are not
-shown to be on another shape, and how many the grid has in all. parcad's
-check that a union kept its inputs classifies only these.
+The sys crate's `HeldFaces`: the points of a shape's `face_grid` that are not
+shown to be on the faces held of another. parcad's check that a union kept its
+inputs classifies only these.
+
+## `Shape::face_points_in`
+
+The sys crate's `Shape_face_points_in`: points on a shape's faces that lie in each of the
+boxes given. parcad's check of a cut asks which of them lie inside the tool.
+
+## A join costs what it touches: `ParcadLocalBoolean`, `ParcadUnify`
+
+A part made one feature at a time cost the square of its size: every boolean
+carried every face through every stage, and the merge after it compared every
+face again. 199 joins and cuts took 22 s, and take 2.8 with the same reply.
+
+- `include/local_boolean.hxx`, `ParcadLocalBoolean`: a `BOPAlgo_Builder` over
+  the faces whose box meets a tool's. `BOPAlgo_PaveFiller` and the kernel's own
+  face splitting run on those, the pieces are kept by the rules of
+  `BOPAlgo_Builder::BuildBOP`, and the solid is closed again with the faces it
+  had. `Combine` answers false for an argument that is not a plain closed solid
+  and for a result that does not close. The faces of the result are in the order the
+  base has them, then the tools'. `ParcadBoolean` in
+  `include/history.hxx` calls `BRepAlgoAPI_Fuse`, `Cut` or `Common` where it answered
+  false. It has the same history: `modified`, `is_deleted`, `section_edges`.
+- `include/unify.hxx`, `ParcadUnify`: `ShapeUpgrade_UnifySameDomain` over the
+  faces around a corner where something new meets. Faces that were merged
+  together before have nothing left to merge, and a face the boolean left alone
+  is the same face, so only the corners between new and old are looked at. The
+  shells it returns carry the kernel's Checked mark, which the kernel takes off
+  one that changes, and that is how an input is known to be merged.
+
+600 random solids of boxes, cylinders, cones, spheres and tori, joined and cut
+up to 14 times, 8362 steps: merging part of a solid gave what merging all of it
+did, and no merge made a valid solid invalid. In 8 steps the kernel's own
+boolean gives an invalid solid with or without this.
+
+## `Shape::is_solids`
+
+Whether a shape is solids with no face beside them, from two short walks that
+do not look inside a solid. parcad asks it of every input of a boolean, and
+`census` answered by mapping every edge.
 
 ## `AdHocShape::intersect` runs its pair loops in parallel
 

@@ -1,0 +1,626 @@
+Load only the faces of a solid that a ray can meet.
+
+What it fixes
+  BRepClass3d_SolidExplorer::InitShape made an intersector for every face of the solid,
+  mapped every edge and vertex and put their boxes in a tree, before the first point was
+  asked about. Asking about a handful of points beside one corner of a solid of hundreds
+  of faces was all preparation.
+  InitShape takes a box of each face and nothing else. The box holds the face, its edges
+  and their tolerances. A face gets its intersector when a ray first meets its box, and
+  its edges and vertices are mapped when a point or a ray first does. RejectFace, which
+  said no to nothing, says no to a face whose box the ray misses. The faces around an
+  edge a ray meets are searched for among those the ray came near, so the map 0012 made
+  of the whole solid is gone.
+  The answers are the ones the same rays and the same faces gave: a face left out is one
+  the ray does not come within the tolerance of. GetTree is gone, as there is no tree.
+
+How it was measured
+  275653 points in, on and around 600 random solids of boxes, cylinders, cones, spheres
+  and tori, joined and cut up to 14 times: the same state for every point. Loading the
+  600 took 77 ms and takes 32.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SClassifier.cxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SClassifier.cxx
+@@ -242,7 +242,6 @@
+     return;
+   }
+ 
+-  const NCollection_UBTree<int, Bnd_Box>& aTree = SolidExplorer.GetTree();
+   const NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>& aMapEV =
+     SolidExplorer.GetMapEV();
+ 
+@@ -251,7 +250,7 @@
+   aSelectorPoint.SetCurrentPoint(P);
+ 
+   int SelsVE = 0;
+-  SelsVE     = aTree.Select(aSelectorPoint);
++  SelsVE     = SolidExplorer.Select(aSelectorPoint);
+ 
+   if (SelsVE > 0)
+   {
+@@ -260,12 +259,6 @@
+     return;
+   }
+ 
+-  // Mapped on first use: few rays meet an edge, and mapping every edge of the
+-  // solid for each point classified was most of what a classification cost.
+-  NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>
+-    mapEF;
+-  bool isMappedEF = false;
+-
+   BRepClass3d_BndBoxTreeSelectorLine aSelectorLine(aMapEV);
+ 
+   myFace.Nullify();
+@@ -343,7 +336,7 @@
+     aSelectorLine.ClearResults();
+     aSelectorLine.SetCurrentLine(L, Par);
+     int SelsEVL = 0;
+-    SelsEVL = aTree.Select(aSelectorLine); // SelsEE > 0 => Line/Edges & Line/Vertex intersection
++    SelsEVL = SolidExplorer.Select(aSelectorLine); // SelsEE > 0 => Line/Edges & Line/Vertex intersection
+ 
+     if (SelsEVL > 0)
+     {
+@@ -372,18 +365,14 @@
+       {
+         // Line and edge.
+         aSelectorLine.GetEdgeParam(i, EE, param, Lpar);
+-        if (!isMappedEF)
+-        {
+-          TopExp::MapShapesAndAncestors(SolidExplorer.GetShape(), TopAbs_EDGE, TopAbs_FACE, mapEF);
+-          isMappedEF = true;
+-        }
+-        const NCollection_List<TopoDS_Shape>& ffs = mapEF.FindFromKey(EE); // ffs size == 2
+-        if (ffs.Extent() != 2)
++        NCollection_LinearVector<TopoDS_Face> ffs;
++        SolidExplorer.FacesOfEdge(EE, ffs);
++        if (ffs.Size() != 2)
+         {
+           continue;
+         }
+-        TopoDS_Face   f1 = TopoDS::Face(ffs.First());
+-        TopoDS_Face   f2 = TopoDS::Face(ffs.Last());
++        TopoDS_Face   f1 = ffs.First();
++        TopoDS_Face   f2 = ffs.Last();
+         TopoDS_Vertex V1, V2;
+         TopExp::Vertices(EE, V1, V2);
+         if (LVInts.Contains(V1) || LVInts.Contains(V2))
+@@ -414,7 +403,7 @@
+         for (SolidExplorer.InitFace(); SolidExplorer.MoreFace() && !isFaultyLine;
+              SolidExplorer.NextFace())
+         {
+-          if (!SolidExplorer.RejectFace(L))
++          if (!SolidExplorer.RejectFace(L, Tol))
+           {
+             TopoDS_Shape               aLocalShape   = SolidExplorer.CurrentFace();
+             TopoDS_Face                f             = TopoDS::Face(aLocalShape);
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SolidExplorer.cxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SolidExplorer.cxx
+@@ -38,10 +38,13 @@
+ #include <TopExp_Explorer.hxx>
+ #include <TopoDS.hxx>
+ #include <TopoDS_Face.hxx>
++#include <TopoDS_Iterator.hxx>
+ #include <TopoDS_Shape.hxx>
+ #include <TopoDS_Shell.hxx>
+ #include <TopExp.hxx>
+ 
++#include <algorithm>
++
+ //=======================================================================
+ // function : FindAPointInTheFace
+ // purpose  : Compute a point P in the face  F. Param is a Real in
+@@ -227,7 +230,7 @@
+   gp_Pnt                              aP3d = theSurf->Value(theP2d.X(), theP2d.Y());
+   BRepClass3d_BndBoxTreeSelectorPoint aSelectorPoint(myMapEV);
+   aSelectorPoint.SetCurrentPoint(aP3d);
+-  int aSelsVE = myTree.Select(aSelectorPoint);
++  int aSelsVE = Select(aSelectorPoint);
+   if (aSelsVE > 0)
+   {
+     // The point is inside the tolerance area of vertices/edges => return ON state.
+@@ -264,9 +267,9 @@
+   }
+   bool IsNotUper = !surf->IsUPeriodic(), IsNotVper = !surf->IsVPeriodic();
+   int  NbPntCalc = 0;
+-  if (myMapOfInter.IsBound(Face))
++  if (!myFaces.IsEmpty())
+   {
+-    void* ptr      = (void*)(myMapOfInter.Find(Face));
++    void* ptr      = (void*)(&Intersector(Face));
+     bool  IsInside = true;
+     if (IsNotUper)
+     {
+@@ -534,13 +537,9 @@
+         if (aClass.PerformInfinitePoint() == TopAbs_IN)
+         {
+           aRestr = false;
+-          if (myMapOfInter.IsBound(face))
+-          {
+-            myMapOfInter.UnBind(face);
+-            void* ptr =
+-              (void*)(new IntCurvesFace_Intersector(face, Precision::Confusion(), aRestr, false));
+-            myMapOfInter.Bind(face, ptr);
+-          }
++          myMapOfInter.UnBind(face);
++          myMapOfInter.Bind(face,
++                            new IntCurvesFace_Intersector(face, Precision::Confusion(), aRestr, false));
+         }
+         else
+         {
+@@ -883,13 +882,6 @@
+ 
+ void BRepClass3d_SolidExplorer::Destroy()
+ {
+-  NCollection_DataMap<TopoDS_Shape, void*, TopTools_ShapeMapHasher>::Iterator iter(myMapOfInter);
+-  for (; iter.More(); iter.Next())
+-  {
+-    void*& aPtr = iter.ChangeValue();
+-    delete (IntCurvesFace_Intersector*)aPtr;
+-    aPtr = nullptr;
+-  }
+   myMapOfInter.Clear();
+ }
+ 
+@@ -897,88 +889,167 @@
+ 
+ void BRepClass3d_SolidExplorer::InitShape(const TopoDS_Shape& S)
+ {
++  myMapOfInter.Clear();
+   myMapEV.Clear();
+-  myTree.Clear();
++  myBoxEV.Clear();
++  myAskedEV.Clear();
++  mySelection = 0;
++  myShells.Clear();
++  myFaces.Clear();
+ 
+   myShape       = S;
+   myFirstFace   = 0;
+   myParamOnEdge = 0.512345;
+-  //-- Exploring of the Map and removal of allocated objects
+ 
+-  NCollection_DataMap<TopoDS_Shape, void*, TopTools_ShapeMapHasher>::Iterator iter(myMapOfInter);
+-  for (; iter.More(); iter.Next())
++  for (TopExp_Explorer aShellExp(S, TopAbs_SHELL); aShellExp.More(); aShellExp.Next())
+   {
+-    void*& aPtr = iter.ChangeValue();
+-    delete (IntCurvesFace_Intersector*)aPtr;
+-    aPtr = nullptr;
++    ShellRange aShell;
++    aShell.Shell = TopoDS::Shell(aShellExp.Current());
++    aShell.First = myFaces.Size();
++    for (TopExp_Explorer aFaceExp(aShell.Shell, TopAbs_FACE); aFaceExp.More(); aFaceExp.Next())
++    {
++      addFace(TopoDS::Face(aFaceExp.Current()));
++    }
++    aShell.End = myFaces.Size();
++    myShells.Append(aShell);
+   }
+-
+-  myMapOfInter.Clear();
+-
+-  myReject = true; //-- case of infinite solid (without any face)
+-
+-  TopExp_Explorer Expl;
+-  for (Expl.Init(S, TopAbs_FACE); Expl.More(); Expl.Next())
++  // No line is intersected with a face that is in no shell, but its edges are looked at.
++  for (TopExp_Explorer aFaceExp(S, TopAbs_FACE, TopAbs_SHELL); aFaceExp.More(); aFaceExp.Next())
+   {
+-    const TopoDS_Face Face = TopoDS::Face(Expl.Current());
+-    void* ptr = (void*)(new IntCurvesFace_Intersector(Face, Precision::Confusion(), true, false));
+-    myMapOfInter.Bind(Face, ptr);
+-    myReject = false; //-- at least one face in the solid
++    addFace(TopoDS::Face(aFaceExp.Current()));
+   }
+ 
++  myReject = myFaces.IsEmpty(); //-- case of infinite solid (without any face)
++
+ #ifdef OCCT_DEBUG
+   if (myReject)
+   {
+     std::cout << "\nWARNING : BRepClass3d_SolidExplorer.cxx  (Solid without face)" << std::endl;
+   }
+ #endif
++}
+ 
+-  // since the internal/external parts should be avoided in tree filler,
+-  // there is no need to add these parts in the EV map as well
+-  TopExp_Explorer aExpF(myShape, TopAbs_FACE);
+-  for (; aExpF.More(); aExpF.Next())
++//=================================================================================================
++
++void BRepClass3d_SolidExplorer::addFace(const TopoDS_Face& theFace)
++{
++  FaceInBox aFace;
++  aFace.Face     = theFace;
++  double aTol    = 0.0;
++  bool   hasEdge = false;
++  for (TopExp_Explorer anExp(theFace, TopAbs_EDGE); anExp.More(); anExp.Next())
+   {
+-    const TopoDS_Shape& aF = aExpF.Current();
+-    //
+-    TopAbs_Orientation anOrF = aF.Orientation();
+-    if (anOrF == TopAbs_INTERNAL || anOrF == TopAbs_EXTERNAL)
++    hasEdge = true;
++    aTol    = std::max(aTol, BRep_Tool::Tolerance(TopoDS::Edge(anExp.Current())));
++    for (TopoDS_Iterator aVertex(anExp.Current()); aVertex.More(); aVertex.Next())
+     {
+-      continue;
++      aTol = std::max(aTol, BRep_Tool::Tolerance(TopoDS::Vertex(aVertex.Value())));
+     }
+-    //
+-    TopExp_Explorer aExpE(aF, TopAbs_EDGE);
+-    for (; aExpE.More(); aExpE.Next())
++  }
++  if (hasEdge)
++  {
++    BRepBndLib::Add(theFace, aFace.Box, false);
++    aFace.Box.Enlarge(aTol);
++  }
++  if (aFace.Box.IsVoid())
++  {
++    aFace.Box.SetWhole();
++  }
++  myFaces.Append(aFace);
++}
++
++//=================================================================================================
++
++void BRepClass3d_SolidExplorer::mapEV(FaceInBox& theFace) const
++{
++  theFace.IsMapped              = true;
++  const TopAbs_Orientation anOr = theFace.Face.Orientation();
++  if (anOr == TopAbs_INTERNAL || anOr == TopAbs_EXTERNAL)
++  {
++    return;
++  }
++  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> aFaceEV;
++  for (TopExp_Explorer anExp(theFace.Face, TopAbs_EDGE); anExp.More(); anExp.Next())
++  {
++    const TopoDS_Edge&       anEdge   = TopoDS::Edge(anExp.Current());
++    const TopAbs_Orientation anEdgeOr = anEdge.Orientation();
++    if (anEdgeOr != TopAbs_INTERNAL && anEdgeOr != TopAbs_EXTERNAL && !BRep_Tool::Degenerated(anEdge))
+     {
+-      const TopoDS_Shape& aE = aExpE.Current();
+-      //
+-      TopAbs_Orientation anOrE = aE.Orientation();
+-      if (anOrE == TopAbs_INTERNAL || anOrE == TopAbs_EXTERNAL)
++      TopExp::MapShapes(anEdge, aFaceEV);
++    }
++  }
++  for (int i = 1; i <= aFaceEV.Extent(); ++i)
++  {
++    const int anIndex = myMapEV.Add(aFaceEV(i));
++    if (anIndex > static_cast<int>(myBoxEV.Size()))
++    {
++      Bnd_Box aBox;
++      BRepBndLib::Add(aFaceEV(i), aBox);
++      myBoxEV.Append(aBox);
++      myAskedEV.Append(0);
++    }
++    theFace.EV.Append(anIndex);
++  }
++}
++
++//=================================================================================================
++
++int BRepClass3d_SolidExplorer::Select(
++  NCollection_UBTree<int, Bnd_Box>::Selector& theSelector) const
++{
++  int aNbAccepted = 0;
++  ++mySelection;
++  for (FaceInBox& aFace : myFaces)
++  {
++    if (theSelector.Reject(aFace.Box))
++    {
++      continue;
++    }
++    if (!aFace.IsMapped)
++    {
++      mapEV(aFace);
++    }
++    for (const int anIndex : aFace.EV)
++    {
++      if (myAskedEV[anIndex - 1] == mySelection)
+       {
+         continue;
+       }
+-      //
+-      if (BRep_Tool::Degenerated(TopoDS::Edge(aE)))
++      myAskedEV[anIndex - 1] = mySelection;
++      if (!theSelector.Reject(myBoxEV[anIndex - 1]) && theSelector.Accept(anIndex))
+       {
+-        continue;
++        ++aNbAccepted;
++        if (theSelector.Stop())
++        {
++          return aNbAccepted;
++        }
+       }
+-      //
+-      TopExp::MapShapes(aE, myMapEV);
+     }
+   }
+-  //
+-  // Fill mapEV with vertices and edges from shape
+-  NCollection_UBTreeFiller<int, Bnd_Box> aTreeFiller(myTree);
+-  //
+-  int i, aNbEV = myMapEV.Extent();
+-  for (i = 1; i <= aNbEV; ++i)
++  return aNbAccepted;
++}
++
++//=================================================================================================
++
++void BRepClass3d_SolidExplorer::FacesOfEdge(const TopoDS_Edge&                     theEdge,
++                                            NCollection_LinearVector<TopoDS_Face>& theFaces) const
++{
++  theFaces.Clear();
++  // The edge is in the box of each face it is in, so the selector came to all of them.
++  for (const FaceInBox& aFace : myFaces)
+   {
+-    const TopoDS_Shape& aS = myMapEV(i);
+-    //
+-    Bnd_Box aBox;
+-    BRepBndLib::Add(aS, aBox);
+-    aTreeFiller.Add(i, aBox);
++    if (!aFace.IsMapped)
++    {
++      continue;
++    }
++    for (TopExp_Explorer anExp(aFace.Face, TopAbs_EDGE); anExp.More(); anExp.Next())
++    {
++      if (anExp.Current().IsSame(theEdge))
++      {
++        theFaces.Append(aFace.Face);
++      }
++    }
+   }
+-  aTreeFiller.Fill();
+ }
+ 
+ //=======================================================================
+@@ -999,7 +1070,7 @@
+ 
+ void BRepClass3d_SolidExplorer::InitShell()
+ {
+-  myShellExplorer.Init(myShape, TopAbs_SHELL);
++  myShellAt = 0;
+ }
+ 
+ //=======================================================================
+@@ -1009,7 +1080,7 @@
+ 
+ bool BRepClass3d_SolidExplorer::MoreShell() const
+ {
+-  return (myShellExplorer.More());
++  return myShellAt < myShells.Size();
+ }
+ 
+ //=======================================================================
+@@ -1019,14 +1090,14 @@
+ 
+ void BRepClass3d_SolidExplorer::NextShell()
+ {
+-  myShellExplorer.Next();
++  ++myShellAt;
+ }
+ 
+ //=================================================================================================
+ 
+ TopoDS_Shell BRepClass3d_SolidExplorer::CurrentShell() const
+ {
+-  return (TopoDS::Shell(myShellExplorer.Current()));
++  return myShells[myShellAt].Shell;
+ }
+ 
+ //=======================================================================
+@@ -1046,7 +1117,7 @@
+ 
+ void BRepClass3d_SolidExplorer::InitFace()
+ {
+-  myFaceExplorer.Init(TopoDS::Shell(myShellExplorer.Current()), TopAbs_FACE);
++  myFaceAt = myShells[myShellAt].First;
+ }
+ 
+ //=======================================================================
+@@ -1056,7 +1127,7 @@
+ 
+ bool BRepClass3d_SolidExplorer::MoreFace() const
+ {
+-  return (myFaceExplorer.More());
++  return myFaceAt < myShells[myShellAt].End;
+ }
+ 
+ //=======================================================================
+@@ -1066,14 +1137,14 @@
+ 
+ void BRepClass3d_SolidExplorer::NextFace()
+ {
+-  myFaceExplorer.Next();
++  ++myFaceAt;
+ }
+ 
+ //=================================================================================================
+ 
+ TopoDS_Face BRepClass3d_SolidExplorer::CurrentFace() const
+ {
+-  return (TopoDS::Face(myFaceExplorer.Current()));
++  return myFaces[myFaceAt].Face;
+ }
+ 
+ //=======================================================================
+@@ -1081,11 +1152,20 @@
+ // purpose  : returns True if the face is rejected.
+ //=======================================================================
+ 
+-bool BRepClass3d_SolidExplorer::RejectFace(const gp_Lin&) const
++bool BRepClass3d_SolidExplorer::RejectFace(const gp_Lin& L) const
+ {
+-  return (false);
++  return myFaces[myFaceAt].Box.IsOut(L);
+ }
+ 
++//=================================================================================================
++
++bool BRepClass3d_SolidExplorer::RejectFace(const gp_Lin& L, const double Tol) const
++{
++  Bnd_Box aBox = myFaces[myFaceAt].Box;
++  aBox.Enlarge(Tol);
++  return aBox.IsOut(L);
++}
++
+ //=======================================================================
+ // function : Segment
+ // purpose  : Returns  in <L>, <Par>  a segment having at least
+@@ -1104,9 +1184,25 @@
+ 
+ IntCurvesFace_Intersector& BRepClass3d_SolidExplorer::Intersector(const TopoDS_Face& F) const
+ {
+-  void*                      ptr  = (void*)(myMapOfInter.Find(F));
+-  IntCurvesFace_Intersector& curr = (*((IntCurvesFace_Intersector*)ptr));
+-  return curr;
++  if (const occ::handle<IntCurvesFace_Intersector>* aFound = myMapOfInter.Seek(F))
++  {
++    return **aFound;
++  }
++  // By the face as it lies in the shape: which way a line crosses it depends on that, and F may
++  // have been turned forward.
++  TopoDS_Face aFace = F;
++  for (size_t i = myFaces.Size(); i-- > 0;)
++  {
++    if (myFaces[i].Face.IsSame(F))
++    {
++      aFace = myFaces[i].Face;
++      break;
++    }
++  }
++  occ::handle<IntCurvesFace_Intersector> anInter =
++    new IntCurvesFace_Intersector(aFace, Precision::Confusion(), true, false);
++  myMapOfInter.Bind(aFace, anInter);
++  return *anInter;
+ }
+ 
+ //=================================================================================================
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SolidExplorer.hxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SolidExplorer.hxx
+@@ -22,19 +22,22 @@
+ #include <TopoDS_Shape.hxx>
+ #include <TopTools_ShapeMapHasher.hxx>
+ #include <NCollection_DataMap.hxx>
++#include <NCollection_LinearVector.hxx>
+ #include <TopAbs_State.hxx>
+ #include <TopExp_Explorer.hxx>
+ #include <NCollection_IndexedMap.hxx>
++#include <TopoDS_Face.hxx>
++#include <TopoDS_Shell.hxx>
+ 
+ class gp_Pnt;
+-class TopoDS_Face;
+ class gp_Vec;
+-class TopoDS_Shell;
+ class gp_Lin;
+ class IntCurvesFace_Intersector;
+ 
+ //! Provide an exploration of a BRep Shape for the classification.
+-//! Provide access to the special UB tree to obtain fast search.
++//! Loading a shape takes the box of each face and no more: the intersector of
++//! a face, its edges and its vertices are made ready when a line first meets
++//! that box.
+ class BRepClass3d_SolidExplorer
+ {
+ public:
+@@ -141,9 +144,13 @@
+   //! Returns the current face.
+   Standard_EXPORT TopoDS_Face CurrentFace() const;
+ 
+-  //! returns True if the face is rejected.
++  //! returns True if the line is clear of the box of the current face.
+   Standard_EXPORT virtual bool RejectFace(const gp_Lin& L) const;
+ 
++  //! returns True if the line passes the box of the current face at more than
++  //! <Tol>: a point that near to a face is on it.
++  Standard_EXPORT bool RejectFace(const gp_Lin& L, const double Tol) const;
++
+   //! Returns in <L>, <Par> a segment having at least
+   //! one intersection with the shape boundary to
+   //! compute intersections.
+@@ -172,11 +179,17 @@
+ 
+   Standard_EXPORT IntCurvesFace_Intersector& Intersector(const TopoDS_Face& F) const;
+ 
+-  //! Return UB-tree instance which is used for edge / vertex checks.
+-  const NCollection_UBTree<int, Bnd_Box>& GetTree() { return myTree; }
++  //! Runs a selector over the edges and vertices of the shape and returns how
++  //! many it accepted. Those of a face whose box it rejects are not looked at.
++  Standard_EXPORT int Select(NCollection_UBTree<int, Bnd_Box>::Selector& theSelector) const;
+ 
+-  //! Return edge/vertices map for current shape.
+-  const NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>& GetMapEV()
++  //! The faces that share an edge a selector has accepted, each as often as
++  //! the edge is in it.
++  Standard_EXPORT void FacesOfEdge(const TopoDS_Edge&                   theEdge,
++                                   NCollection_LinearVector<TopoDS_Face>& theFaces) const;
++
++  //! Return the edges and vertices a selector has come to so far.
++  const NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>& GetMapEV() const
+   {
+     return myMapEV;
+   }
+@@ -198,15 +211,45 @@
+                                                const gp_Pnt2d& theP2d) const;
+ 
+ private:
+-  TopoDS_Shape                                                      myShape;
+-  bool                                                              myReject;
+-  int                                                               myFirstFace;
+-  double                                                            myParamOnEdge;
+-  TopExp_Explorer                                                   myShellExplorer;
+-  TopExp_Explorer                                                   myFaceExplorer;
+-  NCollection_DataMap<TopoDS_Shape, void*, TopTools_ShapeMapHasher> myMapOfInter;
+-  NCollection_UBTree<int, Bnd_Box>                                  myTree;
+-  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>     myMapEV;
++  //! A face with the box of all that is within tolerance of it.
++  struct FaceInBox
++  {
++    TopoDS_Face                   Face;
++    Bnd_Box                       Box;
++    NCollection_LinearVector<int> EV; //!< its edges and vertices, once mapped
++    bool                          IsMapped = false;
++  };
++
++  //! A shell with the range its faces have among all.
++  struct ShellRange
++  {
++    TopoDS_Shell Shell;
++    size_t       First = 0;
++    size_t       End   = 0;
++  };
++
++  void addFace(const TopoDS_Face& theFace);
++  void mapEV(FaceInBox& theFace) const;
++
++private:
++  TopoDS_Shape                         myShape;
++  bool                                 myReject;
++  int                                  myFirstFace;
++  double                               myParamOnEdge;
++  NCollection_LinearVector<ShellRange> myShells;
++  size_t                               myShellAt = 0;
++  size_t                               myFaceAt  = 0;
++
++  //! Shell by shell, then the faces that are in none.
++  mutable NCollection_LinearVector<FaceInBox> myFaces;
++  // Made ready as the lines come to them.
++  mutable NCollection_DataMap<TopoDS_Shape,
++                              occ::handle<IntCurvesFace_Intersector>,
++                              TopTools_ShapeMapHasher>                  myMapOfInter;
++  mutable NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> myMapEV;
++  mutable NCollection_LinearVector<Bnd_Box> myBoxEV;   //!< by index in myMapEV
++  mutable NCollection_LinearVector<int>     myAskedEV; //!< the selection that last came to each
++  mutable int                               mySelection = 0;
+ };
+ 
+ #endif // _BRepClass3d_SolidExplorer_HeaderFile

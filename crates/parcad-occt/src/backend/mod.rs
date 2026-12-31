@@ -41,16 +41,18 @@ use std::rc::Rc;
 
 #[path = "../surfaces.rs"]
 pub(crate) mod surfaces;
-pub use surfaces::{kind_of, Kind};
+pub use kind::{kind_of, Kind};
 
 mod ahead;
 mod anchors;
 mod assembly;
 mod boolean;
 mod cache;
+mod cut_check;
 mod dfm;
 mod fit;
 mod frames;
+mod kind;
 mod lineage;
 mod measure;
 mod ops;
@@ -91,6 +93,7 @@ use assembly::*;
 use boolean::*;
 #[allow(unused_imports)]
 use cache::*;
+use cut_check::*;
 #[allow(unused_imports)]
 use fit::*;
 #[allow(unused_imports)]

@@ -188,7 +188,7 @@ pub(in crate::backend) fn with_pin_holes(doc: &Doc, node: &parcad_core::graph::N
 /// A solid less `tools`, its frame and nothing else of what it was kept.
 fn cut_into(solid: BuiltShape, tools: Vec<BuiltShape>, tag: Option<&str>, offset: DVec3) -> Result<BuiltShape> {
     let cut = boolean_in_layers(solid, tools, true, tag);
-    let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
+    let (shape, lineage) = unified_tracked(cut.shape, cut.lineage, &cut.inputs);
     Ok(BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default(), group: None })
 }
 
@@ -369,6 +369,6 @@ pub(in crate::backend) fn lower_step_in(doc: &Doc, node: &parcad_core::graph::No
     }
     let mut lineage = solid.lineage.through_boolean_all(vec![EdgeLineage::primitive(&column, None)], &met, None, false);
     lineage.solids_by_source.clear();
-    let (shape, lineage) = unified_tracked(met.shape, lineage);
+    let (shape, lineage) = unified_tracked(met.shape, lineage, &met.inputs);
     Ok(BuiltShape { shape, lineage, features: solid.features, collisions: solid.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default(), group: None }.named(node.tag.as_deref()))
 }

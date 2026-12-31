@@ -169,6 +169,12 @@ impl Shape {
         ffi::parcad_flats_across(&self.inner, way.x, way.y, way.z, &mut heights).unwrap_or(false).then_some(heights)
     }
 
+    /// Whether this is solids with no face beside them, told without a look
+    /// inside a solid; false also where only [`Shape::census`] can tell.
+    pub fn is_solids(&self) -> bool {
+        ffi::parcad_is_solids(&self.inner)
+    }
+
     pub fn census(&self) -> Result<Census, String> {
         let v = ffi::parcad_census(&self.inner).map_err(|e| e.what().to_string())?;
         Ok(Census {
@@ -419,6 +425,7 @@ pub(crate) mod ffi {
         type TopoDS_Edge = opencascade_sys::ffi::TopoDS_Edge;
         type TopoDS_Face = opencascade_sys::ffi::TopoDS_Face;
 
+        fn parcad_is_solids(shape: &TopoDS_Shape) -> bool;
         fn parcad_census(shape: &TopoDS_Shape) -> Result<Vec<f64>>;
         fn parcad_volume_by_spans(shape: &TopoDS_Shape, eps: f64) -> Result<Vec<f64>>;
         fn parcad_uncovered_faces(shape: &TopoDS_Shape, rel: f64) -> Result<Vec<f64>>;

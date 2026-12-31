@@ -1,0 +1,37 @@
+{
+  "name": "ring-on-a-wall-by-its-edge",
+  "script": "eval/scripts/ring-on-a-wall-by-its-edge.js",
+  "why": "The front wall is tangent to the inside of the ring, 1 mm from its axis, so the ring cuts a loop in it that touches the wall's outline at one point of the block's edge. The two curves end 6e-8 mm apart there, the mesher took that for an outline crossing itself and left the wall without triangles: 173 of 2197 mesh edges open, refused. By the formulas 1156.6 mm³.",
+  "brep": {
+    "size": [
+      14.0,
+      13.0,
+      8.0
+    ],
+    "volume_mm3": 1156.675,
+    "area_mm2": 688.588,
+    "triangles": 1970,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 144.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 7,
+    "edges": 34,
+    "curves": 16,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 4.659,
+        "bed_mm2": 144.0,
+        "faces": 1,
+        "bridges": 0
+      }
+    }
+  }
+}

@@ -113,7 +113,7 @@ pub(in crate::backend) fn lower_bridge_holes(
         .map(|(tool, tags)| BuiltShape::tool(tool, if on.is_empty() { &[] } else { &tags }))
         .collect();
     let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
-    let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
+    let (shape, lineage) = unified_tracked(cut.shape, cut.lineage, &cut.inputs);
     // A step is cut in material: less taken than the steps hold is a
     // roof thinner than two layers, or another cut inside them.
     let took = before - shape.signed_volume();
@@ -212,7 +212,7 @@ pub(in crate::backend) fn lower_teardrop_holes(
         .map(|(tool, tags)| BuiltShape::tool(tool, if on.is_empty() { &[] } else { &tags }))
         .collect();
     let cut = boolean_in_layers(solid, tools, true, node.tag.as_deref());
-    let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
+    let (shape, lineage) = unified_tracked(cut.shape, cut.lineage, &cut.inputs);
     // A teardrop only takes material over its hole, and never more than its point holds.
     let took = before - shape.signed_volume();
     let noise = 1e-6 * before.abs() + 1e-4;

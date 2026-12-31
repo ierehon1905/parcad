@@ -1,0 +1,191 @@
+Connect faces into a shell only by the edges that bound them.
+
+What it fixes
+  BOPAlgo_ShellSplitter puts the faces of a result into blocks that hang together, and takes a
+  block for one shell where each of its edges has two faces. An edge that lies inside a face,
+  where another solid touches it along a line, was counted too. Where the line was inside both
+  faces the two solids became one shell, and BOPTools_AlgoTools::OrientFacesOnShell then turned
+  the faces of one round, as that edge runs the same way in both. The result was one solid with
+  a part of negative volume, and BRepCheck passed it.
+  An edge inside a face no longer connects it with another, does not count against a block, and
+  says nothing of how two faces are turned. SplitBlock and RefineShell below did so already.
+
+How it was measured
+  Two upright cylinders of radius 0.5 whose axes are 1 apart, 7 and 3 high, one 1 lower than
+  the other: 3.142 before, and 5.498 and 2.356 after, which are their volumes. Also with either
+  or both of them on one level, one inside the other's height, and apart, in both orders.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKBO/BOPTools/BOPTools_AlgoTools.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPTools/BOPTools_AlgoTools.cxx
+@@ -102,16 +102,55 @@
+ 
+ //=================================================================================================
+ 
+-void BOPTools_AlgoTools::MakeConnexityBlocks(
+-  const TopoDS_Shape&                               theS,
+-  const TopAbs_ShapeEnum                            theConnectionType,
+-  const TopAbs_ShapeEnum                            theElementType,
+-  NCollection_List<NCollection_List<TopoDS_Shape>>& theLCB,
+-  NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>&
+-    theConnectionMap)
++using MapOfConnections = NCollection_IndexedDataMap<TopoDS_Shape,
++                                                    NCollection_List<TopoDS_Shape>,
++                                                    TopTools_ShapeMapHasher>;
++
++// Whether an element ends at <theConnection>, one of its parts, and so can go on in another one there.
++// An edge inside a face, where another face touches it, does not bound that face.
++static bool IsBound(const TopoDS_Shape& theConnection)
+ {
+-  // Map shapes to find connected elements
+-  TopExp::MapShapesAndAncestors(theS, theConnectionType, theElementType, theConnectionMap);
++  return theConnection.ShapeType() != TopAbs_EDGE || theConnection.Orientation() != TopAbs_INTERNAL;
++}
++
++//=================================================================================================
++
++// The bounds of the elements, each with the elements it bounds. A face has the edge of its seam twice.
++static void MapBounds(const TopoDS_Shape&    theS,
++                      const TopAbs_ShapeEnum theConnectionType,
++                      const TopAbs_ShapeEnum theElementType,
++                      MapOfConnections&      theBounds)
++{
++  for (TopExp_Explorer anElements(theS, theElementType); anElements.More(); anElements.Next())
++  {
++    const TopoDS_Shape& anElement = anElements.Current();
++    for (TopExp_Explorer aParts(anElement, theConnectionType); aParts.More(); aParts.Next())
++    {
++      if (!IsBound(aParts.Current()))
++      {
++        continue;
++      }
++      int anIndex = theBounds.FindIndex(aParts.Current());
++      if (anIndex == 0)
++      {
++        anIndex = theBounds.Add(aParts.Current(), NCollection_List<TopoDS_Shape>());
++      }
++      theBounds(anIndex).Append(anElement);
++    }
++  }
++}
++
++//=================================================================================================
++
++// Puts the elements that <theConnectionMap> connects into blocks, those connected by bounds alone
++// where <theIsByBounds>.
++static void CollectBlocks(const TopoDS_Shape&                               theS,
++                          const TopAbs_ShapeEnum                            theConnectionType,
++                          const TopAbs_ShapeEnum                            theElementType,
++                          const bool                                        theIsByBounds,
++                          const MapOfConnections&                           theConnectionMap,
++                          NCollection_List<NCollection_List<TopoDS_Shape>>& theLCB)
++{
+   // Fence map
+   NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> aMFence;
+ 
+@@ -135,8 +174,12 @@
+       TopExp_Explorer     aExpSS(aS1, theConnectionType);
+       for (; aExpSS.More(); aExpSS.Next())
+       {
+-        const TopoDS_Shape&                      aSubS = aExpSS.Current();
+-        const NCollection_List<TopoDS_Shape>&    aLS   = theConnectionMap.FindFromKey(aSubS);
++        const TopoDS_Shape& aSubS = aExpSS.Current();
++        if (theIsByBounds && !IsBound(aSubS))
++        {
++          continue;
++        }
++        const NCollection_List<TopoDS_Shape>&    aLS = theConnectionMap.FindFromKey(aSubS);
+         NCollection_List<TopoDS_Shape>::Iterator aItLS(aLS);
+         for (; aItLS.More(); aItLS.Next())
+         {
+@@ -155,6 +198,21 @@
+ 
+ //=================================================================================================
+ 
++void BOPTools_AlgoTools::MakeConnexityBlocks(
++  const TopoDS_Shape&                               theS,
++  const TopAbs_ShapeEnum                            theConnectionType,
++  const TopAbs_ShapeEnum                            theElementType,
++  NCollection_List<NCollection_List<TopoDS_Shape>>& theLCB,
++  NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>&
++    theConnectionMap)
++{
++  // Map shapes to find connected elements
++  TopExp::MapShapesAndAncestors(theS, theConnectionType, theElementType, theConnectionMap);
++  CollectBlocks(theS, theConnectionType, theElementType, false, theConnectionMap, theLCB);
++}
++
++//=================================================================================================
++
+ void BOPTools_AlgoTools::MakeConnexityBlocks(const TopoDS_Shape&             theS,
+                                              const TopAbs_ShapeEnum          theConnectionType,
+                                              const TopAbs_ShapeEnum          theElementType,
+@@ -213,7 +271,8 @@
+   NCollection_List<NCollection_List<TopoDS_Shape>> aLCB;
+   NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>
+     aCMap;
+-  BOPTools_AlgoTools::MakeConnexityBlocks(aCStart, theConnectionType, theElementType, aLCB, aCMap);
++  MapBounds(aCStart, theConnectionType, theElementType, aCMap);
++  CollectBlocks(aCStart, theConnectionType, theElementType, true, aCMap, aLCB);
+ 
+   // Save the blocks and check their regularity
+   NCollection_List<NCollection_List<TopoDS_Shape>>::Iterator aItB(aLCB);
+@@ -244,7 +303,7 @@
+           // Check if there are no multi-connected shapes
+           for (TopExp_Explorer ex(aS, theConnectionType); ex.More() && bRegular; ex.Next())
+           {
+-            bRegular = (aCMap.FindFromKey(ex.Current()).Extent() == 2);
++            bRegular = !IsBound(ex.Current()) || aCMap.FindFromKey(ex.Current()).Extent() == 2;
+           }
+         }
+       }
+@@ -428,6 +487,12 @@
+       continue;
+     }
+ 
++    // an edge inside a face says nothing of how the two faces are turned to each other
++    if (Orientation(aE, aF1) == TopAbs_INTERNAL || Orientation(aE, aF2) == TopAbs_INTERNAL)
++    {
++      continue;
++    }
++
+     if (!bIsProcessed1 && !bIsProcessed2)
+     {
+       aProcessedFaces.Add(aF1);
+@@ -488,18 +553,14 @@
+     }
+     //
+     const NCollection_List<TopoDS_Shape>& aLF = aEFMap.FindFromIndex(i);
+-    aNbF                                      = aLF.Extent();
+-    if (aNbF != 2)
+-    {
+-      NCollection_List<TopoDS_Shape>::Iterator anIt(aLF);
+-      for (; anIt.More(); anIt.Next())
++    NCollection_List<TopoDS_Shape>::Iterator anIt(aLF);
++    for (; anIt.More(); anIt.Next())
++    {
++      const TopoDS_Face& aF = (*(TopoDS_Face*)(&anIt.Value()));
++      if (!aProcessedFaces.Contains(aF))
+       {
+-        const TopoDS_Face& aF = (*(TopoDS_Face*)(&anIt.Value()));
+-        if (!aProcessedFaces.Contains(aF))
+-        {
+-          aProcessedFaces.Add(aF);
+-          aBB.Add(aShellNew, aF);
+-        }
++        aProcessedFaces.Add(aF);
++        aBB.Add(aShellNew, aF);
+       }
+     }
+   }
+--- a/src/ModelingAlgorithms/TKBO/BOPTools/BOPTools_AlgoTools.hxx
++++ b/src/ModelingAlgorithms/TKBO/BOPTools/BOPTools_AlgoTools.hxx
+@@ -423,6 +423,7 @@
+   //! Makes connexity blocks of elements of the given type with the given type of the
+   //! connecting elements. The blocks are checked on regularity (multi-connectivity)
+   //! and stored to the list of blocks <theLCB>.
++  //! An edge that lies inside a face does not connect that face with another.
+   Standard_EXPORT static void MakeConnexityBlocks(
+     const NCollection_List<TopoDS_Shape>&      theLS,
+     const TopAbs_ShapeEnum                     theConnectionType,

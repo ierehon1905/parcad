@@ -1,6 +1,7 @@
 // Two smooth domes 9 mm across, 8.64 mm apart on a plate: their feet overlap by
 // 0.36 mm, where both surfaces are nearly flat. OpenCASCADE's fuse returned a
-// watertight plate with one dome, 1643.64 mm³ and 7 faces, and no error.
+// watertight plate with one dome, 1643.64 mm³ and 7 faces, and no error,
+// until it ended the crossing's arcs where the crossing crosses itself.
 // 8.4 mm apart the same union builds with both, 1687.19 mm³ and 8 faces.
 const floor = 2;
 const radius = 4.5;

@@ -1,0 +1,16 @@
+{
+  "name": "refuse-union-that-lost-a-ring-wall",
+  "script": "eval/scripts/refuse-union-that-lost-a-ring-wall.js",
+  "why": "The middle plane of a ring touches the floor of a round channel just where the tube comes up into it. The fuse returns a solid with a piece of the tube missing and raises no alert: 2 of 78 points on the inputs' faces lie outside it. Every point of an input's faces must be inside or on the union; the refusal names the lost input and the fix. By the formulas the part is 1081.1 mm³, so once the kernel keeps the piece this case turns into one that builds.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "the result is missing node",
+        "lie outside it",
+        "grazing angle",
+        "Move those inputs apart"
+      ]
+    }
+  }
+}

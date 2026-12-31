@@ -183,9 +183,9 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                     &format!("union at node {id}"),
                     SeamOf::Union,
                 )?;
-                unified_tracked(shape, lineage)
+                unified_tracked(shape, lineage, &joined.inputs)
             } else {
-                let (shape, lineage) = unified_tracked(joined.shape, joined.lineage);
+                let (shape, lineage) = unified_tracked(joined.shape, joined.lineage, &joined.inputs);
                 require_inputs_kept(doc, id, label, children, &inputs, &shape, &joined.alerts)?;
                 (shape, lineage)
             };
@@ -234,6 +234,8 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 let (a0, a1) = bbox(&acc.shape);
                 let (b0, b1) = bbox(&other.shape);
                 let met = BooleanShape::common(&acc.shape, &other.shape);
+                let which = format!("node {id} ({label}) intersects node {c}");
+                require_common_made(&which, &acc.shape, &other.shape, &met.shape)?;
                 // Two solids with nothing in common intersect to nothing, and
                 // an empty solid is not a part. Said here, with both extents,
                 // rather than as "no faces" three stages later: when the
@@ -259,7 +261,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 let mut lineage = acc.lineage.through_boolean_all(vec![other.lineage], &met, None, false);
                 // A feature's solid is what it was before this clipped it: nothing for a later cut to be measured against.
                 lineage.solids_by_source.clear();
-                let (shape, lineage) = unified_tracked(met.shape, lineage);
+                let (shape, lineage) = unified_tracked(met.shape, lineage, &met.inputs);
                 acc = BuiltShape {
                     shape,
                     lineage,

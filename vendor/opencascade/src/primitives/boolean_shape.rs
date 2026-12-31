@@ -11,6 +11,8 @@ use std::ops::{Deref, DerefMut};
 pub struct BooleanShape {
     pub shape: Shape,
     pub new_edges: Vec<Edge>,
+    /// The base and every tool, for [`Shape::into_unified`].
+    pub inputs: Vec<Shape>,
     history: UniquePtr<ffi::ParcadBoolean>,
 }
 
@@ -38,11 +40,11 @@ impl BooleanShape {
     }
 
     pub(crate) fn cut_inner(base: &sys::TopoDS_Shape, tool: &sys::TopoDS_Shape) -> Self {
-        Self::from_history(ffi::parcad_cut_with_history(base, tool))
+        Self::from_history(ffi::parcad_cut_with_history(base, tool), vec![owned(base), owned(tool)])
     }
 
     pub(crate) fn fuse_inner(base: &sys::TopoDS_Shape, tool: &sys::TopoDS_Shape) -> Self {
-        Self::from_history(ffi::parcad_fuse_with_history(base, tool))
+        Self::from_history(ffi::parcad_fuse_with_history(base, tool), vec![owned(base), owned(tool)])
     }
 
     /// `base` minus every one of `tools`, as one boolean: the result does not
@@ -60,36 +62,41 @@ impl BooleanShape {
     /// What `base` and `tool` have in common, with what every face and edge
     /// of both became. Added for parcad; see PARCAD-CHANGES.md.
     pub fn common(base: &Shape, tool: &Shape) -> Self {
-        Self::built(ffi::parcad_common_with_history(&base.inner), [tool])
+        Self::built(base, ffi::parcad_common_with_history(&base.inner), [tool])
     }
 
     /// What `base` has in common with any of `tools`, as one boolean: each is an
     /// argument of its own, so tools that touch are split where they do.
     pub fn common_all<'a>(base: &Shape, tools: impl IntoIterator<Item = &'a Shape>) -> Self {
-        Self::built(ffi::parcad_common_with_history(&base.inner), tools)
+        Self::built(base, ffi::parcad_common_with_history(&base.inner), tools)
     }
 
     fn many<'a>(base: &Shape, tools: impl IntoIterator<Item = &'a Shape>, is_cut: bool) -> Self {
-        Self::built(ffi::parcad_boolean_with_history(&base.inner, is_cut), tools)
+        Self::built(base, ffi::parcad_boolean_with_history(&base.inner, is_cut), tools)
     }
 
-    fn built<'a>(mut history: UniquePtr<ffi::ParcadBoolean>, tools: impl IntoIterator<Item = &'a Shape>) -> Self {
+    fn built<'a>(
+        base: &Shape,
+        mut history: UniquePtr<ffi::ParcadBoolean>,
+        tools: impl IntoIterator<Item = &'a Shape>,
+    ) -> Self {
+        let mut inputs = vec![base.clone()];
         for tool in tools {
             history.pin_mut().add_tool(&tool.inner);
+            inputs.push(tool.clone());
         }
         history.pin_mut().build();
-        Self::from_history(history)
+        Self::from_history(history, inputs)
     }
 
-    fn from_history(history: UniquePtr<ffi::ParcadBoolean>) -> Self {
-        let shape = Shape {
-            inner: sys::TopoDS_Shape_to_owned(history.result()),
-        };
+    fn from_history(history: UniquePtr<ffi::ParcadBoolean>, inputs: Vec<Shape>) -> Self {
+        let shape = owned(history.result());
         let new_edges = edges(history.section_edges());
 
         Self {
             shape,
             new_edges,
+            inputs,
             history,
         }
     }
@@ -136,6 +143,10 @@ impl BooleanShape {
     pub fn chamfer_new_edges(&mut self, distance: f64) {
         self.shape.chamfer_edges(distance, &self.new_edges);
     }
+}
+
+fn owned(shape: &sys::TopoDS_Shape) -> Shape {
+    Shape { inner: sys::TopoDS_Shape_to_owned(shape) }
 }
 
 pub(crate) fn faces(shapes: UniquePtr<cxx::CxxVector<sys::TopoDS_Shape>>) -> Vec<Face> {

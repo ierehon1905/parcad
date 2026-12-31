@@ -52,7 +52,7 @@ pub(in crate::backend) fn lower_split_at(doc: &Doc, node: &parcad_core::graph::N
     let mut lineage = solid.lineage.through_boolean_all(vec![EdgeLineage::primitive(&tool, None)], &met, None, false);
     // A feature's solid is what it was before the split: nothing for a later cut to be measured against.
     lineage.solids_by_source.clear();
-    let (shape, lineage) = unified_tracked(met.shape, lineage);
+    let (shape, lineage) = unified_tracked(met.shape, lineage, &met.inputs);
     BuiltShape {
         shape,
         lineage,

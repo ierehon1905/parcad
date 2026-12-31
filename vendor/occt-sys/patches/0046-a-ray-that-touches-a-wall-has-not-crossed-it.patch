@@ -1,0 +1,164 @@
+Ask another ray where one touches a wall.
+
+What it fixes
+  BRepClass3d_SClassifier tells the side of a point by the first wall a ray from it crosses.
+  Five kinds of ray told it wrong.
+  Where the ray touched a wall without crossing it, that hit was left out, as the comment
+  said, but its distance was kept. Then the next wall, which the ray does cross, lay further
+  than the nearest hit and was not looked at, and the side came from a wall behind it. A hit
+  that is left out no longer moves the distance.
+  Where the ray lay in the plane that is tangent to a torus along a circle, the two roots of
+  the touch came out as one crossing. 0031 asks another ray at such an angle, but not on a
+  surface whose equation is solved; there it does so now for an angle under a thousandth.
+  Where the ray met an edge of more than two faces, the edge was left out. Two walls touch
+  along such an edge, and the ray can leave one and enter the other there.
+  Where a cavity touches a wall from within at one point, the ray through that point crosses
+  both in one place, and which of the two was looked at first decided.
+  Where the ray runs along an edge, the side was read from the two faces of the edge as if the
+  ray crossed there.
+  In each case another ray is asked, and what the first one said stands only if no other
+  does better.
+
+How it was measured
+  Points in random solids of boxes, cylinders, cones, spheres and tori, against the formulas
+  of those bodies: 875,000 in 600 solids of eleven bodies each, and 11,264,000 on a grid of
+  half millimetres in 4000 of three bodies each, where touches are common. 10 solids had
+  points told wrong that the boolean had made right, and none has.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SClassifier.cxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepClass3d/BRepClass3d_SClassifier.cxx
+@@ -200,15 +200,16 @@
+ 
+ //=================================================================================================
+ 
+-// Whether a line meets a face at a grazing angle where the intersection is found from a mesh of the
+-// surface. It passes there through two points close together, and one of them can be missed.
++// Whether a line meets a face at a grazing angle. It passes there through two points close together.
++// Where they are found from a mesh of the surface one of them can be missed. Where they are roots of
++// an equation they can come out as one, a little beside the place where the line is tangent.
+ static bool isGrazing(const gp_Lin&                    theLine,
+                       const TopoDS_Face&               theFace,
+                       const IntCurvesFace_Intersector& theIntersector,
+                       const int                        thePoint)
+ {
+   // The angle OtherSegment asks of the face it aims at.
+-  constexpr double THE_MIN_SINE = 0.2;
++  double aMinSine = 0.2;
+   switch (theIntersector.SurfaceType())
+   {
+     case GeomAbs_Plane:
+@@ -216,7 +217,8 @@
+     case GeomAbs_Cone:
+     case GeomAbs_Sphere:
+     case GeomAbs_Torus:
+-      return false; // solved in closed form
++      aMinSine = 1.e-3; // solved in closed form
++      break;
+     default:
+       break;
+   }
+@@ -226,9 +228,12 @@
+     .D1(theIntersector.UParameter(thePoint), theIntersector.VParameter(thePoint), aPnt, aDU, aDV);
+   const gp_Vec aNorm = aDU.Crossed(aDV);
+   return aNorm.Magnitude() > gp::Resolution()
+-         && std::abs(aNorm.Dot(gp_Vec(theLine.Direction()))) < THE_MIN_SINE * aNorm.Magnitude();
++         && std::abs(aNorm.Dot(gp_Vec(theLine.Direction()))) < aMinSine * aNorm.Magnitude();
+ }
+ 
++// Two walls a ray meets no further apart than this are met in one place.
++static constexpr double THE_ONE_PLACE = 10. * Precision::Confusion();
++
+ //=================================================================================================
+ 
+ void BRepClass3d_SClassifier::Perform(BRepClass3d_SolidExplorer& SolidExplorer,
+@@ -331,6 +336,10 @@
+     isFaultyLine  = false;
+     parmin        = RealLast();
+     bool isGrazed = false;
++    // Where the line touches a face without crossing it, at the nearest.
++    double aTouchPar = RealLast();
++    // Whether two walls are met at the nearest: which of them comes first cannot be told.
++    bool isTwin = false;
+ 
+     double NearFaultPar = RealLast(); // Parameter on line.
+     aSelectorLine.ClearResults();
+@@ -367,8 +376,14 @@
+         aSelectorLine.GetEdgeParam(i, EE, param, Lpar);
+         NCollection_LinearVector<TopoDS_Face> ffs;
+         SolidExplorer.FacesOfEdge(EE, ffs);
+-        if (ffs.Size() != 2)
++        const bool isAlong = aSelectorLine.IsAlong(i);
++        if (ffs.Size() != 2 || isAlong)
+         {
++          // Two walls touch along it, and the line can leave one and enter the other there.
++          if ((ffs.Size() > 2 || isAlong) && std::abs(Lpar) < std::abs(NearFaultPar))
++          {
++            NearFaultPar = Lpar;
++          }
+           continue;
+         }
+         TopoDS_Face   f1 = ffs.First();
+@@ -478,13 +493,23 @@
+               }
+               for (int i = 1; i <= Intersector3d.NbPnt(); i++)
+               {
+-                if (std::abs(Intersector3d.WParameter(i))
+-                    < std::abs(parmin) - Precision::PConfusion())
+-                {
+-                  parmin              = Intersector3d.WParameter(i);
+-                  TopAbs_State aState = Intersector3d.State(i);
+-                  if (std::abs(parmin) <= Tol)
++                const double aBeyond = std::abs(Intersector3d.WParameter(i)) - std::abs(parmin);
++                if (std::abs(aBeyond) <= THE_ONE_PLACE
++                    && Intersector3d.Transition(i) != IntCurveSurface_Tangent)
++                {
++                  isTwin = true;
++                }
++                else if (aBeyond < 0. && Intersector3d.Transition(i) != IntCurveSurface_Tangent)
++                {
++                  isTwin = false;
++                }
++                if (aBeyond < -Precision::PConfusion())
++                {
++                  const double aHitPar = Intersector3d.WParameter(i);
++                  TopAbs_State aState  = Intersector3d.State(i);
++                  if (std::abs(aHitPar) <= Tol)
+                   {
++                    parmin  = aHitPar;
+                     myState = 2;
+                     myFace  = f;
+                     break;
+@@ -498,12 +523,15 @@
+                     IntCurveSurface_TransitionOnCurve tran = Intersector3d.Transition(i);
+                     if (tran == IntCurveSurface_Tangent)
+                     {
+-#ifdef OCCT_DEBUG
+-                      std::cout << "*Problem ds BRepClass3d_SClassifier.cxx" << std::endl;
+-#endif
+-                      continue; // ignore this point
++                      // It says nothing of the side, and a crossing further on still counts.
++                      if (std::abs(aHitPar) < std::abs(aTouchPar))
++                      {
++                        aTouchPar = aHitPar;
++                      }
++                      continue;
+                     }
+ 
++                    parmin = aHitPar;
+                     Trans(parmin, tran, myState);
+                     myFace   = f;
+                     isGrazed = isGrazing(L, f, Intersector3d, i);
+@@ -550,6 +578,11 @@
+       isFaultyLine = true;
+     }
+ 
++    if (isTwin || std::abs(aTouchPar) < std::abs(parmin))
++    {
++      isGrazed = true;
++    }
++
+     if (!isFaultyLine && isGrazed && myState > 2)
+     {
+       if (aGrazingState == 0)

@@ -679,15 +679,14 @@ fn only_a_point_off_the_result_is_left_to_classify() {
     let first = cube(0.0);
     let second = cube(5.0);
     let fused = BooleanShape::fuse_all(&first, [&second]);
-    let (off, sampled) = first.face_grid_off(&fused.shape, KEPT_GRID);
-    assert_eq!(sampled, 54, "six faces, three by three");
+    let off = fused.shape.hold_faces().grid_off(&first, KEPT_GRID);
     assert_eq!(off.len(), 3, "{off:?}");
     for p in &off {
         assert!((*p - DVec3::splat(5.0)).length() < 1e-9, "{p:?}");
     }
     assert_eq!(fused.shape.classify_points(&off, KEPT_TOLERANCE_MM), [PointState::Inside; 3]);
     // Against a shape it shares nothing with, every point is left.
-    assert_eq!(first.face_grid_off(&cube(5.0), KEPT_GRID).0.len(), 54);
+    assert_eq!(cube(5.0).hold_faces().grid_off(&first, KEPT_GRID).len(), 54);
 }
 
 /// Two solids of a union's result may stand apart or touch, and may not
@@ -859,6 +858,61 @@ fn a_tag_in_one_body_is_not_a_name_the_other_body_can_select_by() {
     bodies[1].child = 3;
     let part = build_part(&doc).unwrap();
     assert!(part.bodies[1].shape.signed_volume() < 1000.0, "the far cube's edges were rounded");
+}
+
+/// A cavity that touches a wall from within, and a ring in the plane of a
+/// point: the first ray from the point meets a wall there without telling the side.
+#[test]
+fn a_ray_that_touches_a_wall_does_not_decide() {
+    let moved = |op: serde_json::Value, by: [f64; 3]| (op, by);
+    let body = |op: &str, parts: Vec<(serde_json::Value, [f64; 3])>| {
+        let mut nodes = vec![serde_json::json!({"op":"cuboid","size":{"x":12,"y":12,"z":8}})];
+        let mut others = Vec::new();
+        for (part, [x, y, z]) in parts {
+            nodes.push(part);
+            nodes.push(serde_json::json!({"op":"translate","child":nodes.len() - 1,"by":{"x":x,"y":y,"z":z}}));
+            others.push(nodes.len() - 1);
+        }
+        nodes.push(if op == "union" {
+            let children: Vec<usize> = std::iter::once(0).chain(others).collect();
+            serde_json::json!({"op":"union","children":children,"blend":0})
+        } else {
+            serde_json::json!({"op":"difference","base":0,"tools":others,"blend":0})
+        });
+        let root = nodes.len() - 1;
+        build(&serde_json::from_value(serde_json::json!({"units":"mm","root":root,"nodes":nodes})).unwrap()).unwrap()
+    };
+    let sphere = |r: f64| serde_json::json!({"op":"sphere","r":r});
+    let hollow = body("difference", vec![moved(sphere(3.0), [-3.0, -5.0, -1.0])]);
+    assert_eq!(hollow.classify_point(DVec3::new(-5.0, -5.0, -1.0), 1e-3), PointState::Outside);
+    let ringed = body(
+        "union",
+        vec![
+            moved(serde_json::json!({"op":"torus","major":3,"minor":0.5}), [1.0, -1.0, 5.0]),
+            moved(serde_json::json!({"op":"cylinder","r":2,"h":6}), [2.0, -4.0, 5.0]),
+        ],
+    );
+    for p in [DVec3::new(-3.5, -3.5, 5.5), DVec3::new(7.0, 2.5, 5.5), DVec3::new(6.5, 5.5, 5.5)] {
+        assert_eq!(ringed.classify_points(&[p], 1e-3), [PointState::Outside], "{p}");
+    }
+}
+
+/// OpenCASCADE raises nothing for a cut made wrong, so each way of being wrong is made by hand.
+#[test]
+fn a_cut_made_wrong_is_refused() {
+    let cuboid = |a: [f64; 3], b: [f64; 3]| AdHocShape::make_box_point_point(a.into(), b.into()).0;
+    let part = cuboid([0.0; 3], [30.0, 20.0, 10.0]);
+    let slot = cuboid([10.0, -1.0, 5.0], [14.0, 21.0, 11.0]);
+    let tool = CombinedTool { shape: slot.clone(), reach: Reach::of(&slot), vanished: false };
+    let check = |result: &Shape| {
+        require_cut_made("node 2 (slot)", std::slice::from_ref(&tool), &part, result).map_err(|e| e.to_string())
+    };
+    check(&BooleanShape::cut_all(&part, [&slot]).shape).unwrap();
+    assert!(check(&part).unwrap_err().contains("material was left inside the tool"));
+    let half = cuboid([0.0; 3], [10.0, 20.0, 10.0]);
+    assert!(check(&half).unwrap_err().contains("the part lost material that no tool reaches"));
+    let wide = cuboid([9.0, -1.0, 4.0], [15.0, 21.0, 11.0]);
+    assert!(check(&BooleanShape::cut_all(&part, [&wide]).shape).unwrap_err().contains("left no wall"));
 }
 
 #[test]

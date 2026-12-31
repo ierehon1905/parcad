@@ -53,26 +53,6 @@ later release of it exists, so there is no version to bump to.
   only exactly coincident geometry; the caller decides what "the same" means
   for shapes that went through an approximated rebuild.
 
-- `Shape_drop_unused_seam_pcurves(shape)` in `wrapper.hxx` — healing for a
-  boolean leftover: an edge that was a cylinder's seam can come out bordering
-  its face only on one side (the wire references it once) while still
-  carrying both seam pcurves, and that dead half stops `UnifySameDomain`
-  from merging the edge with a collinear neighbour. Deliberately narrow: it
-  touches only line generators on cylindrical faces, because on doubly
-  periodic surfaces a boolean legitimately leaves a full boundary circle
-  with both representations even though the wire uses it once, and the
-  mesher needs them — the first, broader version of this pass opened the
-  torus-gland groove by 168 mesh edges. Representation data only; geometry
-  is untouched.
-
-  It also skips a seam edge that another face *on the same surface* borders.
-  A pcurve is stored per surface, not per face, so when a fuse splits one
-  cylinder's side into two faces (a cylinder unioned with itself turned about
-  its axis), each piece uses the old seam once and both representations are
-  live; dropping one left the other piece's boundary on the wrong side of the
-  period — BRepCheck invalid, 523.60 mm³ of a 1570.80 mm³ cylinder, and an
-  open mesh. `eval/cases/coincident-cylinder-union.json`.
-
 - `BRepOffsetAPI_ThruSections_ruled_ctor(is_solid, ruled)` — the existing
   ctor pins OCCT's second argument at its default (a smooth surface fitted
   through the sections); the lofting op needs to choose ruled walls
@@ -474,14 +454,22 @@ box of all 54 bands of a 55-section skin, 0.4 s; the proof takes about a
 millisecond. One new include, `IntTools_Apart.hxx`, so the crate now needs an
 OpenCASCADE built with patch 0009.
 
-## Added: `Shape_face_grid_off`
+## Added: `HeldFaces`
 
-`Shape_face_grid_off(shape, result, per_side, sampled)` is `Shape_face_grid`
-less the points that need no point-in-solid test to be known on `result`:
-every point of a face that is a face of `result` (`IsSame`), and every point
-that `BRepClass_FaceClassifier` puts inside or on a face of `result` lying on
-the same surface at the same location, which is where a boolean leaves what
-it kept of a face it split. `sampled` counts the whole grid.
+The faces of a shape, held. `HeldFaces_grid_off(held, shape, per_side)` is
+`Shape_face_grid(shape)` less the points that need no point-in-solid test to be
+known on them: every point of a face that is one of them (`IsSame`), and every
+point that `BRepClass_FaceClassifier` puts inside or on one lying on the same
+surface at the same location, which is where a boolean leaves what it kept of a
+face it split. Held once for all the inputs of a boolean; until 2026-12-31 the
+result's faces were mapped again for each.
+
+## Added: `Shape_face_points_in`
+
+`Shape_face_points_in(shape, boxes, per_side)`: points on the faces of a shape that lie in
+each of some boxes, the number of the box with each. A face whose box meets none of them is
+not looked at. The points are off the middle and the edges of a face, where a cut along a
+plane of symmetry tells nothing. parcad asks it what of a cut's result lies near each tool.
 
 ## Added: `IsSame` and `Shape_identity_hash`
 

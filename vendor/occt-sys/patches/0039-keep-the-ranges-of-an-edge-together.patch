@@ -1,0 +1,30 @@
+Keep the ranges of an edge's curves together when the edge is copied.
+
+What it fixes
+  ShapeBuild_Edge::CopyRanges, which every ShapeFix and ShapeUpgrade tool calls for an
+  edge whose vertex it replaces, moves a range into the period of its curve. A circle
+  has one and the line that goes with it on the surface has none, so the circle's range
+  moved by 2*pi and the line's did not. The edge was left with two ranges, marked as not
+  having the same range and parameter, and its solid was not valid. An edge whose
+  curves have the same range keeps it now.
+
+How it was measured
+  150 random solids, each joined, cut and merged up to 14 times: one of them came out
+  not valid of ShapeUpgrade_UnifySameDomain for this, the seam of a sphere it had
+  shortened. None does now, and no other result changed.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKShHealing/ShapeBuild/ShapeBuild_Edge.cxx
++++ b/src/ModelingAlgorithms/TKShHealing/ShapeBuild/ShapeBuild_Edge.cxx
+@@ -317,7 +317,9 @@
+           doCheck = true;
+         }
+       }
+-      if (doCheck
++      // The curves of one range stay in it: a line that goes with a circle has no period to follow
++      // it by, and the edge was left with two ranges.
++      if (doCheck && !BRep_Tool::SameRange(fromedge)
+           && ((fabs(newF - aCrvF) > Precision::PConfusion() && newF < aCrvF) || newF >= aCrvL))
+       {
+         double aShift = AdjustByPeriod(newF, 0.5 * (aCrvF + aCrvL), aPeriod);

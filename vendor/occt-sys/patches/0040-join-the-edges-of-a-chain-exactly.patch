@@ -1,0 +1,1491 @@
+Join the edges of a chain exactly.
+
+What it fixes
+  ShapeUpgrade_UnifySameDomain puts one edge in the place of a chain of edges. For a
+  chain of B-splines it approximated the curve, and for the curves on the faces it
+  projected the new edge again or glued what was there, which on a periodic surface
+  could land a period away. Then ShapeFix_Face looked for the order of the outline by
+  the distances of its ends, and where an outline meets one corner twice it took the
+  wrong end, and made one vertex of two that lie apart.
+  Now the parts are put end to end as they are, their parameters scaled so that the
+  speed goes on, in space and on each face, over the same parameters. Where that leaves
+  a corner, or the curves part by more than the parts were allowed to, the chain stays
+  as it was. The outline keeps the order it had.
+  Three mistakes in the chains went with it. A chain went on past a vertex given to
+  KeepShapes. Two pieces of one seam could point at each other and were not joined. The
+  joined edge of a pole ran the wrong way on a reversed face, and a second one was
+  added there. And an edge that was a seam once, of which the face now uses one side
+  only, is joined by that side.
+
+How it was measured
+  With 0040 and 0041 together, 600 random solids of boxes, cylinders, cones, spheres
+  and tori, each joined, cut and merged up to 14 times: see 0041. Of the first 60, 780
+  merges, 12 solids were not valid after one and 3 had a volume no solid of that part
+  could have. With 0039 and this patch 6 were not valid, and every volume was possible.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKShHealing/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.cxx
++++ b/src/ModelingAlgorithms/TKShHealing/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.cxx
+@@ -20,12 +20,13 @@
+ #include <BRep_Tool.hxx>
+ #include <BRepLib.hxx>
+ #include <BRepTopAdaptor_TopolTool.hxx>
+-#include <GC_MakeCircle.hxx>
+-#include <Geom2d_Circle.hxx>
++#include <Adaptor3d_CurveOnSurface.hxx>
++#include <BSplCLib.hxx>
++#include <Geom2dAdaptor_Curve.hxx>
++#include <Geom2d_BezierCurve.hxx>
+ #include <GC_MakeLine2d.hxx>
+ #include <Geom2d_TrimmedCurve.hxx>
+ #include <Geom2dConvert.hxx>
+-#include <Geom2dConvert_CompCurveToBSplineCurve.hxx>
+ #include <Geom_BezierCurve.hxx>
+ #include <Geom_BSplineCurve.hxx>
+ #include <Geom_BSplineSurface.hxx>
+@@ -43,7 +44,6 @@
+ #include <Geom_TrimmedCurve.hxx>
+ #include <GeomConvert.hxx>
+ #include <GeomConvert_ApproxSurface.hxx>
+-#include <GeomConvert_CompCurveToBSplineCurve.hxx>
+ #include <GeomLib_IsPlanarSurface.hxx>
+ #include <gp_Cylinder.hxx>
+ #include <gp_Dir.hxx>
+@@ -89,6 +89,10 @@
+ #include <ElSLib.hxx>
+ #include <GeomProjLib.hxx>
+ 
++#include <algorithm>
++#include <cmath>
++#include <vector>
++
+ IMPLEMENT_STANDARD_RTTIEXT(ShapeUpgrade_UnifySameDomain, Standard_Transient)
+ 
+ static bool IsOnSingularity(const NCollection_List<TopoDS_Shape>& theEdgeList)
+@@ -262,46 +266,8 @@
+     if (aPoint.Coord(theIndCoord) > theMaxCoord)
+     {
+       theMaxCoord = aPoint.Coord(theIndCoord);
+-    }
+-  }
+-}
+-
+-static bool TryMakeLine(const occ::handle<Geom2d_Curve>& thePCurve,
+-                        const double                     theFirst,
+-                        const double                     theLast,
+-                        occ::handle<Geom2d_Line>&        theLine)
+-{
+-  gp_Pnt2d aFirstPnt = thePCurve->Value(theFirst);
+-  gp_Pnt2d aLastPnt  = thePCurve->Value(theLast);
+-  gp_Vec2d aVec(aFirstPnt, aLastPnt);
+-  double   aSqLen      = aVec.SquareMagnitude();
+-  double   aSqParamLen = (theLast - theFirst) * (theLast - theFirst);
+-  if (std::abs(aSqLen - aSqParamLen) > Precision::Confusion())
+-  {
+-    return false;
+-  }
+-
+-  gp_Dir2d aDir     = aVec;
+-  gp_Vec2d anOffset = -aDir;
+-  anOffset *= theFirst;
+-  gp_Pnt2d anOrigin = aFirstPnt.Translated(anOffset);
+-  gp_Lin2d aLin(anOrigin, aDir);
+-
+-  const int NbSamples = 10;
+-  double    aDelta    = (theLast - theFirst) / NbSamples;
+-  for (int i = 1; i < NbSamples; i++)
+-  {
+-    double   aParam = theFirst + i * aDelta;
+-    gp_Pnt2d aPnt   = thePCurve->Value(aParam);
+-    double   aDist  = aLin.Distance(aPnt);
+-    if (aDist > Precision::Confusion())
+-    {
+-      return false;
+     }
+   }
+-
+-  theLine = new Geom2d_Line(aLin);
+-  return true;
+ }
+ 
+ // Removes the specified edge from the vertex to edge map.
+@@ -1684,496 +1650,480 @@
+ // function : GlueEdgesWith3DCurves
+ // purpose  : Glues 3d curves of the sequence of edges
+ //=======================================================================
+-static TopoDS_Edge GlueEdgesWith3DCurves(const NCollection_Sequence<TopoDS_Shape>& aChain,
+-                                         const TopoDS_Vertex&                      FirstVertex,
+-                                         const TopoDS_Vertex&                      LastVertex)
++//=======================================================================
++// The edges of a chain are joined without approximating anything: the curves are put end to end,
++// and on every surface the pcurves are put end to end over the same parameters. So the joined
++// edge has the same parameter as its pcurves, as the parts had, and lies where they lay.
++//=======================================================================
++
++// One edge of a chain, whose curve is followed along the chain.
++struct ChainPiece
+ {
+-  // number of curves
+-  const int aCurveCount = aChain.Length();
++  TopoDS_Edge             Edge;
++  occ::handle<Geom_Curve> Curve;
++  double                  First   = 0.;
++  double                  Last    = 0.;
++  bool                    IsAlong = true;
+ 
+-  TopoDS_Edge   aPrevEdge     = TopoDS::Edge(aChain(1));
+-  TopoDS_Vertex aPrevVertex   = FirstVertex;
+-  double        aMaxTolerance = 0.;
+-  // array of the curves converted to BSpline
+-  NCollection_Array1<occ::handle<Geom_BSplineCurve>> aBSplines(0, aCurveCount - 1);
+-  // array of the tolerances at the vertices
+-  NCollection_Array1<double> aVerticesTolerances(0, aCurveCount - 1);
+-  for (int i = 1; i <= aCurveCount; ++i)
++  explicit ChainPiece(const TopoDS_Shape& theEdge)
++      : Edge(TopoDS::Edge(theEdge)),
++        IsAlong(theEdge.Orientation() != TopAbs_REVERSED)
+   {
+-    const TopoDS_Edge aCurrentEdge = TopoDS::Edge(aChain(i));
+-    TopoDS_Vertex     aCurrentFirstVertex, aCurrentLastVertex;
+-    TopExp::Vertices(aCurrentEdge, aCurrentFirstVertex, aCurrentLastVertex);
+-    const bool aToReverse = !aCurrentFirstVertex.IsSame(aPrevVertex);
+-
+-    aMaxTolerance = std::max({aMaxTolerance,
+-                              BRep_Tool::Tolerance(aCurrentFirstVertex),
+-                              BRep_Tool::Tolerance(aCurrentLastVertex)});
+-    if (i > 1)
++    Curve = BRep_Tool::Curve(Edge, First, Last);
++    if (occ::handle<Geom_TrimmedCurve> aTrimmed = occ::down_cast<Geom_TrimmedCurve>(Curve))
+     {
+-      TopoDS_Vertex aCommonVertex;
+-      TopExp::CommonVertex(aPrevEdge, aCurrentEdge, aCommonVertex);
+-      aVerticesTolerances(i - 2) = BRep_Tool::Tolerance(aCommonVertex);
+-    }
+-
+-    double                        aFirstParam, aLastParam;
+-    const occ::handle<Geom_Curve> aCurrentCurve =
+-      BRep_Tool::Curve(aCurrentEdge, aFirstParam, aLastParam);
+-    const occ::handle<Geom_TrimmedCurve> aTrimmedCurve =
+-      new Geom_TrimmedCurve(aCurrentCurve, aFirstParam, aLastParam);
+-    aBSplines(i - 1) = GeomConvert::CurveToBSplineCurve(aTrimmedCurve);
+-    GeomConvert::C0BSplineToC1BSplineCurve(aBSplines(i - 1), Precision::Confusion());
+-    if (aToReverse)
+-    {
+-      aBSplines(i - 1)->Reverse();
++      Curve = aTrimmed->BasisCurve();
+     }
++  }
+ 
+-    aPrevVertex = aToReverse ? aCurrentFirstVertex : aCurrentLastVertex;
+-    aPrevEdge   = aCurrentEdge;
++  gp_Pnt Start() const { return Curve->Value(IsAlong ? First : Last); }
++
++  gp_Pnt End() const { return Curve->Value(IsAlong ? Last : First); }
++
++  double SpeedAt(const bool theAtStart) const
++  {
++    return Curve->DN(theAtStart == IsAlong ? First : Last, 1).Magnitude();
+   }
++};
+ 
+-  // Array of the concatenated curves.
+-  occ::handle<NCollection_HArray1<occ::handle<Geom_BSplineCurve>>> aConcatCurves;
+-  // Array of the remaining Vertex, effectively ignored here.
+-  occ::handle<NCollection_HArray1<int>> anArrayOfIndices;
+-  // Flag of closedness of the concatenated curve, effectively ignored here.
+-  bool aClosedFlag = false;
+-  GeomConvert::ConcatC1(aBSplines,
+-                        aVerticesTolerances,
+-                        anArrayOfIndices,
+-                        aConcatCurves,
+-                        aClosedFlag,
+-                        Precision::Confusion()); // C1 concatenation
++//=================================================================================================
+ 
+-  if (aConcatCurves->Length() > 1)
++// Puts B-splines end to end, each over its own part of theParams. A joint is made as smooth as
++// that is possible moving the curve by no more than theTol; false in theIsSmooth where a corner
++// is left. theGap grows to the longest distance there was between two ends.
++template <class BSplineCurve, class Point>
++static occ::handle<BSplineCurve> PutEndToEnd(
++  const std::vector<occ::handle<BSplineCurve>>& thePieces,
++  const std::vector<double>&                    theParams,
++  const double                                  theTol,
++  double&                                       theGap,
++  bool&                                         theIsSmooth)
++{
++  int aDegree = 1, aNbPoles = 1, aNbKnots = 1;
++  for (const occ::handle<BSplineCurve>& aPiece : thePieces)
+   {
+-    GeomConvert_CompCurveToBSplineCurve Concat(aConcatCurves->Value(aConcatCurves->Lower()));
++    aDegree = std::max(aDegree, aPiece->Degree());
++  }
++  for (const occ::handle<BSplineCurve>& aPiece : thePieces)
++  {
++    aPiece->IncreaseDegree(aDegree);
++    aNbPoles += aPiece->NbPoles() - 1;
++    aNbKnots += aPiece->NbKnots() - 1;
++  }
+ 
+-    for (int i = aConcatCurves->Lower() + 1; i <= aConcatCurves->Upper(); ++i)
++  NCollection_Array1<Point>  aPoles(1, aNbPoles);
++  NCollection_Array1<double> aWeights(1, aNbPoles);
++  NCollection_Array1<double> aKnots(1, aNbKnots);
++  NCollection_Array1<int>    aMults(1, aNbKnots);
++  std::vector<int>           aJoints;
++  int                        iPole = 0, iKnot = 0;
++  for (size_t i = 0; i < thePieces.size(); i++)
++  {
++    const occ::handle<BSplineCurve>& aPiece  = thePieces[i];
++    double                           aFactor = 1.;
++    if (i > 0)
+     {
+-      Concat.Add(aConcatCurves->Value(i), aMaxTolerance, true);
++      // two end poles become one
++      const Point aFirstPole = aPiece->Pole(1);
++      theGap                 = std::max(theGap, aFirstPole.Distance(aPoles(iPole)));
++      aPoles(iPole).ChangeCoord() = 0.5 * (aPoles(iPole).Coord() + aFirstPole.Coord());
++      aFactor                     = aWeights(iPole) / aPiece->Weight(1);
++      aMults(iKnot)               = aDegree;
++      aJoints.push_back(iKnot);
+     }
+-
+-    aConcatCurves->SetValue(aConcatCurves->Lower(), Concat.BSplineCurve());
++    for (int j = (i > 0) ? 2 : 1; j <= aPiece->NbPoles(); j++)
++    {
++      iPole++;
++      aPoles(iPole)   = aPiece->Pole(j);
++      aWeights(iPole) = aFactor * aPiece->Weight(j);
++    }
++    NCollection_Array1<double> aPieceKnots(aPiece->Knots());
++    BSplCLib::Reparametrize(theParams[i], theParams[i + 1], aPieceKnots);
++    for (int j = (i > 0) ? 2 : 1; j <= aPiece->NbKnots(); j++)
++    {
++      iKnot++;
++      aKnots(iKnot) = aPieceKnots(j);
++      aMults(iKnot) = aPiece->Multiplicity(j);
++    }
+   }
+ 
+-  occ::handle<Geom_BSplineCurve> aResCurve = aConcatCurves->Value(aConcatCurves->Lower());
+-  const TopoDS_Edge              aResEdge  = BRepLib_MakeEdge(aResCurve,
+-                                                FirstVertex,
+-                                                LastVertex,
+-                                                aResCurve->FirstParameter(),
+-                                                aResCurve->LastParameter());
+-  BRep_Builder                   aBuilder;
+-  aBuilder.SameRange(aResEdge, false);
+-  aBuilder.SameParameter(aResEdge, false);
+-  BRepLib::SameParameter(aResEdge, aMaxTolerance, true);
+-  return aResEdge;
+-}
+-
+-//=================================================================================================
+-
+-void ShapeUpgrade_UnifySameDomain::UnionPCurves(const NCollection_Sequence<TopoDS_Shape>& theChain,
+-                                                TopoDS_Edge&                              theEdge)
+-{
+-  double                  aFirst3d, aLast3d;
+-  occ::handle<Geom_Curve> aCurve   = BRep_Tool::Curve(theEdge, aFirst3d, aLast3d);
+-  double                  aTolEdge = BRep_Tool::Tolerance(theEdge);
+-  double                  aMaxTol  = aTolEdge;
+-
+-  NCollection_Sequence<TopoDS_Shape> aFaceSeq;
+-
+-  const TopoDS_Edge&                       aFirstEdge = TopoDS::Edge(theChain.Value(1));
+-  const NCollection_List<TopoDS_Shape>&    aFaceList  = myEFmap.FindFromKey(aFirstEdge);
+-  NCollection_List<TopoDS_Shape>::Iterator anItl(aFaceList);
+-  for (; anItl.More(); anItl.Next())
++  occ::handle<BSplineCurve> aResult = new BSplineCurve(aPoles, aWeights, aKnots, aMults, aDegree);
++  for (auto aJoint = aJoints.rbegin(); aJoint != aJoints.rend(); ++aJoint)
+   {
+-    TopoDS_Face aFace = TopoDS::Face(anItl.Value());
+-    if (myFacePlaneMap.IsBound(aFace))
++    if (!aResult->RemoveKnot(*aJoint, aDegree - 1, theTol))
+     {
++      theIsSmooth = false;
+       continue;
+     }
+-
+-    if (myFaceNewFace.IsBound(aFace))
++    // parts of one curve get it back as it was
++    for (int aMult = aDegree - 2; aMult >= 0; aMult--)
+     {
+-      aFace = TopoDS::Face(myFaceNewFace(aFace));
+-    }
+-
+-    aFace.Orientation(TopAbs_FORWARD); // to get proper pcurves of seam edges
+-
+-    BRepAdaptor_Surface aBAsurf(aFace, false);
+-    if (aBAsurf.GetType() == GeomAbs_Plane)
+-    {
+-      continue;
+-    }
+-
+-    TopLoc_Location           aLoc;
+-    occ::handle<Geom_Surface> aSurf   = BRep_Tool::Surface(aFace, aLoc);
+-    bool                      isFound = false;
+-    for (int ii = 1; ii <= aFaceSeq.Length(); ii++)
+-    {
+-      TopLoc_Location           aPrevLoc;
+-      occ::handle<Geom_Surface> aPrevSurf =
+-        BRep_Tool::Surface(TopoDS::Face(aFaceSeq(ii)), aPrevLoc);
+-      if (aPrevSurf == aSurf && aPrevLoc == aLoc)
++      if (!aResult->RemoveKnot(*aJoint, aMult, Precision::PConfusion()))
+       {
+-        isFound = true;
+         break;
+       }
+     }
+-    if (isFound)
+-    {
+-      continue;
+-    }
+-
+-    aFaceSeq.Append(aFace);
+   }
++  return aResult;
++}
+ 
+-  NCollection_Sequence<occ::handle<Geom2d_Curve>> ResPCurves;
+-  NCollection_Sequence<double>                    ResFirsts;
+-  NCollection_Sequence<double>                    ResLasts;
+-  NCollection_Sequence<double>                    aTolVerSeq;
+-  TopoDS_Edge                                     aPrevEdge;
+-  bool                                            anIsSeam = false;
++//=================================================================================================
+ 
+-  for (int j = 1; j <= aFaceSeq.Length(); j++)
++// The curve that goes along all of the B-splines of the chain, and in theParams the parameters
++// its parts have on it, chosen so that the speed does not change at a joint.
++static occ::handle<Geom_Curve> JoinBSplines(const std::vector<ChainPiece>& theChain,
++                                            const double                   theTol,
++                                            std::vector<double>&           theParams)
++{
++  std::vector<occ::handle<Geom_BSplineCurve>> aPieces;
++  double                                      aRatio = 1.;
++  theParams.assign(1, 0.);
++  for (size_t i = 0; i < theChain.size(); i++)
+   {
+-    NCollection_Sequence<occ::handle<Geom2d_Curve>> aPCurveSeq;
+-    NCollection_Sequence<double>                    aFirstsSeq;
+-    NCollection_Sequence<double>                    aLastsSeq;
+-    NCollection_Sequence<bool>                      aForwardsSeq;
+-    GeomAbs_CurveType                               aCurrentType = GeomAbs_OtherCurve;
+-
+-    double aFirst, aLast;
+-    for (int i = 1; i <= theChain.Length(); i++)
++    const ChainPiece& aPiece = theChain[i];
++    if (i > 0)
+     {
+-      TopoDS_Edge anEdge    = TopoDS::Edge(theChain.Value(i));
+-      bool        isForward = (anEdge.Orientation() != TopAbs_REVERSED);
+-
+-      if (anIsSeam && j == 2)
+-      { // second pass
+-        anEdge.Reverse();
+-      }
+-
+-      occ::handle<Geom2d_Curve> aPCurve =
+-        BRep_Tool::CurveOnSurface(anEdge, TopoDS::Face(aFaceSeq(j)), aFirst, aLast);
+-      if (aPCurve.IsNull())
++      const double aBefore = theChain[i - 1].SpeedAt(false);
++      const double anAfter = aPiece.SpeedAt(true);
++      if (aBefore > Precision::Confusion() && anAfter > Precision::Confusion())
+       {
+-        continue;
++        aRatio *= anAfter / aBefore;
+       }
++    }
++    theParams.push_back(theParams.back() + aRatio * (aPiece.Last - aPiece.First));
+ 
+-      if (aFaceSeq.Length() == 1)
+-      {
+-        TopoDS_Edge aReversedEdge = anEdge;
+-        aReversedEdge.Reverse();
+-        occ::handle<Geom2d_Curve> aPCurve2 =
+-          BRep_Tool::CurveOnSurface(aReversedEdge, TopoDS::Face(aFaceSeq(j)), aFirst, aLast);
+-        if (aPCurve != aPCurve2)
+-        {
+-          anIsSeam = true;
+-          aFaceSeq.Append(aFaceSeq(j));
+-        }
+-      }
++    aPieces.push_back(GeomConvert::CurveToBSplineCurve(
++      new Geom_TrimmedCurve(aPiece.Curve, aPiece.First, aPiece.Last)));
++    if (!aPiece.IsAlong)
++    {
++      aPieces.back()->Reverse();
++    }
++  }
++  double aGap     = 0.;
++  bool   isSmooth = true;
+ 
+-      Geom2dAdaptor_Curve anAdaptor(aPCurve);
+-      GeomAbs_CurveType   aType = anAdaptor.GetType();
++  occ::handle<Geom_BSplineCurve> aCurve =
++    PutEndToEnd<Geom_BSplineCurve, gp_Pnt>(aPieces, theParams, theTol, aGap, isSmooth);
++  if (!isSmooth || aGap > theTol)
++  {
++    aCurve.Nullify();
++  }
++  return aCurve;
++}
+ 
+-      occ::handle<Geom2d_Line> aLine;
+-      if (aType == GeomAbs_BSplineCurve || aType == GeomAbs_BezierCurve)
+-      {
+-        TryMakeLine(aPCurve, aFirst, aLast, aLine);
+-      }
+-      if (!aLine.IsNull())
+-      {
+-        aPCurve = aLine;
+-        anAdaptor.Load(aPCurve);
+-        aType = GeomAbs_Line;
+-      }
++//=================================================================================================
+ 
+-      if (aPCurveSeq.IsEmpty())
+-      {
+-        occ::handle<Geom2d_Curve> aCopyPCurve = occ::down_cast<Geom2d_Curve>(aPCurve->Copy());
+-        if (aCopyPCurve->IsKind(STANDARD_TYPE(Geom2d_TrimmedCurve)))
+-        {
+-          aCopyPCurve = (occ::down_cast<Geom2d_TrimmedCurve>(aCopyPCurve))->BasisCurve();
+-        }
++// The pcurves of the chain put end to end over theParams. Null where they do not meet: where the
++// faces lie a period apart, or have curves of other kinds that no exact conversion is known for.
++static occ::handle<Geom2d_Curve> JoinPCurves(const std::vector<ChainPiece>&                theChain,
++                                             const std::vector<occ::handle<Geom2d_Curve>>& thePCurves,
++                                             const std::vector<double>&                    theParams,
++                                             const BRepAdaptor_Surface&                    theSurface,
++                                             const double                                  theTol)
++{
++  const double aTol2d =
++    std::max(Precision::PConfusion(),
++             std::min(theSurface.UResolution(theTol), theSurface.VResolution(theTol)));
++  const double anExact2d = std::max(Precision::PConfusion(),
++                                    std::min(theSurface.UResolution(Precision::Confusion()),
++                                             theSurface.VResolution(Precision::Confusion())));
+ 
+-        aPCurveSeq.Append(aCopyPCurve);
+-        aFirstsSeq.Append(aFirst);
+-        aLastsSeq.Append(aLast);
+-        aForwardsSeq.Append(isForward);
+-        aCurrentType = aType;
+-        aPrevEdge    = anEdge;
+-        continue;
++  // a straight line, with the direction the first part has
++  const ChainPiece& aFirst = theChain.front();
++  const ChainPiece& aLast  = theChain.back();
++  const gp_Pnt2d    aStart = thePCurves.front()->Value(aFirst.IsAlong ? aFirst.First : aFirst.Last);
++  const gp_Pnt2d    anEnd  = thePCurves.back()->Value(aLast.IsAlong ? aLast.Last : aLast.First);
++  const double      aRange = theParams.back() - theParams.front();
++  gp_Vec2d          aSpeed(aStart, anEnd);
++  if (occ::handle<Geom2d_Line> aLine = occ::down_cast<Geom2d_Line>(thePCurves.front()))
++  {
++    const double aLength = aSpeed.Magnitude();
++    aSpeed               = gp_Vec2d(aLine->Direction()) * (aFirst.IsAlong ? aLength : -aLength);
++  }
++  aSpeed /= aRange;
++  bool isLine = true;
++  for (size_t i = 0; i < theChain.size() && isLine; i++)
++  {
++    const ChainPiece& aPiece     = theChain[i];
++    const int         aNbSamples = thePCurves[i]->IsKind(STANDARD_TYPE(Geom2d_Line)) ? 1 : 10;
++    for (int j = 0; j <= aNbSamples && isLine; j++)
++    {
++      const double   aPart    = double(j) / aNbSamples;
++      const double   aParam   = aPiece.First + aPart * (aPiece.Last - aPiece.First);
++      const double   aWhere   = aPiece.IsAlong ? aPart : 1. - aPart;
++      const double   aNewPar  = theParams[i] + aWhere * (theParams[i + 1] - theParams[i]);
++      const gp_Pnt2d aOnLine  = aStart.Translated(aSpeed * (aNewPar - theParams.front()));
++      isLine                  = aOnLine.Distance(thePCurves[i]->Value(aParam)) <= anExact2d;
++    }
++  }
++  if (isLine)
++  {
++    if (std::abs(aSpeed.Magnitude() - 1.) * aRange < Precision::PConfusion())
++    {
++      return new Geom2d_Line(aStart.Translated(aSpeed * -theParams.front()), gp_Dir2d(aSpeed));
++    }
++    NCollection_Array1<gp_Pnt2d> aPoles(1, 2);
++    NCollection_Array1<double>   aKnots(1, 2);
++    NCollection_Array1<int>      aMults(1, 2);
++    aPoles(1) = aStart;
++    aPoles(2) = anEnd;
++    aKnots(1) = theParams.front();
++    aKnots(2) = theParams.back();
++    aMults.Init(2);
++    return new Geom2d_BSplineCurve(aPoles, aKnots, aMults, 1);
++  }
++
++  std::vector<occ::handle<Geom2d_BSplineCurve>> aPieces;
++  for (size_t i = 0; i < theChain.size(); i++)
++  {
++    if (!thePCurves[i]->IsKind(STANDARD_TYPE(Geom2d_Line))
++        && !thePCurves[i]->IsKind(STANDARD_TYPE(Geom2d_BSplineCurve))
++        && !thePCurves[i]->IsKind(STANDARD_TYPE(Geom2d_BezierCurve)))
++    {
++      return nullptr;
++    }
++    aPieces.push_back(Geom2dConvert::CurveToBSplineCurve(
++      new Geom2d_TrimmedCurve(thePCurves[i], theChain[i].First, theChain[i].Last)));
++    if (!theChain[i].IsAlong)
++    {
++      aPieces.back()->Reverse();
++    }
++  }
++  double aGap     = 0.;
++  bool   isSmooth = true;
++
++  occ::handle<Geom2d_BSplineCurve> aPCurve =
++    PutEndToEnd<Geom2d_BSplineCurve, gp_Pnt2d>(aPieces, theParams, aTol2d, aGap, isSmooth);
++  // the ends of two parts that meet in 3d are together here as well, or a period apart
++  const double aPeriod = std::min(theSurface.IsUPeriodic() ? theSurface.UPeriod() : RealLast(),
++                                  theSurface.IsVPeriodic() ? theSurface.VPeriod() : RealLast());
++  if (aGap > 0.01 * aPeriod)
++  {
++    aPCurve.Nullify();
++  }
++  return aPCurve;
++}
++
++//=================================================================================================
++
++// How far the pcurve runs from the edge at the same parameters, looked at all along and closely
++// around the joints, where the two were smoothed each on its own.
++static double DistanceFromPCurve(const occ::handle<Geom_Curve>&   theCurve,
++                                 const occ::handle<Geom2d_Curve>& thePCurve,
++                                 const BRepAdaptor_Surface&       theSurface,
++                                 const std::vector<double>&       theParams)
++{
++  const Adaptor3d_CurveOnSurface aOnSurface(new Geom2dAdaptor_Curve(thePCurve),
++                                            new BRepAdaptor_Surface(theSurface));
++
++  double aSquare = 0.;
++  const auto aLookAt = [&](const double theParam) {
++    if (theParam >= theParams.front() && theParam <= theParams.back())
++    {
++      aSquare =
++        std::max(aSquare, theCurve->Value(theParam).SquareDistance(aOnSurface.Value(theParam)));
++    }
++  };
++  for (size_t i = 0; i + 1 < theParams.size(); i++)
++  {
++    constexpr int aNbSamples = 10;
++    for (int j = 0; j <= aNbSamples; j++)
++    {
++      aLookAt(theParams[i] + j * (theParams[i + 1] - theParams[i]) / aNbSamples);
++    }
++  }
++  const occ::handle<Geom_BSplineCurve> aBSpline = occ::down_cast<Geom_BSplineCurve>(theCurve);
++  if (aBSpline.IsNull())
++  {
++    return std::sqrt(aSquare);
++  }
++  for (size_t i = 1; i + 1 < theParams.size(); i++)
++  {
++    int aSpan = 0, aSpanEnd = 0;
++    aBSpline->LocateU(theParams[i], Precision::PConfusion(), aSpan, aSpanEnd);
++    const int aReach = aBSpline->Degree();
++    for (int k = std::max(1, aSpan - aReach);
++         k < std::min(aBSpline->NbKnots(), aSpanEnd + aReach);
++         k++)
++    {
++      for (int j = 0; j < 4; j++)
++      {
++        aLookAt(aBSpline->Knot(k) + 0.25 * j * (aBSpline->Knot(k + 1) - aBSpline->Knot(k)));
+       }
++    }
++  }
++  return std::sqrt(aSquare);
++}
+ 
+-      bool   isSameCurve = false;
+-      double aNewF       = aFirst;
+-      double aNewL       = aLast;
+-      if (aPCurve == aPCurveSeq.Last())
++//=================================================================================================
++
++// How many times the faces on the surface of theFace have theEdge in their wires, and the
++// orientation it has in the last of them. An edge carries two pcurves on a surface it was a seam
++// of, also when a boolean has left it at the end of a face, where only one of them is used.
++static int CountUsesOnSurface(const TopoDS_Edge&                    theEdge,
++                              const TopoDS_Face&                    theFace,
++                              const NCollection_List<TopoDS_Shape>& theFaces,
++                              const NCollection_DataMap<TopoDS_Shape,
++                                                        TopoDS_Shape,
++                                                        TopTools_ShapeMapHasher>& theFaceNewFace,
++                              TopAbs_Orientation&                   theOrientation)
++{
++  TopLoc_Location                                        aLoc;
++  const occ::handle<Geom_Surface>&                       aSurf = BRep_Tool::Surface(theFace, aLoc);
++  NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> aSeen;
++  int                                                    aNbUses = 0;
++  for (NCollection_List<TopoDS_Shape>::Iterator anItF(theFaces); anItF.More(); anItF.Next())
++  {
++    TopoDS_Face aFace = TopoDS::Face(anItF.Value());
++    if (theFaceNewFace.IsBound(aFace))
++    {
++      aFace = TopoDS::Face(theFaceNewFace(aFace));
++    }
++    TopLoc_Location anOtherLoc;
++    if (!aSeen.Add(aFace) || BRep_Tool::Surface(aFace, anOtherLoc) != aSurf || anOtherLoc != aLoc)
++    {
++      continue;
++    }
++    for (TopExp_Explorer anExp(aFace.Oriented(TopAbs_FORWARD), TopAbs_EDGE); anExp.More();
++         anExp.Next())
++    {
++      if (anExp.Current().IsSame(theEdge))
+       {
+-        isSameCurve = true;
++        theOrientation = anExp.Current().Orientation();
++        aNbUses++;
+       }
+-      else if (aType == aCurrentType)
++    }
++  }
++  return aNbUses;
++}
++
++//=================================================================================================
++
++bool ShapeUpgrade_UnifySameDomain::UnionPCurves(const NCollection_Sequence<TopoDS_Shape>& theChain,
++                                                const std::vector<double>&                theParams,
++                                                const double                              theMaxTol,
++                                                TopoDS_Edge&                              theEdge)
++{
++  double                        aFirst3d, aLast3d;
++  const occ::handle<Geom_Curve> aCurve = BRep_Tool::Curve(theEdge, aFirst3d, aLast3d);
++  double                        aGap   = 0.;
++
++  std::vector<ChainPiece> aPieces;
++  for (const TopoDS_Shape& anEdge : theChain)
++  {
++    aPieces.emplace_back(anEdge);
++  }
++
++  struct OnSurface
++  {
++    TopoDS_Face               Face;
++    occ::handle<Geom2d_Curve> PCurves[2]; // the second one of a seam only
++  };
++
++  std::vector<OnSurface>                aResults;
++  const NCollection_List<TopoDS_Shape>& aFaceList = myEFmap.FindFromKey(theChain.First());
++  for (const TopoDS_Shape& anOldFace : aFaceList)
++  {
++    if (myFacePlaneMap.IsBound(anOldFace))
++    {
++      continue;
++    }
++    OnSurface aResult;
++    aResult.Face = TopoDS::Face(myFaceNewFace.IsBound(anOldFace) ? myFaceNewFace(anOldFace) : anOldFace);
++    aResult.Face.Orientation(TopAbs_FORWARD); // to get proper pcurves of seam edges
++
++    const BRepAdaptor_Surface anAdaptor(aResult.Face, false);
++    if (anAdaptor.GetType() == GeomAbs_Plane)
++    {
++      continue;
++    }
++    TopLoc_Location                 aLoc;
++    const occ::handle<Geom_Surface> aSurf = BRep_Tool::Surface(aResult.Face, aLoc);
++    if (std::any_of(aResults.begin(), aResults.end(), [&](const OnSurface& theOther) {
++          TopLoc_Location anOtherLoc;
++          return BRep_Tool::Surface(theOther.Face, anOtherLoc) == aSurf && anOtherLoc == aLoc;
++        }))
++    {
++      continue;
++    }
++
++    std::vector<occ::handle<Geom2d_Curve>> aSides[2];
++    for (const ChainPiece& aPiece : aPieces)
++    {
++      double                    aF, aL;
++      occ::handle<Geom2d_Curve> aPCurves[2];
++      aPCurves[0] = BRep_Tool::CurveOnSurface(aPiece.Edge, aResult.Face, aF, aL);
++      aPCurves[1] =
++        BRep_Tool::CurveOnSurface(TopoDS::Edge(aPiece.Edge.Reversed()), aResult.Face, aF, aL);
++      if (aPCurves[0].IsNull() || std::abs(aF - aPiece.First) > Precision::PConfusion()
++          || std::abs(aL - aPiece.Last) > Precision::PConfusion())
+       {
+-        Geom2dAdaptor_Curve aPrevAdaptor(aPCurveSeq.Last());
+-        switch (aType)
++        return false;
++      }
++      TopAbs_Orientation anOrientation = aPiece.Edge.Orientation();
++      if (aPCurves[0] == aPCurves[1])
++      {
++        aPCurves[1].Nullify();
++      }
++      else if (CountUsesOnSurface(aPiece.Edge, aResult.Face, aFaceList, myFaceNewFace, anOrientation)
++               == 1)
++      {
++        if (anOrientation != aPiece.Edge.Orientation())
+         {
+-          case GeomAbs_Line: {
+-            gp_Lin2d aPrevLin  = aPrevAdaptor.Line();
+-            gp_Pnt2d aFirstP2d = aPCurve->Value(aFirst);
+-            gp_Pnt2d aLastP2d  = aPCurve->Value(aLast);
+-            if (aPrevLin.Contains(aFirstP2d, Precision::Confusion())
+-                && aPrevLin.Contains(aLastP2d, Precision::Confusion()))
+-            {
+-              isSameCurve = true;
+-              gp_Pnt2d p1 = anAdaptor.Value(aFirst);
+-              gp_Pnt2d p2 = anAdaptor.Value(aLast);
+-              aNewF       = ElCLib::Parameter(aPrevLin, p1);
+-              aNewL       = ElCLib::Parameter(aPrevLin, p2);
+-              if (aNewF > aNewL)
+-              {
+-                double aTmp = aNewF;
+-                aNewF       = aNewL;
+-                aNewL       = aTmp;
+-              }
+-            }
+-            break;
+-          }
+-          case GeomAbs_Circle: {
+-            gp_Circ2d aCirc     = anAdaptor.Circle();
+-            gp_Circ2d aPrevCirc = aPrevAdaptor.Circle();
+-            if (aCirc.Location().Distance(aPrevCirc.Location()) <= Precision::Confusion()
+-                && std::abs(aCirc.Radius() - aPrevCirc.Radius()) <= Precision::Confusion())
+-            {
+-              isSameCurve = true;
+-              gp_Pnt2d p1 = anAdaptor.Value(aFirst);
+-              gp_Pnt2d p2 = anAdaptor.Value(aLast);
+-              aNewF       = ElCLib::Parameter(aPrevCirc, p1);
+-              aNewL       = ElCLib::Parameter(aPrevCirc, p2);
+-              if (aNewF > aNewL)
+-              {
+-                double aTmp = aNewF;
+-                aNewF       = aNewL;
+-                aNewL       = aTmp;
+-              }
+-            }
+-            break;
+-          }
+-          default:
+-            break;
++          aPCurves[0] = aPCurves[1];
+         }
++        aPCurves[1].Nullify();
+       }
+-      if (isSameCurve)
++      for (int aSide = 0; aSide < 2; aSide++)
+       {
+-        if (aForwardsSeq.Last())
++        if (occ::handle<Geom2d_TrimmedCurve> aTrimmed =
++              occ::down_cast<Geom2d_TrimmedCurve>(aPCurves[aSide]))
+         {
+-          aLastsSeq.ChangeLast() = aNewL;
++          aPCurves[aSide] = aTrimmed->BasisCurve();
+         }
+-        else
++        if (!aPCurves[aSide].IsNull())
+         {
+-          aFirstsSeq.ChangeLast() = aNewF;
++          aSides[aSide].push_back(aPCurves[aSide]);
+         }
+       }
+-      else
+-      {
+-        occ::handle<Geom2d_Curve> aCopyPCurve = occ::down_cast<Geom2d_Curve>(aPCurve->Copy());
+-        if (aCopyPCurve->IsKind(STANDARD_TYPE(Geom2d_TrimmedCurve)))
+-        {
+-          aCopyPCurve = (occ::down_cast<Geom2d_TrimmedCurve>(aCopyPCurve))->BasisCurve();
+-        }
+-
+-        aPCurveSeq.Append(aCopyPCurve);
+-        aFirstsSeq.Append(aFirst);
+-        aLastsSeq.Append(aLast);
+-        aForwardsSeq.Append(isForward);
+-        aCurrentType = aType;
+-        TopoDS_Vertex aV;
+-        TopExp::CommonVertex(aPrevEdge, anEdge, aV);
+-        double aTol = BRep_Tool::Tolerance(aV);
+-        aTolVerSeq.Append(aTol);
+-      }
+-      aPrevEdge = anEdge;
+     }
+-
+-    occ::handle<Geom2d_Curve> aResPCurve;
+-    double                    aResFirst, aResLast;
+-    if (aPCurveSeq.Length() == 1)
++    if (!aSides[1].empty() && aSides[1].size() != aPieces.size())
+     {
+-      aResPCurve = aPCurveSeq.Last();
+-      aResFirst  = aFirstsSeq.Last();
+-      aResLast   = aLastsSeq.Last();
+-      if (!aForwardsSeq.Last())
+-      {
+-        double aNewLast  = aResPCurve->ReversedParameter(aResFirst);
+-        double aNewFirst = aResPCurve->ReversedParameter(aResLast);
+-        aResPCurve->Reverse();
+-        aResFirst = aNewFirst;
+-        aResLast  = aNewLast;
+-      }
++      return false; // a seam in one part only
+     }
+-    else
++
++    for (int aSide = 0; aSide < 2 && !aSides[aSide].empty(); aSide++)
+     {
+-      // C1 concatenation for PCurveSeq
+-      NCollection_Array1<occ::handle<Geom2d_BSplineCurve>> tab_c2d(0, aPCurveSeq.Length() - 1);
+-      for (int i = 1; i <= aPCurveSeq.Length(); i++)
++      aResult.PCurves[aSide] = JoinPCurves(aPieces, aSides[aSide], theParams, anAdaptor, theMaxTol);
++      if (aResult.PCurves[aSide].IsNull())
+       {
+-        occ::handle<Geom2d_TrimmedCurve> aTrPCurve =
+-          new Geom2d_TrimmedCurve(aPCurveSeq(i), aFirstsSeq(i), aLastsSeq(i));
+-        if (!aForwardsSeq(i))
+-        {
+-          aTrPCurve->Reverse();
+-        }
+-        tab_c2d(i - 1) = Geom2dConvert::CurveToBSplineCurve(aTrPCurve);
+-        Geom2dConvert::C0BSplineToC1BSplineCurve(tab_c2d(i - 1), Precision::Confusion());
++        return false;
+       }
+-
+-      NCollection_Array1<double> tabtolvertex(0, aTolVerSeq.Length() - 1);
+-      for (int i = 1; i <= aTolVerSeq.Length(); i++)
+-      {
+-        double aTol         = aTolVerSeq(i);
+-        tabtolvertex(i - 1) = aTol;
+-        if (aTol > aMaxTol)
+-        {
+-          aMaxTol = aTol;
+-        }
+-      }
+-
+-      occ::handle<NCollection_HArray1<occ::handle<Geom2d_BSplineCurve>>>
+-                                            concatc2d;    // array of the concatenated curves
+-      occ::handle<NCollection_HArray1<int>> ArrayOfInd2d; // array of the remaining Vertex
+-      bool                                  aClosedFlag = false;
+-      Geom2dConvert::ConcatC1(tab_c2d,
+-                              tabtolvertex,
+-                              ArrayOfInd2d,
+-                              concatc2d,
+-                              aClosedFlag,
+-                              Precision::Confusion()); // C1 concatenation
+-
+-      if (concatc2d->Length() > 1)
+-      {
+-        Geom2dConvert_CompCurveToBSplineCurve Concat2d(concatc2d->Value(concatc2d->Lower()));
+-
+-        for (int i = concatc2d->Lower() + 1; i <= concatc2d->Upper(); i++)
+-        {
+-          Concat2d.Add(concatc2d->Value(i), aMaxTol, true);
+-        }
+-
+-        concatc2d->SetValue(concatc2d->Lower(), Concat2d.BSplineCurve());
+-      }
+-      occ::handle<Geom2d_BSplineCurve> aBSplineCurve = concatc2d->Value(concatc2d->Lower());
+-      aResPCurve                                     = aBSplineCurve;
+-      aResFirst                                      = aBSplineCurve->FirstParameter();
+-      aResLast                                       = aBSplineCurve->LastParameter();
++      aGap = std::max(aGap,
++                      DistanceFromPCurve(aCurve, aResult.PCurves[aSide], anAdaptor, theParams));
+     }
+-    ResPCurves.Append(aResPCurve);
+-    ResFirsts.Append(aResFirst);
+-    ResLasts.Append(aResLast);
++    aResults.push_back(aResult);
+   }
+-
+-  BRep_Builder aBuilder;
+-
+-  // Check the results for consistency
+-  bool   IsBadRange = false;
+-  double aRange3d   = aLast3d - aFirst3d;
+-  for (int ii = 1; ii <= ResPCurves.Length(); ii++)
++  if (aGap > theMaxTol)
+   {
+-    double aRange = ResLasts(ii) - ResFirsts(ii);
+-    if (std::abs(aRange3d - aRange) > aMaxTol)
+-    {
+-      IsBadRange = true;
+-    }
++    return false;
+   }
+ 
+-  if (IsBadRange)
++  const double aTol = std::max(aGap, BRep_Tool::Tolerance(theEdge));
++  BRep_Builder aBuilder;
++  aBuilder.UpdateEdge(theEdge, aTol);
++  for (const OnSurface& aResult : aResults)
+   {
+-    for (int ii = 1; ii <= ResPCurves.Length(); ii++)
++    if (aResult.PCurves[1].IsNull())
+     {
+-      const TopoDS_Face&                   aFace = TopoDS::Face(aFaceSeq(ii));
+-      occ::handle<Geom_Surface>            aSurf = BRep_Tool::Surface(aFace);
+-      occ::handle<ShapeAnalysis_Surface>   aSAS  = new ShapeAnalysis_Surface(aSurf);
+-      ShapeConstruct_ProjectCurveOnSurface aToolProj;
+-      aToolProj.Init(aSAS, Precision::Confusion());
+-      occ::handle<Geom2d_Curve> aNewPCurve;
+-      if (aToolProj.Perform(aCurve, aFirst3d, aLast3d, aNewPCurve))
+-      {
+-        ResPCurves(ii) = aNewPCurve;
+-      }
+-      else
+-      {
+-        // Reparametrize pcurve
+-        occ::handle<Geom2d_TrimmedCurve> aTrPCurve =
+-          new Geom2d_TrimmedCurve(ResPCurves(ii), ResFirsts(ii), ResLasts(ii));
+-        occ::handle<Geom2d_BSplineCurve> aBSplinePCurve =
+-          Geom2dConvert::CurveToBSplineCurve(aTrPCurve);
+-        NCollection_Array1<double> aKnots(aBSplinePCurve->Knots());
+-        BSplCLib::Reparametrize(aFirst3d, aLast3d, aKnots);
+-        aBSplinePCurve->SetKnots(aKnots);
+-        ResPCurves(ii) = aBSplinePCurve;
+-      }
+-      ResFirsts(ii) = aFirst3d;
+-      ResLasts(ii)  = aLast3d;
++      aBuilder.UpdateEdge(theEdge, aResult.PCurves[0], aResult.Face, aTol);
+     }
+-  }
+-
+-  // Reparametrize pcurves if needed
+-  if (!ResPCurves.IsEmpty())
+-  {
+-    for (int ii = 1; ii <= ResPCurves.Length(); ii++)
++    else
+     {
+-      if (std::abs(aFirst3d - ResFirsts(ii)) > aMaxTol
+-          || std::abs(aLast3d - ResLasts(ii)) > aMaxTol)
+-      {
+-        Geom2dAdaptor_Curve aGAcurve(ResPCurves(ii));
+-        GeomAbs_CurveType   aType = aGAcurve.GetType();
+-        if (aType == GeomAbs_Line)
+-        {
+-          gp_Lin2d aLin2d   = aGAcurve.Line();
+-          gp_Dir2d aDir2d   = aLin2d.Direction();
+-          gp_Pnt2d aPnt2d   = aGAcurve.Value(ResFirsts(ii));
+-          gp_Vec2d anOffset = -aDir2d;
+-          anOffset *= aFirst3d;
+-          aPnt2d.Translate(anOffset);
+-          occ::handle<Geom2d_Line> aNewLine2d = new Geom2d_Line(aPnt2d, aDir2d);
+-          ResPCurves(ii)                      = aNewLine2d;
+-        }
+-        else if (aType == GeomAbs_Circle)
+-        {
+-          gp_Circ2d aCirc2d   = aGAcurve.Circle();
+-          double    aRadius   = aCirc2d.Radius();
+-          gp_Ax22d  aPosition = aCirc2d.Position();
+-          gp_Pnt2d  aLocation = aCirc2d.Location();
+-          double    anOffset  = ResFirsts(ii) - aFirst3d;
+-          aPosition.Rotate(aLocation, anOffset);
+-          occ::handle<Geom2d_Circle> aNewCircle2d = new Geom2d_Circle(aPosition, aRadius);
+-          ResPCurves(ii)                          = aNewCircle2d;
+-        }
+-        else // general case
+-        {
+-          occ::handle<Geom2d_TrimmedCurve> aTrPCurve =
+-            new Geom2d_TrimmedCurve(ResPCurves(ii), ResFirsts(ii), ResLasts(ii));
+-          occ::handle<Geom2d_BSplineCurve> aBSplinePCurve =
+-            Geom2dConvert::CurveToBSplineCurve(aTrPCurve);
+-          NCollection_Array1<double> aKnots(aBSplinePCurve->Knots());
+-          BSplCLib::Reparametrize(aFirst3d, aLast3d, aKnots);
+-          aBSplinePCurve->SetKnots(aKnots);
+-          ResPCurves(ii) = aBSplinePCurve;
+-        }
+-        ResFirsts(ii) = aFirst3d;
+-        ResLasts(ii)  = aLast3d;
+-      } // if ranges > aMaxTol
+-    } // for (int ii = 1; ii <= ResPCurves.Length(); ii++)
+-  }
+-
+-  if (anIsSeam)
+-  {
+-    aBuilder.UpdateEdge(theEdge, ResPCurves(1), ResPCurves(2), TopoDS::Face(aFaceSeq(1)), aTolEdge);
+-  }
+-  else
+-  {
+-    for (int j = 1; j <= ResPCurves.Length(); j++)
+-    {
+-      aBuilder.UpdateEdge(theEdge, ResPCurves(j), TopoDS::Face(aFaceSeq(j)), aTolEdge);
++      aBuilder.UpdateEdge(theEdge, aResult.PCurves[0], aResult.PCurves[1], aResult.Face, aTol);
+     }
+   }
++  return true;
+ }
+ 
+ //=======================================================================
+@@ -2188,15 +2138,9 @@
+                                    TopTools_ShapeMapHasher>& theVFmap,
+   TopoDS_Edge&                                               OutEdge)
+ {
+-  ShapeAnalysis_Edge sae;
+-  BRep_Builder       B;
++  BRep_Builder B;
+   // union edges in chain
+-  int                     j;
+-  double                  fp1, lp1, fp2, lp2;
+-  bool                    IsUnionOfLinesPossible   = true;
+-  bool                    IsUnionOfCirclesPossible = true;
+-  occ::handle<Geom_Curve> c3d1, c3d2;
+-  for (j = 1; j < theChain.Length(); j++)
++  for (int j = 1; j < theChain.Length(); j++)
+   {
+     TopoDS_Edge edge1 = TopoDS::Edge(theChain.Value(j));
+     TopoDS_Edge edge2 = TopoDS::Edge(theChain.Value(j + 1));
+@@ -2255,269 +2199,163 @@
+       B.Add(NewEdge, StartVertex);
+       B.Add(NewEdge, EndVertex);
+       B.Degenerated(NewEdge, true);
++      // It goes along the face itself, and the chain along the shape, where the face may be
++      // reversed. Turned the wrong way it left a pole open, and a second edge was added there.
++      if (edgeFirst.Orientation() != OrOfE1OnFace)
++      {
++        NewEdge.Reverse();
++      }
+       OutEdge = NewEdge;
+       return true;
+     }
++  }
+ 
+-    c3d1 = BRep_Tool::Curve(edge1, fp1, lp1);
+-    c3d2 = BRep_Tool::Curve(edge2, fp2, lp2);
+-
+-    BRepAdaptor_Curve aBAcurve1(edge1);
+-    BRepAdaptor_Curve aBAcurve2(edge2);
+-    gp_Dir            aDir1, aDir2;
+-
+-    if (c3d1.IsNull() || c3d2.IsNull())
++  std::vector<ChainPiece> aPieces;
++  for (const TopoDS_Shape& anEdge : theChain)
++  {
++    aPieces.emplace_back(anEdge);
++    if (aPieces.back().Curve.IsNull())
+     {
+       return false;
+     }
++  }
++  const auto isEach = [&](const auto& theCondition) {
++    return std::all_of(aPieces.begin(), aPieces.end(), theCondition);
++  };
++  const bool isLine = isEach([](const ChainPiece& thePiece) {
++    gp_Dir aDir;
++    return IsLinear(BRepAdaptor_Curve(thePiece.Edge), aDir);
++  });
++  const bool isCircle = isEach([](const ChainPiece& thePiece) {
++    return thePiece.Curve->IsKind(STANDARD_TYPE(Geom_Circle));
++  });
++  const bool isBSpline = isEach([](const ChainPiece& thePiece) {
++    return thePiece.Curve->IsKind(STANDARD_TYPE(Geom_BSplineCurve))
++           || thePiece.Curve->IsKind(STANDARD_TYPE(Geom_BezierCurve));
++  });
+ 
+-    if (c3d1->IsKind(STANDARD_TYPE(Geom_TrimmedCurve)))
++  TopoDS_Vertex V[2] = {TopExp::FirstVertex(aPieces.front().Edge, true),
++                        TopExp::LastVertex(aPieces.back().Edge, true)};
++  bool          isClosed = V[0].IsSame(V[1]);
++  if (!isClosed && isCircle)
++  {
++    // two vertices at one point still close a circle
++    const double aTol = std::max(BRep_Tool::Tolerance(V[0]), BRep_Tool::Tolerance(V[1]));
++    if (BRep_Tool::Pnt(V[0]).SquareDistance(BRep_Tool::Pnt(V[1])) < aTol * aTol)
+     {
+-      occ::handle<Geom_TrimmedCurve> tc = occ::down_cast<Geom_TrimmedCurve>(c3d1);
+-      c3d1                              = tc->BasisCurve();
++      isClosed = true;
++      V[1]     = TopoDS::Vertex(V[0].Reversed());
+     }
+-    if (c3d2->IsKind(STANDARD_TYPE(Geom_TrimmedCurve)))
++  }
++
++  // The joined edge may lie as far from the faces and from its parts as they were allowed to.
++  double aMaxTol = myLinTol, aPartsTol = Precision::Confusion();
++  for (const ChainPiece& aPiece : aPieces)
++  {
++    aPartsTol = std::max(aPartsTol, BRep_Tool::Tolerance(aPiece.Edge));
++    aMaxTol   = std::max({aMaxTol,
++                          BRep_Tool::Tolerance(aPiece.Edge),
++                          BRep_Tool::Tolerance(TopExp::FirstVertex(aPiece.Edge)),
++                          BRep_Tool::Tolerance(TopExp::LastVertex(aPiece.Edge))});
++  }
++
++  occ::handle<Geom_Curve> aCurve;
++  std::vector<double>     aParams(1, 0.);
++  if (isLine)
++  {
++    const gp_Pnt aStart = aPieces.front().Start(), anEnd = aPieces.back().End();
++    if (isClosed || aStart.Distance(anEnd) < Precision::Confusion())
+     {
+-      occ::handle<Geom_TrimmedCurve> tc = occ::down_cast<Geom_TrimmedCurve>(c3d2);
+-      c3d2                              = tc->BasisCurve();
++      return false;
+     }
+-    if (IsLinear(aBAcurve1, aDir1) && IsLinear(aBAcurve2, aDir2))
++    const gp_Lin aLine(aStart, gp_Vec(aStart, anEnd));
++    aCurve = new Geom_Line(aLine);
++    for (const ChainPiece& aPiece : aPieces)
+     {
+-      occ::handle<Geom_Line> L1 = occ::down_cast<Geom_Line>(c3d1);
+-      occ::handle<Geom_Line> L2 = occ::down_cast<Geom_Line>(c3d2);
+-      if (!aDir1.IsParallel(aDir2, myAngTol))
+-      {
+-        IsUnionOfLinesPossible = false;
+-      }
+-    }
+-    else
++      aParams.push_back(ElCLib::Parameter(aLine, aPiece.End()));
++    }
++  }
++  else if (isCircle)
++  {
++    // begins where the first part does, and goes the way the chain goes
++    const gp_Circ aCircle = occ::down_cast<Geom_Circle>(aPieces.front().Curve)->Circ();
++    const gp_Dir  anAxis  = aPieces.front().IsAlong ? aCircle.Axis().Direction()
++                                                    : aCircle.Axis().Direction().Reversed();
++    aCurve = new Geom_Circle(gp_Ax2(aCircle.Location(),
++                                    anAxis,
++                                    gp_Vec(aCircle.Location(), aPieces.front().Start())),
++                             aCircle.Radius());
++    for (const ChainPiece& aPiece : aPieces)
+     {
+-      IsUnionOfLinesPossible = false;
++      aParams.push_back(aParams.back() + aPiece.Last - aPiece.First);
+     }
+-    if (c3d1->IsKind(STANDARD_TYPE(Geom_Circle)) && c3d2->IsKind(STANDARD_TYPE(Geom_Circle)))
++    if (isClosed)
+     {
+-      occ::handle<Geom_Circle> C1  = occ::down_cast<Geom_Circle>(c3d1);
+-      occ::handle<Geom_Circle> C2  = occ::down_cast<Geom_Circle>(c3d2);
+-      gp_Pnt                   P01 = C1->Location();
+-      gp_Pnt                   P02 = C2->Location();
+-      if (P01.Distance(P02) > Precision::Confusion())
++      if (std::abs(aParams.back() - 2. * M_PI) * aCircle.Radius() > aMaxTol)
+       {
+-        IsUnionOfCirclesPossible = false;
++        return false;
+       }
++      aParams.back() = 2. * M_PI;
+     }
+-    else
++    else if (aParams.back() >= 2. * M_PI)
+     {
+-      IsUnionOfCirclesPossible = false;
++      return false;
+     }
+   }
+-  if (IsUnionOfLinesPossible && IsUnionOfCirclesPossible)
++  else if (isBSpline && myConcatBSplines)
+   {
++    aCurve = JoinBSplines(aPieces, aMaxTol, aParams);
++  }
++  if (aCurve.IsNull())
++  {
+     return false;
+   }
+ 
+-  // union of lines is possible
+-  if (IsUnionOfLinesPossible)
++  double aTol = 0.;
++  for (size_t i = 0; i < aPieces.size(); i++)
+   {
+-    TopoDS_Vertex V[2];
+-    V[0]       = sae.FirstVertex(TopoDS::Edge(theChain.First()));
+-    gp_Pnt PV1 = BRep_Tool::Pnt(V[0]);
+-    V[1]       = sae.LastVertex(TopoDS::Edge(theChain.Last()));
+-    gp_Pnt PV2 = BRep_Tool::Pnt(V[1]);
+-    gp_Vec Vec(PV1, PV2);
+-    if (mySafeInputMode)
++    if (aParams[i + 1] <= aParams[i])
+     {
+-      for (int k = 0; k < 2; k++)
+-      {
+-        if (!myContext->IsRecorded(V[k]))
+-        {
+-          TopoDS_Vertex Vcopy = TopoDS::Vertex(V[k].EmptyCopied());
+-          myContext->Replace(V[k], Vcopy);
+-          V[k] = Vcopy;
+-        }
+-        else
+-        {
+-          V[k] = TopoDS::Vertex(myContext->Apply(V[k]));
+-        }
+-      }
++      return false;
+     }
+-    occ::handle<Geom_Line>         L    = new Geom_Line(gp_Ax1(PV1, Vec));
+-    double                         dist = PV1.Distance(PV2);
+-    occ::handle<Geom_TrimmedCurve> tc   = new Geom_TrimmedCurve(L, 0.0, dist);
+-    TopoDS_Edge                    E;
+-    B.MakeEdge(E, tc, Precision::Confusion());
+-    B.Add(E, V[0]);
+-    B.Add(E, V[1]);
+-    B.UpdateVertex(V[0], 0., E, 0.);
+-    B.UpdateVertex(V[1], dist, E, 0.);
+-    UnionPCurves(theChain, E);
+-    OutEdge = E;
+-    return true;
++    aTol = std::max({aTol,
++                     aCurve->Value(aParams[i]).Distance(aPieces[i].Start()),
++                     aCurve->Value(aParams[i + 1]).Distance(aPieces[i].End())});
+   }
+-
+-  if (IsUnionOfCirclesPossible)
++  if (aTol > aMaxTol)
+   {
+-    double                  f, l;
+-    TopoDS_Edge             FE  = TopoDS::Edge(theChain.First());
+-    occ::handle<Geom_Curve> c3d = BRep_Tool::Curve(FE, f, l);
++    return false;
++  }
++  aTol = (aTol < Precision::PConfusion()) ? aPartsTol : aPartsTol + aTol;
+ 
+-    if (c3d->IsKind(STANDARD_TYPE(Geom_TrimmedCurve)))
++  if (mySafeInputMode && !isBSpline && !isClosed)
++  {
++    for (TopoDS_Vertex& aVertex : V)
+     {
+-      occ::handle<Geom_TrimmedCurve> tc = occ::down_cast<Geom_TrimmedCurve>(c3d);
+-      c3d                               = tc->BasisCurve();
+-    }
+-    occ::handle<Geom_Circle> Cir = occ::down_cast<Geom_Circle>(c3d);
+-
+-    TopoDS_Vertex V[2];
+-    V[0]          = sae.FirstVertex(FE);
+-    V[1]          = sae.LastVertex(TopoDS::Edge(theChain.Last()));
+-    bool isClosed = V[0].IsSame(V[1]);
+-    if (!isClosed)
+-    {
+-      // additionally check the points for equality to make a final decision about closedness of the
+-      // result curve
+-      gp_Pnt aP0  = BRep_Tool::Pnt(V[0]);
+-      gp_Pnt aP1  = BRep_Tool::Pnt(V[1]);
+-      double aTol = std::max(BRep_Tool::Tolerance(V[0]), BRep_Tool::Tolerance(V[1]));
+-      if (aP0.SquareDistance(aP1) < aTol * aTol)
++      if (!myContext->IsRecorded(aVertex))
+       {
+-        isClosed = true;
+-        V[1]     = V[0];
+-        V[1].Reverse();
++        TopoDS_Vertex Vcopy = TopoDS::Vertex(aVertex.EmptyCopied());
++        myContext->Replace(aVertex, Vcopy);
++        aVertex = Vcopy;
+       }
+-    }
+-    TopoDS_Edge E;
+-    if (isClosed)
+-    {
+-      // closed chain
+-      BRepAdaptor_Curve        adef(FE);
+-      occ::handle<Geom_Circle> Cir1;
+-      double                   FP, LP;
+-      if (FE.Orientation() == TopAbs_FORWARD)
+-      {
+-        FP = adef.FirstParameter();
+-        LP = adef.LastParameter();
+-      }
+       else
+       {
+-        FP = adef.LastParameter();
+-        LP = adef.FirstParameter();
+-      }
+-      if (std::abs(FP) < Precision::PConfusion())
+-      {
+-        B.MakeEdge(E, Cir, Precision::Confusion());
+-        B.Add(E, V[0]);
+-        B.Add(E, V[1]);
+-        E.Orientation(FE.Orientation());
+-      }
+-      else
+-      {
+-        GC_MakeCircle MC1(adef.Value(FP), adef.Value((FP + LP) * 0.5), adef.Value(LP));
+-        if (MC1.IsDone())
+-        {
+-          Cir1 = MC1.Value();
+-        }
+-        else
+-        {
+-          return false;
+-        }
+-        B.MakeEdge(E, Cir1, Precision::Confusion());
+-        B.Add(E, V[0]);
+-        B.Add(E, V[1]);
++        aVertex = TopoDS::Vertex(myContext->Apply(aVertex));
+       }
+     }
+-    else // open chain
+-    {
+-      double        ParamFirst     = BRep_Tool::Parameter(V[0], FE);
+-      TopoDS_Vertex VertexLastOnFE = sae.LastVertex(FE);
+-      double        ParamLast      = BRep_Tool::Parameter(VertexLastOnFE, FE);
+-
+-      if (mySafeInputMode)
+-      {
+-        for (int k = 0; k < 2; k++)
+-        {
+-          if (!myContext->IsRecorded(V[k]))
+-          {
+-            TopoDS_Vertex Vcopy = TopoDS::Vertex(V[k].EmptyCopied());
+-            myContext->Replace(V[k], Vcopy);
+-            V[k] = Vcopy;
+-          }
+-          else
+-          {
+-            V[k] = TopoDS::Vertex(myContext->Apply(V[k]));
+-          }
+-        }
+-      }
+-
+-      gp_Pnt PointFirst = BRep_Tool::Pnt(V[0]);
+-      while (std::abs(ParamLast - ParamFirst) > 7 * M_PI / 8)
+-      {
+-        ParamLast = (ParamFirst + ParamLast) / 2;
+-      }
+-      BRepAdaptor_Curve        BAcurveFE(FE);
+-      gp_Pnt                   PointLast = BAcurveFE.Value(ParamLast);
+-      gp_Pnt                   Origin    = Cir->Circ().Location();
+-      gp_Dir                   Dir1      = gp_Vec(Origin, PointFirst);
+-      gp_Dir                   Dir2      = gp_Vec(Origin, PointLast);
+-      gp_Dir                   Vdir      = Dir1 ^ Dir2;
+-      gp_Ax2                   anAx2(Origin, Vdir, Dir1);
+-      occ::handle<Geom_Circle> aNewCircle       = new Geom_Circle(anAx2, Cir->Radius());
+-      gp_Pnt                   PointLastInChain = BRep_Tool::Pnt(V[1]);
+-      gp_Dir                   DirLastInChain   = gp_Vec(Origin, PointLastInChain);
+-      double                   lpar             = Dir1.AngleWithRef(DirLastInChain, Vdir);
+-      if (lpar < 0.)
+-      {
+-        lpar += 2 * M_PI;
+-      }
+-
+-      occ::handle<Geom_TrimmedCurve> tc = new Geom_TrimmedCurve(aNewCircle, 0., lpar);
+-      B.MakeEdge(E, tc, Precision::Confusion());
+-      B.Add(E, V[0]);
+-      B.Add(E, V[1]);
+-      B.UpdateVertex(V[0], 0., E, 0.);
+-      B.UpdateVertex(V[1], lpar, E, 0.);
+-    }
+-    UnionPCurves(theChain, E);
+-    OutEdge = E;
+-    return true;
+   }
+-  if (theChain.Length() > 1 && myConcatBSplines)
++
++  TopoDS_Edge E;
++  B.MakeEdge(E, aCurve, aTol);
++  B.Add(E, V[0].Oriented(TopAbs_FORWARD));
++  B.Add(E, V[1].Oriented(TopAbs_REVERSED));
++  B.Range(E, aParams.front(), aParams.back());
++  if (!UnionPCurves(theChain, aParams, aMaxTol, E))
+   {
+-    // second step: union edges with various curves
+-    // skl for bug 0020052 from Mantis: perform such unions
+-    // only if curves are bspline or bezier
+-
+-    TopoDS_Vertex VF        = sae.FirstVertex(TopoDS::Edge(theChain.First()));
+-    TopoDS_Vertex VL        = sae.LastVertex(TopoDS::Edge(theChain.Last()));
+-    bool          NeedUnion = true;
+-    for (j = 1; j <= theChain.Length(); j++)
+-    {
+-      TopoDS_Edge             edge = TopoDS::Edge(theChain.Value(j));
+-      TopLoc_Location         Loc;
+-      occ::handle<Geom_Curve> c3d = BRep_Tool::Curve(edge, Loc, fp1, lp1);
+-      if (c3d.IsNull())
+-      {
+-        continue;
+-      }
+-      if (c3d->IsKind(STANDARD_TYPE(Geom_TrimmedCurve)))
+-      {
+-        occ::handle<Geom_TrimmedCurve> tc = occ::down_cast<Geom_TrimmedCurve>(c3d);
+-        c3d                               = tc->BasisCurve();
+-      }
+-      if ((c3d->IsKind(STANDARD_TYPE(Geom_BSplineCurve))
+-           || c3d->IsKind(STANDARD_TYPE(Geom_BezierCurve))))
+-      {
+-        continue;
+-      }
+-      NeedUnion = false;
+-      break;
+-    }
+-    if (NeedUnion)
+-    {
+-      OutEdge = GlueEdgesWith3DCurves(theChain, VF, VL);
+-      return true;
+-    }
++    return false;
+   }
+-  return false;
++  OutEdge = E;
++  return true;
+ }
+ 
+ //=======================================================================
+@@ -2833,14 +2671,30 @@
+         {
+           break;
+         }
++        const TopoDS_Edge aLastEdge = TopoDS::Edge(j == 0 ? aChain.First() : aChain.Last());
+         const NCollection_List<TopoDS_Shape>& aLE = aMapVE.FindFromKey(V[j]);
+         for (NCollection_List<TopoDS_Shape>::Iterator itL(aLE); itL.More(); itL.Next())
+         {
+           edge = TopoDS::Edge(itL.Value());
+           if (!aUsedEdges.Contains(edge))
+           {
++            // Past a vertex to be kept nothing but a pole of a surface goes on, along the
++            // degenerated edges: any other edge there begins a chain of its own.
++            const bool isDegenerated = BRep_Tool::Degenerated(edge);
++            if (isDegenerated != BRep_Tool::Degenerated(aLastEdge)
++                || (!isDegenerated && VerticesToAvoid.Contains(V[j])))
++            {
++              continue;
++            }
+             TopoDS_Vertex V2[2];
+             TopExp::Vertices(edge, V2[0], V2[1], true);
++            // An edge comes with the direction of the wire it was first met in, and a seam is met
++            // in both, so two pieces of one seam may point at each other: turn the neighbor along.
++            if (!V2[1 - j].IsSame(V[j]) && V2[j].IsSame(V[j]))
++            {
++              edge.Reverse();
++              TopExp::Vertices(edge, V2[0], V2[1], true);
++            }
+             // the neighboring edge must have V[j] reversed and located on the opposite end
+             if (V2[1 - j].IsEqual(V[j].Reversed()))
+             {
+@@ -4492,6 +4346,13 @@
+     sff.FixSplitFaceMode()           = 0;
+     sff.FixPeriodicDegeneratedMode() = 0;
+     SetFixWireModes(sff);
++    // An edge took the place of its parts, so the outline goes on as it did. Looked for anew by
++    // the distances of the ends, its order came out wrong where a corner is met twice, and then
++    // FixConnected made one vertex of two that lie apart.
++    sff.FixWireTool()->FixReorderMode()    = 0;
++    sff.FixWireTool()->FixConnectedMode()  = 0;
++    sff.FixWireTool()->FixShiftedMode()    = 0;
++    sff.FixWireTool()->FixDegeneratedMode() = 0;
+     sff.Perform();
+     TopoDS_Shape aNewFace = sff.Face();
+     myContext->Replace(aFace, aNewFace);
+--- a/src/ModelingAlgorithms/TKShHealing/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.hxx
++++ b/src/ModelingAlgorithms/TKShHealing/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.hxx
+@@ -32,6 +32,8 @@
+ #include <NCollection_Sequence.hxx>
+ #include <Geom_Plane.hxx>
+ #include <Precision.hxx>
++
++#include <vector>
+ class ShapeBuild_ReShape;
+ 
+ //! This tool tries to unify faces and edges of the shape which lie on the same geometry.
+@@ -184,8 +186,13 @@
+                                                     TopTools_ShapeMapHasher>& theVFmap,
+                    TopoDS_Edge&                                               OutEdge);
+ 
+-  //! Unifies the pcurve of the chain into one pcurve of the edge
+-  void UnionPCurves(const NCollection_Sequence<TopoDS_Shape>& theChain, TopoDS_Edge& theEdge);
++  //! Puts the pcurves of the chain end to end into pcurves of the edge that replaces it.
++  //! The parts begin and end at theParams on that edge. False, with the edge as it was, where
++  //! no pcurve follows it within theMaxTol.
++  bool UnionPCurves(const NCollection_Sequence<TopoDS_Shape>& theChain,
++                    const std::vector<double>&                theParams,
++                    const double                              theMaxTol,
++                    TopoDS_Edge&                              theEdge);
+ 
+   //! Fills the history of the modifications during the operation.
+   Standard_EXPORT void FillHistory();

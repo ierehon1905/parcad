@@ -275,11 +275,19 @@ mouth: Fusion's Revolve, Sweep, Shell with faces picked.
   wall does not cross itself. In that, `IntCurveSurface_HInter` lays a net over the
   part of a face near an edge and throws it away for the next edge, and
   `GeomLib_CheckCurveOnSurface` looks for the widest gap with a swarm of particles.
-- **A cut through a hollow bell's pole.** A turned bell whose crown closes to a point,
-  hollowed to 1 mm and cut in half exactly through its axis, is refused as sealing a
-  void it does not have. With three tubes blended in, the same cut 0.5 or 1 mm off the
-  axis stops the process while merging the cut's faces. Cuts elsewhere build, and both
-  were so before patches 0026 to 0034 (2026-12-30).
+- **A cut beside a hollow bell's pole.** A turned bell with three tubes blended in,
+  hollowed to 1 mm and cut 0.5 or 1 mm off its axis, is refused: a face the kernel cut
+  from the offset wall has edges it cannot turn one way. It used to stop the process.
+  The cut through the axis builds since patch 0045.
+- **Rings that touch along a line they also cross on.** What the kernel still gets wrong in
+  a thousand random parts, five of them, each refused: a cylinder and a ring of which one
+  is tangent to the flat side of the other just where they cross, `cylinder(2, 2).at(1, 3, -6)`
+  with `torus(1.5, 0.5).rotate("y", 90).at(-1, 5, -6)` for one. The two are left uncut, or
+  a part of one is lost. A pin tangent to a wall, with a ball on the line of the touch, leaves
+  a wedge so thin that the mesher drops triangles at its tip, one time in a hundred.
+- **Solids of three and more forms the boolean makes wrong.** 6 in 4600 random ones, each
+  refused by our checks: collinear edges of which one is a straight B-spline with more than
+  two poles, and pieces of one ellipse that are not joined.
 - **A round up to 0.065 mm off its ball.** A 3 mm round of a tube on a drum of
   radius 20, 3 mm under its middle, leaves the surface the ball sweeps by that much
   where the side's patch meets the rim's, and by under 0.0075 mm elsewhere. The
@@ -295,6 +303,14 @@ mouth: Fusion's Revolve, Sweep, Shell with faces picked.
   second revolve rather than through `wall`, while `eval/targets/fusion360/`
   still throws naming Patch. Moving it up needs a corpus case with a budget:
   the build alone takes 20 s, the corpus's default.
+- **A shell that builds or not by the order of the faces.** `examples/motor-mount.js` with
+  `.shell(1)` put on its end is refused with the faces in the order the unions leave them,
+  and gives 9715.32 mm³ with the same faces in another. Nothing in the shell should ask for
+  the order: find what does.
+- **An edit refused only by a worker that keeps its parts.** One of 2504 edits, a letter tray
+  made wider: a new worker builds it, and one that has built it before says a face meets
+  itself along a line. `crates/parcad-occt/examples/warm_edits.rs` with
+  `WARM_EDITS_COMPARE=1` finds such edits.
 
 ### A flat part in several colours, from a picture (2026-12-18)
 

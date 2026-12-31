@@ -9,6 +9,8 @@ fn main() {
 
     println!("cargo:rerun-if-changed=src/history.rs");
     println!("cargo:rerun-if-changed=include/history.hxx");
+    println!("cargo:rerun-if-changed=include/local_boolean.hxx");
+    println!("cargo:rerun-if-changed=include/unify.hxx");
     println!("cargo:rerun-if-changed=src/sweep.rs");
     println!("cargo:rerun-if-changed=include/sweep.hxx");
     println!("cargo:rerun-if-changed=src/curve.rs");

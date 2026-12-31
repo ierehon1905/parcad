@@ -1,0 +1,43 @@
+{
+  "name": "bell-cut-through-its-axis",
+  "script": "eval/scripts/bell-cut-through-its-axis.js",
+  "why": "Half of a hollow bell, cut by a plane through its axis. The inner wall is an offset of a spline of revolution, and the line in which the plane meets it ran 4e-7 past the tip, where an offset lies on the other side: 2 mm off, and the half came out with both halves of its inner wall. The whole bell is 3833.46 mm³ by the B-rep and the half 1916.71, half of it; the numbers here are the mesh's.",
+  "brep": {
+    "size": [
+      48.0,
+      23.995,
+      30.0
+    ],
+    "volume_mm3": 1915.733,
+    "area_mm2": 3989.057,
+    "triangles": 23750,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 73.815,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 4,
+    "edges": 18,
+    "curves": 8,
+    "tangent_curves": 0,
+    "requires": [
+      "section-curves",
+      "selector-v2",
+      "face-selectors",
+      "shell-open-faces"
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 283.795,
+        "bed_mm2": 73.815,
+        "faces": 1,
+        "bridges": 0
+      }
+    }
+  }
+}

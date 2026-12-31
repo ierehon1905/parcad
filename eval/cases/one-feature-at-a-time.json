@@ -1,0 +1,22 @@
+{
+  "name": "one-feature-at-a-time",
+  "script": "eval/scripts/one-feature-at-a-time.js",
+  "why": "A part made in 70 steps, each a join or a cut of its own. A step works on the faces its tool can reach and merges only around what changed, so this holds what that could lose: twenty tiles that grow one face, holes and pegs that lie across the tiles' seams, a cut that takes a hole and a peg whole and leaves two bodies, a bridge that makes them one again with one face on every side, and ten discs that make one cylinder. Closed form: 200·40·6 − 18·π·2²·6 + 18·π·3²·5 + π·5²·20 = 48000 + 878π = 50758.318 mm³; area 18880 + 1028π = 22109.557 mm²; 6 faces of the plate, 18 holes, 18 pegs of 2 and a column of 2. A tile's edge left on a face, or a disc's on the column, is one more edge or face.",
+  "brep": {
+    "size": [
+      200.0,
+      40.0,
+      26.0
+    ],
+    "volume_mm3": 50758.318,
+    "area_mm2": 22109.557,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 7773.81,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 62,
+    "edges": 246,
+    "curves": 86
+  }
+}

@@ -1,0 +1,918 @@
+Lay the faces of a periodic surface side by side before they are merged.
+
+What it fixes
+  ShapeUpgrade_UnifySameDomain merges the faces that lie on one cylinder, cone, sphere,
+  torus or surface of revolution. It gave the edges of all of them a curve on the first
+  one's surface by projection, and then searched for the seam and for the outline of the
+  merged face from there. Around a torus it could take the other side of the outline,
+  leave out a hole, or lose the seam: a valid solid went in, and one with a wrong volume
+  or a broken face came out. Faces that did merge could be left apart, and which ones
+  depended on what else was in the solid.
+  FaceNet takes the curves the faces already have. Each face is moved by whole periods
+  until it lies beside its neighbours. An edge between two that touch goes away, one
+  that has them a period apart becomes the seam, which only an isoline can, and the
+  outline is followed corner by corner. Two groups are joined where they are one face
+  together: they fit into one period and every edge between them goes away or is a seam.
+  Otherwise they stay apart. Along the longest edges first, so the order of the faces
+  in the solid does not count.
+  Faces with internal edges, with AllowInternalEdges, and on surfaces that differ by more
+  than a change of parameters go the way they went.
+
+How it was measured
+  600 random solids of boxes, cylinders, cones, spheres and tori, each joined, cut and
+  merged up to 14 times, 8362 merges, with 0039 and 0040. No merge made a valid solid
+  invalid or changed its volume or area, no second merge found anything more, and
+  merging only the faces around what a boolean changed gave what merging all of them
+  did. Of the first 60 solids, before these three patches: 5 merges made a valid solid
+  invalid, 4 left something for a second one, and 7 came out otherwise when done in
+  part. The time is the same. 8 of the 8362 booleans were invalid before the merge, and
+  that is another matter.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKShHealing/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.cxx
++++ b/src/ModelingAlgorithms/TKShHealing/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.cxx
+@@ -20,6 +20,8 @@
+ #include <BRep_Tool.hxx>
+ #include <BRepLib.hxx>
+ #include <BRepTopAdaptor_TopolTool.hxx>
++#include <BndLib_Add2dCurve.hxx>
++#include <Bnd_Box2d.hxx>
+ #include <Adaptor3d_CurveOnSurface.hxx>
+ #include <BSplCLib.hxx>
+ #include <Geom2dAdaptor_Curve.hxx>
+@@ -31,6 +33,7 @@
+ #include <Geom_BSplineCurve.hxx>
+ #include <Geom_BSplineSurface.hxx>
+ #include <Geom_Circle.hxx>
++#include <Geom_ConicalSurface.hxx>
+ #include <Geom_Ellipse.hxx>
+ #include <Geom_CylindricalSurface.hxx>
+ #include <Geom_ElementarySurface.hxx>
+@@ -41,10 +44,13 @@
+ #include <Geom_SurfaceOfLinearExtrusion.hxx>
+ #include <Geom_SurfaceOfRevolution.hxx>
+ #include <Geom_SweptSurface.hxx>
++#include <Geom_ToroidalSurface.hxx>
+ #include <Geom_TrimmedCurve.hxx>
+ #include <GeomConvert.hxx>
+ #include <GeomConvert_ApproxSurface.hxx>
++#include <GeomAdaptor_Surface.hxx>
+ #include <GeomLib_IsPlanarSurface.hxx>
++#include <gp_Cone.hxx>
+ #include <gp_Cylinder.hxx>
+ #include <gp_Dir.hxx>
+ #include <gp_Lin.hxx>
+@@ -91,6 +97,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <utility>
+ #include <vector>
+ 
+ IMPLEMENT_STANDARD_RTTIEXT(ShapeUpgrade_UnifySameDomain, Standard_Transient)
+@@ -1429,6 +1436,820 @@
+ // function : GetNormalToSurface
+ // purpose  : Gets the normal to surface by the given parameter on edge.
+ //           Returns True if normal was computed.
++// How the parameters of one surface are found from those of another of the same domain: each of the
++// two keeps its unit, and may be turned round and begin elsewhere.
++struct ParametricChange
++{
++  double SignU  = 1.;
++  double SignV  = 1.;
++  double ShiftU = 0.;
++  double ShiftV = 0.;
++
++  bool IsIdentity() const { return SignU > 0. && SignV > 0. && ShiftU == 0. && ShiftV == 0.; }
++
++  occ::handle<Geom2d_Curve> Apply(const occ::handle<Geom2d_Curve>& thePCurve) const
++  {
++    occ::handle<Geom2d_Curve> aPCurve = occ::down_cast<Geom2d_Curve>(thePCurve->Copy());
++    if (SignU < 0.)
++    {
++      aPCurve->Mirror(gp::OY2d());
++    }
++    if (SignV < 0.)
++    {
++      aPCurve->Mirror(gp::OX2d());
++    }
++    if (ShiftU != 0. || ShiftV != 0.)
++    {
++      aPCurve->Translate(gp_Vec2d(ShiftU, ShiftV));
++    }
++    return aPCurve;
++  }
++
++  // False where there is no such change: the axes of two spheres need not be parallel, and
++  // surfaces of other kinds have to be the same ones.
++  bool Init(const occ::handle<Geom_Surface>& theFrom,
++            const occ::handle<Geom_Surface>& theTo,
++            const double                     theTol)
++  {
++    if (theFrom == theTo)
++    {
++      return true;
++    }
++    if (!theFrom->IsKind(STANDARD_TYPE(Geom_ElementarySurface))
++        || theFrom->DynamicType() != theTo->DynamicType())
++    {
++      return theFrom->DynamicType() == theTo->DynamicType() && SameSurf(theFrom, theTo);
++    }
++
++    // Where the surface is regular: at no pole of a sphere and at no apex of a cone.
++    double aV = 0.3, aStep = 0.4;
++    if (theFrom->IsKind(STANDARD_TYPE(Geom_ConicalSurface)))
++    {
++      const gp_Cone aCone = occ::down_cast<Geom_ConicalSurface>(theFrom)->Cone();
++      aV = aStep = (aCone.SemiAngle() > 0.) ? 1. : -1.;
++    }
++    const double aU = 0.3;
++    double       aU0, aV0, aU1, aV1, aU2, aV2;
++    Parameters(theTo, theFrom->Value(aU, aV), aU0, aV0);
++    Parameters(theTo, theFrom->Value(aU + 0.4, aV), aU1, aV1);
++    Parameters(theTo, theFrom->Value(aU, aV + aStep), aU2, aV2);
++    const bool isTorus = theFrom->IsKind(STANDARD_TYPE(Geom_ToroidalSurface));
++    SignU              = (AroundZero(aU1 - aU0) < 0.) ? -1. : 1.;
++    SignV              = ((isTorus ? AroundZero(aV2 - aV0) : aV2 - aV0) * aStep < 0.) ? -1. : 1.;
++    ShiftU             = AroundZero(aU0 - SignU * aU);
++    ShiftV             = aV0 - SignV * aV;
++    if (isTorus)
++    {
++      ShiftV = AroundZero(ShiftV);
++    }
++    if (std::abs(ShiftU) < Precision::PConfusion())
++    {
++      ShiftU = 0.;
++    }
++    if (std::abs(ShiftV) < Precision::PConfusion())
++    {
++      ShiftV = 0.;
++    }
++    for (int i = 0; i < 6; i++)
++    {
++      const double aUi = aU + i, aVi = aV + (i % 3) * aStep;
++      const gp_Pnt aPoint = theTo->Value(SignU * aUi + ShiftU, SignV * aVi + ShiftV);
++      if (aPoint.SquareDistance(theFrom->Value(aUi, aVi)) > theTol * theTol)
++      {
++        return false;
++      }
++    }
++    return true;
++  }
++
++private:
++  static double AroundZero(const double theAngle)
++  {
++    return theAngle - 2. * M_PI * std::floor((theAngle + M_PI) / (2. * M_PI));
++  }
++
++  static void Parameters(const occ::handle<Geom_Surface>& theSurface,
++                         const gp_Pnt&                    thePoint,
++                         double&                          theU,
++                         double&                          theV)
++  {
++    const GeomAdaptor_Surface aSurface(theSurface);
++    switch (aSurface.GetType())
++    {
++      case GeomAbs_Plane:
++        ElSLib::Parameters(aSurface.Plane(), thePoint, theU, theV);
++        break;
++      case GeomAbs_Cylinder:
++        ElSLib::Parameters(aSurface.Cylinder(), thePoint, theU, theV);
++        break;
++      case GeomAbs_Cone:
++        ElSLib::Parameters(aSurface.Cone(), thePoint, theU, theV);
++        break;
++      case GeomAbs_Sphere:
++        ElSLib::Parameters(aSurface.Sphere(), thePoint, theU, theV);
++        break;
++      default:
++        ElSLib::Parameters(aSurface.Torus(), thePoint, theU, theV);
++        break;
++    }
++  }
++};
++
++//=======================================================================
++// class   : FaceNet
++// purpose : Merges faces of one periodic surface.
++//
++// In the parametric space of such a surface two faces that meet in 3d may lie whole periods apart.
++// The faces are therefore laid out side by side first, like the net of a solid, each moved by
++// periods to where it meets another along a common edge. A common edge that then still has a
++// period between its two sides is a seam of the merged face, and every other one is inside it.
++// The outline is what is left, followed through the points where it goes on in the parametric
++// space, so that nothing depends on the order of the faces and no seam has to be guessed.
++//=======================================================================
++class FaceNet
++{
++public:
++  using MapOfShape     = NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>;
++  using ListOfShape    = NCollection_List<TopoDS_Shape>;
++  using MapOfEdgeFaces = NCollection_IndexedDataMap<TopoDS_Shape, ListOfShape, TopTools_ShapeMapHasher>;
++  using MapOfNewFaces  = NCollection_DataMap<TopoDS_Shape, TopoDS_Shape, TopTools_ShapeMapHasher>;
++
++  struct Merged
++  {
++    TopoDS_Face                        Face;
++    NCollection_Sequence<TopoDS_Shape> Parts;
++  };
++
++  // The first of the faces gives the surface and the orientation.
++  FaceNet(const NCollection_Sequence<TopoDS_Shape>& theFaces,
++          const MapOfEdgeFaces&                     theEdgeFaces,
++          const double                              theTol)
++      : myFaces(theFaces),
++        myEdgeFaces(theEdgeFaces),
++        myTol(theTol)
++  {
++    mySurface   = ClearRts(BRep_Tool::Surface(TopoDS::Face(theFaces(1))));
++    myPeriod[0] = mySurface->IsUPeriodic() ? mySurface->UPeriod() : 0.;
++    myPeriod[1] = mySurface->IsVPeriodic() ? mySurface->VPeriod() : 0.;
++  }
++
++  // Puts the outlines of the faces on the surface of the first one. False where that needs more
++  // than a change of parameters, or where a face has something else in it than an outline.
++  bool Init()
++  {
++    if (myPeriod[0] == 0. && myPeriod[1] == 0.)
++    {
++      return false;
++    }
++    for (int i = 1; i <= myFaces.Length(); i++)
++    {
++      const TopoDS_Face&              aFace = TopoDS::Face(myFaces(i));
++      const occ::handle<Geom_Surface> aSurf = ClearRts(BRep_Tool::Surface(aFace));
++      ParametricChange                aChange;
++      if (aSurf.IsNull() || !aChange.Init(aSurf, mySurface, 2. * myTol))
++      {
++        return false;
++      }
++      TopLoc_Location aLoc;
++      isAsItWas = isAsItWas && aChange.IsIdentity() && aLoc.IsIdentity()
++                  && BRep_Tool::Surface(aFace, aLoc) == mySurface;
++      const TopoDS_Face aForward  = TopoDS::Face(aFace.Oriented(TopAbs_FORWARD));
++      const bool        isTurned  = aFace.Orientation() != myFaces(1).Orientation();
++      for (TopExp_Explorer anExp(aForward, TopAbs_EDGE); anExp.More(); anExp.Next())
++      {
++        Side aSide;
++        aSide.Edge = TopoDS::Edge(anExp.Current());
++        if (aSide.Edge.Orientation() != TopAbs_FORWARD && aSide.Edge.Orientation() != TopAbs_REVERSED)
++        {
++          return false;
++        }
++        aSide.PCurve = BRep_Tool::CurveOnSurface(aSide.Edge, aForward, aSide.First, aSide.Last);
++        if (aSide.PCurve.IsNull())
++        {
++          return false;
++        }
++        if (!aChange.IsIdentity())
++        {
++          aSide.PCurve = aChange.Apply(aSide.PCurve);
++        }
++        if (isTurned)
++        {
++          aSide.Edge.Reverse();
++        }
++        aSide.Face = i - 1;
++        mySides.push_back(aSide);
++      }
++    }
++    return true;
++  }
++
++  // The faces made, each with the ones it is made of. Those that are in none of them stay apart,
++  // as do the two sides of an edge to be kept.
++  std::vector<Merged> Perform(const MapOfShape&    theKeepShapes,
++                              const MapOfShape&    theFreeBounds,
++                              const MapOfNewFaces& theNewFaces)
++  {
++    std::vector<Merged> aResult;
++    if (!FindPairs(theKeepShapes, theFreeBounds))
++    {
++      return aResult;
++    }
++    LayOut();
++    Group();
++    for (size_t i = 0; i < myPlaces.size(); i++)
++    {
++      Merged aMerged;
++      if (myPlaces[i].Group == int(i) && Build(int(i), theNewFaces, aMerged))
++      {
++        aResult.push_back(aMerged);
++      }
++    }
++    return aResult;
++  }
++
++private:
++  // An edge as one of the faces has it, going along the outline of the merged face.
++  struct Side
++  {
++    TopoDS_Edge               Edge;
++    occ::handle<Geom2d_Curve> PCurve;
++    double                    First = 0.;
++    double                    Last  = 0.;
++    int                       Face  = 0;
++    int                       Other = -1;           // the other side of the edge
++    int                       Gap[2] = {0, 0};      // how far from it, both faces being where they were
++    bool                      isIso[2] = {false, false}; // is it a line across which this coordinate goes round?
++    bool                      isKept = false;
++  };
++
++  struct Place
++  {
++    int    Group      = 0;
++    int    Periods[2] = {0, 0};
++    double Low[2]     = {0., 0.}; // the face where it was
++    double High[2]    = {0., 0.};
++  };
++
++  // In periods, how far theOne lies from theOther where both faces are where they were.
++  bool PeriodsBetween(const Side& theOne, const Side& theOther, int (&thePeriods)[2]) const
++  {
++    const double   aMiddle = 0.5 * (theOne.First + theOne.Last);
++    const gp_Pnt2d aPoint1 = theOne.PCurve->Value(aMiddle);
++    const gp_Pnt2d aPoint2 = theOther.PCurve->Value(aMiddle);
++    for (int k = 0; k < 2; k++)
++    {
++      const double aGap = aPoint1.Coord(k + 1) - aPoint2.Coord(k + 1);
++      thePeriods[k]     = (myPeriod[k] == 0.) ? 0 : int(std::lround(aGap / myPeriod[k]));
++    }
++    const double aTol = 2. * std::max(myTol, BRep_Tool::Tolerance(theOne.Edge));
++    const gp_Pnt aPnt = mySurface->Value(aPoint1.X(), aPoint1.Y());
++    return aPnt.SquareDistance(mySurface->Value(aPoint2.X(), aPoint2.Y())) <= aTol * aTol;
++  }
++
++  bool FindPairs(const MapOfShape& theKeepShapes, const MapOfShape& theFreeBounds)
++  {
++    NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher> aFirstSides;
++    for (size_t i = 0; i < mySides.size(); i++)
++    {
++      Side& aSide = mySides[i];
++      if (!aFirstSides.IsBound(aSide.Edge))
++      {
++        aFirstSides.Bind(aSide.Edge, int(i));
++        continue;
++      }
++      Side& aFirst = mySides[aFirstSides(aSide.Edge)];
++      if (aFirst.Other >= 0 || aFirst.Edge.Orientation() == aSide.Edge.Orientation())
++      {
++        return false;
++      }
++      aFirst.Other = int(i);
++      aSide.Other  = aFirstSides(aSide.Edge);
++      aSide.isKept = aFirst.isKept =
++        !PeriodsBetween(aSide, aFirst, aSide.Gap)
++        || (aSide.Face != aFirst.Face
++            && (myEdgeFaces.FindFromKey(aSide.Edge).Extent() != 2
++                || theKeepShapes.Contains(aSide.Edge) || theFreeBounds.Contains(aSide.Edge)));
++      for (int k = 0; k < 2; k++)
++      {
++        aFirst.Gap[k]   = -aSide.Gap[k];
++        aSide.isIso[k]  = IsIsoline(aSide, k + 1);
++        aFirst.isIso[k] = IsIsoline(aFirst, k + 1);
++      }
++      if (!aSide.isKept && aSide.Face != aFirst.Face)
++      {
++        myPairs.push_back(aSide.Other);
++      }
++    }
++    // Where not all of the faces fit together, those along the longest edges are joined, whatever
++    // order the faces come in.
++    std::stable_sort(myPairs.begin(), myPairs.end(), [this](const int theOne, const int theOther) {
++      return Length(mySides[theOne]) > Length(mySides[theOther]);
++    });
++    return true;
++  }
++
++  // Finds the place of every face, one coordinate at a time. A line along which the coordinate
++  // does not change may stay a seam across it, and where the faces go all the way round one of
++  // them has to; along any other edge two faces can only lie side by side. So these come first.
++  // Then the lines at which the faces meet where they are, which leaves a seam where the surface
++  // has it, and the lines a period apart last.
++  void LayOut()
++  {
++    myPlaces.resize(myFaces.Length());
++    for (Place& aPlace : myPlaces)
++    {
++      std::fill_n(aPlace.Low, 2, RealLast());
++      std::fill_n(aPlace.High, 2, RealFirst());
++    }
++    for (const Side& aSide : mySides)
++    {
++      Place& aPlace = myPlaces[aSide.Face];
++      for (int k = 0; k < 2; k++)
++      {
++        UpdateBoundaries(aSide.PCurve, aSide.First, aSide.Last, k + 1, aPlace.Low[k], aPlace.High[k]);
++      }
++    }
++    for (int k = 0; k < 2; k++)
++    {
++      NameEach();
++      for (int aPass = 0; aPass < 3; aPass++)
++      {
++        for (const int aPair : myPairs)
++        {
++          const Side& aSide = mySides[aPair];
++          if ((aPass == 0 && aSide.isIso[k]) || (aPass == 1 && aSide.Gap[k] != 0))
++          {
++            continue;
++          }
++          const Place aPlace1 = myPlaces[aSide.Face];
++          const Place aPlace2 = myPlaces[mySides[aSide.Other].Face];
++          if (aPlace1.Group != aPlace2.Group)
++          {
++            int aMove[2] = {0, 0};
++            aMove[k]     = GapNow(aSide, k);
++            Join(aPlace1.Group, aPlace2.Group, aMove);
++          }
++        }
++      }
++    }
++  }
++
++  // Joins the faces that make one face together, two groups at a time, till no two are left that
++  // do: along the edges at which they lie side by side, then along those a period apart.
++  void Group()
++  {
++    NameEach();
++    bool isChanged = true;
++    for (int aPass = 0; aPass < 2; aPass += isChanged ? 0 : 1)
++    {
++      isChanged = false;
++      for (const int aPair : myPairs)
++      {
++        const Side& aSide   = mySides[aPair];
++        const int   aGroup1 = myPlaces[aSide.Face].Group;
++        const int   aGroup2 = myPlaces[mySides[aSide.Other].Face].Group;
++        const int   aMove[2] = {GapNow(aSide, 0), GapNow(aSide, 1)};
++        if (aGroup1 == aGroup2 || (aPass == 0 && (aMove[0] != 0 || aMove[1] != 0))
++            || !IsOneFace(aGroup1, aGroup2, aMove))
++        {
++          continue;
++        }
++        Join(aGroup1, aGroup2, aMove);
++        isChanged = true;
++      }
++    }
++  }
++
++  void NameEach()
++  {
++    for (size_t i = 0; i < myPlaces.size(); i++)
++    {
++      myPlaces[i].Group = int(i);
++    }
++  }
++
++  // How many periods the other side has to move to lie on this one.
++  int GapNow(const Side& theSide, const int k) const
++  {
++    return theSide.Gap[k] + myPlaces[theSide.Face].Periods[k]
++           - myPlaces[mySides[theSide.Other].Face].Periods[k];
++  }
++
++  // The first face of a group names it.
++  void Join(const int theGroup1, const int theGroup2, const int (&theMove)[2])
++  {
++    for (Place& aPlace : myPlaces)
++    {
++      if (aPlace.Group == theGroup2)
++      {
++        aPlace.Periods[0] += theMove[0];
++        aPlace.Periods[1] += theMove[1];
++      }
++      if (aPlace.Group == theGroup1 || aPlace.Group == theGroup2)
++      {
++        aPlace.Group = std::min(theGroup1, theGroup2);
++      }
++    }
++  }
++
++  // Would the two groups be one face, the second one moved? They have to fit into one period, and
++  // an edge they share to go away, or to be a seam. Where a hole cuts the corner of the period
++  // off, the corner meets the rest across the seams only, and stays a face of its own.
++  bool IsOneFace(const int theGroup1, const int theGroup2, const int (&theMove)[2]) const
++  {
++    for (int k = 0; k < 2; k++)
++    {
++      double aLow = RealLast(), aHigh = RealFirst();
++      for (const Place& aPlace : myPlaces)
++      {
++        if (aPlace.Group == theGroup1 || aPlace.Group == theGroup2)
++        {
++          const int    aPeriods = aPlace.Periods[k] + (aPlace.Group == theGroup2 ? theMove[k] : 0);
++          aLow                  = std::min(aLow, aPlace.Low[k] + aPeriods * myPeriod[k]);
++          aHigh                 = std::max(aHigh, aPlace.High[k] + aPeriods * myPeriod[k]);
++        }
++      }
++      if (myPeriod[k] != 0. && aHigh - aLow > myPeriod[k] + Precision::Confusion())
++      {
++        return false;
++      }
++    }
++    for (const Side& aSide : mySides)
++    {
++      if (aSide.Other < 0)
++      {
++        continue;
++      }
++      const int aGroup1 = myPlaces[aSide.Face].Group;
++      const int aGroup2 = myPlaces[mySides[aSide.Other].Face].Group;
++      if ((aGroup1 != theGroup1 && aGroup1 != theGroup2) || (aGroup2 != theGroup1 && aGroup2 != theGroup2))
++      {
++        continue;
++      }
++      int aGap[2];
++      for (int k = 0; k < 2; k++)
++      {
++        aGap[k] = GapNow(aSide, k) + (aGroup1 == theGroup2 ? theMove[k] : 0)
++                  - (aGroup2 == theGroup2 ? theMove[k] : 0);
++      }
++      const bool isGone = aGap[0] == 0 && aGap[1] == 0;
++      const bool isSeam = std::abs(aGap[0]) + std::abs(aGap[1]) == 1 && aSide.isIso[aGap[0] != 0 ? 0 : 1];
++      if (aSide.isKept || (!isGone && !isSeam))
++      {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  // A side of the outline where its face has been put.
++  struct Piece
++  {
++    const Side*               From = nullptr;
++    occ::handle<Geom2d_Curve> PCurve;
++    TopoDS_Vertex             Begin, End;
++    gp_Pnt2d                  Start, Stop;
++    int                       Next   = -1;
++    bool                      isSeam = false;
++  };
++
++  bool Build(const int theGroup, const MapOfNewFaces& theNewFaces, Merged& theMerged) const
++  {
++    std::vector<Piece> aPieces;
++    for (const Side& aSide : mySides)
++    {
++      if (myPlaces[aSide.Face].Group != theGroup)
++      {
++        continue;
++      }
++      Piece aPiece;
++      if (aSide.Other >= 0 && myPlaces[mySides[aSide.Other].Face].Group == theGroup)
++      {
++        if (GapNow(aSide, 0) == 0 && GapNow(aSide, 1) == 0)
++        {
++          continue; // inside the merged face
++        }
++        aPiece.isSeam = true;
++      }
++      aPiece.From = &aSide;
++      aPieces.push_back(aPiece);
++    }
++    for (int i = 0; i < myFaces.Length(); i++)
++    {
++      if (myPlaces[i].Group == theGroup)
++      {
++        theMerged.Parts.Append(myFaces(i + 1));
++      }
++    }
++    if (theMerged.Parts.Length() < 2 || aPieces.empty())
++    {
++      return false;
++    }
++
++    occ::handle<Geom_Surface> aSurface;
++    PutInRange(aPieces, aSurface);
++    if (!Follow(aPieces))
++    {
++      return false;
++    }
++
++    BRep_Builder aBB;
++    double       aTol = 0.;
++    for (const TopoDS_Shape& aPart : theMerged.Parts)
++    {
++      aTol = std::max(aTol, BRep_Tool::Tolerance(TopoDS::Face(aPart)));
++    }
++    aBB.MakeFace(theMerged.Face, aSurface, TopLoc_Location(), aTol);
++    if (aSurface != mySurface)
++    {
++      GivePCurves(aPieces, theMerged.Face, theNewFaces);
++    }
++    AddWires(aPieces, theMerged.Face);
++    theMerged.Face.Orientation(myFaces(1).Orientation());
++    return true;
++  }
++
++  // Roughly, in parameters of the surface.
++  static double Length(const Side& theSide)
++  {
++    double   aLength = 0.;
++    gp_Pnt2d aLast   = theSide.PCurve->Value(theSide.First);
++    for (int i = 1; i <= 4; i++)
++    {
++      const gp_Pnt2d aPoint = theSide.PCurve->Value(theSide.First + i * 0.25 * (theSide.Last - theSide.First));
++      aLength += aPoint.Distance(aLast);
++      aLast = aPoint;
++    }
++    return aLength;
++  }
++
++  // Is the side a line across which the coordinate goes round?
++  static bool IsIsoline(const Side& theSide, const int theCoord)
++  {
++    const double aStart = theSide.PCurve->Value(theSide.First).Coord(theCoord);
++    for (int i = 1; i <= 4; i++)
++    {
++      const double aParam = theSide.First + i * 0.25 * (theSide.Last - theSide.First);
++      if (std::abs(theSide.PCurve->Value(aParam).Coord(theCoord) - aStart) > Precision::Confusion())
++      {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  // Moves the group into the range of the surface, or takes a surface whose range it is in, and
++  // finds where each piece begins and ends.
++  void PutInRange(std::vector<Piece>& thePieces, occ::handle<Geom_Surface>& theSurface) const
++  {
++    double aBounds[4];
++    mySurface->Bounds(aBounds[0], aBounds[1], aBounds[2], aBounds[3]);
++    int    aMove[2]   = {0, 0};
++    double anOrigin[2] = {aBounds[0], aBounds[2]};
++    bool   isTrimmed[2] = {false, false};
++    for (int k = 0; k < 2; k++)
++    {
++      if (myPeriod[k] == 0.)
++      {
++        continue;
++      }
++      double aMin = RealLast(), aMax = RealFirst();
++      for (const Piece& aPiece : thePieces)
++      {
++        const Place& aPlace = myPlaces[aPiece.From->Face];
++        aMin                = std::min(aMin, aPlace.Low[k] + aPlace.Periods[k] * myPeriod[k]);
++        aMax                = std::max(aMax, aPlace.High[k] + aPlace.Periods[k] * myPeriod[k]);
++      }
++      const double aTol = Precision::Confusion();
++      aMove[k] = -int(std::floor((aMin + aTol - anOrigin[k]) / myPeriod[k]));
++      aMin += aMove[k] * myPeriod[k];
++      aMax += aMove[k] * myPeriod[k];
++      const double aRest = myPeriod[k] - (aMax - aMin);
++      if (aMax > anOrigin[k] + myPeriod[k] + aTol && aRest > aTol)
++      {
++        const double aNewOrigin = std::max(anOrigin[k], aMin - 0.5 * aRest);
++        isTrimmed[k]            = aNewOrigin > anOrigin[k];
++        anOrigin[k]             = aNewOrigin;
++      }
++    }
++
++    bool isMoved = isTrimmed[0] || isTrimmed[1];
++    for (Piece& aPiece : thePieces)
++    {
++      const Side& aSide  = *aPiece.From;
++      const Place& aPlace = myPlaces[aSide.Face];
++      const gp_Vec2d aShift((aPlace.Periods[0] + aMove[0]) * myPeriod[0],
++                            (aPlace.Periods[1] + aMove[1]) * myPeriod[1]);
++      aPiece.PCurve = aSide.PCurve;
++      if (aShift.X() != 0. || aShift.Y() != 0.)
++      {
++        isMoved       = true;
++        aPiece.PCurve = occ::down_cast<Geom2d_Curve>(aSide.PCurve->Translated(aShift));
++      }
++      // what was a seam and no longer is still has two pcurves on the surface
++      isMoved = isMoved || (!aPiece.isSeam && BRep_Tool::IsClosed(aSide.Edge, mySurface, TopLoc_Location()));
++
++      const bool isForward = aSide.Edge.Orientation() == TopAbs_FORWARD;
++      TopExp::Vertices(aSide.Edge, aPiece.Begin, aPiece.End, true);
++      aPiece.Start = aPiece.PCurve->Value(isForward ? aSide.First : aSide.Last);
++      aPiece.Stop  = aPiece.PCurve->Value(isForward ? aSide.Last : aSide.First);
++    }
++
++    if (!isMoved && isAsItWas)
++    {
++      theSurface = mySurface;
++      return;
++    }
++    // Its own surface, so that what the edges have on the one of the parts stays as it was.
++    theSurface = occ::down_cast<Geom_Surface>(mySurface->Copy());
++    for (int k = 0; k < 2; k++)
++    {
++      if (isTrimmed[k])
++      {
++        theSurface = new Geom_RectangularTrimmedSurface(theSurface, anOrigin[k], anOrigin[k] + myPeriod[k], k == 0);
++      }
++    }
++  }
++
++  // Finds for each piece the one that goes on from its end: where several do, the first to the
++  // right, which leaves a hole that touches the outline a wire of its own.
++  static bool Follow(std::vector<Piece>& thePieces)
++  {
++    double aSize = RealLast();
++    for (const Piece& aPiece : thePieces)
++    {
++      const Side&    aSide = *aPiece.From;
++      const gp_Pnt2d aFar  = aPiece.Begin.IsSame(aPiece.End) && !BRep_Tool::Degenerated(aSide.Edge)
++                               ? aPiece.PCurve->Value(0.5 * (aSide.First + aSide.Last))
++                               : aPiece.Stop;
++      aSize                = std::min(aSize, aPiece.Start.Distance(aFar));
++    }
++    const double aTol = std::max(0.1 * aSize, Precision::Confusion());
++
++    NCollection_DataMap<TopoDS_Shape, std::vector<int>, TopTools_ShapeMapHasher> aLeaving;
++    for (size_t i = 0; i < thePieces.size(); i++)
++    {
++      if (thePieces[i].Begin.IsNull() || thePieces[i].End.IsNull())
++      {
++        return false;
++      }
++      if (!aLeaving.IsBound(thePieces[i].Begin))
++      {
++        aLeaving.Bind(thePieces[i].Begin, std::vector<int>());
++      }
++      aLeaving.ChangeFind(thePieces[i].Begin).push_back(int(i));
++    }
++    std::vector<bool> isTaken(thePieces.size(), false);
++    for (Piece& aPiece : thePieces)
++    {
++      const std::vector<int>* aCandidates = aLeaving.Seek(aPiece.End);
++      if (aCandidates == nullptr)
++      {
++        return false;
++      }
++      double aBest = RealLast();
++      for (const int i : *aCandidates)
++      {
++        const Piece& aNext = thePieces[i];
++        if (std::abs(aNext.Start.X() - aPiece.Stop.X()) > aTol
++            || std::abs(aNext.Start.Y() - aPiece.Stop.Y()) > aTol)
++        {
++          continue;
++        }
++        const double anAngle = aCandidates->size() == 1 ? 0. : Turn(aPiece, aNext, 0.2 * aTol);
++        if (anAngle < aBest)
++        {
++          aBest       = anAngle;
++          aPiece.Next = i;
++        }
++      }
++      if (aPiece.Next < 0 || isTaken[aPiece.Next])
++      {
++        return false;
++      }
++      isTaken[aPiece.Next] = true;
++    }
++    return true;
++  }
++
++  // The turn from one piece to the next, to the left. Outlines touch themselves along a tangent
++  // too, so it is taken a little away from the corner, and equally far on both.
++  static double Turn(const Piece& theOne, const Piece& theNext, const double theDistance)
++  {
++    return gp_Vec2d(PointAt(theOne, theDistance, false), theOne.Stop)
++      .Angle(gp_Vec2d(theNext.Start, PointAt(theNext, theDistance, true)));
++  }
++
++  static gp_Pnt2d PointAt(const Piece& thePiece, const double theDistance, const bool isFromStart)
++  {
++    const Side&    aSide     = *thePiece.From;
++    const bool     isForward = (aSide.Edge.Orientation() == TopAbs_FORWARD) == isFromStart;
++    const double   aFrom     = isForward ? aSide.First : aSide.Last;
++    const gp_Pnt2d aCorner   = isFromStart ? thePiece.Start : thePiece.Stop;
++    double         aNear = 0., aFar = isForward ? aSide.Last - aSide.First : aSide.First - aSide.Last;
++    for (int i = 0; i < 40; i++)
++    {
++      const double aStep = 0.5 * (aNear + aFar);
++      (thePiece.PCurve->Value(aFrom + aStep).Distance(aCorner) < theDistance ? aNear : aFar) = aStep;
++    }
++    return thePiece.PCurve->Value(aFrom + aFar);
++  }
++
++  void GivePCurves(const std::vector<Piece>& thePieces,
++                   const TopoDS_Face&        theFace,
++                   const MapOfNewFaces&      theNewFaces) const
++  {
++    BRep_Builder aBB;
++    for (const Piece& aPiece : thePieces)
++    {
++      const Side&       aSide = *aPiece.From;
++      const TopoDS_Edge anEdge = TopoDS::Edge(aSide.Edge.Oriented(TopAbs_FORWARD));
++      if (!aPiece.isSeam)
++      {
++        aBB.UpdateEdge(anEdge, aPiece.PCurve, theFace, 0.);
++      }
++      else if (aSide.Edge.Orientation() == TopAbs_FORWARD)
++      {
++        for (const Piece& anOther : thePieces)
++        {
++          if (anOther.From == &mySides[aSide.Other])
++          {
++            aBB.UpdateEdge(anEdge, aPiece.PCurve, anOther.PCurve, theFace, 0.);
++          }
++        }
++      }
++      else
++      {
++        continue;
++      }
++      aBB.Range(anEdge, theFace, aSide.First, aSide.Last);
++
++      // how smoothly the face goes on across the edge is written by surfaces too
++      const TopoDS_Face&  aPart  = TopoDS::Face(myFaces(aSide.Face + 1));
++      const ListOfShape*  aFaces = myEdgeFaces.Seek(anEdge);
++      if (aFaces == nullptr || BRep_Tool::Degenerated(anEdge))
++      {
++        continue;
++      }
++      for (const TopoDS_Shape& aNeighbor : *aFaces)
++      {
++        const TopoDS_Face& aFace = TopoDS::Face(aNeighbor);
++        if ((aFace.IsSame(aPart) && !aPiece.isSeam) || !BRep_Tool::HasContinuity(anEdge, aPart, aFace))
++        {
++          continue;
++        }
++        const TopoDS_Shape* aNew   = theNewFaces.Seek(aFace);
++        const TopoDS_Face   aNow   = aPiece.isSeam ? theFace : TopoDS::Face(aNew == nullptr ? aFace : *aNew);
++        aBB.Continuity(anEdge, theFace, aNow, BRep_Tool::Continuity(anEdge, aPart, aFace));
++      }
++    }
++  }
++
++  static void AddWires(const std::vector<Piece>& thePieces, TopoDS_Face& theFace)
++  {
++    BRep_Builder                           aBB;
++    std::vector<bool>                      isUsed(thePieces.size(), false);
++    std::vector<std::pair<double, TopoDS_Wire>> aWires;
++    for (size_t i = 0; i < thePieces.size(); i++)
++    {
++      if (isUsed[i])
++      {
++        continue;
++      }
++      TopoDS_Wire aWire;
++      aBB.MakeWire(aWire);
++      Bnd_Box2d aBox;
++      for (int j = int(i); !isUsed[j]; j = thePieces[j].Next)
++      {
++        isUsed[j]          = true;
++        const Side& aSide = *thePieces[j].From;
++        aBB.Add(aWire, aSide.Edge);
++        BndLib_Add2dCurve::Add(thePieces[j].PCurve, aSide.First, aSide.Last, 0., aBox);
++      }
++      aWire.Closed(true);
++      aWires.emplace_back(aBox.IsVoid() ? 0. : aBox.SquareExtent(), aWire);
++    }
++    // the outer one first
++    std::stable_sort(aWires.begin(), aWires.end(), [](const auto& theOne, const auto& theOther) {
++      return theOne.first > theOther.first;
++    });
++    for (const auto& aWire : aWires)
++    {
++      aBB.Add(theFace, aWire.second);
++    }
++  }
++
++  NCollection_Sequence<TopoDS_Shape> myFaces;
++  const MapOfEdgeFaces&              myEdgeFaces;
++  double                             myTol;
++  occ::handle<Geom_Surface>          mySurface;
++  double                             myPeriod[2];
++  bool                               isAsItWas = true;
++  std::vector<Side>                  mySides;
++  std::vector<int>                   myPairs; // a side of each edge between two, the longest edge first
++  std::vector<Place>                 myPlaces;
++};
++
+ //=======================================================================
+ static bool GetNormalToSurface(const TopoDS_Face& theFace,
+                                const TopoDS_Edge& theEdge,
+@@ -3243,6 +4064,23 @@
+         TopLoc_Location                aLoc;
+         BB.UpdateFace(RefFace, aPlane, aLoc, Precision::Confusion());
+       }
++      if (!myAllowInternal && !myFacePlaneMap.IsBound(faces(1)))
++      {
++        FaceNet aNet(faces, theGMapEdgeFaces, myLinTol);
++        if (aNet.Init())
++        {
++          for (const FaceNet::Merged& aMerged :
++               aNet.Perform(myKeepShapes, theFreeBoundMap, myFaceNewFace))
++          {
++            myContext->Merge(aMerged.Parts, aMerged.Face);
++            for (const TopoDS_Shape& aPart : aMerged.Parts)
++            {
++              myFaceNewFace.Bind(aPart, aMerged.Face);
++            }
++          }
++          continue;
++        }
++      }
+       // Add correct pcurves for the reference surface to the edges of other faces
+       TopoDS_Face F_RefFace = RefFace;
+       F_RefFace.Orientation(TopAbs_FORWARD);

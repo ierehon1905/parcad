@@ -1,0 +1,34 @@
+Part an outline from a hole it touches where the walk began.
+
+What it fixes
+  ShapeUpgrade_UnifySameDomain follows the edges round a merged face, and then parts what it
+  followed at every corner it came through twice. It tells such a corner by the edges that
+  still leave it. Where the walk began, the first edge is no longer among them, so a corner
+  that two outlines share was not seen there, and both stayed in one wire. BRepCheck passes
+  such a face. BRepMesh finds the wire crossing itself where the two curves miss each other by
+  less than the tolerance, refines them to no end and leaves the face without triangles.
+  Which edge comes first depends on the order of the faces, so the same solid could mesh or not.
+
+How it was measured
+  A block of 12 x 12 x 8 with a torus of 1.5 and 0.5 cut from its side, its axis 1 mm outside
+  so that the groove closes to a point there, joined with a block over a part of it: 234 of
+  1719 mesh edges open before, none after, at every deflection from 0.01 to 0.1.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKShHealing/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.cxx
++++ b/src/ModelingAlgorithms/TKShHealing/ShapeUpgrade/ShapeUpgrade_UnifySameDomain.cxx
+@@ -4697,7 +4697,12 @@
+             bool EndOfWire = false;
+ 
+             bool anIsOnSingularity = IsOnSingularity(Elist);
+-            if (!anIsOnSingularity && Elist.Extent() > 1)
++            // <StartEdge> is not in the list any more, so one edge is enough where the wire began.
++            const bool isBackAtStart =
++              CurVertex.IsSame(StartVertex)
++              && (Uperiod == 0. || std::abs(StartPoint.X() - CurPoint.X()) < Uperiod / 2)
++              && (Vperiod == 0. || std::abs(StartPoint.Y() - CurPoint.Y()) < Vperiod / 2);
++            if (!anIsOnSingularity && Elist.Extent() > (isBackAtStart ? 0 : 1))
+             {
+               SplittingVertices.Add(CurVertex);
+             }

@@ -262,6 +262,11 @@ Intersection stays a fold: `BRepAlgoAPI_Common` with several tools intersects
 with their *union*, and an empty common at any step is empty at the end
 whatever the order, so its refusal was never order-dependent.
 
+One tool at a time, as a loop of `part = part.union(rib)` makes them, is slower but
+no longer by the square: since 2026-12-31 a join or a cut works on the faces its tool
+can reach and leaves the rest alone. 199 of them in a row took 22 s and take 2.8, and
+an edit to the last one remakes only that one.
+
 Two things are still order-dependent, deliberately. A chain is several nodes:
 `outside.cut(cavity).cut(bore)` still refuses, because `outside.cut(cavity)` is a
 shape the script made and could return — list both tools in one `cut`. And the
@@ -269,6 +274,22 @@ fold's old hazard, "A union of pieces that do not touch each other kills the
 fuse" below, did not reproduce on OCCT 8 in either form (three quarter-torus
 arcs listed before four runs build in 27–29 ms either way), but a layer can
 still hold disjoint pieces.
+
+### A cut that took too much, or too little
+
+Two equal ring grooves that cross on the side of a 12 mm block (`torus(2, 0.5)` and
+`torus(2.5, 0.5)` at one height) took the whole block away until 2026-12-31, and inside a
+larger part they left 79 mm³ of 1216, a valid watertight solid, with no word of it. Two
+tubes of one radius are tangent above and below where they cross, and the crossing goes
+through itself there. That one builds now (`eval/cases/ring-grooves-that-cross.json`).
+
+Every cut and intersection is held to its tools since. No face of the result may lie
+inside a tool, no face of the part that all tools miss may be gone, and where a tool's
+face went into the part there has to be a wall. A cut that fails says "made it wrong
+without an error" and where. **Move the tool by 0.01 mm or turn it by a degree** and it
+builds: the kernel fails where two surfaces touch along the line they should cross on.
+What the check samples is points, 9 a face of the result and 4 a face of the part and of
+each tool, so a flaw smaller than a face can still pass it.
 
 ### A union of pieces that do not touch each other kills the fuse that joins them
 
@@ -284,7 +305,7 @@ each step touches what is already there. **The rule:** when unioning a chain of
 shapes, union them in the order they touch. Cheap to get right and expensive to
 debug, because the failure is a SIGSEGV three operations later.
 
-### A union that drops solids
+### A union that drops solids *(the domes build since 2026-12-30)*
 
 Two domes 9 mm across (a revolved smootherstep, flat where it meets the floor)
 unioned onto a plate 8.64 mm apart, so their feet overlap by 0.36 mm: the fuse
@@ -310,8 +331,11 @@ entry), refuses the union, naming the inputs lost and any alert the kernel
 raised. With a blend the check reads the boolean before the
 blend, which may take material off a convex seam. It costs 150 ms of 2.1 s on
 the twisted planter's 38-input saucer and 20 ms on 48 spheres, paid once per
-build. `eval/cases/refuse-union-grazing-domes.json` holds it. Which OCCT step
-loses the input is not found yet.
+build.
+
+The two domes build since the kernel ends an arc of a crossing where it crosses itself
+(`vendor/occt-sys/patches/0035`): both at each of 15 distances from 7.5 to 9.1 mm, of which
+five were refused before. `eval/cases/union-grazing-domes.json` holds them.
 
 Only a point that could be off the result is classified. A face of an input
 that is itself a face of the result (`IsSame`) has every point on it, and so
@@ -373,13 +397,12 @@ defects, each in a representation rather than the geometry:
 |---|---|---|---|
 | `sphere(10)` turned 90° about X, or also moved | closed fragment, 727.70 mm³ | copy's seam left on the face as an INTERNAL wire; BRepMesh meshes only the region it cuts off | 4188.79 mm³ B-rep, mesh 4182.71 mm³ — plain `sphere(10)`'s |
 | `sphere(10)` turned 37° or 89° about X | open mesh (4 / 2 edges) | same | same |
-| `cylinder(5,20)` turned 45° about Z | open mesh, B-rep 523.60 mm³ | `Shape_drop_unused_seam_pcurves` dropped a seam pcurve the other half of the split side still used — pcurves are per surface, not per face | 1570.80 mm³, 3 faces, mesh = plain cylinder's |
+| `cylinder(5,20)` turned 45° about Z | open mesh, B-rep 523.60 mm³ | a pass of ours before the merge, gone since, dropped a seam pcurve the other half of the split side still used — pcurves are per surface, not per face | 1570.80 mm³, 3 faces, mesh = plain cylinder's |
 | `torus(10,2)` turned 30° about Z | "a mesh with no vertices" | `UnifySameDomain` welds the halves into one face with no wires; BRepMesh skips it | 789.57 mm³ B-rep, mesh 786.57 |
 
 The fixes are in the vendored crates (see their PARCAD-CHANGES.md): after every
 unify, `parcad_tidy_faces` drops INTERNAL edges and rebuilds a wireless face
-with its natural bounds, and the seam pass keeps a seam another face on the
-same surface borders. `AllowInternalEdges(false)` does not strip existing
+with its natural bounds. `AllowInternalEdges(false)` does not strip existing
 internal edges; it only stops the unifier making new ones. Measured over
 sphere, cylinder, torus and cone, each unioned with itself turned 30/45/89/90/120/180°
 about X, Y and Z and mirrored in each plane: all 84 build and pass both
