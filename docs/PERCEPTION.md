@@ -3288,3 +3288,34 @@ part now carries `offer_a_link`, and the card in a chat has a Share icon.
   4/4, so the offer does not turn a file into a page.
 
 **Not measured:** ChatGPT and claude.ai, and whether people say yes.
+
+## 52. A refusal is obeyed, wrong advice included: the loaf in slices
+
+Asked for a loaf, a small model describes it from the bed up, a width at each height,
+and writes that as a smooth `loft`. It bulges past its sections and is refused, and
+the refusal offered two ways on: a section more, or no `smooth`. Both keep the
+slices. All 25 loaves that met it took the second, so our own sentence made the round
+top into flat strips. The part it wanted is one slice seen from the end, extruded.
+
+The refusal now says so, with the finished `extrude` in the loft's own sizes
+(`crates/parcad-core/src/loft_advice.rs`). Haiku 4.5, 2026-12-31, the trials that met
+it, a round top judged from a render:
+
+| the refusal offers | loaf | treasure chest |
+|---|---|---|
+| a section more, or no `smooth` | 0/25 | 0/4 |
+| the slice, in words | 2/20 | not run |
+| the finished call | 11/15 | 6/11 |
+
+- **It measures before it offers.** Offered in every refusal, the call turned a boat
+  into a slab with no bow. Now the part has to lie, with every section straight across
+  at both ends. Of 6 boats and a vase that met it since, all kept their `loft`.
+- **The place matters more than the wording.** The same advice in the reference, in
+  `loft`'s own entry, in the tool descriptions or in the opening instructions moved 0
+  to 2 of 6. The entry is read for how to write a call already chosen.
+- **Look at the part, not only at the call.** Counted by the call alone, "in words"
+  read 10 of 20; the other 8 stood on end, had two humps or a crown of straight lines.
+
+**Not reached:** a script that never meets the refusal, 19 of 30 chests among them, and
+a detailed train carriage, which met it in none of 6. Haiku 5.5 drew the loaf right
+without it.

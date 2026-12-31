@@ -90,7 +90,7 @@ evidence for parcad.
   in every trial; `edges` on every treatment took an authoring case for
   `.expect()` from 5/6 to 6/6 with the count read off the first reply.
 - **Advice in the reference is not heard; a refusal is obeyed, wrong advice included.**
-  2026-12-31, a loaf lofted from slices up Z: the same sentence about
+  2026-12-31, docs/PERCEPTION.md §52: the same sentence about
   choosing a call moved 0 to 2 of 6 haiku trials from the reference, the tool
   descriptions or the opening instructions, and 8 of 8 from the request. The refusal
   that said "or drop `smooth`" was followed in 25 of 25. Reworded in words it moved half;

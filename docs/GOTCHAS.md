@@ -621,6 +621,23 @@ kernel happened to split a face — assert over features.
 
 ## Leaning walls and curved surfaces
 
+### A round that runs along the part came out as flat strips
+
+A loaf, a train carriage or a chest lid keeps one outline along its whole length.
+Stacked as `loft` sections up z, its round top is one flat strip per section, and
+with `smooth` it bulges out of them and is refused. Draw the outline seen from the
+end once, width by height, with a real arc, and extrude it along the length:
+
+```js
+const endView = [[-20, 0], [20, 0], [21, 28], { through: [0, 42] }, [-21, 28]];
+return extrude(endView, 90).rotate("x", 90).rotate("z", 90); // lies along x, stands on z = 0
+```
+
+That is 90 × 42 × 42 mm in 6 faces, its top one arc. Four ruled sections of the same
+loaf made 14 faces, up to 2.28 mm off the smooth curve through them. Cut a sloping
+nose or fillet a rounded end afterwards. `loft` is for an outline that changes all
+the way: a hull, a vase, a square that becomes a circle.
+
 ### A sideways inset of a leaning wall is thinner than the inset
 
 Stepping a section inward by `t` in its own plane makes a wall `t · cos φ`

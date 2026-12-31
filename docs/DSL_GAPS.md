@@ -698,7 +698,10 @@ of the retainer each removes — not a plan, a list to pick from knowingly:
 - **A shop vocabulary, not a kernel one** — `slot`, `pocket`, `boss`, `rib`,
   `counterbore`, `keyway`, each one thing a machinist says.
 - **A plane to work on.** `extrude` takes a 2D outline; siting it is 3D
-  arithmetic.
+  arithmetic. It goes up z only, so a part that lies along x is built standing and
+  turned twice, `.rotate("x", 90).rotate("z", 90)`. Haiku 4.5 left 10 of 12 lying
+  parts on end that way, and 3 of 15 with `sweep`, whose path is the direction;
+  Haiku 5.5 forgot the turn once.
 
 Not asked for: a constraint solver — see OP_ROADMAP, "What is deliberately not on
 this list". The gap is not that dimensions cannot be related, it is that the

@@ -1,5 +1,5 @@
 //! What to build in place of a smooth loft refused for bulging, worked out from its own
-//! sections. What each wording did: docs/WRITING_FOR_MODELS.md, "a refusal is obeyed".
+//! sections. Why, and what each wording did: docs/PERCEPTION.md §52.
 
 use crate::graph::LoftSection;
 use crate::section::{Section, Segment};
