@@ -3360,7 +3360,9 @@ stands upright:
   and Y" Luna moved a flat plate a second time, 1 right of 6 where it had been 6.
 
 An option `extrude` does not know, `{ axis: "x" }`, is still ignored, so a saved part
-builds as it did. The reply's `notes` now say so and give the plane it meant.
+builds as it did. The reply's `notes` now say so and give the plane it meant. A value of
+`on` that is no plane is refused: `on` was ignored before too, and none of 325 answers
+written then had it.
 
 **Not reached:** the solid is centred on its plane, so a raised arrow or a pocket set at
 the face can come out half buried. A slice that also leans back is still turned by hand

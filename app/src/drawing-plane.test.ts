@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { __parcadTakeNotes, box, build, extrude, frame, ngon, surfaceExtrude, svgPath, text } from "./dsl";
+import * as dsl from "./dsl";
+import { __parcadTakeNotes, box, build, extrude, frame, ngon, surfaceExtrude, svgPath, text, type Shape } from "./dsl";
 
 describe("the plane an outline is drawn on", () => {
   const slice: [number, number][] = [[0, 0], [50, 0], [0, 40]];
@@ -51,10 +52,23 @@ describe("the plane an outline is drawn on", () => {
     expect(noted({ draft: 0 })).toEqual([]);
   });
 
-  test("the same stray option is noted once however many shapes carry it", () => {
+  test("the same stray option is noted once however many shapes carry it, in an imported part too", () => {
+    const pegs = 'return union(...[1, 2, 3].map((i) => ngon(6, 20 + i, 10, { plane: "XZ" })));';
+    dsl.__parcadReadPartsWith(() => pegs, dsl as unknown as Record<string, unknown>);
     __parcadTakeNotes();
+    dsl.importPart("pegs");
     for (let i = 0; i < 5; i += 1) ngon(6, 20 + i, 10, { plane: "XZ" } as never);
-    expect(__parcadTakeNotes().values.length).toBe(1);
+    expect(__parcadTakeNotes().values.map(({ label }) => label)).toEqual([
+      "pegs: ignored, and may be refused later",
+      "ignored, and may be refused later",
+    ]);
+  });
+
+  test("a shape given for an outline is refused at once, however deep it is", () => {
+    const deep = Array.from({ length: 60 }).reduce<Shape>((shape) => shape.intersect(shape.at(1, 0, 0)), box(90, 90, 9));
+    expect(() => extrude(deep as never, 5)).toThrow("must be a list of section entries");
+    expect(() => extrude([deep] as never, 5)).toThrow("an extrude outline");
+    expect(() => surfaceExtrude(deep as never, 5)).toThrow("must be a list of section entries");
   });
 
   test("points named by their axes are given back as pairs on that plane", () => {

@@ -492,8 +492,20 @@ export function note(label: string, value: number | string | number[]): void {
     runState.notesDropped += 1;
     return;
   }
-  runState.notes.push({ label: runState.importing.length ? `${runState.importing.map((frame) => frame.name).join(" > ")}: ${label}` : label, value });
+  runState.notes.push({ label: labelHere(label), value });
   runState.notesChars += chars;
+}
+
+/** The label with the imported part it was said in. */
+function labelHere(label: string): string {
+  const parts = runState.importing.map((frame) => frame.name).join(" > ");
+  return parts ? `${parts}: ${label}` : label;
+}
+
+/** A note the language itself makes: once, however many shapes give cause for it. */
+function noteOnce(label: string, value: string): void {
+  const stored = labelHere(label);
+  if (!runState.notes.some((said) => said.label === stored && said.value === value)) note(label, value);
 }
 
 /** @internal Hand over the notes a run made, and start the next run empty. */
@@ -518,3 +530,5 @@ export function __parcadTakeNotes(): { values: { label: string; value: number | 
   forgetHoles();
   return taken;
 }
+
+export { noteOnce };

@@ -4,11 +4,10 @@
  * letters name three of them. Why it is spelled this way: docs/PERCEPTION.md §53.
  */
 import { isObject, list, spelled, unknownKeys } from "../selectors";
-import { note } from "./brief";
+import { noteOnce } from "./brief";
 import { Frame, frame } from "./frames";
 import { describeArgument } from "./selections";
-import { type Shape } from "./shape";
-import { runState } from "./state";
+import { Shape } from "./shape";
 
 const NAMED_PLANES = {
   XY: () => frame(),
@@ -73,12 +72,12 @@ function strayKeys(options: object, known: string[], maker: string): string | un
 /** Says in the reply's notes that an option was ignored: parts saved before it was checked still build as they did. */
 function noteStrayKeys(options: object, known: string[], maker: string): void {
   const stray = strayKeys(options, known, maker);
-  const label = "ignored, and may be refused later";
-  if (stray && !runState.notes.some((said) => said.label === label && said.value === stray)) note(label, stray);
+  if (stray) noteOnce("ignored, and may be refused later", stray);
 }
 
 /** A point written `{ y: 0, z: 40 }` names the plane it is drawn on, so the refusal gives that plane back. */
 function refuseNamedPoints(outline: unknown, on: DrawingPlane | undefined, what: string): void {
+  if (!Array.isArray(outline)) return;
   const { rewritten, axes, exact } = pairedPoints(outline);
   if (axes === undefined) return;
   const [across, up] = axes;
@@ -91,13 +90,13 @@ function refuseNamedPoints(outline: unknown, on: DrawingPlane | undefined, what:
 }
 
 /** The outline with its named points as pairs, the axes they name, and whether it can be written back whole. */
-function pairedPoints(outline: unknown): { rewritten: unknown; axes: string | undefined; exact: boolean } {
+function pairedPoints(outline: unknown[]): { rewritten: unknown; axes: string | undefined; exact: boolean } {
   const named = new Set<string>();
   let drawsCurve = false;
   const paired = (value: unknown): unknown => {
     if (typeof value === "function") drawsCurve = true;
     if (Array.isArray(value)) return value.map(paired);
-    if (!isObject(value)) return value;
+    if (!isObject(value) || value instanceof Shape || value instanceof Frame) return value;
     const axes = Object.keys(value).sort().join("");
     if (["xy", "xz", "yz"].includes(axes)) {
       named.add(axes);
