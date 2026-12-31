@@ -3335,26 +3335,34 @@ judged by the volume shared with the right part (2026-12-31):
 | `.in(frame().facing("front"))` | 26/78 | 64/65 | 65/65 |
 | `{ on: "front" }` | 39/78 | 65/65 | 65/65 |
 | `{ on: "XZ" }` | 58/78 | 63/65 | 65/65 |
+| the same, in the entry as it stands | 56/78 | 37/39 | 39/39 |
 
 Then Luna worked through the server, reading what it chose, on five parts whose slice
 stands upright:
 
 | | right on the first build | right at the end |
 |---|---|---|
-| before | 1/20 | 3/20 |
+| before | 4/40 | 10/40 |
 | with `on`, in its entry only | 7/20 | 10/20 |
-| and in the contents and the refusal | 10/20 | 16/20 |
+| and in the contents and the refusal | 19/40 | 28/40 |
 
 - **Name the axes, not the side.** "front" says where you look from and leaves which way
   x runs to be worked out; `"XZ"` is the two axes the outline is written in.
-- **A small model reads the contents and starts.** Luna opened `extrude`'s entry in 27
-  of 60 runs, so the planes stand in the signature itself, and the signature in the
+- **A small model reads the contents and starts.** Luna opened `extrude`'s entry in 65
+  of 180 runs, so the planes stand in the signature itself, and the signature in the
   contents.
 - **A wrong spelling said the right thing.** Luna writes `{ y: 0, z: 40 }` for a corner,
   which names the plane. That is still refused, with the outline rewritten as pairs and
   its `on`.
-- **The larger models gain only length.** Haiku 5.5 and Sonnet 5.6 were right either way,
-  in about 30 % and 20 % fewer tokens.
+- **The larger models gain only length.** Haiku 5.5 and Sonnet 5.6 place the slice right
+  either way, and write about 35 % and 15 % fewer tokens.
+- **A sentence cut for length was carrying weight.** Without "the outline places it in X
+  and Y" Luna moved a flat plate a second time, 1 right of 6 where it had been 6.
 
 An option `extrude` does not know is now refused. `{ axis: "x" }` used to be ignored, and
 the part stood on end with nothing said.
+
+**Not reached:** the solid is centred on its plane, so a raised arrow or a pocket set at
+the face can come out half buried. A slice that also leans back is still turned by hand
+after it is drawn, and was right in 7 of 16: the rest leaned forward, lay flat or lost a
+corner.
