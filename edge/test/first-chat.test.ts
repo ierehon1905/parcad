@@ -114,7 +114,7 @@ const codeIn = (response: Response) => {
 test("from Claude's site: a request is picked, and its chat waits until Claude has connected", async () => {
   const { go, finished } = await signIn();
   const page = await finished.text();
-  expect(page).toContain("It is copied and a new Claude chat opens");
+  expect(page).toContain("it is copied and a new Claude chat opens");
   const token = /name="t" value="([0-9a-f]{32})"/.exec(page)![1];
   expect(page).toContain(`/chat?t=${token}`);
 

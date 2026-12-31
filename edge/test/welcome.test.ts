@@ -13,7 +13,7 @@ test("ChatGPT's page opens a chat with the request typed in", () => {
 
 test("Claude's page copies the request, and its chat opens from a page that waits: a request in a link is headed with a red warning there", () => {
   const page = pageFor("https://claude.ai/oauth/mcp-oauth-client-metadata");
-  expect(page).toContain("It is copied and a new Claude chat opens");
+  expect(page).toContain("it is copied and a new Claude chat opens");
   expect(page).toContain('window.open("/chat?t=ab12"');
   expect(page + openingAChat(true)).not.toContain("?q=");
 });

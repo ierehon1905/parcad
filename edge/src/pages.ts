@@ -30,6 +30,7 @@ function page(title: string, body: string, wide = false, lang = "en"): string {
 body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;padding:16px}
 main{width:100%;max-width:380px;background:var(--panel);border:1px solid var(--line);padding:28px}
 main.wide{max-width:640px}
+h1,main.wide p{text-wrap:balance}
 h2{font-size:15px;font-weight:500;margin:24px 0 6px}
 ul{margin:0 0 16px;padding-left:18px;color:var(--dim)}
 li{margin:0 0 6px}
@@ -55,15 +56,14 @@ input:focus,button:focus-visible{outline:1px solid var(--accent);outline-offset:
 .or{display:flex;align-items:center;gap:10px;color:var(--dim);font:11.5px var(--mono);letter-spacing:.05em;text-transform:uppercase;margin:22px 0 12px}
 .or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
 .asks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 12px}
-button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:column;text-align:left;text-transform:none;letter-spacing:0;font:14px/1.45 var(--sans);background:var(--field)}
+button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:column;text-align:left;text-transform:none;letter-spacing:0;font:15px/1.45 var(--sans);background:var(--field)}
 button.ask:hover{border-color:var(--accent);background:var(--field)}
 .ask img{width:100%;height:auto;display:block;margin-bottom:10px}
 .ask span{padding:0 14px}
 @media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{display:grid;grid-template-columns:96px 1fr;align-items:center;padding:0}.ask img{grid-row:1/3;width:96px;margin:0}}
 .step{display:flex;align-items:center;gap:10px;font-size:16px;margin:20px 0 12px}
 .step b{flex:none;display:grid;place-items:center;width:26px;height:26px;background:var(--accent);color:#000;font:13px var(--mono)}
-.ask .said{margin-top:auto;padding:10px 14px 0;font:12.5px var(--mono);color:var(--dim)}
-.ask img+span{margin-bottom:12px}
+.ask .said{margin-top:auto;padding:6px 14px 0;font:12.5px var(--mono);color:var(--dim)}
 .ask[aria-pressed=true]{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
 .ask[aria-pressed=true] .said{color:var(--accent)}
 button.back{height:48px;margin:0;font-size:13px}
@@ -254,16 +254,10 @@ const wayBack = (token: string) => `<form method="post" action="/welcome"><input
 
 type First = (typeof FIRST_REQUESTS)[number];
 
-/** A size kept on one line: `30 mm`, Russian's `30 мм` and German's `6-mm-Achse`. */
-const withItsUnit = (text: string): string => text.replace(/(\d) (mm|мм)/g, "$1&nbsp;$2").replace(/(\d)-mm/g, "$1&#8209;mm");
-
 const asked = (first: First, { first: { requests, request } }: Language) => escape(filled(request, { 0: requests[first] }));
 
-const picturedPart = (first: First, { tag, first: { requests } }: Language) => {
-  const part = requests[first];
-  const shown = escape(part.charAt(0).toLocaleUpperCase(tag) + part.slice(1));
-  return `<img src="/first/${first}.webp" alt="" width="200" height="200"><span>${withItsUnit(shown)}</span>`;
-};
+/** The part and its name. The whole request, with its sizes, is read where it can be changed: in the chat. */
+const picturedPart = (first: First, { words: say }: Language) => `<img src="/first/${first}.webp" alt="" width="200" height="200"><span>${say[first]}</span>`;
 
 /** Puts `text` on the clipboard within a press; false where the browser will not. */
 const COPY = `const copy = (text) => {
