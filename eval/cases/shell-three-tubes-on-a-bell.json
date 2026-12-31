@@ -1,7 +1,7 @@
 {
   "name": "shell-three-tubes-on-a-bell",
   "script": "eval/scripts/shell-three-tubes-on-a-bell.js",
-  "why": "A bell whose crown closes to a point, three tubes blended into it, hollowed with four openings: the shape of the steam top's recreation. One offset surface is read by many threads, and the list it reads wrote down where it was last read, so the worker stopped with a segmentation fault about once in eight builds. Fixed in vendor/occt-sys/patches/0033; one run here cannot show it, the header has the counts. The wall is measured, 1 mm everywhere.",
+  "why": "A bell whose crown closes to a point, three tubes blended into it, hollowed with four openings: the shape of the steam top's recreation. One offset surface is read by many threads, and the list it reads wrote down where it was last read, so the worker stopped with a segmentation fault about once in eight builds. Fixed in vendor/occt-sys/patches/0033; one run here cannot show it, the header has the counts. The wall is measured, 1 mm everywhere. The curves are not counted: the halves of one round bend 0.9 % apart on a Mac where the bell's seam splits it, a line is drawn between them from 1 % on, and x86 Linux draws it.",
   "brep": {
     "size": [
       57.86,
@@ -15,7 +15,6 @@
     "watertight": true,
     "faces": 20,
     "edges": 86,
-    "curves": 24,
     "requires": [
       "section-curves",
       "face-selectors",
